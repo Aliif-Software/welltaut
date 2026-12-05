@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { CommandOrigin, CommandType, ErrorCode, EvalPhase } from '../src/constants';
-import { EavEngine } from '../src/core/engine';
+import { WtEngine } from '../src/core/engine';
 import { HiddenValueBehavior, type EvaluationTraceEvent } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { validatePatchMetadataCommand } from '../src/core/schema-validator';
@@ -39,7 +39,7 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
   });
 
   it('populates path, phase, dependencyPath, and dependencyChain across propagated rule errors', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       numerator: { value: 100 },
       denominator: { value: 2 },
@@ -83,7 +83,7 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
   });
 
   it('attaches stable rowKey to collection and nested collection evaluation errors without leaking values', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       groups: {
         collection: {
@@ -151,7 +151,7 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
 
   it('keeps visibility errors non-throwing and surfaces them through onTrace', () => {
     const traces: EvaluationTraceEvent[] = [];
-    const engine = new EavEngine({
+    const engine = new WtEngine({
       onTrace: (event) => traces.push(event),
     });
 
@@ -202,13 +202,13 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
       },
     };
 
-    const tracedEngine = new EavEngine({
+    const tracedEngine = new WtEngine({
       ...commonOptions,
       onTrace: (event) => traces.push(event),
     });
 
     let plainSeq = 0;
-    const plainEngine = new EavEngine({
+    const plainEngine = new WtEngine({
       clock: () => 1_700_000_000_000,
       idGenerator: () => {
         plainSeq += 1;
@@ -269,7 +269,7 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
   });
 
   it('does not invoke performance.now() when onTrace is omitted', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       a: { value: 1 },
       b: { rule: 'a + 1' },
@@ -292,7 +292,7 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
 
   it('does not count removing an existing row from an empty itemSchema as a skipped no-op', () => {
     const traces: EvaluationTraceEvent[] = [];
-    const engine = new EavEngine({
+    const engine = new WtEngine({
       onTrace: (event) => traces.push(event),
     });
     engine.compile({
@@ -317,7 +317,7 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
   });
 
   it('propagates row evaluation errors through wildcard aggregates such as SUM(items[*].lineTotal)', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       items: {
         collection: {

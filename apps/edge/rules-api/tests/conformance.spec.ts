@@ -1,13 +1,13 @@
 import {
   CommandOrigin,
   CommandType,
-  EavEngine,
-  EavValidation,
+  WtEngine,
+  WtValidation,
   SchemaTransform,
   type AuthoringSchema,
   type EngineValue,
   type EvalError,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -26,8 +26,8 @@ import { createInvoiceSchema } from '../../../shared/invoice-schema';
 import { ApiErrorCode, HttpStatus, app } from '../src/index';
 
 async function evaluateWithCore(testCase: InvoiceConformanceCase) {
-  const engine = new EavEngine(createConformanceEngineOptions());
-  const validation = new EavValidation(engine);
+  const engine = new WtEngine(createConformanceEngineOptions());
+  const validation = new WtValidation(engine);
   try {
     const transformed = new SchemaTransform().transform(createInvoiceSchema(testCase.invoiceDate));
     engine.compile(transformed.coreSchema, { schemaVersion: transformed.schemaVersion });
@@ -141,8 +141,8 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
   });
 
   it('rejects non-string and whitespace-only text values directly in the shared invoice schema', async () => {
-    const engine = new EavEngine(createConformanceEngineOptions());
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine(createConformanceEngineOptions());
+    const validation = new WtValidation(engine);
     try {
       const transformed = new SchemaTransform().transform(createInvoiceSchema('2026-03-15'));
       engine.compile(transformed.coreSchema, { schemaVersion: transformed.schemaVersion });

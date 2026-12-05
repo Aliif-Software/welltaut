@@ -1,16 +1,16 @@
 import '@angular/compiler';
-import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
 import { Injector, StaticProvider, Type, runInInjectionContext } from '@angular/core';
+import { HiddenValueBehavior } from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
-import { NgEavSchema } from '../../src/schema-transform';
+import { NgWtSchema } from '../../src/schema-transform';
 import {
-  EavFieldRegistryService,
-  provideEavFieldRenderers,
-} from '../../src/services/eav-field-registry.service';
+  WtFieldRegistryService,
+  provideWtFieldRenderers,
+} from '../../src/services/wt-field-registry.service';
 import { createFormScope } from '../helpers/form-scope';
 
-const invoiceSchemaFixture: NgEavSchema = {
+const invoiceSchemaFixture: NgWtSchema = {
   version: '2.0',
   fields: {
     customerName: {
@@ -97,7 +97,7 @@ function createInvoiceFormScope() {
   return { ...scope, form };
 }
 
-describe('Invoice workflow & EavFieldRegistryService integration', () => {
+describe('Invoice workflow & WtFieldRegistryService integration', () => {
   it('should compile invoice schema with version stamped on exported state', () => {
     const scope = createInvoiceFormScope();
 
@@ -159,9 +159,9 @@ describe('Invoice workflow & EavFieldRegistryService integration', () => {
     scope.destroy();
   });
 
-  it('should register and resolve custom field renderers via provideEavFieldRenderers', () => {
+  it('should register and resolve custom field renderers via provideWtFieldRenderers', () => {
     class MockCurrencyRenderer {}
-    const providers = provideEavFieldRenderers({
+    const providers = provideWtFieldRenderers({
       currency: MockCurrencyRenderer as Type<unknown>,
     }).map((p) =>
       typeof p === 'function'
@@ -169,7 +169,7 @@ describe('Invoice workflow & EavFieldRegistryService integration', () => {
         : (p as StaticProvider),
     );
     const injector = Injector.create({ providers });
-    const registry = runInInjectionContext(injector, () => new EavFieldRegistryService());
+    const registry = runInInjectionContext(injector, () => new WtFieldRegistryService());
 
     expect(registry.has('currency')).toBe(true);
     expect(registry.get('currency')).toBe(MockCurrencyRenderer);

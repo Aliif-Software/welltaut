@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { CommandOrigin, CommandType, EngineLimit, RoundingMode } from '../src/constants';
-import { EavEngine } from '../src/core/engine';
+import { WtEngine } from '../src/core/engine';
 import { HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 import { roundFixed, roundSignificant } from '../src/precision';
-import { EavValidation } from '../src/validation/eav-validation';
+import { WtValidation } from '../src/validation/wt-validation';
 
 describe('decimal-precision', () => {
   it('avoids IEEE-754 half-up drift on currency values', () => {
@@ -54,10 +54,10 @@ describe('decimal-precision', () => {
   });
 
   it('applies EngineOptions.defaultPrecision across rules, visibility, validations, and collections while honoring field overrides', () => {
-    const engine = new EavEngine({
+    const engine = new WtEngine({
       defaultPrecision: PrecisionMode.Decimal,
     });
-    const validation = new EavValidation(engine);
+    const validation = new WtValidation(engine);
     engine.compile({
       a: { value: 0.1 },
       b: { value: 0.2 },
@@ -99,7 +99,7 @@ describe('decimal-precision', () => {
   });
 
   it('promotes unannotated rule fields to decimal precision when depending directly, transitively, or via wildcard on decimal fields while honoring explicit Standard overrides', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     try {
       engine.compile({
         unitPrice: { value: 0.1, precision: PrecisionMode.Decimal },
@@ -138,7 +138,7 @@ describe('decimal-precision', () => {
   });
 
   it('promotes nested partial-wildcard aggregates and handles per-row PatchMetadata precision overrides', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     try {
       engine.compile({
         groups: {
@@ -176,7 +176,7 @@ describe('decimal-precision', () => {
       engine.destroy();
     }
 
-    const patchedEngine = new EavEngine();
+    const patchedEngine = new WtEngine();
     try {
       patchedEngine.compile({
         groups: {
@@ -229,7 +229,7 @@ describe('decimal-precision', () => {
   });
 
   it('memoizes effective decimal resolution linearly across deep unannotated chains and large non-decimal collections', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     try {
       const schema: Record<
         string,
@@ -280,8 +280,8 @@ describe('decimal-precision', () => {
   });
 
   it('maintains construction parity between pre-materialized decimal rows and PatchMetadata', () => {
-    const compiledEngine = new EavEngine();
-    const patchedEngine = new EavEngine();
+    const compiledEngine = new WtEngine();
+    const patchedEngine = new WtEngine();
     try {
       compiledEngine.compile({
         items: { collection: { itemSchema: { amount: { value: 0 } } } },
@@ -314,7 +314,7 @@ describe('decimal-precision', () => {
   });
 
   it('handles pre-materialized rule overrides and Standard overrides on Decimal templates identically to PatchMetadata', () => {
-    const ruleEngine = new EavEngine();
+    const ruleEngine = new WtEngine();
     try {
       ruleEngine.compile({
         decimalSeed: { value: 0.1, precision: PrecisionMode.Decimal },
@@ -328,8 +328,8 @@ describe('decimal-precision', () => {
       ruleEngine.destroy();
     }
 
-    const compiledStandard = new EavEngine();
-    const patchedStandard = new EavEngine();
+    const compiledStandard = new WtEngine();
+    const patchedStandard = new WtEngine();
     try {
       compiledStandard.compile({
         items: {
@@ -381,7 +381,7 @@ describe('decimal-precision', () => {
   });
 
   it('isolates partial-wildcard decimal resolution across parent groups', () => {
-    const emptyGroupEngine = new EavEngine();
+    const emptyGroupEngine = new WtEngine();
     try {
       emptyGroupEngine.compile({
         groups: {
@@ -421,7 +421,7 @@ describe('decimal-precision', () => {
       emptyGroupEngine.destroy();
     }
 
-    const mixedParentEngine = new EavEngine();
+    const mixedParentEngine = new WtEngine();
     try {
       mixedParentEngine.compile({
         groups: {
@@ -483,7 +483,7 @@ describe('decimal-precision', () => {
   });
 
   it('restores overriddenWildcardPaths and decimal cache after preview() and rolled-back batch()', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     try {
       engine.compile({
         items: { collection: { itemSchema: { amount: { value: 0 } } } },
@@ -607,8 +607,8 @@ describe('decimal-precision', () => {
       };
     };
 
-    const standardFirst = new EavEngine();
-    const decimalFirst = new EavEngine();
+    const standardFirst = new WtEngine();
+    const decimalFirst = new WtEngine();
     try {
       standardFirst.compile(buildNestedSchema(false));
       decimalFirst.compile(buildNestedSchema(true));
@@ -656,8 +656,8 @@ describe('decimal-precision', () => {
       total: { rule: 'SUM(items[*].line)' },
     });
 
-    const shadowStdFirst = new EavEngine();
-    const shadowDecFirst = new EavEngine();
+    const shadowStdFirst = new WtEngine();
+    const shadowDecFirst = new WtEngine();
     try {
       shadowStdFirst.compile(buildShadowSchema(false));
       shadowDecFirst.compile(buildShadowSchema(true));
@@ -670,7 +670,7 @@ describe('decimal-precision', () => {
   });
 
   it('keeps empty-collection decimal precision uniform even without other decimal fields or after patching unrelated collections', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     try {
       engine.compile({
         decimalItems: {
@@ -739,7 +739,7 @@ describe('decimal-precision', () => {
   });
 
   it('resolves the nearest concrete nested collection itemSchema before falling back to the root template when empty', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     try {
       engine.compile({
         groups: {
@@ -811,7 +811,7 @@ describe('decimal-precision', () => {
     }
 
     // Reverse direction (Decimal root template, unannotated concrete nested collection) and 3-level intermediate override.
-    const nestedEngine = new EavEngine();
+    const nestedEngine = new WtEngine();
     try {
       nestedEngine.compile({
         regions: {

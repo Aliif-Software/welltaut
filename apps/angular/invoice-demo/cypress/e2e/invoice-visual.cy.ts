@@ -12,7 +12,7 @@ describe('Invoice Demo: Visual', () => {
   describe('App shell', () => {
     it('shows logo and title in header', () => {
       cy.get('header').within(() => {
-        cy.contains('EAV Invoice Demo').should('be.visible');
+        cy.contains('WellTaut Invoice Demo').should('be.visible');
         cy.get('svg').should('exist');
       });
     });
@@ -41,13 +41,13 @@ describe('Invoice Demo: Visual', () => {
 
       cy.get('[data-cy="docs-nav-angular"]').click();
       cy.location('pathname').should('eq', '/docs/angular');
-      cy.contains('provideEavForm').should('be.visible');
+      cy.contains('provideWtForm').should('be.visible');
       cy.contains('showErrorsOnTouchOnly').should('not.exist');
 
       cy.get('[data-cy="docs-nav-react"]').click();
       cy.location('pathname').should('eq', '/docs/react');
       cy.contains('showErrorsOnTouchOnly').should('be.visible');
-      cy.contains('provideEavForm').should('not.exist');
+      cy.contains('provideWtForm').should('not.exist');
 
       cy.get('[data-cy="docs-nav-resources"]').click();
       cy.get('a[href*="API.md"]')
@@ -62,7 +62,7 @@ describe('Invoice Demo: Visual', () => {
 
     it('shows footer with year, license and version', () => {
       cy.get('footer').within(() => {
-        cy.contains('Built with EAV Angular').should('be.visible');
+        cy.contains('Built with WellTaut Angular').should('be.visible');
         cy.contains('MIT License').should('be.visible');
         cy.contains(/v\d+\.\d+\.\d+/).should('be.visible');
         cy.contains(new Date().getFullYear().toString()).should('be.visible');
@@ -117,12 +117,12 @@ describe('Invoice Demo: Visual', () => {
 
   describe('Field alignment', () => {
     it('reserves space for error messages so fields stay aligned', () => {
-      cy.get('[data-eav-field="customerName"]').clear().blur();
+      cy.get('[data-wt-field="customerName"]').clear().blur();
       cy.contains('Customer name is required').should('be.visible');
 
       // Customer header fields keep consistent total height when errors appear
       cy.contains('section', 'Customer')
-        .find('eav-field')
+        .find('wt-field')
         .then(($fields) => {
         const heights = $fields.map((_, el) => el.getBoundingClientRect().height).get();
         const firstHeight = heights[0];
@@ -136,12 +136,12 @@ describe('Invoice Demo: Visual', () => {
   describe('Finalization flow', () => {
     it('hides editable form and shows read-only snapshot after finalize', () => {
       // Fill required fields so validation passes
-      cy.get('[data-eav-field="customerName"]').clear().type('Test Corp');
+      cy.get('[data-wt-field="customerName"]').clear().type('Test Corp');
 
       cy.contains('button', 'Finalize Invoice').click();
 
       // Form fields should be gone
-      cy.get('[data-eav-field="customerName"]').should('not.exist');
+      cy.get('[data-wt-field="customerName"]').should('not.exist');
 
       // Read-only snapshot should appear
       cy.contains('Invoice finalized.').should('be.visible');
@@ -149,7 +149,7 @@ describe('Invoice Demo: Visual', () => {
     });
 
     it('shows success banner and + New Invoice button after finalize', () => {
-      cy.get('[data-eav-field="customerName"]').clear().type('Test Corp');
+      cy.get('[data-wt-field="customerName"]').clear().type('Test Corp');
       cy.contains('button', 'Finalize Invoice').click();
 
       cy.contains('Invoice finalized.').should('be.visible');
@@ -157,54 +157,54 @@ describe('Invoice Demo: Visual', () => {
     });
 
     it('shows validation error when required fields are empty', () => {
-      cy.get('[data-eav-field="customerName"]').clear().blur();
+      cy.get('[data-wt-field="customerName"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
 
-      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('be.visible');
+      cy.get('wt-invoice-summary-panel').contains('Customer name is required').should('be.visible');
     });
 
     it('clears validation error when deleting the invalid item', () => {
-      cy.get('[data-eav-action="clear-items"]').click();
-      cy.get('[data-eav-action="add-item"]').click();
-      cy.get('[data-eav-action="add-item"]').click();
-      cy.get('eav-collection tbody tr').eq(1).find('[data-eav-field$=".description"]').type('Support').blur();
-      cy.get('eav-collection tbody tr').first().find('[data-eav-field$=".description"]').clear().blur();
+      cy.get('[data-wt-action="clear-items"]').click();
+      cy.get('[data-wt-action="add-item"]').click();
+      cy.get('[data-wt-action="add-item"]').click();
+      cy.get('wt-collection tbody tr').eq(1).find('[data-wt-field$=".description"]').type('Support').blur();
+      cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".description"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
-      cy.get('eav-invoice-summary-panel').contains('Description is required').should('be.visible');
+      cy.get('wt-invoice-summary-panel').contains('Description is required').should('be.visible');
 
       // Delete the invalid item: error should disappear automatically.
-      cy.get('tbody tr').first().find('[data-eav-action="remove-item"]').click();
-      cy.get('eav-invoice-summary-panel').contains('Description is required').should('not.exist');
+      cy.get('tbody tr').first().find('[data-wt-action="remove-item"]').click();
+      cy.get('wt-invoice-summary-panel').contains('Description is required').should('not.exist');
     });
 
     it('clears validation error automatically when fixing fields', () => {
-      cy.get('[data-eav-field="customerName"]').clear().blur();
+      cy.get('[data-wt-field="customerName"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
-      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('be.visible');
+      cy.get('wt-invoice-summary-panel').contains('Customer name is required').should('be.visible');
 
       // Fix the field: error should disappear without clicking Finalize again.
-      cy.get('[data-eav-field="customerName"]').type('Fixed').blur();
-      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('not.exist');
+      cy.get('[data-wt-field="customerName"]').type('Fixed').blur();
+      cy.get('wt-invoice-summary-panel').contains('Customer name is required').should('not.exist');
     });
 
     it('advances the summary error banner to the next remaining validation error', () => {
-      cy.get('[data-eav-field="customerName"]').clear().blur();
-      cy.get('[data-eav-field="customerEmail"]').clear().blur();
+      cy.get('[data-wt-field="customerName"]').clear().blur();
+      cy.get('[data-wt-field="customerEmail"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
-      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('be.visible');
+      cy.get('wt-invoice-summary-panel').contains('Customer name is required').should('be.visible');
 
-      cy.get('[data-eav-field="customerName"]').type('Fixed').blur();
-      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('not.exist');
-      cy.get('eav-invoice-summary-panel').contains('Email is required').should('be.visible');
+      cy.get('[data-wt-field="customerName"]').type('Fixed').blur();
+      cy.get('wt-invoice-summary-panel').contains('Customer name is required').should('not.exist');
+      cy.get('wt-invoice-summary-panel').contains('Email is required').should('be.visible');
 
-      cy.get('[data-eav-field="customerEmail"]').type('billing@acme.com').blur();
-      cy.get('eav-invoice-summary-panel').contains('Email is required').should('not.exist');
+      cy.get('[data-wt-field="customerEmail"]').type('billing@acme.com').blur();
+      cy.get('wt-invoice-summary-panel').contains('Email is required').should('not.exist');
     });
   });
 
   describe('Finalized invoices history', () => {
     it('shows history table after finalizing', () => {
-      cy.get('[data-eav-field="customerName"]').clear().type('Acme');
+      cy.get('[data-wt-field="customerName"]').clear().type('Acme');
       cy.contains('button', 'Finalize Invoice').click();
 
       cy.contains('Finalized Invoices').should('be.visible');

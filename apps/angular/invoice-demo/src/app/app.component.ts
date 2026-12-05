@@ -1,6 +1,6 @@
-import { version as coreVersion } from '@aliifsoftware/eav-core/package.json';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { version as coreVersion } from '@welltaut/core/package.json';
 
 @Component({
   selector: 'app-root',
@@ -32,7 +32,7 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
                 />
               </svg>
             </div>
-            <span class="text-sm font-semibold text-foreground">EAV Invoice Demo</span>
+            <span class="text-sm font-semibold text-foreground">WellTaut Invoice Demo</span>
             <nav class="ml-3 flex items-center gap-1">
               <a
                 data-cy="view-demo"
@@ -102,7 +102,7 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
           class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-12 flex items-center justify-between"
         >
           <span class="text-xs text-muted"
-            >Built with EAV Angular &middot; {{ currentYear }} &middot; MIT License</span
+            >Built with WellTaut Angular &middot; {{ currentYear }} &middot; MIT License</span
           >
           <span class="text-xs font-mono text-muted">v{{ coreVersion }}</span>
         </div>

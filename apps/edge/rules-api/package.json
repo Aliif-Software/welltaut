@@ -1,5 +1,5 @@
 {
-  "name": "@aliifsoftware/edge-rules-api",
+  "name": "@welltaut/edge-rules-api",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,7 +14,7 @@
     "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build"
   },
   "dependencies": {
-    "@aliifsoftware/eav-core": "workspace:^",
+    "@welltaut/core": "workspace:^",
     "hono": "^4.7.0"
   },
   "devDependencies": {

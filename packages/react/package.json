@@ -1,7 +1,7 @@
 {
-	"name": "@aliifsoftware/eav-react",
-	"version": "0.1.0-rc.6",
-	"description": "React hooks, form context, and headless field primitives for @aliifsoftware/eav-core",
+	"name": "@welltaut/react",
+	"version": "0.1.0-rc.8",
+	"description": "React hooks, form context, and headless field primitives for @welltaut/core",
 	"sideEffects": [
 		"*.css"
 	],
@@ -37,7 +37,7 @@
 		"prepack": "node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\""
 	},
 	"keywords": [
-		"eav",
+		"welltaut",
 		"react",
 		"hooks",
 		"forms",
@@ -48,7 +48,7 @@
 	"author": "Aliif Software (Waanfeetan LLC)",
 	"license": "MIT",
 	"dependencies": {
-		"@aliifsoftware/eav-core": "workspace:^"
+		"@welltaut/core": "workspace:^"
 	},
 	"peerDependencies": {
 		"react": "^18.0.0 || ^19.0.0"
@@ -72,13 +72,13 @@
 	},
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/Aliif-Software/Eav",
+		"url": "https://github.com/Aliif-Software/welltaut",
 		"directory": "packages/react"
 	},
 	"bugs": {
-		"url": "https://github.com/Aliif-Software/Eav/issues"
+		"url": "https://github.com/Aliif-Software/welltaut/issues"
 	},
-	"homepage": "https://github.com/Aliif-Software/Eav#readme",
+	"homepage": "https://github.com/Aliif-Software/welltaut#readme",
 	"publishConfig": {
 		"access": "public",
 		"tag": "rc"

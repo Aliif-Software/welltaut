@@ -4,7 +4,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import type { FinalizedInvoice } from './invoice.models';
 
 @Component({
-  selector: 'eav-invoice-history-table',
+  selector: 'wt-invoice-history-table',
   standalone: true,
   imports: [DatePipe, DecimalPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,

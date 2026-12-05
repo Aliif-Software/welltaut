@@ -18,7 +18,7 @@ const allowedSources = [
 ];
 
 const parts = [
-  '# EAV Engine, consolidated source for language models',
+  '# WellTaut, consolidated source for language models',
   '',
   'This file concatenates the public documentation of this repository. It is generated from the Markdown sources listed below.',
   '',

@@ -1,33 +1,35 @@
-# EAV Engine, consolidated source for language models
+# WellTaut, consolidated source for language models
 
 This file concatenates the public documentation of this repository. It is generated from the Markdown sources listed below.
 
 ## Source: README.md
 
-# EAV
+# WellTaut
 
-Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
+Deterministic calculation, validation, and visibility for schema-driven forms and APIs.
 
-[![CI](https://github.com/aliif-software/Eav/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/Eav/actions/workflows/ci.yml)
+[![CI](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml)
 
-EAV evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor). `@aliifsoftware/eav-core` has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
-
-**What this is not:** Despite the name, EAV is a client, server, and edge computation and form-logic rules runtime, not an SQL or database Entity-Attribute-Value schema library. See [Comparison with Alternatives](./docs/COMPARISON.md) for how it compares to `json-logic-js`, `expr-eval`, `HyperFormula`, and plain form libraries.
+- Evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor).
+- Runs with zero runtime dependencies in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat` (`@welltaut/core` and `welltaut`).
+- Uses uniform `Wt*`, `wt-*`, and `WT_*` naming across code symbols, component selectors, CSS custom properties, DOM attributes, and protocol error codes in `@welltaut/core`, `welltaut`, `@welltaut/react`, and `@welltaut/angular`.
+- Compares against `json-logic-js`, `expr-eval`, `HyperFormula`, and plain form libraries in [Comparison with Alternatives](./docs/COMPARISON.md).
 
 ## Packages
 
 | Package | Description |
 |---------|-------------|
-| [`@aliifsoftware/eav-core`](./packages/core) | Zero-dependency computation and rules runtime: AST parser, incremental DAG, transactional state updates, schema transform, validation, tracing, static schema linter, undo/redo history, and state migrations |
-| [`@aliifsoftware/eav-angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, SSR-safe form-scoped DI (`provideEavForm`, `provideEavEngine`), and custom field renderer registry (`provideEavFieldRenderers`) |
-| [`@aliifsoftware/eav-react`](./packages/react) | React 18/19 hooks (`useEavEngine`, `useEavField`, `useEavCollection`, `useEavHistory`), `<EavForm>` context, recursive `<EavNode>`, pluggable field `renderers`, and headless `<EavCollection>` |
+| [`@welltaut/core`](./packages/core) | Zero-dependency computation and rules runtime: AST parser, incremental DAG, transactional state updates, schema transform, validation, tracing, static schema linter, undo/redo history, and state migrations |
+| [`welltaut`](./packages/welltaut) | Unscoped convenience package re-exporting `@welltaut/core` |
+| [`@welltaut/angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, SSR-safe form-scoped DI (`provideWtForm`, `provideWtEngine`), and custom field renderer registry (`provideWtFieldRenderers`) |
+| [`@welltaut/react`](./packages/react) | React 18/19 hooks (`useWtEngine`, `useWtField`, `useWtCollection`, `useWtHistory`), `<WtForm>` context, recursive `<WtNode>`, pluggable field `renderers`, and headless `<WtCollection>` |
 
-## Quick Start (`@aliifsoftware/eav-core`)
+## Quick Start (`@welltaut/core`)
 
 ```typescript
-import { CommandOrigin, CommandType, EavEngine, TimeZone } from '@aliifsoftware/eav-core';
+import { CommandOrigin, CommandType, WtEngine, TimeZone } from '@welltaut/core';
 
-const engine = new EavEngine({
+const engine = new WtEngine({
   clock: () => Date.UTC(2026, 2, 15, 12, 0, 0),
   timeZone: TimeZone.Utc,
   idGenerator: () => 'tx-1',
@@ -53,8 +55,8 @@ Custom functions must be registered before calling `compile()`.
 
 ## Determinism and Replay Contract
 
-- `EavEngine` accepts `EngineOptions` (`blackboard`, `registry`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `logger`, `defaultPrecision`).
-- `timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). Browser apps that need local calendar dates can pass `Intl.DateTimeFormat().resolvedOptions().timeZone`.
+- `WtEngine` accepts `EngineOptions` (`blackboard`, `registry`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `logger`, `defaultPrecision`).
+- `timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `WtProtocolError` with `ErrorCode.InvalidTimeZone`). Browser apps that need local calendar dates can pass `Intl.DateTimeFormat().resolvedOptions().timeZone`.
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values (including `transactionId` and `timestamp`) and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `TODAY()` reads from the configured `clock` and formats `YYYY-MM-DD` in the configured `timeZone` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock changes; bind an explicit date input field (such as `effectiveDate`) when you want reactive date updates.
 - Functions declare optional `pure?: boolean` metadata (default `true`; built-in `TODAY` is `pure: false`). `pure` is an author-declared static-analysis contract; the engine trusts the declaration and does not change runtime scheduling, dependency tracking, or caching based on `pure`.
@@ -65,10 +67,10 @@ Custom functions must be registered before calling `compile()`.
 JavaScript numbers use IEEE-754 binary floating-point by default (`0.1 + 0.2 === 0.30000000000000004`). For financial, tax, or currency schemas, opt into fixed-point decimal arithmetic:
 
 ```typescript
-import { EavEngine, PrecisionMode } from '@aliifsoftware/eav-core';
+import { WtEngine, PrecisionMode } from '@welltaut/core';
 
 // Apply fixed-point decimal math to every field by default (fields can still override per path)
-const engine = new EavEngine({
+const engine = new WtEngine({
   defaultPrecision: PrecisionMode.Decimal,
 });
 engine.compile({
@@ -87,15 +89,15 @@ engine.compile({
 
 ## Benchmarks and Scale
 
-Incremental reverse-edge tracking, indexed visibility (`HiddenValueBehavior.Omit` and `Reset`), scoped dependency evaluation, and two-tier transaction savepoints keep single-field updates proportional to affected nodes rather than total schema size.
-
-Run `pnpm run benchmark:report` locally to reproduce latency percentiles, evaluated node counts, and heap deltas up to 50,000 fields and 10,000 collection rows. See [Benchmarks](./docs/BENCHMARKS.md) for measured results.
+- Keeps single-field updates proportional to affected nodes rather than total schema size through incremental reverse-edge tracking, indexed visibility (`HiddenValueBehavior.Omit` and `Reset`), scoped dependency evaluation, and two-tier transaction savepoints.
+- Run `pnpm run benchmark:report` locally to reproduce latency percentiles, evaluated node counts, and heap deltas up to 50,000 fields and 10,000 collection rows.
+- See [Benchmarks](./docs/BENCHMARKS.md) for measured results.
 
 ## Edge, Server, and UI Reference Apps
 
 All three invoice reference apps execute the same authoring schema from [`apps/shared/invoice-schema.ts`](./apps/shared/invoice-schema.ts):
 
-- **Cloudflare Workers + Hono (`apps/edge/rules-api`)**: stateless `POST /evaluate` and `POST /explain` JSON API running `@aliifsoftware/eav-core` on Workers with no `nodejs_compat` flag. See [`apps/edge/rules-api/README.md`](./apps/edge/rules-api/README.md).
+- **Cloudflare Workers + Hono (`apps/edge/rules-api`)**: stateless `POST /evaluate` and `POST /explain` JSON API running `@welltaut/core` on Workers with no `nodejs_compat` flag. See [`apps/edge/rules-api/README.md`](./apps/edge/rules-api/README.md).
 - **Angular 22 Demo (`apps/angular/invoice-demo`)**: start with `pnpm run demo:angular` on `http://localhost:4200`. Non-DOM Angular SSR compatibility is verified in [`packages/angular/tests/ssr.spec.ts`](./packages/angular/tests/ssr.spec.ts).
 - **React 19 Demo (`apps/react/invoice-demo`)**: start with `pnpm run demo:react` on `http://localhost:4201`.
 
@@ -103,14 +105,14 @@ All three invoice reference apps execute the same authoring schema from [`apps/s
 
 ```typescript
 import { Component } from '@angular/core';
-import { EavFormComponent, EavNodeComponent, provideEavForm } from '@aliifsoftware/eav-angular/runtime';
+import { WtFormComponent, WtNodeComponent, provideWtForm } from '@welltaut/angular/runtime';
 
 @Component({
   standalone: true,
-  imports: [EavFormComponent, EavNodeComponent],
-  providers: provideEavForm(),
+  imports: [WtFormComponent, WtNodeComponent],
+  providers: provideWtForm(),
   template: `
-    <eav-form [schema]="schema" />
+    <wt-form [schema]="schema" />
   `,
 })
 export class InvoiceComponent {
@@ -129,48 +131,52 @@ See [`packages/angular/README.md`](./packages/angular/README.md) for signal sele
 ### React Usage
 
 ```tsx
-import { EavField, EavForm } from '@aliifsoftware/eav-react';
+import { WtField, WtForm } from '@welltaut/react';
 
 export function PriceForm() {
   return (
-    <EavForm
+    <WtForm
       schema={{ price: { value: 10 }, total: { rule: 'price * 2' } }}
-      onValidSubmit={(eav) => console.log(eav.exportState())}
+      onValidSubmit={(wt) => console.log(wt.exportState())}
     >
-      <EavField path="price" type="number" label="Price" />
-      <EavField path="total" type="computed" label="Total" />
-    </EavForm>
+      <WtField path="price" type="number" label="Price" />
+      <WtField path="total" type="computed" label="Total" />
+    </WtForm>
   );
 }
 ```
 
-See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<EavCollection>`, custom `renderers`, and `@aliifsoftware/eav-react/styles.css`.
-
-Visibility rules require an explicit `onHide` policy. Empty number inputs commit `null`, and arithmetic on `null` fails with `EVAL_NULL_OPERAND` unless you use `COALESCE`.
+- See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<WtCollection>`, custom `renderers`, and `@welltaut/react/styles.css`.
+- Visibility rules require an explicit `onHide` policy (`omit`, `preserve`, or `reset`).
+- Empty number inputs commit `null`, and arithmetic on `null` fails with `EVAL_NULL_OPERAND` unless you use `COALESCE`.
 
 ## API Stability and Compatibility
 
-Current release line: `0.1.0-rc.6` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+- Current release line: `0.1.0-rc.8` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`).
+- Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers
 
 | Tier | Surfaces |
 |------|----------|
-| Stable | `EavEngine` (`compile`, `dispatch`, `batch`, `execute`, `preview`, `subscribe`), `ChangeSet`, `ActionCommand`, `exportState`, `importState`, collection row identity, `ErrorCode`, `PrecisionMode`, `HiddenValueBehavior` |
-| Likely stable | `EavValidation`, `AsyncValidationService`, `EngineHistory`, `SchemaTransform`, `applyMigrations`, `lintSchema`, Angular and React adapters |
-| Experimental | `EavPlugin` lifecycle hooks, `EngineOptions.onTrace` trace payload details |
+| Stable | `WtEngine` (`compile`, `dispatch`, `batch`, `execute`, `preview`, `subscribe`), `ChangeSet`, `ActionCommand`, `exportState`, `importState`, collection row identity, `ErrorCode`, `PrecisionMode`, `HiddenValueBehavior` |
+| Likely stable | `WtValidation`, `AsyncValidationService`, `EngineHistory`, `SchemaTransform`, `applyMigrations`, `lintSchema`, Angular and React adapters |
+| Experimental | `WtPlugin` lifecycle hooks, `EngineOptions.onTrace` trace payload details |
 
 ### Packaging Note
 
-All three packages publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps, with `"type": "commonjs"` kept for CommonJS compatibility alongside native ESM imports. Both formats are verified on every build by `pnpm run verify:pack`.
+- `@welltaut/core`, `@welltaut/angular`, and `@welltaut/react` publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
+- `welltaut` provides matching ESM (`index.mjs`) and CommonJS (`index.js`) entrypoints at its package root.
+- All four packages keep `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports.
+- Every build checks both ESM and CommonJS formats via `pnpm run verify:pack`.
 
 | Target | Supported Versions |
 |--------|--------------------|
-| Node.js (`@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, `@aliifsoftware/eav-react`) | `^24.15.0 \|\| ^26.0.0` |
-| Edge / Browser Runtimes (`@aliifsoftware/eav-core`) | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
+| Node.js (`@welltaut/core`, `@welltaut/angular`, `@welltaut/react`) | `^24.15.0 \|\| ^26.0.0` |
+| Edge / Browser Runtimes (`@welltaut/core`) | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
 | TypeScript | `5.x` / `6.x` (strict mode) |
-| Angular (`@aliifsoftware/eav-angular`) | `^22.0.0` (Signal Forms, partial Ivy) |
-| React (`@aliifsoftware/eav-react`) | `^18.0.0 \|\| ^19.0.0` |
+| Angular (`@welltaut/angular`) | `^22.0.0` (Signal Forms, partial Ivy) |
+| React (`@welltaut/react`) | `^18.0.0 \|\| ^19.0.0` |
 
 ## Workspace Scripts
 
@@ -179,7 +185,7 @@ pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4201
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
 pnpm run test              # Run unit and integration tests across packages, edge API, and React invoice demo
-pnpm run benchmark         # Run @aliifsoftware/eav-core and @aliifsoftware/eav-react smoke benchmarks
+pnpm run benchmark         # Run @welltaut/core and @welltaut/react smoke benchmarks
 pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
 pnpm run build             # Build all packages and apps
 ```
@@ -193,6 +199,7 @@ apps/edge/rules-api                Cloudflare Workers + Hono stateless rules API
 apps/angular/invoice-demo          Angular 22 invoice demo application
 apps/react/invoice-demo            React 19 invoice demo application
 packages/core                      Zero-dependency deterministic computation and rules runtime
+packages/welltaut                  Unscoped convenience package re-exporting @welltaut/core
 packages/angular                   Angular Signal Forms adapter and field registry
 packages/react                     React hooks, form context, and headless primitives
 ```
@@ -215,7 +222,7 @@ MIT - see [LICENSE](./LICENSE).
 
 ## Source: DESIGN.md
 
-# EAV Engine design contract
+# WellTaut design contract
 
 This file records the permanent design rules, settled contracts, and verified invariants for this
 repository. If a change conflicts with this file, update this file in the same change and explain
@@ -284,11 +291,11 @@ an entry here, update this table first.
 | Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine.ts` |
 | Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine.ts` (`beginFrameSavepoint`, `rollbackFrameSavepoint`, `restoreStateBackup`), `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
 | Incremental DAG | `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and runs index-pointer Kahn topological sorting over affected nodes only. `explain()` reads `getDependents()` directly. | `packages/core/src/graph/dependency-graph.ts` (`getDependents`, `getExecutionPlan`), `packages/core/tests/dependency-graph.spec.ts` |
-| Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/eav-validation.ts` |
+| Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/wt-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
-| React number draft | `EavInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/eav-input-field.tsx` (`rawDraft`) |
+| React number draft | `WtInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/wt-input-field.tsx` (`rawDraft`) |
 | Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys (no `0..length-1` holes) and propagates the first errored item node (`EvalError`), matching direct identifier lookups. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
-| UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/eav-collection.component.ts`, `packages/react/src/use-eav-collection.ts` |
+| UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/wt-collection.component.ts`, `packages/react/src/use-wt-collection.ts` |
 | React version bump | `bumpEngineVersion()` uses a WeakMap. | `packages/react/src/engine-version.ts` (`bumpEngineVersion`) |
 
 ## 4. Settled contracts
@@ -331,7 +338,7 @@ type FunctionDefinition =
 ```
 
 - There are no `arity: number | 'variadic'` overloads.
-- `pure` defaults to `true` when omitted on `FunctionDefinition` and `EavFunctionRegistration`.
+- `pure` defaults to `true` when omitted on `FunctionDefinition` and `WtFunctionRegistration`.
   `todayDefinition` is marked `pure: false`. `pure` is an author-declared static-analysis contract
   indicating whether a function depends on hidden external or contextual state. The engine trusts
   the declaration and does not alter runtime scheduling, dependency tracking, or caching based on
@@ -352,7 +359,7 @@ type FunctionDefinition =
   `timeZone` is `'UTC'`, `TODAY()` uses a fast UTC date path; for other IANA time zones it uses
   `Intl.DateTimeFormat`. Browser callers that want local dates pass
   `Intl.DateTimeFormat().resolvedOptions().timeZone`. Invalid `timeZone` values throw
-  `EavProtocolError` with `EAV_INVALID_TIME_ZONE` at engine construction.
+  `WtProtocolError` with `WT_INVALID_TIME_ZONE` at engine construction.
 - `MIN` and `MAX` accept nested arrays from wildcard paths and skip `null` operands. `CONTAINS`
   accepts `(string, string)` for substring checks and `(array, value)` for membership.
 - The evaluator checks arity once before dispatch, then branches on `mode`.
@@ -381,10 +388,10 @@ interface ReadonlyEngineView {
   explain(path: string): FieldExplanation;
 }
 
-interface EavPlugin {
+interface WtPlugin {
   readonly name: string;
   init(view: ReadonlyEngineView): void;
-  onCompile?(schema: EavSchema, view: ReadonlyEngineView): void;
+  onCompile?(schema: WtSchema, view: ReadonlyEngineView): void;
   deriveCommands?(command: ActionCommand, view: ReadonlyEngineView): readonly ActionCommand[];
   afterTransaction?(changeSet: ChangeSet, view: ReadonlyEngineView): void;
   onDestroy(): void;
@@ -395,7 +402,7 @@ interface EavPlugin {
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
 - `EngineHistory` checks `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty so value-less collection edits checkpoint without recording duplicate snapshots on metadata-only visibility flips.
-- `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, and `schemaVersion` if compilation throws (and Angular `EavEngineService.compile()` swaps the compiled engine only after candidate compilation succeeds).
+- `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, and `schemaVersion` if compilation throws (and Angular `WtEngineService.compile()` swaps the compiled engine only after candidate compilation succeeds).
 - `batch()`, `execute()`, `compile()`, `importState()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
@@ -419,7 +426,7 @@ interface FieldVisibilityRule {
 - Visibility is evaluated from raw blackboard values. Rule recomputation reads effective values
   through a scoped evaluation context built from the field's dependencies rather than cloning the
   full blackboard on every recomputed field.
-- `EavEngine` pre-indexes fields configured with `HiddenValueBehavior.Omit` and
+- `WtEngine` pre-indexes fields configured with `HiddenValueBehavior.Omit` and
   `HiddenValueBehavior.Reset` during `compile()` and keeps both indexes updated on `PatchMetadata`,
   `AppendItem`, and `RemoveItem`. Neither visibility masking nor hidden resets scan
   `Object.entries(schema)`. Committed visibility for visibility-bearing fields is cached in
@@ -439,20 +446,20 @@ interface FieldVisibilityRule {
 
 ### 4.6 Validation and submit
 
-- Validation is implemented by composition via `EavValidation(engine)` rather than subclassing
-  `EavEngine`. `EavEngine` exposes zero `protected` members and provides a narrow internal
+- Validation is implemented by composition via `WtValidation(engine)` rather than subclassing
+  `WtEngine`. `WtEngine` exposes zero `protected` members and provides a narrow internal
   symbol seam (`ENGINE_INTERNAL_HOST` in `packages/core/src/core/engine-internal.ts`) for lifecycle
   observation and read-only field expression evaluation. `AsyncValidationService` attaches to an
-  `EavValidation` instance (`new AsyncValidationService(validation)`).
+  `WtValidation` instance (`new AsyncValidationService(validation)`).
 - Core runtime responsibilities are split across `TransactionFrameManager` (`transaction.ts`),
   `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore`
   (`visibility-runtime.ts`), `engine-compiler.ts`, `engine-evaluation.ts`, and
-  `engine-state-io.ts` so `EavEngine` stays an orchestrator.
+  `engine-state-io.ts` so `WtEngine` stays an orchestrator.
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
   `schema-linter.ts`.
-- `<EavForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
+- `<WtForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
 - `validateAll()` stays synchronous and returns `readonly ValidationResult[]`. `validatePaths(paths)` and
   `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
@@ -460,14 +467,14 @@ interface FieldVisibilityRule {
   `field.precision` or `EngineOptions.defaultPrecision`). All returned `ValidationResult`,
   `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots are
   deeply frozen so caller mutations cannot corrupt cached validation state or form readiness.
-- `EavValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
+- `WtValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
   dependencies, visibility dependencies, and wildcard prefixes (`ENGINE_INTERNAL_HOST.getReadonlySchema()`
   avoids cloning `this.schema`). On `onBeforeEmit(changeSet)`, only dirty validated paths touched by
   changes, deletions, errors, or visibility flips are recomputed before notifying listeners with merged
   results, while `validateField()`, `validateAll()`, and `getValidationResults()` keep full results
   current.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
-  `<EavForm>` awaits that result and gates `onValidSubmit` on `summary.ready`.
+  `<WtForm>` awaits that result and gates `onValidSubmit` on `summary.ready`.
 - `ValidationSummary` contains `readonly valid`, `readonly ready`, `readonly results: readonly ValidationResult[]`,
   `readonly errorsByPath: Readonly<Record<string, readonly string[]>>`, and
   `readonly evaluationErrors: Readonly<Record<string, Readonly<EvalError>>>`.
@@ -483,7 +490,7 @@ interface FieldVisibilityRule {
 - `DependencyGraph` maintains incremental reverse edge indexes alongside `staticEdges` and
   `dynamicEdges` across `register()`, `unregister()`, `replaceWildcardEdges()`,
   `clearDynamicEdgesForPrefix()`, `resetDynamic()`, and `clone()`.
-- `IDependencyGraph` requires `getDependents(path: string): string[]`. `EavEngine.explain(path)`
+- `IDependencyGraph` requires `getDependents(path: string): string[]`. `WtEngine.explain(path)`
   uses the graph reverse index instead of scanning all `compiledFields`.
 - `getExecutionPlan(changedPaths)` traverses only the affected subgraph and runs Kahn topological
   sort with an index pointer instead of `Array.prototype.shift()`, keeping execution planning
@@ -494,26 +501,26 @@ interface FieldVisibilityRule {
 
 ### 4.8 React adapter (React 18 and 19)
 
-- `useEavEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
+- `useWtEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
   calling `registerEngineValidation()` only) and guards initial extension registration and
-  `initialSchema` compilation with a module-level `WeakSet<EavEngine>` (`initializedEngines`). Under
+  `initialSchema` compilation with a module-level `WeakSet<WtEngine>` (`initializedEngines`). Under
   `<StrictMode>`, `plugin.init()` and `plugin.onCompile()` execute once on the surviving instance with
   zero `useEffect` hooks, preserving React 19 `<Activity mode="hidden">` safety.
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
-- Render children directly inside `EavFormContext.Provider`. Do not mutate React context refs during render.
-- `<EavNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.
-- One headless `useEavField` return shape. All field components wire `onInteract` and `onBlur`.
-- Use only `--eav-*` tokens in component code. Do not put color literals in components. Define the
-  values once in the exported `@aliifsoftware/eav-react/styles.css`. `apps/shared/theme.css` aliases
-  `--eav-*` explicitly.
+- Render children directly inside `WtFormContext.Provider`. Do not mutate React context refs during render.
+- `<WtNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.
+- One headless `useWtField` return shape. All field components wire `onInteract` and `onBlur`.
+- Use only `--wt-*` tokens in component code. Do not put color literals in components. Define the
+  values once in the exported `@welltaut/react/styles.css`. `apps/shared/theme.css` aliases
+  `--wt-*` explicitly.
 
 ### 4.9 History and migrations
 
 - `applyMigrations()` stays pure. `EngineHistory.migrate(policy)` takes one `MigrationPolicy`:
   `{ kind: MigrationPolicyKind.Clear }` or `{ kind: MigrationPolicyKind.Transform, transform }`.
   Adapters reuse the exported `MigrationPolicy` type instead of restating the union.
-- `undo()` and `redo()` reject calls inside an active batch (`EAV_UNDO_INSIDE_BATCH`,
-  `EAV_REDO_INSIDE_BATCH`) or during `emit()` (`REENTRANT_TRANSACTION`). They update stacks before
+- `undo()` and `redo()` reject calls inside an active batch (`WT_UNDO_INSIDE_BATCH`,
+  `WT_REDO_INSIDE_BATCH`) or during `emit()` (`REENTRANT_TRANSACTION`). They update stacks before
   `importState()` and restore prior stacks if `importState()` throws.
 - `importState()` marks `TransactionFrameSavepoint.importedState` inside `batch()` and propagates it
   through nested frame merges; `runTransaction()` fires `EngineLifecycleObserver.onAfterImportCommit()`
@@ -561,8 +568,8 @@ interface FieldVisibilityRule {
 
 ### 4.11 Determinism and injectable runtime sources
 
-- `EavEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, `maxCollectionRows`, `maxTotalCollectionRows`, `maxCollectionIndex`, `maxDerivedCommands`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `EavEngine` and `EavValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
-- `EavEngine.getBlackboard()`, `IEavEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and Angular `EavEngineService.getBlackboard()` return `ReadonlyBlackboard` (`get` and `snapshot`), backed at runtime by `createReadOnlyBlackboardView()` returning deeply frozen cloned `ValueNode` objects. `EavEngine.getFunctionRegistry()` returns a cached, frozen `IFunctionRegistryView` facade, and `FunctionRegistry.register()` freezes each stored `FunctionDefinition` and its `arity`. Internal runtime helpers (`collection-runtime`, `state-io`, and `visibility-runtime`) remain module-scoped and are not exported from the public `@aliifsoftware/eav-core` barrel.
+- `WtEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, `maxCollectionRows`, `maxTotalCollectionRows`, `maxCollectionIndex`, `maxDerivedCommands`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `WtEngine` and `WtValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
+- `WtEngine.getBlackboard()`, `IWtEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and Angular `WtEngineService.getBlackboard()` return `ReadonlyBlackboard` (`get` and `snapshot`), backed at runtime by `createReadOnlyBlackboardView()` returning deeply frozen cloned `ValueNode` objects. `WtEngine.getFunctionRegistry()` returns a cached, frozen `IFunctionRegistryView` facade, and `FunctionRegistry.register()` freezes each stored `FunctionDefinition` and its `arity`. Internal runtime helpers (`collection-runtime`, `state-io`, and `visibility-runtime`) remain module-scoped and are not exported from the public `@welltaut/core` barrel.
 - `AsyncValidationService` enforces a per-request execution `timeoutMs` (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`, `0` to disable; started after debounce) through a single `finalized`-guarded exit path so hung validators abort, record a single timeout failure notification, settle `validateAsync()` and `getValidationSummary()`, and discard late completions or external-cancellation races.
 - `clock` and `idGenerator` flow into `TransactionCoordinator`, `generateTransactionId()`, and
   `emptyChangeSet()`. `clock` and `timeZone` flow into `Evaluator` and `decimalEvaluator`.
@@ -587,14 +594,14 @@ interface FieldVisibilityRule {
   without overwriting the outer frame's pre-outer value baselines. Inner rollbacks restore only the
   inner frame, and an outer failure still rolls back value and structural changes committed by inner
   frames.
-- `EavEngine.preview(commands)` runs commands inside an isolated transaction frame (including plugin
+- `WtEngine.preview(commands)` runs commands inside an isolated transaction frame (including plugin
   `deriveCommands`, dependent recomputation, hidden resets, and `visibilityChanges`), builds the
   resulting `ChangeSet` without writing to `blackboard`, and rolls back the frame completely in
   `finally`. `preview()` does not consume `idGenerator`, leak `rowKeySeq`, mutate `visibilityCache`,
   emit to subscribers or `EngineHistory`, invoke plugin `afterTransaction`, emit `onTrace`, or
   cancel in-flight async validations. Calling `preview()` during `emit()` throws
   `REENTRANT_TRANSACTION`, and calling it inside an active transaction throws
-  `EAV_TRANSACTION_ALREADY_ACTIVE`.
+  `WT_TRANSACTION_ALREADY_ACTIVE`.
 
 ### 4.13 Structured evaluation diagnostics and trace hook
 
@@ -625,25 +632,25 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
 | `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
-| `EAV_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
-| `EAV_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
-| `EAV_RECOMPILE_INSIDE_BATCH` | `EavEngine.compile()` is called while a `batch()` transaction is open. |
-| `EAV_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
-| `EAV_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
-| `EAV_SCHEMA_VERSION_MISMATCH` | `importState()` receives a snapshot whose defined `schemaVersion` differs from `engine.getSchemaVersion()` without `{ allowSchemaVersionMismatch: true }`. |
-| `EAV_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `EavEngine.preview()` is called while a transaction is active. |
-| `EAV_NO_ACTIVE_TRANSACTION` | Transaction operation is called without an active transaction. |
-| `EAV_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |
-| `EAV_REGISTRY_FROZEN` | A function is registered after `compile()` froze the function registry. |
-| `EAV_DUPLICATE_FUNCTION` | A function name is registered twice. |
-| `EAV_INVALID_VALIDATOR_NAME` | A custom validator is registered with an empty name. |
-| `EAV_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
-| `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
-| `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option. |
-| `EAV_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
-| `EAV_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
-| `EAV_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
-| `EAV_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or `preview()`. |
+| `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
+| `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
+| `WT_RECOMPILE_INSIDE_BATCH` | `WtEngine.compile()` is called while a `batch()` transaction is open. |
+| `WT_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
+| `WT_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
+| `WT_SCHEMA_VERSION_MISMATCH` | `importState()` receives a snapshot whose defined `schemaVersion` differs from `engine.getSchemaVersion()` without `{ allowSchemaVersionMismatch: true }`. |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `WtEngine.preview()` is called while a transaction is active. |
+| `WT_NO_ACTIVE_TRANSACTION` | Transaction operation is called without an active transaction. |
+| `WT_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |
+| `WT_REGISTRY_FROZEN` | A function is registered after `compile()` froze the function registry. |
+| `WT_DUPLICATE_FUNCTION` | A function name is registered twice. |
+| `WT_INVALID_VALIDATOR_NAME` | A custom validator is registered with an empty name. |
+| `WT_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
+| `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
+| `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option. |
+| `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
+| `WT_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
+| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
+| `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or `preview()`. |
 
 ## 5. Working agreements
 
@@ -659,7 +666,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
   (`apps/edge/rules-api`).
 - Packaging: `scripts/verify-pack.mjs` checks package exports, the React stylesheet export, the
   absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It also
-  packs `@aliifsoftware/eav-core`, installs the tarball in an isolated temporary directory, and runs
+  packs `@welltaut/core`, installs the tarball in an isolated temporary directory, and runs
   a consumer smoke check there. React and Angular keep in-repo smoke checks because of their peer
   dependencies.
 - Docs: when a contract changes, update `API.md`, `docs`, and `CHANGELOG.md` in the same change.
@@ -668,14 +675,14 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 
 # API Reference
 
-## `@aliifsoftware/eav-core`
+## `@welltaut/core`
 
-### `EavEngine`
+### `WtEngine`
 
 Computation engine for rule compilation, dependency tracking, and transactional state updates.
 
 ```typescript
-class EavEngine implements IEavEngine, IExecutionEngine {
+class WtEngine implements IWtEngine, IExecutionEngine {
   constructor(options?: EngineOptions)
 
   registerFunction(
@@ -684,17 +691,17 @@ class EavEngine implements IEavEngine, IExecutionEngine {
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
   ): void
-  compile(schema: EavSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void
+  compile(schema: WtSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void
   dispatch(command: ActionCommand): ChangeSet
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet
   execute(commands: ActionCommand[]): ChangeSet
   preview(commands: ActionCommand[]): ChangeSet
   subscribe(listener: (cs: ChangeSet) => void): () => void
-  registerPlugin(plugin: EavPlugin): void
+  registerPlugin(plugin: WtPlugin): void
   destroy(): void
 
   getBlackboard(): ReadonlyBlackboard
-  getSchema(): EavSchema
+  getSchema(): WtSchema
   getSchemaRevision(): number
   getSchemaVersion(): string | undefined
   getFunctionRegistry(): IFunctionRegistryView
@@ -745,23 +752,23 @@ interface FunctionRegistrationOptions {
 
 Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, `FunctionName`, `TimeZone`, `DateConstant`, `EvalPhase`, and `SchemaLintCode` constants instead of raw strings.
 
-- `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` (`PrecisionMode.Standard` or `PrecisionMode.Decimal`) for fields without an explicit `field.precision` (for example `PrecisionMode.Decimal` for financial schemas). Individual fields can still override with explicit `field.precision`. Unannotated rule fields (`field.precision === undefined`) automatically promote to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal`, while honoring explicit `PrecisionMode.Standard` opt-outs. Wildcard promotion scans all matching concrete rows for unannotated rule or overridden columns (independent of declaration order) and falls back to the nearest concrete collection's `itemSchema` before the normalized root template when no concrete rows match. `EavEngine.getSchemaRevision()` returns a counter incremented on every schema entry change (used by adapters for zero-clone schema caching), and `EavEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
-- `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
-- `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `EavFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. `pure` is an author-declared static-analysis contract indicating whether a function depends on hidden external or contextual state; the engine trusts the declaration and does not alter runtime scheduling, dependency tracking, or caching based on `pure`.
+- `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` (`PrecisionMode.Standard` or `PrecisionMode.Decimal`) for fields without an explicit `field.precision` (for example `PrecisionMode.Decimal` for financial schemas). Individual fields can still override with explicit `field.precision`. Unannotated rule fields (`field.precision === undefined`) automatically promote to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal`, while honoring explicit `PrecisionMode.Standard` opt-outs. Wildcard promotion scans all matching concrete rows for unannotated rule or overridden columns (independent of declaration order) and falls back to the nearest concrete collection's `itemSchema` before the normalized root template when no concrete rows match. `WtEngine.getSchemaRevision()` returns a counter incremented on every schema entry change (used by adapters for zero-clone schema caching), and `WtEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
+- `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `WtProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
+- `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `WtFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. `pure` is an author-declared static-analysis contract indicating whether a function depends on hidden external or contextual state; the engine trusts the declaration and does not alter runtime scheduling, dependency tracking, or caching based on `pure`.
 - `EngineOptions.onTrace` is an opt-in per-transaction profiling callback. `durationMs` uses wall-clock `performance.now()` (not `EngineOptions.clock`), and `onTrace` never mutates state or affects `ChangeSet` equality. When omitted, tracing performs zero allocations and zero timing calls.
-- `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal listener or trace error logs across `EavEngine` and `EavValidation` (pass `{}` for silent logging). `EngineOptions.blackboard` and `EngineOptions.registry` override the default `InMemoryBlackboard` and per-engine `FunctionRegistry.createWithBuiltins()`.
-- `preview(commands)` evaluates `commands` inside an isolated transaction frame (including plugin `deriveCommands`, dependent recomputation, `HiddenValueBehavior.Reset` cascades, and incremental `visibilityChanges`), returns the resulting `ChangeSet`, and rolls back completely without writing to the blackboard, mutating `visibilityCache` or `rowKeySeq`, consuming `idGenerator`, notifying subscribers or `EngineHistory`, invoking `afterTransaction` or `onTrace`, or cancelling in-flight async validations. Calling `preview()` during `emit()` throws `EavProtocolError` with `ErrorCode.ReentrantTransaction`, and calling it inside an active transaction throws `ErrorCode.TransactionAlreadyActive`.
+- `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal listener or trace error logs across `WtEngine` and `WtValidation` (pass `{}` for silent logging). `EngineOptions.blackboard` and `EngineOptions.registry` override the default `InMemoryBlackboard` and per-engine `FunctionRegistry.createWithBuiltins()`.
+- `preview(commands)` evaluates `commands` inside an isolated transaction frame (including plugin `deriveCommands`, dependent recomputation, `HiddenValueBehavior.Reset` cascades, and incremental `visibilityChanges`), returns the resulting `ChangeSet`, and rolls back completely without writing to the blackboard, mutating `visibilityCache` or `rowKeySeq`, consuming `idGenerator`, notifying subscribers or `EngineHistory`, invoking `afterTransaction` or `onTrace`, or cancelling in-flight async validations. Calling `preview()` during `emit()` throws `WtProtocolError` with `ErrorCode.ReentrantTransaction`, and calling it inside an active transaction throws `ErrorCode.TransactionAlreadyActive`.
 - `compile(schema, options?)` validates authoring transforms and schema metadata before mutating engine state and restores the prior compiled state, values, visibility snapshot, and `schemaVersion` if recompilation throws.
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `options?.allowSchemaVersionMismatch === true` is passed, ensures missing collection rows exist, prunes excess rows (including empty-`itemSchema` rows), restores editable values from `state.values`, resets or deletes absent non-rule scalar and surviving collection row fields using schema defaults, recomputes dependents, and restores collection `rowKeys`.
 
-### `EavValidation`
+### `WtValidation`
 
-Composed validation runtime that attaches to any `EavEngine` (`new EavValidation(engine)`), providing synchronous field validation, pluggable named validators, the `value` expression alias, async validation merging, and cached per-field slices without subclassing `EavEngine`.
+Composed validation runtime that attaches to any `WtEngine` (`new WtValidation(engine)`), providing synchronous field validation, pluggable named validators, the `value` expression alias, async validation merging, and cached per-field slices without subclassing `WtEngine`.
 
 ```typescript
-class EavValidation {
-  readonly engine: EavEngine;
-  constructor(engine: EavEngine);
+class WtValidation {
+  readonly engine: WtEngine;
+  constructor(engine: WtEngine);
   registerValidator(name: string, validate: CustomValidatorFn): void
   hasValidator(name: string): boolean
   validateField(path: string): ValidationResult
@@ -789,13 +796,13 @@ Validation rule forms:
 | `requiredTrue` | Built-in validator that accepts only `true`, for consent checkboxes |
 | `email` | Built-in validator checking email format when non-empty |
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
-| Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
+| Expression | Any valid WellTaut expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
 `validateField()` and `validateAll()` skip hidden paths. Synchronous validation outcomes are cached per field and deeply frozen along with all returned `ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots so callers cannot mutate cached readiness state. Cached entries are invalidated incrementally on dependency, visibility, and wildcard edits, while validation rules referencing `pure: false` functions (such as `TODAY()`) bypass the synchronous cache so direct `validateField()` and `validateAll()` calls always read current runtime state. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `evaluationErrors` contains active visible blackboard error nodes and `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
 
-Transforms a versioned authoring schema (`{ version, fields }`, including optional `ui` metadata and collection `schemaRef` definitions) into a flat `EavSchema`, `UiSchema`, and bidirectional `PathMap`.
+Transforms a versioned authoring schema (`{ version, fields }`, including optional `ui` metadata and collection `schemaRef` definitions) into a flat `WtSchema`, `UiSchema`, and bidirectional `PathMap`.
 
 ```typescript
 const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
@@ -803,7 +810,7 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 }).transform(authoringSchema);
 ```
 
-`EavEngine.compile()` also accepts an `AuthoringSchema` directly and records its `version` for `getSchemaVersion()` and `exportState()`.
+`WtEngine.compile()` also accepts an `AuthoringSchema` directly and records its `version` for `getSchemaVersion()` and `exportState()`.
 
 Parser number literals support decimal and scientific notation (`1e6`, `1E-3`, `2.5e+4`) and reject malformed exponents (`1e`, `1e+`, `1e2.5`). Collections support recursive parent removal (deleting all materialized descendant fields and nested row keys with atomic rollback) as well as wildcard error propagation (an errored collection item propagates `EvalError` with `dependencyPath` and `dependencyChain` through wildcard aggregates such as `SUM(items[*].lineTotal)`).
 
@@ -821,19 +828,19 @@ interface SchemaLintOptions {
   readonly defaultPrecision?: PrecisionMode;
 }
 
-function lintSchema(schema: EavSchema, options?: SchemaLintOptions): SchemaLintResult;
+function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintResult;
 ```
 
 Emits `SchemaLintCode.ImpureFunctionCall` warnings for calls to `TODAY()` or custom `pure: false` functions, `SchemaLintCode.NonDecimalRound` warnings when `ROUND(...)` is called on rules whose effective precision (`field.precision ?? options?.defaultPrecision`) is not `PrecisionMode.Decimal`, `SchemaLintCode.RedundantFieldValue` warnings when a field defines both `value` and `rule`, and `SchemaLintCode.InvalidCollectionField` errors when a `collection` field defines `value` or `rule`.
 
-Performs static analysis on an `EavSchema` without requiring engine compilation. Checks empty rules, syntax errors, undefined dependencies, value and visibility dependency cycles, unused computed fields, and calls to functions declared with `pure: false` across calculation rules, visibility rules, validation expressions, and nested `collection.itemSchema` definitions (including lazy branches such as `IF` and `COALESCE`).
+Performs static analysis on an `WtSchema` without requiring engine compilation. Checks empty rules, syntax errors, undefined dependencies, value and visibility dependency cycles, unused computed fields, and calls to functions declared with `pure: false` across calculation rules, visibility rules, validation expressions, and nested `collection.itemSchema` definitions (including lazy branches such as `IF` and `COALESCE`).
 
 When `options.registry` is omitted, `lintSchema()` resolves functions against `FunctionRegistry.createWithBuiltins()` and will not see custom functions registered on an engine instance. Calls to impure functions emit a `warning` issue with `SchemaLintCode.ImpureFunctionCall` (`IMPURE_FUNCTION_CALL`), deduplicated by function name within each expression AST.
 
 ```typescript
-import { ArityKind, EavEngine, lintSchema } from '@aliifsoftware/eav-core';
+import { ArityKind, WtEngine, lintSchema } from '@welltaut/core';
 
-const engine = new EavEngine();
+const engine = new WtEngine();
 engine.registerFunction('NEXT_SEQ', { kind: ArityKind.Exact, count: 0 }, () => 1, { pure: false });
 
 const result = lintSchema(
@@ -856,7 +863,7 @@ interface IDependencyGraph {
 }
 ```
 
-`DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and executes index-pointer Kahn topological sorting over only affected nodes and edges. `EavEngine.explain(path)` reads `getDependents(path)` directly.
+`DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and executes index-pointer Kahn topological sorting over only affected nodes and edges. `WtEngine.explain(path)` reads `getDependents(path)` directly.
 
 ### `EngineHistory` & Migrations
 
@@ -867,7 +874,7 @@ import {
   applyMigrations,
   ensureDefault,
   renamePath,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';
 
 const history = new EngineHistory(engine);
 history.attach();
@@ -897,16 +904,16 @@ engine.importState(migrated.state);
 
 ## Core Types
 
-### `EavField`
+### `WtField`
 
 ```typescript
-interface EavField {
+interface WtField {
   value?: EngineValue;
   rule?: string;
   precision?: PrecisionMode;
   validations?: FieldValidationRule[];
   visibility?: { rule: string; onHide: HiddenValueBehavior };
-  collection?: { itemSchema: Record<string, EavField> };
+  collection?: { itemSchema: Record<string, WtField> };
 }
 ```
 
@@ -924,7 +931,7 @@ type ActionCommand =
   | RemoveItemCommand;   // REMOVE_ITEM
 ```
 
-Every command entering `dispatch()`, `execute()`, `batch()`, `preview()`, or plugin `deriveCommands` is validated at runtime. Unknown command types, blank paths, invalid origins, non-finite numbers, sparse arrays, non-`EngineValue` payloads, invalid `RESET` or `REMOVE_ITEM` arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting undeclared paths or collection roots, and `PATCH_METADATA` adding `value` or `rule` to a collection root throw `EavProtocolError` with `ErrorCode.InvalidCommand`. Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a computed (rule-bearing) field throw `EavProtocolError` with `ErrorCode.ReadOnlyComputedField`. Update computed fields through their inputs, reset an enclosing subtree with `ResetScope.Subtree`, or modify/clear the rule with `PATCH_METADATA`.
+Every command entering `dispatch()`, `execute()`, `batch()`, `preview()`, or plugin `deriveCommands` is validated at runtime. Unknown command types, blank paths, invalid origins, non-finite numbers, sparse arrays, non-`EngineValue` payloads, invalid `RESET` or `REMOVE_ITEM` arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting undeclared paths or collection roots, and `PATCH_METADATA` adding `value` or `rule` to a collection root throw `WtProtocolError` with `ErrorCode.InvalidCommand`. Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a computed (rule-bearing) field throw `WtProtocolError` with `ErrorCode.ReadOnlyComputedField`. Update computed fields through their inputs, reset an enclosing subtree with `ResetScope.Subtree`, or modify/clear the rule with `PATCH_METADATA`.
 
 ### `ChangeSet`, `EvalError`, and `EvaluationTraceEvent`
 
@@ -986,7 +993,7 @@ interface ExportedEngineState {
 }
 ```
 
-### `EavPlugin`
+### `WtPlugin`
 
 ```typescript
 interface ReadonlyEngineView {
@@ -996,17 +1003,17 @@ interface ReadonlyEngineView {
   explain(path: string): FieldExplanation;
 }
 
-interface EavPlugin {
+interface WtPlugin {
   readonly name: string;
   init(view: ReadonlyEngineView): void;
-  onCompile?(schema: EavSchema, view: ReadonlyEngineView): void;
+  onCompile?(schema: WtSchema, view: ReadonlyEngineView): void;
   deriveCommands?(command: ActionCommand, view: ReadonlyEngineView): readonly ActionCommand[];
   afterTransaction?(changeSet: ChangeSet, view: ReadonlyEngineView): void;
   onDestroy(): void;
 }
 ```
 
-`deriveCommands` is the only mutation channel for a plugin. It runs inside the transaction and stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` passes (default 10) or `EAV_MAX_DERIVED_COMMANDS_EXCEEDED` once cumulative derived commands in the transaction or `preview()` exceed `maxDerivedCommands` (default 256). `afterTransaction` is read-only and skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64); exceeding the bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `EavProtocolError` with `REENTRANT_TRANSACTION`.
+`deriveCommands` is the only mutation channel for a plugin. It runs inside the transaction and stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` passes (default 10) or `WT_MAX_DERIVED_COMMANDS_EXCEEDED` once cumulative derived commands in the transaction or `preview()` exceed `maxDerivedCommands` (default 256). `afterTransaction` is read-only and skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64); exceeding the bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `WtProtocolError` with `REENTRANT_TRANSACTION`.
 
 Collections enforce `maxCollectionRows` (default `EngineLimit.MaxCollectionRows` = `100_000`), `maxTotalCollectionRows` (default `EngineLimit.MaxTotalCollectionRows` = `100_000`), and `maxCollectionIndex` (default `EngineLimit.MaxCollectionIndex` = `1_000_000`) across `compile()`, `AppendItem`, and `importState()`, rejecting overflows with `ErrorCode.CollectionLimitExceeded`. These defaults are compatibility ceilings; untrusted or public-facing endpoints must configure tighter bounds via `EngineOptions`.
 
@@ -1039,21 +1046,21 @@ The decimal adapter performs fixed-point arithmetic using six decimal places in 
 
 ---
 
-## `@aliifsoftware/eav-angular`
+## `@welltaut/angular`
 
 Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree`, `FormRoot`, `FormField`). Published with Angular partial Ivy compilation (`ngc` `compilationMode: "partial"`) for AOT consumers while keeping the root (`.`) and `./schema-transform` entrypoints free of `@angular/*` runtime imports.
 
 ### Entrypoints
 
-- `@aliifsoftware/eav-angular`: Schema transform types and `SchemaTransform` re-exports
-- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavHistoryService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `EAV_SCHEMA`, `EAV_COMPILE_OPTIONS`, `EAV_ENGINE_OPTIONS`, `EAV_FUNCTIONS`, `EAV_VALIDATORS`, `EAV_PLUGINS`, `EAV_TEXT_RESOLVER`, `provideEavForm()`, `provideEavEngine()`, `provideEavEngineOptions()`, `provideEavHistory()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavFieldRenderers()`, and `provideEavTextResolver()`
+- `@welltaut/angular`: Schema transform types and `SchemaTransform` re-exports
+- `@welltaut/angular/runtime`: Signal Form services (`WtFormService`, `WtEngineService`, `WtHistoryService`, `WtFieldRegistryService`), components (`WtFormComponent`, `WtNodeComponent`, `WtFieldComponent`, `WtFieldShellComponent`, `WtCollectionComponent`), `WtControlBase` and typed control components, `WtVisibilityDirective`, `WT_SCHEMA`, `WT_COMPILE_OPTIONS`, `WT_ENGINE_OPTIONS`, `WT_FUNCTIONS`, `WT_VALIDATORS`, `WT_PLUGINS`, `WT_TEXT_RESOLVER`, `provideWtForm()`, `provideWtEngine()`, `provideWtEngineOptions()`, `provideWtHistory()`, `provideWtFunctions()`, `provideWtValidators()`, `provideWtPlugins()`, `provideWtFieldRenderers()`, and `provideWtTextResolver()`
 
-### `EavEngineService` Selectors & Helpers
+### `WtEngineService` Selectors & Helpers
 
 ```typescript
-type EavPathSource = string | Signal<string> | (() => string);
+type WtPathSource = string | Signal<string> | (() => string);
 
-class EavEngineService {
+class WtEngineService {
   readonly state: WritableSignal<Record<string, unknown>>;
   readonly validations: WritableSignal<readonly ValidationResult[]>;
   readonly version: WritableSignal<number>;
@@ -1065,19 +1072,19 @@ class EavEngineService {
     options?: FunctionRegistrationOptions,
   ): void;
   registerValidator(name: string, validate: CustomValidatorFn): void;
-  registerPlugin(plugin: EavPlugin): void;
+  registerPlugin(plugin: WtPlugin): void;
   getUiSchema(): Readonly<AuthoringSchema> | undefined;
-  getCachedSchema(): Readonly<EavSchema>;
+  getCachedSchema(): Readonly<WtSchema>;
   resolveUiField(path: string): Readonly<AuthoringField> | undefined;
-  selectValue(path: EavPathSource): Signal<EngineValue | undefined>;
-  selectNumber(path: EavPathSource, fallback?: number): Signal<number>;
-  selectString(path: EavPathSource, fallback?: string): Signal<string>;
-  selectBoolean(path: EavPathSource, fallback?: boolean): Signal<boolean>;
-  selectFieldSlice(path: EavPathSource): Signal<FieldSlice>;
+  selectValue(path: WtPathSource): Signal<EngineValue | undefined>;
+  selectNumber(path: WtPathSource, fallback?: number): Signal<number>;
+  selectString(path: WtPathSource, fallback?: string): Signal<string>;
+  selectBoolean(path: WtPathSource, fallback?: boolean): Signal<boolean>;
+  selectFieldSlice(path: WtPathSource): Signal<FieldSlice>;
   getValidationResults(): readonly ValidationResult[];
   getValidationSummary(): Promise<ValidationSummary> | null;
-  getEngine(): EavEngine | null;
-  getValidation(): EavValidation | null;
+  getEngine(): WtEngine | null;
+  getValidation(): WtValidation | null;
   collectionIndices(collectionPath: string): number[];
   collectionRowKeys(collectionPath: string): Signal<readonly string[]>;
   rowKeyAt(collectionPath: string, index: number): string | undefined;
@@ -1090,106 +1097,106 @@ class EavEngineService {
 }
 ```
 
-### `EavFormService` (Signal Forms Bridge)
+### `WtFormService` (Signal Forms Bridge)
 
 ```typescript
-type EavFormValue = string | number | boolean | null;
-type EavFormModel = Record<string, EavFormValue>;
-type EavSignalForm = FieldTree<EavFormModel>;
-type EavSignalField = FieldTree<EavFormValue, string>;
+type WtFormValue = string | number | boolean | null;
+type WtFormModel = Record<string, WtFormValue>;
+type WtSignalForm = FieldTree<WtFormModel>;
+type WtSignalField = FieldTree<WtFormValue, string>;
 
-class EavFormService {
-  readonly value: Signal<EavFormModel>;
+class WtFormService {
+  readonly value: Signal<WtFormModel>;
   readonly status: Signal<'VALID' | 'INVALID' | 'PENDING' | 'DISABLED'>;
   readonly valid: Signal<boolean>;
   readonly invalid: Signal<boolean>;
 
-  createForm(schema: NgEavSchema): EavSignalForm;
-  getForm(): EavSignalForm | null;
-  getField(canonicalPath: string): EavSignalField | null;
+  createForm(schema: NgWtSchema): WtSignalForm;
+  getForm(): WtSignalForm | null;
+  getField(canonicalPath: string): WtSignalField | null;
   getStringField(canonicalPath: string): Field<string, string> | null;
   getNumberField(canonicalPath: string): Field<number | null, string> | null;
   getBooleanField(canonicalPath: string): Field<boolean, string> | null;
   hasField(canonicalPath: string): boolean;
-  resolveField(canonicalPath: string): NgEavField | undefined;
+  resolveField(canonicalPath: string): NgWtField | undefined;
   markAllTouched(): void;
   setReadonly(isReadonly: boolean): void;
   setDisabled(isDisabled: boolean): void;
 }
 ```
 
-`EavFormService` reads `EavEngineService.getCachedSchema()` to avoid deep-cloning the core schema on keystrokes and validation passes, and evaluates `validateFieldValue()` at most once per field across multiple expression or custom rules.
+`WtFormService` reads `WtEngineService.getCachedSchema()` to avoid deep-cloning the core schema on keystrokes and validation passes, and evaluates `validateFieldValue()` at most once per field across multiple expression or custom rules.
 
-### `EavHistoryService`
+### `WtHistoryService`
 
-`EavHistoryService` is form scoped through `provideEavForm()` or `provideEavHistory()` (for headless `provideEavEngine()` setups). It wraps `EngineHistory` with `attach`, `canUndo`, `canRedo`, `undo`, `redo`, `clear`, `depth`, and `migrate`. It reattaches when the form engine is recompiled. It can also be constructed outside an injection context with `new EavHistoryService(engineService)`. In both cases it listens for compile and state changes at construction time, so it attaches as soon as `compile()` runs without an explicit `attach()` call. Core preserves exact collection row keys across `undo()`, `redo()`, `applyMigrations()`, and `importState()`.
+`WtHistoryService` is form scoped through `provideWtForm()` or `provideWtHistory()` (for headless `provideWtEngine()` setups). It wraps `EngineHistory` with `attach`, `canUndo`, `canRedo`, `undo`, `redo`, `clear`, `depth`, and `migrate`. It reattaches when the form engine is recompiled. It can also be constructed outside an injection context with `new WtHistoryService(engineService)`. In both cases it listens for compile and state changes at construction time, so it attaches as soon as `compile()` runs without an explicit `attach()` call. Core preserves exact collection row keys across `undo()`, `redo()`, `applyMigrations()`, and `importState()`.
 
 ### Dependency Injection, Domain Extensions, i18n, & Custom Field Renderers
 
-Provide `provideEavForm()` on the host component that declares `<eav-form>`, or `provideEavEngine(schema, options)` with `provideEavHistory()` for custom design-system UIs. Pass `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) via `provideEavEngineOptions(engineOptions)` or `options.engineOptions` on `provideEavEngine()` / `EavEngineService.compile()`. Adapter provider helpers use `useFactory` so they work in both Angular 22 AOT apps (via partial Ivy linking) and plain Vitest or Node environments without the Angular Linker. Multi-provider helpers register custom domain functions, validators, and plugins before `compile()` freezes the function registry. Provide `provideEavTextResolver()` with a plain object or signal-backed injectable service to localize labels, hints, errors, and option labels reactively:
+Provide `provideWtForm()` on the host component that declares `<wt-form>`, or `provideWtEngine(schema, options)` with `provideWtHistory()` for custom design-system UIs. Pass `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) via `provideWtEngineOptions(engineOptions)` or `options.engineOptions` on `provideWtEngine()` / `WtEngineService.compile()`. Adapter provider helpers use `useFactory` so they work in both Angular 22 AOT apps (via partial Ivy linking) and plain Vitest or Node environments without the Angular Linker. Multi-provider helpers register custom domain functions, validators, and plugins before `compile()` freezes the function registry. Provide `provideWtTextResolver()` with a plain object or signal-backed injectable service to localize labels, hints, errors, and option labels reactively:
 
 ```typescript
 @Component({
   providers: [
-    ...provideEavEngine(domainSchema, {
+    ...provideWtEngine(domainSchema, {
       schemaVersion: '1.2.0',
       engineOptions: { defaultPrecision: PrecisionMode.Decimal },
     }),
-    provideEavHistory(),
-    provideEavFunctions(domainFunctions),
-    provideEavValidators(domainValidators),
-    provideEavPlugins(domainPlugins),
-    provideEavTextResolver(AppI18nService),
-    ...provideEavFieldRenderers({ currency: CurrencyFieldComponent }),
+    provideWtHistory(),
+    provideWtFunctions(domainFunctions),
+    provideWtValidators(domainValidators),
+    provideWtPlugins(domainPlugins),
+    provideWtTextResolver(AppI18nService),
+    ...provideWtFieldRenderers({ currency: CurrencyFieldComponent }),
   ],
-  template: `<eav-form [schema]="schema" />`,
+  template: `<wt-form [schema]="schema" />`,
 })
 ```
 
 ### Components & Directives
 
-- `eav-form`: Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, compiles in `ngOnInit` / `ngOnChanges`, gates `submitted` on `ValidationSummary.ready`, and emits `formReady`, `valueChange`, `statusChange`, `submitted`, and `invalidSubmit`
-- `@aliifsoftware/eav-angular/styles.css`: Optional shared stylesheet defining `.eav-*` classes backed by `--eav-*` tokens (kept out of the JS bundle so `runtime.mjs` carries no duplicated component CSS)
-- `eav-node`: Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<eav-field>` controls while respecting engine visibility rules
-- `eav-field`: Resolves the field control from `EavFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<eav-field-shell>`
-- `eav-field-shell`: Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
-- `eav-collection`: Dynamic collection table with pagination and add/remove/clear actions (optional `[field]` input auto-resolved by `collectionPath`)
-- `[eavVisibility]`: Declarative host-binding visibility directive driven by engine visibility rules
+- `wt-form`: Form host (`FormRoot`); auto-renders the full schema tree via `<wt-node>` when no custom layout is projected, compiles in `ngOnInit` / `ngOnChanges`, gates `submitted` on `ValidationSummary.ready`, and emits `formReady`, `valueChange`, `statusChange`, `submitted`, and `invalidSubmit`
+- `@welltaut/angular/styles.css`: Optional shared stylesheet defining `.wt-*` classes backed by `--wt-*` tokens (kept out of the JS bundle so `runtime.mjs` carries no duplicated component CSS)
+- `wt-node`: Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<wt-field>` controls while respecting engine visibility rules
+- `wt-field`: Resolves the field control from `WtFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<wt-field-shell>`
+- `wt-field-shell`: Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
+- `wt-collection`: Dynamic collection table with pagination and add/remove/clear actions (optional `[field]` input auto-resolved by `collectionPath`)
+- `[wtVisibility]`: Declarative host-binding visibility directive driven by engine visibility rules
 
 ---
 
-## `@aliifsoftware/eav-react`
+## `@welltaut/react`
 
 ### Hooks & Components
 
 ```tsx
-import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@aliifsoftware/eav-react';
+import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltaut/react';
 
 // Declarative context usage:
-<EavForm
+<WtForm
   schema={authoringSchema}
   renderers={{ currency: CustomCurrencyInput }}
-  onValidSubmit={(eav) => save(eav.exportState())}
-  onInvalidSubmit={(eav, summary) => console.log(summary.errorsByPath)}
+  onValidSubmit={(wt) => save(wt.exportState())}
+  onInvalidSubmit={(wt, summary) => console.log(summary.errorsByPath)}
 >
-  <EavField path="customerName" />
-  <EavCollection path="items">
+  <WtField path="customerName" />
+  <WtCollection path="items">
     {({ rows, resolveFieldPath, append, removeByKey }) => (
       /* custom collection markup keyed by row.key */
     )}
-  </EavCollection>
-</EavForm>
+  </WtCollection>
+</WtForm>
 ```
 
-`<EavForm>` separates engine lifecycle (`useEavEngineLifecycle`) from whole-store subscriptions so static JSX children never re-render on ordinary field edits, gates `onValidSubmit` on `summary.ready` (routing rule failures and active visible computation errors to `onInvalidSubmit`), and scopes generated `<EavField>` DOM IDs per form instance via React `useId()` unless overridden with an explicit `id` prop. Only render-prop children (`typeof children === 'function'`) subscribe to whole-store updates, and `snapshot` and `visibility` on `UseEavEngineResult` are lazy getters cached per store version so neither `getBlackboard().snapshot()` nor `evaluateVisibility()` executes unless read. Built-in `<EavField>`, `<EavCollection>`, `<EavNode>`, and `useEavHistory()` subscribe to the stable engine context so unrelated field edits cause zero extra renders in sibling fields. Pass an optional `textResolver?: EavTextResolver` prop to `<EavForm>` (or `<EavField>`) to localize labels, hints, validation messages, and option labels reactively. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens; components fall back to standard CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) with no inline color literals.
+`<WtForm>` separates engine lifecycle (`useWtEngineLifecycle`) from whole-store subscriptions so static JSX children never re-render on ordinary field edits, gates `onValidSubmit` on `summary.ready` (routing rule failures and active visible computation errors to `onInvalidSubmit`), and scopes generated `<WtField>` DOM IDs per form instance via React `useId()` unless overridden with an explicit `id` prop. Only render-prop children (`typeof children === 'function'`) subscribe to whole-store updates, and `snapshot` and `visibility` on `UseWtEngineResult` are lazy getters cached per store version so neither `getBlackboard().snapshot()` nor `evaluateVisibility()` executes unless read. Built-in `<WtField>`, `<WtCollection>`, `<WtNode>`, and `useWtHistory()` subscribe to the stable engine context so unrelated field edits cause zero extra renders in sibling fields. Pass an optional `textResolver?: WtTextResolver` prop to `<WtForm>` (or `<WtField>`) to localize labels, hints, validation messages, and option labels reactively. Import `@welltaut/react/styles.css` for the `--wt-*` design tokens; components fall back to standard CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) with no inline color literals.
 
-`<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavEngine(schema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseEavEngineResult` exposes `engine` (`EavEngine`), `validation` (`EavValidation`), and `registerFunction()`. `useEavEngine()` cleans up store subscriptions through `useSyncExternalStore` and keeps metadata in `WeakMap`s with no `useEffect` disposal hook, so bare engines GC cleanly while remaining safe under `<StrictMode>` and React 19 `<Activity mode="hidden">`; callers attaching `AsyncValidationService` or stateful external-resource plugins should dispose them in their own lifecycle hook. `useEavField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useEavCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
+`<WtNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useWtEngine(schema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseWtEngineResult` exposes `engine` (`WtEngine`), `validation` (`WtValidation`), and `registerFunction()`. `useWtEngine()` cleans up store subscriptions through `useSyncExternalStore` and keeps metadata in `WeakMap`s with no `useEffect` disposal hook, so bare engines GC cleanly while remaining safe under `<StrictMode>` and React 19 `<Activity mode="hidden">`; callers attaching `AsyncValidationService` or stateful external-resource plugins should dispose them in their own lifecycle hook. `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useWtCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useWtHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---
 
 ## Error Codes
 
-Public core throws use `EavProtocolError` carrying a canonical `ErrorCode` from `@aliifsoftware/eav-core`. Evaluation errors are stored on the blackboard and reported in `ChangeSet.errors`.
+Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `@welltaut/core`. Evaluation errors are stored on the blackboard and reported in `ChangeSet.errors`.
 
 | Code | Description |
 |------|-------------|
@@ -1209,36 +1216,36 @@ Public core throws use `EavProtocolError` carrying a canonical `ErrorCode` from 
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
 | `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | Undo or redo encountered a snapshot with a different schema version |
-| `EAV_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` was called while a `batch()` transaction was open |
-| `EAV_REDO_INSIDE_BATCH` | `EngineHistory.redo()` was called while a `batch()` transaction was open |
-| `EAV_RECOMPILE_INSIDE_BATCH` | `EavEngine.compile()` was called while a `batch()` transaction was open |
-| `EAV_ENGINE_NOT_COMPILED` | Engine or history operation was called before `compile()` |
-| `EAV_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
-| `EAV_SCHEMA_VERSION_MISMATCH` | `importState()` received a snapshot whose defined `schemaVersion` differs from the compiled schema without `{ allowSchemaVersionMismatch: true }` |
-| `EAV_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `EavEngine.preview()` was called while a transaction was active |
-| `EAV_NO_ACTIVE_TRANSACTION` | Transaction operation was called without an active transaction |
-| `EAV_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
-| `EAV_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
-| `EAV_DUPLICATE_FUNCTION` | Attempted to register a function name that already exists |
-| `EAV_INVALID_VALIDATOR_NAME` | Attempted to register a custom validator with an empty name |
-| `EAV_MIGRATION_ERROR` | State migration could not infer version, had duplicate steps, or failed to reach target version |
-| `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
-| `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option |
-| `EAV_INVALID_COMMAND` | Command has an unknown type, missing or blank path, invalid origin, or malformed payload |
-| `EAV_READONLY_COMPUTED_FIELD` | Direct `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeted a rule-bearing computed field |
-| `EAV_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, or a concrete index exceeded `[0, maxCollectionIndex]` |
-| `EAV_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or `preview()` |
+| `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` was called while a `batch()` transaction was open |
+| `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` was called while a `batch()` transaction was open |
+| `WT_RECOMPILE_INSIDE_BATCH` | `WtEngine.compile()` was called while a `batch()` transaction was open |
+| `WT_ENGINE_NOT_COMPILED` | Engine or history operation was called before `compile()` |
+| `WT_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
+| `WT_SCHEMA_VERSION_MISMATCH` | `importState()` received a snapshot whose defined `schemaVersion` differs from the compiled schema without `{ allowSchemaVersionMismatch: true }` |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `WtEngine.preview()` was called while a transaction was active |
+| `WT_NO_ACTIVE_TRANSACTION` | Transaction operation was called without an active transaction |
+| `WT_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
+| `WT_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
+| `WT_DUPLICATE_FUNCTION` | Attempted to register a function name that already exists |
+| `WT_INVALID_VALIDATOR_NAME` | Attempted to register a custom validator with an empty name |
+| `WT_MIGRATION_ERROR` | State migration could not infer version, had duplicate steps, or failed to reach target version |
+| `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
+| `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option |
+| `WT_INVALID_COMMAND` | Command has an unknown type, missing or blank path, invalid origin, or malformed payload |
+| `WT_READONLY_COMPUTED_FIELD` | Direct `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeted a rule-bearing computed field |
+| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, or a concrete index exceeded `[0, maxCollectionIndex]` |
+| `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or `preview()` |
 
 ## Source: docs/COMPARISON.md
 
 # Comparison with Alternatives
 
-EAV is a deterministic, incremental computation and rules runtime for schema-driven applications.
+WellTaut is a deterministic, incremental computation and rules runtime for schema-driven applications.
 It sits between stateless single-expression evaluators and full spreadsheet engines.
 
 ## Summary Matrix
 
-| Capability | `@aliifsoftware/eav-core` | `json-logic-js` | `expr-eval` | `HyperFormula` | Form libraries (RHF, Formik, Angular Forms) |
+| Capability | `@welltaut/core` | `json-logic-js` | `expr-eval` | `HyperFormula` | Form libraries (RHF, Formik, Angular Forms) |
 | --- | --- | --- | --- | --- | --- |
 | Primary model | Named field graph and collections | Stateless JSON AST rules | Single-expression evaluator | Cell-grid spreadsheet (A1) | UI control state and submit lifecycle |
 | Incremental dependency graph | Yes (O(\|affected\|) reverse-edge DAG) | No (caller orchestrates) | No (caller orchestrates) | Yes (cell dependency graph) | Manual watch/effect wiring |
@@ -1249,7 +1256,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 | Runtime dependencies | Zero | Zero | Zero | Multiple | Framework-bound |
 | Runs on edge workers without Node polyfills | Yes | Yes | Yes | Heavy footprint | Browser/SSR UI only |
 
-## When to Choose EAV
+## When to Choose WellTaut
 
 - You author schemas as data with cascading rules, dynamic visibility (`omit`, `preserve`, `reset`),
   collection aggregates (`SUM(items[*].lineTotal)`), and cross-field validations.
@@ -1275,7 +1282,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-rc.6` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-rc.8` packages.
 
 ## Expression Language
 
@@ -1296,7 +1303,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 - **Collection Rehydration and Resource Bounds:** Importing state expands collection items up to the highest index present in the snapshot and prunes indices absent from the snapshot, preserving sparse collection indices when needed. `compile()`, `AppendItem`, and `importState()` enforce `EngineLimit.MaxCollectionRows` (`100_000`), `EngineLimit.MaxTotalCollectionRows` (`100_000`), and `EngineLimit.MaxCollectionIndex` (`1_000_000`), throwing `ErrorCode.CollectionLimitExceeded` and rolling back cleanly. Those defaults are generous compatibility ceilings; untrusted or public-facing endpoints must configure tighter bounds via `EngineOptions`.
 - **Snapshot Undo/Redo:** `EngineHistory` records snapshots produced by `exportState()` and restores them via `importState()`. It is designed for interactive form undo/redo rather than persistent event-sourcing audit logs. After a schema version change, call `history.migrate()` with an explicit policy. Undo and redo reject snapshots whose version differs from the compiled schema.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
-- **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<EavForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
+- **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
 
 ## Numeric Precision
 
@@ -1305,22 +1312,22 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Plugins
 
-- `afterTransaction` receives a read-only view and is skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64) and drains after the current emit finishes. Exceeding the queue bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `EavProtocolError` with `REENTRANT_TRANSACTION`.
-- `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or `preview()` (default 256) with `EAV_MAX_DERIVED_COMMANDS_EXCEEDED`.
+- `afterTransaction` receives a read-only view and is skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64) and drains after the current emit finishes. Exceeding the queue bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `WtProtocolError` with `REENTRANT_TRANSACTION`.
+- `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or `preview()` (default 256) with `WT_MAX_DERIVED_COMMANDS_EXCEEDED`.
 
-## Angular Adapter (`@aliifsoftware/eav-angular`)
+## Angular Adapter (`@welltaut/angular`)
 
-- **Angular 22 Signal Forms:** `@aliifsoftware/eav-angular` is built on `@angular/forms/signals` (`^22.0.0`).
-- **Host Dependency Injection:** Projected `<eav-node>`, `<eav-field>`, and `<eav-collection>` elements resolve `EavEngineService` and `EavFormService` from their declaring parent component's injector. Always add `providers: provideEavForm()` to the host component that declares `<eav-form>`.
-- **Provider Scoping:** `EavEngineService` is intentionally scoped per form rather than `providedIn: 'root'` so multiple `<eav-form>` instances can coexist on the same page. Providing `provideEavForm()` at multiple nested levels inside the same form will create separate engine instances.
+- **Angular 22 Signal Forms:** `@welltaut/angular` is built on `@angular/forms/signals` (`^22.0.0`).
+- **Host Dependency Injection:** Projected `<wt-node>`, `<wt-field>`, and `<wt-collection>` elements resolve `WtEngineService` and `WtFormService` from their declaring parent component's injector. Always add `providers: provideWtForm()` to the host component that declares `<wt-form>`.
+- **Provider Scoping:** `WtEngineService` is intentionally scoped per form rather than `providedIn: 'root'` so multiple `<wt-form>` instances can coexist on the same page. Providing `provideWtForm()` at multiple nested levels inside the same form will create separate engine instances.
 
-## React Adapter (`@aliifsoftware/eav-react`)
+## React Adapter (`@welltaut/react`)
 
-- **Minimal Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup. Import `@aliifsoftware/eav-react/styles.css` for the exported `--eav-*` tokens, or supply custom components via `renderers`. Component code falls back to standard CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) so controls stay visible without `styles.css` while shipping zero inline color literals.
+- **Minimal Primitives:** `<WtForm>`, `<WtField>`, and `<WtCollection>` provide headless or minimal markup. Import `@welltaut/react/styles.css` for the exported `--wt-*` tokens, or supply custom components via `renderers`. Component code falls back to standard CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) so controls stay visible without `styles.css` while shipping zero inline color literals.
 
 ## Reporting Issues
 
-Report bugs or edge cases at [github.com/aliif-software/Eav/issues](https://github.com/aliif-software/Eav/issues).
+Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https://github.com/aliif-software/welltaut/issues).
 
 ## Source: ROADMAP.md
 
@@ -1331,7 +1338,7 @@ welcome.
 
 ## Toward `0.1.0` (API Freeze)
 
-- Stabilize the composed core architecture (`EavEngine` plus `EavValidation`, zero `protected`
+- Stabilize the composed core architecture (`WtEngine` plus `WtValidation`, zero `protected`
   inheritance surface, modular core runtimes).
 - Lock the stable core API tier (`compile`, `dispatch`, `batch`, `execute`, `preview`, `ChangeSet`,
   `exportState`, `importState`, collection row identity, and `ErrorCode`).
@@ -1369,6 +1376,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.1.0-rc.8] - 2026-12-05
+
+### Changed
+
+- Updated `@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and `welltaut` to `0.1.0-rc.8` (`publishConfig.tag: "rc"`) to exercise the automated release CI workflow.
+
+## [0.1.0-rc.7] - 2026-12-05
+
+### Upgrading from `@aliifsoftware/eav-*` (`0.1.0-rc.6`)
+
+- Packages are renamed from `@aliifsoftware/eav-core`, `@aliifsoftware/eav-react`, and `@aliifsoftware/eav-angular` to `@welltaut/core`, `@welltaut/react`, and `@welltaut/angular`, with a new unscoped `welltaut` package re-exporting `@welltaut/core`. Update package dependencies, imports, and CSS imports (`@welltaut/angular/styles.css` and `@welltaut/react/styles.css`).
+- Exported TypeScript symbols and DI tokens are renamed from `Eav*`, `IEav*`, `NgEav*`, `UseEav*`, `provideEav*`, `useEav*`, and `EAV_*` to `Wt*`, `IWt*`, `NgWt*`, `UseWt*`, `provideWt*`, `useWt*`, and `WT_*` (for example `WtEngine`, `WtValidation`, `WtProtocolError`, `WtForm`, `WtField`, `useWtEngine`, `WtEngineService`, `provideWtForm`, `WT_SCHEMA`, and `WT_TEXT_RESOLVER`).
+- Angular selectors, directives, CSS tokens, classes, and DOM attributes are renamed from `<eav-*>`, `[eavVisibility]`, `--eav-*`, `.eav-*`, and `data-eav-*` to `<wt-*>`, `[wtVisibility]`, `--wt-*`, `.wt-*`, and `data-wt-*`, and SSR form ID prefixes change from `eav-form-` to `wt-form-`.
+- **BREAKING:** Protocol `ErrorCode` string values prefixed with `EAV_` are renamed to `WT_` (including `WT_SCHEMA_VERSION_MISMATCH`, `WT_COLLECTION_LIMIT_EXCEEDED`, `WT_MAX_DERIVED_COMMANDS_EXCEEDED`, `WT_REGISTRY_FROZEN`, `WT_UNDO_INSIDE_BATCH`, `WT_REDO_INSIDE_BATCH`, `WT_RECOMPILE_INSIDE_BATCH`, `WT_ENGINE_NOT_COMPILED`, `WT_UNSUPPORTED_STATE_VERSION`, `WT_TRANSACTION_ALREADY_ACTIVE`, `WT_NO_ACTIVE_TRANSACTION`, `WT_READONLY_BLACKBOARD`, `WT_DUPLICATE_FUNCTION`, `WT_INVALID_VALIDATOR_NAME`, `WT_MIGRATION_ERROR`, `WT_INVALID_SCHEMA_VERSION`, `WT_INVALID_TIME_ZONE`, `WT_INVALID_COMMAND`, and `WT_READONLY_COMPUTED_FIELD`).
+
+### Added
+
+- Unscoped `welltaut` package (`packages/welltaut`) re-exporting `@welltaut/core`.
+
+### Changed
+
+- Rebranded the repository, GitHub links (`https://github.com/Aliif-Software/welltaut`), and tooling to WellTaut across packages, workflows (`ci.yml`, `release.yml`), verification scripts (`verify-pack.mjs`, `verify-release.mjs`), TLA+ specs (`WtTransactionProtocol.tla`), demo apps, and documentation.
+- Updated `@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and `welltaut` to `0.1.0-rc.7` (`publishConfig.tag: "rc"`).
 
 ## [0.1.0-rc.6] - 2026-12-05
 
@@ -1789,12 +1820,12 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0-rc.6` packages. Fixes are released as a new
+Supported versions are the current published `0.1.0-rc.8` packages. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
 
-`@aliifsoftware/eav-core` parses expressions into an AST without `eval` or the `Function`
+`@welltaut/core` parses expressions into an AST without `eval` or the `Function`
 constructor, and evaluates only registered built-in or user-supplied functions against blackboard
 values.
 
@@ -1806,7 +1837,7 @@ runtime guards enabled:
   `ParserOptions.maxDepth` only for trusted schemas.
 - **Expression size and schema size:** Validate maximum expression byte length and field count at
   your application boundary before passing untrusted schemas to `compile()` or `lintSchema()`.
-- **Bounded loops and re-entrancy:** `EavEngine` caps plugin derivation passes
+- **Bounded loops and re-entrancy:** `WtEngine` caps plugin derivation passes
   (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
 - **Regular expressions (`MATCH`):** `MATCH(text, pattern)` compiles JavaScript regular expressions

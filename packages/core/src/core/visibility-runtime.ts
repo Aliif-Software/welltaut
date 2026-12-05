@@ -3,8 +3,8 @@ import type { ParseResult } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
 import {
   HiddenValueBehavior,
-  type EavField,
-  type EavSchema,
+  type WtField,
+  type WtSchema,
   type EvalError,
   type ValueNode,
 } from './model';
@@ -12,7 +12,7 @@ import { canonicalizeSingleDependency } from './schema-validator';
 
 export interface CompiledField {
   path: string;
-  field: EavField;
+  field: WtField;
   ruleAST?: ParseResult;
   visibilityAST?: ParseResult;
   dependencies: string[];
@@ -55,7 +55,7 @@ export function bindRowIndexAliases(
 export function buildScopedEvaluationContextForPath(params: {
   readonly path: string;
   readonly rawDeps: readonly string[];
-  readonly schema: Readonly<EavSchema>;
+  readonly schema: Readonly<WtSchema>;
   readonly wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>;
   readonly readNode: (concretePath: string) => ValueNode | undefined;
 }): Record<string, ValueNode> {
@@ -174,7 +174,7 @@ export function buildEvaluationContextForPath(
 
 /** Evaluate visibility for a single field path against a pre-built evaluation context. */
 export function evaluateFieldVisibility(
-  field: EavField | undefined,
+  field: WtField | undefined,
   compiled: CompiledField | undefined,
   evaluator: Evaluator,
   context: Record<string, ValueNode>,
@@ -199,7 +199,7 @@ export function evaluateFieldVisibility(
  * per-item context for collection item paths (`col[i].field`) so sibling short names resolve.
  */
 export function evaluateAllVisibility(
-  schema: EavSchema,
+  schema: WtSchema,
   compiledFields: ReadonlyMap<string, CompiledField>,
   evaluator: Evaluator,
   baseContext: Record<string, ValueNode>,
@@ -338,7 +338,7 @@ export class VisibilityStateStore {
   computeVisibilityChanges(
     affectedPaths: ReadonlySet<string>,
     deletedPaths: ReadonlySet<string>,
-    schema: Readonly<EavSchema>,
+    schema: Readonly<WtSchema>,
     compiledFields: ReadonlyMap<string, CompiledField>,
     evaluateLive: (path: string) => boolean,
     commitToCache: boolean,

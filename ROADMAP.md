@@ -5,7 +5,7 @@ welcome.
 
 ## Toward `0.1.0` (API Freeze)
 
-- Stabilize the composed core architecture (`EavEngine` plus `EavValidation`, zero `protected`
+- Stabilize the composed core architecture (`WtEngine` plus `WtValidation`, zero `protected`
   inheritance surface, modular core runtimes).
 - Lock the stable core API tier (`compile`, `dispatch`, `batch`, `execute`, `preview`, `ChangeSet`,
   `exportState`, `importState`, collection row identity, and `ErrorCode`).

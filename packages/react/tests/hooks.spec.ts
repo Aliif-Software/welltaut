@@ -1,11 +1,11 @@
-import type { AuthoringSchema, EavSchema } from '@aliifsoftware/eav-core';
+import type { AuthoringSchema, WtSchema } from '@welltaut/core';
 import {
   CommandOrigin,
   CommandType,
   HiddenValueBehavior,
   PrecisionMode,
   TimeZone,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -171,20 +171,20 @@ vi.mock('react', () => {
 });
 
 import {
-  EavCollection,
-  EavField,
-  EavForm,
+  WtCollection,
+  WtField,
+  WtForm,
   getEngineSnapshot,
   subscribeEngine,
-  useEavEngine,
-  useEavField,
+  useWtEngine,
+  useWtField,
   useEngineVersion,
-  useEavHistory,
+  useWtHistory,
 } from '../src';
 
-describe('@aliifsoftware/eav-react hooks & UI components', () => {
+describe('@welltaut/react hooks & UI components', () => {
   it('compiles initialSchema synchronously on the very first render before effects run', () => {
-    const schema: EavSchema = {
+    const schema: WtSchema = {
       price: {
         value: 100,
         validations: [{ rule: 'value > 0', message: 'Price must be positive' }],
@@ -197,7 +197,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
       },
     };
 
-    const harness = mountHook(() => useEavEngine(schema));
+    const harness = mountHook(() => useWtEngine(schema));
 
     // Verified on initial render pass BEFORE useEffect executes
     expect(harness.firstRenderResult.compiled).toBe(true);
@@ -213,13 +213,13 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
   });
 
   it('survives React 18/19 StrictMode mount -> cleanup -> remount with state and subscriptions intact', () => {
-    const schema: EavSchema = {
+    const schema: WtSchema = {
       price: { value: 50 },
       qty: { value: 2 },
       total: { rule: 'price * qty' },
     };
 
-    const harness = mountHook(() => useEavEngine(schema));
+    const harness = mountHook(() => useWtEngine(schema));
 
     // Edit state before StrictMode remount cycle
     harness.result.setValue('price', 75);
@@ -241,11 +241,11 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
   });
 
   it('does not recompile or overwrite user edits when re-rendered with a new inline schema object literal', () => {
-    const harness = mountHook(({ inlineSchema }) => useEavEngine(inlineSchema), {
+    const harness = mountHook(({ inlineSchema }) => useWtEngine(inlineSchema), {
       inlineSchema: {
         price: { value: 10 },
         doubled: { rule: 'price * 2' },
-      } as EavSchema,
+      } as WtSchema,
     });
 
     expect(harness.result.getValue('price')).toBe(10);
@@ -271,8 +271,8 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     harness.unmount();
   });
 
-  it('useEavField reads value, updates via setValue, reflects visibility/error, and evaluates explain lazily (0 calls during render)', () => {
-    const schema: EavSchema = {
+  it('useWtField reads value, updates via setValue, reflects visibility/error, and evaluates explain lazily (0 calls during render)', () => {
+    const schema: WtSchema = {
       age: {
         value: 15,
         validations: [{ rule: 'value >= 18', message: 'Must be an adult' }],
@@ -286,17 +286,17 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     let explainSpy: ReturnType<typeof vi.spyOn> | null = null;
 
     const harness = mountHook(() => {
-      const eav = useEavEngine(schema);
+      const wt = useWtEngine(schema);
       if (!explainSpy) {
-        explainSpy = vi.spyOn(eav.engine, 'explain');
+        explainSpy = vi.spyOn(wt.engine, 'explain');
       }
-      const ageField = useEavField(eav, 'age');
-      const voterField = useEavField(eav, 'voterId');
-      const ageVNode = EavField({ engine: eav, path: 'age', type: 'number', label: 'Age' });
-      return { eav, ageField, voterField, ageVNode };
+      const ageField = useWtField(wt, 'age');
+      const voterField = useWtField(wt, 'voterId');
+      const ageVNode = WtField({ engine: wt, path: 'age', type: 'number', label: 'Age' });
+      return { wt, ageField, voterField, ageVNode };
     });
 
-    // Initial render + EavField render must NOT call explain()
+    // Initial render + WtField render must NOT call explain()
     expect(explainSpy).not.toBeNull();
     expect(explainSpy).toHaveBeenCalledTimes(0);
 
@@ -328,15 +328,15 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     harness.unmount();
   });
 
-  it('EavField type="number" allows clearing input to empty string without snapping to 0, and parses numeric input', () => {
-    const schema: EavSchema = {
+  it('WtField type="number" allows clearing input to empty string without snapping to 0, and parses numeric input', () => {
+    const schema: WtSchema = {
       qty: { value: 5 },
     };
 
     const harness = mountHook(() => {
-      const eav = useEavEngine(schema);
-      const vnode = EavField({ engine: eav, path: 'qty', label: 'Quantity', type: 'number' });
-      return { eav, vnode };
+      const wt = useWtEngine(schema);
+      const vnode = WtField({ engine: wt, path: 'qty', label: 'Quantity', type: 'number' });
+      return { wt, vnode };
     });
 
     let input = findVNode(harness.result.vnode, (n) => n.type === 'input');
@@ -349,7 +349,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
 
     input = findVNode(harness.result.vnode, (n) => n.type === 'input');
     expect(input?.props.value).toBe('');
-    expect(harness.result.eav.getValue('qty')).toBeNull();
+    expect(harness.result.wt.getValue('qty')).toBeNull();
 
     // Type '42'
     const onChangeAfterClear = input?.props.onChange as (e: { target: { value: string } }) => void;
@@ -357,18 +357,18 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
 
     input = findVNode(harness.result.vnode, (n) => n.type === 'input');
     expect(input?.props.value).toBe('42');
-    expect(harness.result.eav.getValue('qty')).toBe(42);
+    expect(harness.result.wt.getValue('qty')).toBe(42);
 
     // External update syncs over draft
-    harness.result.eav.setValue('qty', 99);
+    harness.result.wt.setValue('qty', 99);
     input = findVNode(harness.result.vnode, (n) => n.type === 'input');
     expect(input?.props.value).toBe('99');
 
     harness.unmount();
   });
 
-  it('EavField supports checkbox, select, textarea, computed, hidden fields, and a11y error attributes', () => {
-    const schema: EavSchema = {
+  it('WtField supports checkbox, select, textarea, computed, hidden fields, and a11y error attributes', () => {
+    const schema: WtSchema = {
       agree: { value: false },
       basePrice: { value: 100 },
       multiplier: { value: 1 },
@@ -384,15 +384,15 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     };
 
     const harness = mountHook(() => {
-      const eav = useEavEngine(schema);
-      const checkboxNode = EavField({
-        engine: eav,
+      const wt = useWtEngine(schema);
+      const checkboxNode = WtField({
+        engine: wt,
         path: 'agree',
         type: 'checkbox',
         label: 'Agree',
       });
-      const selectNode = EavField({
-        engine: eav,
+      const selectNode = WtField({
+        engine: wt,
         path: 'multiplier',
         type: 'select',
         label: 'Multiplier',
@@ -401,27 +401,27 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
           { label: 'Enterprise (3x)', value: 3 },
         ],
       });
-      const textareaNode = EavField({
-        engine: eav,
+      const textareaNode = WtField({
+        engine: wt,
         path: 'notes',
         type: 'textarea',
         label: 'Notes',
         rows: 4,
       });
-      const computedNode = EavField({
-        engine: eav,
+      const computedNode = WtField({
+        engine: wt,
         path: 'summary',
         type: 'computed',
         label: 'Summary',
       });
-      const secretNode = EavField({
-        engine: eav,
+      const secretNode = WtField({
+        engine: wt,
         path: 'secret',
         type: 'text',
         label: 'Secret',
       });
       return {
-        eav,
+        wt,
         checkboxNode,
         selectNode,
         textareaNode,
@@ -439,7 +439,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     expect(textarea?.props['aria-invalid']).toBe(true);
     const describedBy = textarea?.props['aria-describedby'];
     expect(typeof describedBy).toBe('string');
-    expect(describedBy).toMatch(/eav-field-notes-error$/);
+    expect(describedBy).toMatch(/wt-field-notes-error$/);
 
     const alertNode = findVNode(harness.result.textareaNode, (n) => n.props.role === 'alert');
     expect(alertNode).not.toBeNull();
@@ -460,12 +460,12 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     expect(select).not.toBeNull();
     const onSelectChange = select?.props.onChange as (e: { target: { value: string } }) => void;
     onSelectChange({ target: { value: '3' } });
-    expect(harness.result.eav.getValue('multiplier')).toBe(3);
+    expect(harness.result.wt.getValue('multiplier')).toBe(3);
 
-    // Computed field reflects updated rule value in <output data-eav-computed="summary">
+    // Computed field reflects updated rule value in <output data-wt-computed="summary">
     const output = findVNode(harness.result.computedNode, (n) => n.type === 'output');
     expect(output).not.toBeNull();
-    expect(output?.props['data-eav-computed']).toBe('summary');
+    expect(output?.props['data-wt-computed']).toBe('summary');
     expect(output?.props.children).toBe('300');
 
     // Toggle checkbox -> reveals secret field
@@ -476,30 +476,30 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     }) => void;
     onCheckboxChange({ target: { checked: true } });
 
-    expect(harness.result.eav.getValue('agree')).toBe(true);
+    expect(harness.result.wt.getValue('agree')).toBe(true);
     expect(harness.result.secretNode).not.toBeNull();
 
     harness.unmount();
   });
 
-  it('EavForm verifies validity before calling onValidSubmit', async () => {
-    const schema: EavSchema = {
+  it('WtForm verifies validity before calling onValidSubmit', async () => {
+    const schema: WtSchema = {
       name: { value: 'Ada' },
     };
     const onValidSubmit = vi.fn();
 
     const harness = mountHook(() =>
-      EavForm({
+      WtForm({
         schema,
         onValidSubmit,
-        className: 'eav-test-form',
-        children: (api) => EavField({ engine: api, path: 'name', label: 'Name' }),
+        className: 'wt-test-form',
+        children: (api) => WtField({ engine: api, path: 'name', label: 'Name' }),
       }),
     );
 
     const formNode = findVNode(harness.result, (n) => n.type === 'form');
     expect(formNode).not.toBeNull();
-    expect(formNode?.props.className).toBe('eav-test-form');
+    expect(formNode?.props.className).toBe('wt-test-form');
 
     const preventDefault = vi.fn();
     const handleSubmit = formNode?.props.onSubmit as (e: {
@@ -515,47 +515,47 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
   });
 
   it('useEngineVersion and getEngineSnapshot increment version when field values change while key count stays constant', () => {
-    const schema: EavSchema = {
+    const schema: WtSchema = {
       a: { value: 1 },
       b: { value: 2 },
       sum: { rule: 'a + b' },
     };
 
     const harness = mountHook(() => {
-      const eav = useEavEngine(schema);
-      const version = useEngineVersion(eav.engine);
-      return { eav, version };
+      const wt = useWtEngine(schema);
+      const version = useEngineVersion(wt.engine);
+      return { wt, version };
     });
 
     const initialVersion = harness.result.version;
-    const initialSnapshot = getEngineSnapshot(harness.result.eav.engine);
+    const initialSnapshot = getEngineSnapshot(harness.result.wt.engine);
     expect(initialVersion).toBeGreaterThanOrEqual(1);
     expect(initialSnapshot).toBe(initialVersion);
 
-    const initialKeyCount = Object.keys(harness.result.eav.snapshot).length;
+    const initialKeyCount = Object.keys(harness.result.wt.snapshot).length;
 
     // Mutate field value without adding/removing keys
-    harness.result.eav.setValue('a', 10);
+    harness.result.wt.setValue('a', 10);
 
-    const nextKeyCount = Object.keys(harness.result.eav.snapshot).length;
+    const nextKeyCount = Object.keys(harness.result.wt.snapshot).length;
     expect(nextKeyCount).toBe(initialKeyCount);
     expect(harness.result.version).toBeGreaterThan(initialVersion);
-    expect(getEngineSnapshot(harness.result.eav.engine)).toBe(harness.result.version);
+    expect(getEngineSnapshot(harness.result.wt.engine)).toBe(harness.result.version);
 
     // Direct subscribeEngine helper also notifies listener and increments snapshot
     const externalListener = vi.fn();
-    const unsub = subscribeEngine(harness.result.eav.engine, externalListener);
-    const beforeDirectSet = getEngineSnapshot(harness.result.eav.engine);
+    const unsub = subscribeEngine(harness.result.wt.engine, externalListener);
+    const beforeDirectSet = getEngineSnapshot(harness.result.wt.engine);
 
-    harness.result.eav.setValue('b', 20);
+    harness.result.wt.setValue('b', 20);
     expect(externalListener).toHaveBeenCalledTimes(1);
-    expect(getEngineSnapshot(harness.result.eav.engine)).toBeGreaterThan(beforeDirectSet);
+    expect(getEngineSnapshot(harness.result.wt.engine)).toBeGreaterThan(beforeDirectSet);
 
     unsub();
     harness.unmount();
   });
 
-  it('supports versioned AuthoringSchema, context-driven EavField, pluggable renderers, and EavCollection', () => {
+  it('supports versioned AuthoringSchema, context-driven WtField, pluggable renderers, and WtCollection', () => {
     const authoring: AuthoringSchema = {
       version: '2.0',
       fields: {
@@ -584,9 +584,9 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     }));
 
     const harness = mountHook(() => {
-      const eav = useEavEngine(authoring);
-      const collectionTree = EavCollection({
-        engine: eav,
+      const wt = useWtEngine(authoring);
+      const collectionTree = WtCollection({
+        engine: wt,
         path: 'items',
         children: (col) =>
           ({
@@ -594,19 +594,19 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
             props: { col },
           }) as never,
       });
-      const formTree = EavForm({
+      const formTree = WtForm({
         schema: authoring,
         renderers: { currency: CustomCurrency as never },
         onValidSubmit: () => {},
-        children: () => ({ type: EavField, props: { path: 'currencyAmount' } }) as never,
+        children: () => ({ type: WtField, props: { path: 'currencyAmount' } }) as never,
       });
-      return { eav, collectionTree, formTree };
+      return { wt, collectionTree, formTree };
     });
 
-    expect(harness.result.eav.schemaVersion).toBe('2.0');
-    expect(harness.result.eav.exportState().schemaVersion).toBe('2.0');
+    expect(harness.result.wt.schemaVersion).toBe('2.0');
+    expect(harness.result.wt.exportState().schemaVersion).toBe('2.0');
 
-    // EavForm context + custom renderer resolution without passing engine prop to EavField
+    // WtForm context + custom renderer resolution without passing engine prop to WtField
     const customNode = findVNode(harness.result.formTree, (n) =>
       Boolean(n.props?.['data-custom-currency']),
     );
@@ -614,7 +614,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     expect(customNode?.props['data-custom-currency']).toBe('Amount');
     expect(CustomCurrency).toHaveBeenCalled();
 
-    // EavCollection headless orchestration
+    // WtCollection headless orchestration
     const sectionNode = findVNode(harness.result.collectionTree, (n) => n.type === 'section');
     const colApi = sectionNode?.props.col as {
       indices: number[];
@@ -631,7 +631,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     const afterAppend = findVNode(harness.result.collectionTree, (n) => n.type === 'section')?.props
       .col as typeof colApi;
     expect(afterAppend.indices).toEqual([0, 1]);
-    expect(harness.result.eav.getValue('items[1].qty')).toBe(10);
+    expect(harness.result.wt.getValue('items[1].qty')).toBe(10);
 
     afterAppend.clear();
     const afterClear = findVNode(harness.result.collectionTree, (n) => n.type === 'section')?.props
@@ -641,7 +641,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     harness.unmount();
   });
 
-  it('re-renders prefilled collection items when a child mutates eav before parent useEffect subscribes', () => {
+  it('re-renders prefilled collection items when a child mutates wt before parent useEffect subscribes', () => {
     const authoring: AuthoringSchema = {
       version: '2.0',
       fields: {
@@ -672,8 +672,8 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     };
 
     const harness = mountHook(() => {
-      const eav = useEavEngine(authoring);
-      return eav;
+      const wt = useWtEngine(authoring);
+      return wt;
     });
 
     // Simulate child useEffect firing appendItem before parent subscription effect
@@ -693,7 +693,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
 
   it('lists collection items appended after mount', () => {
     const harness = mountHook(() => {
-      const eav = useEavEngine({
+      const wt = useWtEngine({
         items: {
           collection: {
             itemSchema: {
@@ -702,16 +702,16 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
           },
         },
       });
-      const tree = EavCollection({
-        engine: eav,
+      const tree = WtCollection({
+        engine: wt,
         path: 'items',
         children: (api) => ({ type: 'section', props: { indices: api.indices } }) as never,
       });
-      return { eav, tree };
+      return { wt, tree };
     });
 
-    harness.result.eav.appendItem('items', { name: 'A' });
-    harness.result.eav.appendItem('items', { name: 'B' });
+    harness.result.wt.appendItem('items', { name: 'A' });
+    harness.result.wt.appendItem('items', { name: 'B' });
     harness.rerender();
 
     const section = findVNode(harness.result.tree, (node) => node.type === 'section');
@@ -721,7 +721,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
   });
 
   it('notifies the React store when compile is called after mount', () => {
-    const harness = mountHook(() => useEavEngine());
+    const harness = mountHook(() => useWtEngine());
 
     harness.result.compile({ a: { value: 1 } });
     harness.rerender();
@@ -732,29 +732,29 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     harness.unmount();
   });
 
-  it('useEavHistory undoes edits through a first-class hook', () => {
+  it('useWtHistory undoes edits through a first-class hook', () => {
     const harness = mountHook(() => {
-      const eav = useEavEngine({ a: { value: 1 } });
-      const history = useEavHistory(eav.engine);
-      return { eav, history };
+      const wt = useWtEngine({ a: { value: 1 } });
+      const history = useWtHistory(wt.engine);
+      return { wt, history };
     });
 
-    harness.result.eav.setValue('a', 2);
+    harness.result.wt.setValue('a', 2);
     harness.rerender();
     expect(harness.result.history.canUndo).toBe(true);
 
     harness.result.history.undo();
     harness.rerender();
-    expect(harness.result.eav.getValue('a')).toBe(1);
+    expect(harness.result.wt.getValue('a')).toBe(1);
 
     harness.unmount();
   });
 
-  it('forwards EngineOptions through useEavEngine()', () => {
+  it('forwards EngineOptions through useWtEngine()', () => {
     const traces: string[] = [];
     let nextId = 1;
     const harness = mountHook(() =>
-      useEavEngine(
+      useWtEngine(
         {
           a: { value: 0.1 },
           b: { value: 0.2 },

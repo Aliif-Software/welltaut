@@ -3,7 +3,7 @@ import {
   PrecisionMode,
   ValidationRuleName,
   type AuthoringSchema,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';
 
 export const DEFAULT_INVOICE_DATE = '2026-01-01';
 

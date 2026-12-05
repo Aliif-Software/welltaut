@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { CommandOrigin, CommandType } from '../src/constants';
-import { EavEngine } from '../src/core/engine';
+import { WtEngine } from '../src/core/engine';
 import { HiddenValueBehavior } from '../src/core/model';
 import type { DependencyGraph } from '../src/graph/dependency-graph';
 
@@ -9,13 +9,13 @@ interface EngineGraphProbe {
   readonly dependencyGraph: DependencyGraph;
 }
 
-function getDependencyGraph(engine: EavEngine): DependencyGraph {
+function getDependencyGraph(engine: WtEngine): DependencyGraph {
   return (engine as unknown as EngineGraphProbe).dependencyGraph;
 }
 
 describe('nested collections', () => {
   it('recomputes aggregates after nested item mutations', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       groups: {
         collection: {
@@ -53,7 +53,7 @@ describe('nested collections', () => {
   });
 
   it('recomputes child rules that read $parent fields', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       groups: {
         collection: {
@@ -94,7 +94,7 @@ describe('nested collections', () => {
   });
 
   it('wires $parent2 dependencies across three collection levels', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       regions: {
         collection: {
@@ -142,7 +142,7 @@ describe('nested collections', () => {
   });
 
   it('wires nested object dependencies inside collection items', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       items: {
         collection: {
@@ -174,7 +174,7 @@ describe('nested collections', () => {
   });
 
   it('preserves wildcard edges for sibling groups', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       groups: {
         collection: {
@@ -211,7 +211,7 @@ describe('nested collections', () => {
   });
 
   it('recomputes every row when a root scalar changes', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       goldSpotPrice: { value: 10 },
       items: {
@@ -245,7 +245,7 @@ describe('nested collections', () => {
   });
 
   it('updates row visibility and omitted totals when a root scalar changes', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       madhhab: { value: 'shafi' },
       items: {
@@ -281,7 +281,7 @@ describe('nested collections', () => {
   });
 
   it('keeps a local sibling field shadowing a root field of the same name', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       rate: { value: 10 },
       items: {
@@ -301,7 +301,7 @@ describe('nested collections', () => {
   });
 
   it('preserves stable rowKey invariants across sparse deletion, nested recalculation, and export/import', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     const schema = {
       groups: {
         collection: {
@@ -366,7 +366,7 @@ describe('nested collections', () => {
 
     // Round-trip through exportState() / importState() into a fresh engine preserves exact rowKeys
     const snapshot = engine.exportState();
-    const rehydrated = new EavEngine();
+    const rehydrated = new WtEngine();
     rehydrated.compile(schema, { schemaVersion: '1.0' });
     rehydrated.importState(snapshot);
 
@@ -419,7 +419,7 @@ describe('nested collections', () => {
       allGroupsTotal: { rule: 'SUM(groups[*].items[*].total)' },
     };
 
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile(schema, { schemaVersion: '1.0' });
     expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 0 });
     expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 0 });
@@ -462,7 +462,7 @@ describe('nested collections', () => {
 
     // Round-trip via exportState() / importState() keeps partially concrete wildcard totals intact
     const snapshot = engine.exportState();
-    const rehydrated = new EavEngine();
+    const rehydrated = new WtEngine();
     rehydrated.compile(schema, { schemaVersion: '1.0' });
     rehydrated.importState(snapshot);
     expect(rehydrated.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 50 });
@@ -494,7 +494,7 @@ describe('nested collections', () => {
       allGroupsTotal: { rule: 'SUM(groups[*].items[*].total)' },
     };
 
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile(schema, { schemaVersion: '1.0' });
     engine.appendItem('groups', { label: 'G0' });
     engine.appendItem('groups', { label: 'G1' });
@@ -548,7 +548,7 @@ describe('nested collections', () => {
     expect(Object.keys(exported.values).some((p) => p.startsWith('groups[0].'))).toBe(false);
     expect(exported.rowKeys?.['groups[0].items']).toBeUndefined();
 
-    const rehydrated = new EavEngine();
+    const rehydrated = new WtEngine();
     rehydrated.compile(schema, { schemaVersion: '1.0' });
     rehydrated.importState(exported);
     expect(Object.keys(rehydrated.getSchema()).some((p) => p.startsWith('groups[0].'))).toBe(false);
@@ -562,7 +562,7 @@ describe('nested collections', () => {
   });
 
   it('restores wildcard dynamic edges when nested dependents follow source items during RemoveItem rollback', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       groups: {
         collection: {

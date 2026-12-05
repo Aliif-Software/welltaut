@@ -1,5 +1,5 @@
 import type { ActionCommand } from './command';
-import type { EavSchema, EngineValue, EvalError, FieldValidationRule, ValueNode } from './value';
+import type { WtSchema, EngineValue, EvalError, FieldValidationRule, ValueNode } from './value';
 
 export interface ChangeSet {
   transactionId: string;
@@ -17,10 +17,10 @@ export interface ReadonlyEngineView {
   explain(path: string): FieldExplanation;
 }
 
-export interface EavPlugin {
+export interface WtPlugin {
   readonly name: string;
   init(view: ReadonlyEngineView): void;
-  onCompile?(schema: EavSchema, view: ReadonlyEngineView): void;
+  onCompile?(schema: WtSchema, view: ReadonlyEngineView): void;
   deriveCommands?(command: ActionCommand, view: ReadonlyEngineView): readonly ActionCommand[];
   afterTransaction?(changeSet: ChangeSet, view: ReadonlyEngineView): void;
   onDestroy(): void;
@@ -69,7 +69,7 @@ export interface FieldExplanation {
   validations: FieldValidationRule[];
 }
 
-/** Opt-in logger used by `EavEngine` and `EavValidation` instead of writing directly to `console`. */
+/** Opt-in logger used by `WtEngine` and `WtValidation` instead of writing directly to `console`. */
 export interface EngineLogger {
   warn?(message: string): void;
   error?(message: string, error?: unknown): void;

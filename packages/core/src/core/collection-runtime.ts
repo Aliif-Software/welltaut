@@ -1,11 +1,11 @@
 import { ErrorCode } from '../constants';
 import type { DependencyGraph } from '../graph/dependency-graph';
-import { EavProtocolError } from './errors';
+import { WtProtocolError } from './errors';
 import type {
   AppendItemCommand,
   CollectionRowEntry,
-  EavField,
-  EavSchema,
+  WtField,
+  WtSchema,
   EngineValue,
   IBlackboard,
   RemoveItemCommand,
@@ -14,7 +14,7 @@ import type { TransactionCoordinator } from './transaction';
 import type { CompiledField } from './visibility-runtime';
 
 /** Next free index for `collectionPath[i].…` entries in the schema. */
-export function getNextCollectionIndex(schema: EavSchema, collectionPath: string): number {
+export function getNextCollectionIndex(schema: WtSchema, collectionPath: string): number {
   const prefix = `${collectionPath}[`;
   let maxIndex = -1;
 
@@ -33,7 +33,7 @@ export function getNextCollectionIndex(schema: EavSchema, collectionPath: string
 
 /** Rebuild wildcard edges for all concrete paths under a collection. */
 export function syncCollectionWildcards(
-  schema: EavSchema,
+  schema: WtSchema,
   dependencyGraph: DependencyGraph,
   collectionPath: string,
 ): void {
@@ -66,7 +66,7 @@ export function syncCollectionWildcards(
 }
 
 /** Concrete item indices present for a collection root path. */
-export function listCollectionIndices(schema: EavSchema, collectionPath: string): number[] {
+export function listCollectionIndices(schema: WtSchema, collectionPath: string): number[] {
   const prefix = `${collectionPath}[`;
   const indices = new Set<number>();
   for (const path of Object.keys(schema)) {
@@ -83,7 +83,7 @@ export function listCollectionIndices(schema: EavSchema, collectionPath: string)
  * collection.
  */
 export function collectCollectionWildcardKeys(
-  schema: Readonly<EavSchema>,
+  schema: Readonly<WtSchema>,
   collectionPath: string,
   normalizedRoot: string,
 ): string[] {
@@ -95,7 +95,7 @@ export function collectCollectionWildcardKeys(
   const itemSchema = collectionField?.collection?.itemSchema;
   if (!itemSchema) return keys;
 
-  const visit = (prefix: string, fields: Record<string, EavField>): void => {
+  const visit = (prefix: string, fields: Record<string, WtField>): void => {
     for (const [name, field] of Object.entries(fields)) {
       const wildcardPath = `${prefix}.${name}`;
       keys.push(wildcardPath);
@@ -116,12 +116,12 @@ export function collectCollectionWildcardKeys(
 /** Materialize a new collection item index in schema, compile fields, and stage values. */
 export function executeAppendCollectionItem(
   command: AppendItemCommand,
-  schema: EavSchema,
+  schema: WtSchema,
   compiledFields: Map<string, CompiledField>,
   dependencyGraph: DependencyGraph,
   blackboard: IBlackboard,
   transactionCoordinator: TransactionCoordinator,
-  compileField: (path: string, field: EavField, initialValueOverride?: EngineValue) => void,
+  compileField: (path: string, field: WtField, initialValueOverride?: EngineValue) => void,
   recomputeField: (path: string) => void,
   explicitIndex?: number,
   useIncrementalWildcards: boolean = false,
@@ -129,7 +129,7 @@ export function executeAppendCollectionItem(
 ): { index: number; paths: string[] } {
   const collectionField = schema[command.path];
   if (!collectionField?.collection?.itemSchema) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.CompileInvalidMetadata,
       `COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`,
     );
@@ -139,11 +139,11 @@ export function executeAppendCollectionItem(
   const itemSchema = collectionField.collection.itemSchema;
   const overrides = command.payload || {};
 
-  const newFields: Array<{ path: string; field: EavField }> = [];
+  const newFields: Array<{ path: string; field: WtField }> = [];
   for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
     const itemPath = `${command.path}[${nextIndex}].${fieldName}`;
     // Keep field.value as the schema default so Reset and importState() do not treat creation overrides as schema defaults.
-    const newField: EavField = { ...fieldDef };
+    const newField: WtField = { ...fieldDef };
 
     schema[itemPath] = newField;
     newFields.push({ path: itemPath, field: newField });
@@ -190,7 +190,7 @@ export function executeAppendCollectionItem(
  * available to walk only descendants of that row instead of scanning the full schema.
  */
 export function collectCollectionRowPaths(
-  schema: Readonly<EavSchema>,
+  schema: Readonly<WtSchema>,
   collectionPath: string,
   index: number,
   rowRegistry?: CollectionRowRegistry,
@@ -238,7 +238,7 @@ export function collectCollectionRowPaths(
  */
 export function executeRemoveCollectionItem(
   command: RemoveItemCommand,
-  schema: EavSchema,
+  schema: WtSchema,
   compiledFields: Map<string, CompiledField>,
   dependencyGraph: DependencyGraph,
   blackboard: IBlackboard,
@@ -248,7 +248,7 @@ export function executeRemoveCollectionItem(
 ): string[] {
   const collectionField = schema[command.path];
   if (!collectionField?.collection?.itemSchema) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.CompileInvalidMetadata,
       `COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`,
     );
@@ -514,7 +514,7 @@ export class CollectionRowRegistry {
   }
 
   restoreRows(
-    schema: EavSchema,
+    schema: WtSchema,
     rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
   ): void {
     this.cache.clear();
@@ -555,7 +555,7 @@ export class CollectionRowRegistry {
     this.reconcileAll(schema);
   }
 
-  reconcileAll(schema: EavSchema): void {
+  reconcileAll(schema: WtSchema): void {
     const roots = this.collectSchemaCollectionRoots(schema);
     for (const trackedPath of Array.from(this.rows.keys())) {
       if (!roots.has(trackedPath)) {
@@ -625,7 +625,7 @@ export class CollectionRowRegistry {
     return `${collectionPath}#${this.rowKeySeq}`;
   }
 
-  private collectSchemaCollectionRoots(schema: EavSchema): Set<string> {
+  private collectSchemaCollectionRoots(schema: WtSchema): Set<string> {
     const roots = new Set<string>();
     for (const [path, field] of Object.entries(schema)) {
       if (field.collection) roots.add(path);
@@ -635,12 +635,12 @@ export class CollectionRowRegistry {
     return roots;
   }
 
-  private isEmptyItemSchemaCollection(schema: EavSchema, collectionPath: string): boolean {
+  private isEmptyItemSchemaCollection(schema: WtSchema, collectionPath: string): boolean {
     const itemSchema = schema[collectionPath]?.collection?.itemSchema;
     return itemSchema !== undefined && Object.keys(itemSchema).length === 0;
   }
 
-  private reconcileCollection(schema: EavSchema, collectionPath: string): void {
+  private reconcileCollection(schema: WtSchema, collectionPath: string): void {
     const indices = this.isEmptyItemSchemaCollection(schema, collectionPath)
       ? Array.from(new Set(this.rows.get(collectionPath)?.values() ?? [])).sort((a, b) => a - b)
       : listCollectionIndices(schema, collectionPath);

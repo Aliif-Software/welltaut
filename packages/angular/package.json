@@ -1,7 +1,7 @@
 {
-	"name": "@aliifsoftware/eav-angular",
-	"version": "0.1.0-rc.6",
-	"description": "Angular Signal Forms adapter and field registry for @aliifsoftware/eav-core",
+	"name": "@welltaut/angular",
+	"version": "0.1.0-rc.8",
+	"description": "Angular Signal Forms adapter and field registry for @welltaut/core",
 	"sideEffects": [
 		"*.css"
 	],
@@ -47,7 +47,7 @@
 		"prepack": "node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\""
 	},
 	"keywords": [
-		"eav",
+		"welltaut",
 		"angular",
 		"signals",
 		"signal-forms",
@@ -61,18 +61,18 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/Aliif-Software/Eav",
+		"url": "https://github.com/Aliif-Software/welltaut",
 		"directory": "packages/angular"
 	},
 	"bugs": {
-		"url": "https://github.com/Aliif-Software/Eav/issues"
+		"url": "https://github.com/Aliif-Software/welltaut/issues"
 	},
-	"homepage": "https://github.com/Aliif-Software/Eav#readme",
+	"homepage": "https://github.com/Aliif-Software/welltaut#readme",
 	"engines": {
 		"node": "^24.15.0 || ^26.0.0"
 	},
 	"dependencies": {
-		"@aliifsoftware/eav-core": "workspace:^"
+		"@welltaut/core": "workspace:^"
 	},
 	"peerDependencies": {
 		"@angular/common": "^22.0.0",

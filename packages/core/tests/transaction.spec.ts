@@ -2,20 +2,20 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { CommandOrigin, CommandType, ErrorCode, TransactionConstant } from '../src/constants';
 import { InMemoryBlackboard } from '../src/core/blackboard';
-import { EavEngine } from '../src/core/engine';
-import { EavProtocolError } from '../src/core/errors';
+import { WtEngine } from '../src/core/engine';
+import { WtProtocolError } from '../src/core/errors';
 import { EngineHistory } from '../src/core/history';
 import {
   SetValueCommand,
   DeleteCommand,
   ResetCommand,
   HiddenValueBehavior,
-  type EavPlugin,
+  type WtPlugin,
   type EvaluationTraceEvent,
 } from '../src/core/model';
 import { TransactionCoordinator } from '../src/core/transaction';
 import { AsyncValidationService } from '../src/validation/async-validation';
-import { EavValidation } from '../src/validation/eav-validation';
+import { WtValidation } from '../src/validation/wt-validation';
 
 describe('TransactionCoordinator', () => {
   let blackboard: InMemoryBlackboard;
@@ -281,18 +281,18 @@ describe('TransactionCoordinator', () => {
   });
 });
 
-describe('EavEngine.preview()', () => {
+describe('WtEngine.preview()', () => {
   it('reports changes, errors, deletedPaths, visibilityChanges, derived commands, and Reset cascades without mutating state', () => {
     let txnSeq = 0;
     const traces: EvaluationTraceEvent[] = [];
-    const engine = new EavEngine({
+    const engine = new WtEngine({
       clock: () => 1_700_000_000_000,
       idGenerator: () => `txn-${++txnSeq}`,
       onTrace: (event) => traces.push(event),
     });
 
     const afterTransactionSpy = vi.fn();
-    const plugin: EavPlugin = {
+    const plugin: WtPlugin = {
       name: 'audit-derive',
       init: () => {},
       deriveCommands: (cmd) => {
@@ -398,8 +398,8 @@ describe('EavEngine.preview()', () => {
   });
 
   it('rolls back AppendItem, RemoveItem, rowKeySeq, PatchMetadata, and validationRules cleanly after preview', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     engine.compile({
       total: { rule: 'SUM(items[*].amount)' },
       hasItems: {
@@ -484,8 +484,8 @@ describe('EavEngine.preview()', () => {
   });
 
   it('does not cancel in-flight async validations during preview()', async () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     engine.compile({ email: { value: 'a@b.com' } });
     const asyncService = new AsyncValidationService(validation, { debounceMs: 5 });
 
@@ -519,15 +519,15 @@ describe('EavEngine.preview()', () => {
   });
 
   it('rejects preview() before compile, inside batch(), and inside subscribe() listeners', () => {
-    const uncompiled = new EavEngine();
-    expect(() => uncompiled.preview([])).toThrow(EavProtocolError);
+    const uncompiled = new WtEngine();
+    expect(() => uncompiled.preview([])).toThrow(WtProtocolError);
     try {
       uncompiled.preview([]);
     } catch (err) {
-      expect((err as EavProtocolError).code).toBe(ErrorCode.EngineNotCompiled);
+      expect((err as WtProtocolError).code).toBe(ErrorCode.EngineNotCompiled);
     }
 
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({ a: { value: 1 }, b: { rule: 'a + 1' } });
 
     engine.batch(() => {
@@ -537,8 +537,8 @@ describe('EavEngine.preview()', () => {
         ]);
         expect.unreachable('Expected preview() inside batch() to throw');
       } catch (err) {
-        expect(err).toBeInstanceOf(EavProtocolError);
-        expect((err as EavProtocolError).code).toBe(ErrorCode.TransactionAlreadyActive);
+        expect(err).toBeInstanceOf(WtProtocolError);
+        expect((err as WtProtocolError).code).toBe(ErrorCode.TransactionAlreadyActive);
       }
     });
 
@@ -559,8 +559,8 @@ describe('EavEngine.preview()', () => {
       payload: 2,
       origin: CommandOrigin.User,
     });
-    expect(listenerError).toBeInstanceOf(EavProtocolError);
-    expect((listenerError as EavProtocolError).code).toBe(ErrorCode.ReentrantTransaction);
+    expect(listenerError).toBeInstanceOf(WtProtocolError);
+    expect((listenerError as WtProtocolError).code).toBe(ErrorCode.ReentrantTransaction);
 
     // Throwing inside preview() still rolls back cleanly
     expect(() =>
@@ -572,16 +572,16 @@ describe('EavEngine.preview()', () => {
           origin: CommandOrigin.System,
         },
       ]),
-    ).toThrow(EavProtocolError);
+    ).toThrow(WtProtocolError);
     expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 2 });
     expect(engine.getBlackboard().get('b')).toEqual({ kind: 'value', value: 3 });
 
     engine.destroy();
   });
 
-  it('preserves EavValidation fieldSliceCache referential identity across preview([PatchMetadata])', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+  it('preserves WtValidation fieldSliceCache referential identity across preview([PatchMetadata])', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     engine.compile({
       a: { value: 10 },
       b: { rule: 'a * 2' },
@@ -623,8 +623,8 @@ describe('EavEngine.preview()', () => {
   });
 
   it('isolates custom validators and slice identity across structural preview() and rolled-back batches', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     const titleValidator = vi.fn((val) => typeof val === 'string' && val.length > 0);
     const qtyValidator = vi.fn((val) => typeof val === 'number' && val > 0);
     validation.registerValidator('nonEmptyTitle', titleValidator);

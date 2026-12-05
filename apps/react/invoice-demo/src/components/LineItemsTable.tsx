@@ -1,5 +1,5 @@
-import type { EavEngine } from '@aliifsoftware/eav-core';
-import { EavField, useEavCollection, useEavField } from '@aliifsoftware/eav-react';
+import type { WtEngine } from '@welltaut/core';
+import { WtField, useWtCollection, useWtField } from '@welltaut/react';
 import { memo } from 'react';
 
 import { fmtMoney } from '../invoice.models';
@@ -8,10 +8,10 @@ const LineTotalCell = memo(function LineTotalCell({
   engine,
   path,
 }: {
-  engine: EavEngine;
+  engine: WtEngine;
   path: string;
 }) {
-  const field = useEavField(engine, path);
+  const field = useWtField(engine, path);
   return <td className="px-3 py-2 font-mono text-sm">${fmtMoney(field.value)}</td>;
 });
 
@@ -19,10 +19,10 @@ export function LineItemsTable({
   engine,
   onClearAll,
 }: {
-  engine: EavEngine;
+  engine: WtEngine;
   onClearAll: () => void;
 }) {
-  const { rows, count, resolveFieldPath, append, removeByKey } = useEavCollection(engine, 'items');
+  const { rows, count, resolveFieldPath, append, removeByKey } = useWtCollection(engine, 'items');
 
   return (
     <section className="bg-surface border border-line rounded-lg p-5">
@@ -68,14 +68,14 @@ export function LineItemsTable({
                 <tr key={row.key}>
                   <td className="px-3 py-2 text-xs font-mono text-muted">{rowNum + 1}</td>
                   <td className="px-3 py-2">
-                    <EavField
+                    <WtField
                       path={resolveFieldPath(row.key, 'description')}
                       label=""
                       showErrorsOnTouchOnly
                     />
                   </td>
                   <td className="px-3 py-2">
-                    <EavField
+                    <WtField
                       path={resolveFieldPath(row.key, 'quantity')}
                       type="number"
                       label=""
@@ -83,7 +83,7 @@ export function LineItemsTable({
                     />
                   </td>
                   <td className="px-3 py-2">
-                    <EavField
+                    <WtField
                       path={resolveFieldPath(row.key, 'unitPrice')}
                       type="number"
                       label=""

@@ -1,10 +1,10 @@
 import { DateConstant, ErrorCode, TimeZone } from '../constants';
-import { EavProtocolError } from './errors';
+import { WtProtocolError } from './errors';
 import type { EvalRuntimeContext } from './model/function';
 
 export function validateTimeZone(timeZone: string): void {
   if (typeof timeZone !== 'string' || timeZone.length === 0 || timeZone.trim() !== timeZone) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.InvalidTimeZone,
       `Invalid IANA timeZone: "${String(timeZone)}"`,
     );
@@ -15,7 +15,7 @@ export function validateTimeZone(timeZone: string): void {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone });
   } catch {
-    throw new EavProtocolError(ErrorCode.InvalidTimeZone, `Invalid IANA timeZone: "${timeZone}"`);
+    throw new WtProtocolError(ErrorCode.InvalidTimeZone, `Invalid IANA timeZone: "${timeZone}"`);
   }
 }
 

@@ -1,25 +1,19 @@
+import { cleanup, render, waitFor } from '@testing-library/react';
 // @vitest-environment jsdom
 import {
   ArityKind,
   AsyncValidationService,
   CommandOrigin,
   CommandType,
-  EavEngine,
-  EavProtocolError,
+  WtEngine,
+  WtProtocolError,
   EngineHistory,
   ErrorCode,
-} from '@aliifsoftware/eav-core';
-import { cleanup, render, waitFor } from '@testing-library/react';
+} from '@welltaut/core';
 import { StrictMode, act, memo, useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  useEavCollection,
-  useEavEngine,
-  useEavField,
-  useEavHistory,
-  useEngineVersion,
-} from '../src';
+import { useWtCollection, useWtEngine, useWtField, useWtHistory, useEngineVersion } from '../src';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -37,20 +31,20 @@ describe('React hook isolation and core-backed row identity', () => {
     let bRenders = 0;
 
     function Probe() {
-      const eav = useEavEngine(schema);
-      const a = useEavField(eav.engine, 'a');
+      const wt = useWtEngine(schema);
+      const a = useWtField(wt.engine, 'a');
       aRenders += 1;
       return (
         <div>
           <button onClick={() => a.setValue(5)}>change-a</button>
-          <button onClick={() => eav.setValue('b', 9)}>change-b</button>
-          <BProbe engine={eav.engine} />
+          <button onClick={() => wt.setValue('b', 9)}>change-b</button>
+          <BProbe engine={wt.engine} />
         </div>
       );
     }
 
-    const BProbe = memo(function BProbe({ engine }: { engine: EavEngine }) {
-      const b = useEavField(engine, 'b');
+    const BProbe = memo(function BProbe({ engine }: { engine: WtEngine }) {
+      const b = useWtField(engine, 'b');
       bRenders += 1;
       return <span data-testid="b-val">{String(b.value)}</span>;
     });
@@ -74,15 +68,15 @@ describe('React hook isolation and core-backed row identity', () => {
 
   it('switches path props without stale slice leakage', () => {
     function Host() {
-      const eav = useEavEngine(schema);
+      const wt = useWtEngine(schema);
       const [path, setPath] = useState('a');
-      const field = useEavField(eav, path);
+      const field = useWtField(wt, path);
       return (
         <>
           <button
             onClick={() => {
-              eav.setValue('a', 7);
-              eav.setValue('b', 3);
+              wt.setValue('a', 7);
+              wt.setValue('b', 3);
               setPath('b');
             }}
           >
@@ -109,12 +103,12 @@ describe('React hook isolation and core-backed row identity', () => {
   });
 
   it('keeps stable sparse-index-safe row keys across append, removing index 0, undo, and redo', () => {
-    let latestCollection: ReturnType<typeof useEavCollection> | null = null;
+    let latestCollection: ReturnType<typeof useWtCollection> | null = null;
 
     function Probe() {
-      const eav = useEavEngine(schema);
-      const collection = useEavCollection(eav, 'items');
-      const history = useEavHistory(eav.engine);
+      const wt = useWtEngine(schema);
+      const collection = useWtCollection(wt, 'items');
+      const history = useWtHistory(wt.engine);
       latestCollection = collection;
       return (
         <div>
@@ -172,22 +166,22 @@ describe('React hook isolation and core-backed row identity', () => {
     expect(latestCollection!.resolveFieldPath(secondKey, 'name')).toBe('items[1].name');
   });
 
-  it('surfaces async validation updates in useEavField without firing ChangeSet or mutating history', async () => {
+  it('surfaces async validation updates in useWtField without firing ChangeSet or mutating history', async () => {
     let stateEmissions = 0;
     const holder: { history: EngineHistory | null } = { history: null };
 
     function AsyncProbe() {
-      const eav = useEavEngine({ username: { value: 'taken' } });
-      const field = useEavField(eav.engine, 'username');
+      const wt = useWtEngine({ username: { value: 'taken' } });
+      const field = useWtField(wt.engine, 'username');
 
       useEffect(() => {
-        const history = new EngineHistory(eav.engine);
+        const history = new EngineHistory(wt.engine);
         history.attach();
         holder.history = history;
-        const unsub = eav.engine.subscribe(() => {
+        const unsub = wt.engine.subscribe(() => {
           stateEmissions += 1;
         });
-        const asyncService = new AsyncValidationService(eav.validation, { debounceMs: 1 });
+        const asyncService = new AsyncValidationService(wt.validation, { debounceMs: 1 });
         asyncService.registerAsyncValidator('username', async () => ({
           path: 'username',
           valid: false,
@@ -199,7 +193,7 @@ describe('React hook isolation and core-backed row identity', () => {
           asyncService.destroy();
           history.detach();
         };
-      }, [eav.engine]);
+      }, [wt.engine]);
 
       return <span data-testid="error">{field.error ?? 'ok'}</span>;
     }
@@ -210,11 +204,11 @@ describe('React hook isolation and core-backed row identity', () => {
     expect(holder.history?.canUndo()).toBe(false);
   });
 
-  it('updates useEngineVersion(rawEngine) even when useEavEngine() is not mounted', () => {
-    const rawEngine = new EavEngine();
+  it('updates useEngineVersion(rawEngine) even when useWtEngine() is not mounted', () => {
+    const rawEngine = new WtEngine();
     rawEngine.compile({ count: { value: 1 } });
 
-    function VersionProbe({ engine }: { engine: EavEngine }) {
+    function VersionProbe({ engine }: { engine: WtEngine }) {
       const version = useEngineVersion(engine);
       return <span data-testid="ver">{version}</span>;
     }
@@ -235,12 +229,12 @@ describe('React hook isolation and core-backed row identity', () => {
     rawEngine.destroy();
   });
 
-  it('keeps useEavHistory subscriptions intact under React StrictMode and detaches on unmount', () => {
-    const rawEngine = new EavEngine();
+  it('keeps useWtHistory subscriptions intact under React StrictMode and detaches on unmount', () => {
+    const rawEngine = new WtEngine();
     rawEngine.compile({ a: { value: 1 } });
 
-    function HistoryProbe({ engine }: { engine: EavEngine }) {
-      const history = useEavHistory(engine);
+    function HistoryProbe({ engine }: { engine: WtEngine }) {
+      const history = useWtHistory(engine);
       return (
         <div>
           <button onClick={() => history.undo()}>undo</button>
@@ -276,12 +270,12 @@ describe('React hook isolation and core-backed row identity', () => {
     rawEngine.destroy();
   });
 
-  it('supports removeByKey(rowKey) in useEavCollection without tracking numeric indices', () => {
-    let latestCollection: ReturnType<typeof useEavCollection> | null = null;
+  it('supports removeByKey(rowKey) in useWtCollection without tracking numeric indices', () => {
+    let latestCollection: ReturnType<typeof useWtCollection> | null = null;
 
     function Probe() {
-      const eav = useEavEngine(schema);
-      const collection = useEavCollection(eav.engine, 'items');
+      const wt = useWtEngine(schema);
+      const collection = useWtCollection(wt.engine, 'items');
       latestCollection = collection;
       return (
         <div>
@@ -320,11 +314,11 @@ describe('React hook isolation and core-backed row identity', () => {
     expect(view.getByTestId('rows').textContent).toBe(`${second!.key}@1`);
   });
 
-  it('registers custom functions, validators, and plugins via useEavEngine options before compile', () => {
-    let latestEav: ReturnType<typeof useEavEngine> | null = null;
+  it('registers custom functions, validators, and plugins via useWtEngine options before compile', () => {
+    let latestWt: ReturnType<typeof useWtEngine> | null = null;
 
     function CustomFnProbe() {
-      const eav = useEavEngine(
+      const wt = useWtEngine(
         {
           amount: {
             value: 200,
@@ -368,11 +362,11 @@ describe('React hook isolation and core-backed row identity', () => {
           ],
         },
       );
-      latestEav = eav;
+      latestWt = wt;
       return (
         <span data-testid="out">
-          {`${String(eav.getValue('zakat'))}:${String(eav.getValue('audit'))}:${String(
-            eav.validations.every((r) => r.valid),
+          {`${String(wt.getValue('zakat'))}:${String(wt.getValue('audit'))}:${String(
+            wt.validations.every((r) => r.valid),
           )}`}
         </span>
       );
@@ -382,34 +376,34 @@ describe('React hook isolation and core-backed row identity', () => {
     expect(view.getByTestId('out').textContent).toBe('5:0:true');
 
     act(() => {
-      latestEav!.setValue('amount', 401);
+      latestWt!.setValue('amount', 401);
     });
     expect(view.getByTestId('out').textContent).toBe('10.025:1:false');
   });
 
   it('supports imperative registerFunction() before compile() and throws RegistryFrozen after compile()', () => {
-    let latestEav: ReturnType<typeof useEavEngine> | null = null;
+    let latestWt: ReturnType<typeof useWtEngine> | null = null;
 
     function ImperativeFnProbe() {
-      const eav = useEavEngine();
-      latestEav = eav;
-      return <span data-testid="val">{String(eav.getValue('doubled') ?? '')}</span>;
+      const wt = useWtEngine();
+      latestWt = wt;
+      return <span data-testid="val">{String(wt.getValue('doubled') ?? '')}</span>;
     }
 
     const view = render(<ImperativeFnProbe />);
     act(() => {
-      latestEav!.registerFunction(
+      latestWt!.registerFunction(
         'DOUBLE_VAL',
         { kind: ArityKind.Exact, count: 1 },
         ([v]) => Number(v) * 2,
       );
-      latestEav!.compile({ x: { value: 7 }, doubled: { rule: 'DOUBLE_VAL(x)' } });
+      latestWt!.compile({ x: { value: 7 }, doubled: { rule: 'DOUBLE_VAL(x)' } });
     });
     expect(view.getByTestId('val').textContent).toBe('14');
 
     let caught: unknown;
     try {
-      latestEav!.registerFunction(
+      latestWt!.registerFunction(
         'TOO_LATE',
         { kind: ArityKind.Exact, count: 1 },
         ([v]) => v ?? null,
@@ -417,18 +411,18 @@ describe('React hook isolation and core-backed row identity', () => {
     } catch (err) {
       caught = err;
     }
-    expect(caught).toBeInstanceOf(EavProtocolError);
-    expect((caught as EavProtocolError).code).toBe(ErrorCode.RegistryFrozen);
+    expect(caught).toBeInstanceOf(WtProtocolError);
+    expect((caught as WtProtocolError).code).toBe(ErrorCode.RegistryFrozen);
   });
 
-  it('keeps useEavEngine alive across StrictMode remounts and runs plugin lifecycle once', () => {
+  it('keeps useWtEngine alive across StrictMode remounts and runs plugin lifecycle once', () => {
     const initSpy = vi.fn();
     const onCompileSpy = vi.fn();
     const onDestroySpy = vi.fn();
-    const latestRef: { current: ReturnType<typeof useEavEngine> | null } = { current: null };
+    const latestRef: { current: ReturnType<typeof useWtEngine> | null } = { current: null };
 
     function StrictEngineProbe() {
-      const eav = useEavEngine(
+      const wt = useWtEngine(
         { count: { value: 2 }, doubled: { rule: 'count * 2' } },
         {
           plugins: [
@@ -441,8 +435,8 @@ describe('React hook isolation and core-backed row identity', () => {
           ],
         },
       );
-      latestRef.current = eav;
-      return <span data-testid="doubled">{String(eav.getValue('doubled'))}</span>;
+      latestRef.current = wt;
+      return <span data-testid="doubled">{String(wt.getValue('doubled'))}</span>;
     }
 
     const view = render(

@@ -1,23 +1,23 @@
 :root {
-  --eav-color-page: #f4f5f7;
-  --eav-color-surface: #ffffff;
-  --eav-color-surface-hover: #f3f4f6;
-  --eav-color-line: #d5d9e0;
-  --eav-color-line-hover: #b3b9c4;
-  --eav-color-foreground: #111827;
-  --eav-color-dim: #374151;
-  --eav-color-danger: #b91c1c;
-  --eav-color-danger-soft: #fef2f2;
+  --wt-color-page: #f4f5f7;
+  --wt-color-surface: #ffffff;
+  --wt-color-surface-hover: #f3f4f6;
+  --wt-color-line: #d5d9e0;
+  --wt-color-line-hover: #b3b9c4;
+  --wt-color-foreground: #111827;
+  --wt-color-dim: #374151;
+  --wt-color-danger: #b91c1c;
+  --wt-color-danger-soft: #fef2f2;
 }
 
 .dark {
-  --eav-color-page: #0a0a0a;
-  --eav-color-surface: #171717;
-  --eav-color-surface-hover: #262626;
-  --eav-color-line: #4a4a4a;
-  --eav-color-line-hover: #6b6b6b;
-  --eav-color-foreground: #f5f5f5;
-  --eav-color-dim: #c7c7c7;
-  --eav-color-danger: #ef4444;
-  --eav-color-danger-soft: #450a0a;
+  --wt-color-page: #0a0a0a;
+  --wt-color-surface: #171717;
+  --wt-color-surface-hover: #262626;
+  --wt-color-line: #4a4a4a;
+  --wt-color-line-hover: #6b6b6b;
+  --wt-color-foreground: #f5f5f5;
+  --wt-color-dim: #c7c7c7;
+  --wt-color-danger: #ef4444;
+  --wt-color-danger-soft: #450a0a;
 }

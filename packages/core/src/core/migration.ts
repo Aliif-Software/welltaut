@@ -1,6 +1,6 @@
 import { ErrorCode } from '../constants';
-import { EavProtocolError } from './errors';
-import type { EavSchema, EngineValue, ExportedEngineState } from './model';
+import { WtProtocolError } from './errors';
+import type { WtSchema, EngineValue, ExportedEngineState } from './model';
 
 export interface SchemaMigration {
   /** Semver-ish or free-form schema version this migration starts from. */
@@ -11,7 +11,7 @@ export interface SchemaMigration {
    * Transform persisted values (and optionally mutate a cloned schema definition). Return the new
    * exported state.
    */
-  migrate: (state: ExportedEngineState, schema: EavSchema) => ExportedEngineState;
+  migrate: (state: ExportedEngineState, schema: WtSchema) => ExportedEngineState;
 }
 
 export interface MigrationResult {
@@ -27,20 +27,20 @@ export interface MigrationResult {
  */
 export function applyMigrations(
   state: ExportedEngineState,
-  schema: EavSchema,
+  schema: WtSchema,
   toVersion: string,
   migrations: SchemaMigration[],
 ): MigrationResult;
 export function applyMigrations(
   state: ExportedEngineState,
-  schema: EavSchema,
+  schema: WtSchema,
   fromVersion: string,
   toVersion: string,
   migrations: SchemaMigration[],
 ): MigrationResult;
 export function applyMigrations(
   state: ExportedEngineState,
-  schema: EavSchema,
+  schema: WtSchema,
   fromOrToVersion: string,
   toVersionOrMigrations: string | SchemaMigration[],
   maybeMigrations?: SchemaMigration[],
@@ -51,7 +51,7 @@ export function applyMigrations(
   const migrations = isFourArg ? toVersionOrMigrations : (maybeMigrations ?? []);
 
   if (!fromVersion) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.MigrationError,
       'Cannot infer migration source version: state.schemaVersion is undefined and fromVersion was not provided',
     );
@@ -66,7 +66,7 @@ export function applyMigrations(
   const byFrom = new Map<string, SchemaMigration>();
   for (const m of migrations) {
     if (byFrom.has(m.from)) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.MigrationError,
         `Duplicate migration from version "${m.from}"`,
       );
@@ -82,7 +82,7 @@ export function applyMigrations(
   for (let i = 0; i < guard && current !== toVersion; i++) {
     const step = byFrom.get(current);
     if (!step) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.MigrationError,
         `No migration path from "${current}" toward "${toVersion}" (missing from="${current}")`,
       );
@@ -94,7 +94,7 @@ export function applyMigrations(
   }
 
   if (current !== toVersion) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.MigrationError,
       `Migration did not reach "${toVersion}" (stopped at "${current}")`,
     );

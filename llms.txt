@@ -1,10 +1,6 @@
-# EAV Engine
+# WellTaut
 
-Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript
-applications. Core has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes
-such as Cloudflare Workers. Adapters exist for Angular Signal Forms and React. The engine evaluates
-expressions with an AST, an incremental dependency graph, transactional state updates, validation,
-collections, static schema linting, and undo and redo history.
+Deterministic calculation, validation, and visibility for schema-driven forms and APIs. Core has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers. Adapters exist for Angular Signal Forms and React. The engine evaluates expressions with an AST, an incremental dependency graph, transactional state updates, validation, collections, static schema linting, and undo and redo history.
 
 ## Start here
 
@@ -22,9 +18,10 @@ collections, static schema linting, and undo and redo history.
 
 ## Package entry points and reference apps
 
-- `@aliifsoftware/eav-core`: engine, parser, incremental DAG, schema transform, validation, diagnostics, tracing, history, migrations, and static linter.
-- `@aliifsoftware/eav-angular`: Angular 22 Signal Forms runtime services, components, directives, and SSR-safe DI providers.
-- `@aliifsoftware/eav-react`: hooks, form context, headless fields, and recursive node renderer.
+- `@welltaut/core`: engine, parser, incremental DAG, schema transform, validation, diagnostics, tracing, history, migrations, and static linter.
+- `welltaut`: unscoped convenience package re-exporting `@welltaut/core`.
+- `@welltaut/angular`: Angular 22 Signal Forms runtime services, components, directives, and SSR-safe DI providers.
+- `@welltaut/react`: hooks, form context, headless fields, and recursive node renderer.
 - `apps/edge/rules-api`: Cloudflare Workers Hono reference API running the shared invoice schema with no `nodejs_compat`.
 
 ## Verification

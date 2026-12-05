@@ -90,7 +90,7 @@ export interface FunctionRegistrationOptions {
   readonly pure?: boolean;
 }
 
-export interface EavFunctionRegistration {
+export interface WtFunctionRegistration {
   readonly name: string;
   readonly arity: FunctionArity;
   readonly evaluate: FunctionCallback;

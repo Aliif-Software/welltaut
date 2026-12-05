@@ -1,0 +1,819 @@
+import { ErrorCode, ValidationRuleName } from '../constants';
+import type { WtEngine } from '../core/engine';
+import { type EngineInternalHost, getEngineInternalHost } from '../core/engine-internal';
+import { WtProtocolError } from '../core/errors';
+import type { ChangeSet, WtField, WtSchema, EngineValue, EvalError } from '../core/model';
+import { canonicalizeItemDependencies, isRuntimeScopedBinding } from '../core/schema-validator';
+import { cloneEvalError, cloneValue, valuesEqual } from '../core/transaction';
+import {
+  extractCalledFunctions,
+  extractDependencies,
+  wildcardPatternToRegex,
+} from '../graph/dependency-graph';
+import type { ParseResult } from '../parser/ast';
+
+export type CustomValidatorFn = (
+  value: EngineValue | undefined,
+  context: { path: string; engine: WtEngine },
+) => boolean;
+
+interface ValidationRule {
+  path: string;
+  rule: string;
+  message: string;
+  severity: 'error' | 'warning';
+  ast?: ParseResult;
+  rawDependencies?: string[];
+}
+
+export interface FieldSlice {
+  readonly path: string;
+  readonly value: EngineValue | undefined;
+  readonly visible: boolean;
+  readonly validation: ValidationResult | undefined;
+  readonly isValid: boolean;
+  readonly error: string | undefined;
+}
+
+export interface ValidationMessage {
+  readonly message: string;
+  readonly rule: string;
+}
+
+export interface ValidationResult {
+  readonly path: string;
+  readonly valid: boolean;
+  readonly errors: readonly ValidationMessage[];
+  readonly warnings: readonly ValidationMessage[];
+}
+
+export interface ValidationSummary {
+  readonly valid: boolean;
+  readonly ready: boolean;
+  readonly results: readonly ValidationResult[];
+  readonly errorsByPath: Readonly<Record<string, readonly string[]>>;
+  readonly evaluationErrors: Readonly<Record<string, Readonly<EvalError>>>;
+}
+
+export interface AsyncValidationSource {
+  waitForPending(): Promise<readonly ValidationResult[]>;
+  getResolvedResults(): readonly ValidationResult[];
+  cancelAllPending?(): void;
+  invalidateForChangeSet?(changeSet: ChangeSet): void;
+}
+
+const EMPTY_VALIDATION_MESSAGES: readonly ValidationMessage[] = Object.freeze([]);
+
+function freezeMessages(messages: readonly ValidationMessage[]): readonly ValidationMessage[] {
+  if (messages.length === 0) return EMPTY_VALIDATION_MESSAGES;
+  return Object.freeze(
+    messages.map((entry) => Object.freeze({ message: entry.message, rule: entry.rule })),
+  );
+}
+
+function freezeEngineValue(value: EngineValue): EngineValue {
+  if (!Array.isArray(value)) return value;
+  return Object.freeze(value.map((item) => freezeEngineValue(item))) as EngineValue;
+}
+
+function freezeEvalError(error: EvalError): Readonly<EvalError> {
+  const cloned = cloneEvalError(error);
+  if (cloned.dependencyChain) {
+    Object.freeze(cloned.dependencyChain);
+  }
+  return Object.freeze(cloned);
+}
+
+/** Creates a deeply frozen valid ValidationResult for a path with no issues. */
+export function createValidResult(path: string): ValidationResult {
+  return Object.freeze({
+    path,
+    valid: true,
+    errors: EMPTY_VALIDATION_MESSAGES,
+    warnings: EMPTY_VALIDATION_MESSAGES,
+  });
+}
+
+/** Returns a deeply frozen, caller-isolated ValidationResult snapshot. */
+export function freezeValidationResult(result: ValidationResult): ValidationResult {
+  return Object.freeze({
+    path: result.path,
+    valid: result.valid,
+    errors: freezeMessages(result.errors),
+    warnings: freezeMessages(result.warnings),
+  });
+}
+
+function validationMessagesEqual(
+  left: readonly ValidationMessage[],
+  right: readonly ValidationMessage[],
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    const a = left[i];
+    const b = right[i];
+    if (!a || !b || a.message !== b.message || a.rule !== b.rule) return false;
+  }
+  return true;
+}
+
+function validationResultEqual(
+  left: ValidationResult | undefined,
+  right: ValidationResult | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.path === right.path &&
+    left.valid === right.valid &&
+    validationMessagesEqual(left.errors, right.errors) &&
+    validationMessagesEqual(left.warnings, right.warnings)
+  );
+}
+
+/**
+ * Composed validation runtime that attaches to any `WtEngine` via its internal lifecycle seam.
+ * Evaluates synchronous validation rules, merges async validation results, and exposes cached
+ * per-field slices without subclassing `WtEngine`.
+ */
+export class WtValidation {
+  readonly engine: WtEngine;
+  private readonly host: EngineInternalHost;
+  private readonly validationRules: Map<string, ValidationRule[]> = new Map();
+  private readonly validationListeners: Set<(results: readonly ValidationResult[]) => void> =
+    new Set();
+  private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
+  private readonly fieldSliceCache = new Map<string, FieldSlice>();
+  private readonly syncResultCache = new Map<string, ValidationResult>();
+  private readonly impureValidationPaths = new Set<string>();
+  private readonly validationReverseDeps = new Map<string, Set<string>>();
+  private readonly validationWildcardReverseDeps = new Map<
+    string,
+    Map<string, Map<string, RegExp | null>>
+  >();
+  private readonly validationDepsByTarget = new Map<
+    string,
+    { readonly exact: Set<string>; readonly wildcard: Set<string> }
+  >();
+  private readonly pendingDirtyPaths = new Set<string>();
+  private readonly pendingCandidatePaths = new Set<string>();
+  private hasPendingValidationChange = false;
+  private asyncValidationSource: AsyncValidationSource | null = null;
+  private detachObserver: (() => void) | null = null;
+
+  constructor(engine: WtEngine) {
+    this.engine = engine;
+    this.host = getEngineInternalHost(engine);
+
+    this.registerValidator(
+      ValidationRuleName.Required,
+      (value) => value !== undefined && value !== null && value !== '',
+    );
+    this.registerValidator(ValidationRuleName.RequiredTrue, (value) => value === true);
+    this.registerValidator(ValidationRuleName.Email, (value) => {
+      if (value === undefined || value === null || value === '') return true;
+      if (typeof value !== 'string') return false;
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+    });
+
+    this.detachObserver = this.host.attachLifecycleObserver({
+      onCompile: (schema) => {
+        this.fieldSliceCache.clear();
+        this.hasPendingValidationChange = false;
+        this.initializeValidationRules(schema);
+      },
+      onFieldCompiled: (path, field) => {
+        const hadRules = this.validationRules.has(path);
+        this.updateValidationRulesForPath(path, field, this.host.getReadonlySchema());
+        const hasRules = this.validationRules.has(path);
+        this.syncResultCache.delete(path);
+        this.pendingCandidatePaths.add(path);
+        if (hasRules) {
+          this.pendingDirtyPaths.add(path);
+        }
+        if (hadRules || hasRules) {
+          this.hasPendingValidationChange = true;
+        }
+      },
+      onFieldRemoved: (path) => {
+        const hadRules = this.validationRules.has(path);
+        this.validationRules.delete(path);
+        this.unregisterValidationDependencies(path);
+        this.syncResultCache.delete(path);
+        this.impureValidationPaths.delete(path);
+        this.fieldSliceCache.delete(path);
+        this.pendingDirtyPaths.delete(path);
+        this.pendingCandidatePaths.delete(path);
+        if (hadRules) {
+          this.hasPendingValidationChange = true;
+        }
+      },
+      onSchemaRestored: (schema) => {
+        this.initializeValidationRules(schema);
+        this.hasPendingValidationChange = false;
+        for (const cachedPath of this.fieldSliceCache.keys()) {
+          if (!Object.hasOwn(schema, cachedPath)) {
+            this.fieldSliceCache.delete(cachedPath);
+          }
+        }
+      },
+      onRollback: () => {
+        this.pendingDirtyPaths.clear();
+        this.pendingCandidatePaths.clear();
+        this.hasPendingValidationChange = false;
+      },
+      onAfterImportCommit: () => {
+        const source = this.asyncValidationSource;
+        if (!source?.cancelAllPending) return;
+        const hadResolvedResults = source.getResolvedResults().length > 0;
+        source.cancelAllPending();
+        if (hadResolvedResults) {
+          this.hasPendingValidationChange = true;
+        }
+      },
+      onBeforeEmit: (changeSet) => {
+        this.hasPendingValidationChange = false;
+        this.asyncValidationSource?.invalidateForChangeSet?.(changeSet);
+        this.refreshDirtyValidations(changeSet);
+        this.runValidations();
+      },
+      onAfterSilentCommit: (changeSet) => {
+        const shouldNotify = this.hasPendingValidationChange;
+        this.hasPendingValidationChange = false;
+        const refreshedCount = this.refreshDirtyValidations(changeSet);
+        if (shouldNotify || refreshedCount > 0) {
+          this.runValidations();
+        }
+      },
+      onDestroy: () => {
+        this.disposeInternal();
+      },
+    });
+
+    if (engine.isCompiled()) {
+      this.initializeValidationRules(this.host.getReadonlySchema());
+    }
+  }
+
+  /** Register a named pluggable validator (e.g. 'phone', 'iban', 'uuid'). */
+  registerValidator(name: string, validate: CustomValidatorFn): void {
+    const key = name.trim();
+    if (!key) {
+      throw new WtProtocolError(ErrorCode.InvalidValidatorName, 'Validator name cannot be empty');
+    }
+    this.customValidators.set(key, validate);
+    if (this.engine.isCompiled()) {
+      const schema = this.host.getReadonlySchema();
+      for (const [path, field] of Object.entries(schema)) {
+        if (!field.validations?.some((v) => v.rule.trim() === key)) continue;
+        this.updateValidationRulesForPath(path, field, schema);
+        this.syncResultCache.delete(path);
+        const rules = this.validationRules.get(path);
+        if (rules && rules.length > 0 && !this.impureValidationPaths.has(path)) {
+          this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+        }
+      }
+    }
+  }
+
+  hasValidator(name: string): boolean {
+    return this.customValidators.has(name.trim());
+  }
+
+  validateField(path: string): ValidationResult {
+    const rules = this.validationRules.get(path);
+    if (!rules || rules.length === 0) {
+      return createValidResult(path);
+    }
+    if (!this.impureValidationPaths.has(path)) {
+      const cached = this.syncResultCache.get(path);
+      if (cached) {
+        return cached;
+      }
+    }
+
+    const result = this.computeSyncValidation(path, rules);
+    if (this.engine.isCompiled() && !this.impureValidationPaths.has(path)) {
+      this.syncResultCache.set(path, result);
+    }
+    return result;
+  }
+
+  validateFieldValue(path: string, value: EngineValue): ValidationResult {
+    const rules = this.validationRules.get(path);
+    if (!rules || rules.length === 0) {
+      return createValidResult(path);
+    }
+
+    return this.evaluateRules(path, value, rules);
+  }
+
+  validateAll(): readonly ValidationResult[] {
+    const results: ValidationResult[] = [];
+    for (const path of this.validationRules.keys()) {
+      results.push(this.validateField(path));
+    }
+    return Object.freeze(results);
+  }
+
+  validatePaths(paths: readonly string[]): readonly ValidationResult[] {
+    const seen = new Set<string>();
+    const results: ValidationResult[] = [];
+    for (const path of paths) {
+      if (seen.has(path)) continue;
+      seen.add(path);
+      results.push(this.validateField(path));
+    }
+    return Object.freeze(results);
+  }
+
+  validateSubtree(prefix: string): readonly ValidationResult[] {
+    const dotPrefix = `${prefix}.`;
+    const bracketPrefix = `${prefix}[`;
+    const results: ValidationResult[] = [];
+    for (const path of this.validationRules.keys()) {
+      if (path === prefix || path.startsWith(dotPrefix) || path.startsWith(bracketPrefix)) {
+        results.push(this.validateField(path));
+      }
+    }
+    return Object.freeze(results);
+  }
+
+  setAsyncValidationSource(source: AsyncValidationSource | null): void {
+    this.asyncValidationSource = source;
+  }
+
+  clearAsyncValidationSource(source: AsyncValidationSource): void {
+    if (this.asyncValidationSource === source) {
+      this.asyncValidationSource = null;
+    }
+  }
+
+  getValidationResults(): readonly ValidationResult[] {
+    const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
+    const byPath = new Map<string, ValidationResult>();
+    for (const result of this.validateAll()) byPath.set(result.path, result);
+    for (const rawAsyncResult of asyncResults) {
+      if (this.engine.isCompiled() && !this.engine.isFieldVisible(rawAsyncResult.path)) continue;
+      const result = freezeValidationResult(rawAsyncResult);
+      const existing = byPath.get(result.path);
+      if (!existing) {
+        byPath.set(result.path, result);
+        continue;
+      }
+      byPath.set(
+        result.path,
+        freezeValidationResult({
+          path: existing.path,
+          valid: existing.valid && result.valid,
+          errors: [...existing.errors, ...result.errors],
+          warnings: [...existing.warnings, ...result.warnings],
+        }),
+      );
+    }
+    return Object.freeze([...byPath.values()]);
+  }
+
+  async getValidationSummary(): Promise<ValidationSummary> {
+    if (this.asyncValidationSource) await this.asyncValidationSource.waitForPending();
+    const results = this.getValidationResults();
+    const errorsByPath: Record<string, readonly string[]> = {};
+    for (const result of results) {
+      if (!result.valid) {
+        errorsByPath[result.path] = Object.freeze(result.errors.map((error) => error.message));
+      }
+    }
+    const evaluationErrors: Record<string, Readonly<EvalError>> = {};
+    if (this.engine.isCompiled()) {
+      const snapshot = this.engine.getBlackboard().snapshot();
+      for (const [path, node] of Object.entries(snapshot)) {
+        if (node.kind === 'error' && this.engine.isFieldVisible(path)) {
+          evaluationErrors[path] = freezeEvalError(node.error);
+        }
+      }
+    }
+    const valid = results.every((result) => result.valid);
+    const ready = this.engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0;
+    return Object.freeze({
+      valid,
+      ready,
+      results,
+      errorsByPath: Object.freeze(errorsByPath),
+      evaluationErrors: Object.freeze(evaluationErrors),
+    });
+  }
+
+  getValidationState(path: string): ValidationResult | undefined {
+    return this.getMergedFieldValidation(path);
+  }
+
+  subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void {
+    this.validationListeners.add(listener);
+    return () => this.validationListeners.delete(listener);
+  }
+
+  /**
+   * Field-scoped, referentially stable slice for fine-grained UI subscriptions. Compares only this
+   * field's value, visibility, and merged sync+async validation state.
+   */
+  getFieldSlice(path: string): FieldSlice {
+    const compiled = this.engine.isCompiled();
+    const node = this.host.getRawBlackboardNode(path);
+    const value = node?.kind === 'value' ? node.value : undefined;
+    const visible = compiled ? this.engine.isFieldVisible(path) : true;
+    const validation = compiled ? this.getMergedFieldValidation(path) : undefined;
+    const error = validation?.errors[0]?.message;
+    const isValid = validation ? validation.valid : true;
+
+    const cached = this.fieldSliceCache.get(path);
+    if (
+      cached &&
+      cached.visible === visible &&
+      cached.isValid === isValid &&
+      cached.error === error &&
+      valuesEqual(cached.value, value) &&
+      validationResultEqual(cached.validation, validation)
+    ) {
+      return cached;
+    }
+
+    const slice: FieldSlice = Object.freeze({
+      path,
+      value: value !== undefined ? freezeEngineValue(value) : undefined,
+      visible,
+      validation,
+      isValid,
+      error,
+    });
+    this.fieldSliceCache.set(path, slice);
+    return slice;
+  }
+
+  /** Pushes merged validation results to subscribers without emitting a state ChangeSet (I5). */
+  notifyValidationListeners(): void {
+    this.emitValidationResults(this.getValidationResults());
+  }
+
+  destroy(): void {
+    this.disposeInternal();
+  }
+
+  private disposeInternal(): void {
+    this.detachObserver?.();
+    this.detachObserver = null;
+    this.asyncValidationSource?.cancelAllPending?.();
+    this.asyncValidationSource = null;
+    this.validationRules.clear();
+    this.validationListeners.clear();
+    this.fieldSliceCache.clear();
+    this.syncResultCache.clear();
+    this.impureValidationPaths.clear();
+    this.validationReverseDeps.clear();
+    this.validationWildcardReverseDeps.clear();
+    this.validationDepsByTarget.clear();
+    this.pendingDirtyPaths.clear();
+    this.pendingCandidatePaths.clear();
+    this.hasPendingValidationChange = false;
+  }
+
+  private getMergedFieldValidation(path: string): ValidationResult {
+    const syncResult = this.validateField(path);
+    if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) {
+      return syncResult;
+    }
+    const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
+    const asyncForPath = asyncResults.find((result) => result.path === path);
+    if (!asyncForPath) return syncResult;
+    return freezeValidationResult({
+      path,
+      valid: syncResult.valid && asyncForPath.valid,
+      errors: [...syncResult.errors, ...asyncForPath.errors],
+      warnings: [...syncResult.warnings, ...asyncForPath.warnings],
+    });
+  }
+
+  private computeSyncValidation(path: string, rules: readonly ValidationRule[]): ValidationResult {
+    if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) {
+      return createValidResult(path);
+    }
+    const node = this.host.getRawBlackboardNode(path);
+    const value = node?.kind === 'value' ? node.value : undefined;
+    return this.evaluateRules(path, value, rules);
+  }
+
+  private initializeValidationRules(schema: Readonly<WtSchema>): void {
+    this.validationRules.clear();
+    this.validationReverseDeps.clear();
+    this.validationWildcardReverseDeps.clear();
+    this.validationDepsByTarget.clear();
+    this.syncResultCache.clear();
+    this.impureValidationPaths.clear();
+    this.pendingDirtyPaths.clear();
+    this.pendingCandidatePaths.clear();
+    for (const [path, field] of Object.entries(schema)) {
+      this.updateValidationRulesForPath(path, field, schema);
+    }
+    if (this.engine.isCompiled()) {
+      for (const [path, rules] of this.validationRules) {
+        if (this.impureValidationPaths.has(path)) continue;
+        this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+      }
+    }
+  }
+
+  private hasImpureCall(parseResult: ParseResult): boolean {
+    if (!parseResult.ok) return false;
+    const registry = this.engine.getFunctionRegistry();
+    for (const callee of extractCalledFunctions(parseResult.node)) {
+      if (registry.get(callee)?.pure === false) return true;
+    }
+    return false;
+  }
+
+  private updateValidationRulesForPath(
+    path: string,
+    field: WtField,
+    schema: Readonly<WtSchema>,
+  ): void {
+    this.unregisterValidationDependencies(path);
+    this.impureValidationPaths.delete(path);
+    if (!field.validations || field.validations.length === 0) {
+      this.validationRules.delete(path);
+      return;
+    }
+
+    let isImpure = false;
+    const rules: ValidationRule[] = field.validations.map((v) => {
+      const isNamedValidator = this.customValidators.has(v.rule.trim());
+      if (isNamedValidator) {
+        return {
+          path,
+          rule: v.rule,
+          message: v.message,
+          severity: v.severity ?? 'error',
+        };
+      }
+      const ast = this.host.parseExpression(v.rule);
+      if (this.hasImpureCall(ast)) {
+        isImpure = true;
+      }
+      return {
+        path,
+        rule: v.rule,
+        message: v.message,
+        severity: v.severity ?? 'error',
+        ast,
+        ...(ast.ok ? { rawDependencies: extractDependencies(ast.node) } : {}),
+      };
+    });
+    if (!isImpure && field.visibility?.rule) {
+      isImpure = this.hasImpureCall(this.host.parseExpression(field.visibility.rule));
+    }
+    if (isImpure) {
+      this.impureValidationPaths.add(path);
+    }
+    this.validationRules.set(path, rules);
+    this.registerValidationDependenciesForField(path, field, schema, rules);
+  }
+
+  private registerValidationDependenciesForField(
+    path: string,
+    field: WtField,
+    schema: Readonly<WtSchema>,
+    rules: readonly ValidationRule[],
+  ): void {
+    const rawDeps: string[] = [];
+    for (const rule of rules) {
+      if (!rule.rawDependencies) continue;
+      for (const dep of rule.rawDependencies) {
+        if (dep === 'value' || isRuntimeScopedBinding(dep)) continue;
+        rawDeps.push(dep);
+      }
+    }
+    if (field.visibility?.rule) {
+      const visAst = this.host.parseExpression(field.visibility.rule);
+      if (visAst.ok) {
+        for (const dep of extractDependencies(visAst.node)) {
+          if (isRuntimeScopedBinding(dep)) continue;
+          rawDeps.push(dep);
+        }
+      }
+    }
+
+    this.addValidationReverseDep(path, path);
+    for (const resolved of canonicalizeItemDependencies(path, rawDeps, schema)) {
+      this.addValidationReverseDep(path, resolved);
+    }
+  }
+
+  private addValidationReverseDep(targetPath: string, dep: string): void {
+    let tracked = this.validationDepsByTarget.get(targetPath);
+    if (!tracked) {
+      tracked = { exact: new Set(), wildcard: new Set() };
+      this.validationDepsByTarget.set(targetPath, tracked);
+    }
+
+    if (dep.includes('[*]')) {
+      const normalized = dep.replace(/\[\d+\]/g, '[*]');
+      tracked.wildcard.add(normalized);
+      let targets = this.validationWildcardReverseDeps.get(normalized);
+      if (!targets) {
+        targets = new Map();
+        this.validationWildcardReverseDeps.set(normalized, targets);
+      }
+      let patterns = targets.get(targetPath);
+      if (!patterns) {
+        patterns = new Map();
+        targets.set(targetPath, patterns);
+      }
+      patterns.set(dep, dep === normalized ? null : wildcardPatternToRegex(dep));
+      return;
+    }
+
+    tracked.exact.add(dep);
+    let targets = this.validationReverseDeps.get(dep);
+    if (!targets) {
+      targets = new Set();
+      this.validationReverseDeps.set(dep, targets);
+    }
+    targets.add(targetPath);
+  }
+
+  private unregisterValidationDependencies(targetPath: string): void {
+    const tracked = this.validationDepsByTarget.get(targetPath);
+    if (!tracked) return;
+
+    for (const exactDep of tracked.exact) {
+      const targets = this.validationReverseDeps.get(exactDep);
+      if (!targets) continue;
+      targets.delete(targetPath);
+      if (targets.size === 0) {
+        this.validationReverseDeps.delete(exactDep);
+      }
+    }
+    for (const wildcardKey of tracked.wildcard) {
+      const targets = this.validationWildcardReverseDeps.get(wildcardKey);
+      if (!targets) continue;
+      targets.delete(targetPath);
+      if (targets.size === 0) {
+        this.validationWildcardReverseDeps.delete(wildcardKey);
+      }
+    }
+    this.validationDepsByTarget.delete(targetPath);
+  }
+
+  private collectAffectedValidationPaths(candidatePath: string, affected: Set<string>): void {
+    const direct = this.validationReverseDeps.get(candidatePath);
+    if (direct) {
+      for (const target of direct) {
+        affected.add(target);
+      }
+    }
+
+    if (this.validationWildcardReverseDeps.size === 0 || !candidatePath.includes('[')) {
+      return;
+    }
+
+    const matchWildcardBucket = (wildcardKey: string, concretePath: string): void => {
+      const targets = this.validationWildcardReverseDeps.get(wildcardKey);
+      if (!targets) return;
+      for (const [targetPath, patterns] of targets) {
+        if (affected.has(targetPath)) continue;
+        for (const matcher of patterns.values()) {
+          if (matcher === null || matcher.test(concretePath)) {
+            affected.add(targetPath);
+            break;
+          }
+        }
+      }
+    };
+
+    matchWildcardBucket(candidatePath.replace(/\[\d+\]/g, '[*]'), candidatePath);
+
+    for (const match of candidatePath.matchAll(/\[\d+\]/g)) {
+      if (match.index === undefined) continue;
+      const rawPrefix = candidatePath.slice(0, match.index + match[0].length);
+      matchWildcardBucket(rawPrefix.replace(/\[\d+\]/g, '[*]'), rawPrefix);
+    }
+  }
+
+  private refreshDirtyValidations(changeSet: ChangeSet): number {
+    const affected = new Set<string>(this.pendingDirtyPaths);
+    this.pendingDirtyPaths.clear();
+
+    for (const candidatePath of this.pendingCandidatePaths) {
+      this.collectAffectedValidationPaths(candidatePath, affected);
+    }
+    this.pendingCandidatePaths.clear();
+
+    for (const path of Object.keys(changeSet.changes)) {
+      this.collectAffectedValidationPaths(path, affected);
+    }
+    for (const path of changeSet.deletedPaths) {
+      this.collectAffectedValidationPaths(path, affected);
+      if (!this.validationRules.has(path)) {
+        this.syncResultCache.delete(path);
+        this.fieldSliceCache.delete(path);
+      }
+    }
+    for (const path of Object.keys(changeSet.errors)) {
+      this.collectAffectedValidationPaths(path, affected);
+    }
+    for (const path of Object.keys(changeSet.visibilityChanges)) {
+      this.collectAffectedValidationPaths(path, affected);
+    }
+
+    for (const path of affected) {
+      if (this.impureValidationPaths.has(path)) continue;
+      const rules = this.validationRules.get(path);
+      if (!rules || rules.length === 0) {
+        this.syncResultCache.delete(path);
+        continue;
+      }
+      this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+    }
+    return affected.size;
+  }
+
+  private evaluateRules(
+    path: string,
+    value: EngineValue | undefined,
+    rules: readonly ValidationRule[],
+  ): ValidationResult {
+    const errors: Array<{ message: string; rule: string }> = [];
+    const warnings: Array<{ message: string; rule: string }> = [];
+
+    for (const rule of rules) {
+      const outcome = this.evaluateValidationRule(rule, value);
+      if (outcome === 'exception') {
+        errors.push({
+          message: `Validation rule "${rule.rule}" threw an unexpected error`,
+          rule: rule.rule,
+        });
+      } else if (outcome === 'failed') {
+        const error = { message: rule.message, rule: rule.rule };
+        if (rule.severity === 'warning') {
+          warnings.push(error);
+        } else {
+          errors.push(error);
+        }
+      }
+    }
+
+    return freezeValidationResult({
+      path,
+      valid: errors.length === 0,
+      errors,
+      warnings,
+    });
+  }
+
+  private evaluateValidationRule(
+    rule: ValidationRule,
+    value: EngineValue | undefined,
+  ): 'valid' | 'failed' | 'exception' {
+    const customValidator = this.customValidators.get(rule.rule.trim());
+    if (customValidator) {
+      const validatorValue = Array.isArray(value) ? cloneValue(value) : value;
+      try {
+        return customValidator(validatorValue, { path: rule.path, engine: this.engine })
+          ? 'valid'
+          : 'failed';
+      } catch (error) {
+        this.host
+          .getLogger()
+          .error?.(`Custom validator "${rule.rule}" threw at path "${rule.path}":`, error);
+        return 'exception';
+      }
+    }
+
+    const parseResult = rule.ast ?? this.host.parseExpression(rule.rule);
+    if (!parseResult.ok) {
+      return 'failed';
+    }
+
+    const rawDeps = rule.rawDependencies ?? extractDependencies(parseResult.node);
+    const result = this.host.evaluateFieldExpression(rule.path, parseResult.node, rawDeps, value);
+    if (!result.ok) {
+      return 'failed';
+    }
+
+    return result.value ? 'valid' : 'failed';
+  }
+
+  private runValidations(): void {
+    if (this.validationListeners.size === 0) return;
+    this.emitValidationResults(this.getValidationResults());
+  }
+
+  private emitValidationResults(results: readonly ValidationResult[]): void {
+    const logger = this.host.getLogger();
+    for (const listener of Array.from(this.validationListeners)) {
+      try {
+        listener(results);
+      } catch (error) {
+        logger.error?.('Validation listener error:', error);
+      }
+    }
+  }
+}

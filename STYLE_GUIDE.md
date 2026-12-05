@@ -1,6 +1,6 @@
 # Style Guide
 
-This guide outlines the TypeScript conventions used across the EAV monorepo.
+This guide outlines the TypeScript conventions used across the WellTaut monorepo.
 Formatting rules are configured in `.oxfmtrc.json` and documented in
 `FORMATTING.md`.
 
@@ -52,5 +52,5 @@ Formatting rules are configured in `.oxfmtrc.json` and documented in
 - Run focused tests for the package you changed before broader checks.
 - Add or update tests when behavior changes, error messages change, or a refactor
   touches shared contracts.
-- Use `pnpm --filter @aliifsoftware/eav-core run typecheck`, `lint`, and `format:check` for
+- Use `pnpm --filter @welltaut/core run typecheck`, `lint`, and `format:check` for
   core package changes.

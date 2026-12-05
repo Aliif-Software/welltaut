@@ -15,11 +15,11 @@ import {
 } from './engine-evaluation';
 import type { EngineLifecycleObserver } from './engine-internal';
 import type { EngineStateBackup } from './engine-state-io';
-import { EavProtocolError } from './errors';
+import { WtProtocolError } from './errors';
 import {
   type AppendItemCommand,
-  type EavField,
-  type EavSchema,
+  type WtField,
+  type WtSchema,
   type EngineValue,
   type IBlackboard,
   PrecisionMode,
@@ -37,7 +37,7 @@ import {
 import type { CompiledField, VisibilityStateStore } from './visibility-runtime';
 
 export interface EngineCompilerRuntime {
-  readonly getSchema: () => EavSchema;
+  readonly getSchema: () => WtSchema;
   readonly isCompiled: () => boolean;
   readonly isInPreview: () => boolean;
   readonly getCompiledFields: () => Map<string, CompiledField>;
@@ -117,7 +117,7 @@ function parseAndCollectDependencies(
 ): { parseResult: Extract<ReturnType<Parser['parse']>, { ok: true }>; rawDeps: string[] } {
   const parseResult = rt.parser.parse(expression);
   if (!parseResult.ok) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.CompileInvalidSyntax,
       `COMPILE_INVALID_SYNTAX: Failed to parse ${kind} at "${path}": ${parseResult.error.message}`,
     );
@@ -132,7 +132,7 @@ function parseAndCollectDependencies(
 export function compileField(
   rt: EngineCompilerRuntime,
   path: string,
-  field: EavField,
+  field: WtField,
   initializeValue: boolean = true,
   initialValueOverride?: EngineValue,
 ): void {
@@ -198,7 +198,7 @@ export function compileField(
   }
 }
 
-export function recompileField(rt: EngineCompilerRuntime, path: string, field: EavField): void {
+export function recompileField(rt: EngineCompilerRuntime, path: string, field: WtField): void {
   rt.getDependencyGraph().unregister(path);
   rt.getCompiledFields().delete(path);
   rt.visibilityStore.updateIndexes(path, undefined);
@@ -224,14 +224,14 @@ export function initializeComputedValues(rt: EngineCompilerRuntime): void {
 }
 
 function schemaHasDecimalField(
-  schema: EavSchema,
+  schema: WtSchema,
   defaultPrecision: PrecisionMode | undefined,
 ): boolean {
   for (const field of Object.values(schema)) {
     if (resolveFieldPrecision(field, defaultPrecision) === PrecisionMode.Decimal) {
       return true;
     }
-    const itemSchema: EavSchema | undefined = field.collection?.itemSchema;
+    const itemSchema: WtSchema | undefined = field.collection?.itemSchema;
     if (itemSchema !== undefined && schemaHasDecimalField(itemSchema, defaultPrecision)) {
       return true;
     }
@@ -328,7 +328,7 @@ export function handleAppendItem(
   const prevMaxIndex = rt.rowRegistry.getMaxIndex(command.path);
   const nextIndex = explicitIndex !== undefined ? explicitIndex : (prevMaxIndex ?? -1) + 1;
   if (!Number.isSafeInteger(nextIndex) || nextIndex < 0 || nextIndex > rt.maxCollectionIndex) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.CollectionLimitExceeded,
       `Collection "${command.path}" index ${nextIndex} exceeds allowed range [0, ${rt.maxCollectionIndex}]`,
     );
@@ -338,13 +338,13 @@ export function handleAppendItem(
     explicitIndex !== undefined && rt.rowRegistry.getRowKey(command.path, nextIndex) !== undefined;
   if (!alreadyExists) {
     if (existingRowCount + 1 > rt.maxCollectionRows) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.CollectionLimitExceeded,
         `Collection "${command.path}" exceeds maximum rows (${rt.maxCollectionRows})`,
       );
     }
     if (rt.rowRegistry.getTotalRowCount() + 1 > rt.maxTotalCollectionRows) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.CollectionLimitExceeded,
         `Engine total collection rows exceed maximum (${rt.maxTotalCollectionRows})`,
       );

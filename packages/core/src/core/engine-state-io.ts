@@ -1,12 +1,12 @@
 import { CommandOrigin, CommandType, EngineLimit, ErrorCode } from '../constants';
 import type { DependencyGraph } from '../graph/dependency-graph';
 import type { CollectionRowRegistry } from './collection-runtime';
-import { EavProtocolError } from './errors';
+import { WtProtocolError } from './errors';
 import type {
   ActionCommand,
   ChangeSet,
   CollectionRowEntry,
-  EavSchema,
+  WtSchema,
   ExportedEngineState,
   ImportStateOptions,
   ReadonlyBlackboard,
@@ -20,7 +20,7 @@ import {
 import type { CompiledField, VisibilityStateStore } from './visibility-runtime';
 
 export interface EngineStateBackup {
-  schema: EavSchema;
+  schema: WtSchema;
   compiledFields: Map<string, CompiledField>;
   dependencyGraph: DependencyGraph;
   collectionRows: Map<string, Map<string, number>>;
@@ -33,7 +33,7 @@ export interface EngineStateBackup {
 }
 
 export function createEngineStateBackup(params: {
-  readonly schema: EavSchema;
+  readonly schema: WtSchema;
   readonly compiledFields: ReadonlyMap<string, CompiledField>;
   readonly dependencyGraph: DependencyGraph;
   readonly rowRegistry: CollectionRowRegistry;
@@ -68,7 +68,7 @@ export function restoreEngineStateBackup(
   rowRegistry: CollectionRowRegistry,
   visibilityStore: VisibilityStateStore,
 ): {
-  readonly schema: EavSchema;
+  readonly schema: WtSchema;
   readonly compiledFields: Map<string, CompiledField>;
   readonly dependencyGraph: DependencyGraph;
   readonly wildcardConcretePaths: Map<string, Set<string>>;
@@ -96,7 +96,7 @@ export function restoreEngineStateBackup(
 export interface EngineStateIoHost {
   getSchemaVersion(): string | undefined;
   getBlackboard(): ReadonlyBlackboard;
-  getSchema(): EavSchema;
+  getSchema(): WtSchema;
   isCompiled(): boolean;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
   getCollectionLimits?(): {
@@ -116,7 +116,7 @@ export interface EngineStateIoHooks {
 
 export function exportEngineState(host: EngineStateIoHost): ExportedEngineState {
   if (!host.isCompiled()) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.EngineNotCompiled,
       'Engine not compiled. Call compile() first.',
     );
@@ -135,13 +135,13 @@ export function importEngineState(
   options?: ImportStateOptions,
 ): ChangeSet {
   if (!host.isCompiled()) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.EngineNotCompiled,
       'Engine not compiled. Call compile() first.',
     );
   }
   if (state.version !== 1) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.UnsupportedStateVersion,
       `Unsupported state version: ${String((state as { version: unknown }).version)}`,
     );
@@ -153,7 +153,7 @@ export function importEngineState(
     engineSchemaVersion !== state.schemaVersion &&
     options?.allowSchemaVersionMismatch !== true
   ) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.SchemaVersionMismatch,
       `State schemaVersion "${state.schemaVersion}" does not match compiled schemaVersion "${engineSchemaVersion}"`,
     );
@@ -199,7 +199,7 @@ export function importEngineState(
   });
 }
 
-function isDeclaredCollection(schema: EavSchema, collectionPath: string): boolean {
+function isDeclaredCollection(schema: WtSchema, collectionPath: string): boolean {
   if (Object.hasOwn(schema, collectionPath) && schema[collectionPath]?.collection) {
     return true;
   }
@@ -236,21 +236,21 @@ function validateImportedCollectionLimits(
     if (!isDeclaredCollection(schema, collectionPath)) continue;
     for (const index of indices) {
       if (!Number.isSafeInteger(index) || index < 0 || index > limits.maxCollectionIndex) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.CollectionLimitExceeded,
           `Collection "${collectionPath}" index ${index} exceeds allowed range [0, ${limits.maxCollectionIndex}]`,
         );
       }
     }
     if (indices.size > limits.maxCollectionRows) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.CollectionLimitExceeded,
         `Collection "${collectionPath}" exceeds maximum rows (${limits.maxCollectionRows})`,
       );
     }
     totalTargetRows += indices.size;
     if (totalTargetRows > limits.maxTotalCollectionRows) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.CollectionLimitExceeded,
         `Engine total collection rows exceed maximum (${limits.maxTotalCollectionRows})`,
       );

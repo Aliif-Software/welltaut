@@ -1,9 +1,9 @@
 import '@angular/compiler';
 import { DestroyRef, Injector, StaticProvider, runInInjectionContext } from '@angular/core';
 
-import { NgEavField, NgEavSchema } from '../../src/schema-transform';
-import { EavEngineService } from '../../src/services/eav-engine.service';
-import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
+import { NgWtField, NgWtSchema } from '../../src/schema-transform';
+import { WtEngineService } from '../../src/services/wt-engine.service';
+import { WtFormService, provideWtForm } from '../../src/services/wt-form.service';
 
 export interface TestDestroyRef {
   destroyRef: DestroyRef;
@@ -33,7 +33,7 @@ export function createTestDestroyRef(): TestDestroyRef {
 }
 
 function toStaticProviders(): StaticProvider[] {
-  return provideEavForm().map((provider) =>
+  return provideWtForm().map((provider) =>
     typeof provider === 'function'
       ? ({ provide: provider, useClass: provider, deps: [] } as StaticProvider)
       : (provider as StaticProvider),
@@ -50,8 +50,8 @@ export function createFormScope(extraProviders: StaticProvider[] = []) {
       { provide: DestroyRef, useValue: destroyRef },
     ],
   });
-  const engineService = injector.get(EavEngineService);
-  const formService = runInInjectionContext(injector, () => new EavFormService());
+  const engineService = injector.get(WtEngineService);
+  const formService = runInInjectionContext(injector, () => new WtFormService());
 
   return {
     injector,
@@ -71,6 +71,6 @@ export function createChildInjector(parent: Injector, overrides: StaticProvider[
   return Injector.create({ parent, providers: overrides });
 }
 
-export function fieldSignal(schema: NgEavSchema, path: string) {
-  return schema.fields[path] as NgEavField | undefined;
+export function fieldSignal(schema: NgWtSchema, path: string) {
+  return schema.fields[path] as NgWtField | undefined;
 }

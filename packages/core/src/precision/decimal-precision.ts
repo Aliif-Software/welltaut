@@ -1,7 +1,7 @@
 /**
- * Deterministic decimal and significant-figure precision utilities for @aliifsoftware/eav-core.
- * Avoids IEEE-754 binary rounding drift (e.g., 1.005 * 100 = 100.49999999999999) using exact
- * decimal string scaling with BigInt arithmetic.
+ * Deterministic decimal and significant-figure precision utilities for @welltaut/core. Avoids
+ * IEEE-754 binary rounding drift (e.g., 1.005 * 100 = 100.49999999999999) using exact decimal
+ * string scaling with BigInt arithmetic.
  */
 
 import { EngineLimit, RoundingMode } from '../constants';

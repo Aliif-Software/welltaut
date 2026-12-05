@@ -8,22 +8,22 @@ import {
 } from '../constants';
 import type { NestedCollectionRowBackup } from './collection-runtime';
 import type { EngineStateBackup } from './engine-state-io';
-import { EavProtocolError } from './errors';
+import { WtProtocolError } from './errors';
 import {
   IBlackboard,
   ValueNode,
   ActionCommand,
   ChangeSet,
-  EavField,
+  WtField,
   EvalError,
   EngineValue,
-  EavSchema,
+  WtSchema,
 } from './model';
 import type { CompiledField } from './visibility-runtime';
 
 export interface RemovedFieldSnapshot {
   readonly path: string;
-  readonly field: EavField;
+  readonly field: WtField;
   readonly compiled: CompiledField | undefined;
 }
 
@@ -296,7 +296,7 @@ export interface ITransactionCoordinator {
   getPendingChanges(): Map<string, ValueNode>;
   getDeletedPaths(): Set<string>;
   getTransactionId(): string;
-  setSchemaProvider(provider: () => EavSchema): void;
+  setSchemaProvider(provider: () => WtSchema): void;
 }
 
 interface FrameState {
@@ -404,7 +404,7 @@ function snapshotFrame(frame: FrameState): FrameState {
 }
 
 /**
- * Nested-batch transaction coordinator for the real EavEngine. Only the outermost frame writes to
+ * Nested-batch transaction coordinator for the real WtEngine. Only the outermost frame writes to
  * the blackboard and produces a ChangeSet (I1). Inner failure restores its savepoint without
  * disturbing the outer frame (I3).
  */
@@ -412,7 +412,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   private txDepth = 0;
   private frame: FrameState | null = null;
   private readonly savepoints: FrameState[] = [];
-  private getSchema: (() => EavSchema) | null = null;
+  private getSchema: (() => WtSchema) | null = null;
 
   constructor(
     private blackboard: IBlackboard,
@@ -420,13 +420,13 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     private clock: () => number = () => Date.now(),
   ) {}
 
-  setSchemaProvider(provider: () => EavSchema): void {
+  setSchemaProvider(provider: () => WtSchema): void {
     this.getSchema = provider;
   }
 
   begin(): void {
     if (this.isActive()) {
-      throw new EavProtocolError(ErrorCode.TransactionAlreadyActive, 'Transaction already active');
+      throw new WtProtocolError(ErrorCode.TransactionAlreadyActive, 'Transaction already active');
     }
     this.beginNested();
   }
@@ -434,7 +434,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   /** Starts an isolated dry-run frame without consuming the engine ID generator. */
   beginPreview(): void {
     if (this.isActive()) {
-      throw new EavProtocolError(ErrorCode.TransactionAlreadyActive, 'Transaction already active');
+      throw new WtProtocolError(ErrorCode.TransactionAlreadyActive, 'Transaction already active');
     }
     this.frame = {
       pendingChanges: new Map(),
@@ -467,7 +467,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   commit(): ChangeSet {
     if (this.txDepth === 0) {
-      throw new EavProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction to commit');
+      throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction to commit');
     }
     const frame = this.requireFrame();
     this.savepoints.pop();
@@ -482,7 +482,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   /** Computes the ChangeSet for the active frame without mutating the blackboard. */
   buildPreviewChangeSet(): ChangeSet {
     if (this.txDepth === 0) {
-      throw new EavProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
+      throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
     return this.buildChangeSetFromFrame(this.requireFrame(), false);
   }
@@ -517,10 +517,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   rollback(): void {
     if (this.txDepth === 0) {
-      throw new EavProtocolError(
-        ErrorCode.NoActiveTransaction,
-        'No active transaction to rollback',
-      );
+      throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction to rollback');
     }
     const savepoint = this.savepoints.pop();
     this.txDepth -= 1;
@@ -542,7 +539,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   applyCommand(command: ActionCommand): void {
     if (!this.isActive()) {
-      throw new EavProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
+      throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
     if (command.type === CommandType.SetValue) {
       if (this.isNoOpSetValue(command)) return;
@@ -579,7 +576,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
         break;
       default: {
         const unknownType = (command as { type?: unknown }).type;
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Unknown command type: ${String(unknownType)}`,
         );
@@ -589,7 +586,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   stageNode(path: string, node: ValueNode, structural: boolean = false): void {
     if (!this.isActive()) {
-      throw new EavProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
+      throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
     const frame = this.requireFrame();
     frame.pendingChanges.set(path, cloneNode(node));
@@ -599,7 +596,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   stageDeletion(path: string): void {
     if (!this.isActive()) {
-      throw new EavProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
+      throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
     this.deletedPaths().add(path);
     this.pendingChanges().delete(path);

@@ -1,7 +1,7 @@
 {
-	"name": "@aliifsoftware/eav-core",
-	"version": "0.1.0-rc.6",
-	"description": "Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications",
+	"name": "@welltaut/core",
+	"version": "0.1.0-rc.8",
+	"description": "Framework-independent, deterministic calculation, validation, and visibility runtime for schema-driven TypeScript applications",
 	"sideEffects": false,
 	"main": "dist/index.js",
 	"module": "dist/index.mjs",
@@ -41,8 +41,7 @@
 		"prepublishOnly": "pnpm run ci"
 	},
 	"keywords": [
-		"eav",
-		"entity-attribute-value",
+		"welltaut",
 		"rules-engine",
 		"calculation-engine",
 		"expression-engine",
@@ -58,13 +57,13 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/Aliif-Software/Eav",
+		"url": "https://github.com/Aliif-Software/welltaut",
 		"directory": "packages/core"
 	},
 	"bugs": {
-		"url": "https://github.com/Aliif-Software/Eav/issues"
+		"url": "https://github.com/Aliif-Software/welltaut/issues"
 	},
-	"homepage": "https://github.com/Aliif-Software/Eav#readme",
+	"homepage": "https://github.com/Aliif-Software/welltaut#readme",
 	"type": "commonjs",
 	"engines": {
 		"node": "^24.15.0 || ^26.0.0"

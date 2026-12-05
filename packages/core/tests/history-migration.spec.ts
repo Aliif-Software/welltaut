@@ -1,18 +1,18 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { CommandOrigin, CommandType, ErrorCode, MigrationPolicyKind } from '../src/constants';
-import { EavEngine } from '../src/core/engine';
+import { WtEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
 import { applyMigrations, ensureDefault, renamePath } from '../src/core/migration';
 import { HiddenValueBehavior } from '../src/core/model';
 import { existingCollectionIndices } from '../src/core/state-io';
 
 describe('EngineHistory', () => {
-  let engine: EavEngine;
+  let engine: WtEngine;
   let history: EngineHistory;
 
   beforeEach(() => {
-    engine = new EavEngine();
+    engine = new WtEngine();
     engine.compile({
       a: { value: 1 },
       b: { value: 2 },
@@ -48,7 +48,7 @@ describe('EngineHistory', () => {
   });
 
   it('undoes and redoes collection row additions and removals', () => {
-    const e = new EavEngine();
+    const e = new WtEngine();
     e.compile({
       items: { collection: { itemSchema: { name: { value: 'Item' } } } },
       count: { rule: 'COUNT(items[*].name)' },
@@ -77,14 +77,14 @@ describe('EngineHistory', () => {
   });
 
   it('throws when attaching to an uncompiled engine', () => {
-    const uncompiled = new EavEngine();
+    const uncompiled = new WtEngine();
     const h = new EngineHistory(uncompiled);
     expect(() => h.attach()).toThrow('Engine not compiled. Call compile() first.');
     uncompiled.destroy();
   });
 
   it('undoes newly-set optional scalar field and deleted default scalar field', () => {
-    const e = new EavEngine();
+    const e = new WtEngine();
     e.compile({
       a: { value: 5 },
       optionalNote: {},
@@ -154,7 +154,7 @@ describe('EngineHistory', () => {
   });
 
   it('attaches when compile happens after subscribe', () => {
-    const deferredEngine = new EavEngine();
+    const deferredEngine = new WtEngine();
     const deferred = new EngineHistory(deferredEngine);
     const unsubscribe = deferred.subscribe(vi.fn());
 
@@ -252,7 +252,7 @@ describe('applyMigrations', () => {
   });
 
   it('automatically infers source version from state.schemaVersion and stamps target schemaVersion', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       version: '1.0',
       fields: {
@@ -319,7 +319,7 @@ describe('applyMigrations', () => {
       oldTitle: { value: 'Draft' },
       items: { collection: { itemSchema: { name: { value: '' } } } },
     };
-    const v1Engine = new EavEngine();
+    const v1Engine = new WtEngine();
     v1Engine.compile(v1Schema, { schemaVersion: '1.0' });
     v1Engine.appendItem('items', { name: 'First' });
     v1Engine.appendItem('items', { name: 'Second' });
@@ -354,7 +354,7 @@ describe('applyMigrations', () => {
     expect(migrated.steps).toEqual(['1.0→1.1', '1.1→2.0']);
     expect(migrated.state.rowKeys?.['items']).toEqual(expectedRows);
 
-    const v2Engine = new EavEngine();
+    const v2Engine = new WtEngine();
     v2Engine.compile(v2Schema, { schemaVersion: '2.0' });
     v2Engine.importState(migrated.state);
 
@@ -392,8 +392,8 @@ describe('applyMigrations', () => {
     expect(initial.rowKeys.oldItems).toEqual([{ key: 'oldItems#0', index: 0 }]);
   });
 
-  it('invokes EavPlugin onCompile, deriveCommands, and afterTransaction hooks', () => {
-    const engine = new EavEngine();
+  it('invokes WtPlugin onCompile, deriveCommands, and afterTransaction hooks', () => {
+    const engine = new WtEngine();
     const events: string[] = [];
 
     engine.registerPlugin({
@@ -436,7 +436,7 @@ describe('applyMigrations', () => {
   });
 
   it('rejects undo when a snapshot schema version differs from the engine', () => {
-    const e = new EavEngine();
+    const e = new WtEngine();
     e.compile({
       version: '1.0',
       fields: { a: { type: 'text', value: 'x' } },
@@ -456,7 +456,7 @@ describe('applyMigrations', () => {
   });
 
   it('keeps the undo stack intact when undo hits a version mismatch', () => {
-    const e = new EavEngine();
+    const e = new WtEngine();
     e.compile({ version: '1.0', fields: { a: { type: 'text', value: 'x' } } });
     const h = new EngineHistory(e);
     h.attach();
@@ -478,7 +478,7 @@ describe('applyMigrations', () => {
   });
 
   it('keeps both stacks intact when redo hits a version mismatch', () => {
-    const e = new EavEngine();
+    const e = new WtEngine();
     e.compile({ version: '1.0', fields: { a: { type: 'text', value: 'x' } } });
     const h = new EngineHistory(e);
     h.attach();
@@ -501,7 +501,7 @@ describe('applyMigrations', () => {
   });
 
   it('preserves nested collection rowKey identity and sparse indices across undo, redo, and importState', () => {
-    const e = new EavEngine();
+    const e = new WtEngine();
     e.compile(
       {
         groups: {
@@ -572,7 +572,7 @@ describe('applyMigrations', () => {
   });
 
   it('invokes afterTransaction and records EngineHistory checkpoints for value-less collection edits', () => {
-    const e = new EavEngine();
+    const e = new WtEngine();
     const afterTransactionSpy = vi.fn();
     e.registerPlugin({
       name: 'row-observer',
@@ -611,7 +611,7 @@ describe('applyMigrations', () => {
   });
 
   it('notifies afterTransaction without recording duplicate EngineHistory checkpoints on metadata-only visibility flips', () => {
-    const e = new EavEngine();
+    const e = new WtEngine();
     const afterTransactionSpy = vi.fn();
     e.registerPlugin({
       name: 'vis-observer',

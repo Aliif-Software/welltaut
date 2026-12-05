@@ -1,14 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { CommandOrigin, CommandType, ErrorCode } from '../src/constants';
-import { EavEngine } from '../src/core/engine';
-import { EavProtocolError } from '../src/core/errors';
+import { WtEngine } from '../src/core/engine';
+import { WtProtocolError } from '../src/core/errors';
 import { HiddenValueBehavior } from '../src/core/model';
 import {
   AsyncValidationService,
   type AsyncValidationResponse,
 } from '../src/validation/async-validation';
-import { EavValidation } from '../src/validation/eav-validation';
+import { WtValidation } from '../src/validation/wt-validation';
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -23,11 +23,11 @@ function createDeferred<T>(): Deferred<T> {
   return { promise, resolve: resolveFn };
 }
 
-describe('EavEngine explain / export / import', () => {
-  let engine: EavEngine;
+describe('WtEngine explain / export / import', () => {
+  let engine: WtEngine;
 
   beforeEach(() => {
-    engine = new EavEngine();
+    engine = new WtEngine();
     engine.compile({
       price: { value: 100 },
       qty: { value: 2 },
@@ -78,7 +78,7 @@ describe('EavEngine explain / export / import', () => {
   });
 
   it('explains collection item visibility and exact item dependents', () => {
-    const colEngine = new EavEngine();
+    const colEngine = new WtEngine();
     colEngine.compile({
       items: {
         collection: {
@@ -113,7 +113,7 @@ describe('EavEngine explain / export / import', () => {
   });
 
   it('prunes or resets surviving collection row fields absent from imported state', () => {
-    const colEngine = new EavEngine();
+    const colEngine = new WtEngine();
     colEngine.compile({
       items: {
         collection: {
@@ -169,7 +169,7 @@ describe('EavEngine explain / export / import', () => {
   });
 
   it('clears and restores empty-itemSchema collection rowKeys across importState()', () => {
-    const emptyColEngine = new EavEngine();
+    const emptyColEngine = new WtEngine();
     emptyColEngine.compile({
       emptyItems: {
         collection: {
@@ -223,7 +223,7 @@ describe('EavEngine explain / export / import', () => {
   });
 
   it('ignores collection root keys and prototype keys in legacy imported values', () => {
-    const legacyEngine = new EavEngine();
+    const legacyEngine = new WtEngine();
     legacyEngine.compile({
       note: { value: '' },
       items: {
@@ -261,7 +261,7 @@ describe('EavEngine explain / export / import', () => {
   });
 
   it('rejects mismatched defined schemaVersion by default unless allowSchemaVersionMismatch is enabled', () => {
-    const versionedEngine = new EavEngine();
+    const versionedEngine = new WtEngine();
     versionedEngine.compile(
       {
         price: { value: 10 },
@@ -282,8 +282,8 @@ describe('EavEngine explain / export / import', () => {
       versionedEngine.importState(mismatchedState);
       expect.unreachable('Expected importState to reject mismatched schemaVersion');
     } catch (error) {
-      expect(error).toBeInstanceOf(EavProtocolError);
-      expect((error as EavProtocolError).code).toBe(ErrorCode.SchemaVersionMismatch);
+      expect(error).toBeInstanceOf(WtProtocolError);
+      expect((error as WtProtocolError).code).toBe(ErrorCode.SchemaVersionMismatch);
     }
 
     // Existing compiled values stay intact after rejected import.
@@ -315,8 +315,8 @@ describe('EavEngine explain / export / import', () => {
   });
 
   it('cancels pending async validations only when importState() commits', async () => {
-    const versionedEngine = new EavEngine();
-    const validation = new EavValidation(versionedEngine);
+    const versionedEngine = new WtEngine();
+    const validation = new WtValidation(versionedEngine);
     const asyncService = new AsyncValidationService(validation, { debounceMs: 0 });
 
     let currentResponseDeferred: Deferred<AsyncValidationResponse> = createDeferred();
@@ -353,8 +353,8 @@ describe('EavEngine explain / export / import', () => {
       });
       expect.unreachable('Expected rejected importState on mismatched schemaVersion');
     } catch (error) {
-      expect(error).toBeInstanceOf(EavProtocolError);
-      expect((error as EavProtocolError).code).toBe(ErrorCode.SchemaVersionMismatch);
+      expect(error).toBeInstanceOf(WtProtocolError);
+      expect((error as WtProtocolError).code).toBe(ErrorCode.SchemaVersionMismatch);
     }
 
     currentResponseDeferred.resolve({ path: 'name', valid: false, message: 'Already taken' });
@@ -378,7 +378,7 @@ describe('EavEngine explain / export / import', () => {
         values: { name: 'rolled-back', price: Number.NaN },
         errors: {},
       }),
-    ).toThrow(EavProtocolError);
+    ).toThrow(WtProtocolError);
     expect(versionedEngine.getBlackboard().get('name')).toEqual({
       kind: 'value',
       value: 'initial',
@@ -459,8 +459,8 @@ describe('EavEngine explain / export / import', () => {
   });
 
   it('notifies validation listeners once on no-op importState() only when resolved async results existed', async () => {
-    const versionedEngine = new EavEngine();
-    const validation = new EavValidation(versionedEngine);
+    const versionedEngine = new WtEngine();
+    const validation = new WtValidation(versionedEngine);
     const asyncService = new AsyncValidationService(validation, { debounceMs: 0 });
     const responseDeferred = createDeferred<AsyncValidationResponse>();
 

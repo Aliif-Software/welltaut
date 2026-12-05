@@ -2,15 +2,15 @@ import { describe, expect, test, vi } from 'vitest';
 
 import { CommandOrigin, CommandType } from '../src/constants';
 import { InMemoryBlackboard } from '../src/core/blackboard';
-import { EavEngine } from '../src/core/engine';
-import type { ChangeSet, EavSchema, IBlackboard } from '../src/core/model';
+import { WtEngine } from '../src/core/engine';
+import type { ChangeSet, WtSchema, IBlackboard } from '../src/core/model';
 import type { TransactionCoordinator } from '../src/core/transaction';
 import type { DependencyGraph } from '../src/graph/dependency-graph';
 
 interface EngineTestInternals {
   readonly listeners: Set<(cs: ChangeSet) => void>;
   readonly compiledFields: Map<string, unknown>;
-  readonly schema: EavSchema;
+  readonly schema: WtSchema;
   readonly compiled: boolean;
   readonly transactionCoordinator: TransactionCoordinator;
   readonly blackboard: IBlackboard;
@@ -18,14 +18,14 @@ interface EngineTestInternals {
   readonly dependencyGraph: DependencyGraph;
 }
 
-function getEngineInternals(engine: EavEngine): EngineTestInternals {
+function getEngineInternals(engine: WtEngine): EngineTestInternals {
   return engine as unknown as EngineTestInternals;
 }
 
 describe('memory leak tests', () => {
   describe('subscription cleanup', () => {
     test('unsubscribe removes listener reference', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile({ Field: { value: 1 } });
 
       // Track subscription count
@@ -52,7 +52,7 @@ describe('memory leak tests', () => {
     });
 
     test('destroy clears all listeners', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile({ Field: { value: 1 } });
 
       // Subscribe multiple times
@@ -69,7 +69,7 @@ describe('memory leak tests', () => {
     });
 
     test('listeners receive no events after unsubscribe', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile({ Field: { value: 1 } });
 
       const callback = vi.fn();
@@ -100,7 +100,7 @@ describe('memory leak tests', () => {
     });
 
     test('listeners receive no events after destroy', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile({ Field: { value: 1 } });
 
       const callback = vi.fn();
@@ -134,7 +134,7 @@ describe('memory leak tests', () => {
 
   describe('compile/destroy cycles', () => {
     test('recompile clears previous compiled fields', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
 
       // First compile
       engine.compile({
@@ -161,7 +161,7 @@ describe('memory leak tests', () => {
     });
 
     test('destroy clears all internal state', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
 
       engine.compile({
         A: { value: 1 },
@@ -196,7 +196,7 @@ describe('memory leak tests', () => {
       const cycles = 10;
 
       for (let i = 0; i < cycles; i++) {
-        const engine = new EavEngine();
+        const engine = new WtEngine();
 
         engine.compile({
           Field: { value: i },
@@ -227,7 +227,7 @@ describe('memory leak tests', () => {
 
   describe('transaction cleanup', () => {
     test('transaction coordinator cleanup after commit', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile({ Field: { value: 1 } });
 
       const coordinator = getEngineInternals(engine).transactionCoordinator;
@@ -250,7 +250,7 @@ describe('memory leak tests', () => {
     });
 
     test('transaction rollback clears staged changes', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile({ Field: { value: 1 } });
 
       const coordinator = getEngineInternals(engine).transactionCoordinator;
@@ -279,7 +279,7 @@ describe('memory leak tests', () => {
     });
 
     test('pending context cleared after transaction', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile({ Field: { value: 1 } });
 
       // Before transaction
@@ -353,7 +353,7 @@ describe('memory leak tests', () => {
 
   describe('dependency graph cleanup', () => {
     test('dependency graph cleared on recompile', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
 
       // First compile with dependencies
       engine.compile({
@@ -387,7 +387,7 @@ describe('memory leak tests', () => {
     });
 
     test('unregister removes edges from graph', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
 
       engine.compile({
         A: { value: 1 },
@@ -410,7 +410,7 @@ describe('memory leak tests', () => {
     });
 
     test('removing a row prunes stale wildcard edges', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
 
       engine.compile({
         items: {
@@ -439,7 +439,7 @@ describe('memory leak tests', () => {
     });
 
     test('row churn leaves no stale dynamic edges', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
 
       engine.compile({
         items: {

@@ -1,1 +1,1 @@
-export { EavVisibilityDirective } from './eav-visibility.directive';
+export { WtVisibilityDirective } from './wt-visibility.directive';

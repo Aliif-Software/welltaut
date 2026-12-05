@@ -9,10 +9,10 @@ import {
   type AuthoringSchema,
   type EngineOptions,
   type EngineValue,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
-import { EAV_ENGINE_OPTIONS } from '../../src/services/eav-engine.service';
+import { WT_ENGINE_OPTIONS } from '../../src/services/wt-engine.service';
 import { createFormScope } from '../helpers/form-scope';
 
 const CONFORMANCE_KEY_FIELDS = [
@@ -62,7 +62,7 @@ function createSequentialIdGenerator(prefix: string): () => string {
   };
 }
 
-describe('Cross-runtime invoice conformance (Angular EavEngineService + EavFormService)', () => {
+describe('Cross-runtime invoice conformance (Angular WtEngineService + WtFormService)', () => {
   it('matches canonical conformance outputs across standard, overflow, and validation failure cases', async () => {
     const fixture = loadFixture();
     for (const testCase of fixture.cases) {
@@ -72,7 +72,7 @@ describe('Cross-runtime invoice conformance (Angular EavEngineService + EavFormS
         timeZone: fixture.timeZone,
         idGenerator: createSequentialIdGenerator(fixture.idPrefix),
       };
-      const scope = createFormScope([{ provide: EAV_ENGINE_OPTIONS, useValue: engineOptions }]);
+      const scope = createFormScope([{ provide: WT_ENGINE_OPTIONS, useValue: engineOptions }]);
       try {
         scope.formService.createForm(fixture.schema);
         scope.engineService.batch((dispatch) => {

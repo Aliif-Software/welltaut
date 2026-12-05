@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { CommandOrigin, CommandType } from '../src/constants';
-import { EavEngine } from '../src/core/engine';
+import { WtEngine } from '../src/core/engine';
 import {
   ArityKind,
   type ChangeSet,
-  type EavSchema,
+  type WtSchema,
   HiddenValueBehavior,
   type ValueNode,
 } from '../src/core/model';
@@ -66,7 +66,7 @@ describe('buildEvaluationContextForPath', () => {
 
 describe('incremental visibilityChanges and visibilityCache', () => {
   it('reports Preserve visibility flips and notifies subscribers even when stored values do not change', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       showNote: { value: true },
       note: {
@@ -108,7 +108,7 @@ describe('incremental visibilityChanges and visibilityCache', () => {
   });
 
   it('reports Omit and Reset visibility flips including cascading resets', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       tier: { value: 'pro' },
       omittedBonus: {
@@ -152,7 +152,7 @@ describe('incremental visibilityChanges and visibilityCache', () => {
   });
 
   it('omits net-unchanged visibility toggles inside a batch and restores visibilityCache on nested rollback', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       flag: { value: true },
       other: { value: 1 },
@@ -207,7 +207,7 @@ describe('incremental visibilityChanges and visibilityCache', () => {
   });
 
   it('keeps visibilityCache synchronized across AppendItem, RemoveItem, and importState', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       showNotes: { value: false },
       hasItems: {
@@ -265,10 +265,10 @@ describe('incremental visibilityChanges and visibilityCache', () => {
       value: Boolean(args[0]),
     }));
 
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.registerFunction('TRACK_VIS', { kind: ArityKind.Exact, count: 1 }, evalSpy);
 
-    const schema: EavSchema = {
+    const schema: WtSchema = {
       targetFlag: { value: true },
       unrelatedFlag: { value: true },
       targetField: {

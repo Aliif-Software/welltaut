@@ -12,9 +12,9 @@
     "emitDecoratorMetadata": false,
     "lib": ["ES2022", "DOM"],
     "paths": {
-      "@aliifsoftware/eav-core": ["./packages/core/src/index.ts"],
-      "@aliifsoftware/eav-angular": ["./packages/angular/src/index.ts"],
-      "@aliifsoftware/eav-angular/runtime": ["./packages/angular/src/runtime.ts"]
+      "@welltaut/core": ["./packages/core/src/index.ts"],
+      "@welltaut/angular": ["./packages/angular/src/index.ts"],
+      "@welltaut/angular/runtime": ["./packages/angular/src/runtime.ts"]
     }
   },
   "exclude": ["node_modules", "dist"]

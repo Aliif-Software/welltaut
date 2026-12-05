@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-rc.8] - 2026-12-05
+
+### Changed
+
+- Updated `@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and `welltaut` to `0.1.0-rc.8` (`publishConfig.tag: "rc"`) to exercise the automated release CI workflow.
+
+## [0.1.0-rc.7] - 2026-12-05
+
+### Upgrading from `@aliifsoftware/eav-*` (`0.1.0-rc.6`)
+
+- Packages are renamed from `@aliifsoftware/eav-core`, `@aliifsoftware/eav-react`, and `@aliifsoftware/eav-angular` to `@welltaut/core`, `@welltaut/react`, and `@welltaut/angular`, with a new unscoped `welltaut` package re-exporting `@welltaut/core`. Update package dependencies, imports, and CSS imports (`@welltaut/angular/styles.css` and `@welltaut/react/styles.css`).
+- Exported TypeScript symbols and DI tokens are renamed from `Eav*`, `IEav*`, `NgEav*`, `UseEav*`, `provideEav*`, `useEav*`, and `EAV_*` to `Wt*`, `IWt*`, `NgWt*`, `UseWt*`, `provideWt*`, `useWt*`, and `WT_*` (for example `WtEngine`, `WtValidation`, `WtProtocolError`, `WtForm`, `WtField`, `useWtEngine`, `WtEngineService`, `provideWtForm`, `WT_SCHEMA`, and `WT_TEXT_RESOLVER`).
+- Angular selectors, directives, CSS tokens, classes, and DOM attributes are renamed from `<eav-*>`, `[eavVisibility]`, `--eav-*`, `.eav-*`, and `data-eav-*` to `<wt-*>`, `[wtVisibility]`, `--wt-*`, `.wt-*`, and `data-wt-*`, and SSR form ID prefixes change from `eav-form-` to `wt-form-`.
+- **BREAKING:** Protocol `ErrorCode` string values prefixed with `EAV_` are renamed to `WT_` (including `WT_SCHEMA_VERSION_MISMATCH`, `WT_COLLECTION_LIMIT_EXCEEDED`, `WT_MAX_DERIVED_COMMANDS_EXCEEDED`, `WT_REGISTRY_FROZEN`, `WT_UNDO_INSIDE_BATCH`, `WT_REDO_INSIDE_BATCH`, `WT_RECOMPILE_INSIDE_BATCH`, `WT_ENGINE_NOT_COMPILED`, `WT_UNSUPPORTED_STATE_VERSION`, `WT_TRANSACTION_ALREADY_ACTIVE`, `WT_NO_ACTIVE_TRANSACTION`, `WT_READONLY_BLACKBOARD`, `WT_DUPLICATE_FUNCTION`, `WT_INVALID_VALIDATOR_NAME`, `WT_MIGRATION_ERROR`, `WT_INVALID_SCHEMA_VERSION`, `WT_INVALID_TIME_ZONE`, `WT_INVALID_COMMAND`, and `WT_READONLY_COMPUTED_FIELD`).
+
+### Added
+
+- Unscoped `welltaut` package (`packages/welltaut`) re-exporting `@welltaut/core`.
+
+### Changed
+
+- Rebranded the repository, GitHub links (`https://github.com/Aliif-Software/welltaut`), and tooling to WellTaut across packages, workflows (`ci.yml`, `release.yml`), verification scripts (`verify-pack.mjs`, `verify-release.mjs`), TLA+ specs (`WtTransactionProtocol.tla`), demo apps, and documentation.
+- Updated `@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and `welltaut` to `0.1.0-rc.7` (`publishConfig.tag: "rc"`).
+
 ## [0.1.0-rc.6] - 2026-12-05
 
 ### Upgrading from 0.1.0-rc.5

@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import { CommandOrigin, CommandType, ValidationRuleName } from '../src/constants';
-import { EavEngine } from '../src/core/engine';
-import { HiddenValueBehavior, type EavSchema } from '../src/core/model';
-import { EavValidation } from '../src/validation/eav-validation';
+import { WtEngine } from '../src/core/engine';
+import { HiddenValueBehavior, type WtSchema } from '../src/core/model';
+import { WtValidation } from '../src/validation/wt-validation';
 
 describe('Incremental hot paths and two-tier savepoints', () => {
   it('reverts outer value delta and inner structural append when outer batch throws after inner commit', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
-    const schema: EavSchema = {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const schema: WtSchema = {
       A: { value: 0 },
       doubledA: { rule: 'A * 2' },
       items: {
@@ -82,8 +82,8 @@ describe('Incremental hot paths and two-tier savepoints', () => {
   });
 
   it('isolates inner structural rollback (RemoveItem + PatchMetadata) without disturbing outer frame', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     engine.compile({
       base: { value: 10 },
       items: {
@@ -142,7 +142,7 @@ describe('Incremental hot paths and two-tier savepoints', () => {
   });
 
   it('indexes Omit and Reset visibility across compile, PatchMetadata, AppendItem, and RemoveItem', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       flag: { value: true },
       derivedFlag: { rule: 'flag' },
@@ -209,7 +209,7 @@ describe('Incremental hot paths and two-tier savepoints', () => {
   });
 
   it('uses graph reverse index in explain() for scalar and collection wildcard dependents', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       a: { value: 2 },
       b: { rule: 'a + 1' },
@@ -230,7 +230,7 @@ describe('Incremental hot paths and two-tier savepoints', () => {
   });
 
   it('notifies subscribers on appendItem and removeItem for value-less itemSchema rows', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       items: {
         collection: {

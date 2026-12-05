@@ -1,5 +1,5 @@
 {
-  "name": "@aliifsoftware/react-invoice-demo",
+  "name": "@welltaut/react-invoice-demo",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,8 +16,8 @@
     "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build"
   },
   "dependencies": {
-    "@aliifsoftware/eav-core": "workspace:*",
-    "@aliifsoftware/eav-react": "workspace:*",
+    "@welltaut/core": "workspace:*",
+    "@welltaut/react": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7"

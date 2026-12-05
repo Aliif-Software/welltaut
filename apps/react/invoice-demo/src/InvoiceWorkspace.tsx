@@ -1,17 +1,11 @@
+import { CommandOrigin, CommandType, PrecisionMode, ResetMode, ResetScope } from '@welltaut/core';
 import {
-  CommandOrigin,
-  CommandType,
-  PrecisionMode,
-  ResetMode,
-  ResetScope,
-} from '@aliifsoftware/eav-core';
-import {
-  EavField,
-  EavForm,
-  useEavHistory,
-  type UseEavEngineOptions,
-  type UseEavEngineResult,
-} from '@aliifsoftware/eav-react';
+  WtField,
+  WtForm,
+  useWtHistory,
+  type UseWtEngineOptions,
+  type UseWtEngineResult,
+} from '@welltaut/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { deriveValidationBannerError } from '../../../shared/invoice-validation';
@@ -22,7 +16,7 @@ import { LineItemsTable } from './components/LineItemsTable';
 import { type FinalizedInvoice, sampleItems, type InvoiceSummary } from './invoice.models';
 import { invoiceSchema } from './invoice.schema';
 
-const INVOICE_FORM_OPTIONS: UseEavEngineOptions = {
+const INVOICE_FORM_OPTIONS: UseWtEngineOptions = {
   engineOptions: { defaultPrecision: PrecisionMode.Decimal },
 };
 
@@ -34,27 +28,27 @@ const EDITABLE_RESET_PATHS = [
   'taxRate',
 ] as const;
 
-function readSummary(eav: UseEavEngineResult): InvoiceSummary {
+function readSummary(wt: UseWtEngineResult): InvoiceSummary {
   return {
-    customerName: String(eav.getValue('customerName') ?? ''),
-    invoiceDate: String(eav.getValue('invoiceDate') ?? ''),
-    itemCount: Number(eav.getValue('itemCount') ?? 0),
-    subtotal: Number(eav.getValue('subtotal') ?? 0),
-    discountRate: Number(eav.getValue('discountRate') ?? 0),
-    discountAmount: Number(eav.getValue('discountAmount') ?? 0),
-    taxableAmount: Number(eav.getValue('taxableAmount') ?? 0),
-    taxRate: Number(eav.getValue('taxRate') ?? 0),
-    taxAmount: Number(eav.getValue('taxAmount') ?? 0),
-    total: Number(eav.getValue('total') ?? 0),
+    customerName: String(wt.getValue('customerName') ?? ''),
+    invoiceDate: String(wt.getValue('invoiceDate') ?? ''),
+    itemCount: Number(wt.getValue('itemCount') ?? 0),
+    subtotal: Number(wt.getValue('subtotal') ?? 0),
+    discountRate: Number(wt.getValue('discountRate') ?? 0),
+    discountAmount: Number(wt.getValue('discountAmount') ?? 0),
+    taxableAmount: Number(wt.getValue('taxableAmount') ?? 0),
+    taxRate: Number(wt.getValue('taxRate') ?? 0),
+    taxAmount: Number(wt.getValue('taxAmount') ?? 0),
+    total: Number(wt.getValue('total') ?? 0),
   };
 }
 
-function clearEngineItems(eav: UseEavEngineResult): void {
-  const descending = [...eav.engine.getCollectionRows('items')]
+function clearEngineItems(wt: UseWtEngineResult): void {
+  const descending = [...wt.engine.getCollectionRows('items')]
     .map((row) => row.index)
     .sort((a, b) => b - a);
   if (descending.length === 0) return;
-  eav.batch((dispatch) => {
+  wt.batch((dispatch) => {
     for (const index of descending) {
       dispatch({
         type: CommandType.RemoveItem,
@@ -67,25 +61,25 @@ function clearEngineItems(eav: UseEavEngineResult): void {
 }
 
 function InvoiceWorkspaceBody({
-  eav,
+  wt,
   isFinalized,
   showValidationBanner,
   finalizedInvoices,
   snapshot,
   onResetInvoice,
 }: {
-  eav: UseEavEngineResult;
+  wt: UseWtEngineResult;
   isFinalized: boolean;
   showValidationBanner: boolean;
   finalizedInvoices: FinalizedInvoice[];
   snapshot: FinalizedInvoice | null;
-  onResetInvoice: (eav: UseEavEngineResult, clearHistory: () => void) => void;
+  onResetInvoice: (wt: UseWtEngineResult, clearHistory: () => void) => void;
 }) {
-  const history = useEavHistory(eav.engine);
+  const history = useWtHistory(wt.engine);
   const seededRef = useRef(false);
 
   const seedSampleItems = useCallback(() => {
-    eav.batch((dispatch) => {
+    wt.batch((dispatch) => {
       for (const item of sampleItems) {
         dispatch({
           type: CommandType.AppendItem,
@@ -96,32 +90,32 @@ function InvoiceWorkspaceBody({
       }
     });
     history.clear();
-  }, [eav.batch, history.clear]);
+  }, [wt.batch, history.clear]);
 
   useEffect(() => {
-    if (!seededRef.current && eav.compiled) {
+    if (!seededRef.current && wt.compiled) {
       seededRef.current = true;
       seedSampleItems();
     }
-  }, [eav.compiled, seedSampleItems]);
+  }, [wt.compiled, seedSampleItems]);
 
   const validationError = showValidationBanner
     ? deriveValidationBannerError({
-        validations: eav.validations,
-        state: eav.snapshot,
-        isVisible: (path) => eav.visibility[path] !== false,
+        validations: wt.validations,
+        state: wt.snapshot,
+        isVisible: (path) => wt.visibility[path] !== false,
       })
     : null;
 
-  const values = readSummary(eav);
+  const values = readSummary(wt);
   const summary = isFinalized && snapshot ? snapshot : values;
   const displayedEngineState: Record<string, unknown> =
     isFinalized && snapshot
       ? Object.fromEntries(
           Object.entries(snapshot).map(([key, value]) => [key, { kind: 'value', value }]),
         )
-      : eav.snapshot;
-  const discountVisible = eav.visibility['discountRate'] !== false;
+      : wt.snapshot;
+  const discountVisible = wt.visibility['discountRate'] !== false;
   const showDiscount = isFinalized ? summary.discountAmount > 0 : discountVisible;
 
   return (
@@ -133,7 +127,7 @@ function InvoiceWorkspaceBody({
             {isFinalized
               ? 'Invoice finalized. Create a new one below.'
               : 'Complete the form to generate an invoice (shared AuthoringSchema v' +
-                (eav.schemaVersion ?? '2.0') +
+                (wt.schemaVersion ?? '2.0') +
                 ').'}
           </p>
         </div>
@@ -166,9 +160,9 @@ function InvoiceWorkspaceBody({
               <section className="bg-surface border border-line rounded-lg p-5">
                 <h2 className="text-sm font-semibold text-foreground mb-4">Customer</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <EavField path="customerName" />
-                  <EavField path="customerEmail" />
-                  <EavField path="invoiceDate" />
+                  <WtField path="customerName" />
+                  <WtField path="customerEmail" />
+                  <WtField path="invoiceDate" />
                 </div>
               </section>
 
@@ -178,19 +172,19 @@ function InvoiceWorkspaceBody({
                     Volume Discount Unlocked (Subtotal &gt; $1,000)
                   </h2>
                   <div className="max-w-xs">
-                    <EavField path="discountRate" step="0.05" />
+                    <WtField path="discountRate" step="0.05" />
                   </div>
                 </section>
               ) : null}
 
-              <LineItemsTable engine={eav.engine} onClearAll={() => clearEngineItems(eav)} />
+              <LineItemsTable engine={wt.engine} onClearAll={() => clearEngineItems(wt)} />
             </>
           ) : null}
 
           <InvoiceHistoryTable
             invoices={finalizedInvoices}
             isFinalized={isFinalized}
-            onNewInvoice={() => onResetInvoice(eav, history.clear)}
+            onNewInvoice={() => onResetInvoice(wt, history.clear)}
           />
         </div>
 
@@ -202,7 +196,7 @@ function InvoiceWorkspaceBody({
               isFinalized={isFinalized}
               validationError={validationError}
             />
-            <EngineStatePanel state={displayedEngineState} version={eav.schemaVersion} />
+            <EngineStatePanel state={displayedEngineState} version={wt.schemaVersion} />
           </div>
         </aside>
       </div>
@@ -217,7 +211,7 @@ export function InvoiceWorkspace() {
   const [finalizedInvoices, setFinalizedInvoices] = useState<FinalizedInvoice[]>([]);
   const [snapshot, setSnapshot] = useState<FinalizedInvoice | null>(null);
 
-  const handleValidSubmit = useCallback((api: UseEavEngineResult) => {
+  const handleValidSubmit = useCallback((api: UseWtEngineResult) => {
     setShowValidationBanner(false);
     const record: FinalizedInvoice = {
       id: nextIdRef.current++,
@@ -234,7 +228,7 @@ export function InvoiceWorkspace() {
     setShowValidationBanner(true);
   }, []);
 
-  const resetInvoice = useCallback((api: UseEavEngineResult, clearHistory: () => void) => {
+  const resetInvoice = useCallback((api: UseWtEngineResult, clearHistory: () => void) => {
     setIsFinalized(false);
     setSnapshot(null);
     setShowValidationBanner(false);
@@ -260,15 +254,15 @@ export function InvoiceWorkspace() {
   }, []);
 
   return (
-    <EavForm
+    <WtForm
       schema={invoiceSchema}
       options={INVOICE_FORM_OPTIONS}
       onValidSubmit={handleValidSubmit}
       onInvalidSubmit={handleInvalidSubmit}
     >
-      {(eav) => (
+      {(wt) => (
         <InvoiceWorkspaceBody
-          eav={eav}
+          wt={wt}
           isFinalized={isFinalized}
           showValidationBanner={showValidationBanner}
           finalizedInvoices={finalizedInvoices}
@@ -276,6 +270,6 @@ export function InvoiceWorkspace() {
           onResetInvoice={resetInvoice}
         />
       )}
-    </EavForm>
+    </WtForm>
   );
 }

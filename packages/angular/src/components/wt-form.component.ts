@@ -1,0 +1,194 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnChanges,
+  OnDestroy,
+  OnInit,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
+import { FormRoot } from '@angular/forms/signals';
+import type { ValidationSummary } from '@welltaut/core';
+import type { Subscription } from 'rxjs';
+
+import { NgWtField, NgWtSchema } from '../schema-transform';
+import { WtEngineService } from '../services/wt-engine.service';
+import {
+  WtFormModel,
+  WtFormService,
+  WtFormStatus,
+  WtSignalForm,
+} from '../services/wt-form.service';
+import { WtNodeComponent } from './wt-node.component';
+
+export interface WtRootNodeEntry {
+  key: string;
+  field: NgWtField;
+}
+
+/**
+ * Host component for WellTaut-powered Angular Signal Forms (`@angular/forms/signals`).
+ *
+ * Automatically renders the full schema tree via `<wt-node>` when no custom content is projected
+ * into `<wt-form [schema]="schema" />`, or renders custom projected layouts when children are
+ * provided.
+ */
+@Component({
+  selector: 'wt-form',
+  standalone: true,
+  imports: [FormRoot, WtNodeComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (form(); as activeForm) {
+      <form
+        [formRoot]="activeForm"
+        (submit)="onSubmit($event)"
+        novalidate
+        class="wt-form"
+        [attr.aria-busy]="disabled() ? 'true' : null"
+      >
+        <fieldset [disabled]="disabled()" class="wt-form-fieldset">
+          <ng-content>
+            <div class="wt-form-fields">
+              @for (entry of rootEntries(); track entry.key) {
+                <wt-node [path]="entry.key" [field]="entry.field" [level]="0" />
+              }
+            </div>
+          </ng-content>
+        </fieldset>
+      </form>
+    }
+  `,
+})
+export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
+  readonly schema = input.required<NgWtSchema>();
+  readonly disabled = input(false);
+  readonly readonly = input(false);
+
+  readonly formReady = output<WtSignalForm>();
+  readonly valueChange = output<WtFormModel>();
+  readonly statusChange = output<WtFormStatus>();
+  readonly submitted = output<WtFormModel>();
+  readonly invalidSubmit = output<ValidationSummary>();
+
+  private readonly engineService = inject(WtEngineService);
+  private readonly formService = inject(WtFormService);
+  private readonly activeForm = signal<WtSignalForm | null>(null);
+  private lastCompiledSchema: NgWtSchema | null = null;
+  private lastEmittedValue: WtFormModel | undefined;
+  private lastEmittedStatus: WtFormStatus | undefined;
+  private unsubModelSync: (() => void) | null = null;
+  private validationSub: Subscription | null = null;
+  private submitting = false;
+  private destroyed = false;
+
+  /** Compiled Signal Form managed via component lifecycle hooks (`ngOnInit` / `ngOnChanges`). */
+  readonly form = this.activeForm.asReadonly();
+
+  readonly rootEntries = computed<WtRootNodeEntry[]>(() => {
+    this.activeForm();
+    const uiSchema = this.formService.getUiSchema() ?? this.schema();
+    if (!uiSchema?.fields) return [];
+    return Object.entries(uiSchema.fields).map(([key, field]) => ({ key, field }));
+  });
+
+  constructor() {
+    this.formService.bindHostInputs({
+      readonly: this.readonly,
+      disabled: this.disabled,
+    });
+  }
+
+  ngOnInit(): void {
+    this.syncSchema();
+    this.ensureSubscriptions();
+  }
+
+  ngOnChanges(): void {
+    this.syncSchema();
+    this.ensureSubscriptions();
+  }
+
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    this.unsubModelSync?.();
+    this.unsubModelSync = null;
+    this.validationSub?.unsubscribe();
+    this.validationSub = null;
+  }
+
+  private ensureSubscriptions(): void {
+    if (!this.unsubModelSync) {
+      this.unsubModelSync = this.formService.onModelSync(() => {
+        this.emitFormChanges();
+      });
+    }
+    if (!this.validationSub) {
+      this.validationSub = this.engineService.validations$.subscribe(() => {
+        if (this.formService.isSyncingModel()) return;
+        this.emitFormChanges();
+      });
+    }
+  }
+
+  private syncSchema(): void {
+    const s = this.schema();
+    if (!s) return;
+    if (this.lastCompiledSchema === s) {
+      this.emitFormChanges();
+      return;
+    }
+    const compiled = this.formService.createForm(s);
+    this.lastCompiledSchema = s;
+    this.activeForm.set(compiled);
+    this.lastEmittedValue = this.formService.value();
+    this.lastEmittedStatus = this.formService.status();
+    this.formReady.emit(compiled);
+  }
+
+  private emitFormChanges(): void {
+    if (!this.activeForm()) return;
+    const nextValue = this.formService.value();
+    if (nextValue !== this.lastEmittedValue) {
+      this.lastEmittedValue = nextValue;
+      this.valueChange.emit(nextValue);
+    }
+    const nextStatus = this.formService.status();
+    if (nextStatus !== this.lastEmittedStatus) {
+      this.lastEmittedStatus = nextStatus;
+      this.statusChange.emit(nextStatus);
+    }
+  }
+
+  /** Expose engine service for parent hosts. */
+  get engine(): WtEngineService {
+    return this.engineService;
+  }
+
+  get formServiceRef(): WtFormService {
+    return this.formService;
+  }
+
+  async onSubmit(event?: Event): Promise<void> {
+    event?.preventDefault();
+    const fieldTree = this.activeForm();
+    if (!fieldTree) return;
+    if (this.destroyed || this.readonly() || this.disabled() || this.submitting) return;
+    this.submitting = true;
+    try {
+      fieldTree().markAsTouched();
+      const summary = await this.engineService.getValidationSummary();
+      if (this.destroyed || !summary) return;
+      if (summary.ready) {
+        this.submitted.emit(fieldTree().value());
+        return;
+      }
+      this.invalidSubmit.emit(summary);
+    } finally {
+      this.submitting = false;
+    }
+  }
+}

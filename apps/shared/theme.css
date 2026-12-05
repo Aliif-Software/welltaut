@@ -31,19 +31,19 @@
 }
 
 :root {
-  --eav-color-page: var(--color-page);
-  --eav-color-surface: var(--color-surface);
-  --eav-color-surface-hover: var(--color-surface-hover);
-  --eav-color-line: var(--color-line);
-  --eav-color-line-hover: var(--color-line-hover);
-  --eav-color-foreground: var(--color-foreground);
-  --eav-color-dim: var(--color-dim);
-  --eav-color-muted: var(--color-muted);
-  --eav-color-brand: var(--color-brand);
-  --eav-color-brand-hover: var(--color-brand-hover);
-  --eav-color-on-brand: var(--color-on-brand);
-  --eav-color-danger: var(--color-danger);
-  --eav-color-danger-soft: var(--color-danger-soft);
+  --wt-color-page: var(--color-page);
+  --wt-color-surface: var(--color-surface);
+  --wt-color-surface-hover: var(--color-surface-hover);
+  --wt-color-line: var(--color-line);
+  --wt-color-line-hover: var(--color-line-hover);
+  --wt-color-foreground: var(--color-foreground);
+  --wt-color-dim: var(--color-dim);
+  --wt-color-muted: var(--color-muted);
+  --wt-color-brand: var(--color-brand);
+  --wt-color-brand-hover: var(--color-brand-hover);
+  --wt-color-on-brand: var(--color-on-brand);
+  --wt-color-danger: var(--color-danger);
+  --wt-color-danger-soft: var(--color-danger-soft);
 }
 
 .dark {

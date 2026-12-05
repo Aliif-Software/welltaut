@@ -1,20 +1,4 @@
 import {
-  EavEngineService,
-  EavFormComponent,
-  EavFormService,
-  EavHistoryService,
-  EavNodeComponent,
-  provideEavEngineOptions,
-  provideEavForm,
-} from '@aliifsoftware/eav-angular/runtime';
-import {
-  CommandOrigin,
-  CommandType,
-  PrecisionMode,
-  ResetMode,
-  ResetScope,
-} from '@aliifsoftware/eav-core';
-import {
   ChangeDetectionStrategy,
   Component,
   afterNextRender,
@@ -22,6 +6,16 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import {
+  WtEngineService,
+  WtFormComponent,
+  WtFormService,
+  WtHistoryService,
+  WtNodeComponent,
+  provideWtEngineOptions,
+  provideWtForm,
+} from '@welltaut/angular/runtime';
+import { CommandOrigin, CommandType, PrecisionMode, ResetMode, ResetScope } from '@welltaut/core';
 
 import { deriveValidationBannerError } from '../../../../../shared/invoice-validation';
 import { EngineStatePanelComponent } from './engine-state-panel.component';
@@ -31,22 +25,22 @@ import type { FinalizedInvoice, InvoiceSummary } from './invoice.models';
 import { invoiceSchema } from './invoice.schema';
 
 @Component({
-  selector: 'eav-invoice-demo',
+  selector: 'wt-invoice-demo',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [
-    ...provideEavForm(),
-    provideEavEngineOptions({ defaultPrecision: PrecisionMode.Decimal }),
+    ...provideWtForm(),
+    provideWtEngineOptions({ defaultPrecision: PrecisionMode.Decimal }),
   ],
   imports: [
-    EavFormComponent,
-    EavNodeComponent,
+    WtFormComponent,
+    WtNodeComponent,
     EngineStatePanelComponent,
     InvoiceHistoryTableComponent,
     InvoiceSummaryPanelComponent,
   ],
   template: `
-    <eav-form [schema]="schema" (submitted)="onValidSubmit()" (invalidSubmit)="onInvalidSubmit()">
+    <wt-form [schema]="schema" (submitted)="onValidSubmit()" (invalidSubmit)="onInvalidSubmit()">
       <div class="mb-8 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>
@@ -89,17 +83,17 @@ import { invoiceSchema } from './invoice.schema';
               <h2 class="text-sm font-semibold text-foreground mb-4">Customer</h2>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 @for (path of customerPaths; track path) {
-                  <eav-node [path]="path" />
+                  <wt-node [path]="path" />
                 }
               </div>
             </section>
             <div class="max-w-xs">
-              <eav-node path="discountRate" />
+              <wt-node path="discountRate" />
             </div>
-            <eav-node path="items" />
+            <wt-node path="items" />
           }
 
-          <eav-invoice-history-table
+          <wt-invoice-history-table
             class="block"
             [invoices]="finalizedInvoices()"
             [paginated]="paginatedHistory()"
@@ -116,27 +110,27 @@ import { invoiceSchema } from './invoice.schema';
 
         <aside class="xl:col-span-1">
           <div class="xl:sticky xl:top-20 space-y-8">
-            <eav-invoice-summary-panel
+            <wt-invoice-summary-panel
               class="block"
               [summary]="summary()"
               [showDiscount]="showDiscount()"
               [isFinalized]="isFinalized()"
               [validationError]="validationError()"
             />
-            <eav-engine-state-panel class="block" [rows]="engineRows()" />
+            <wt-engine-state-panel class="block" [rows]="engineRows()" />
           </div>
         </aside>
       </div>
-    </eav-form>
+    </wt-form>
   `,
 })
 export class InvoiceDemoComponent {
   readonly schema = invoiceSchema;
   readonly customerPaths = ['customerName', 'customerEmail', 'invoiceDate'] as const;
 
-  protected readonly engineService = inject(EavEngineService);
-  protected readonly history = inject(EavHistoryService);
-  private readonly formService = inject(EavFormService);
+  protected readonly engineService = inject(WtEngineService);
+  protected readonly history = inject(WtHistoryService);
+  private readonly formService = inject(WtFormService);
   readonly engineState = this.engineService.state;
 
   private readonly sampleItems = [

@@ -1,16 +1,11 @@
 import '@angular/compiler';
-import {
-  CommandOrigin,
-  CommandType,
-  HiddenValueBehavior,
-  type EavSchema,
-} from '@aliifsoftware/eav-core';
 import { NgModule, createEnvironmentInjector, createNgModule } from '@angular/core';
+import { CommandOrigin, CommandType, HiddenValueBehavior, type WtSchema } from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
-import { EavEngineService, provideEavEngine } from '../src/services/eav-engine.service';
-import { EavFormService, provideEavForm } from '../src/services/eav-form.service';
-import { EavHistoryService, provideEavHistory } from '../src/services/eav-history.service';
+import { WtEngineService, provideWtEngine } from '../src/services/wt-engine.service';
+import { WtFormService, provideWtForm } from '../src/services/wt-form.service';
+import { WtHistoryService, provideWtHistory } from '../src/services/wt-history.service';
 
 @NgModule()
 class SsrRootModule {}
@@ -20,7 +15,7 @@ describe('Angular SSR / non-DOM runtime smoke test', () => {
     expect(typeof window).toBe('undefined');
     expect(typeof document).toBe('undefined');
 
-    const schema: EavSchema = {
+    const schema: WtSchema = {
       subtotal: { value: 500 },
       discountRate: {
         value: 0.1,
@@ -36,13 +31,13 @@ describe('Angular SSR / non-DOM runtime smoke test', () => {
 
     const rootModuleRef = createNgModule(SsrRootModule);
     const injector = createEnvironmentInjector(
-      [...provideEavEngine(schema), provideEavHistory()],
+      [...provideWtEngine(schema), provideWtHistory()],
       rootModuleRef.injector,
     );
 
     try {
-      const engine = injector.get(EavEngineService);
-      const history = injector.get(EavHistoryService);
+      const engine = injector.get(WtEngineService);
+      const history = injector.get(WtHistoryService);
 
       expect(engine.isCompiled()).toBe(true);
       expect(engine.isFieldVisible('discountRate')).toBe(false);
@@ -89,28 +84,28 @@ describe('Angular SSR / non-DOM runtime smoke test', () => {
   it('scopes form DOM ID prefixes per root injector for deterministic SSR hydration', () => {
     const requestOneRoot = createNgModule(SsrRootModule);
     const requestOneFirstFormInjector = createEnvironmentInjector(
-      [...provideEavForm()],
+      [...provideWtForm()],
       requestOneRoot.injector,
     );
     const requestOneSecondFormInjector = createEnvironmentInjector(
-      [...provideEavForm()],
+      [...provideWtForm()],
       requestOneRoot.injector,
     );
 
     const requestTwoRoot = createNgModule(SsrRootModule);
     const requestTwoFirstFormInjector = createEnvironmentInjector(
-      [...provideEavForm()],
+      [...provideWtForm()],
       requestTwoRoot.injector,
     );
 
     try {
-      const req1Form1 = requestOneFirstFormInjector.get(EavFormService);
-      const req1Form2 = requestOneSecondFormInjector.get(EavFormService);
-      const req2Form1 = requestTwoFirstFormInjector.get(EavFormService);
+      const req1Form1 = requestOneFirstFormInjector.get(WtFormService);
+      const req1Form2 = requestOneSecondFormInjector.get(WtFormService);
+      const req2Form1 = requestTwoFirstFormInjector.get(WtFormService);
 
-      expect(req1Form1.getFieldIdPrefix()).toBe('eav-form-1');
-      expect(req1Form2.getFieldIdPrefix()).toBe('eav-form-2');
-      expect(req2Form1.getFieldIdPrefix()).toBe('eav-form-1');
+      expect(req1Form1.getFieldIdPrefix()).toBe('wt-form-1');
+      expect(req1Form2.getFieldIdPrefix()).toBe('wt-form-2');
+      expect(req2Form1.getFieldIdPrefix()).toBe('wt-form-1');
     } finally {
       requestOneFirstFormInjector.destroy();
       requestOneSecondFormInjector.destroy();

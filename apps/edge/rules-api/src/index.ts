@@ -1,9 +1,9 @@
 import {
   CommandOrigin,
   CommandType,
-  EavEngine,
-  EavProtocolError,
-  EavValidation,
+  WtEngine,
+  WtProtocolError,
+  WtValidation,
   PrecisionMode,
   SchemaTransform,
   TimeZone,
@@ -17,7 +17,7 @@ import {
   type ExportedEngineState,
   type FieldExplanation,
   type ValidationResult,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';
 import { Hono, type Context } from 'hono';
 
 import { createInvoiceSchema } from '../../../shared/invoice-schema';
@@ -569,8 +569,8 @@ async function executeInvoiceRules(
       : {}),
   };
 
-  const engine = new EavEngine(options);
-  const validation = new EavValidation(engine);
+  const engine = new WtEngine(options);
+  const validation = new WtValidation(engine);
   try {
     const transformed = getTransformedInvoiceSchema();
     engine.compile(transformed.coreSchema, { schemaVersion: transformed.schemaVersion });
@@ -711,7 +711,7 @@ app.post('/evaluate', async (c) => {
       HttpStatus.Ok,
     );
   } catch (error) {
-    if (error instanceof EavProtocolError) {
+    if (error instanceof WtProtocolError) {
       return c.json({ error: { code: error.code, message: error.message } }, HttpStatus.BadRequest);
     }
     throw error;
@@ -758,7 +758,7 @@ app.post('/explain', async (c) => {
       HttpStatus.Ok,
     );
   } catch (error) {
-    if (error instanceof EavProtocolError) {
+    if (error instanceof WtProtocolError) {
       return c.json({ error: { code: error.code, message: error.message } }, HttpStatus.BadRequest);
     }
     throw error;

@@ -6,7 +6,7 @@ export interface EngineStateRow {
 }
 
 @Component({
-  selector: 'eav-engine-state-panel',
+  selector: 'wt-engine-state-panel',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `

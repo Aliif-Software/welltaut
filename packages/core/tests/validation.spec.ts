@@ -1,18 +1,18 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { CommandOrigin, CommandType, ErrorCode, ValidationRuleName } from '../src/constants';
-import { EavEngine } from '../src/core/engine';
-import { EavSchema, HiddenValueBehavior, PrecisionMode, SetValueCommand } from '../src/core/model';
+import { WtEngine } from '../src/core/engine';
+import { WtSchema, HiddenValueBehavior, PrecisionMode, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
-import { EavValidation, type ValidationResult } from '../src/validation/eav-validation';
+import { WtValidation, type ValidationResult } from '../src/validation/wt-validation';
 
-describe('EavValidation', () => {
-  let engine: EavEngine;
-  let validation: EavValidation;
+describe('WtValidation', () => {
+  let engine: WtEngine;
+  let validation: WtValidation;
 
   beforeEach(() => {
-    engine = new EavEngine();
-    validation = new EavValidation(engine);
+    engine = new WtEngine();
+    validation = new WtValidation(engine);
   });
 
   afterEach(() => {
@@ -22,7 +22,7 @@ describe('EavValidation', () => {
 
   describe('validation rules', () => {
     it('should validate field with simple rule', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: {
           value: 100,
           validations: [
@@ -43,14 +43,14 @@ describe('EavValidation', () => {
     });
 
     it('should attach cleanly to an already-compiled engine', () => {
-      const precompiledEngine = new EavEngine();
+      const precompiledEngine = new WtEngine();
       precompiledEngine.compile({
         Price: {
           value: -5,
           validations: [{ rule: 'Price > 0', message: 'Price must be positive' }],
         },
       });
-      const attached = new EavValidation(precompiledEngine);
+      const attached = new WtValidation(precompiledEngine);
       expect(attached.validateField('Price').valid).toBe(false);
       precompiledEngine.dispatch({
         type: CommandType.SetValue,
@@ -64,7 +64,7 @@ describe('EavValidation', () => {
     });
 
     it('should support value alias in validation rules', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         quantity: {
           value: 0,
           validations: [{ rule: 'value > 0', message: 'Quantity must be greater than 0' }],
@@ -84,7 +84,7 @@ describe('EavValidation', () => {
     });
 
     it('should support email validation rule', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         email: {
           value: 'not-an-email',
           validations: [{ rule: ValidationRuleName.Email, message: 'Invalid email' }],
@@ -129,7 +129,7 @@ describe('EavValidation', () => {
     });
 
     it('should fail validation when rule evaluates to false', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: {
           value: -10,
           validations: [
@@ -151,7 +151,7 @@ describe('EavValidation', () => {
     });
 
     it('should support multiple validation rules', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: {
           value: 150,
           validations: [
@@ -178,7 +178,7 @@ describe('EavValidation', () => {
     });
 
     it('should support warning severity', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: {
           value: 100,
           validations: [
@@ -200,7 +200,7 @@ describe('EavValidation', () => {
     });
 
     it('should emit validation results on dispatch', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: {
           value: 100,
           validations: [
@@ -234,7 +234,7 @@ describe('EavValidation', () => {
 
   describe('cross-field validation', () => {
     it('should validate using other field values', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: { value: 100 },
         Discount: {
           value: 20,
@@ -255,7 +255,7 @@ describe('EavValidation', () => {
     });
 
     it('should fail when cross-field rule is violated', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: { value: 100 },
         Discount: {
           value: 150,
@@ -277,7 +277,7 @@ describe('EavValidation', () => {
     });
 
     it('should update validation rules after PATCH_METADATA', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: {
           value: 10,
           validations: [
@@ -313,7 +313,7 @@ describe('EavValidation', () => {
     });
 
     it('should rollback validation rules on failed batch', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: {
           value: 10,
           validations: [
@@ -354,7 +354,7 @@ describe('EavValidation', () => {
     });
 
     it('should fail closed when rule evaluates against empty string, null, or invalid syntax', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Amount: {
           value: '',
           validations: [{ rule: 'value > 0', message: 'Amount must be positive' }],
@@ -376,7 +376,7 @@ describe('EavValidation', () => {
     });
 
     it('should resolve collection item sibling short names and clean up rules on removeItem', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         items: {
           collection: {
             itemSchema: {
@@ -410,7 +410,7 @@ describe('EavValidation', () => {
     });
 
     it('should pass optional guarded validations using short-circuit || and null equality', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         minLimit: { value: 10 },
         optionalAmount: {
           value: null,
@@ -524,13 +524,13 @@ describe('EavValidation', () => {
 });
 
 describe('AsyncValidationService', () => {
-  let engine: EavEngine;
-  let validation: EavValidation;
+  let engine: WtEngine;
+  let validation: WtValidation;
   let asyncService: AsyncValidationService;
 
   beforeEach(() => {
-    engine = new EavEngine();
-    validation = new EavValidation(engine);
+    engine = new WtEngine();
+    validation = new WtValidation(engine);
     asyncService = new AsyncValidationService(validation, { debounceMs: 10 });
   });
 
@@ -720,8 +720,8 @@ describe('AsyncValidationService', () => {
 
 describe('validation and hidden fields', () => {
   it('skips hidden fields during validation', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     engine.compile({
       flag: { value: false },
       hiddenRequired: {
@@ -739,8 +739,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('does not duplicate errors when submitting during an in-flight check', async () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     const service = new AsyncValidationService(validation, { debounceMs: 1 });
     engine.compile({ name: { value: 'bad' } });
     service.registerAsyncValidator('name', async () => ({
@@ -761,8 +761,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('ignores a late stale async response after a newer failure', async () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     const service = new AsyncValidationService(validation, { debounceMs: 1 });
     engine.compile({ name: { value: 'slow' } });
     service.registerAsyncValidator('name', async ({ value }) => {
@@ -786,8 +786,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('cancels an in-flight async check when the path is edited', async () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     const service = new AsyncValidationService(validation, { debounceMs: 1 });
     engine.compile({ name: { value: 'taken' } });
     service.registerAsyncValidator('name', async ({ value }) => {
@@ -816,8 +816,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('includes resolved async failures in synchronous validation results', async () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     const service = new AsyncValidationService(validation, { debounceMs: 1 });
     engine.compile({ name: { value: 'bad' } });
     service.registerAsyncValidator('name', async () => ({
@@ -840,8 +840,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('keeps resolved async failures in the submit summary', async () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     const service = new AsyncValidationService(validation, { debounceMs: 1 });
     engine.compile({ name: { value: 'bad' } });
     service.registerAsyncValidator('name', async () => ({
@@ -862,8 +862,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('aligns required and requiredTrue with explicit semantics', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     engine.compile({
       zero: { value: 0, validations: [{ rule: ValidationRuleName.Required, message: 'required' }] },
       falsy: {
@@ -891,8 +891,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('clones array values before passing them to custom validators', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     validation.registerValidator('mutatingListCheck', (value) => {
       if (Array.isArray(value)) {
         value.push('mutated');
@@ -922,8 +922,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('skips unaffected validators when editing an unrelated field and updates on dependency edits', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     const targetSpy = vi.fn((value) => typeof value === 'string' && value.length >= 2);
     const unrelatedSpy = vi.fn((value) => typeof value === 'number' && value >= 0);
 
@@ -992,8 +992,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('re-evaluates affected validation rules on visibility dependency and collection row edits', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     const contactSpy = vi.fn((value) => typeof value === 'string' && value.includes('@'));
     const sideNoteSpy = vi.fn((value) => typeof value === 'string');
 
@@ -1088,8 +1088,8 @@ describe('validation and hidden fields', () => {
 
   it('bypasses syncResultCache for impure TODAY() validation rules when clock advances', () => {
     let nowMs = Date.UTC(2026, 5, 15, 23, 59, 0);
-    const engine = new EavEngine({ clock: () => nowMs });
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine({ clock: () => nowMs });
+    const validation = new WtValidation(engine);
 
     engine.compile({
       dueDate: {
@@ -1108,8 +1108,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('notifies subscribeToValidations once on validation-only PatchMetadata without emitting a fake ChangeSet or duplicate notifications', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     engine.compile({
       age: { value: 15 },
     });
@@ -1179,8 +1179,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('tracks visible blackboard evaluation errors in ValidationSummary.ready while keeping valid strictly rule-based', async () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     engine.compile({
       showRatio: { value: true },
       divisor: { value: 0 },
@@ -1215,8 +1215,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('reports ValidationSummary.ready as false before compile() and true once compiled validly', async () => {
-    const freshEngine = new EavEngine();
-    const freshValidation = new EavValidation(freshEngine);
+    const freshEngine = new WtEngine();
+    const freshValidation = new WtValidation(freshEngine);
 
     const beforeCompile = await freshValidation.getValidationSummary();
     expect(beforeCompile.valid).toBe(true);
@@ -1239,8 +1239,8 @@ describe('validation and hidden fields', () => {
   it('enforces execution timeoutMs separately from debounceMs, handles timeoutMs: 0, and clears timers on external cancellation', async () => {
     vi.useFakeTimers();
     try {
-      const testEngine = new EavEngine();
-      const testValidation = new EavValidation(testEngine);
+      const testEngine = new WtEngine();
+      const testValidation = new WtValidation(testEngine);
       expect(() => new AsyncValidationService(testValidation, { timeoutMs: -1 })).toThrow(
         RangeError,
       );
@@ -1427,8 +1427,8 @@ describe('validation and hidden fields', () => {
     try {
       // (a) Throwing custom sync validator on the same field does not prevent timeout settlement
       // or leak pending promises.
-      const crashEngine = new EavEngine();
-      const crashValidation = new EavValidation(crashEngine);
+      const crashEngine = new WtEngine();
+      const crashValidation = new WtValidation(crashEngine);
       let shouldThrowSync = false;
       crashValidation.registerValidator('syncCrash', () => {
         if (shouldThrowSync) {
@@ -1465,8 +1465,8 @@ describe('validation and hidden fields', () => {
 
       // (b) An abort listener on request.signal that calls engine.importState() during timeout
       // finalization prevents the stale timeout error from publishing onto the newly imported state.
-      const abortEngine = new EavEngine();
-      const abortValidation = new EavValidation(abortEngine);
+      const abortEngine = new WtEngine();
+      const abortValidation = new WtValidation(abortEngine);
       abortEngine.compile({ username: { value: 'old' } }, { schemaVersion: '1.0' });
 
       const abortService = new AsyncValidationService(abortValidation, {
@@ -1519,8 +1519,8 @@ describe('validation and hidden fields', () => {
 
   it('catches throwing sync validators consistently across validateField, validateFieldValue, validateAll, and getValidationSummary', async () => {
     const logger = { warn: vi.fn(), error: vi.fn() };
-    const testEngine = new EavEngine({ logger });
-    const testValidation = new EavValidation(testEngine);
+    const testEngine = new WtEngine({ logger });
+    const testValidation = new WtValidation(testEngine);
     const boom = new Error('sync boom');
 
     testValidation.registerValidator('crashRule', () => {
@@ -1562,8 +1562,8 @@ describe('validation and hidden fields', () => {
     vi.useFakeTimers();
     try {
       const logger = { warn: vi.fn(), error: vi.fn() };
-      const testEngine = new EavEngine({ logger });
-      const testValidation = new EavValidation(testEngine);
+      const testEngine = new WtEngine({ logger });
+      const testValidation = new WtValidation(testEngine);
       testEngine.compile({ username: { value: 'alice' } });
 
       const notifySpy = vi
@@ -1605,8 +1605,8 @@ describe('validation and hidden fields', () => {
   });
 
   it('returns deeply frozen validation results, summaries, slices, and async results so mutations cannot corrupt readiness', async () => {
-    const testEngine = new EavEngine();
-    const testValidation = new EavValidation(testEngine);
+    const testEngine = new WtEngine();
+    const testValidation = new WtValidation(testEngine);
     testEngine.compile({
       requiredField: {
         value: '',
@@ -1620,7 +1620,7 @@ describe('validation and hidden fields', () => {
     // Compile-time readonly checks for ValidationResult and ValidationSummary.
     type AssertReadonlyErrors = 'push' extends keyof ValidationResult['errors'] ? never : true;
     type AssertReadonlyResults = 'push' extends keyof Awaited<
-      ReturnType<EavValidation['getValidationSummary']>
+      ReturnType<WtValidation['getValidationSummary']>
     >['results']
       ? never
       : true;

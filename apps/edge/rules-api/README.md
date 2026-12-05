@@ -1,6 +1,6 @@
-# EAV Edge Rules API (Hono + Cloudflare Workers)
+# WellTaut Edge Rules API (Hono + Cloudflare Workers)
 
-This reference app runs `@aliifsoftware/eav-core` on Cloudflare Workers with Hono and no `nodejs_compat` flag.
+This reference app runs `@welltaut/core` on Cloudflare Workers with Hono and no `nodejs_compat` flag.
 
 It executes the shared invoice schema in `apps/shared/invoice-schema.ts`, the same schema used by the Angular and React invoice demos.
 

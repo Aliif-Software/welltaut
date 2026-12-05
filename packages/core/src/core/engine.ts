@@ -50,18 +50,18 @@ import {
   importEngineState,
   restoreEngineStateBackup,
 } from './engine-state-io';
-import { EavProtocolError } from './errors';
+import { WtProtocolError } from './errors';
 import {
-  IEavEngine,
+  IWtEngine,
   IExecutionEngine,
-  EavSchema,
-  EavField,
+  WtSchema,
+  WtField,
   ActionCommand,
   ChangeSet,
   CollectionRowEntry,
   CompileOptions,
   ImportStateOptions,
-  EavPlugin,
+  WtPlugin,
   ReadonlyEngineView,
   ValueNode,
   EvalRuntimeContext,
@@ -129,12 +129,12 @@ export interface EngineOptions {
   readonly logger?: EngineLogger;
 }
 
-export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithInternalHost {
+export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternalHost {
   private blackboard: IBlackboard;
   private transactionCoordinator: TransactionCoordinator;
   private functionRegistry: IFunctionRegistry;
   private readonly functionRegistryView: IFunctionRegistryView;
-  private schema: EavSchema = {};
+  private schema: WtSchema = {};
   private schemaVersion: string | undefined = undefined;
   private compiled = false;
   private compiling = false;
@@ -142,7 +142,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   private compileListeners: Set<() => void> = new Set();
   private readonly lifecycleObservers: Set<EngineLifecycleObserver> = new Set();
   readonly [ENGINE_INTERNAL_HOST]: EngineInternalHost;
-  private plugins: EavPlugin[] = [];
+  private plugins: WtPlugin[] = [];
   private readonlyView: ReadonlyEngineView | null = null;
 
   private parser: Parser;
@@ -199,7 +199,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
 
   constructor(options: EngineOptions = {}) {
     if (arguments.length > 1) {
-      throw new TypeError('EavEngine accepts a single options object: new EavEngine(options?)');
+      throw new TypeError('WtEngine accepts a single options object: new WtEngine(options?)');
     }
     const depth = options.maxReentrantQueueDepth ?? EngineLimit.MaxReentrantQueueDepth;
     if (!Number.isInteger(depth) || depth < 1) {
@@ -346,7 +346,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     options?: FunctionRegistrationOptions,
   ): void {
     if (this.compiling) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.RegistryFrozen,
         `Cannot register function "${name}": registry cannot be modified during compile().`,
       );
@@ -355,19 +355,19 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   }
 
   compile(
-    schemaInput: EavSchema | AuthoringSchema,
+    schemaInput: WtSchema | AuthoringSchema,
     options?: CompileOptions & SchemaTransformOptions,
   ): void {
     this.assertNotEmitting('compile');
     if (this.isInTransaction()) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.RecompileInsideBatch,
         'Cannot call compile() while inside an active batch.',
       );
     }
 
     // Validate candidate schema before mutating prior engine state so failed compiles are atomic.
-    let schema: EavSchema;
+    let schema: WtSchema;
     let nextSchemaVersion: string | undefined;
     if (isAuthoringSchema(schemaInput)) {
       const tx = new SchemaTransform(options);
@@ -410,7 +410,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
 
       const cycles = this.dependencyGraph.detectCycles();
       if (cycles.length > 0) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.CompileCycleDetected,
           `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map((c) => c.join(' -> ')).join(', ')}`,
         );
@@ -480,7 +480,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
 
   private assertCompiled(): void {
     if (!this.compiled) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.EngineNotCompiled,
         'Engine not compiled. Call compile() first.',
       );
@@ -489,7 +489,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
 
   private assertNotEmitting(operation: string): void {
     if (this.emitting) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.ReentrantTransaction,
         `Cannot call ${operation}() while commit listeners are emitting.`,
       );
@@ -501,7 +501,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     if (this.emitting) {
       this.queuedDispatchCount += 1;
       if (this.queuedDispatchCount > this.maxQueuedDispatchDepth) {
-        throw new EavProtocolError(ErrorCode.ReentrantTransaction, ErrorCode.ReentrantTransaction);
+        throw new WtProtocolError(ErrorCode.ReentrantTransaction, ErrorCode.ReentrantTransaction);
       }
       this.queuedCommands.push(command);
       return this.emptyChangeSet();
@@ -521,7 +521,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     this.assertNotEmitting('execute');
     this.assertCompiled();
     if (!Array.isArray(commands)) {
-      throw new EavProtocolError(ErrorCode.InvalidCommand, 'Commands must be an array');
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Commands must be an array');
     }
     return this.runTransaction(() => {
       for (const command of commands) {
@@ -534,10 +534,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     this.assertNotEmitting('preview');
     this.assertCompiled();
     if (!Array.isArray(commands)) {
-      throw new EavProtocolError(ErrorCode.InvalidCommand, 'Commands must be an array');
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Commands must be an array');
     }
     if (this.transactionCoordinator.isActive()) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.TransactionAlreadyActive,
         'Cannot call preview() while inside an active transaction.',
       );
@@ -740,7 +740,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       for (const next of derived ?? []) {
         this.txDerivedCommandCount += 1;
         if (this.txDerivedCommandCount > this.maxDerivedCommands) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.MaxDerivedCommandsExceeded,
             `Derived command limit (${this.maxDerivedCommands}) exceeded in transaction`,
           );
@@ -750,7 +750,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     }
     if (derivedCommands.length === 0) return;
     if (depth >= this.maxDerivationPasses) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.MaxDerivationPassesExceeded,
         ErrorCode.MaxDerivationPassesExceeded,
       );
@@ -770,7 +770,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     return () => this.compileListeners.delete(listener);
   }
 
-  registerPlugin(plugin: EavPlugin): void {
+  registerPlugin(plugin: WtPlugin): void {
     if (this.compiled) {
       this.logger.warn?.('Registering plugin after compile() may miss initial state');
     }
@@ -835,7 +835,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     this.rowRegistry.clear();
   }
 
-  private resolveFieldPrecision(field: EavField | undefined): PrecisionMode | undefined {
+  private resolveFieldPrecision(field: WtField | undefined): PrecisionMode | undefined {
     return resolveFieldPrecision(field, this.defaultPrecision);
   }
 
@@ -864,7 +864,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
 
   private applyCommandWithRecomputation(command: ActionCommand): void {
     if (!Object.hasOwn(this.commandHandlers, command.type)) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.InvalidCommand,
         `Unknown command type: ${String(command.type)}`,
       );
@@ -901,7 +901,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     const existingField = Object.hasOwn(this.schema, command.path)
       ? (this.schema[command.path] ?? {})
       : {};
-    const newField: EavField = { ...existingField };
+    const newField: WtField = { ...existingField };
     for (const [key, entry] of Object.entries(command.payload)) {
       if (entry === undefined) {
         delete (newField as Record<string, unknown>)[key];
@@ -921,7 +921,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
 
     const cycles = this.dependencyGraph.detectCycles();
     if (cycles.length > 0) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.CompileCycleDetected,
         `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map((c) => c.join(' -> ')).join(', ')}`,
       );
@@ -1267,7 +1267,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         const rawToken = match[1];
         const parsed = /^(?:0|[1-9]\d*)$/.test(rawToken) ? Number(rawToken) : Number.NaN;
         if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > this.maxCollectionIndex) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.CollectionLimitExceeded,
             `Collection "${prefix}" index "${rawToken}" exceeds allowed range [0, ${this.maxCollectionIndex}]`,
           );
@@ -1278,21 +1278,21 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     for (const [collectionPath, rows] of this.rowRegistry.getTrackedCollections()) {
       for (const index of rows.values()) {
         if (!Number.isSafeInteger(index) || index < 0 || index > this.maxCollectionIndex) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.CollectionLimitExceeded,
             `Collection "${collectionPath}" index ${index} exceeds allowed range [0, ${this.maxCollectionIndex}]`,
           );
         }
       }
       if (rows.size > this.maxCollectionRows) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.CollectionLimitExceeded,
           `Collection "${collectionPath}" exceeds maximum rows (${this.maxCollectionRows})`,
         );
       }
       totalRows += rows.size;
       if (totalRows > this.maxTotalCollectionRows) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.CollectionLimitExceeded,
           `Engine total collection rows exceed maximum (${this.maxTotalCollectionRows})`,
         );
@@ -1300,7 +1300,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     }
   }
 
-  getSchema(): EavSchema {
+  getSchema(): WtSchema {
     return cloneSchema(this.schema);
   }
 

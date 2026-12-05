@@ -2,13 +2,13 @@ import '@angular/compiler';
 import { InjectionToken, Type, runInInjectionContext } from '@angular/core';
 import { describe, expect, it } from 'vitest';
 
-import { EavEngineService } from '../../src/services/eav-engine.service';
+import { WtEngineService } from '../../src/services/wt-engine.service';
 import {
-  EavFieldRegistryService,
-  provideEavFieldRenderers,
-} from '../../src/services/eav-field-registry.service';
-import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
-import { EavHistoryService } from '../../src/services/eav-history.service';
+  WtFieldRegistryService,
+  provideWtFieldRenderers,
+} from '../../src/services/wt-field-registry.service';
+import { WtFormService, provideWtForm } from '../../src/services/wt-form.service';
+import { WtHistoryService } from '../../src/services/wt-history.service';
 import { tryInjectOptional } from '../../src/try-inject';
 import { createTestInjector } from '../helpers/test-injector';
 
@@ -36,9 +36,9 @@ describe('headless Angular DI safety', () => {
     }
   });
 
-  it('constructs EavHistoryService headlessly with computed signals and attaches after compile', () => {
-    const engineService = new EavEngineService();
-    const history = new EavHistoryService(engineService);
+  it('constructs WtHistoryService headlessly with computed signals and attaches after compile', () => {
+    const engineService = new WtEngineService();
+    const history = new WtHistoryService(engineService);
 
     expect(history.canUndo()).toBe(false);
     expect(history.canRedo()).toBe(false);
@@ -64,20 +64,20 @@ describe('headless Angular DI safety', () => {
     engineService.ngOnDestroy();
   });
 
-  it('resolves provideEavForm() and provideEavFieldRenderers() via factory providers in EnvironmentInjector', () => {
+  it('resolves provideWtForm() and provideWtFieldRenderers() via factory providers in EnvironmentInjector', () => {
     class CustomRenderer {}
     const injector = createTestInjector([
-      ...provideEavForm(),
-      ...provideEavFieldRenderers({
+      ...provideWtForm(),
+      ...provideWtFieldRenderers({
         custom: CustomRenderer as Type<unknown>,
       }),
     ]);
 
     try {
-      const engine = injector.get(EavEngineService);
-      const form = injector.get(EavFormService);
-      const history = injector.get(EavHistoryService);
-      const registry = injector.get(EavFieldRegistryService);
+      const engine = injector.get(WtEngineService);
+      const form = injector.get(WtFormService);
+      const history = injector.get(WtHistoryService);
+      const registry = injector.get(WtFieldRegistryService);
 
       form.createForm({
         version: '1.0',
@@ -92,7 +92,7 @@ describe('headless Angular DI safety', () => {
       expect(registry.get('custom')).toBe(CustomRenderer);
 
       // Direct construction outside DI falls back to built-in renderers without NG0203
-      const headlessRegistry = new EavFieldRegistryService();
+      const headlessRegistry = new WtFieldRegistryService();
       expect(headlessRegistry.has('text')).toBe(true);
       expect(headlessRegistry.has('custom')).toBe(false);
     } finally {

@@ -1,17 +1,17 @@
 {
-  "name": "eav-monorepo",
+  "name": "welltaut-monorepo",
   "private": true,
   "packageManager": "pnpm@11.0.9",
   "engines": {
     "node": "^24.15.0 || ^26.0.0"
   },
   "scripts": {
-    "demo:angular": "pnpm --filter @aliifsoftware/angular-invoice-demo run start",
-    "demo:react": "pnpm --filter @aliifsoftware/react-invoice-demo run start",
-    "typecheck": "pnpm --filter @aliifsoftware/eav-core run build:types && pnpm -r run typecheck",
+    "demo:angular": "pnpm --filter @welltaut/angular-invoice-demo run start",
+    "demo:react": "pnpm --filter @welltaut/react-invoice-demo run start",
+    "typecheck": "pnpm --filter @welltaut/core run build:types && pnpm -r run typecheck",
     "test": "pnpm -r run test",
-    "benchmark": "pnpm --filter @aliifsoftware/eav-core run benchmark && pnpm --filter @aliifsoftware/eav-react run benchmark",
-    "benchmark:report": "pnpm --filter @aliifsoftware/eav-core run build && node --expose-gc packages/core/benchmarks/run-benchmarks.mjs",
+    "benchmark": "pnpm --filter @welltaut/core run benchmark && pnpm --filter @welltaut/react run benchmark",
+    "benchmark:report": "pnpm --filter @welltaut/core run build && node --expose-gc packages/core/benchmarks/run-benchmarks.mjs",
     "build": "pnpm -r run build",
     "verify:pack": "node scripts/verify-pack.mjs",
     "verify:release": "node scripts/verify-release.mjs",

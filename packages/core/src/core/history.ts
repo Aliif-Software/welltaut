@@ -1,6 +1,6 @@
 import { EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
-import { EavProtocolError } from './errors';
-import type { ChangeSet, CollectionRowEntry, ExportedEngineState, IEavEngine } from './model';
+import { WtProtocolError } from './errors';
+import type { ChangeSet, CollectionRowEntry, ExportedEngineState, IWtEngine } from './model';
 
 function areRowKeysEqual(
   a: Readonly<Record<string, readonly CollectionRowEntry[]>> | undefined,
@@ -69,7 +69,7 @@ export class EngineHistory {
   private readonly autoCheckpoint: boolean;
 
   constructor(
-    private readonly engine: IEavEngine,
+    private readonly engine: IWtEngine,
     options: EngineHistoryOptions = {},
   ) {
     this.maxDepth = options.maxDepth ?? EngineLimit.MaxEngineHistoryDepth;
@@ -79,7 +79,7 @@ export class EngineHistory {
   /** Start recording. Captures initial baseline snapshot. */
   attach(): void {
     if (!this.engine.isCompiled()) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.EngineNotCompiled,
         'Engine not compiled. Call compile() first.',
       );
@@ -289,7 +289,7 @@ export class EngineHistory {
 
   private assertNotInTransaction(operation: 'undo' | 'redo'): void {
     if (this.engine.isInTransaction()) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         operation === 'undo' ? ErrorCode.UndoInsideBatch : ErrorCode.RedoInsideBatch,
         `Cannot ${operation}() while inside an active batch.`,
       );
@@ -298,7 +298,7 @@ export class EngineHistory {
 
   private assertNotEmitting(operation: 'undo' | 'redo'): void {
     if (this.engine.isEmitting()) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.ReentrantTransaction,
         `Cannot ${operation}() while commit listeners are emitting.`,
       );
@@ -308,7 +308,7 @@ export class EngineHistory {
   private assertVersion(state: ExportedEngineState): void {
     const current = this.engine.getSchemaVersion();
     if (current !== state.schemaVersion) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.HistorySchemaVersionMismatch,
         ErrorCode.HistorySchemaVersionMismatch,
       );

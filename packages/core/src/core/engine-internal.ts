@@ -1,8 +1,8 @@
 import type { ASTNode, ParseResult } from '../parser/ast';
 import type {
   ChangeSet,
-  EavField,
-  EavSchema,
+  WtField,
+  WtSchema,
   EngineLogger,
   EngineValue,
   EvalResult,
@@ -10,17 +10,17 @@ import type {
 } from './model';
 
 /**
- * Internal symbol seam for composed core runtimes (such as `EavValidation`) to observe engine
- * lifecycle events and run read-only field expression queries without subclassing `EavEngine`. Not
+ * Internal symbol seam for composed core runtimes (such as `WtValidation`) to observe engine
+ * lifecycle events and run read-only field expression queries without subclassing `WtEngine`. Not
  * exported from the public package entrypoint.
  */
-export const ENGINE_INTERNAL_HOST: unique symbol = Symbol('eav.internalHost');
+export const ENGINE_INTERNAL_HOST: unique symbol = Symbol('wt.internalHost');
 
 export interface EngineLifecycleObserver {
-  onCompile?(schema: Readonly<EavSchema>): void;
-  onFieldCompiled?(path: string, field: EavField): void;
+  onCompile?(schema: Readonly<WtSchema>): void;
+  onFieldCompiled?(path: string, field: WtField): void;
   onFieldRemoved?(path: string): void;
-  onSchemaRestored?(schema: Readonly<EavSchema>): void;
+  onSchemaRestored?(schema: Readonly<WtSchema>): void;
   onRollback?(): void;
   onAfterImportCommit?(): void;
   onBeforeEmit?(changeSet: ChangeSet): void;
@@ -38,7 +38,7 @@ export interface EngineInternalHost {
     valueOverride?: EngineValue,
   ): EvalResult<EngineValue>;
   getRawBlackboardNode(path: string): ValueNode | undefined;
-  getReadonlySchema(): Readonly<EavSchema>;
+  getReadonlySchema(): Readonly<WtSchema>;
   getLogger(): EngineLogger;
 }
 
@@ -49,7 +49,7 @@ export interface EngineWithInternalHost {
 export function getEngineInternalHost(engine: object): EngineInternalHost {
   const host = (engine as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST];
   if (!host) {
-    throw new Error('Expected an EavEngine instance with internal host support');
+    throw new Error('Expected a WtEngine instance with internal host support');
   }
   return host;
 }

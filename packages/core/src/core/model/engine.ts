@@ -13,16 +13,16 @@ import type {
   FieldExplanation,
   ImportStateOptions,
 } from './state';
-import type { EavSchema, EngineValue, ReadonlyBlackboard } from './value';
+import type { WtSchema, EngineValue, ReadonlyBlackboard } from './value';
 
-export interface IEavEngine {
+export interface IWtEngine {
   registerFunction(
     name: string,
     arity: FunctionArity,
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
   ): void;
-  compile(schema: EavSchema, options?: CompileOptions): void;
+  compile(schema: WtSchema, options?: CompileOptions): void;
   getSchemaVersion(): string | undefined;
   dispatch(command: ActionCommand): ChangeSet;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
@@ -32,7 +32,7 @@ export interface IEavEngine {
   subscribeToCompiles(listener: () => void): () => void;
   destroy(): void;
   getBlackboard(): ReadonlyBlackboard;
-  getSchema(): EavSchema;
+  getSchema(): WtSchema;
   getFunctionRegistry(): IFunctionRegistryView;
   isCompiled(): boolean;
   isInTransaction(): boolean;

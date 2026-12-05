@@ -11,7 +11,7 @@
     "isolatedModules": true,
     "noEmit": true,
     "paths": {
-      "@aliifsoftware/eav-core": ["../../../packages/core/src/index.ts"]
+      "@welltaut/core": ["../../../packages/core/src/index.ts"]
     }
   },
   "include": ["src"]

@@ -9,11 +9,11 @@ import {
 } from '../constants';
 import { extractDependencies } from '../graph/dependency-graph';
 import type { Parser } from '../parser/parser';
-import { EavProtocolError } from './errors';
+import { WtProtocolError } from './errors';
 import {
   type ActionCommand,
-  type EavField,
-  type EavSchema,
+  type WtField,
+  type WtSchema,
   type EngineValue,
   type EvalError,
   HiddenValueBehavior,
@@ -44,7 +44,7 @@ export function canonicalizeSingleDependency(
   dep: string,
   indices: readonly RegExpMatchArray[],
   itemPrefix: string | undefined,
-  schema?: Readonly<EavSchema>,
+  schema?: Readonly<WtSchema>,
 ): string {
   const parentMatch = dep.match(/^\$parent(\d*)\.(.+)$/);
   if (parentMatch) {
@@ -70,7 +70,7 @@ export function canonicalizeSingleDependency(
 export function canonicalizeItemDependencies(
   path: string,
   dependencies: string[],
-  schema?: Readonly<EavSchema>,
+  schema?: Readonly<WtSchema>,
 ): string[] {
   const indices = [...path.matchAll(/\[(\d+)\]/g)];
   const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
@@ -82,10 +82,10 @@ export function canonicalizeItemDependencies(
 }
 
 /** Check whether a dependency identifier resolves in a schema or nested collection itemSchema. */
-export function resolveDependencyInSchema(dep: string, schema: EavSchema): boolean {
+export function resolveDependencyInSchema(dep: string, schema: WtSchema): boolean {
   if (schema[dep]) return true;
 
-  let fields: Record<string, EavField> = schema;
+  let fields: Record<string, WtField> = schema;
   const parts = dep.split('.');
 
   for (let i = 0; i < parts.length; i++) {
@@ -113,10 +113,10 @@ export function resolveDependencyInSchema(dep: string, schema: EavSchema): boole
   return true;
 }
 
-function validateFieldStructure(path: string, field: EavField): void {
+function validateFieldStructure(path: string, field: WtField): void {
   if (!field.collection) return;
   if (field.value !== undefined || field.rule !== undefined) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.CompileInvalidMetadata,
       `COMPILE_INVALID_METADATA: Collection field at "${path}" cannot define "value" or "rule"`,
     );
@@ -129,9 +129,9 @@ function validateFieldStructure(path: string, field: EavField): void {
 
 /** Validate all rules and static dependencies in a schema prior to compilation. */
 export function validateSchemaDefinition(
-  schema: EavSchema,
+  schema: WtSchema,
   parser: Parser,
-  resolveDep: (dep: string, s: EavSchema) => boolean = resolveDependencyInSchema,
+  resolveDep: (dep: string, s: WtSchema) => boolean = resolveDependencyInSchema,
 ): void {
   const fieldPaths = new Set(Object.keys(schema));
 
@@ -139,14 +139,14 @@ export function validateSchemaDefinition(
     validateFieldStructure(path, field);
     if (field.rule !== undefined) {
       if (field.rule === '' || field.rule.trim() === '') {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.CompileInvalidSyntax,
           `COMPILE_INVALID_SYNTAX: Empty rule at path "${path}"`,
         );
       }
       const parseResult = parser.parse(field.rule);
       if (!parseResult.ok) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.CompileInvalidSyntax,
           `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`,
         );
@@ -164,7 +164,7 @@ export function validateSchemaDefinition(
           !fieldPaths.has(normalizedDep) &&
           !resolveDep(resolvedDep, schema)
         ) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.CompileUndefinedIdentifier,
             `COMPILE_UNDEFINED_IDENTIFIER: Rule at "${path}" references undefined identifier "${dep}"`,
           );
@@ -205,15 +205,15 @@ function isValidEngineValue(value: unknown): value is EngineValue {
   return false;
 }
 
-/** Validate any runtime command entering EavEngine before staging or recomputation. */
-export function validateCommand(command: unknown, schema: EavSchema, parser: Parser): void {
+/** Validate any runtime command entering WtEngine before staging or recomputation. */
+export function validateCommand(command: unknown, schema: WtSchema, parser: Parser): void {
   if (!isPlainRecord(command)) {
-    throw new EavProtocolError(ErrorCode.InvalidCommand, 'Command must be a plain object');
+    throw new WtProtocolError(ErrorCode.InvalidCommand, 'Command must be a plain object');
   }
 
   const commandType = command['type'];
   if (typeof commandType !== 'string' || !VALID_COMMAND_TYPES.has(commandType)) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.InvalidCommand,
       `Unknown command type: ${String(commandType)}`,
     );
@@ -221,7 +221,7 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
 
   const path = command['path'];
   if (typeof path !== 'string' || path.trim().length === 0) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.InvalidCommand,
       `Command "${commandType}" requires a non-empty string path`,
     );
@@ -229,7 +229,7 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
 
   const origin = command['origin'];
   if (origin !== undefined && (typeof origin !== 'string' || !VALID_COMMAND_ORIGINS.has(origin))) {
-    throw new EavProtocolError(
+    throw new WtProtocolError(
       ErrorCode.InvalidCommand,
       `Invalid command origin: ${String(origin)}`,
     );
@@ -239,26 +239,26 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
   switch (typedCommand.type) {
     case CommandType.SetValue: {
       if (!isValidEngineValue(command['payload'])) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Command "${CommandType.SetValue}" at "${path}" requires a finite primitive or array EngineValue payload`,
         );
       }
       if (!Object.hasOwn(schema, path)) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Cannot write undeclared path "${path}". Declare it in the schema or use ${CommandType.PatchMetadata}.`,
         );
       }
       const field = schema[path];
       if (field?.collection !== undefined) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Cannot write a scalar value to collection field "${path}". Use ${CommandType.AppendItem} or ${CommandType.RemoveItem}.`,
         );
       }
       if (field?.rule !== undefined) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.ReadOnlyComputedField,
           `Cannot write directly to computed field "${path}". Update its inputs or use ${CommandType.PatchMetadata}.`,
         );
@@ -267,20 +267,20 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
     }
     case CommandType.Delete: {
       if (!Object.hasOwn(schema, path)) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Cannot delete undeclared path "${path}".`,
         );
       }
       const field = schema[path];
       if (field?.collection !== undefined) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Cannot delete collection field "${path}" directly. Use ${CommandType.RemoveItem} to remove rows.`,
         );
       }
       if (field?.rule !== undefined) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.ReadOnlyComputedField,
           `Cannot delete computed field "${path}". Update its inputs or use ${CommandType.PatchMetadata}.`,
         );
@@ -292,7 +292,7 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
       let scope: string = ResetScope.Path;
       if (payload !== undefined) {
         if (!isPlainRecord(payload)) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.InvalidCommand,
             `Command "${CommandType.Reset}" payload must be a plain object`,
           );
@@ -302,7 +302,7 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
           rawScope !== undefined &&
           (typeof rawScope !== 'string' || !VALID_RESET_SCOPES.has(rawScope))
         ) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.InvalidCommand,
             `Invalid ${CommandType.Reset} scope: ${String(rawScope)}`,
           );
@@ -312,7 +312,7 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
         }
         const mode = payload['mode'];
         if (mode !== undefined && (typeof mode !== 'string' || !VALID_RESET_MODES.has(mode))) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.InvalidCommand,
             `Invalid ${CommandType.Reset} mode: ${String(mode)}`,
           );
@@ -320,20 +320,20 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
       }
       if (scope === ResetScope.Path) {
         if (!Object.hasOwn(schema, path)) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.InvalidCommand,
             `Cannot reset undeclared path "${path}".`,
           );
         }
         const field = schema[path];
         if (field?.collection !== undefined) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.InvalidCommand,
             `Cannot reset collection field "${path}" directly.`,
           );
         }
         if (field?.rule !== undefined) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.ReadOnlyComputedField,
             `Cannot reset computed field "${path}" directly. Reset its inputs or use ${CommandType.PatchMetadata}.`,
           );
@@ -344,14 +344,14 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
     case CommandType.PatchMetadata: {
       const payload = command['payload'];
       if (!isPlainRecord(payload)) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Command "${CommandType.PatchMetadata}" requires an object payload`,
         );
       }
       for (const key of Object.keys(payload)) {
         if (!VALID_FIELD_METADATA_KEYS.has(key)) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.InvalidCommand,
             `Command "${CommandType.PatchMetadata}" received unknown metadata key "${key}"`,
           );
@@ -361,7 +361,7 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
         payload[FieldMetadataKey.Value] !== undefined &&
         !isValidEngineValue(payload[FieldMetadataKey.Value])
       ) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Command "${CommandType.PatchMetadata}" at "${path}" requires a finite primitive or array EngineValue`,
         );
@@ -372,14 +372,14 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
         (payload[FieldMetadataKey.Value] !== undefined ||
           payload[FieldMetadataKey.Rule] !== undefined)
       ) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Collection field "${path}" cannot accept "${FieldMetadataKey.Value}" or "${FieldMetadataKey.Rule}" via ${CommandType.PatchMetadata}`,
         );
       }
       const validationError = validatePatchMetadataCommand(typedCommand, parser);
       if (validationError) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           validationError.code,
           `Invalid ${CommandType.PatchMetadata}: ${validationError.message}`,
         );
@@ -390,14 +390,14 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
       const payload = command['payload'];
       if (payload !== undefined) {
         if (!isPlainRecord(payload)) {
-          throw new EavProtocolError(
+          throw new WtProtocolError(
             ErrorCode.InvalidCommand,
             `Command "${CommandType.AppendItem}" payload must be a plain object`,
           );
         }
         for (const [key, entry] of Object.entries(payload)) {
           if (!isValidEngineValue(entry)) {
-            throw new EavProtocolError(
+            throw new WtProtocolError(
               ErrorCode.InvalidCommand,
               `Command "${CommandType.AppendItem}" override "${key}" requires a finite primitive or array EngineValue`,
             );
@@ -409,7 +409,7 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
     case CommandType.RemoveItem: {
       const index = command['index'];
       if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Command "${CommandType.RemoveItem}" requires a non-negative integer index`,
         );
@@ -521,8 +521,8 @@ export function validatePatchMetadataCommand(
   return null;
 }
 
-export function cloneField(field: EavField): EavField {
-  const clone: EavField = {
+export function cloneField(field: WtField): WtField {
+  const clone: WtField = {
     ...field,
   };
   if (field.value !== undefined) {
@@ -542,8 +542,8 @@ export function cloneField(field: EavField): EavField {
   return clone;
 }
 
-export function cloneSchema(schema: EavSchema): EavSchema {
-  const clone: EavSchema = {};
+export function cloneSchema(schema: WtSchema): WtSchema {
+  const clone: WtSchema = {};
   for (const [path, field] of Object.entries(schema)) {
     clone[path] = cloneField(field);
   }
@@ -613,13 +613,13 @@ export function createReadOnlyBlackboardView(
       return node ? freezeClonedValueNode(cloneNode(node)) : undefined;
     },
     set: () => {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.ReadOnlyBlackboard,
         'Blackboard is read-only through the public engine API',
       );
     },
     delete: () => {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.ReadOnlyBlackboard,
         'Blackboard is read-only through the public engine API',
       );

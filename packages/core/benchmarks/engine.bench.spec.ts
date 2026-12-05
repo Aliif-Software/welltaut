@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 
 import { CommandOrigin, CommandType } from '../src/constants';
 import { InMemoryBlackboard } from '../src/core/blackboard';
-import { EavEngine } from '../src/core/engine';
-import { EavSchema, HiddenValueBehavior } from '../src/core/model';
+import { WtEngine } from '../src/core/engine';
+import { WtSchema, HiddenValueBehavior } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { Evaluator } from '../src/parser/evaluator';
 import { Parser } from '../src/parser/parser';
@@ -27,7 +27,7 @@ describe('benchmarks', () => {
 
   describe('engine evaluation', () => {
     test('compiles and evaluates 100 field schema within budget', () => {
-      const schema: EavSchema = {};
+      const schema: WtSchema = {};
 
       // Create 100 fields with interdependent rules
       for (let i = 0; i < 50; i++) {
@@ -35,7 +35,7 @@ describe('benchmarks', () => {
         schema[`Computed${i}`] = { rule: `Input${i} * 2 + ${i}` };
       }
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       const start = performance.now();
 
       engine.compile(schema);
@@ -47,12 +47,12 @@ describe('benchmarks', () => {
     });
 
     test('handles 1000 dispatch operations within budget', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Base: { value: 0 },
         Derived: { rule: 'Base * 2' },
       };
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile(schema);
 
       const start = performance.now();
@@ -73,7 +73,7 @@ describe('benchmarks', () => {
     });
 
     test('handles cascading recomputation with 50 dependent fields', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Root: { value: 1 },
       };
 
@@ -82,7 +82,7 @@ describe('benchmarks', () => {
         schema[`L${i}`] = { rule: i === 0 ? 'Root + 1' : `L${i - 1} + 1` };
       }
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile(schema);
 
       const start = performance.now();
@@ -102,7 +102,7 @@ describe('benchmarks', () => {
     });
 
     test('handles 100 field schema with derived calculations', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         'Items[0].Price': { value: 10 },
         Total: { rule: 'Items[0].Price + Items[50].Price + Items[99].Price' },
       };
@@ -112,7 +112,7 @@ describe('benchmarks', () => {
         schema[`Items[${i}].Price`] = { value: i };
       }
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile(schema);
 
       const start = performance.now();
@@ -132,7 +132,7 @@ describe('benchmarks', () => {
     });
 
     test('recomputes 100 fields with omit visibility within budget', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Flag: { value: false },
       };
 
@@ -144,7 +144,7 @@ describe('benchmarks', () => {
         schema[`Total${i}`] = { rule: `COALESCE(Hidden${i}, 0) + 1` };
       }
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile(schema);
 
       const start = performance.now();
@@ -164,8 +164,8 @@ describe('benchmarks', () => {
 
   describe('transaction batching', () => {
     test('processes 500 commands in batch within budget', () => {
-      const engine = new EavEngine();
-      const schema: EavSchema = {};
+      const engine = new WtEngine();
+      const schema: WtSchema = {};
 
       for (let i = 0; i < 100; i++) {
         schema[`Field${i}`] = { value: 0 };
@@ -198,8 +198,8 @@ describe('benchmarks', () => {
     });
 
     test('handles large transaction rollback within budget', () => {
-      const engine = new EavEngine();
-      const schema: EavSchema = {};
+      const engine = new WtEngine();
+      const schema: WtSchema = {};
 
       for (let i = 0; i < 100; i++) {
         schema[`Field${i}`] = { value: i };
@@ -348,8 +348,8 @@ describe('benchmarks', () => {
     });
 
     test('dependency graph with 500 edges within budget', () => {
-      const engine = new EavEngine();
-      const schema: EavSchema = {};
+      const engine = new WtEngine();
+      const schema: WtSchema = {};
 
       // Create graph with many edges
       schema['Root'] = { value: 1 };

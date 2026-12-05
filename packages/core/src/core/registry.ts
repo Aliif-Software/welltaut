@@ -1,6 +1,6 @@
 import { ErrorCode } from '../constants';
 import { allBuiltins } from './builtins';
-import { EavProtocolError } from './errors';
+import { WtProtocolError } from './errors';
 import {
   FunctionMode,
   type FunctionArity,
@@ -33,7 +33,7 @@ export class FunctionRegistry implements IFunctionRegistry {
 
   register(def: FunctionDefinition): void {
     if (this.frozen) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.RegistryFrozen,
         `Cannot register function "${def.name}": registry is frozen. ` +
           'Registration must occur before compile().',
@@ -41,7 +41,7 @@ export class FunctionRegistry implements IFunctionRegistry {
     }
 
     if (this.definitions.has(def.name)) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.DuplicateFunction,
         `Function "${def.name}" is already registered`,
       );

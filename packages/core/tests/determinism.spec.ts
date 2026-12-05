@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { CommandOrigin, CommandType, ErrorCode, TimeZone } from '../src/constants';
-import { EavEngine } from '../src/core/engine';
-import { EavProtocolError } from '../src/core/errors';
-import { PrecisionMode, type ActionCommand, type EavSchema } from '../src/core/model';
+import { WtEngine } from '../src/core/engine';
+import { WtProtocolError } from '../src/core/errors';
+import { PrecisionMode, type ActionCommand, type WtSchema } from '../src/core/model';
 
 function createSequenceIdGenerator(prefix: string): () => string {
   let seq = 0;
@@ -24,7 +24,7 @@ function createSteppingClock(startMs: number, stepMs: number): () => number {
 
 describe('Determinism contract', () => {
   it('replays identical ChangeSets and exported state across two engines with injected runtime sources', () => {
-    const schema: EavSchema = {
+    const schema: WtSchema = {
       rate: { value: 100, precision: PrecisionMode.Decimal },
       qty: { value: 2, precision: PrecisionMode.Decimal },
       today: { rule: 'TODAY()' },
@@ -48,12 +48,12 @@ describe('Determinism contract', () => {
     ];
 
     const startMs = Date.UTC(2026, 5, 15, 1, 30, 0);
-    const engineA = new EavEngine({
+    const engineA = new WtEngine({
       clock: createSteppingClock(startMs, 1000),
       timeZone: TimeZone.Utc,
       idGenerator: createSequenceIdGenerator('txn'),
     });
-    const engineB = new EavEngine({
+    const engineB = new WtEngine({
       clock: createSteppingClock(startMs, 1000),
       timeZone: TimeZone.Utc,
       idGenerator: createSequenceIdGenerator('txn'),
@@ -89,7 +89,7 @@ describe('Determinism contract', () => {
     const lateUtcMs = Date.UTC(2026, 5, 15, 22, 30, 0);
 
     const readToday = (epochMs: number, timeZone?: string): unknown => {
-      const engine = new EavEngine({
+      const engine = new WtEngine({
         clock: () => epochMs,
         ...(timeZone !== undefined ? { timeZone } : {}),
       });
@@ -117,21 +117,21 @@ describe('Determinism contract', () => {
     expect(readToday(lateUtcMs, 'Asia/Tokyo')).toBe('2026-06-16');
   });
 
-  it('rejects invalid or blank IANA timeZone values with EavProtocolError at construction', () => {
+  it('rejects invalid or blank IANA timeZone values with WtProtocolError at construction', () => {
     for (const badZone of ['', '   ', ' UTC ', 'Mars/Olympus_Mons', 'Invalid/Zone']) {
       let thrown: unknown;
       try {
-        new EavEngine({ timeZone: badZone });
+        new WtEngine({ timeZone: badZone });
       } catch (err) {
         thrown = err;
       }
-      expect(thrown).toBeInstanceOf(EavProtocolError);
-      expect((thrown as EavProtocolError).code).toBe(ErrorCode.InvalidTimeZone);
+      expect(thrown).toBeInstanceOf(WtProtocolError);
+      expect((thrown as WtProtocolError).code).toBe(ErrorCode.InvalidTimeZone);
     }
   });
 
   it('returns EvalInvalidArgument if an injected clock produces a non-finite timestamp', () => {
-    const engine = new EavEngine({
+    const engine = new WtEngine({
       clock: () => Number.NaN,
       timeZone: TimeZone.Utc,
     });
@@ -149,7 +149,7 @@ describe('Determinism contract', () => {
 
   it('does not implicitly recalculate TODAY() when the injected clock advances across midnight', () => {
     let nowMs = Date.UTC(2026, 5, 15, 23, 59, 0);
-    const engine = new EavEngine({
+    const engine = new WtEngine({
       clock: () => nowMs,
       timeZone: TimeZone.Utc,
     });

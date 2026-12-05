@@ -1,4 +1,4 @@
-import type { AuthoringSchema } from '@aliifsoftware/eav-core';
+import type { AuthoringSchema } from '@welltaut/core';
 
 import { DEFAULT_INVOICE_DATE, createInvoiceSchema } from '../../../shared/invoice-schema';
 

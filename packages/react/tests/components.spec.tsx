@@ -1,37 +1,37 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   ArityKind,
   AsyncValidationService,
   CommandOrigin,
   CommandType,
-  EavEngine,
-  EavValidation,
+  WtEngine,
+  WtValidation,
   EngineHistory,
   ErrorCode,
   HiddenValueBehavior,
   type AuthoringSchema,
-  type EavTextResolver,
-} from '@aliifsoftware/eav-core';
-// @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+  type WtTextResolver,
+} from '@welltaut/core';
 import { memo, Profiler, useEffect, useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { EavCollection, EavField, EavForm, EavNode } from '../src/ui';
-import { EavInputField } from '../src/ui/eav-input-field';
-import { EavSelectField } from '../src/ui/eav-select-field';
-import { EavTextareaField } from '../src/ui/eav-textarea-field';
-import { useEavEngine } from '../src/use-eav-engine';
-import { useEavField } from '../src/use-eav-field';
+import { WtCollection, WtField, WtForm, WtNode } from '../src/ui';
+import { WtInputField } from '../src/ui/wt-input-field';
+import { WtSelectField } from '../src/ui/wt-select-field';
+import { WtTextareaField } from '../src/ui/wt-textarea-field';
+import { useWtEngine } from '../src/use-wt-engine';
+import { useWtField } from '../src/use-wt-field';
 
 afterEach(cleanup);
 
-describe('EavInputField', () => {
+describe('WtInputField', () => {
   it('commits null when a number input is cleared', () => {
     const onValueChange = vi.fn();
     const onRawDraftChange = vi.fn();
 
     render(
-      <EavInputField
+      <WtInputField
         id="qty"
         errorId="qty-error"
         type="number"
@@ -52,9 +52,9 @@ describe('EavInputField', () => {
     expect(onRawDraftChange).toHaveBeenCalledWith('');
   });
 
-  it('uses exported eav design tokens in inline styles', () => {
+  it('uses exported wt design tokens in inline styles', () => {
     render(
-      <EavInputField
+      <WtInputField
         id="name"
         errorId="name-error"
         type="text"
@@ -71,9 +71,9 @@ describe('EavInputField', () => {
     );
 
     const input = screen.getByRole('textbox') as HTMLInputElement;
-    expect(input.style.border).toContain('--eav-color-line');
+    expect(input.style.border).toContain('--wt-color-line');
     expect(input.style.border).toContain('ButtonBorder');
-    expect(input.style.backgroundColor).toContain('--eav-color-surface');
+    expect(input.style.backgroundColor).toContain('--wt-color-surface');
     expect(input.style.backgroundColor).toContain('Field');
   });
 });
@@ -84,7 +84,7 @@ describe('field blur tracking', () => {
     const onBlur = vi.fn();
 
     render(
-      <EavTextareaField
+      <WtTextareaField
         id="notes"
         errorId="notes-error"
         required={false}
@@ -107,7 +107,7 @@ describe('field blur tracking', () => {
     const onBlur = vi.fn();
 
     render(
-      <EavSelectField
+      <WtSelectField
         id="color"
         errorId="color-error"
         required={false}
@@ -130,20 +130,20 @@ describe('field blur tracking', () => {
   });
 });
 
-describe('EavForm submit gating', () => {
+describe('WtForm submit gating', () => {
   it('calls onValidSubmit when the form is valid', async () => {
     const onValidSubmit = vi.fn();
     const onInvalidSubmit = vi.fn();
 
     const { container } = render(
-      <EavForm
+      <WtForm
         schema={{ name: { value: 'Ada' } }}
         onValidSubmit={onValidSubmit}
         onInvalidSubmit={onInvalidSubmit}
       >
-        <EavField path="name" label="Name" />
+        <WtField path="name" label="Name" />
         <button type="submit">Save</button>
-      </EavForm>,
+      </WtForm>,
     );
 
     const form = container.querySelector('form');
@@ -158,7 +158,7 @@ describe('EavForm submit gating', () => {
     const onInvalidSubmit = vi.fn();
 
     const { container } = render(
-      <EavForm
+      <WtForm
         schema={{
           name: {
             value: '',
@@ -168,9 +168,9 @@ describe('EavForm submit gating', () => {
         onValidSubmit={onValidSubmit}
         onInvalidSubmit={onInvalidSubmit}
       >
-        <EavField path="name" label="Name" />
+        <WtField path="name" label="Name" />
         <button type="submit">Save</button>
-      </EavForm>,
+      </WtForm>,
     );
 
     const form = container.querySelector('form');
@@ -191,10 +191,10 @@ describe('EavForm submit gating', () => {
     );
 
     const { container } = render(
-      <EavForm schema={{ name: { value: 'Ada' } }} onValidSubmit={onValidSubmit}>
-        <EavField path="name" label="Name" />
+      <WtForm schema={{ name: { value: 'Ada' } }} onValidSubmit={onValidSubmit}>
+        <WtField path="name" label="Name" />
         <button type="submit">Save</button>
-      </EavForm>,
+      </WtForm>,
     );
 
     const form = container.querySelector('form');
@@ -206,10 +206,10 @@ describe('EavForm submit gating', () => {
   });
 });
 
-describe('useEavEngine validation state', () => {
-  it('surfaces resolved async failures through useEavEngine validations', async () => {
+describe('useWtEngine validation state', () => {
+  it('surfaces resolved async failures through useWtEngine validations', async () => {
     function Harness() {
-      const api = useEavEngine({ name: { value: 'bad' } });
+      const api = useWtEngine({ name: { value: 'bad' } });
       useEffect(() => {
         const service = new AsyncValidationService(api.validation, { debounceMs: 1 });
         api.validation.setAsyncValidationSource(service);
@@ -232,10 +232,10 @@ describe('useEavEngine validation state', () => {
   });
 });
 
-describe('EavNode', () => {
+describe('WtNode', () => {
   it('renders nested object fields from the authoring schema', () => {
     render(
-      <EavForm
+      <WtForm
         schema={{
           version: '1.0',
           fields: {
@@ -249,8 +249,8 @@ describe('EavNode', () => {
         }}
         onValidSubmit={() => {}}
       >
-        <EavNode path="group" />
-      </EavForm>,
+        <WtNode path="group" />
+      </WtForm>,
     );
 
     expect(screen.getByLabelText('Name')).toBeTruthy();
@@ -258,7 +258,7 @@ describe('EavNode', () => {
 
   it('renders fields for a collection declared with schemaRef', () => {
     render(
-      <EavForm
+      <WtForm
         schema={{
           version: '1.0',
           fields: {
@@ -280,8 +280,8 @@ describe('EavNode', () => {
         }}
         onValidSubmit={() => {}}
       >
-        <EavNode path="lineItems" />
-      </EavForm>,
+        <WtNode path="lineItems" />
+      </WtForm>,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -290,7 +290,7 @@ describe('EavNode', () => {
 
   it('uses provided labels for collection buttons', () => {
     render(
-      <EavForm
+      <WtForm
         schema={{
           version: '1.0',
           fields: {
@@ -307,8 +307,8 @@ describe('EavNode', () => {
         }}
         onValidSubmit={() => {}}
       >
-        <EavNode path="lineItems" labels={{ add: 'Ekle', remove: 'Sil' }} />
-      </EavForm>,
+        <WtNode path="lineItems" labels={{ add: 'Ekle', remove: 'Sil' }} />
+      </WtForm>,
     );
 
     expect(screen.getByRole('button', { name: 'Ekle' })).toBeTruthy();
@@ -317,31 +317,31 @@ describe('EavNode', () => {
   });
 });
 
-describe('EavCollection transactional row identity and atomic clear', () => {
+describe('WtCollection transactional row identity and atomic clear', () => {
   it('exposes rows, resolveFieldPath, removeByKey, and executes clear() as one atomic transaction', () => {
     let emissions = 0;
     const holder: { history: EngineHistory | null } = { history: null };
 
     function CollectionHarness() {
-      const eav = useEavEngine({
+      const wt = useWtEngine({
         items: { collection: { itemSchema: { name: { value: '' } } } },
       });
 
       useEffect(() => {
-        const history = new EngineHistory(eav.engine);
+        const history = new EngineHistory(wt.engine);
         history.attach();
         holder.history = history;
-        const unsub = eav.engine.subscribe(() => {
+        const unsub = wt.engine.subscribe(() => {
           emissions += 1;
         });
         return () => {
           unsub();
           history.detach();
         };
-      }, [eav.engine]);
+      }, [wt.engine]);
 
       return (
-        <EavCollection engine={eav} path="items">
+        <WtCollection engine={wt} path="items">
           {({ rows, indices, resolveFieldPath, append, removeByKey, clear }) => (
             <div>
               <button
@@ -374,7 +374,7 @@ describe('EavCollection transactional row identity and atomic clear', () => {
                   .map(
                     (row) =>
                       `${row.key}@${row.index}:${resolveFieldPath(row.key, 'name')}=${String(
-                        eav.getValue(resolveFieldPath(row.key, 'name')),
+                        wt.getValue(resolveFieldPath(row.key, 'name')),
                       )}`,
                   )
                   .join('|')}
@@ -382,7 +382,7 @@ describe('EavCollection transactional row identity and atomic clear', () => {
               <span data-testid="indices">{indices.join(',')}</span>
             </div>
           )}
-        </EavCollection>
+        </WtCollection>
       );
     }
 
@@ -418,13 +418,13 @@ describe('EavCollection transactional row identity and atomic clear', () => {
   });
 });
 
-describe('EavForm O(1) stable EavEngineContext isolation', () => {
-  it('triggers zero extra renders in sibling EavField when an unrelated field changes', () => {
+describe('WtForm O(1) stable WtEngineContext isolation', () => {
+  it('triggers zero extra renders in sibling WtField when an unrelated field changes', () => {
     let probeBRenders = 0;
     let fieldBCommits = 0;
 
     const ProbeA = memo(function ProbeA() {
-      return <EavField path="a" label="Field A" />;
+      return <WtField path="a" label="Field A" />;
     });
 
     const ProbeB = memo(function ProbeB() {
@@ -436,13 +436,13 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
             fieldBCommits += 1;
           }}
         >
-          <EavField path="b" label="Field B" />
+          <WtField path="b" label="Field B" />
         </Profiler>
       );
     });
 
     render(
-      <EavForm
+      <WtForm
         schema={{
           version: '1.0',
           fields: {
@@ -454,7 +454,7 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
       >
         <ProbeA />
         <ProbeB />
-      </EavForm>,
+      </WtForm>,
     );
 
     expect(probeBRenders).toBe(1);
@@ -469,9 +469,9 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
     expect(fieldBCommits).toBe(1);
   });
 
-  it('keeps EavNode visibility reactive through stable EavEngineContext', () => {
+  it('keeps WtNode visibility reactive through stable WtEngineContext', () => {
     render(
-      <EavForm
+      <WtForm
         schema={{
           version: '1.0',
           fields: {
@@ -489,9 +489,9 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
         }}
         onValidSubmit={() => {}}
       >
-        <EavNode path="showSecret" />
-        <EavNode path="secret" />
-      </EavForm>,
+        <WtNode path="showSecret" />
+        <WtNode path="secret" />
+      </WtForm>,
     );
 
     expect(screen.queryByLabelText('Secret')).toBeNull();
@@ -501,9 +501,9 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
     expect(screen.queryByLabelText('Secret')).toBeNull();
   });
 
-  it('evaluates custom domain functions passed via EavForm options on initial render and edits', () => {
+  it('evaluates custom domain functions passed via WtForm options on initial render and edits', () => {
     render(
-      <EavForm
+      <WtForm
         schema={{
           version: '1.0',
           fields: {
@@ -522,9 +522,9 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
         }}
         onValidSubmit={() => {}}
       >
-        <EavField path="wealth" />
-        <EavField path="due" />
-      </EavForm>,
+        <WtField path="wealth" />
+        <WtField path="due" />
+      </WtForm>,
     );
 
     expect(screen.getByText('25')).toBeTruthy();
@@ -532,10 +532,10 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
     expect(screen.getByText('50')).toBeTruthy();
   });
 
-  it('resolves localized labels, hints, errors, and option labels reactively via EavForm textResolver', () => {
+  it('resolves localized labels, hints, errors, and option labels reactively via WtForm textResolver', () => {
     function LocalizedFormHarness() {
       const [locale, setLocale] = useState<'en' | 'ar'>('en');
-      const textResolver = useMemo<EavTextResolver>(
+      const textResolver = useMemo<WtTextResolver>(
         () => ({
           label(path, field) {
             if (locale === 'ar' && path === 'madhhab') return 'المذهب';
@@ -563,7 +563,7 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
           <button type="button" onClick={() => setLocale((l) => (l === 'en' ? 'ar' : 'en'))}>
             toggle-locale
           </button>
-          <EavForm
+          <WtForm
             schema={{
               version: '1.0',
               fields: {
@@ -590,9 +590,9 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
             textResolver={textResolver}
             onValidSubmit={() => {}}
           >
-            <EavNode path="madhhab" />
-            <EavField path="agreed" />
-          </EavForm>
+            <WtNode path="madhhab" />
+            <WtField path="agreed" />
+          </WtForm>
         </div>
       );
     }
@@ -619,30 +619,30 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
   });
 });
 
-describe('EavForm lazy getters and static-children subscription isolation', () => {
+describe('WtForm lazy getters and static-children subscription isolation', () => {
   it('does not call blackboard.snapshot() or evaluateVisibility() on ordinary field edits unless read', () => {
-    let capturedEngine: ReturnType<typeof useEavEngine> | null = null;
+    let capturedEngine: ReturnType<typeof useWtEngine> | null = null;
     let fieldRenders = 0;
 
     const NameField = memo(function NameField() {
       fieldRenders += 1;
-      return <EavField path="name" label="Name" />;
+      return <WtField path="name" label="Name" />;
     });
 
     function DirectHarness() {
-      const eav = useEavEngine({
+      const wt = useWtEngine({
         name: { value: 'Ada' },
         greeting: { rule: 'CONCAT("Hello ", name)' },
       });
-      capturedEngine = eav;
-      return <EavField engine={eav} path="name" label="Direct Name" />;
+      capturedEngine = wt;
+      return <WtField engine={wt} path="name" label="Direct Name" />;
     }
 
-    const origGetBlackboard = EavEngine.prototype.getBlackboard;
+    const origGetBlackboard = WtEngine.prototype.getBlackboard;
     const blackboardSnapshotSpy = vi.fn();
     const getBlackboardSpy = vi
-      .spyOn(EavEngine.prototype, 'getBlackboard')
-      .mockImplementation(function (this: EavEngine) {
+      .spyOn(WtEngine.prototype, 'getBlackboard')
+      .mockImplementation(function (this: WtEngine) {
         const bb = origGetBlackboard.call(this);
         const origSnapshot = bb.snapshot.bind(bb);
         return {
@@ -653,12 +653,12 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
           },
         };
       });
-    const visibilitySpy = vi.spyOn(EavEngine.prototype, 'evaluateVisibility');
+    const visibilitySpy = vi.spyOn(WtEngine.prototype, 'evaluateVisibility');
 
     try {
       const { unmount } = render(<DirectHarness />);
       if (!capturedEngine) throw new Error('Expected captured engine');
-      const hookEngine: ReturnType<typeof useEavEngine> = capturedEngine;
+      const hookEngine: ReturnType<typeof useWtEngine> = capturedEngine;
 
       // Neither initial render nor ordinary field edits call snapshot() or evaluateVisibility()
       fireEvent.change(screen.getByLabelText('Direct Name'), { target: { value: 'Grace' } });
@@ -682,7 +682,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
 
       unmount();
 
-      // Verify static <EavForm> children also avoid snapshot() / evaluateVisibility() and keep NameField isolated
+      // Verify static <WtForm> children also avoid snapshot() / evaluateVisibility() and keep NameField isolated
       let staticHostRenders = 0;
       const StaticChild = memo(function StaticChild() {
         staticHostRenders += 1;
@@ -690,9 +690,9 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
       });
 
       render(
-        <EavForm schema={{ name: { value: 'Ada' } }} onValidSubmit={() => {}}>
+        <WtForm schema={{ name: { value: 'Ada' } }} onValidSubmit={() => {}}>
           <StaticChild />
-        </EavForm>,
+        </WtForm>,
       );
 
       expect(staticHostRenders).toBe(1);
@@ -716,21 +716,21 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     let submittedValidations:
       | ReadonlyArray<{ readonly path: string; readonly valid: boolean }>
       | undefined;
-    let submittedApi: ReturnType<typeof useEavEngine> | null = null;
+    let submittedApi: ReturnType<typeof useWtEngine> | null = null;
 
     function StaticShell() {
       staticShellRenders += 1;
       return (
         <div>
-          <EavField path="name" label="Name" />
-          <EavField path="upper" label="Upper" type="computed" />
+          <WtField path="name" label="Name" />
+          <WtField path="upper" label="Upper" type="computed" />
           <button type="submit">Save</button>
         </div>
       );
     }
 
     const { container, unmount } = render(
-      <EavForm
+      <WtForm
         schema={{
           version: '1.0',
           fields: {
@@ -751,7 +751,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
         }}
       >
         <StaticShell />
-      </EavForm>,
+      </WtForm>,
     );
 
     expect(staticShellRenders).toBe(1);
@@ -767,7 +767,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     expect(submittedValidations).toEqual([expect.objectContaining({ path: 'name', valid: true })]);
 
     if (!submittedApi) throw new Error('Expected submitted API reference');
-    const capturedApi: ReturnType<typeof useEavEngine> = submittedApi;
+    const capturedApi: ReturnType<typeof useWtEngine> = submittedApi;
     capturedApi.compile({
       name: { value: 'Fresh', validations: [{ rule: 'required', message: 'Required' }] },
     });
@@ -780,7 +780,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     // Render-prop children continue subscribing to whole-store updates cleanly
     let renderPropInvocations = 0;
     render(
-      <EavForm
+      <WtForm
         schema={{
           version: '1.0',
           fields: {
@@ -794,12 +794,12 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
           renderPropInvocations += 1;
           return (
             <div>
-              <EavField path="name" label="RP Name" />
+              <WtField path="name" label="RP Name" />
               <span data-testid="rp-upper">{String(api.getValue('upper'))}</span>
             </div>
           );
         }}
-      </EavForm>,
+      </WtForm>,
     );
 
     const initialInvocations = renderPropInvocations;
@@ -814,7 +814,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     const onInvalidSubmit = vi.fn();
 
     const { container } = render(
-      <EavForm
+      <WtForm
         schema={{
           version: '1.0',
           fields: {
@@ -825,10 +825,10 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
         onValidSubmit={onValidSubmit}
         onInvalidSubmit={onInvalidSubmit}
       >
-        <EavField path="divisor" />
-        <EavField path="ratio" />
+        <WtField path="divisor" />
+        <WtField path="ratio" />
         <button type="submit">Submit</button>
-      </EavForm>,
+      </WtForm>,
     );
 
     const form = container.querySelector('form');
@@ -843,7 +843,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     expect(summary?.evaluationErrors['ratio']?.code).toBe(ErrorCode.EvalDivisionByZero);
   });
 
-  it('scopes generated field DOM IDs uniquely across multiple EavForm instances while honoring explicit id overrides', () => {
+  it('scopes generated field DOM IDs uniquely across multiple WtForm instances while honoring explicit id overrides', () => {
     const schema = {
       version: '1.0',
       fields: {
@@ -854,13 +854,13 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
 
     const { container } = render(
       <div>
-        <EavForm schema={schema} onValidSubmit={() => {}}>
-          <EavField path="email" />
-          <EavField path="note" id="explicit-note-id" />
-        </EavForm>
-        <EavForm schema={schema} onValidSubmit={() => {}}>
-          <EavField path="email" />
-        </EavForm>
+        <WtForm schema={schema} onValidSubmit={() => {}}>
+          <WtField path="email" />
+          <WtField path="note" id="explicit-note-id" />
+        </WtForm>
+        <WtForm schema={schema} onValidSubmit={() => {}}>
+          <WtField path="email" />
+        </WtForm>
       </div>,
     );
 
@@ -873,8 +873,8 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
       throw new Error('Expected three rendered inputs');
     }
 
-    expect(firstEmail.id).toMatch(/eav-field-email$/);
-    expect(secondEmail.id).toMatch(/eav-field-email$/);
+    expect(firstEmail.id).toMatch(/wt-field-email$/);
+    expect(secondEmail.id).toMatch(/wt-field-email$/);
     expect(firstEmail.id).not.toBe(secondEmail.id);
     expect(explicitNote.id).toBe('explicit-note-id');
 
@@ -902,10 +902,10 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     };
 
     render(
-      <EavForm schema={schema} onValidSubmit={() => {}}>
-        <EavField path="subtotal" />
-        <EavField path="discountRate" />
-      </EavForm>,
+      <WtForm schema={schema} onValidSubmit={() => {}}>
+        <WtField path="subtotal" />
+        <WtField path="discountRate" />
+      </WtForm>,
     );
 
     // Initially false
@@ -915,7 +915,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     fireEvent.change(screen.getByLabelText('Subtotal'), { target: { value: '1500' } });
     const firstVisibleInput = screen.getByLabelText('Discount Rate') as HTMLInputElement;
     const stableId = firstVisibleInput.id;
-    expect(stableId).toMatch(/eav-field-discountRate$/);
+    expect(stableId).toMatch(/wt-field-discountRate$/);
 
     // true -> false
     fireEvent.change(screen.getByLabelText('Subtotal'), { target: { value: '500' } });
@@ -928,10 +928,10 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
   });
 
   it('keeps prior uiSchema and resolveUiField intact when compile() fails', () => {
-    let capturedApi: ReturnType<typeof useEavEngine> | null = null;
+    let capturedApi: ReturnType<typeof useWtEngine> | null = null;
 
     render(
-      <EavForm
+      <WtForm
         schema={{
           version: '1.0',
           fields: {
@@ -940,15 +940,15 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
         }}
         onValidSubmit={() => {}}
       >
-        {(eav) => {
-          capturedApi = eav;
+        {(wt) => {
+          capturedApi = wt;
           return null;
         }}
-      </EavForm>,
+      </WtForm>,
     );
 
     if (!capturedApi) throw new Error('Expected captured API');
-    const api: ReturnType<typeof useEavEngine> = capturedApi;
+    const api: ReturnType<typeof useWtEngine> = capturedApi;
     const originalUiSchema = api.uiSchema;
     expect(originalUiSchema).toBeDefined();
     expect(api.resolveUiField('customerName')?.ui?.label).toBe('Customer Name');
@@ -968,7 +968,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
   });
 
   it('deeply freezes cached uiSchema without freezing caller input and rejects prototype keys', () => {
-    let capturedApi: ReturnType<typeof useEavEngine> | null = null;
+    let capturedApi: ReturnType<typeof useWtEngine> | null = null;
     const options = [{ label: 'Standard', value: 'std' }];
     const callerSchema: AuthoringSchema = {
       version: '1.0',
@@ -982,16 +982,16 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     };
 
     render(
-      <EavForm schema={callerSchema} onValidSubmit={() => {}}>
-        {(eav) => {
-          capturedApi = eav;
+      <WtForm schema={callerSchema} onValidSubmit={() => {}}>
+        {(wt) => {
+          capturedApi = wt;
           return null;
         }}
-      </EavForm>,
+      </WtForm>,
     );
 
     if (!capturedApi) throw new Error('Expected captured API');
-    const api: ReturnType<typeof useEavEngine> = capturedApi;
+    const api: ReturnType<typeof useWtEngine> = capturedApi;
     const tierUi = api.resolveUiField('tier');
 
     expect(Object.isFrozen(api.uiSchema)).toBe(true);
@@ -1008,7 +1008,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     expect(api.resolveUiField('__proto__')).toBeUndefined();
   });
 
-  it('subscribes custom field renderers inside EavForm to reactive engine updates', () => {
+  it('subscribes custom field renderers inside WtForm to reactive engine updates', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
@@ -1018,7 +1018,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     };
 
     render(
-      <EavForm
+      <WtForm
         schema={schema}
         onValidSubmit={() => {}}
         renderers={{
@@ -1027,9 +1027,9 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
           ),
         }}
       >
-        <EavField path="other" />
-        <EavField path="custom" />
-      </EavForm>,
+        <WtField path="other" />
+        <WtField path="custom" />
+      </WtForm>,
     );
 
     expect(screen.getByTestId('watched-other').textContent).toBe('initial');
@@ -1038,8 +1038,8 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
   });
 
   it('notifies only dirty field paths through the shared field subscription hub', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     try {
       const schema: Record<string, { value?: number; rule?: string }> = {
         f0: { value: 1 },
@@ -1052,7 +1052,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
 
       const sliceSpy = vi.spyOn(validation, 'getFieldSlice');
       function FieldProbe({ path }: { path: string }) {
-        const field = useEavField(engine, path, validation);
+        const field = useWtField(engine, path, validation);
         return <span data-testid={path}>{String(field.value ?? '')}</span>;
       }
 
@@ -1085,8 +1085,8 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     }
   });
 
-  it('preserves boolean option values in <EavField type="select" />', () => {
-    let capturedApi: ReturnType<typeof useEavEngine> | null = null;
+  it('preserves boolean option values in <WtField type="select" />', () => {
+    let capturedApi: ReturnType<typeof useWtEngine> | null = null;
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
@@ -1105,16 +1105,16 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     };
 
     render(
-      <EavForm schema={schema} onValidSubmit={() => {}}>
-        {(eav) => {
-          capturedApi = eav;
-          return <EavField path="expedited" />;
+      <WtForm schema={schema} onValidSubmit={() => {}}>
+        {(wt) => {
+          capturedApi = wt;
+          return <WtField path="expedited" />;
         }}
-      </EavForm>,
+      </WtForm>,
     );
 
     if (!capturedApi) throw new Error('Expected captured API');
-    const api: ReturnType<typeof useEavEngine> = capturedApi;
+    const api: ReturnType<typeof useWtEngine> = capturedApi;
     const select = screen.getByLabelText('Expedited') as HTMLSelectElement;
     expect(select.value).toBe('false');
     fireEvent.change(select, { target: { value: 'true' } });
@@ -1126,7 +1126,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     expect(typeof api.getValue('expedited')).toBe('boolean');
   });
 
-  it('publishes store snapshot changes from EavCollection.clear()', () => {
+  it('publishes store snapshot changes from WtCollection.clear()', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
@@ -1146,11 +1146,11 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     };
 
     render(
-      <EavForm schema={schema} onValidSubmit={() => {}}>
-        {(eav) => (
+      <WtForm schema={schema} onValidSubmit={() => {}}>
+        {(wt) => (
           <div>
-            <span data-testid="count">{String(eav.getValue('count') ?? 0)}</span>
-            <EavCollection path="items">
+            <span data-testid="count">{String(wt.getValue('count') ?? 0)}</span>
+            <WtCollection path="items">
               {({ append, clear, rows }) => (
                 <div>
                   <span data-testid="rows">{rows.length}</span>
@@ -1162,10 +1162,10 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
                   </button>
                 </div>
               )}
-            </EavCollection>
+            </WtCollection>
           </div>
         )}
-      </EavForm>,
+      </WtForm>,
     );
 
     fireEvent.click(screen.getByText('Add'));
@@ -1178,7 +1178,7 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     expect(screen.getByTestId('rows').textContent).toBe('0');
   });
 
-  it('updates render-prop eav.visibility and eav.snapshot even when child field hooks subscribe first', () => {
+  it('updates render-prop wt.visibility and wt.snapshot even when child field hooks subscribe first', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
@@ -1193,17 +1193,17 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     };
 
     render(
-      <EavForm schema={schema} onValidSubmit={() => {}}>
-        {(eav) => (
+      <WtForm schema={schema} onValidSubmit={() => {}}>
+        {(wt) => (
           <div>
-            <EavField path="amount" />
-            <span data-testid="bonus-visible">{String(eav.visibility['bonus'])}</span>
+            <WtField path="amount" />
+            <span data-testid="bonus-visible">{String(wt.visibility['bonus'])}</span>
             <span data-testid="snap-amount">
-              {String((eav.snapshot['amount'] as { value?: unknown } | undefined)?.value ?? '')}
+              {String((wt.snapshot['amount'] as { value?: unknown } | undefined)?.value ?? '')}
             </span>
           </div>
         )}
-      </EavForm>,
+      </WtForm>,
     );
 
     expect(screen.getByTestId('bonus-visible').textContent).toBe('false');

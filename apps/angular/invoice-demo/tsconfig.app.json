@@ -5,10 +5,10 @@
     "resolveJsonModule": true,
     "types": [],
     "paths": {
-      "@aliifsoftware/eav-core": ["../../../packages/core/src/index.ts"],
-      "@aliifsoftware/eav-core/package.json": ["../../../packages/core/package.json"],
-      "@aliifsoftware/eav-angular": ["../../../packages/angular/src/index.ts"],
-      "@aliifsoftware/eav-angular/runtime": ["../../../packages/angular/src/runtime.ts"]
+      "@welltaut/core": ["../../../packages/core/src/index.ts"],
+      "@welltaut/core/package.json": ["../../../packages/core/package.json"],
+      "@welltaut/angular": ["../../../packages/angular/src/index.ts"],
+      "@welltaut/angular/runtime": ["../../../packages/angular/src/runtime.ts"]
     }
   },
   "files": ["src/main.ts"],

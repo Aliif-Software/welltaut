@@ -1,4 +1,4 @@
-import { roundFixed, type EngineValue } from '@aliifsoftware/eav-core';
+import { roundFixed, type EngineValue } from '@welltaut/core';
 
 export interface FinalizedInvoice {
   id: number;

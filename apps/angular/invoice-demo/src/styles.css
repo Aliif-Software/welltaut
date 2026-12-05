@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 @import '../../../shared/theme.css';
-@import '@aliifsoftware/eav-angular/styles.css';
+@import '@welltaut/angular/styles.css';
 
 ::-webkit-scrollbar {
   width: 5px;

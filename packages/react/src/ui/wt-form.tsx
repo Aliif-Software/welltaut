@@ -1,0 +1,175 @@
+import type {
+  AuthoringField,
+  AuthoringSchema,
+  WtEngine,
+  WtSchema,
+  WtTextResolver,
+  WtValidation,
+  ValidationSummary,
+} from '@welltaut/core';
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
+
+import {
+  useWtEngineLifecycle,
+  useWtEngineSubscription,
+  type UseWtEngineOptions,
+  type UseWtEngineResult,
+} from '../use-wt-engine';
+import type { UseWtFieldResult } from '../use-wt-field';
+
+export type { WtTextResolver } from '@welltaut/core';
+
+export interface WtCustomFieldRendererProps {
+  path: string;
+  field: UseWtFieldResult;
+  engine: UseWtEngineResult;
+  uiField?: AuthoringField;
+  label?: string;
+  hint?: string;
+  type: string;
+  options?: Array<{ label: string; value: string | number | boolean }>;
+  disabled?: boolean;
+  readOnly?: boolean;
+}
+
+export type WtFieldRendererMap = Record<string, ComponentType<WtCustomFieldRendererProps>>;
+
+export interface WtEngineContextValue {
+  readonly engine: WtEngine;
+  readonly validation: WtValidation;
+  readonly resolveUiField: UseWtEngineResult['resolveUiField'];
+  readonly renderers?: WtFieldRendererMap;
+}
+
+export const WtEngineContext = createContext<WtEngineContextValue | null>(null);
+
+export function useWtEngineContext(): WtEngineContextValue | null {
+  return useContext(WtEngineContext);
+}
+
+export const WtFormSubmitContext = createContext<boolean>(false);
+
+export function useWtFormSubmitted(): boolean {
+  return useContext(WtFormSubmitContext);
+}
+
+export const WtTextResolverContext = createContext<WtTextResolver | undefined>(undefined);
+
+export function useWtTextResolver(): WtTextResolver | undefined {
+  return useContext(WtTextResolverContext);
+}
+
+export interface WtFormContextValue {
+  engine: UseWtEngineResult;
+  renderers?: WtFieldRendererMap;
+  submitted: boolean;
+}
+
+export const WtFormContext = createContext<WtFormContextValue | null>(null);
+
+export function useWtFormContext(): WtFormContextValue | null {
+  return useContext(WtFormContext);
+}
+
+export interface WtFormProps {
+  schema: WtSchema | AuthoringSchema;
+  options?: UseWtEngineOptions;
+  renderers?: WtFieldRendererMap;
+  /** Optional localized text resolver for labels, hints, validation errors, and option labels. */
+  textResolver?: WtTextResolver;
+  children: ((api: UseWtEngineResult) => ReactNode) | ReactNode;
+  onValidSubmit: (api: UseWtEngineResult) => void | Promise<void>;
+  onInvalidSubmit?: (api: UseWtEngineResult, summary: ValidationSummary) => void;
+  className?: string;
+}
+
+function WtFormRenderProp({
+  lifecycle,
+  render,
+}: {
+  lifecycle: UseWtEngineResult;
+  render: (api: UseWtEngineResult) => ReactNode;
+}) {
+  const subscribed = useWtEngineSubscription(lifecycle);
+  return <>{render(subscribed)}</>;
+}
+
+/** Form shell that owns one useWtEngine instance and verifies validity before submitting. */
+export function WtForm({
+  schema,
+  options,
+  renderers,
+  textResolver,
+  children,
+  onValidSubmit,
+  onInvalidSubmit,
+  className,
+}: WtFormProps) {
+  const api = useWtEngineLifecycle(schema, options);
+  const [submitted, setSubmitted] = useState(false);
+  const submittingRef = useRef(false);
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitted(true);
+    try {
+      const summary = await api.validation.getValidationSummary();
+      if (summary.ready) {
+        await onValidSubmit(api);
+        return;
+      }
+      onInvalidSubmit?.(api, summary);
+    } finally {
+      submittingRef.current = false;
+    }
+  };
+
+  const engineContextValue = useMemo<WtEngineContextValue>(
+    () => ({
+      engine: api.engine,
+      validation: api.validation,
+      resolveUiField: api.resolveUiField,
+      ...(renderers ? { renderers } : {}),
+    }),
+    [api.engine, api.validation, api.resolveUiField, renderers],
+  );
+  const contextValue = useMemo<WtFormContextValue>(
+    () => ({
+      engine: api,
+      submitted,
+      ...(renderers ? { renderers } : {}),
+    }),
+    [api, submitted, renderers],
+  );
+  const renderedChildren =
+    typeof children === 'function' ? (
+      <WtFormRenderProp lifecycle={api} render={children} />
+    ) : (
+      children
+    );
+
+  return (
+    <WtEngineContext.Provider value={engineContextValue}>
+      <WtTextResolverContext.Provider value={textResolver}>
+        <WtFormSubmitContext.Provider value={submitted}>
+          <WtFormContext.Provider value={contextValue}>
+            <form className={className} onSubmit={handleSubmit} noValidate>
+              {renderedChildren}
+            </form>
+          </WtFormContext.Provider>
+        </WtFormSubmitContext.Provider>
+      </WtTextResolverContext.Provider>
+    </WtEngineContext.Provider>
+  );
+}

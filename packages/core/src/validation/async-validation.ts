@@ -1,13 +1,13 @@
 import { EngineLimit, ValidationRuleName } from '../constants';
-import type { EavEngine } from '../core/engine';
+import type { WtEngine } from '../core/engine';
 import { getEngineInternalHost } from '../core/engine-internal';
 import { ChangeSet, EngineValue } from '../core/model';
 import {
   createValidResult,
   freezeValidationResult,
-  type EavValidation,
+  type WtValidation,
   type ValidationResult,
-} from './eav-validation';
+} from './wt-validation';
 
 export interface AsyncValidationRequest {
   path: string;
@@ -40,8 +40,8 @@ interface ValidationRunOutcome {
 }
 
 export class AsyncValidationService {
-  private validation: EavValidation;
-  private engine: EavEngine;
+  private validation: WtValidation;
+  private engine: WtEngine;
   private asyncValidators: Map<string, AsyncValidator[]> = new Map();
   private pendingValidations: Map<string, PendingValidation> = new Map();
   private resolvedResults: Map<string, ValidationResult> = new Map();
@@ -53,10 +53,7 @@ export class AsyncValidationService {
   private timeoutMs: number;
   private destroyed = false;
 
-  constructor(
-    validation: EavValidation,
-    options: { debounceMs?: number; timeoutMs?: number } = {},
-  ) {
+  constructor(validation: WtValidation, options: { debounceMs?: number; timeoutMs?: number } = {}) {
     this.validation = validation;
     this.engine = validation.engine;
     this.debounceMs = options.debounceMs ?? EngineLimit.AsyncValidationDebounceMs;

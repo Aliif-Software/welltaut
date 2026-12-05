@@ -5,7 +5,7 @@ import {
   type ResetMode,
   type ResetScope,
 } from '../../constants';
-import type { EngineValue, EavField } from './value';
+import type { EngineValue, WtField } from './value';
 
 export interface BaseCommand {
   path: string;
@@ -30,7 +30,7 @@ export interface ResetCommand extends BaseCommand {
 }
 
 export type PatchMetadataPayload = {
-  [K in FieldMetadataKey]?: EavField[K] | undefined;
+  [K in FieldMetadataKey]?: WtField[K] | undefined;
 };
 
 export interface PatchMetadataCommand extends BaseCommand {

@@ -3,15 +3,15 @@ import { describe, expect, it } from 'vitest';
 
 import { CommandOrigin, CommandType, ErrorCode, ValidationRuleName } from '../src/constants';
 import { listCollectionIndices } from '../src/core/collection-runtime';
-import { EavEngine } from '../src/core/engine';
-import { EavProtocolError } from '../src/core/errors';
+import { WtEngine } from '../src/core/engine';
+import { WtProtocolError } from '../src/core/errors';
 import { EngineHistory } from '../src/core/history';
 import { type ActionCommand, HiddenValueBehavior } from '../src/core/model';
 import {
   AsyncValidationService,
   type AsyncValidationResponse,
 } from '../src/validation/async-validation';
-import { EavValidation } from '../src/validation/eav-validation';
+import { WtValidation } from '../src/validation/wt-validation';
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -45,8 +45,8 @@ const BASE_SCHEMA = {
 };
 
 function createHarness() {
-  const engine = new EavEngine();
-  const validation = new EavValidation(engine);
+  const engine = new WtEngine();
+  const validation = new WtValidation(engine);
   let forceDerivationCycle = false;
   engine.registerPlugin({
     name: 'protocol-cycle',
@@ -118,7 +118,7 @@ async function flushTimersAndMicrotasks(): Promise<void> {
   await Promise.resolve();
 }
 
-describe('real EAV engine protocol invariants (fast-check)', () => {
+describe('real WellTaut engine protocol invariants (fast-check)', () => {
   it('enforces I1-I6 under randomized interleavings', async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -354,7 +354,7 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
         try {
           fn();
         } catch (err) {
-          if (err instanceof EavProtocolError) {
+          if (err instanceof WtProtocolError) {
             errors.push({ op, code: err.code });
           }
         }
@@ -376,26 +376,26 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
     h.destroy();
   });
 
-  it('rejects compile, undo, and redo inside an active batch with EavProtocolError', () => {
+  it('rejects compile, undo, and redo inside an active batch with WtProtocolError', () => {
     const h = createHarness();
     setValue(h, 'a', 1);
 
     h.engine.batch(() => {
-      expect(() => h.engine.compile(BASE_SCHEMA)).toThrow(EavProtocolError);
+      expect(() => h.engine.compile(BASE_SCHEMA)).toThrow(WtProtocolError);
       try {
         h.engine.compile(BASE_SCHEMA);
       } catch (err) {
-        expect((err as EavProtocolError).code).toBe(ErrorCode.RecompileInsideBatch);
+        expect((err as WtProtocolError).code).toBe(ErrorCode.RecompileInsideBatch);
       }
       try {
         h.history.undo();
       } catch (err) {
-        expect((err as EavProtocolError).code).toBe(ErrorCode.UndoInsideBatch);
+        expect((err as WtProtocolError).code).toBe(ErrorCode.UndoInsideBatch);
       }
       try {
         h.history.redo();
       } catch (err) {
-        expect((err as EavProtocolError).code).toBe(ErrorCode.RedoInsideBatch);
+        expect((err as WtProtocolError).code).toBe(ErrorCode.RedoInsideBatch);
       }
     });
     h.destroy();
@@ -542,8 +542,8 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
   });
 
   it('does not duplicate sync errors when both sync and async rules fail on the same field', async () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     engine.compile({
       name: {
         value: '',
@@ -612,7 +612,7 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
           { minLength: 3, maxLength: 20 },
         ),
         (ops) => {
-          const source = new EavEngine();
+          const source = new WtEngine();
           source.compile(schema, { schemaVersion: '1.0.0' });
           for (const op of ops) {
             if (op.kind === 'setNum') {
@@ -639,7 +639,7 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
           }
 
           const exported1 = source.exportState();
-          const replay = new EavEngine();
+          const replay = new WtEngine();
           replay.compile(schema, { schemaVersion: '1.0.0' });
           replay.importState(exported1);
           const exported2 = replay.exportState();
@@ -702,7 +702,7 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
           { minLength: 1, maxLength: 6 },
         ),
         (candidateOps) => {
-          const engine = new EavEngine();
+          const engine = new WtEngine();
           engine.compile(schema);
           engine.appendItem('items', { qty: 3 });
 
@@ -828,7 +828,7 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
 
     fc.assert(
       fc.property(fc.array(opArb, { minLength: 1, maxLength: 20 }), (ops) => {
-        const engine = new EavEngine();
+        const engine = new WtEngine();
         engine.compile(nestedSchema);
 
         for (const op of ops) {
@@ -917,7 +917,7 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
               });
             } catch (error) {
               threw = true;
-              expect(error).toBeInstanceOf(EavProtocolError);
+              expect(error).toBeInstanceOf(WtProtocolError);
             }
 
             expect(threw).toBe(true);
@@ -972,7 +972,7 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
 
         // Round-trip exportState() -> fresh importState() equivalence
         const exported = engine.exportState();
-        const cloned = new EavEngine();
+        const cloned = new WtEngine();
         cloned.compile(nestedSchema);
         cloned.importState(exported);
 

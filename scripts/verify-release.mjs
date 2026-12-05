@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Version-agnostic release hygiene gate for @aliifsoftware/eav-{core,angular,react}. Usage: node
- * scripts/verify-release.mjs
+ * Version-agnostic release hygiene gate for @welltaut/{core,angular,react} and welltaut. Usage:
+ * node scripts/verify-release.mjs
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 
 const EXPECTED_NODE_ENGINE = '^24.15.0 || ^26.0.0';
-const PACKAGES = ['core', 'angular', 'react'];
+const PACKAGES = ['core', 'angular', 'react', 'welltaut'];
 const FORBIDDEN_CORE_IMPORTS = ['@angular/', 'react', 'react-dom'];
 const REQUIRED_PARTIAL_IVY_RUNTIME_DECLS = [
   'ɵɵngDeclareFactory',
@@ -45,13 +45,13 @@ const DEMO_VERSION_SOURCES = [
 ];
 const STALE_PRERELEASE_PATTERN = /\b\d+\.\d+\.\d+-(?:beta|rc)\.\d+\b/g;
 const BUNDLE_SIZE_TARGETS = [
-  { label: '@aliifsoftware/eav-core (ESM)', relPath: 'packages/core/dist/index.mjs' },
-  { label: '@aliifsoftware/eav-core (CJS)', relPath: 'packages/core/dist/index.js' },
+  { label: '@welltaut/core (ESM)', relPath: 'packages/core/dist/index.mjs' },
+  { label: '@welltaut/core (CJS)', relPath: 'packages/core/dist/index.js' },
   {
-    label: '@aliifsoftware/eav-angular/runtime (ESM)',
+    label: '@welltaut/angular/runtime (ESM)',
     relPath: 'packages/angular/dist/runtime.mjs',
   },
-  { label: '@aliifsoftware/eav-react (ESM)', relPath: 'packages/react/dist/index.mjs' },
+  { label: '@welltaut/react (ESM)', relPath: 'packages/react/dist/index.mjs' },
 ];
 
 function formatBytesKb(bytes) {
@@ -84,7 +84,7 @@ function verifyDocumentVersions(targetVersion) {
     const content = fs.readFileSync(fullPath, 'utf8');
     for (const match of content.matchAll(STALE_PRERELEASE_PATTERN)) {
       errors.push(
-        `${label}: contains hardcoded "${match[0]}" version reference; read from @aliifsoftware/eav-core/package.json instead`,
+        `${label}: contains hardcoded "${match[0]}" version reference; read from @welltaut/core/package.json instead`,
       );
     }
   }
@@ -168,7 +168,7 @@ function hasForbiddenImport(content, pkgPrefix) {
 }
 
 function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eav-release-pack-'));
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-release-pack-'));
   try {
     const output = execFileSync('pnpm', ['pack', '--pack-destination', tempDir], {
       cwd: pkgDir,
@@ -196,6 +196,18 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
     for (const requiredEntry of ['package/README.md', 'package/CHANGELOG.md']) {
       if (!packedEntries.includes(requiredEntry)) {
         errors.push(`${pkgName}: packed tarball is missing "${requiredEntry}"`);
+      }
+    }
+    if (pkgName === 'welltaut') {
+      for (const entry of [
+        'package/index.js',
+        'package/index.mjs',
+        'package/index.d.ts',
+        'package/index.d.mts',
+      ]) {
+        if (!packedEntries.includes(entry)) {
+          errors.push(`${pkgName}: packed tarball is missing "${entry}"`);
+        }
       }
     }
     if (packedEntries.includes('package/CHANGELOG.md')) {
@@ -226,11 +238,11 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
 
     if (isAdapter) {
       const resolvedCore =
-        packedManifest.dependencies?.['@aliifsoftware/eav-core'] ??
-        packedManifest.peerDependencies?.['@aliifsoftware/eav-core'];
+        packedManifest.dependencies?.['@welltaut/core'] ??
+        packedManifest.peerDependencies?.['@welltaut/core'];
       if (resolvedCore !== targetVersion && resolvedCore !== `^${targetVersion}`) {
         errors.push(
-          `${pkgName}: packed @aliifsoftware/eav-core dependency must resolve to ${targetVersion} or ^${targetVersion} (found: ${resolvedCore})`,
+          `${pkgName}: packed @welltaut/core dependency must resolve to ${targetVersion} or ^${targetVersion} (found: ${resolvedCore})`,
         );
       }
     }
@@ -243,56 +255,50 @@ async function verifyAngularPartialIvyArtifacts(angularDir) {
   for (const relPath of ANGULAR_RUNTIME_BUNDLES) {
     const fullPath = path.join(angularDir, relPath);
     if (!fs.existsSync(fullPath)) {
-      errors.push(`@aliifsoftware/eav-angular: missing runtime bundle "${relPath}"`);
+      errors.push(`@welltaut/angular: missing runtime bundle "${relPath}"`);
       continue;
     }
     const content = fs.readFileSync(fullPath, 'utf8');
     for (const decl of REQUIRED_PARTIAL_IVY_RUNTIME_DECLS) {
       if (!content.includes(decl)) {
-        errors.push(
-          `@aliifsoftware/eav-angular: "${relPath}" is missing partial Ivy declaration "${decl}"`,
-        );
+        errors.push(`@welltaut/angular: "${relPath}" is missing partial Ivy declaration "${decl}"`);
       }
     }
   }
 
-  const engineDtsPath = path.join(angularDir, 'dist/services/eav-engine.service.d.ts');
+  const engineDtsPath = path.join(angularDir, 'dist/services/wt-engine.service.d.ts');
   if (!fs.existsSync(engineDtsPath)) {
-    errors.push('@aliifsoftware/eav-angular: missing "dist/services/eav-engine.service.d.ts"');
+    errors.push('@welltaut/angular: missing "dist/services/wt-engine.service.d.ts"');
   } else {
     const dts = fs.readFileSync(engineDtsPath, 'utf8');
     for (const sym of ['ɵfac', 'ɵprov']) {
       if (!dts.includes(sym)) {
         errors.push(
-          `@aliifsoftware/eav-angular: "dist/services/eav-engine.service.d.ts" is missing "${sym}"`,
+          `@welltaut/angular: "dist/services/wt-engine.service.d.ts" is missing "${sym}"`,
         );
       }
     }
   }
 
-  const formDtsPath = path.join(angularDir, 'dist/components/eav-form.component.d.ts');
+  const formDtsPath = path.join(angularDir, 'dist/components/wt-form.component.d.ts');
   if (!fs.existsSync(formDtsPath)) {
-    errors.push('@aliifsoftware/eav-angular: missing "dist/components/eav-form.component.d.ts"');
+    errors.push('@welltaut/angular: missing "dist/components/wt-form.component.d.ts"');
   } else {
     const dts = fs.readFileSync(formDtsPath, 'utf8');
     if (!dts.includes('ɵcmp')) {
-      errors.push(
-        '@aliifsoftware/eav-angular: "dist/components/eav-form.component.d.ts" is missing "ɵcmp"',
-      );
+      errors.push('@welltaut/angular: "dist/components/wt-form.component.d.ts" is missing "ɵcmp"');
     }
   }
 
   for (const relPath of ANGULAR_LIGHT_ENTRYPOINTS) {
     const fullPath = path.join(angularDir, relPath);
     if (!fs.existsSync(fullPath)) {
-      errors.push(`@aliifsoftware/eav-angular: missing entrypoint bundle "${relPath}"`);
+      errors.push(`@welltaut/angular: missing entrypoint bundle "${relPath}"`);
       continue;
     }
     const content = fs.readFileSync(fullPath, 'utf8');
     if (content.includes('@angular/core') || hasForbiddenImport(content, '@angular/')) {
-      errors.push(
-        `@aliifsoftware/eav-angular: "${relPath}" must not reference @angular/core or @angular/*`,
-      );
+      errors.push(`@welltaut/angular: "${relPath}" must not reference @angular/core or @angular/*`);
     }
   }
 
@@ -333,13 +339,13 @@ async function verifyAngularPartialIvyArtifacts(angularDir) {
       });
       if (!result?.code || result.code.includes('ɵɵngDeclare')) {
         errors.push(
-          `@aliifsoftware/eav-angular: Angular linker left unlinked ɵɵngDeclare calls in "${relPath}"`,
+          `@welltaut/angular: Angular linker left unlinked ɵɵngDeclare calls in "${relPath}"`,
         );
       }
     }
   } catch (err) {
     errors.push(
-      `@aliifsoftware/eav-angular: Angular partial Ivy linker verification failed: ${err instanceof Error ? err.message : String(err)}`,
+      `@welltaut/angular: Angular partial Ivy linker verification failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 }
@@ -429,10 +435,10 @@ for (const pkg of PACKAGES) {
   }
 
   if (pkg !== 'core') {
-    const depCore = manifest.dependencies?.['@aliifsoftware/eav-core'];
-    const peerCore = manifest.peerDependencies?.['@aliifsoftware/eav-core'];
+    const depCore = manifest.dependencies?.['@welltaut/core'];
+    const peerCore = manifest.peerDependencies?.['@welltaut/core'];
     if (!depCore && !peerCore) {
-      errors.push(`${manifest.name}: missing @aliifsoftware/eav-core dependency declaration`);
+      errors.push(`${manifest.name}: missing @welltaut/core dependency declaration`);
     }
   }
 

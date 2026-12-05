@@ -3,16 +3,16 @@ export {
   createCanonicalPath,
   parseCanonicalPath,
   isAuthoringSchema,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';
 export type {
   AuthoringSchema,
   AuthoringField,
-  AuthoringSchema as NgEavSchema,
-  AuthoringField as NgEavField,
+  AuthoringSchema as NgWtSchema,
+  AuthoringField as NgWtField,
   FieldValidationRule as ValidationRule,
   UiMetadata,
   CollectionMetadata,
   VisibilityRule,
   SchemaTransformResult,
   SchemaTransformOptions,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';

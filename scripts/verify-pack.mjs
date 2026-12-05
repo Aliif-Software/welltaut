@@ -9,9 +9,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const require = createRequire(import.meta.url);
 
-const packageDirs = ['packages/core', 'packages/angular', 'packages/react'];
-const expectedRepositoryUrl = 'https://github.com/Aliif-Software/Eav';
-const consumerTempPrefix = 'eav-consumer-';
+const packageDirs = ['packages/core', 'packages/angular', 'packages/react', 'packages/welltaut'];
+const expectedRepositoryUrl = 'https://github.com/Aliif-Software/welltaut';
+const consumerTempPrefix = 'wt-consumer-';
 const consumerSmokeOk = 'PASS';
 
 const consumerPeerPackages = [
@@ -39,28 +39,29 @@ const consumerEsmSmokeScript = [
   "import React from 'react';",
   "import ReactDOM from 'react-dom';",
   "import { createRoot } from 'react-dom/client';",
-  "import * as coreEsm from '@aliifsoftware/eav-core';",
-  "import * as reactEsm from '@aliifsoftware/eav-react';",
-  "import * as ngEsm from '@aliifsoftware/eav-angular';",
-  "import * as ngTransformEsm from '@aliifsoftware/eav-angular/schema-transform';",
-  "import * as ngRuntimeEsm from '@aliifsoftware/eav-angular/runtime';",
+  "import * as coreEsm from '@welltaut/core';",
+  "import * as unscopedEsm from 'welltaut';",
+  "import * as reactEsm from '@welltaut/react';",
+  "import * as ngEsm from '@welltaut/angular';",
+  "import * as ngTransformEsm from '@welltaut/angular/schema-transform';",
+  "import * as ngRuntimeEsm from '@welltaut/angular/runtime';",
   '',
   'const require = createRequire(import.meta.url);',
   'const realCwd = fs.realpathSync(process.cwd());',
-  "for (const id of ['@aliifsoftware/eav-core/package.json', '@aliifsoftware/eav-react/package.json', '@aliifsoftware/eav-angular/package.json', '@aliifsoftware/eav-angular/runtime']) {",
+  "for (const id of ['@welltaut/core/package.json', 'welltaut/package.json', '@welltaut/react/package.json', '@welltaut/angular/package.json', '@welltaut/angular/runtime']) {",
   '  const resolved = fs.realpathSync(require.resolve(id));',
   '  if (!resolved.startsWith(realCwd)) {',
   "    throw new Error('Resolved ' + id + ' outside isolated consumer dir: ' + resolved);",
   '  }',
   '}',
-  "const corePkgPath = fs.realpathSync(require.resolve('@aliifsoftware/eav-core/package.json'));",
-  "const corePkg = require('@aliifsoftware/eav-core/package.json');",
+  "const corePkgPath = fs.realpathSync(require.resolve('@welltaut/core/package.json'));",
+  "const corePkg = require('@welltaut/core/package.json');",
   "const changelogPath = path.join(path.dirname(corePkgPath), 'CHANGELOG.md');",
   'const hasChangelog = fs.existsSync(changelogPath) && fs.readFileSync(changelogPath, "utf8").includes(corePkg.version);',
   'if (!hasChangelog) throw new Error("Missing packaged CHANGELOG.md entry for " + corePkg.version);',
   '',
-  'const engine = new coreEsm.EavEngine();',
-  'const validation = new coreEsm.EavValidation(engine);',
+  'const engine = new coreEsm.WtEngine();',
+  'const validation = new coreEsm.WtValidation(engine);',
   "engine.compile({ a: { value: 2 }, sum: { rule: 'a + 3', validations: [{ rule: 'value > 0', message: 'positive' }] } });",
   "const sumNode = engine.getBlackboard().get('sum');",
   "if (sumNode?.kind !== 'value' || sumNode.value !== 5 || !validation.validateField('sum').valid) {",
@@ -68,6 +69,11 @@ const consumerEsmSmokeScript = [
   '}',
   'validation.destroy();',
   'engine.destroy();',
+  '',
+  'const unscopedEngine = new unscopedEsm.WtEngine();',
+  "unscopedEngine.compile({ a: { value: 2 }, sum: { rule: 'a + 3' } });",
+  "if (unscopedEngine.getBlackboard().get('sum')?.kind !== 'value') throw new Error('Unscoped welltaut ESM check failed');",
+  'unscopedEngine.destroy();',
   '',
   'for (const mod of [ngEsm, ngTransformEsm]) {',
   '  const tx = new mod.SchemaTransform();',
@@ -83,22 +89,22 @@ const consumerEsmSmokeScript = [
   'ReactDOM.flushSync(() => {',
   '  root.render(',
   '    React.createElement(',
-  '      reactEsm.EavForm,',
+  '      reactEsm.WtForm,',
   '      { schema: sampleSchema, onValidSubmit: () => {} },',
-  "      React.createElement(reactEsm.EavField, { path: 'price' }),",
-  "      React.createElement(reactEsm.EavField, { path: 'total' }),",
+  "      React.createElement(reactEsm.WtField, { path: 'price' }),",
+  "      React.createElement(reactEsm.WtField, { path: 'total' }),",
   '    ),',
   '  );',
   '});',
-  'const renderedTotal = container.querySelector(\'[data-eav-computed="total"]\')?.textContent;',
+  'const renderedTotal = container.querySelector(\'[data-wt-computed="total"]\')?.textContent;',
   "if (renderedTotal !== '100') throw new Error('React ESM runtime check failed: ' + renderedTotal);",
   'root.unmount();',
   '',
   'const injector = Injector.create({',
-  '  providers: ngRuntimeEsm.provideEavForm().map((p) => (typeof p === "function" ? { provide: p, useClass: p, deps: [] } : p)),',
+  '  providers: ngRuntimeEsm.provideWtForm().map((p) => (typeof p === "function" ? { provide: p, useClass: p, deps: [] } : p)),',
   '});',
-  'const ngEngine = injector.get(ngRuntimeEsm.EavEngineService);',
-  'const ngForm = runInInjectionContext(injector, () => new ngRuntimeEsm.EavFormService());',
+  'const ngEngine = injector.get(ngRuntimeEsm.WtEngineService);',
+  'const ngForm = runInInjectionContext(injector, () => new ngRuntimeEsm.WtFormService());',
   'ngForm.createForm(sampleSchema);',
   "if (ngEngine.getValue('total') !== 100) throw new Error('Angular ESM runtime check failed');",
   'ngForm.ngOnDestroy();',
@@ -115,22 +121,23 @@ const consumerCjsSmokeScript = [
   "const React = require('react');",
   "const ReactDOM = require('react-dom');",
   "const { createRoot } = require('react-dom/client');",
-  "const coreCjs = require('@aliifsoftware/eav-core');",
-  "const reactCjs = require('@aliifsoftware/eav-react');",
-  "const ngCjs = require('@aliifsoftware/eav-angular');",
-  "const ngTransformCjs = require('@aliifsoftware/eav-angular/schema-transform');",
-  "const ngRuntimeCjs = require('@aliifsoftware/eav-angular/runtime');",
+  "const coreCjs = require('@welltaut/core');",
+  "const unscopedCjs = require('welltaut');",
+  "const reactCjs = require('@welltaut/react');",
+  "const ngCjs = require('@welltaut/angular');",
+  "const ngTransformCjs = require('@welltaut/angular/schema-transform');",
+  "const ngRuntimeCjs = require('@welltaut/angular/runtime');",
   '',
   'const realCwd = fs.realpathSync(process.cwd());',
-  "for (const id of ['@aliifsoftware/eav-core', '@aliifsoftware/eav-react', '@aliifsoftware/eav-angular', '@aliifsoftware/eav-angular/schema-transform', '@aliifsoftware/eav-angular/runtime']) {",
+  "for (const id of ['@welltaut/core', 'welltaut', '@welltaut/react', '@welltaut/angular', '@welltaut/angular/schema-transform', '@welltaut/angular/runtime']) {",
   '  const resolved = fs.realpathSync(require.resolve(id));',
   '  if (!resolved.startsWith(realCwd)) {',
   "    throw new Error('Resolved ' + id + ' outside isolated consumer dir: ' + resolved);",
   '  }',
   '}',
   '',
-  'const engine = new coreCjs.EavEngine();',
-  'const validation = new coreCjs.EavValidation(engine);',
+  'const engine = new coreCjs.WtEngine();',
+  'const validation = new coreCjs.WtValidation(engine);',
   "engine.compile({ a: { value: 2 }, sum: { rule: 'a + 3', validations: [{ rule: 'value > 0', message: 'positive' }] } });",
   "const sumNode = engine.getBlackboard().get('sum');",
   "if (sumNode?.kind !== 'value' || sumNode.value !== 5 || !validation.validateField('sum').valid) {",
@@ -138,6 +145,11 @@ const consumerCjsSmokeScript = [
   '}',
   'validation.destroy();',
   'engine.destroy();',
+  '',
+  'const unscopedEngine = new unscopedCjs.WtEngine();',
+  "unscopedEngine.compile({ a: { value: 2 }, sum: { rule: 'a + 3' } });",
+  "if (unscopedEngine.getBlackboard().get('sum')?.kind !== 'value') throw new Error('Unscoped welltaut CJS check failed');",
+  'unscopedEngine.destroy();',
   '',
   'for (const mod of [ngCjs, ngTransformCjs]) {',
   '  const tx = new mod.SchemaTransform();',
@@ -153,22 +165,22 @@ const consumerCjsSmokeScript = [
   'ReactDOM.flushSync(() => {',
   '  root.render(',
   '    React.createElement(',
-  '      reactCjs.EavForm,',
+  '      reactCjs.WtForm,',
   '      { schema: sampleSchema, onValidSubmit: () => {} },',
-  "      React.createElement(reactCjs.EavField, { path: 'price' }),",
-  "      React.createElement(reactCjs.EavField, { path: 'total' }),",
+  "      React.createElement(reactCjs.WtField, { path: 'price' }),",
+  "      React.createElement(reactCjs.WtField, { path: 'total' }),",
   '    ),',
   '  );',
   '});',
-  'const renderedTotal = container.querySelector(\'[data-eav-computed="total"]\')?.textContent;',
+  'const renderedTotal = container.querySelector(\'[data-wt-computed="total"]\')?.textContent;',
   "if (renderedTotal !== '100') throw new Error('React CJS runtime check failed: ' + renderedTotal);",
   'root.unmount();',
   '',
   'const injector = Injector.create({',
-  '  providers: ngRuntimeCjs.provideEavForm().map((p) => (typeof p === "function" ? { provide: p, useClass: p, deps: [] } : p)),',
+  '  providers: ngRuntimeCjs.provideWtForm().map((p) => (typeof p === "function" ? { provide: p, useClass: p, deps: [] } : p)),',
   '});',
-  'const ngEngine = injector.get(ngRuntimeCjs.EavEngineService);',
-  'const ngForm = runInInjectionContext(injector, () => new ngRuntimeCjs.EavFormService());',
+  'const ngEngine = injector.get(ngRuntimeCjs.WtEngineService);',
+  'const ngForm = runInInjectionContext(injector, () => new ngRuntimeCjs.WtFormService());',
   'ngForm.createForm(sampleSchema);',
   "if (ngEngine.getValue('total') !== 100) throw new Error('Angular CJS runtime check failed');",
   'ngForm.ngOnDestroy();',
@@ -181,30 +193,31 @@ const consumerTsSource = [
   'import {',
   '  CommandOrigin,',
   '  CommandType,',
-  '  EavEngine,',
-  '  EavValidation,',
+  '  WtEngine,',
+  '  WtValidation,',
   '  ErrorCode,',
   '  type ReadonlyBlackboard,',
-  "} from '@aliifsoftware/eav-core';",
-  "import { EavField, EavForm, useEavEngine, useEavField } from '@aliifsoftware/eav-react';",
-  "import { SchemaTransform, type NgEavSchema } from '@aliifsoftware/eav-angular';",
-  "import { SchemaTransform as SubpathSchemaTransform } from '@aliifsoftware/eav-angular/schema-transform';",
-  "import { EavEngineService, EavFormService, provideEavForm } from '@aliifsoftware/eav-angular/runtime';",
+  "} from '@welltaut/core';",
+  "import { WtEngine as UnscopedWtEngine } from 'welltaut';",
+  "import { WtField, WtForm, useWtEngine, useWtField } from '@welltaut/react';",
+  "import { SchemaTransform, type NgWtSchema } from '@welltaut/angular';",
+  "import { SchemaTransform as SubpathSchemaTransform } from '@welltaut/angular/schema-transform';",
+  "import { WtEngineService, WtFormService, provideWtForm } from '@welltaut/angular/runtime';",
   '',
   "type AssertNoSet = 'set' extends keyof ReadonlyBlackboard ? never : true;",
-  "type AssertEngineReadonly = 'set' extends keyof ReturnType<EavEngine['getBlackboard']> ? never : true;",
-  "type AssertNgReadonly = 'set' extends keyof NonNullable<ReturnType<EavEngineService['getBlackboard']>> ? never : true;",
+  "type AssertEngineReadonly = 'set' extends keyof ReturnType<WtEngine['getBlackboard']> ? never : true;",
+  "type AssertNgReadonly = 'set' extends keyof NonNullable<ReturnType<WtEngineService['getBlackboard']>> ? never : true;",
   'const _checks: readonly [AssertNoSet, AssertEngineReadonly, AssertNgReadonly] = [true, true, true];',
   '',
-  'const engine = new EavEngine();',
-  'const validation = new EavValidation(engine);',
+  'const engine = new UnscopedWtEngine();',
+  'const validation = new WtValidation(engine);',
   "engine.compile({ a: { value: 1 }, b: { rule: 'a + 1' } });",
   'engine.dispatch({ type: CommandType.SetValue, path: "a", payload: 2, origin: CommandOrigin.User });',
   'const bb: ReadonlyBlackboard = engine.getBlackboard();',
-  'const schema: NgEavSchema = { version: "1.0", fields: { x: { type: "number", value: 1 } } };',
+  'const schema: NgWtSchema = { version: "1.0", fields: { x: { type: "number", value: 1 } } };',
   'const transformed = new SchemaTransform().transform(schema);',
   'const transformed2 = new SubpathSchemaTransform().transform(schema);',
-  'export { _checks, bb, validation, transformed, transformed2, ErrorCode, EavField, EavForm, useEavEngine, useEavField, EavEngineService, EavFormService, provideEavForm };',
+  'export { _checks, bb, validation, transformed, transformed2, ErrorCode, WtField, WtForm, useWtEngine, useWtField, WtEngineService, WtFormService, provideWtForm };',
 ].join('\n');
 
 function assertFileExists(pkgName, label, relPath, pkgDir) {
@@ -243,7 +256,7 @@ function checkIsolatedConsumerInstall() {
     const tarballs = packageDirs.map((relPkgDir) => packWorkspacePackage(relPkgDir, tempDir));
     fs.writeFileSync(
       path.join(tempDir, 'package.json'),
-      JSON.stringify({ name: 'eav-isolated-consumer', version: '0.0.0', private: true }, null, 2),
+      JSON.stringify({ name: 'wt-isolated-consumer', version: '0.0.0', private: true }, null, 2),
       'utf8',
     );
 
@@ -267,11 +280,15 @@ function checkIsolatedConsumerInstall() {
       { cwd: tempDir, stdio: 'pipe', env: cleanEnv },
     );
 
-    for (const pkgName of ['eav-core', 'eav-react', 'eav-angular']) {
-      const installedPath = path.join(tempDir, 'node_modules', '@aliifsoftware', pkgName);
+    for (const pkgName of ['core', 'react', 'angular']) {
+      const installedPath = path.join(tempDir, 'node_modules', '@welltaut', pkgName);
       if (fs.lstatSync(installedPath).isSymbolicLink()) {
-        throw new Error(`[verify-pack] Unexpected symlink for @aliifsoftware/${pkgName}`);
+        throw new Error(`[verify-pack] Unexpected symlink for @welltaut/${pkgName}`);
       }
+    }
+    const unscopedInstalledPath = path.join(tempDir, 'node_modules', 'welltaut');
+    if (fs.lstatSync(unscopedInstalledPath).isSymbolicLink()) {
+      throw new Error('[verify-pack] Unexpected symlink for welltaut');
     }
 
     // Type-check strictly against tempDir/node_modules with zero workspace path aliases.
@@ -375,31 +392,29 @@ async function main() {
     fs.readFileSync(path.resolve(rootDir, 'packages/react/package.json'), 'utf8'),
   );
   if (!reactPkg.exports?.['./styles.css']) {
-    throw new Error('[verify-pack] @aliifsoftware/eav-react does not export ./styles.css');
+    throw new Error('[verify-pack] @welltaut/react does not export ./styles.css');
   }
   const stylesPath = path.resolve(rootDir, 'packages/react/styles.css');
   if (!fs.existsSync(stylesPath)) {
-    throw new Error('[verify-pack] @aliifsoftware/eav-react styles.css is missing');
+    throw new Error('[verify-pack] @welltaut/react styles.css is missing');
   }
   const styles = fs.readFileSync(stylesPath, 'utf8');
-  if (!styles.includes('--eav-color-danger')) {
-    throw new Error('[verify-pack] styles.css does not define --eav-* tokens');
+  if (!styles.includes('--wt-color-danger')) {
+    throw new Error('[verify-pack] styles.css does not define --wt-* tokens');
   }
   const angularPkg = JSON.parse(
     fs.readFileSync(path.resolve(rootDir, 'packages/angular/package.json'), 'utf8'),
   );
   if (!angularPkg.exports?.['./styles.css']) {
-    throw new Error('[verify-pack] @aliifsoftware/eav-angular does not export ./styles.css');
+    throw new Error('[verify-pack] @welltaut/angular does not export ./styles.css');
   }
   const angularStylesPath = path.resolve(rootDir, 'packages/angular/styles.css');
   if (!fs.existsSync(angularStylesPath)) {
-    throw new Error('[verify-pack] @aliifsoftware/eav-angular styles.css is missing');
+    throw new Error('[verify-pack] @welltaut/angular styles.css is missing');
   }
   const angularStyles = fs.readFileSync(angularStylesPath, 'utf8');
-  if (!angularStyles.includes('.eav-input') || !angularStyles.includes('.eav-collection-table')) {
-    throw new Error(
-      '[verify-pack] @aliifsoftware/eav-angular styles.css is missing component classes',
-    );
+  if (!angularStyles.includes('.wt-input') || !angularStyles.includes('.wt-collection-table')) {
+    throw new Error('[verify-pack] @welltaut/angular styles.css is missing component classes');
   }
   const reactUiDir = path.resolve(rootDir, 'packages/react/src/ui');
   for (const file of fs.readdirSync(reactUiDir)) {
@@ -410,7 +425,7 @@ async function main() {
     }
   }
 
-  // Smoke check @aliifsoftware/eav-core CJS + ESM
+  // Smoke check @welltaut/core CJS + ESM
   const coreCjs = require(path.resolve(rootDir, 'packages/core/dist/index.js'));
   const coreEsm = await import(
     pathToFileURL(path.resolve(rootDir, 'packages/core/dist/index.mjs')).href
@@ -419,8 +434,8 @@ async function main() {
     ['CJS', coreCjs],
     ['ESM', coreEsm],
   ]) {
-    const engine = new mod.EavEngine();
-    const validation = new mod.EavValidation(engine);
+    const engine = new mod.WtEngine();
+    const validation = new mod.WtValidation(engine);
     engine.compile({
       a: { value: 2 },
       b: { value: 3 },
@@ -433,13 +448,27 @@ async function main() {
       node.value !== 5 ||
       !validation.validateField('sum').valid
     ) {
-      throw new Error(`[verify-pack] @aliifsoftware/eav-core ${format} smoke evaluation failed`);
+      throw new Error(`[verify-pack] @welltaut/core ${format} smoke evaluation failed`);
     }
     validation.destroy();
     engine.destroy();
   }
 
-  // Smoke check @aliifsoftware/eav-react CJS + ESM
+  // Smoke check unscoped welltaut re-exports CJS + ESM
+  const unscopedCjs = require(path.resolve(rootDir, 'packages/welltaut/index.js'));
+  const unscopedEsm = await import(
+    pathToFileURL(path.resolve(rootDir, 'packages/welltaut/index.mjs')).href
+  );
+  for (const [format, mod] of [
+    ['CJS', unscopedCjs],
+    ['ESM', unscopedEsm],
+  ]) {
+    if (typeof mod.WtEngine !== 'function' || typeof mod.WtValidation !== 'function') {
+      throw new Error(`[verify-pack] welltaut ${format} missing expected re-exports`);
+    }
+  }
+
+  // Smoke check @welltaut/react CJS + ESM
   const reactCjs = require(path.resolve(rootDir, 'packages/react/dist/index.js'));
   const reactEsm = await import(
     pathToFileURL(path.resolve(rootDir, 'packages/react/dist/index.mjs')).href
@@ -448,16 +477,14 @@ async function main() {
     ['CJS', reactCjs],
     ['ESM', reactEsm],
   ]) {
-    for (const exportName of ['useEavEngine', 'useEavField', 'EavForm', 'EavField']) {
+    for (const exportName of ['useWtEngine', 'useWtField', 'WtForm', 'WtField']) {
       if (typeof mod[exportName] !== 'function') {
-        throw new Error(
-          `[verify-pack] @aliifsoftware/eav-react ${format} missing export "${exportName}"`,
-        );
+        throw new Error(`[verify-pack] @welltaut/react ${format} missing export "${exportName}"`);
       }
     }
   }
 
-  // Smoke check @aliifsoftware/eav-angular default + schema-transform + runtime CJS + ESM
+  // Smoke check @welltaut/angular default + schema-transform + runtime CJS + ESM
   const ngCjs = require(path.resolve(rootDir, 'packages/angular/dist/index.js'));
   const ngEsm = await import(
     pathToFileURL(path.resolve(rootDir, 'packages/angular/dist/index.mjs')).href
@@ -475,9 +502,7 @@ async function main() {
     ['ESM (schema-transform)', ngTransformEsm],
   ]) {
     if (typeof mod.SchemaTransform !== 'function') {
-      throw new Error(
-        `[verify-pack] @aliifsoftware/eav-angular ${format} missing SchemaTransform export`,
-      );
+      throw new Error(`[verify-pack] @welltaut/angular ${format} missing SchemaTransform export`);
     }
     const tx = new mod.SchemaTransform();
     const res = tx.transform({
@@ -486,7 +511,7 @@ async function main() {
     });
     if (!res.coreSchema.x?.visibility) {
       throw new Error(
-        `[verify-pack] @aliifsoftware/eav-angular ${format} SchemaTransform dropped visibility`,
+        `[verify-pack] @welltaut/angular ${format} SchemaTransform dropped visibility`,
       );
     }
   }
@@ -495,10 +520,10 @@ async function main() {
   const ngRuntimeEsm = await import(
     pathToFileURL(path.resolve(rootDir, 'packages/angular/dist/runtime.mjs')).href
   );
-  for (const exportName of ['EavEngineService', 'EavFormService', 'provideEavForm']) {
+  for (const exportName of ['WtEngineService', 'WtFormService', 'provideWtForm']) {
     if (typeof ngRuntimeEsm[exportName] !== 'function') {
       throw new Error(
-        `[verify-pack] @aliifsoftware/eav-angular ESM (runtime) missing export "${exportName}"`,
+        `[verify-pack] @welltaut/angular ESM (runtime) missing export "${exportName}"`,
       );
     }
   }
@@ -506,7 +531,7 @@ async function main() {
     'node',
     [
       '-e',
-      "require('@angular/compiler'); const m = require('./dist/runtime.js'); for (const k of ['EavEngineService', 'EavFormService', 'provideEavForm']) { if (typeof m[k] !== 'function') process.exit(1); }",
+      "require('@angular/compiler'); const m = require('./dist/runtime.js'); for (const k of ['WtEngineService', 'WtFormService', 'provideWtForm']) { if (typeof m[k] !== 'function') process.exit(1); }",
     ],
     { cwd: path.resolve(rootDir, 'packages/angular'), stdio: 'pipe' },
   );

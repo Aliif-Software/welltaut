@@ -22,7 +22,7 @@ module.exports = {
   ],
   platform: 'neutral',
   external: [
-    '@aliifsoftware/eav-core',
+    '@welltaut/core',
     '@angular/core',
     '@angular/core/rxjs-interop',
     '@angular/common',

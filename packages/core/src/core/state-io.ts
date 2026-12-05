@@ -1,7 +1,7 @@
 import type {
   CollectionRowEntry,
-  EavField,
-  EavSchema,
+  WtField,
+  WtSchema,
   EngineValue,
   EvalError,
   ExportedEngineState,
@@ -140,7 +140,7 @@ export function presentCollectionIndices(state: ExportedEngineState): Map<string
 }
 
 /** List sorted concrete item indices currently materialized for a collection in the schema. */
-export function existingCollectionIndices(schema: EavSchema, collectionPath: string): number[] {
+export function existingCollectionIndices(schema: WtSchema, collectionPath: string): number[] {
   const prefix = `${collectionPath}[`;
   const existing: number[] = [];
   for (const schemaPath of Object.keys(schema)) {
@@ -153,7 +153,7 @@ export function existingCollectionIndices(schema: EavSchema, collectionPath: str
 
 export interface ExplainInput {
   path: string;
-  field: EavField | undefined;
+  field: WtField | undefined;
   dependencies: string[];
   dependents: string[];
   node: ValueNode | undefined;

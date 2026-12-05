@@ -1,6 +1,6 @@
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-rc.6` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-rc.8` packages.
 
 ## Expression Language
 
@@ -21,7 +21,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 - **Collection Rehydration and Resource Bounds:** Importing state expands collection items up to the highest index present in the snapshot and prunes indices absent from the snapshot, preserving sparse collection indices when needed. `compile()`, `AppendItem`, and `importState()` enforce `EngineLimit.MaxCollectionRows` (`100_000`), `EngineLimit.MaxTotalCollectionRows` (`100_000`), and `EngineLimit.MaxCollectionIndex` (`1_000_000`), throwing `ErrorCode.CollectionLimitExceeded` and rolling back cleanly. Those defaults are generous compatibility ceilings; untrusted or public-facing endpoints must configure tighter bounds via `EngineOptions`.
 - **Snapshot Undo/Redo:** `EngineHistory` records snapshots produced by `exportState()` and restores them via `importState()`. It is designed for interactive form undo/redo rather than persistent event-sourcing audit logs. After a schema version change, call `history.migrate()` with an explicit policy. Undo and redo reject snapshots whose version differs from the compiled schema.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
-- **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<EavForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
+- **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
 
 ## Numeric Precision
 
@@ -30,19 +30,19 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Plugins
 
-- `afterTransaction` receives a read-only view and is skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64) and drains after the current emit finishes. Exceeding the queue bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `EavProtocolError` with `REENTRANT_TRANSACTION`.
-- `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or `preview()` (default 256) with `EAV_MAX_DERIVED_COMMANDS_EXCEEDED`.
+- `afterTransaction` receives a read-only view and is skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64) and drains after the current emit finishes. Exceeding the queue bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `WtProtocolError` with `REENTRANT_TRANSACTION`.
+- `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or `preview()` (default 256) with `WT_MAX_DERIVED_COMMANDS_EXCEEDED`.
 
-## Angular Adapter (`@aliifsoftware/eav-angular`)
+## Angular Adapter (`@welltaut/angular`)
 
-- **Angular 22 Signal Forms:** `@aliifsoftware/eav-angular` is built on `@angular/forms/signals` (`^22.0.0`).
-- **Host Dependency Injection:** Projected `<eav-node>`, `<eav-field>`, and `<eav-collection>` elements resolve `EavEngineService` and `EavFormService` from their declaring parent component's injector. Always add `providers: provideEavForm()` to the host component that declares `<eav-form>`.
-- **Provider Scoping:** `EavEngineService` is intentionally scoped per form rather than `providedIn: 'root'` so multiple `<eav-form>` instances can coexist on the same page. Providing `provideEavForm()` at multiple nested levels inside the same form will create separate engine instances.
+- **Angular 22 Signal Forms:** `@welltaut/angular` is built on `@angular/forms/signals` (`^22.0.0`).
+- **Host Dependency Injection:** Projected `<wt-node>`, `<wt-field>`, and `<wt-collection>` elements resolve `WtEngineService` and `WtFormService` from their declaring parent component's injector. Always add `providers: provideWtForm()` to the host component that declares `<wt-form>`.
+- **Provider Scoping:** `WtEngineService` is intentionally scoped per form rather than `providedIn: 'root'` so multiple `<wt-form>` instances can coexist on the same page. Providing `provideWtForm()` at multiple nested levels inside the same form will create separate engine instances.
 
-## React Adapter (`@aliifsoftware/eav-react`)
+## React Adapter (`@welltaut/react`)
 
-- **Minimal Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup. Import `@aliifsoftware/eav-react/styles.css` for the exported `--eav-*` tokens, or supply custom components via `renderers`. Component code falls back to standard CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) so controls stay visible without `styles.css` while shipping zero inline color literals.
+- **Minimal Primitives:** `<WtForm>`, `<WtField>`, and `<WtCollection>` provide headless or minimal markup. Import `@welltaut/react/styles.css` for the exported `--wt-*` tokens, or supply custom components via `renderers`. Component code falls back to standard CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) so controls stay visible without `styles.css` while shipping zero inline color literals.
 
 ## Reporting Issues
 
-Report bugs or edge cases at [github.com/aliif-software/Eav/issues](https://github.com/aliif-software/Eav/issues).
+Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https://github.com/aliif-software/welltaut/issues).

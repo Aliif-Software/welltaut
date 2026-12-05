@@ -9,10 +9,10 @@ import {
   ResetScope,
 } from '../src/constants';
 import { InMemoryBlackboard } from '../src/core/blackboard';
-import { EavEngine } from '../src/core/engine';
+import { WtEngine } from '../src/core/engine';
 import {
   ArityKind,
-  EavSchema,
+  WtSchema,
   type EngineLogger,
   FunctionName,
   HiddenValueBehavior,
@@ -24,13 +24,13 @@ import {
   PatchMetadataCommand,
 } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
-import { EavValidation } from '../src/validation/eav-validation';
+import { WtValidation } from '../src/validation/wt-validation';
 
-describe('EavEngine', () => {
-  let engine: EavEngine;
+describe('WtEngine', () => {
+  let engine: WtEngine;
 
   beforeEach(() => {
-    engine = new EavEngine();
+    engine = new WtEngine();
   });
 
   afterEach(() => {
@@ -45,7 +45,7 @@ describe('EavEngine', () => {
     });
 
     it('should compile successfully with valid schema', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: { value: 100 },
       };
 
@@ -56,7 +56,7 @@ describe('EavEngine', () => {
     });
 
     it('should reject empty rules during compile', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Total: { rule: '' },
       };
 
@@ -64,7 +64,7 @@ describe('EavEngine', () => {
     });
 
     it('should reject whitespace-only rules during compile', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Total: { rule: '   ' },
       };
 
@@ -72,7 +72,7 @@ describe('EavEngine', () => {
     });
 
     it('should freeze registry on compile', () => {
-      const schema: EavSchema = { Price: { value: 100 } };
+      const schema: WtSchema = { Price: { value: 100 } };
       engine.compile(schema);
 
       expect(engine.getFunctionRegistry().isFrozen()).toBe(true);
@@ -96,7 +96,7 @@ describe('EavEngine', () => {
     });
 
     it('should leave function registry unfrozen when initial compile fails collection limits', () => {
-      const bounded = new EavEngine({ maxCollectionRows: 1 });
+      const bounded = new WtEngine({ maxCollectionRows: 1 });
       try {
         let caught: unknown;
         try {
@@ -262,7 +262,7 @@ describe('EavEngine', () => {
 
     it('should recompute dependents against DELETE as a missing runtime value', () => {
       engine.destroy();
-      engine = new EavEngine();
+      engine = new WtEngine();
       engine.compile({
         Price: { value: 100 },
         Total: { rule: 'Price + 1' },
@@ -280,7 +280,7 @@ describe('EavEngine', () => {
 
     it('should recompute dependents against RESET DELETE as a missing runtime value', () => {
       engine.destroy();
-      engine = new EavEngine();
+      engine = new WtEngine();
       engine.compile({
         Price: { value: 100 },
         Total: { rule: 'Price + 1' },
@@ -304,7 +304,7 @@ describe('EavEngine', () => {
 
     it('should recompute dependents against RESET TO_SCHEMA_DEFAULT pending values', () => {
       engine.destroy();
-      engine = new EavEngine();
+      engine = new WtEngine();
       engine.compile({
         Price: { value: 100 },
         Total: { rule: 'Price + 1' },
@@ -390,7 +390,7 @@ describe('EavEngine', () => {
 
     it('should rollback derived recomputations on error', () => {
       engine.destroy();
-      engine = new EavEngine();
+      engine = new WtEngine();
       engine.compile({
         A: { value: 1 },
         C: { rule: 'A + 2' },
@@ -521,7 +521,7 @@ describe('EavEngine', () => {
 
     it('should replace old dependencies when rule changes', () => {
       engine.destroy();
-      engine = new EavEngine();
+      engine = new WtEngine();
       engine.compile({
         A: { value: 1 },
         B: { value: 10 },
@@ -558,7 +558,7 @@ describe('EavEngine', () => {
 
     it('should deep-clone array defaults in getSchema() so external mutation cannot mutate engine internals', () => {
       engine.destroy();
-      engine = new EavEngine();
+      engine = new WtEngine();
       engine.compile({
         tags: { value: ['alpha', 'beta'] },
       });
@@ -590,7 +590,7 @@ describe('EavEngine', () => {
 
     it('should rollback PATCH_METADATA side effects on batch failure', () => {
       engine.destroy();
-      engine = new EavEngine();
+      engine = new WtEngine();
       engine.compile({
         A: { value: 1 },
         B: { value: 10 },
@@ -626,7 +626,7 @@ describe('EavEngine', () => {
 
     it('should reject metadata-introduced cycles and allow recovery', () => {
       engine.destroy();
-      engine = new EavEngine();
+      engine = new WtEngine();
       engine.compile({
         A: { value: 1 },
         B: { rule: 'A' },
@@ -860,7 +860,7 @@ describe('EavEngine', () => {
     });
 
     it('bounds the reentrant dispatch queue to avoid infinite listener loops', () => {
-      const bounded = new EavEngine({ maxReentrantQueueDepth: 2 });
+      const bounded = new WtEngine({ maxReentrantQueueDepth: 2 });
       bounded.compile({ Price: { value: 100 } });
       let reentrantError = '';
 
@@ -898,8 +898,8 @@ describe('EavEngine', () => {
 
   describe('engine instance isolation', () => {
     it('should have independent blackboards', () => {
-      const engine1 = new EavEngine();
-      const engine2 = new EavEngine();
+      const engine1 = new WtEngine();
+      const engine2 = new WtEngine();
 
       engine1.compile({ A: { value: 1 } });
       engine2.compile({ B: { value: 2 } });
@@ -915,8 +915,8 @@ describe('EavEngine', () => {
     });
 
     it('should have independent registries', () => {
-      const engine1 = new EavEngine();
-      const engine2 = new EavEngine();
+      const engine1 = new WtEngine();
+      const engine2 = new WtEngine();
 
       engine1.compile({});
 
@@ -1103,7 +1103,7 @@ describe('EavEngine', () => {
   });
 
   it('does not leak precision across unrelated fields', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       amount: { value: 0.1 },
       rootVisible: {
@@ -1144,7 +1144,7 @@ describe('EavEngine', () => {
   });
 
   it('restores the precision owner after recomputation', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       amount: { value: 0.1 },
       rootSum: { rule: 'amount + 0.2' },
@@ -1177,7 +1177,7 @@ describe('EavEngine', () => {
   });
 
   it('clears compile listeners on destroy', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({ a: { value: 1 } });
     let compileCount = 0;
     const unsubscribe = engine.subscribeToCompiles(() => compileCount++);
@@ -1283,7 +1283,7 @@ describe('EavEngine', () => {
         ([val]) => Number(val) * 2,
       );
 
-      const customEngine = new EavEngine({
+      const customEngine = new WtEngine({
         blackboard: customBlackboard,
         registry: customRegistry,
         logger,
@@ -1291,7 +1291,7 @@ describe('EavEngine', () => {
           throw new Error('trace boom');
         },
       });
-      const validation = new EavValidation(customEngine);
+      const validation = new WtValidation(customEngine);
 
       customEngine.compile({
         x: { value: 3 },
@@ -1333,7 +1333,7 @@ describe('EavEngine', () => {
       );
 
       // Empty logger suppresses console output completely
-      const silentEngine = new EavEngine({ logger: {} });
+      const silentEngine = new WtEngine({ logger: {} });
       silentEngine.compile({ a: { value: 1 } });
       silentEngine.registerPlugin({
         name: 'late-silent',
@@ -1362,16 +1362,16 @@ describe('EavEngine', () => {
     }
   });
 
-  it('throws TypeError on legacy multi-argument EavEngine constructor calls', () => {
-    const LegacyCtor = EavEngine as unknown as new (...args: unknown[]) => EavEngine;
+  it('throws TypeError on legacy multi-argument WtEngine constructor calls', () => {
+    const LegacyCtor = WtEngine as unknown as new (...args: unknown[]) => WtEngine;
     expect(() => new LegacyCtor(undefined, undefined, {})).toThrow(TypeError);
     expect(() => new LegacyCtor(undefined, undefined)).toThrow(
-      'EavEngine accepts a single options object: new EavEngine(options?)',
+      'WtEngine accepts a single options object: new WtEngine(options?)',
     );
   });
 
   it('keeps compiled state atomic when compile() or recompile() fails', () => {
-    const freshEngine = new EavEngine();
+    const freshEngine = new WtEngine();
     expect(() =>
       freshEngine.compile({
         broken: { rule: '1 +' },

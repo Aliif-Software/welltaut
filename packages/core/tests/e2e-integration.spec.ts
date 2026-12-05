@@ -1,9 +1,9 @@
 import { describe, expect, test, vi } from 'vitest';
 
-import { EavEngine } from '../src/core/engine';
-import { EavSchema, type EngineValue } from '../src/core/model';
+import { WtEngine } from '../src/core/engine';
+import { WtSchema, type EngineValue } from '../src/core/model';
 import { AsyncValidationService } from '../src/validation/async-validation';
-import { EavValidation } from '../src/validation/eav-validation';
+import { WtValidation } from '../src/validation/wt-validation';
 
 /**
  * E2E Integration Tests
@@ -18,7 +18,7 @@ interface SnapshotEntry {
 }
 
 // Helper to get engine state
-function getEngineState(engine: EavEngine): Record<string, SnapshotEntry> {
+function getEngineState(engine: WtEngine): Record<string, SnapshotEntry> {
   return engine.getBlackboard().snapshot() as Record<string, SnapshotEntry>;
 }
 
@@ -26,7 +26,7 @@ describe('E2E Integration', () => {
   describe('complex nested form scenario', () => {
     test('cascading calculations with derived fields', () => {
       // Simple schema for testing cascading calculations
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         price: { value: 100 },
         quantity: { value: 2 },
         lineTotal: { rule: 'price * quantity' },
@@ -35,7 +35,7 @@ describe('E2E Integration', () => {
         grandTotal: { rule: 'lineTotal + taxAmount' },
       };
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile(schema);
 
       // Subscribe to changes
@@ -95,7 +95,7 @@ describe('E2E Integration', () => {
     });
 
     test('form with configurable discount rates', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         quantity: { value: 1 },
         unitPrice: { value: 25 },
         subtotal: { rule: 'unitPrice * quantity' },
@@ -104,7 +104,7 @@ describe('E2E Integration', () => {
         total: { rule: 'subtotal - discountAmount' },
       };
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile(schema);
 
       // Initial state: quantity 1, no discount - trigger calculation
@@ -143,7 +143,7 @@ describe('E2E Integration', () => {
     });
 
     test('form with reset and delete functionality', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         name: { value: 'Default Name' },
         email: { value: 'default@example.com' },
         age: { value: 30 },
@@ -151,7 +151,7 @@ describe('E2E Integration', () => {
         'preferences.notifications': { value: false },
       };
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile(schema);
 
       // Modify values
@@ -203,13 +203,13 @@ describe('E2E Integration', () => {
 
   describe('async validation flow', () => {
     test('async validation with debounce', async () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         username: { value: '' },
         email: { value: '' },
       };
 
-      const engine = new EavEngine();
-      const validation = new EavValidation(engine);
+      const engine = new WtEngine();
+      const validation = new WtValidation(engine);
       engine.compile(schema);
 
       // Create async validation service with short debounce
@@ -247,12 +247,12 @@ describe('E2E Integration', () => {
     });
 
     test('validation with email format check', async () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         email: { value: '' },
       };
 
-      const engine = new EavEngine();
-      const validation = new EavValidation(engine);
+      const engine = new WtEngine();
+      const validation = new WtValidation(engine);
       engine.compile(schema);
 
       const asyncValidator = new AsyncValidationService(validation, {
@@ -283,13 +283,13 @@ describe('E2E Integration', () => {
 
   describe('concurrent transaction handling', () => {
     test('sequential transactions maintain consistency', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         counter: { value: 0 },
         doubled: { rule: 'counter * 2' },
         quadrupled: { rule: 'doubled * 2' },
       };
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile(schema);
 
       // Execute multiple transactions sequentially
@@ -311,13 +311,13 @@ describe('E2E Integration', () => {
     });
 
     test('batch operations are atomic', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         a: { value: 0 },
         b: { value: 0 },
         c: { rule: 'a + b' },
       };
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
       engine.compile(schema);
 
       // Successful batch
@@ -356,7 +356,7 @@ describe('E2E Integration', () => {
         onDestroy: pluginDestroy,
       };
 
-      const engine = new EavEngine();
+      const engine = new WtEngine();
 
       // Register plugin before compile
       engine.registerPlugin(testPlugin);
@@ -375,7 +375,7 @@ describe('E2E Integration', () => {
     test('graceful handling of invalid rule syntax', () => {
       // Schema with invalid rule (will fail during compilation)
       expect(() => {
-        const engine = new EavEngine();
+        const engine = new WtEngine();
         engine.compile({
           a: { value: 1 },
           b: { rule: 'a + ' }, // Invalid syntax
@@ -384,7 +384,7 @@ describe('E2E Integration', () => {
     });
 
     test('runtime error in derived field does not crash engine', () => {
-      const engine = new EavEngine();
+      const engine = new WtEngine();
 
       // This will cause division by zero at runtime
       engine.compile({
@@ -414,7 +414,7 @@ describe('E2E Integration', () => {
 
     test('circular dependency detection prevents infinite loop', () => {
       expect(() => {
-        const engine = new EavEngine();
+        const engine = new WtEngine();
         engine.compile({
           a: { rule: 'b + 1' },
           b: { rule: 'c + 1' },

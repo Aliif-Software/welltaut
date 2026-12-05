@@ -4,7 +4,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import type { InvoiceSummary } from './invoice.models';
 
 @Component({
-  selector: 'eav-invoice-summary-panel',
+  selector: 'wt-invoice-summary-panel',
   standalone: true,
   imports: [DecimalPipe, PercentPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,

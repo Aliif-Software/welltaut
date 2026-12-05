@@ -1,11 +1,11 @@
 # Comparison with Alternatives
 
-EAV is a deterministic, incremental computation and rules runtime for schema-driven applications.
+WellTaut is a deterministic, incremental computation and rules runtime for schema-driven applications.
 It sits between stateless single-expression evaluators and full spreadsheet engines.
 
 ## Summary Matrix
 
-| Capability | `@aliifsoftware/eav-core` | `json-logic-js` | `expr-eval` | `HyperFormula` | Form libraries (RHF, Formik, Angular Forms) |
+| Capability | `@welltaut/core` | `json-logic-js` | `expr-eval` | `HyperFormula` | Form libraries (RHF, Formik, Angular Forms) |
 | --- | --- | --- | --- | --- | --- |
 | Primary model | Named field graph and collections | Stateless JSON AST rules | Single-expression evaluator | Cell-grid spreadsheet (A1) | UI control state and submit lifecycle |
 | Incremental dependency graph | Yes (O(\|affected\|) reverse-edge DAG) | No (caller orchestrates) | No (caller orchestrates) | Yes (cell dependency graph) | Manual watch/effect wiring |
@@ -16,7 +16,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 | Runtime dependencies | Zero | Zero | Zero | Multiple | Framework-bound |
 | Runs on edge workers without Node polyfills | Yes | Yes | Yes | Heavy footprint | Browser/SSR UI only |
 
-## When to Choose EAV
+## When to Choose WellTaut
 
 - You author schemas as data with cascading rules, dynamic visibility (`omit`, `preserve`, `reset`),
   collection aggregates (`SUM(items[*].lineTotal)`), and cross-field validations.

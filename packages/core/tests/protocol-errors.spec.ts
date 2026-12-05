@@ -6,9 +6,9 @@ import {
   CommandOrigin,
   CommandType,
   DependencyGraph,
-  EavEngine,
-  EavProtocolError,
-  EavValidation,
+  WtEngine,
+  WtProtocolError,
+  WtValidation,
   EngineHistory,
   ErrorCode,
   InMemoryBlackboard,
@@ -29,17 +29,17 @@ function expectProtocolError(fn: () => unknown, code: ErrorCode, messageMatch?: 
   } catch (err) {
     caught = err;
   }
-  expect(caught).toBeInstanceOf(EavProtocolError);
-  const protocolError = caught as EavProtocolError;
+  expect(caught).toBeInstanceOf(WtProtocolError);
+  const protocolError = caught as WtProtocolError;
   expect(protocolError.code).toBe(code);
   if (messageMatch) {
     expect(protocolError.message).toMatch(messageMatch);
   }
 }
 
-describe('Unified EavProtocolError contract', () => {
+describe('Unified WtProtocolError contract', () => {
   it('throws EngineNotCompiled across uncompiled engine and history operations', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     const history = new EngineHistory(engine);
 
     expectProtocolError(
@@ -73,7 +73,7 @@ describe('Unified EavProtocolError contract', () => {
   });
 
   it('throws typed compile errors for syntax, undefined identifier, and cycles', () => {
-    const syntaxEngine = new EavEngine();
+    const syntaxEngine = new WtEngine();
     expectProtocolError(
       () => syntaxEngine.compile({ a: { rule: '' } }),
       ErrorCode.CompileInvalidSyntax,
@@ -83,13 +83,13 @@ describe('Unified EavProtocolError contract', () => {
       ErrorCode.CompileInvalidSyntax,
     );
 
-    const undefEngine = new EavEngine();
+    const undefEngine = new WtEngine();
     expectProtocolError(
       () => undefEngine.compile({ b: { rule: 'missing + 1' } }),
       ErrorCode.CompileUndefinedIdentifier,
     );
 
-    const cycleEngine = new EavEngine();
+    const cycleEngine = new WtEngine();
     expectProtocolError(
       () => cycleEngine.compile({ a: { rule: 'b + 1' }, b: { rule: 'a + 1' } }),
       ErrorCode.CompileCycleDetected,
@@ -102,7 +102,7 @@ describe('Unified EavProtocolError contract', () => {
   });
 
   it('throws typed metadata, state version, and read-only blackboard errors', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({ a: { value: 1 } });
 
     expectProtocolError(
@@ -134,7 +134,7 @@ describe('Unified EavProtocolError contract', () => {
     const blackboard = engine.getBlackboard() as unknown as IBlackboard;
     type AssertNoSet = 'set' extends keyof ReadonlyBlackboard ? never : true;
     type AssertNoDelete = 'delete' extends keyof ReadonlyBlackboard ? never : true;
-    type AssertEngineReadonly = 'set' extends keyof ReturnType<EavEngine['getBlackboard']>
+    type AssertEngineReadonly = 'set' extends keyof ReturnType<WtEngine['getBlackboard']>
       ? never
       : true;
     const noSet: AssertNoSet = true;
@@ -149,7 +149,7 @@ describe('Unified EavProtocolError contract', () => {
     expectProtocolError(() => blackboard.delete('a'), ErrorCode.ReadOnlyBlackboard);
 
     // Returned ValueNode objects and nested array values are cloned and deeply frozen.
-    const arrEngine = new EavEngine();
+    const arrEngine = new WtEngine();
     arrEngine.compile({ tags: { value: ['initial'] } });
     const returnedNode = arrEngine.getBlackboard().get('tags');
     expect(Object.isFrozen(returnedNode)).toBe(true);
@@ -196,8 +196,8 @@ describe('Unified EavProtocolError contract', () => {
   });
 
   it('throws typed registry, validator, schema transform, migration, and derivation errors', () => {
-    const engine = new EavEngine();
-    const validation = new EavValidation(engine);
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
     engine.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([v]) => Number(v) * 2);
 
     expectProtocolError(
@@ -252,7 +252,7 @@ describe('Unified EavProtocolError contract', () => {
       ErrorCode.MigrationError,
     );
 
-    const pluginEngine = new EavEngine();
+    const pluginEngine = new WtEngine();
     pluginEngine.registerPlugin({
       name: 'infinite-derive',
       init() {},
@@ -285,7 +285,7 @@ describe('Unified EavProtocolError contract', () => {
   });
 
   it('rejects unknown and malformed commands with InvalidCommand across dispatch, execute, preview, and coordinator', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       a: { value: 1 },
       items: { collection: { itemSchema: { qty: { value: 1 } } } },
@@ -371,7 +371,7 @@ describe('Unified EavProtocolError contract', () => {
   });
 
   it('rejects direct SetValue, Delete, and path-scoped Reset on computed fields while allowing PatchMetadata and subtree Reset', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       'order.price': { value: 10 },
       'order.qty': { value: 2 },
@@ -588,7 +588,7 @@ describe('Unified EavProtocolError contract', () => {
         invalidCommandArb,
         fc.constantFrom('dispatch', 'execute', 'batch', 'preview'),
         ({ expectedCode, command }, entry) => {
-          const engine = new EavEngine();
+          const engine = new WtEngine();
           engine.compile(schema);
           engine.appendItem('items', { amount: 7 });
 
@@ -645,7 +645,7 @@ describe('Unified EavProtocolError contract', () => {
   });
 
   it('rejects collection fields that define value or rule at compile time', () => {
-    const topValueEngine = new EavEngine();
+    const topValueEngine = new WtEngine();
     expectProtocolError(
       () =>
         topValueEngine.compile({
@@ -657,7 +657,7 @@ describe('Unified EavProtocolError contract', () => {
       ErrorCode.CompileInvalidMetadata,
     );
 
-    const topRuleEngine = new EavEngine();
+    const topRuleEngine = new WtEngine();
     expectProtocolError(
       () =>
         topRuleEngine.compile({
@@ -669,7 +669,7 @@ describe('Unified EavProtocolError contract', () => {
       ErrorCode.CompileInvalidMetadata,
     );
 
-    const nestedEngine = new EavEngine();
+    const nestedEngine = new WtEngine();
     expectProtocolError(
       () =>
         nestedEngine.compile({
@@ -689,7 +689,7 @@ describe('Unified EavProtocolError contract', () => {
   });
 
   it('rejects undeclared-path writes, deletes, path resets, and scalar writes to collection roots across entrypoints', () => {
-    const engine = new EavEngine();
+    const engine = new WtEngine();
     engine.compile({
       'order.price': { value: 10 },
       'order.total': { rule: 'order.price * 2' },
@@ -803,14 +803,14 @@ describe('Unified EavProtocolError contract', () => {
 
   it('enforces compile(), AppendItem, and importState() collection limits with atomic rollback', () => {
     // 1. Constructor validates positive integers
-    expect(() => new EavEngine({ maxCollectionRows: 0 })).toThrow(RangeError);
-    expect(() => new EavEngine({ maxTotalCollectionRows: 0 })).toThrow(RangeError);
-    expect(() => new EavEngine({ maxCollectionIndex: -1 })).toThrow(RangeError);
-    expect(() => new EavEngine({ maxDerivedCommands: 0 })).toThrow(RangeError);
+    expect(() => new WtEngine({ maxCollectionRows: 0 })).toThrow(RangeError);
+    expect(() => new WtEngine({ maxTotalCollectionRows: 0 })).toThrow(RangeError);
+    expect(() => new WtEngine({ maxCollectionIndex: -1 })).toThrow(RangeError);
+    expect(() => new WtEngine({ maxDerivedCommands: 0 })).toThrow(RangeError);
 
     // 2. compile() rejects pre-existing concrete rows exceeding maxCollectionIndex, maxCollectionRows,
     // or maxTotalCollectionRows atomically while preserving prior working compiled state.
-    const compiledEngine = new EavEngine({
+    const compiledEngine = new WtEngine({
       maxCollectionRows: 2,
       maxTotalCollectionRows: 3,
       maxCollectionIndex: 4,
@@ -870,7 +870,7 @@ describe('Unified EavProtocolError contract', () => {
 
     // 3. AppendItem enforces per-collection maxCollectionRows, engine-wide maxTotalCollectionRows
     // across sibling and nested collections, empty itemSchema rows, and maxCollectionIndex.
-    const totalLimited = new EavEngine({
+    const totalLimited = new WtEngine({
       maxCollectionRows: 4,
       maxTotalCollectionRows: 3,
       maxCollectionIndex: 10,
@@ -890,7 +890,7 @@ describe('Unified EavProtocolError contract', () => {
     expect(totalLimited.getCollectionRows('first')).toHaveLength(1);
     totalLimited.destroy();
 
-    const nestedLimited = new EavEngine({
+    const nestedLimited = new WtEngine({
       maxCollectionRows: 5,
       maxTotalCollectionRows: 3,
       maxCollectionIndex: 5,
@@ -914,7 +914,7 @@ describe('Unified EavProtocolError contract', () => {
     expect(nestedLimited.getCollectionRows('orders[0].lines')).toHaveLength(2);
     nestedLimited.destroy();
 
-    const indexLimited = new EavEngine({ maxCollectionIndex: 1 });
+    const indexLimited = new WtEngine({ maxCollectionIndex: 1 });
     indexLimited.compile({
       items: { collection: { itemSchema: { qty: { value: 1 } } } },
     });
@@ -929,7 +929,7 @@ describe('Unified EavProtocolError contract', () => {
 
     // 4. importState() rejects sparse index 99999999, negative/non-integer rowKeys, negative path
     // segments, and over-limit row counts without mutating state, while allowing N -> N replacement.
-    const replaceEngine = new EavEngine({
+    const replaceEngine = new WtEngine({
       maxCollectionRows: 3,
       maxTotalCollectionRows: 3,
       maxCollectionIndex: 20,
@@ -1007,7 +1007,7 @@ describe('Unified EavProtocolError contract', () => {
     // 5. Empty-itemSchema N -> N replacement under maxCollectionRows: N succeeds after pruning,
     // dotted-root nested collection index overflows are caught pre-batch, and nested-only
     // snapshots preserve/materialize parent rows without sibling scalar fields or rowKeys.
-    const emptyEngine = new EavEngine({
+    const emptyEngine = new WtEngine({
       maxCollectionRows: 2,
       maxTotalCollectionRows: 2,
       maxCollectionIndex: 10,
@@ -1036,7 +1036,7 @@ describe('Unified EavProtocolError contract', () => {
     ]);
     emptyEngine.destroy();
 
-    const dottedNestedEngine = new EavEngine({
+    const dottedNestedEngine = new WtEngine({
       maxCollectionRows: 5,
       maxTotalCollectionRows: 10,
       maxCollectionIndex: 20,
@@ -1093,7 +1093,7 @@ describe('Unified EavProtocolError contract', () => {
   });
 
   it('enforces cumulative per-transaction maxDerivedCommands across plugins, batches, nested batches, and preview()', () => {
-    const engine = new EavEngine({ maxDerivedCommands: 3 });
+    const engine = new WtEngine({ maxDerivedCommands: 3 });
     engine.compile({
       a: { value: 0 },
       b: { value: 0 },

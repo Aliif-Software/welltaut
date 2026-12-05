@@ -1,4 +1,4 @@
-import type { EvalError, ValidationResult } from '@aliifsoftware/eav-core';
+import type { EvalError, ValidationResult } from '@welltaut/core';
 
 function extractEvalError(node: unknown): EvalError | null {
   if (

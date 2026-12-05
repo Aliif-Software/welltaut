@@ -5,7 +5,7 @@ import process from 'node:process';
 import {
   CommandOrigin,
   CommandType,
-  EavEngine,
+  WtEngine,
   EngineHistory,
   HiddenValueBehavior,
 } from '../dist/index.mjs';
@@ -58,7 +58,7 @@ function benchmarkFlatGraph(fieldCount, samples) {
 
   maybeGc();
   const heapBefore = process.memoryUsage().heapUsed;
-  const engine = new EavEngine();
+  const engine = new WtEngine();
   const compileStart = performance.now();
   engine.compile(schema);
   const compileMs = performance.now() - compileStart;
@@ -107,7 +107,7 @@ function benchmarkDeepChain(depth, samples) {
 
   maybeGc();
   const heapBefore = process.memoryUsage().heapUsed;
-  const engine = new EavEngine();
+  const engine = new WtEngine();
   const compileStart = performance.now();
   engine.compile(schema);
   const compileMs = performance.now() - compileStart;
@@ -151,7 +151,7 @@ function benchmarkDeepChain(depth, samples) {
 function benchmarkCollections(rowCount, editSamples, structuralSamples) {
   maybeGc();
   const heapBefore = process.memoryUsage().heapUsed;
-  const engine = new EavEngine();
+  const engine = new WtEngine();
   engine.compile({
     items: {
       collection: {
@@ -238,7 +238,7 @@ function benchmarkCollections(rowCount, editSamples, structuralSamples) {
 function benchmarkNestedCollections(groupCount, itemsPerGroup, samples) {
   maybeGc();
   const heapBefore = process.memoryUsage().heapUsed;
-  const engine = new EavEngine();
+  const engine = new WtEngine();
   engine.compile({
     groups: {
       collection: {
@@ -336,9 +336,9 @@ function benchmarkBatchVsIndividual(commandCount, samples) {
     schema[`d_${i}`] = { rule: `f_${i} * 2` };
   }
 
-  const engineA = new EavEngine();
+  const engineA = new WtEngine();
   engineA.compile(schema);
-  const engineB = new EavEngine();
+  const engineB = new WtEngine();
   engineB.compile(schema);
 
   // Warmup
@@ -414,7 +414,7 @@ function benchmarkHistory(checkpointCount, undoSamples) {
   }
 
   // Dedicated warmup run so JIT compilation does not pollute heap or checkpoint timings
-  const warmupEngine = new EavEngine();
+  const warmupEngine = new WtEngine();
   warmupEngine.compile(schema);
   const warmupHistory = new EngineHistory(warmupEngine, { maxDepth: 25 });
   warmupHistory.attach();
@@ -432,7 +432,7 @@ function benchmarkHistory(checkpointCount, undoSamples) {
   warmupHistory.detach();
   warmupEngine.destroy();
 
-  const engine = new EavEngine();
+  const engine = new WtEngine();
   engine.compile(schema);
   const history = new EngineHistory(engine, { maxDepth: checkpointCount });
   history.attach();
@@ -486,7 +486,7 @@ function benchmarkVisibilityAndPreview(ruleCount, samples) {
 
   maybeGc();
   const heapBefore = process.memoryUsage().heapUsed;
-  const engine = new EavEngine();
+  const engine = new WtEngine();
   const compileStart = performance.now();
   engine.compile(schema);
   const compileMs = performance.now() - compileStart;
@@ -594,7 +594,7 @@ function main() {
   ];
 
   const lines = [
-    '# EAV Core Benchmarks',
+    '# WellTaut Core Benchmarks',
     '',
     'Measured results generated locally by running the reproducible benchmark suite.',
     '',

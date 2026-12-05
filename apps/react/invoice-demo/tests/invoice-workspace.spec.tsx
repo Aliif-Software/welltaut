@@ -1,5 +1,5 @@
-import { EavValidation, EngineLimit, ErrorCode } from '@aliifsoftware/eav-core';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { WtValidation, EngineLimit, ErrorCode } from '@welltaut/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { InvoiceWorkspace } from '../src/InvoiceWorkspace';
@@ -104,7 +104,7 @@ describe('InvoiceWorkspace integration', () => {
   });
 
   it('advances the summary validation banner synchronously without polling getValidationSummary', async () => {
-    const summarySpy = vi.spyOn(EavValidation.prototype, 'getValidationSummary');
+    const summarySpy = vi.spyOn(WtValidation.prototype, 'getValidationSummary');
     try {
       render(<InvoiceWorkspace />);
 

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { EavEngine, ErrorCode, PrecisionMode, TimeZone } from '@aliifsoftware/eav-core';
+import { WtEngine, ErrorCode, PrecisionMode, TimeZone } from '@welltaut/core';
 import { rolldown } from 'rolldown';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -512,7 +512,7 @@ describe('Cloudflare Workers Hono rules API', () => {
       treeshake: true,
       resolve: {
         alias: {
-          '@aliifsoftware/eav-core': CORE_ENTRY_PATH,
+          '@welltaut/core': CORE_ENTRY_PATH,
         },
       },
     });
@@ -532,7 +532,7 @@ describe('Cloudflare Workers Hono rules API', () => {
   });
 
   it('evaluates multi-item invoices inside a single flat engine transaction', async () => {
-    const dispatchSpy = vi.spyOn(EavEngine.prototype, 'dispatch');
+    const dispatchSpy = vi.spyOn(WtEngine.prototype, 'dispatch');
     try {
       const items = Array.from({ length: 50 }, (_, index) => ({
         description: `Line ${index + 1}`,
@@ -561,7 +561,7 @@ describe('Cloudflare Workers Hono rules API', () => {
   });
 
   it('returns a sanitized JSON HTTP 500 envelope on unexpected runtime errors', async () => {
-    const compileSpy = vi.spyOn(EavEngine.prototype, 'compile').mockImplementationOnce(() => {
+    const compileSpy = vi.spyOn(WtEngine.prototype, 'compile').mockImplementationOnce(() => {
       throw new Error('secret-internal-failure-detail');
     });
     try {

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+// @vitest-environment jsdom
+import { cleanup, render } from '@testing-library/react';
 import {
   CommandOrigin,
   CommandType,
@@ -9,13 +11,11 @@ import {
   type EngineOptions,
   type EngineValue,
   type ValidationSummary,
-} from '@aliifsoftware/eav-core';
-// @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+} from '@welltaut/core';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { useEavEngine, type UseEavEngineResult } from '../src/use-eav-engine';
+import { useWtEngine, type UseWtEngineResult } from '../src/use-wt-engine';
 
 afterEach(cleanup);
 
@@ -67,7 +67,7 @@ function createSequentialIdGenerator(prefix: string): () => string {
 }
 
 async function runReactConformanceCase(fixture: ConformanceFixture, testCase: ConformanceCase) {
-  let latest: UseEavEngineResult | undefined;
+  let latest: UseWtEngineResult | undefined;
   const engineOptions: EngineOptions = {
     defaultPrecision: PrecisionMode.Decimal,
     clock: () => fixture.clockMs,
@@ -76,14 +76,14 @@ async function runReactConformanceCase(fixture: ConformanceFixture, testCase: Co
   };
 
   function Harness() {
-    const api = useEavEngine(fixture.schema, { engineOptions });
+    const api = useWtEngine(fixture.schema, { engineOptions });
     latest = api;
     return null;
   }
 
   const mounted = render(<Harness />);
   try {
-    if (!latest) throw new Error('useEavEngine failed to initialize');
+    if (!latest) throw new Error('useWtEngine failed to initialize');
     const api = latest;
 
     act(() => {
@@ -139,7 +139,7 @@ async function runReactConformanceCase(fixture: ConformanceFixture, testCase: Co
   }
 }
 
-describe('Cross-runtime invoice conformance (React useEavEngine)', () => {
+describe('Cross-runtime invoice conformance (React useWtEngine)', () => {
   it('matches canonical conformance outputs across standard, overflow, and validation failure cases', async () => {
     const fixture = loadFixture();
     for (const testCase of fixture.cases) {

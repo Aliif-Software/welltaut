@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
-import { EavEngine, EavSchema } from '../src';
+import { WtEngine, WtSchema } from '../src';
 import { HiddenValueBehavior } from '../src/core/model';
 
 describe('Full Feature Integration', () => {
-  let engine: EavEngine;
+  let engine: WtEngine;
 
   beforeEach(() => {
-    engine = new EavEngine();
+    engine = new WtEngine();
   });
 
   afterEach(() => {
@@ -15,7 +15,7 @@ describe('Full Feature Integration', () => {
   });
 
   describe('Invoice Schema End-to-End', () => {
-    const createInvoiceSchema = (): EavSchema => ({
+    const createInvoiceSchema = (): WtSchema => ({
       customerName: { value: 'Acme Corp' },
       items: {
         collection: {
@@ -137,7 +137,7 @@ describe('Full Feature Integration', () => {
     });
 
     it('should handle ternary operator in rules', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         price: { value: 200 },
         threshold: { value: 100 },
         result: { rule: 'price > threshold ? price * 0.9 : price' },
@@ -154,7 +154,7 @@ describe('Full Feature Integration', () => {
     });
 
     it('should handle nested ternary operators', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         a: { value: 5 },
         b: { value: 10 },
         result: {
@@ -178,7 +178,7 @@ describe('Full Feature Integration', () => {
 
   describe('Built-in Functions Integration', () => {
     it('should use COUNT with wildcards', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         items: {
           collection: {
             itemSchema: {
@@ -198,7 +198,7 @@ describe('Full Feature Integration', () => {
     });
 
     it('should use AVG with wildcards', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         scores: {
           collection: {
             itemSchema: {
@@ -218,7 +218,7 @@ describe('Full Feature Integration', () => {
     });
 
     it('should use IF function for conditional logic', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         score: { value: 75 },
         result: { rule: 'IF(score >= 60, "Pass", "Fail")' },
       };
@@ -232,7 +232,7 @@ describe('Full Feature Integration', () => {
     });
 
     it('should combine SUM, COUNT, and AVG', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         values: {
           collection: {
             itemSchema: {
@@ -258,7 +258,7 @@ describe('Full Feature Integration', () => {
 
   describe('Complex Visibility Scenarios', () => {
     it('should handle multiple visibility rules', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         price: { value: 100 },
         quantity: { value: 5 },
         bulkDiscount: {
@@ -292,7 +292,7 @@ describe('Full Feature Integration', () => {
     });
 
     it('should handle visibility with ternary expressions', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         tier: { value: 'basic' },
         advancedFeature: {
           value: false,
@@ -316,7 +316,7 @@ describe('Full Feature Integration', () => {
 
   describe('Error Handling and Edge Cases', () => {
     it('should handle division by zero gracefully', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         numerator: { value: 10 },
         denominator: { value: 0 },
         result: { rule: 'numerator / denominator' },
@@ -328,7 +328,7 @@ describe('Full Feature Integration', () => {
     });
 
     it('should handle undefined identifiers in computed fields', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         a: { value: 10 },
         result: { rule: 'a + b' },
       };
@@ -337,7 +337,7 @@ describe('Full Feature Integration', () => {
     });
 
     it('should handle empty collections in aggregates', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         items: {
           collection: {
             itemSchema: {
@@ -355,7 +355,7 @@ describe('Full Feature Integration', () => {
     });
 
     it('should reject missing collection roots in wildcard dependencies', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         total: { rule: 'SUM(items[*].value)' },
       };
 

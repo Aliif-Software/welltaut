@@ -2,8 +2,8 @@ import { SchemaLintCode, ValidationRuleName } from '../constants';
 import {
   FunctionName,
   PrecisionMode,
-  type EavField,
-  type EavSchema,
+  type WtField,
+  type WtSchema,
   type IFunctionRegistryView,
 } from '../core/model';
 import { FunctionRegistry } from '../core/registry';
@@ -36,11 +36,11 @@ export interface SchemaLintOptions {
 }
 
 /**
- * Static analysis for EAV schemas (no engine compile required for basic checks). Detects empty
+ * Static analysis for WellTaut schemas (no engine compile required for basic checks). Detects empty
  * rules, unparseable expressions, missing dependencies, dependency cycles, unused fields, and calls
  * to functions declared with `pure: false`.
  */
-export function lintSchema(schema: EavSchema, options?: SchemaLintOptions): SchemaLintResult {
+export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintResult {
   const issues: SchemaLintIssue[] = [];
   const parser = new Parser();
   const registry: IFunctionRegistryView =
@@ -117,7 +117,7 @@ function lintImpureCalls(
 function lintNonDecimalRound(
   ast: ASTNode,
   path: string,
-  field: EavField,
+  field: WtField,
   defaultPrecision: PrecisionMode | undefined,
   issues: SchemaLintIssue[],
 ): void {
@@ -137,7 +137,7 @@ function lintExpressionDependencies(params: {
   readonly path: string;
   readonly expressionKind: 'Rule' | 'Visibility rule';
   readonly deps: readonly string[];
-  readonly schema: EavSchema;
+  readonly schema: WtSchema;
   readonly fieldPaths: Set<string>;
   readonly referenced: Set<string>;
   readonly allDeps: string[];
@@ -167,7 +167,7 @@ function lintExpressionDependencies(params: {
 
 function lintCollectionAndRedundantValue(
   path: string,
-  field: EavField,
+  field: WtField,
   issues: SchemaLintIssue[],
 ): void {
   if (field.collection && (field.value !== undefined || field.rule !== undefined)) {
@@ -191,14 +191,14 @@ function lintCollectionAndRedundantValue(
 
 function lintField(
   path: string,
-  field: EavField,
+  field: WtField,
   parser: Parser,
   registry: IFunctionRegistryView,
   dependencyGraph: DependencyGraph,
   fieldPaths: Set<string>,
   referenced: Set<string>,
   issues: SchemaLintIssue[],
-  schema: EavSchema,
+  schema: WtSchema,
   defaultPrecision: PrecisionMode | undefined,
 ): void {
   const allDeps: string[] = [];
@@ -288,7 +288,7 @@ function lintField(
 
 function lintCollectionItemSchema(
   collectionPath: string,
-  itemSchema: Record<string, EavField>,
+  itemSchema: Record<string, WtField>,
   parser: Parser,
   registry: IFunctionRegistryView,
   issues: SchemaLintIssue[],
@@ -362,7 +362,7 @@ function lintCollectionItemSchema(
 
 function lintValidations(
   path: string,
-  field: EavField,
+  field: WtField,
   parser: Parser,
   registry: IFunctionRegistryView,
   issues: SchemaLintIssue[],
@@ -401,12 +401,12 @@ function lintValidations(
   }
 }
 
-function resolvesDependency(dep: string, schema: EavSchema, fieldPaths: Set<string>): boolean {
+function resolvesDependency(dep: string, schema: WtSchema, fieldPaths: Set<string>): boolean {
   if (fieldPaths.has(dep)) return true;
   const normalized = dep.replace(/\[\d+\]/g, '[*]');
   if (fieldPaths.has(normalized)) return true;
 
-  let fields: Record<string, EavField> = schema;
+  let fields: Record<string, WtField> = schema;
   const parts = dep.split('.');
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];

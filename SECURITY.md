@@ -6,12 +6,12 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0-rc.6` packages. Fixes are released as a new
+Supported versions are the current published `0.1.0-rc.8` packages. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
 
-`@aliifsoftware/eav-core` parses expressions into an AST without `eval` or the `Function`
+`@welltaut/core` parses expressions into an AST without `eval` or the `Function`
 constructor, and evaluates only registered built-in or user-supplied functions against blackboard
 values.
 
@@ -23,7 +23,7 @@ runtime guards enabled:
   `ParserOptions.maxDepth` only for trusted schemas.
 - **Expression size and schema size:** Validate maximum expression byte length and field count at
   your application boundary before passing untrusted schemas to `compile()` or `lintSchema()`.
-- **Bounded loops and re-entrancy:** `EavEngine` caps plugin derivation passes
+- **Bounded loops and re-entrancy:** `WtEngine` caps plugin derivation passes
   (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
 - **Regular expressions (`MATCH`):** `MATCH(text, pattern)` compiles JavaScript regular expressions

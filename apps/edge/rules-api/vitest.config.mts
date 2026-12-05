@@ -8,7 +8,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@aliifsoftware/eav-core': fileURLToPath(
+      '@welltaut/core': fileURLToPath(
         new URL('../../../packages/core/src/index.ts', import.meta.url),
       ),
     },

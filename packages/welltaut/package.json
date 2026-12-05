@@ -1,0 +1,66 @@
+{
+  "name": "welltaut",
+  "version": "0.1.0-rc.8",
+  "description": "Deterministic calculation, validation, and visibility for schema-driven forms and APIs (re-exports @welltaut/core)",
+  "type": "commonjs",
+  "sideEffects": false,
+  "main": "./index.js",
+  "module": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./index.d.mts",
+        "default": "./index.mjs"
+      },
+      "require": {
+        "types": "./index.d.ts",
+        "default": "./index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.mjs",
+    "index.d.ts",
+    "index.d.mts",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\"",
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\""
+  },
+  "dependencies": {
+    "@welltaut/core": "workspace:^"
+  },
+  "keywords": [
+    "welltaut",
+    "rules-engine",
+    "calculation-engine",
+    "expression-engine",
+    "form-logic",
+    "forms",
+    "validation",
+    "typescript"
+  ],
+  "author": "Aliif Software (Waanfeetan LLC)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aliif-Software/welltaut",
+    "directory": "packages/welltaut"
+  },
+  "bugs": {
+    "url": "https://github.com/Aliif-Software/welltaut/issues"
+  },
+  "homepage": "https://github.com/Aliif-Software/welltaut#readme",
+  "engines": {
+    "node": "^24.15.0 || ^26.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "rc"
+  }
+}

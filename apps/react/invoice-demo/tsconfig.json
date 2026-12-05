@@ -11,9 +11,9 @@
     "resolveJsonModule": true,
     "noEmit": true,
     "paths": {
-      "@aliifsoftware/eav-core": ["../../../packages/core/src/index.ts"],
-      "@aliifsoftware/eav-core/package.json": ["../../../packages/core/package.json"],
-      "@aliifsoftware/eav-react": ["../../../packages/react/src/index.ts"]
+      "@welltaut/core": ["../../../packages/core/src/index.ts"],
+      "@welltaut/core/package.json": ["../../../packages/core/package.json"],
+      "@welltaut/react": ["../../../packages/react/src/index.ts"]
     }
   },
   "include": ["src", "tests"]

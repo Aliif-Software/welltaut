@@ -1,4 +1,4 @@
-import { version as coreVersion } from '@aliifsoftware/eav-core/package.json';
+import { version as coreVersion } from '@welltaut/core/package.json';
 import { useState } from 'react';
 import { NavLink, Route, Routes } from 'react-router-dom';
 
@@ -43,7 +43,9 @@ export function App() {
                 />
               </svg>
             </div>
-            <span className="text-sm font-semibold text-foreground">EAV React Invoice Demo</span>
+            <span className="text-sm font-semibold text-foreground">
+              WellTaut React Invoice Demo
+            </span>
             <nav className="ml-3 flex items-center gap-1">
               <NavLink
                 to="/"
@@ -119,7 +121,7 @@ export function App() {
       <footer className="border-t border-line bg-surface">
         <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-12 flex items-center justify-between">
           <span className="text-xs text-muted">
-            Built with EAV React &middot; {new Date().getFullYear()} &middot; MIT License
+            Built with WellTaut React &middot; {new Date().getFullYear()} &middot; MIT License
           </span>
           <span className="text-xs font-mono text-muted">v{coreVersion}</span>
         </div>

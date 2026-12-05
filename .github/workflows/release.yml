@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes @aliifsoftware/* packages when a version tag is pushed (e.g. v0.1.0 or v0.1.0-rc.4).
+# Publishes @welltaut/* and welltaut packages when a version tag is pushed (e.g. v0.1.0 or v0.1.0-rc.8).
 # Prerelease versions are staged under their publishConfig.tag dist-tag (e.g. "beta"); stable versions under "latest".
 # Publishing uses npm trusted publishing (OIDC); no stored npm token is required.
 # Releases are staged only: a maintainer must approve them on npmjs.com with 2FA.
@@ -61,7 +61,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @aliifsoftware/eav-core run build
+      - run: pnpm --filter @welltaut/core run build
       # pnpm run check includes verify:pack, docs:check, and verify:release.
       - run: pnpm run check
       - name: Resolve npm dist-tag
@@ -74,7 +74,7 @@ jobs:
             exit 1
           fi
           dist_tag=$(node -e "
-            const pkgs = ['core', 'angular', 'react'].map(p => require('./packages/' + p + '/package.json'));
+            const pkgs = ['core', 'angular', 'react', 'welltaut'].map(p => require('./packages/' + p + '/package.json'));
             const versions = new Set(pkgs.map(p => p.version));
             if (versions.size !== 1) throw new Error('Package versions are not in lockstep: ' + [...versions].join(', '));
             const tags = new Set(pkgs.map(p => p.publishConfig?.tag ?? ''));
@@ -92,16 +92,23 @@ jobs:
             }
           ")
           echo "tag=$dist_tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Ensure npm CLI supports trusted publishing
         run: npm install -g npm@latest
       - name: Publish packages
         env:
           NPM_DIST_TAG: ${{ steps.npm_tag.outputs.tag }}
+          PACKAGE_VERSION: ${{ steps.npm_tag.outputs.version }}
         run: |
-          mkdir -p "$RUNNER_TEMP/eav-pack"
+          mkdir -p "$RUNNER_TEMP/wt-pack"
           for package in core angular react; do
-            pnpm --filter "@aliifsoftware/eav-$package" pack --pack-destination "$RUNNER_TEMP/eav-pack" >/dev/null
+            pnpm --filter "@welltaut/$package" pack --pack-destination "$RUNNER_TEMP/wt-pack" >/dev/null
           done
-          for tarball in "$RUNNER_TEMP"/eav-pack/*.tgz; do
+          pnpm --filter welltaut pack --pack-destination "$RUNNER_TEMP/wt-pack" >/dev/null
+          for tarball in \
+            "$RUNNER_TEMP/wt-pack/welltaut-core-$PACKAGE_VERSION.tgz" \
+            "$RUNNER_TEMP/wt-pack/welltaut-react-$PACKAGE_VERSION.tgz" \
+            "$RUNNER_TEMP/wt-pack/welltaut-angular-$PACKAGE_VERSION.tgz" \
+            "$RUNNER_TEMP/wt-pack/welltaut-$PACKAGE_VERSION.tgz"; do
             npm stage publish "$tarball" --access public --tag "$NPM_DIST_TAG"
           done

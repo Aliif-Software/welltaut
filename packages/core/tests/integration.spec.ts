@@ -1,23 +1,23 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 import {
-  EavEngine,
+  WtEngine,
   Parser,
   Evaluator,
   DependencyGraph,
   extractDependencies,
   PrecisionPolicy,
-  EavSchema,
+  WtSchema,
   type ChangeSet,
 } from '../src';
 import { HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 
 describe('E2E Integration', () => {
-  let engine: EavEngine;
+  let engine: WtEngine;
   let parser: Parser;
 
   beforeEach(() => {
-    engine = new EavEngine();
+    engine = new WtEngine();
     parser = new Parser();
   });
 
@@ -28,7 +28,7 @@ describe('E2E Integration', () => {
   describe('MVP Vertical Slice', () => {
     it('should compile schema and dispatch value change', () => {
       // Schema from final-draft.md Section 17
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: { value: 100 },
         Tax: { value: 0.1 },
         Total: { rule: 'Price * Tax' },
@@ -56,7 +56,7 @@ describe('E2E Integration', () => {
     });
 
     it('should notify subscribers of changes', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: { value: 100 },
       };
 
@@ -81,7 +81,7 @@ describe('E2E Integration', () => {
 
   describe('Parser + Evaluator Integration', () => {
     it('should parse and evaluate simple expression', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         A: { value: 10 },
         B: { value: 20 },
         Sum: { rule: 'A + B' },
@@ -185,7 +185,7 @@ describe('E2E Integration', () => {
     });
 
     it('should wire precision into engine evaluation', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: { value: 10.5, precision: PrecisionMode.Decimal },
         Tax: { value: 0.08, precision: PrecisionMode.Decimal },
         Total: { rule: 'Price * (1 + Tax)', precision: PrecisionMode.Decimal },
@@ -199,7 +199,7 @@ describe('E2E Integration', () => {
 
   describe('Batch Operations', () => {
     it('should execute batch of commands atomically', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         A: { value: 1 },
         B: { value: 2 },
         C: { value: 3 },
@@ -220,7 +220,7 @@ describe('E2E Integration', () => {
     });
 
     it('should rollback batch on error', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         A: { value: 1 },
       };
 
@@ -240,7 +240,7 @@ describe('E2E Integration', () => {
 
   describe('Complex Expression', () => {
     it('should handle chained operations', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: { value: 100 },
         Quantity: { value: 5 },
         Discount: { value: 10 },
@@ -278,8 +278,8 @@ describe('E2E Integration', () => {
 
   describe('Engine Isolation', () => {
     it('should maintain independent state between engines', () => {
-      const engine1 = new EavEngine();
-      const engine2 = new EavEngine();
+      const engine1 = new WtEngine();
+      const engine2 = new WtEngine();
 
       engine1.compile({ A: { value: 1 } });
       engine2.compile({ B: { value: 2 } });
@@ -297,7 +297,7 @@ describe('E2E Integration', () => {
 
   describe('Dynamic Arrays', () => {
     it('should append item to collection', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Items: {
           collection: {
             itemSchema: {
@@ -318,7 +318,7 @@ describe('E2E Integration', () => {
     });
 
     it('should append item with overrides', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Items: {
           collection: {
             itemSchema: {
@@ -338,7 +338,7 @@ describe('E2E Integration', () => {
     });
 
     it('should append multiple items with incrementing indices', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Items: {
           collection: {
             itemSchema: {
@@ -358,7 +358,7 @@ describe('E2E Integration', () => {
     });
 
     it('should compute line totals for appended items', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Items: {
           collection: {
             itemSchema: {
@@ -377,7 +377,7 @@ describe('E2E Integration', () => {
     });
 
     it('should recompute aggregate when items appended', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Items: {
           collection: {
             itemSchema: {
@@ -400,7 +400,7 @@ describe('E2E Integration', () => {
     });
 
     it('should remove item from collection', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Items: {
           collection: {
             itemSchema: {
@@ -422,7 +422,7 @@ describe('E2E Integration', () => {
     });
 
     it('should recompute aggregate when items removed', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Items: {
           collection: {
             itemSchema: {
@@ -446,7 +446,7 @@ describe('E2E Integration', () => {
     });
 
     it('should throw when appending to non-collection', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: { value: 10 },
       };
 
@@ -458,7 +458,7 @@ describe('E2E Integration', () => {
 
   describe('Visibility', () => {
     it('should evaluate visibility rules', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: { value: 100 },
         Discount: {
           value: 0,
@@ -479,7 +479,7 @@ describe('E2E Integration', () => {
     });
 
     it('should update visibility when values change', () => {
-      const schema: EavSchema = {
+      const schema: WtSchema = {
         Price: { value: 100 },
         Discount: {
           value: 0,

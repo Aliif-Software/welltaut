@@ -9,8 +9,8 @@ import type { Evaluator } from '../parser/evaluator';
 import type { PrecisionPolicy } from '../precision';
 import { collectCollectionWildcardKeys } from './collection-runtime';
 import {
-  type EavField,
-  type EavSchema,
+  type WtField,
+  type WtSchema,
   type EngineValue,
   type EvalError,
   type EvalResult,
@@ -48,7 +48,7 @@ export interface EnginePrecisionState {
 }
 
 export interface EngineEvaluationRuntime {
-  readonly getSchema: () => EavSchema;
+  readonly getSchema: () => WtSchema;
   readonly getCompiledFields: () => Map<string, CompiledField>;
   readonly getDependencyGraph: () => DependencyGraph;
   readonly blackboard: IBlackboard;
@@ -69,7 +69,7 @@ export interface EngineEvaluationRuntime {
 }
 
 export function resolveFieldPrecision(
-  field: EavField | undefined,
+  field: WtField | undefined,
   defaultPrecision: PrecisionMode | undefined,
 ): PrecisionMode | undefined {
   return field?.precision ?? defaultPrecision;
@@ -95,12 +95,12 @@ const INDEX_SEGMENT_SEPARATOR = /\[(?:\*|\d+)\]\./g;
 const WILDCARD_INDEX_TOKEN = '[*]';
 
 function walkItemSchemaField(
-  collectionField: EavField | undefined,
+  collectionField: WtField | undefined,
   tailSegments: readonly string[],
-): EavField | undefined {
+): WtField | undefined {
   let current = collectionField;
   for (const segment of tailSegments) {
-    const itemSchema: EavSchema | undefined = current?.collection?.itemSchema;
+    const itemSchema: WtSchema | undefined = current?.collection?.itemSchema;
     if (!segment || !itemSchema || !Object.hasOwn(itemSchema, segment)) {
       return undefined;
     }
@@ -110,10 +110,10 @@ function walkItemSchemaField(
 }
 
 function findWildcardTemplateField(
-  schema: EavSchema,
+  schema: WtSchema,
   path: string,
-  predicate: (templateField: EavField) => boolean,
-): EavField | undefined {
+  predicate: (templateField: WtField) => boolean,
+): WtField | undefined {
   if (!path.includes('[')) return undefined;
   const separatorMatches = Array.from(path.matchAll(INDEX_SEGMENT_SEPARATOR));
   for (let i = separatorMatches.length - 1; i >= 0; i -= 1) {
@@ -134,10 +134,7 @@ function findWildcardTemplateField(
   return undefined;
 }
 
-export function resolveWildcardTemplateField(
-  schema: EavSchema,
-  path: string,
-): EavField | undefined {
+export function resolveWildcardTemplateField(schema: WtSchema, path: string): WtField | undefined {
   return findWildcardTemplateField(schema, path, () => true);
 }
 
@@ -146,9 +143,9 @@ export function normalizeWildcardPath(path: string): string {
 }
 
 export function hasConcreteRowPrecisionOverride(
-  schema: EavSchema,
+  schema: WtSchema,
   path: string,
-  field: EavField,
+  field: WtField,
 ): boolean {
   return (
     findWildcardTemplateField(
@@ -161,7 +158,7 @@ export function hasConcreteRowPrecisionOverride(
 }
 
 function resolveEmptyWildcardDecimal(
-  templateField: EavField | undefined,
+  templateField: WtField | undefined,
   defaultPrecision: PrecisionMode | undefined,
 ): boolean {
   if (templateField === undefined) return false;
@@ -302,7 +299,7 @@ function hasDecimalDependency(
 function resolveEvaluatorForDependencies(
   rt: EngineEvaluationRuntime,
   path: string,
-  field: EavField | undefined,
+  field: WtField | undefined,
   rawDeps: readonly string[],
 ): Evaluator {
   const decimalEvaluator = rt.getDecimalEvaluator();

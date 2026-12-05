@@ -22,7 +22,7 @@ module.exports = {
     'react-dom',
     'react/jsx-runtime',
     'react/jsx-dev-runtime',
-    '@aliifsoftware/eav-core',
+    '@welltaut/core',
   ],
   target: 'es2022',
 };

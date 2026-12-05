@@ -24,7 +24,7 @@ jobs:
           check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @aliifsoftware/eav-core run build
+      - run: pnpm --filter @welltaut/core run build
       - run: pnpm run typecheck
       - run: pnpm run lint
       - run: pnpm run format:check
@@ -49,9 +49,9 @@ jobs:
           check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @aliifsoftware/eav-core run build
-      - run: pnpm --filter @aliifsoftware/eav-react run build
-      - name: Verify @aliifsoftware/eav-react under React 18
+      - run: pnpm --filter @welltaut/core run build
+      - run: pnpm --filter @welltaut/react run build
+      - name: Verify @welltaut/react under React 18
         run: |
           TMP_DIR="$(mktemp -d)"
           trap 'rm -rf "$TMP_DIR"' EXIT
@@ -67,7 +67,7 @@ jobs:
             const React = require('react');
             const ReactDOM = require('react-dom');
             const { createRoot } = require('react-dom/client');
-            const { EavForm, EavField } = require('@aliifsoftware/eav-react');
+            const { WtForm, WtField } = require('@welltaut/react');
             if (!React.version.startsWith('18.')) throw new Error('Expected React 18, got ' + React.version);
             const container = document.getElementById('root');
             const root = createRoot(container);
@@ -82,14 +82,14 @@ jobs:
             ReactDOM.flushSync(() => {
               root.render(
                 React.createElement(
-                  EavForm,
+                  WtForm,
                   { schema, onValidSubmit: () => {} },
-                  React.createElement(EavField, { path: 'price' }),
-                  React.createElement(EavField, { path: 'total' })
+                  React.createElement(WtField, { path: 'price' }),
+                  React.createElement(WtField, { path: 'total' })
                 )
               );
             });
-            const output = container.querySelector('[data-eav-computed=\"total\"]')?.textContent;
+            const output = container.querySelector('[data-wt-computed=\"total\"]')?.textContent;
             if (output !== '100') throw new Error('Expected computed total 100 under React 18, got ' + output);
             root.unmount();
             console.log('React ' + React.version + ' compat passed');
@@ -109,8 +109,8 @@ jobs:
           check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @aliifsoftware/eav-core run build
-      - run: pnpm --filter @aliifsoftware/eav-angular run build
+      - run: pnpm --filter @welltaut/core run build
+      - run: pnpm --filter @welltaut/angular run build
       - name: Provide lockfile for Cypress action
         run: cp pnpm-lock.yaml apps/angular/invoice-demo/pnpm-lock.yaml
       - name: Cypress e2e (invoice demo)

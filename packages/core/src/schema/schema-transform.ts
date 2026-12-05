@@ -1,8 +1,8 @@
 import { ErrorCode } from '../constants';
-import { EavProtocolError } from '../core/errors';
+import { WtProtocolError } from '../core/errors';
 import type {
-  EavField,
-  EavSchema,
+  WtField,
+  WtSchema,
   EngineValue,
   FieldValidationRule,
   FieldVisibilityRule,
@@ -20,7 +20,7 @@ export interface AuthoringSchema {
  * Optional text resolver for localized labels, hints, validation messages, and option labels across
  * UI adapters.
  */
-export interface EavTextResolver {
+export interface WtTextResolver {
   label?(path: string, field: AuthoringField): string | undefined;
   hint?(path: string, field: AuthoringField): string | undefined;
   error?(messageOrCode: string, path: string, field: AuthoringField): string | undefined;
@@ -69,7 +69,7 @@ export type VisibilityRule = FieldVisibilityRule;
 
 export interface SchemaTransformResult {
   schemaVersion: string;
-  coreSchema: EavSchema;
+  coreSchema: WtSchema;
   uiSchema: AuthoringSchema;
   pathMaps: {
     toCanonical: Map<string, string>;
@@ -84,8 +84,8 @@ export interface SchemaTransformOptions {
 
 const PATH_SEPARATOR = '.';
 
-/** Type guard detecting whether a schema object is a versioned AuthoringSchema vs flat EavSchema. */
-export function isAuthoringSchema(schema: EavSchema | AuthoringSchema): schema is AuthoringSchema {
+/** Type guard detecting whether a schema object is a versioned AuthoringSchema vs flat WtSchema. */
+export function isAuthoringSchema(schema: WtSchema | AuthoringSchema): schema is AuthoringSchema {
   return (
     typeof schema === 'object' &&
     schema !== null &&
@@ -104,12 +104,12 @@ export class SchemaTransform {
 
   transform(authoring: AuthoringSchema): SchemaTransformResult {
     if (!authoring.version || authoring.version.trim() === '') {
-      throw new EavProtocolError(ErrorCode.InvalidSchemaVersion, 'Schema version is required');
+      throw new WtProtocolError(ErrorCode.InvalidSchemaVersion, 'Schema version is required');
     }
 
     const toCanonical = new Map<string, string>();
     const toAuthoring = new Map<string, string>();
-    const coreFields: EavSchema = {};
+    const coreFields: WtSchema = {};
 
     this.transformFields(authoring.fields, '', coreFields, toCanonical, toAuthoring);
     const resolvedUiSchema = this.resolveUiSchema(authoring);
@@ -128,7 +128,7 @@ export class SchemaTransform {
     }
     const resolved = this.options.schemaRegistry?.[itemSchema];
     if (!resolved) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.CompileInvalidMetadata,
         `Unknown collection schema reference "${itemSchema}" at "${path}". ` +
           'Register it via SchemaTransformOptions.schemaRegistry.',
@@ -189,8 +189,8 @@ export class SchemaTransform {
     return clone;
   }
 
-  private toCoreField(field: AuthoringField, path: string): EavField {
-    const coreField: EavField = {};
+  private toCoreField(field: AuthoringField, path: string): WtField {
+    const coreField: WtField = {};
     if (field.value !== undefined) coreField.value = field.value;
     if (field.rule !== undefined) coreField.rule = field.rule;
     if (field.precision !== undefined) coreField.precision = field.precision;
@@ -206,7 +206,7 @@ export class SchemaTransform {
   private transformFields(
     fields: Record<string, AuthoringField>,
     parentPath: string,
-    coreFields: EavSchema,
+    coreFields: WtSchema,
     toCanonical: Map<string, string>,
     toAuthoring: Map<string, string>,
   ): void {
@@ -214,7 +214,7 @@ export class SchemaTransform {
       const currentPath = parentPath ? `${parentPath}.${key}` : key;
 
       if (key.includes('.') || key.includes('[') || key.includes(']')) {
-        throw new EavProtocolError(
+        throw new WtProtocolError(
           ErrorCode.CompileInvalidMetadata,
           `Invalid field key "${key}" at path "${currentPath}". ` +
             'Keys cannot contain ".", "[", or "]" in v0.1',
@@ -237,8 +237,8 @@ export class SchemaTransform {
     }
   }
 
-  private transformToCoreFields(fields: Record<string, AuthoringField>): Record<string, EavField> {
-    const coreFields: Record<string, EavField> = {};
+  private transformToCoreFields(fields: Record<string, AuthoringField>): Record<string, WtField> {
+    const coreFields: Record<string, WtField> = {};
     this.transformFields(fields, '', coreFields, new Map(), new Map());
     return coreFields;
   }
@@ -380,12 +380,10 @@ function freezePlainInPlace(value: unknown): void {
 }
 
 /**
- * Recursively freeze a cloned `EavSchema` or `AuthoringSchema` snapshot in place without performing
+ * Recursively freeze a cloned `WtSchema` or `AuthoringSchema` snapshot in place without performing
  * a second deep clone. Call only on already-cloned objects.
  */
-export function freezeSchemaSnapshot<T extends EavSchema | AuthoringSchema>(
-  schema: T,
-): Readonly<T> {
+export function freezeSchemaSnapshot<T extends WtSchema | AuthoringSchema>(schema: T): Readonly<T> {
   freezePlainInPlace(schema);
   return schema;
 }

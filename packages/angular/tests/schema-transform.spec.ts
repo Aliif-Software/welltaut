@@ -1,9 +1,9 @@
-import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
+import { HiddenValueBehavior } from '@welltaut/core';
 import { describe, it, expect } from 'vitest';
 
 import {
   SchemaTransform,
-  NgEavSchema,
+  NgWtSchema,
   createCanonicalPath,
   parseCanonicalPath,
 } from '../src/schema-transform';
@@ -13,7 +13,7 @@ describe('SchemaTransform', () => {
 
   describe('basic transformation', () => {
     it('should transform simple field', () => {
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           Price: { type: 'number', value: 100 },
@@ -30,7 +30,7 @@ describe('SchemaTransform', () => {
     });
 
     it('should strip UI metadata from core schema', () => {
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           Price: {
@@ -55,7 +55,7 @@ describe('SchemaTransform', () => {
     });
 
     it('should transform multiple fields', () => {
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           Price: { type: 'number', value: 100 },
@@ -71,7 +71,7 @@ describe('SchemaTransform', () => {
     });
 
     it('should preserve precision in core schema', () => {
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           Price: { type: 'number', value: 100, precision: 'DECIMAL' },
@@ -86,7 +86,7 @@ describe('SchemaTransform', () => {
 
   describe('nested fields', () => {
     it('should preserve visibility rules on core schema', () => {
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           subtotal: { type: 'number', value: 500 },
@@ -106,7 +106,7 @@ describe('SchemaTransform', () => {
     });
 
     it('should resolve named collection schema references in both coreSchema and uiSchema without mutating input', () => {
-      const lineItem: NgEavSchema = {
+      const lineItem: NgWtSchema = {
         version: '1.0',
         fields: {
           qty: { type: 'number', value: 1, ui: { label: 'Quantity' } },
@@ -117,7 +117,7 @@ describe('SchemaTransform', () => {
         schemaRegistry: { LineItem: lineItem },
       });
 
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           items: {
@@ -146,7 +146,7 @@ describe('SchemaTransform', () => {
         price: { value: 0 },
       });
 
-      // uiSchema must have resolved NgEavSchema objects, not raw strings
+      // uiSchema must have resolved NgWtSchema objects, not raw strings
       expect(typeof result.uiSchema.fields.items?.collection?.itemSchema).toBe('object');
       expect(result.uiSchema.fields.items?.collection?.itemSchema).toEqual(lineItem);
       expect(
@@ -161,7 +161,7 @@ describe('SchemaTransform', () => {
     });
 
     it('should throw when a named collection schema reference is not in registry', () => {
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           items: {
@@ -177,7 +177,7 @@ describe('SchemaTransform', () => {
     });
 
     it('should transform nested object structure', () => {
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           Address: {
@@ -197,7 +197,7 @@ describe('SchemaTransform', () => {
     });
 
     it('should create correct bidirectional mappings for nested fields', () => {
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           User: {
@@ -218,7 +218,7 @@ describe('SchemaTransform', () => {
 
   describe('path validation', () => {
     it('should reject keys with dots', () => {
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           'Invalid.Key': { type: 'text', value: 'x' },
@@ -229,7 +229,7 @@ describe('SchemaTransform', () => {
     });
 
     it('should reject keys with brackets', () => {
-      const authoring: NgEavSchema = {
+      const authoring: NgWtSchema = {
         version: '1.0',
         fields: {
           'Invalid[Key]': { type: 'text', value: 'x' },

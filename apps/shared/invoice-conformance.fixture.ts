@@ -8,7 +8,7 @@ import {
   type EngineValue,
   type EvalError,
   type ValidationSummary,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';
 
 export const CONFORMANCE_CLOCK_MS = Date.UTC(2026, 2, 15, 12, 0, 0);
 export const CONFORMANCE_TIME_ZONE = TimeZone.Utc;

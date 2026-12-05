@@ -1,4 +1,4 @@
-# EAV Core Benchmarks
+# WellTaut Core Benchmarks
 
 Measured results generated locally by running the reproducible benchmark suite. A Linux CI runner
 baseline is published on release tags and weekly schedules by `.github/workflows/benchmarks.yml`.
@@ -22,10 +22,10 @@ Measured from production builds (`pnpm run build`) via `node scripts/verify-rele
 
 | Package Entrypoint | Minified | Gzipped |
 | --- | --- | --- |
-| `@aliifsoftware/eav-core` (ESM, `dist/index.mjs`) | 156.30 kB | 39.18 kB |
-| `@aliifsoftware/eav-core` (CJS, `dist/index.js`) | 156.57 kB | 39.27 kB |
-| `@aliifsoftware/eav-angular/runtime` (ESM, `dist/runtime.mjs`) | 117.81 kB | 20.29 kB |
-| `@aliifsoftware/eav-react` (ESM, `dist/index.mjs`) | 19.79 kB | 6.19 kB |
+| `@welltaut/core` (ESM, `dist/index.mjs`) | 156.27 kB | 39.17 kB |
+| `@welltaut/core` (CJS, `dist/index.js`) | 156.54 kB | 39.26 kB |
+| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 117.00 kB | 20.25 kB |
+| `@welltaut/react` (ESM, `dist/index.mjs`) | 19.75 kB | 6.18 kB |
 
 ## 1. Flat Dependency Graph (Single-Field Update vs Compile)
 

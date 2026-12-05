@@ -1,4 +1,4 @@
-# EAV Engine design contract
+# WellTaut design contract
 
 This file records the permanent design rules, settled contracts, and verified invariants for this
 repository. If a change conflicts with this file, update this file in the same change and explain
@@ -67,11 +67,11 @@ an entry here, update this table first.
 | Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine.ts` |
 | Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine.ts` (`beginFrameSavepoint`, `rollbackFrameSavepoint`, `restoreStateBackup`), `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
 | Incremental DAG | `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and runs index-pointer Kahn topological sorting over affected nodes only. `explain()` reads `getDependents()` directly. | `packages/core/src/graph/dependency-graph.ts` (`getDependents`, `getExecutionPlan`), `packages/core/tests/dependency-graph.spec.ts` |
-| Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/eav-validation.ts` |
+| Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/wt-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
-| React number draft | `EavInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/eav-input-field.tsx` (`rawDraft`) |
+| React number draft | `WtInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/wt-input-field.tsx` (`rawDraft`) |
 | Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys (no `0..length-1` holes) and propagates the first errored item node (`EvalError`), matching direct identifier lookups. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
-| UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/eav-collection.component.ts`, `packages/react/src/use-eav-collection.ts` |
+| UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/wt-collection.component.ts`, `packages/react/src/use-wt-collection.ts` |
 | React version bump | `bumpEngineVersion()` uses a WeakMap. | `packages/react/src/engine-version.ts` (`bumpEngineVersion`) |
 
 ## 4. Settled contracts
@@ -114,7 +114,7 @@ type FunctionDefinition =
 ```
 
 - There are no `arity: number | 'variadic'` overloads.
-- `pure` defaults to `true` when omitted on `FunctionDefinition` and `EavFunctionRegistration`.
+- `pure` defaults to `true` when omitted on `FunctionDefinition` and `WtFunctionRegistration`.
   `todayDefinition` is marked `pure: false`. `pure` is an author-declared static-analysis contract
   indicating whether a function depends on hidden external or contextual state. The engine trusts
   the declaration and does not alter runtime scheduling, dependency tracking, or caching based on
@@ -135,7 +135,7 @@ type FunctionDefinition =
   `timeZone` is `'UTC'`, `TODAY()` uses a fast UTC date path; for other IANA time zones it uses
   `Intl.DateTimeFormat`. Browser callers that want local dates pass
   `Intl.DateTimeFormat().resolvedOptions().timeZone`. Invalid `timeZone` values throw
-  `EavProtocolError` with `EAV_INVALID_TIME_ZONE` at engine construction.
+  `WtProtocolError` with `WT_INVALID_TIME_ZONE` at engine construction.
 - `MIN` and `MAX` accept nested arrays from wildcard paths and skip `null` operands. `CONTAINS`
   accepts `(string, string)` for substring checks and `(array, value)` for membership.
 - The evaluator checks arity once before dispatch, then branches on `mode`.
@@ -164,10 +164,10 @@ interface ReadonlyEngineView {
   explain(path: string): FieldExplanation;
 }
 
-interface EavPlugin {
+interface WtPlugin {
   readonly name: string;
   init(view: ReadonlyEngineView): void;
-  onCompile?(schema: EavSchema, view: ReadonlyEngineView): void;
+  onCompile?(schema: WtSchema, view: ReadonlyEngineView): void;
   deriveCommands?(command: ActionCommand, view: ReadonlyEngineView): readonly ActionCommand[];
   afterTransaction?(changeSet: ChangeSet, view: ReadonlyEngineView): void;
   onDestroy(): void;
@@ -178,7 +178,7 @@ interface EavPlugin {
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
 - `EngineHistory` checks `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty so value-less collection edits checkpoint without recording duplicate snapshots on metadata-only visibility flips.
-- `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, and `schemaVersion` if compilation throws (and Angular `EavEngineService.compile()` swaps the compiled engine only after candidate compilation succeeds).
+- `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, and `schemaVersion` if compilation throws (and Angular `WtEngineService.compile()` swaps the compiled engine only after candidate compilation succeeds).
 - `batch()`, `execute()`, `compile()`, `importState()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
@@ -202,7 +202,7 @@ interface FieldVisibilityRule {
 - Visibility is evaluated from raw blackboard values. Rule recomputation reads effective values
   through a scoped evaluation context built from the field's dependencies rather than cloning the
   full blackboard on every recomputed field.
-- `EavEngine` pre-indexes fields configured with `HiddenValueBehavior.Omit` and
+- `WtEngine` pre-indexes fields configured with `HiddenValueBehavior.Omit` and
   `HiddenValueBehavior.Reset` during `compile()` and keeps both indexes updated on `PatchMetadata`,
   `AppendItem`, and `RemoveItem`. Neither visibility masking nor hidden resets scan
   `Object.entries(schema)`. Committed visibility for visibility-bearing fields is cached in
@@ -222,20 +222,20 @@ interface FieldVisibilityRule {
 
 ### 4.6 Validation and submit
 
-- Validation is implemented by composition via `EavValidation(engine)` rather than subclassing
-  `EavEngine`. `EavEngine` exposes zero `protected` members and provides a narrow internal
+- Validation is implemented by composition via `WtValidation(engine)` rather than subclassing
+  `WtEngine`. `WtEngine` exposes zero `protected` members and provides a narrow internal
   symbol seam (`ENGINE_INTERNAL_HOST` in `packages/core/src/core/engine-internal.ts`) for lifecycle
   observation and read-only field expression evaluation. `AsyncValidationService` attaches to an
-  `EavValidation` instance (`new AsyncValidationService(validation)`).
+  `WtValidation` instance (`new AsyncValidationService(validation)`).
 - Core runtime responsibilities are split across `TransactionFrameManager` (`transaction.ts`),
   `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore`
   (`visibility-runtime.ts`), `engine-compiler.ts`, `engine-evaluation.ts`, and
-  `engine-state-io.ts` so `EavEngine` stays an orchestrator.
+  `engine-state-io.ts` so `WtEngine` stays an orchestrator.
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
   `schema-linter.ts`.
-- `<EavForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
+- `<WtForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
 - `validateAll()` stays synchronous and returns `readonly ValidationResult[]`. `validatePaths(paths)` and
   `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
@@ -243,14 +243,14 @@ interface FieldVisibilityRule {
   `field.precision` or `EngineOptions.defaultPrecision`). All returned `ValidationResult`,
   `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots are
   deeply frozen so caller mutations cannot corrupt cached validation state or form readiness.
-- `EavValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
+- `WtValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
   dependencies, visibility dependencies, and wildcard prefixes (`ENGINE_INTERNAL_HOST.getReadonlySchema()`
   avoids cloning `this.schema`). On `onBeforeEmit(changeSet)`, only dirty validated paths touched by
   changes, deletions, errors, or visibility flips are recomputed before notifying listeners with merged
   results, while `validateField()`, `validateAll()`, and `getValidationResults()` keep full results
   current.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
-  `<EavForm>` awaits that result and gates `onValidSubmit` on `summary.ready`.
+  `<WtForm>` awaits that result and gates `onValidSubmit` on `summary.ready`.
 - `ValidationSummary` contains `readonly valid`, `readonly ready`, `readonly results: readonly ValidationResult[]`,
   `readonly errorsByPath: Readonly<Record<string, readonly string[]>>`, and
   `readonly evaluationErrors: Readonly<Record<string, Readonly<EvalError>>>`.
@@ -266,7 +266,7 @@ interface FieldVisibilityRule {
 - `DependencyGraph` maintains incremental reverse edge indexes alongside `staticEdges` and
   `dynamicEdges` across `register()`, `unregister()`, `replaceWildcardEdges()`,
   `clearDynamicEdgesForPrefix()`, `resetDynamic()`, and `clone()`.
-- `IDependencyGraph` requires `getDependents(path: string): string[]`. `EavEngine.explain(path)`
+- `IDependencyGraph` requires `getDependents(path: string): string[]`. `WtEngine.explain(path)`
   uses the graph reverse index instead of scanning all `compiledFields`.
 - `getExecutionPlan(changedPaths)` traverses only the affected subgraph and runs Kahn topological
   sort with an index pointer instead of `Array.prototype.shift()`, keeping execution planning
@@ -277,26 +277,26 @@ interface FieldVisibilityRule {
 
 ### 4.8 React adapter (React 18 and 19)
 
-- `useEavEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
+- `useWtEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
   calling `registerEngineValidation()` only) and guards initial extension registration and
-  `initialSchema` compilation with a module-level `WeakSet<EavEngine>` (`initializedEngines`). Under
+  `initialSchema` compilation with a module-level `WeakSet<WtEngine>` (`initializedEngines`). Under
   `<StrictMode>`, `plugin.init()` and `plugin.onCompile()` execute once on the surviving instance with
   zero `useEffect` hooks, preserving React 19 `<Activity mode="hidden">` safety.
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
-- Render children directly inside `EavFormContext.Provider`. Do not mutate React context refs during render.
-- `<EavNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.
-- One headless `useEavField` return shape. All field components wire `onInteract` and `onBlur`.
-- Use only `--eav-*` tokens in component code. Do not put color literals in components. Define the
-  values once in the exported `@aliifsoftware/eav-react/styles.css`. `apps/shared/theme.css` aliases
-  `--eav-*` explicitly.
+- Render children directly inside `WtFormContext.Provider`. Do not mutate React context refs during render.
+- `<WtNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.
+- One headless `useWtField` return shape. All field components wire `onInteract` and `onBlur`.
+- Use only `--wt-*` tokens in component code. Do not put color literals in components. Define the
+  values once in the exported `@welltaut/react/styles.css`. `apps/shared/theme.css` aliases
+  `--wt-*` explicitly.
 
 ### 4.9 History and migrations
 
 - `applyMigrations()` stays pure. `EngineHistory.migrate(policy)` takes one `MigrationPolicy`:
   `{ kind: MigrationPolicyKind.Clear }` or `{ kind: MigrationPolicyKind.Transform, transform }`.
   Adapters reuse the exported `MigrationPolicy` type instead of restating the union.
-- `undo()` and `redo()` reject calls inside an active batch (`EAV_UNDO_INSIDE_BATCH`,
-  `EAV_REDO_INSIDE_BATCH`) or during `emit()` (`REENTRANT_TRANSACTION`). They update stacks before
+- `undo()` and `redo()` reject calls inside an active batch (`WT_UNDO_INSIDE_BATCH`,
+  `WT_REDO_INSIDE_BATCH`) or during `emit()` (`REENTRANT_TRANSACTION`). They update stacks before
   `importState()` and restore prior stacks if `importState()` throws.
 - `importState()` marks `TransactionFrameSavepoint.importedState` inside `batch()` and propagates it
   through nested frame merges; `runTransaction()` fires `EngineLifecycleObserver.onAfterImportCommit()`
@@ -344,8 +344,8 @@ interface FieldVisibilityRule {
 
 ### 4.11 Determinism and injectable runtime sources
 
-- `EavEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, `maxCollectionRows`, `maxTotalCollectionRows`, `maxCollectionIndex`, `maxDerivedCommands`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `EavEngine` and `EavValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
-- `EavEngine.getBlackboard()`, `IEavEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and Angular `EavEngineService.getBlackboard()` return `ReadonlyBlackboard` (`get` and `snapshot`), backed at runtime by `createReadOnlyBlackboardView()` returning deeply frozen cloned `ValueNode` objects. `EavEngine.getFunctionRegistry()` returns a cached, frozen `IFunctionRegistryView` facade, and `FunctionRegistry.register()` freezes each stored `FunctionDefinition` and its `arity`. Internal runtime helpers (`collection-runtime`, `state-io`, and `visibility-runtime`) remain module-scoped and are not exported from the public `@aliifsoftware/eav-core` barrel.
+- `WtEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, `maxCollectionRows`, `maxTotalCollectionRows`, `maxCollectionIndex`, `maxDerivedCommands`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `WtEngine` and `WtValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
+- `WtEngine.getBlackboard()`, `IWtEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and Angular `WtEngineService.getBlackboard()` return `ReadonlyBlackboard` (`get` and `snapshot`), backed at runtime by `createReadOnlyBlackboardView()` returning deeply frozen cloned `ValueNode` objects. `WtEngine.getFunctionRegistry()` returns a cached, frozen `IFunctionRegistryView` facade, and `FunctionRegistry.register()` freezes each stored `FunctionDefinition` and its `arity`. Internal runtime helpers (`collection-runtime`, `state-io`, and `visibility-runtime`) remain module-scoped and are not exported from the public `@welltaut/core` barrel.
 - `AsyncValidationService` enforces a per-request execution `timeoutMs` (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`, `0` to disable; started after debounce) through a single `finalized`-guarded exit path so hung validators abort, record a single timeout failure notification, settle `validateAsync()` and `getValidationSummary()`, and discard late completions or external-cancellation races.
 - `clock` and `idGenerator` flow into `TransactionCoordinator`, `generateTransactionId()`, and
   `emptyChangeSet()`. `clock` and `timeZone` flow into `Evaluator` and `decimalEvaluator`.
@@ -370,14 +370,14 @@ interface FieldVisibilityRule {
   without overwriting the outer frame's pre-outer value baselines. Inner rollbacks restore only the
   inner frame, and an outer failure still rolls back value and structural changes committed by inner
   frames.
-- `EavEngine.preview(commands)` runs commands inside an isolated transaction frame (including plugin
+- `WtEngine.preview(commands)` runs commands inside an isolated transaction frame (including plugin
   `deriveCommands`, dependent recomputation, hidden resets, and `visibilityChanges`), builds the
   resulting `ChangeSet` without writing to `blackboard`, and rolls back the frame completely in
   `finally`. `preview()` does not consume `idGenerator`, leak `rowKeySeq`, mutate `visibilityCache`,
   emit to subscribers or `EngineHistory`, invoke plugin `afterTransaction`, emit `onTrace`, or
   cancel in-flight async validations. Calling `preview()` during `emit()` throws
   `REENTRANT_TRANSACTION`, and calling it inside an active transaction throws
-  `EAV_TRANSACTION_ALREADY_ACTIVE`.
+  `WT_TRANSACTION_ALREADY_ACTIVE`.
 
 ### 4.13 Structured evaluation diagnostics and trace hook
 
@@ -408,25 +408,25 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
 | `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
-| `EAV_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
-| `EAV_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
-| `EAV_RECOMPILE_INSIDE_BATCH` | `EavEngine.compile()` is called while a `batch()` transaction is open. |
-| `EAV_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
-| `EAV_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
-| `EAV_SCHEMA_VERSION_MISMATCH` | `importState()` receives a snapshot whose defined `schemaVersion` differs from `engine.getSchemaVersion()` without `{ allowSchemaVersionMismatch: true }`. |
-| `EAV_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `EavEngine.preview()` is called while a transaction is active. |
-| `EAV_NO_ACTIVE_TRANSACTION` | Transaction operation is called without an active transaction. |
-| `EAV_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |
-| `EAV_REGISTRY_FROZEN` | A function is registered after `compile()` froze the function registry. |
-| `EAV_DUPLICATE_FUNCTION` | A function name is registered twice. |
-| `EAV_INVALID_VALIDATOR_NAME` | A custom validator is registered with an empty name. |
-| `EAV_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
-| `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
-| `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option. |
-| `EAV_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
-| `EAV_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
-| `EAV_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
-| `EAV_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or `preview()`. |
+| `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
+| `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
+| `WT_RECOMPILE_INSIDE_BATCH` | `WtEngine.compile()` is called while a `batch()` transaction is open. |
+| `WT_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
+| `WT_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
+| `WT_SCHEMA_VERSION_MISMATCH` | `importState()` receives a snapshot whose defined `schemaVersion` differs from `engine.getSchemaVersion()` without `{ allowSchemaVersionMismatch: true }`. |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `WtEngine.preview()` is called while a transaction is active. |
+| `WT_NO_ACTIVE_TRANSACTION` | Transaction operation is called without an active transaction. |
+| `WT_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |
+| `WT_REGISTRY_FROZEN` | A function is registered after `compile()` froze the function registry. |
+| `WT_DUPLICATE_FUNCTION` | A function name is registered twice. |
+| `WT_INVALID_VALIDATOR_NAME` | A custom validator is registered with an empty name. |
+| `WT_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
+| `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
+| `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option. |
+| `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
+| `WT_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
+| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
+| `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or `preview()`. |
 
 ## 5. Working agreements
 
@@ -442,7 +442,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
   (`apps/edge/rules-api`).
 - Packaging: `scripts/verify-pack.mjs` checks package exports, the React stylesheet export, the
   absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It also
-  packs `@aliifsoftware/eav-core`, installs the tarball in an isolated temporary directory, and runs
+  packs `@welltaut/core`, installs the tarball in an isolated temporary directory, and runs
   a consumer smoke check there. React and Angular keep in-repo smoke checks because of their peer
   dependencies.
 - Docs: when a contract changes, update `API.md`, `docs`, and `CHANGELOG.md` in the same change.

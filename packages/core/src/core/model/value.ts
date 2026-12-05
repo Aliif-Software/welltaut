@@ -50,15 +50,15 @@ export interface FieldVisibilityRule {
   readonly onHide: HiddenValueBehavior;
 }
 
-export interface EavField {
+export interface WtField {
   value?: EngineValue;
   rule?: string;
   precision?: PrecisionMode;
   validations?: FieldValidationRule[];
   visibility?: FieldVisibilityRule;
   collection?: {
-    itemSchema: Record<string, EavField>;
+    itemSchema: Record<string, WtField>;
   };
 }
 
-export type EavSchema = Record<string, EavField>;
+export type WtSchema = Record<string, WtField>;

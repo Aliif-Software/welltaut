@@ -1,5 +1,5 @@
 import { AstNodeType, ErrorCode } from '../constants';
-import { EavProtocolError } from '../core/errors';
+import { WtProtocolError } from '../core/errors';
 import { ASTNode } from '../parser/ast';
 
 export interface IDependencyGraph {
@@ -580,7 +580,7 @@ export class DependencyGraph implements IDependencyGraph {
     }
 
     if (result.length !== affected.size) {
-      throw new EavProtocolError(
+      throw new WtProtocolError(
         ErrorCode.CompileCycleDetected,
         'Cycle detected in dependency graph',
       );

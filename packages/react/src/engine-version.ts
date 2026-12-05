@@ -1,12 +1,12 @@
 import type {
   ChangeSet,
   CollectionRowEntry,
-  EavEngine,
-  EavValidation,
+  WtEngine,
+  WtValidation,
   EngineValue,
   FieldSlice,
   ValidationResult,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';
 
 export interface EngineStoreSnapshot {
   readonly version: number;
@@ -14,7 +14,7 @@ export interface EngineStoreSnapshot {
   readonly validations: readonly ValidationResult[];
 }
 
-export interface EavCollectionRow {
+export interface WtCollectionRow {
   readonly key: string;
   readonly index: number;
   readonly path: string;
@@ -26,12 +26,12 @@ const EMPTY_STORE_SNAPSHOT: EngineStoreSnapshot = Object.freeze({
   validations: Object.freeze([]),
 });
 
-const engineVersions = new WeakMap<EavEngine, number>();
-const lastEngineChangeSets = new WeakMap<EavEngine, ChangeSet>();
-const engineStoreSnapshots = new WeakMap<EavEngine, EngineStoreSnapshot>();
-const engineNotifiers = new WeakMap<EavEngine, Set<() => void>>();
-const engineValidations = new WeakMap<EavEngine, EavValidation>();
-const bareFieldSlices = new WeakMap<EavEngine, Map<string, FieldSlice>>();
+const engineVersions = new WeakMap<WtEngine, number>();
+const lastEngineChangeSets = new WeakMap<WtEngine, ChangeSet>();
+const engineStoreSnapshots = new WeakMap<WtEngine, EngineStoreSnapshot>();
+const engineNotifiers = new WeakMap<WtEngine, Set<() => void>>();
+const engineValidations = new WeakMap<WtEngine, WtValidation>();
+const bareFieldSlices = new WeakMap<WtEngine, Map<string, FieldSlice>>();
 interface FieldSubscriptionHub {
   readonly byPath: Map<string, Set<() => void>>;
   totalListeners: number;
@@ -42,22 +42,22 @@ interface FieldSubscriptionHub {
 }
 
 const fieldSubscriptionHubs = new WeakMap<
-  EavEngine,
-  Map<EavValidation | null, FieldSubscriptionHub>
+  WtEngine,
+  Map<WtValidation | null, FieldSubscriptionHub>
 >();
 const collectionRowSnapshots = new WeakMap<
-  EavEngine,
+  WtEngine,
   Map<
     string,
-    { readonly source: readonly CollectionRowEntry[]; readonly rows: readonly EavCollectionRow[] }
+    { readonly source: readonly CollectionRowEntry[]; readonly rows: readonly WtCollectionRow[] }
   >
 >();
 
-export function registerEngineValidation(engine: EavEngine, validation: EavValidation): void {
+export function registerEngineValidation(engine: WtEngine, validation: WtValidation): void {
   engineValidations.set(engine, validation);
 }
 
-export function getRegisteredValidation(engine: EavEngine): EavValidation | undefined {
+export function getRegisteredValidation(engine: WtEngine): WtValidation | undefined {
   return engineValidations.get(engine);
 }
 
@@ -74,9 +74,9 @@ function cloneBareValue(value: EngineValue): EngineValue {
 }
 
 export function getEngineFieldSlice(
-  engine: EavEngine,
+  engine: WtEngine,
   path: string,
-  validation?: EavValidation,
+  validation?: WtValidation,
 ): FieldSlice {
   const activeValidation = validation ?? engineValidations.get(engine);
   if (activeValidation) {
@@ -118,7 +118,7 @@ export function hasChangeSetEntries(changeSet: ChangeSet | null): boolean {
 }
 
 /** Bump an engine's version, ignoring duplicate emissions of the same ChangeSet. */
-export function bumpEngineVersion(engine: EavEngine, changeSet?: ChangeSet): void {
+export function bumpEngineVersion(engine: WtEngine, changeSet?: ChangeSet): void {
   if (changeSet) {
     if (engineStoreSnapshots.get(engine)?.changeSet === changeSet) return;
     lastEngineChangeSets.set(engine, changeSet);
@@ -127,7 +127,7 @@ export function bumpEngineVersion(engine: EavEngine, changeSet?: ChangeSet): voi
   engineVersions.set(engine, previous + 1);
 }
 
-export function registerEngineNotifier(engine: EavEngine, listener: () => void): () => void {
+export function registerEngineNotifier(engine: WtEngine, listener: () => void): () => void {
   let listeners = engineNotifiers.get(engine);
   if (!listeners) {
     listeners = new Set();
@@ -139,14 +139,14 @@ export function registerEngineNotifier(engine: EavEngine, listener: () => void):
   };
 }
 
-export function notifyEngineListeners(engine: EavEngine): void {
+export function notifyEngineListeners(engine: WtEngine): void {
   const listeners = engineNotifiers.get(engine);
   if (!listeners) return;
   for (const listener of Array.from(listeners)) listener();
 }
 
 /** Optional external-store helper for state ChangeSet subscriptions. */
-export function subscribeEngine(engine: EavEngine, onStoreChange: () => void): () => void {
+export function subscribeEngine(engine: WtEngine, onStoreChange: () => void): () => void {
   return engine.subscribe((changeSet) => {
     bumpEngineVersion(engine, changeSet);
     onStoreChange();
@@ -198,8 +198,8 @@ function notifyPathListeners(hub: FieldSubscriptionHub, path: string): void {
 }
 
 function getOrCreateFieldHub(
-  engine: EavEngine,
-  activeValidation: EavValidation | undefined,
+  engine: WtEngine,
+  activeValidation: WtValidation | undefined,
 ): FieldSubscriptionHub {
   let byValidation = fieldSubscriptionHubs.get(engine);
   if (!byValidation) {
@@ -269,10 +269,10 @@ function getOrCreateFieldHub(
  * dirty paths in O(|changed|) instead of fanning out across all mounted fields.
  */
 export function subscribeEngineField(
-  engine: EavEngine,
+  engine: WtEngine,
   path: string,
   onStoreChange: () => void,
-  validation?: EavValidation,
+  validation?: WtValidation,
 ): () => void {
   const activeValidation = validation ?? engineValidations.get(engine);
   const hub = getOrCreateFieldHub(engine, activeValidation);
@@ -309,7 +309,7 @@ export function subscribeEngineField(
 }
 
 /** Subscribes to state changes and schema compiles for collection structure consumers. */
-export function subscribeEngineStructure(engine: EavEngine, onStoreChange: () => void): () => void {
+export function subscribeEngineStructure(engine: WtEngine, onStoreChange: () => void): () => void {
   const unsubState = subscribeEngine(engine, onStoreChange);
   const unsubCompile = engine.subscribeToCompiles(() => {
     onStoreChange();
@@ -320,22 +320,22 @@ export function subscribeEngineStructure(engine: EavEngine, onStoreChange: () =>
   };
 }
 
-export function getEngineSnapshot(engine: EavEngine): number {
+export function getEngineSnapshot(engine: WtEngine): number {
   return engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
 }
 
-export function getEngineStoreSnapshot(engine: EavEngine): EngineStoreSnapshot {
+export function getEngineStoreSnapshot(engine: WtEngine): EngineStoreSnapshot {
   return engineStoreSnapshots.get(engine) ?? EMPTY_STORE_SNAPSHOT;
 }
 
-export function getLastEngineChangeSet(engine: EavEngine): ChangeSet | null {
+export function getLastEngineChangeSet(engine: WtEngine): ChangeSet | null {
   return lastEngineChangeSets.get(engine) ?? getEngineStoreSnapshot(engine).changeSet;
 }
 
 export function publishEngineStoreSnapshot(
-  engine: EavEngine,
+  engine: WtEngine,
   changeSet: ChangeSet | null,
-  validation?: EavValidation,
+  validation?: WtValidation,
 ): EngineStoreSnapshot {
   if (changeSet === null) {
     lastEngineChangeSets.delete(engine);
@@ -357,8 +357,8 @@ export function publishEngineStoreSnapshot(
 
 /** Updates validations in the store snapshot without bumping state version or changing ChangeSet. */
 export function publishValidationStoreSnapshot(
-  engine: EavEngine,
-  validation?: EavValidation,
+  engine: WtEngine,
+  validation?: WtValidation,
 ): EngineStoreSnapshot {
   const previous = engineStoreSnapshots.get(engine) ?? EMPTY_STORE_SNAPSHOT;
   const activeValidation = validation ?? engineValidations.get(engine);
@@ -372,9 +372,9 @@ export function publishValidationStoreSnapshot(
 }
 
 export function publishIfUnpublishedChange(
-  engine: EavEngine,
+  engine: WtEngine,
   changeSet: ChangeSet,
-  validation?: EavValidation,
+  validation?: WtValidation,
 ): void {
   if (!hasChangeSetEntries(changeSet)) return;
   if (engineStoreSnapshots.get(engine)?.changeSet === changeSet) return;
@@ -388,9 +388,9 @@ export function publishIfUnpublishedChange(
  * renders.
  */
 export function getCachedCollectionRows(
-  engine: EavEngine,
+  engine: WtEngine,
   collectionPath: string,
-): readonly EavCollectionRow[] {
+): readonly WtCollectionRow[] {
   const coreRows = engine.getCollectionRows(collectionPath);
   let byPath = collectionRowSnapshots.get(engine);
   if (!byPath) {
@@ -401,7 +401,7 @@ export function getCachedCollectionRows(
   if (cached && cached.source === coreRows) {
     return cached.rows;
   }
-  const rows: readonly EavCollectionRow[] = Object.freeze(
+  const rows: readonly WtCollectionRow[] = Object.freeze(
     coreRows.map((row) =>
       Object.freeze({
         key: row.key,

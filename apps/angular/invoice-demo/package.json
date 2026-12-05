@@ -1,5 +1,5 @@
 {
-  "name": "@aliifsoftware/angular-invoice-demo",
+  "name": "@welltaut/angular-invoice-demo",
   "private": true,
   "scripts": {
     "start": "ng serve",
@@ -12,8 +12,8 @@
     "check": "pnpm run lint && pnpm run format:check && pnpm run build"
   },
   "dependencies": {
-    "@aliifsoftware/eav-angular": "workspace:*",
-    "@aliifsoftware/eav-core": "workspace:*",
+    "@welltaut/angular": "workspace:*",
+    "@welltaut/core": "workspace:*",
     "@angular/common": "^22.3.0",
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",

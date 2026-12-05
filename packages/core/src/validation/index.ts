@@ -1,4 +1,4 @@
-export { EavValidation } from './eav-validation';
+export { WtValidation } from './wt-validation';
 export type {
   AsyncValidationSource,
   CustomValidatorFn,
@@ -6,7 +6,7 @@ export type {
   ValidationMessage,
   ValidationResult,
   ValidationSummary,
-} from './eav-validation';
+} from './wt-validation';
 export {
   AsyncValidationService,
   createRemoteValidator,
