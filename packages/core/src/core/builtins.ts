@@ -1,4 +1,4 @@
-import { DateConstant, EngineLimit, ErrorCode } from '../constants';
+import { AstNodeType, DateConstant, EngineLimit, ErrorCode } from '../constants';
 import type { ASTNode } from '../parser/ast';
 import { roundDecimal } from '../precision/decimal';
 import {
@@ -20,7 +20,7 @@ function valueAt(args: readonly EngineValue[], index: number): EngineValue {
 function nodeAt(args: readonly ASTNode[], index: number): ASTNode {
   const node = args[index];
   if (node === undefined) {
-    return { type: 'Literal', value: null };
+    return { type: AstNodeType.Literal, value: null };
   }
   return node;
 }
@@ -73,7 +73,7 @@ export const absDefinition: FunctionDefinition = {
   arity: { kind: ArityKind.Exact, count: 1 },
   evaluate: (args) => {
     const x = valueAt(args, 0);
-    if (typeof x !== 'number') return typeMismatch('ABS', x, 'number');
+    if (typeof x !== 'number') return typeMismatch(FunctionName.Abs, x, 'number');
     return numericResult(Math.abs(x));
   },
 };
@@ -278,7 +278,7 @@ export const sqrtDefinition: FunctionDefinition = {
   arity: { kind: ArityKind.Exact, count: 1 },
   evaluate: (args) => {
     const x = valueAt(args, 0);
-    if (typeof x !== 'number') return typeMismatch('SQRT', x, 'number');
+    if (typeof x !== 'number') return typeMismatch(FunctionName.Sqrt, x, 'number');
     if (x < 0) {
       return {
         ok: false,
@@ -338,7 +338,7 @@ export const ceilDefinition: FunctionDefinition = {
   arity: { kind: ArityKind.Exact, count: 1 },
   evaluate: (args) => {
     const x = valueAt(args, 0);
-    if (typeof x !== 'number') return typeMismatch('CEIL', x, 'number');
+    if (typeof x !== 'number') return typeMismatch(FunctionName.Ceil, x, 'number');
     return numericResult(Math.ceil(x));
   },
 };
@@ -349,7 +349,7 @@ export const floorDefinition: FunctionDefinition = {
   arity: { kind: ArityKind.Exact, count: 1 },
   evaluate: (args) => {
     const x = valueAt(args, 0);
-    if (typeof x !== 'number') return typeMismatch('FLOOR', x, 'number');
+    if (typeof x !== 'number') return typeMismatch(FunctionName.Floor, x, 'number');
     return numericResult(Math.floor(x));
   },
 };
@@ -520,6 +520,169 @@ export const trimDefinition: FunctionDefinition = {
   },
 };
 
+const MAX_MATCH_PATTERN_LENGTH = 200;
+const MAX_MATCH_QUANTIFIER_BOUND = 100;
+
+interface RegexGroupFrame {
+  hasQuantifier: boolean;
+  hasAlternation: boolean;
+  isLookaround: boolean;
+}
+
+function readBraceQuantifier(
+  pattern: string,
+  start: number,
+): { readonly end: number; readonly max: number; readonly repeating: boolean } | null {
+  if (pattern[start] !== '{') return null;
+  const isAsciiDigit = (char: string | undefined): boolean =>
+    char !== undefined && char >= '0' && char <= '9';
+  let cursor = start + 1;
+  const minStart = cursor;
+  while (cursor < pattern.length && isAsciiDigit(pattern[cursor])) {
+    cursor += 1;
+  }
+  if (cursor === minStart) return null;
+  const minVal = Number(pattern.slice(minStart, cursor));
+  let maxVal = minVal;
+  if (pattern[cursor] === ',') {
+    cursor += 1;
+    const maxStart = cursor;
+    while (cursor < pattern.length && isAsciiDigit(pattern[cursor])) {
+      cursor += 1;
+    }
+    maxVal =
+      cursor === maxStart ? Number.POSITIVE_INFINITY : Number(pattern.slice(maxStart, cursor));
+  }
+  if (pattern[cursor] !== '}') return null;
+  if (
+    minVal > MAX_MATCH_QUANTIFIER_BOUND ||
+    (Number.isFinite(maxVal) && maxVal > MAX_MATCH_QUANTIFIER_BOUND)
+  ) {
+    return { end: cursor, max: Number.POSITIVE_INFINITY, repeating: true };
+  }
+  return { end: cursor, max: maxVal, repeating: maxVal > 1 };
+}
+
+function consumeQuantifierAfter(
+  pattern: string,
+  index: number,
+): { readonly nextIndex: number; readonly repeating: boolean; readonly tooLarge: boolean } | null {
+  const ch = pattern[index];
+  if (ch === '+' || ch === '*') {
+    const lazy = pattern[index + 1] === '?' ? 1 : 0;
+    return { nextIndex: index + 1 + lazy, repeating: true, tooLarge: false };
+  }
+  if (ch === '?') {
+    const lazy = pattern[index + 1] === '?' ? 1 : 0;
+    return { nextIndex: index + 1 + lazy, repeating: false, tooLarge: false };
+  }
+  if (ch === '{') {
+    const brace = readBraceQuantifier(pattern, index);
+    if (!brace) return null;
+    const tooLarge = !Number.isFinite(brace.max) && pattern[brace.end - 1] !== ',';
+    const lazy = pattern[brace.end + 1] === '?' ? 1 : 0;
+    return { nextIndex: brace.end + 1 + lazy, repeating: brace.repeating, tooLarge };
+  }
+  return null;
+}
+
+/**
+ * Reject regex constructs known to trigger superlinear backtracking in JS RegExp engines: patterns
+ * longer than 200 chars, nested/repeated groups containing quantifiers or alternations,
+ * backreferences, quantified lookarounds, and brace bounds over 100.
+ */
+function isSafeRegexPattern(pattern: string): boolean {
+  if (pattern.length > MAX_MATCH_PATTERN_LENGTH) return false;
+  const stack: RegexGroupFrame[] = [
+    { hasQuantifier: false, hasAlternation: false, isLookaround: false },
+  ];
+  let inCharClass = false;
+  let lastWasQuantified = false;
+
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      const next = pattern[i + 1];
+      if (next === undefined) return false;
+      if (!inCharClass && ((next >= '1' && next <= '9') || next === 'k')) {
+        return false;
+      }
+      i += 1;
+      lastWasQuantified = false;
+      continue;
+    }
+    if (inCharClass) {
+      if (ch === ']') {
+        inCharClass = false;
+        lastWasQuantified = false;
+      }
+      continue;
+    }
+    if (ch === '[') {
+      inCharClass = true;
+      lastWasQuantified = false;
+      continue;
+    }
+    if (ch === '(') {
+      let isLookaround = false;
+      if (pattern[i + 1] === '?') {
+        const mod = pattern[i + 2];
+        const mod2 = pattern[i + 3];
+        if (mod === '=' || mod === '!' || (mod === '<' && (mod2 === '=' || mod2 === '!'))) {
+          isLookaround = true;
+        }
+      }
+      stack.push({ hasQuantifier: false, hasAlternation: false, isLookaround });
+      lastWasQuantified = false;
+      continue;
+    }
+    if (ch === ')') {
+      if (stack.length <= 1) return false;
+      const closed = stack.pop();
+      const parent = stack[stack.length - 1];
+      if (!closed || !parent) return false;
+      const quant = consumeQuantifierAfter(pattern, i + 1);
+      if (quant) {
+        if (quant.tooLarge) return false;
+        if (closed.isLookaround) return false;
+        if (quant.repeating && (closed.hasQuantifier || closed.hasAlternation)) {
+          return false;
+        }
+        if (quant.repeating) {
+          parent.hasQuantifier = true;
+        }
+        i = quant.nextIndex - 1;
+        lastWasQuantified = true;
+      } else {
+        if (closed.hasQuantifier) {
+          parent.hasQuantifier = true;
+        }
+        lastWasQuantified = false;
+      }
+      continue;
+    }
+    if (ch === '|') {
+      const top = stack[stack.length - 1];
+      if (top) top.hasAlternation = true;
+      lastWasQuantified = false;
+      continue;
+    }
+    const quant = consumeQuantifierAfter(pattern, i);
+    if (quant) {
+      if (quant.tooLarge || lastWasQuantified) return false;
+      if (quant.repeating) {
+        const top = stack[stack.length - 1];
+        if (top) top.hasQuantifier = true;
+      }
+      i = quant.nextIndex - 1;
+      lastWasQuantified = true;
+      continue;
+    }
+    lastWasQuantified = false;
+  }
+  return !inCharClass && stack.length === 1;
+}
+
 export const matchDefinition: FunctionDefinition = {
   name: FunctionName.Match,
   mode: FunctionMode.Eager,
@@ -533,7 +696,7 @@ export const matchDefinition: FunctionDefinition = {
         error: { code: ErrorCode.EvalTypeMismatch, message: 'MATCH expected two strings' },
       };
     }
-    if (pattern.length > 200 || /\([^)]*[+*][^)]*\)[+*]/.test(pattern)) {
+    if (!isSafeRegexPattern(pattern)) {
       return {
         ok: false,
         error: { code: ErrorCode.EvalInvalidArgument, message: 'MATCH received an unsafe pattern' },

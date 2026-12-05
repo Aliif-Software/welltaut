@@ -1,6 +1,7 @@
 import {
   CommandType,
   ErrorCode,
+  FieldMetadataKey,
   ResetMode,
   ResetScope,
   TransactionConstant,
@@ -21,6 +22,19 @@ import {
 } from './model';
 import type { CompiledField } from './visibility-runtime';
 
+export function setOwnProperty<T>(target: Record<string, T>, key: string, value: T): void {
+  if (key === '__proto__') {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    return;
+  }
+  target[key] = value;
+}
+
 export interface RemovedFieldSnapshot {
   readonly path: string;
   readonly field: WtField;
@@ -39,6 +53,7 @@ export type StructuralUndoOp =
       readonly addedPaths: string[];
       readonly prevMaxIndex: number | undefined;
       readonly prevRowKeySeq: number;
+      didRegisterRow: boolean;
     }
   | {
       readonly kind: 'remove';
@@ -134,18 +149,21 @@ export function recordFrameRowBaseline(
  * `batch()` and `preview()` frames.
  */
 export class TransactionFrameManager {
-  private pendingContext: Record<string, ValueNode> = {};
+  private pendingContext: Record<string, ValueNode> = Object.create(null) as Record<
+    string,
+    ValueNode
+  >;
   private readonly pendingDeletedPaths = new Set<string>();
   private readonly frames: TransactionFrameSavepoint[] = [];
 
   clearAll(): void {
-    this.pendingContext = {};
+    this.pendingContext = Object.create(null) as Record<string, ValueNode>;
     this.pendingDeletedPaths.clear();
     this.frames.length = 0;
   }
 
   clearPending(): void {
-    this.pendingContext = {};
+    this.pendingContext = Object.create(null) as Record<string, ValueNode>;
     this.pendingDeletedPaths.clear();
   }
 
@@ -171,11 +189,11 @@ export class TransactionFrameManager {
   }
 
   readPendingNode(path: string): ValueNode | undefined {
-    return this.pendingContext[path];
+    return Object.hasOwn(this.pendingContext, path) ? this.pendingContext[path] : undefined;
   }
 
   hasPendingValue(path: string): boolean {
-    return path in this.pendingContext;
+    return Object.hasOwn(this.pendingContext, path);
   }
 
   isPendingDeleted(path: string): boolean {
@@ -190,7 +208,9 @@ export class TransactionFrameManager {
     const frame = this.currentFrame();
     if (frame) {
       if (!frame.pendingContextUndo.has(path)) {
-        const prev = this.pendingContext[path];
+        const prev = Object.hasOwn(this.pendingContext, path)
+          ? this.pendingContext[path]
+          : undefined;
         frame.pendingContextUndo.set(path, prev ? cloneNode(prev) : undefined);
       }
       if (!frame.pendingDeletedUndo.has(path)) {
@@ -205,7 +225,9 @@ export class TransactionFrameManager {
     const frame = this.currentFrame();
     if (frame) {
       if (!frame.pendingContextUndo.has(path)) {
-        const prev = this.pendingContext[path];
+        const prev = Object.hasOwn(this.pendingContext, path)
+          ? this.pendingContext[path]
+          : undefined;
         frame.pendingContextUndo.set(path, prev ? cloneNode(prev) : undefined);
       }
       if (!frame.pendingDeletedUndo.has(path)) {
@@ -498,8 +520,8 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       if (applyToBlackboard) {
         this.blackboard.set(path, node);
       }
-      if (node.kind === 'value') changes[path] = cloneValue(node.value);
-      else errors[path] = cloneEvalError(node.error);
+      if (node.kind === 'value') setOwnProperty(changes, path, cloneValue(node.value));
+      else setOwnProperty(errors, path, cloneEvalError(node.error));
     }
     if (applyToBlackboard) {
       for (const path of frame.deletedPaths) this.blackboard.delete(path);
@@ -559,7 +581,10 @@ export class TransactionCoordinator implements ITransactionCoordinator {
         this.handleReset(command);
         break;
       case CommandType.PatchMetadata:
-        if (command.payload.value !== undefined) {
+        if (
+          Object.hasOwn(command.payload, FieldMetadataKey.Value) &&
+          command.payload.value !== undefined
+        ) {
           const schema = this.getSchema?.();
           const schemaField =
             schema && Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
@@ -568,6 +593,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
               kind: 'value',
               value: cloneValue(command.payload.value),
             });
+            this.deletedPaths().delete(command.path);
           }
         }
         break;

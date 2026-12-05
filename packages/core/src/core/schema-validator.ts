@@ -83,7 +83,7 @@ export function canonicalizeItemDependencies(
 
 /** Check whether a dependency identifier resolves in a schema or nested collection itemSchema. */
 export function resolveDependencyInSchema(dep: string, schema: WtSchema): boolean {
-  if (schema[dep]) return true;
+  if (Object.hasOwn(schema, dep)) return true;
 
   let fields: Record<string, WtField> = schema;
   const parts = dep.split('.');
@@ -95,13 +95,14 @@ export function resolveDependencyInSchema(dep: string, schema: WtSchema): boolea
 
     if (collectionMatch) {
       const collectionName = collectionMatch[1];
-      if (!collectionName) return false;
+      if (!collectionName || !Object.hasOwn(fields, collectionName)) return false;
       const collectionField = fields[collectionName];
       if (!collectionField?.collection?.itemSchema) return false;
       fields = collectionField.collection.itemSchema;
       continue;
     }
 
+    if (!Object.hasOwn(fields, part)) return false;
     const field = fields[part];
     if (!field) return false;
     if (i === parts.length - 1) return true;
@@ -113,7 +114,64 @@ export function resolveDependencyInSchema(dep: string, schema: WtSchema): boolea
   return true;
 }
 
-function validateFieldStructure(path: string, field: WtField): void {
+const FORBIDDEN_PROTO_KEY = '__proto__';
+const SIMPLE_IDENTIFIER_REGEX = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+export function hasForbiddenProtoSegment(path: string): boolean {
+  if (path === FORBIDDEN_PROTO_KEY) return true;
+  return path.split('.').some((segment) => {
+    const base = segment.replace(/\[[^\]]*\]/g, '');
+    return base === FORBIDDEN_PROTO_KEY;
+  });
+}
+
+function validateFieldExpressionsSyntax(path: string, field: WtField, parser: Parser): void {
+  if (field.rule !== undefined) {
+    if (typeof field.rule !== 'string' || field.rule.trim() === '') {
+      throw new WtProtocolError(
+        ErrorCode.CompileInvalidSyntax,
+        `COMPILE_INVALID_SYNTAX: Empty rule at path "${path}"`,
+      );
+    }
+    const parsed = parser.parse(field.rule);
+    if (!parsed.ok) {
+      throw new WtProtocolError(
+        ErrorCode.CompileInvalidSyntax,
+        `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parsed.error.message}`,
+      );
+    }
+  }
+  if (field.visibility?.rule !== undefined && field.visibility.rule.trim() !== '') {
+    const parsed = parser.parse(field.visibility.rule);
+    if (!parsed.ok) {
+      throw new WtProtocolError(
+        ErrorCode.CompileInvalidSyntax,
+        `COMPILE_INVALID_SYNTAX: Invalid visibility rule at "${path}": ${parsed.error.message}`,
+      );
+    }
+  }
+  if (field.validations !== undefined) {
+    for (const validation of field.validations) {
+      if (typeof validation.rule !== 'string' || validation.rule.trim() === '') continue;
+      if (SIMPLE_IDENTIFIER_REGEX.test(validation.rule.trim())) continue;
+      const parsed = parser.parse(validation.rule);
+      if (!parsed.ok) {
+        throw new WtProtocolError(
+          ErrorCode.CompileInvalidSyntax,
+          `COMPILE_INVALID_SYNTAX: Invalid validation rule at "${path}": ${parsed.error.message}`,
+        );
+      }
+    }
+  }
+}
+
+function validateFieldStructure(path: string, field: WtField, parser: Parser): void {
+  if (hasForbiddenProtoSegment(path)) {
+    throw new WtProtocolError(
+      ErrorCode.CompileInvalidMetadata,
+      `COMPILE_INVALID_METADATA: Forbidden prototype key in field path "${path}"`,
+    );
+  }
   if (!field.collection) return;
   if (field.value !== undefined || field.rule !== undefined) {
     throw new WtProtocolError(
@@ -123,7 +181,9 @@ function validateFieldStructure(path: string, field: WtField): void {
   }
   if (!field.collection.itemSchema) return;
   for (const [itemKey, itemField] of Object.entries(field.collection.itemSchema)) {
-    validateFieldStructure(`${path}[*].${itemKey}`, itemField);
+    const itemPath = `${path}[*].${itemKey}`;
+    validateFieldStructure(itemPath, itemField, parser);
+    validateFieldExpressionsSyntax(itemPath, itemField, parser);
   }
 }
 
@@ -136,7 +196,7 @@ export function validateSchemaDefinition(
   const fieldPaths = new Set(Object.keys(schema));
 
   for (const [path, field] of Object.entries(schema)) {
-    validateFieldStructure(path, field);
+    validateFieldStructure(path, field, parser);
     if (field.rule !== undefined) {
       if (field.rule === '' || field.rule.trim() === '') {
         throw new WtProtocolError(
@@ -183,11 +243,18 @@ const VALID_HIDDEN_BEHAVIORS = new Set<string>(Object.values(HiddenValueBehavior
 const VALID_PRECISION_MODES = new Set<string>(Object.values(PrecisionMode));
 const VALID_VALIDATION_SEVERITIES = new Set<string>(['error', 'warning']);
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
-function isValidEngineValue(value: unknown): value is EngineValue {
+function isValidEngineValue(
+  value: unknown,
+  visited: Set<readonly unknown[]> = new Set(),
+): value is EngineValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
     return true;
   }
@@ -195,12 +262,20 @@ function isValidEngineValue(value: unknown): value is EngineValue {
     return Number.isFinite(value);
   }
   if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      if (!(i in value) || !isValidEngineValue(value[i])) {
-        return false;
-      }
+    if (visited.has(value)) {
+      return false;
     }
-    return true;
+    visited.add(value);
+    try {
+      for (let i = 0; i < value.length; i++) {
+        if (!(i in value) || !isValidEngineValue(value[i], visited)) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      visited.delete(value);
+    }
   }
   return false;
 }
@@ -224,6 +299,12 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
     throw new WtProtocolError(
       ErrorCode.InvalidCommand,
       `Command "${commandType}" requires a non-empty string path`,
+    );
+  }
+  if (hasForbiddenProtoSegment(path)) {
+    throw new WtProtocolError(
+      ErrorCode.InvalidCommand,
+      `Command "${commandType}" cannot target forbidden prototype path "${path}"`,
     );
   }
 
@@ -358,6 +439,7 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
         }
       }
       if (
+        Object.hasOwn(payload, FieldMetadataKey.Value) &&
         payload[FieldMetadataKey.Value] !== undefined &&
         !isValidEngineValue(payload[FieldMetadataKey.Value])
       ) {
@@ -369,8 +451,10 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
       const existingField = Object.hasOwn(schema, path) ? schema[path] : undefined;
       if (
         existingField?.collection !== undefined &&
-        (payload[FieldMetadataKey.Value] !== undefined ||
-          payload[FieldMetadataKey.Rule] !== undefined)
+        ((Object.hasOwn(payload, FieldMetadataKey.Value) &&
+          payload[FieldMetadataKey.Value] !== undefined) ||
+          (Object.hasOwn(payload, FieldMetadataKey.Rule) &&
+            payload[FieldMetadataKey.Rule] !== undefined))
       ) {
         throw new WtProtocolError(
           ErrorCode.InvalidCommand,
@@ -545,7 +629,16 @@ export function cloneField(field: WtField): WtField {
 export function cloneSchema(schema: WtSchema): WtSchema {
   const clone: WtSchema = {};
   for (const [path, field] of Object.entries(schema)) {
-    clone[path] = cloneField(field);
+    if (path === FORBIDDEN_PROTO_KEY) {
+      Object.defineProperty(clone, path, {
+        value: cloneField(field),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    } else {
+      clone[path] = cloneField(field);
+    }
   }
   return clone;
 }
@@ -627,7 +720,17 @@ export function createReadOnlyBlackboardView(
     snapshot: () => {
       const snapshot: Record<string, ValueNode> = {};
       for (const [path, node] of Object.entries(blackboard.snapshot())) {
-        snapshot[path] = freezeClonedValueNode(cloneNode(node));
+        const frozen = freezeClonedValueNode(cloneNode(node));
+        if (path === FORBIDDEN_PROTO_KEY) {
+          Object.defineProperty(snapshot, path, {
+            value: frozen,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        } else {
+          snapshot[path] = frozen;
+        }
       }
       return Object.freeze(snapshot);
     },

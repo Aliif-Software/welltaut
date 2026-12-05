@@ -156,7 +156,7 @@ export class AsyncValidationService {
           .catch((error) => {
             if (
               pendingEntry.finalized ||
-              this.isCancellationError(error) ||
+              (error instanceof Error && error.message === 'Validation superseded') ||
               abortController.signal.aborted ||
               !this.isCurrentEpoch(path, epoch)
             ) {
@@ -231,7 +231,11 @@ export class AsyncValidationService {
           });
         }
       } catch (error) {
-        if (this.isCancellationError(error) || abortController.signal.aborted) {
+        if (
+          abortController.signal.aborted ||
+          !this.isCurrentRequest(path, epoch) ||
+          (error instanceof Error && error.message === 'Validation superseded')
+        ) {
           return null;
         }
         errors.push({
@@ -389,17 +393,6 @@ export class AsyncValidationService {
     return createValidResult(path);
   }
 
-  private isCancellationError(error: unknown): boolean {
-    if (!(error instanceof Error)) {
-      return false;
-    }
-    return (
-      error.message === 'Validation superseded' ||
-      error.message === 'Validation aborted' ||
-      error.name === 'AbortError'
-    );
-  }
-
   private isCurrentRequest(path: string, epoch: number): boolean {
     const current = this.pendingValidations.get(path);
     return Boolean(
@@ -430,35 +423,61 @@ export const createRemoteValidator = (
   return async ({ path, value, signal }) => {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    let combinedController: AbortController | null = null;
+    let onExternalAbort: (() => void) | null = null;
+    let onTimeoutAbort: (() => void) | null = null;
+    let requestSignal: AbortSignal;
+
+    if (typeof AbortSignal.any === 'function') {
+      requestSignal = AbortSignal.any([signal, controller.signal]);
+    } else {
+      combinedController = new AbortController();
+      const abortCombined = () => combinedController?.abort();
+      onExternalAbort = abortCombined;
+      onTimeoutAbort = abortCombined;
+      if (signal.aborted || controller.signal.aborted) {
+        combinedController.abort();
+      } else {
+        signal.addEventListener('abort', onExternalAbort, { once: true });
+        controller.signal.addEventListener('abort', onTimeoutAbort, { once: true });
+      }
+      requestSignal = combinedController.signal;
+    }
 
     try {
       const response = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path, value }),
-        signal: AbortSignal.any ? AbortSignal.any([signal, controller.signal]) : signal,
+        signal: requestSignal,
       });
-
-      clearTimeout(timeoutId);
 
       if (!response.ok) {
         return { path, valid: false, message: 'Remote validation failed' };
       }
 
-      const result = await response.json();
+      const result = (await response.json()) as { valid: boolean; message?: string };
       return {
         path,
         valid: result.valid,
-        message: result.message,
+        ...(result.message !== undefined ? { message: result.message } : {}),
       };
     } catch (error) {
-      clearTimeout(timeoutId);
-
-      if (error instanceof Error && error.name === 'AbortError') {
+      if (signal.aborted) {
         throw new Error('Validation aborted');
       }
-
+      if (controller.signal.aborted) {
+        return { path, valid: false, message: 'Remote validation timed out' };
+      }
       return { path, valid: false, message: `Network error: ${error}` };
+    } finally {
+      clearTimeout(timeoutId);
+      if (onExternalAbort) {
+        signal.removeEventListener('abort', onExternalAbort);
+      }
+      if (onTimeoutAbort) {
+        controller.signal.removeEventListener('abort', onTimeoutAbort);
+      }
     }
   };
 };

@@ -11,7 +11,7 @@ import type {
   ImportStateOptions,
   ReadonlyBlackboard,
 } from './model';
-import { cloneCompiledField, cloneSchema } from './schema-validator';
+import { cloneCompiledField, cloneSchema, isPlainRecord } from './schema-validator';
 import {
   buildExportedState,
   collectAllPresentCollectionIndices,
@@ -112,6 +112,7 @@ export interface EngineStateIoHooks {
   recomputeCollectionDependents(collectionPath: string): void;
   restoreCollectionRows?(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void;
   markStateImported?(): void;
+  hasCurrentValue?(path: string): boolean;
 }
 
 export function exportEngineState(host: EngineStateIoHost): ExportedEngineState {
@@ -128,6 +129,88 @@ export function exportEngineState(host: EngineStateIoHost): ExportedEngineState 
   );
 }
 
+function assertValidImportedStateStructure(state: unknown): asserts state is ExportedEngineState {
+  if (!isPlainRecord(state)) {
+    throw new WtProtocolError(ErrorCode.InvalidCommand, 'Imported state must be a plain object');
+  }
+  if (state['version'] !== 1) {
+    throw new WtProtocolError(
+      ErrorCode.UnsupportedStateVersion,
+      `Unsupported state version: ${String(state['version'])}`,
+    );
+  }
+  if (state['schemaVersion'] !== undefined && typeof state['schemaVersion'] !== 'string') {
+    throw new WtProtocolError(
+      ErrorCode.InvalidCommand,
+      'Imported state "schemaVersion" must be a string when provided',
+    );
+  }
+  if (!isPlainRecord(state['values'])) {
+    throw new WtProtocolError(
+      ErrorCode.InvalidCommand,
+      'Imported state "values" must be a plain object',
+    );
+  }
+  if (!isPlainRecord(state['errors'])) {
+    throw new WtProtocolError(
+      ErrorCode.InvalidCommand,
+      'Imported state "errors" must be a plain object',
+    );
+  }
+  const rowKeys = state['rowKeys'];
+  if (rowKeys !== undefined) {
+    if (!isPlainRecord(rowKeys)) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        'Imported state "rowKeys" must be a plain object when provided',
+      );
+    }
+    for (const [collectionPath, entries] of Object.entries(rowKeys)) {
+      if (!Array.isArray(entries)) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          `Imported rowKeys for "${collectionPath}" must be an array`,
+        );
+      }
+      const seenKeys = new Set<string>();
+      for (const entry of entries) {
+        if (
+          !isPlainRecord(entry) ||
+          typeof entry['key'] !== 'string' ||
+          entry['key'].length === 0 ||
+          typeof entry['index'] !== 'number'
+        ) {
+          throw new WtProtocolError(
+            ErrorCode.InvalidCommand,
+            `Invalid imported rowKey entry for collection "${collectionPath}"`,
+          );
+        }
+        if (seenKeys.has(entry['key'])) {
+          throw new WtProtocolError(
+            ErrorCode.InvalidCommand,
+            `Duplicate imported rowKey "${entry['key']}" in collection "${collectionPath}"`,
+          );
+        }
+        seenKeys.add(entry['key']);
+        const seqMatch = entry['key'].match(/#(\d+)$/);
+        if (seqMatch?.[1]) {
+          const seq = Number(seqMatch[1]);
+          if (
+            seqMatch[1].length > 16 ||
+            !Number.isSafeInteger(seq) ||
+            seq >= Number.MAX_SAFE_INTEGER
+          ) {
+            throw new WtProtocolError(
+              ErrorCode.InvalidCommand,
+              `Imported rowKey "${entry['key']}" sequence exceeds safe integer range`,
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
 export function importEngineState(
   host: EngineStateIoHost,
   hooks: EngineStateIoHooks,
@@ -140,12 +223,7 @@ export function importEngineState(
       'Engine not compiled. Call compile() first.',
     );
   }
-  if (state.version !== 1) {
-    throw new WtProtocolError(
-      ErrorCode.UnsupportedStateVersion,
-      `Unsupported state version: ${String((state as { version: unknown }).version)}`,
-    );
-  }
+  assertValidImportedStateStructure(state);
   const engineSchemaVersion = host.getSchemaVersion();
   if (
     engineSchemaVersion !== undefined &&
@@ -180,7 +258,10 @@ export function importEngineState(
 
     for (const [path, field] of Object.entries(currentSchema)) {
       if (field.rule || field.collection) continue;
-      if (!Object.hasOwn(state.values, path) && host.getBlackboard().get(path) !== undefined) {
+      const hasValue = hooks.hasCurrentValue
+        ? hooks.hasCurrentValue(path)
+        : host.getBlackboard().get(path) !== undefined;
+      if (!Object.hasOwn(state.values, path) && hasValue) {
         if (field.value !== undefined) {
           dispatch({
             type: CommandType.SetValue,
@@ -266,9 +347,16 @@ function ensureCollectionStructure(
   const entries = Array.from(collectAllPresentCollectionIndices(state).entries()).sort(
     ([a], [b]) => a.length - b.length,
   );
+  const exportedRows = host.exportCollectionRows?.() ?? {};
   for (const [collectionPath, indices] of entries) {
-    if (!host.getSchema()[collectionPath]?.collection) continue;
-    const existing = new Set(existingCollectionIndices(host.getSchema(), collectionPath));
+    const schema = host.getSchema();
+    if (!Object.hasOwn(schema, collectionPath) || !schema[collectionPath]?.collection) continue;
+    const existing = new Set(existingCollectionIndices(schema, collectionPath));
+    if (Object.hasOwn(exportedRows, collectionPath)) {
+      for (const entry of exportedRows[collectionPath] ?? []) {
+        existing.add(entry.index);
+      }
+    }
     let appended = false;
     for (const index of [...indices].sort((a, b) => a - b)) {
       if (existing.has(index)) continue;
@@ -288,11 +376,19 @@ function pruneCollections(
   const present = collectAllPresentCollectionIndices(state);
   const exportedRows = host.exportCollectionRows?.() ?? {};
   for (const [path, field] of Object.entries(host.getSchema())) {
-    if (!field.collection || !host.getSchema()[path]?.collection) continue;
+    const currentSchema = host.getSchema();
+    if (
+      !field.collection ||
+      !Object.hasOwn(currentSchema, path) ||
+      !currentSchema[path]?.collection
+    )
+      continue;
     const keep = present.get(path) ?? new Set<number>();
-    const existingSet = new Set<number>(existingCollectionIndices(host.getSchema(), path));
-    for (const entry of exportedRows[path] ?? []) {
-      existingSet.add(entry.index);
+    const existingSet = new Set<number>(existingCollectionIndices(currentSchema, path));
+    if (Object.hasOwn(exportedRows, path)) {
+      for (const entry of exportedRows[path] ?? []) {
+        existingSet.add(entry.index);
+      }
     }
     const unique = Array.from(existingSet).sort((a, b) => b - a);
     for (const index of unique) {

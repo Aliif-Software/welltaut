@@ -11,6 +11,7 @@ import {
   type EngineValue,
   type IFunctionRegistryView,
 } from './model';
+import { cloneValue } from './transaction';
 
 export interface IFunctionRegistry extends IFunctionRegistryView {
   register(def: FunctionDefinition): void;
@@ -65,7 +66,7 @@ export class FunctionRegistry implements IFunctionRegistry {
       arity,
       mode: FunctionMode.Eager,
       ...(options?.pure !== undefined ? { pure: options.pure } : {}),
-      evaluate: (args) => normalizeFunctionResult(evaluate([...args])),
+      evaluate: (args) => normalizeFunctionResult(evaluate(args.map((arg) => cloneValue(arg)))),
     });
   }
 

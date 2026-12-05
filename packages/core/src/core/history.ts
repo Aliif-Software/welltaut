@@ -219,15 +219,14 @@ export class EngineHistory {
     const priorRedo = this.redoStack;
     this.undoStack = this.undoStack.slice(0, -1);
     this.redoStack = [...this.redoStack, current];
-    this.refresh();
     try {
       this.apply(previous);
     } catch (error) {
       this.undoStack = priorUndo;
       this.redoStack = priorRedo;
-      this.refresh();
       throw error;
     }
+    this.refresh();
     return true;
   }
 
@@ -243,15 +242,14 @@ export class EngineHistory {
     const priorRedo = this.redoStack;
     this.redoStack = this.redoStack.slice(0, -1);
     this.undoStack = [...this.undoStack, next];
-    this.refresh();
     try {
       this.apply(next);
     } catch (error) {
       this.undoStack = priorUndo;
       this.redoStack = priorRedo;
-      this.refresh();
       throw error;
     }
+    this.refresh();
     return true;
   }
 
@@ -261,8 +259,10 @@ export class EngineHistory {
       return;
     }
     const transform = policy.transform;
-    this.undoStack = this.undoStack.map(transform);
-    this.redoStack = this.redoStack.map(transform);
+    const nextUndo = this.undoStack.map(transform);
+    const nextRedo = this.redoStack.map(transform);
+    this.undoStack = nextUndo;
+    this.redoStack = nextRedo;
     this.refresh();
   }
 

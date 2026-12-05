@@ -26,6 +26,7 @@ export const HttpStatus = {
   Ok: 200,
   BadRequest: 400,
   PayloadTooLarge: 413,
+  UnsupportedMediaType: 415,
   InternalError: 500,
 } as const;
 
@@ -33,6 +34,7 @@ export const ApiErrorCode = {
   InvalidJson: 'INVALID_JSON',
   InvalidPayload: 'INVALID_PAYLOAD',
   PayloadTooLarge: 'PAYLOAD_TOO_LARGE',
+  UnsupportedMediaType: 'UNSUPPORTED_MEDIA_TYPE',
   ValidationFailed: 'VALIDATION_FAILED',
   EvaluationFailed: 'EVALUATION_FAILED',
   InternalError: 'INTERNAL_ERROR',
@@ -97,13 +99,18 @@ type ParseResult<T> =
   | { readonly ok: true; readonly value: T }
   | {
       readonly ok: false;
-      readonly status: 400 | 413;
+      readonly status:
+        | typeof HttpStatus.BadRequest
+        | typeof HttpStatus.PayloadTooLarge
+        | typeof HttpStatus.UnsupportedMediaType;
       readonly code: string;
       readonly message: string;
     };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 function validateEngineValue(
@@ -189,8 +196,16 @@ function parseEngineValueRecord(
       message: `Field "${fieldName}" exceeds maximum key count of ${maxKeys}`,
     };
   }
-  const result: Record<string, EngineValue> = {};
+  const result: Record<string, EngineValue> = Object.create(null) as Record<string, EngineValue>;
   for (const [key, entry] of entries) {
+    if (key === '__proto__') {
+      return {
+        ok: false,
+        status: HttpStatus.BadRequest,
+        code: ApiErrorCode.InvalidPayload,
+        message: `Forbidden key "${key}" in "${fieldName}"`,
+      };
+    }
     if (key.length > RequestLimit.MaxStringLength) {
       return {
         ok: false,
@@ -276,12 +291,15 @@ function validateDomainFieldValue(
       }
       return { ok: true, value };
     case 'number':
+      if (value === null) {
+        return { ok: true, value };
+      }
       if (typeof value !== 'number' || !Number.isFinite(value)) {
         return {
           ok: false,
           status: HttpStatus.BadRequest,
           code: ApiErrorCode.InvalidPayload,
-          message: `Field "${fieldPath}" must be a finite number`,
+          message: `Field "${fieldPath}" must be a finite number or null`,
         };
       }
       return { ok: true, value };
@@ -459,7 +477,21 @@ function parseExplainBody(raw: unknown): ParseResult<ExplainRequestBody> {
   };
 }
 
+function isJsonContentType(header: string | undefined): boolean {
+  if (!header) return false;
+  const mediaType = header.split(';', 1)[0]?.trim().toLowerCase();
+  return mediaType === 'application/json';
+}
+
 async function readBoundedJsonBody(c: Context): Promise<ParseResult<unknown>> {
+  if (!isJsonContentType(c.req.header('content-type'))) {
+    return {
+      ok: false,
+      status: HttpStatus.UnsupportedMediaType,
+      code: ApiErrorCode.UnsupportedMediaType,
+      message: 'Content-Type must be application/json',
+    };
+  }
   const contentLengthHeader = c.req.header('content-length');
   if (contentLengthHeader !== undefined) {
     const declaredLength = Number(contentLengthHeader);

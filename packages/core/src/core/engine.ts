@@ -1,4 +1,4 @@
-import { CommandType, EngineLimit, ErrorCode, TimeZone } from '../constants';
+import { CommandType, EngineLimit, ErrorCode, FieldMetadataKey, TimeZone } from '../constants';
 import { DependencyGraph } from '../graph/dependency-graph';
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
@@ -87,6 +87,7 @@ import {
 import { FunctionRegistry, IFunctionRegistry } from './registry';
 import { createEvalRuntimeContext } from './runtime-clock';
 import {
+  cloneField,
   cloneSchema,
   cloneValueNode,
   createReadOnlyBlackboardView,
@@ -98,6 +99,7 @@ import { buildFieldExplanation } from './state-io';
 import {
   TransactionCoordinator,
   TransactionFrameManager,
+  setOwnProperty,
   type TransactionFrameSavepoint,
   cloneValue,
   nodeEquals,
@@ -466,12 +468,15 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       observer.onCompile?.(this.schema);
     }
 
-    for (const plugin of this.plugins) {
-      if (this.readonlyView && plugin.onCompile) {
-        plugin.onCompile(this.getSchema(), this.readonlyView);
+    try {
+      for (const plugin of this.plugins) {
+        if (this.readonlyView && plugin.onCompile) {
+          plugin.onCompile(this.getSchema(), this.readonlyView);
+        }
       }
+    } finally {
+      for (const listener of this.compileListeners) listener();
     }
-    for (const listener of this.compileListeners) listener();
   }
 
   isEmitting(): boolean {
@@ -606,11 +611,23 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.transactionCoordinator.beginNested();
     }
 
+    let committedChangeSet: ChangeSet;
+    let completedTrace: ActiveTransactionTrace | null = null;
+    let hasChanges = false;
     try {
       work();
       if (isOutermost) {
         applyHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
       }
+      const preparedVisibility = isOutermost
+        ? this.visibilityStore.prepareVisibilityCommit(
+            frame.affectedVisibilityPaths,
+            this.transactionCoordinator.getDeletedPaths(),
+            this.schema,
+            this.compiledFields,
+            (path) => this.evaluateFieldVisibilityLive(path),
+          )
+        : null;
       const changeSet = this.transactionCoordinator.commit();
       this.frameManager.popFrame();
 
@@ -621,58 +638,24 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
       this.frameManager.clearPending();
       this.txDerivedCommandCount = 0;
-      changeSet.visibilityChanges = this.visibilityStore.computeVisibilityChanges(
-        frame.affectedVisibilityPaths,
-        new Set(changeSet.deletedPaths),
-        this.schema,
-        this.compiledFields,
-        (path) => this.evaluateFieldVisibilityLive(path),
-        true,
-      );
+      if (preparedVisibility !== null) {
+        changeSet.visibilityChanges = preparedVisibility.visibilityChanges;
+        preparedVisibility.apply();
+      }
       this.visibilityStore.endTransaction();
-      const completedTrace = this.activeTrace;
+      completedTrace = this.activeTrace;
       this.activeTrace = null;
       const collectionRowsChanged =
         this.rowRegistry.hasDeltasChanged(frame.collectionRowBaseline) ||
         (frame.initialCollectionRowsBackup !== null &&
           this.rowRegistry.hasSnapshotChanged(frame.initialCollectionRowsBackup));
-      const hasChanges =
+      hasChanges =
         Object.keys(changeSet.changes).length > 0 ||
         changeSet.deletedPaths.length > 0 ||
         Object.keys(changeSet.errors).length > 0 ||
         Object.keys(changeSet.visibilityChanges).length > 0 ||
         collectionRowsChanged;
-      if (completedTrace !== null && this.onTraceFn !== undefined) {
-        const traceEvent: EvaluationTraceEvent = {
-          transactionId: changeSet.transactionId,
-          triggeredPaths: Array.from(completedTrace.triggeredPaths),
-          executionPlan: completedTrace.executionPlan,
-          evaluatedPaths: completedTrace.evaluatedPaths,
-          skippedNoOpCount: completedTrace.skippedNoOpCount,
-          durationMs: performance.now() - completedTrace.startMs,
-          ...(completedTrace.visibilityErrors.length > 0
-            ? { visibilityErrors: completedTrace.visibilityErrors }
-            : {}),
-        };
-        try {
-          this.onTraceFn(traceEvent);
-        } catch (traceError) {
-          this.logger.error?.('Evaluation trace listener error:', traceError);
-        }
-      }
-      if (frame.importedState) {
-        for (const observer of Array.from(this.lifecycleObservers)) {
-          observer.onAfterImportCommit?.();
-        }
-      }
-      if (hasChanges) {
-        this.emit(changeSet);
-      } else {
-        for (const observer of Array.from(this.lifecycleObservers)) {
-          observer.onAfterSilentCommit?.(changeSet);
-        }
-      }
-      return changeSet;
+      committedChangeSet = changeSet;
     } catch (error) {
       if (this.transactionCoordinator.isActive()) {
         this.transactionCoordinator.rollback();
@@ -685,6 +668,38 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       }
       throw error;
     }
+
+    if (completedTrace !== null && this.onTraceFn !== undefined) {
+      const traceEvent: EvaluationTraceEvent = {
+        transactionId: committedChangeSet.transactionId,
+        triggeredPaths: Array.from(completedTrace.triggeredPaths),
+        executionPlan: completedTrace.executionPlan,
+        evaluatedPaths: completedTrace.evaluatedPaths,
+        skippedNoOpCount: completedTrace.skippedNoOpCount,
+        durationMs: performance.now() - completedTrace.startMs,
+        ...(completedTrace.visibilityErrors.length > 0
+          ? { visibilityErrors: completedTrace.visibilityErrors }
+          : {}),
+      };
+      try {
+        this.onTraceFn(traceEvent);
+      } catch (traceError) {
+        this.logger.error?.('Evaluation trace listener error:', traceError);
+      }
+    }
+    if (frame.importedState) {
+      for (const observer of Array.from(this.lifecycleObservers)) {
+        observer.onAfterImportCommit?.();
+      }
+    }
+    if (hasChanges) {
+      this.emit(committedChangeSet);
+    } else {
+      for (const observer of Array.from(this.lifecycleObservers)) {
+        observer.onAfterSilentCommit?.(committedChangeSet);
+      }
+    }
+    return committedChangeSet;
   }
 
   private rollbackFrameSavepoint(frame: TransactionFrameSavepoint, isOutermost: boolean): void {
@@ -897,9 +912,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.activeTrace.triggeredPaths.add(command.path);
     }
     this.ensureStructuralBackup();
+    this.enforceAndTrackPatchedCollectionPath(command.path);
     this.markAffectedVisibility(command.path);
     const existingField = Object.hasOwn(this.schema, command.path)
-      ? (this.schema[command.path] ?? {})
+      ? cloneField(this.schema[command.path] ?? {})
       : {};
     const newField: WtField = { ...existingField };
     for (const [key, entry] of Object.entries(command.payload)) {
@@ -909,15 +925,17 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         (newField as Record<string, unknown>)[key] = entry;
       }
     }
-    this.schema[command.path] = newField;
+    const clonedField = cloneField(newField);
+    setOwnProperty(this.schema, command.path, clonedField);
     if (
       command.path.includes('[') &&
-      ('precision' in command.payload || 'rule' in command.payload)
+      (Object.hasOwn(command.payload, FieldMetadataKey.Precision) ||
+        Object.hasOwn(command.payload, FieldMetadataKey.Rule))
     ) {
       this.overriddenWildcardPaths.add(normalizeWildcardPath(command.path));
     }
     this.bumpSchemaRevision();
-    recompileField(this.compilerRuntime, command.path, newField);
+    recompileField(this.compilerRuntime, command.path, clonedField);
 
     const cycles = this.dependencyGraph.detectCycles();
     if (cycles.length > 0) {
@@ -927,7 +945,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       );
     }
 
-    if (command.payload.value !== undefined && newField.rule === undefined) {
+    if (
+      Object.hasOwn(command.payload, FieldMetadataKey.Value) &&
+      command.payload.value !== undefined &&
+      clonedField.rule === undefined
+    ) {
       this.stagePendingValue(command.path, {
         kind: 'value',
         value: cloneValue(command.payload.value),
@@ -935,6 +957,53 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
     this.transactionCoordinator.applyCommand(command);
     this.recomputeDependents(command.path);
+  }
+
+  private enforceAndTrackPatchedCollectionPath(path: string): void {
+    if (!path.includes('[')) return;
+    for (const match of path.matchAll(/\[([^[\]]*)\](?=\.)/g)) {
+      if (match.index === undefined || match[1] === undefined) continue;
+      const collectionPath = path.slice(0, match.index);
+      const collectionField = Object.hasOwn(this.schema, collectionPath)
+        ? this.schema[collectionPath]
+        : undefined;
+      if (!collectionField?.collection?.itemSchema) continue;
+      const rawToken = match[1];
+      const index = /^(?:0|[1-9]\d*)$/.test(rawToken) ? Number(rawToken) : Number.NaN;
+      if (!Number.isSafeInteger(index) || index < 0 || index > this.maxCollectionIndex) {
+        throw new WtProtocolError(
+          ErrorCode.CollectionLimitExceeded,
+          `Collection "${collectionPath}" index ${rawToken} exceeds allowed range [0, ${this.maxCollectionIndex}]`,
+        );
+      }
+      if (this.rowRegistry.getRowKey(collectionPath, index) === undefined) {
+        if (this.rowRegistry.getRowCount(collectionPath) + 1 > this.maxCollectionRows) {
+          throw new WtProtocolError(
+            ErrorCode.CollectionLimitExceeded,
+            `Collection "${collectionPath}" exceeds maximum rows (${this.maxCollectionRows})`,
+          );
+        }
+        if (this.rowRegistry.getTotalRowCount() + 1 > this.maxTotalCollectionRows) {
+          throw new WtProtocolError(
+            ErrorCode.CollectionLimitExceeded,
+            `Engine total collection rows exceed maximum (${this.maxTotalCollectionRows})`,
+          );
+        }
+        const addedKey = this.rowRegistry.registerRow(collectionPath, index);
+        if (addedKey !== undefined) {
+          this.frameManager.recordRowBaseline(collectionPath, addedKey, undefined);
+        }
+      }
+      const rowPrefix = `${collectionPath}[${index}].`;
+      const tail = path.slice(rowPrefix.length);
+      if (
+        tail.length > 0 &&
+        !tail.includes('[') &&
+        !Object.hasOwn(collectionField.collection.itemSchema, tail)
+      ) {
+        this.rowRegistry.markAdHocRowPrefix(rowPrefix);
+      }
+    }
   }
 
   private applyAppendItemCommand(command: AppendItemCommand): void {
@@ -1063,7 +1132,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   isFieldVisible(path: string): boolean {
     this.assertCompiled();
-    const field = this.schema[path];
+    const field = Object.hasOwn(this.schema, path) ? this.schema[path] : undefined;
     const compiled = this.compiledFields.get(path);
     if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok) {
       return !field?.visibility?.rule;
@@ -1100,12 +1169,16 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   explain(path: string): FieldExplanation {
     this.assertCompiled();
     const compiled = this.compiledFields.get(path);
+    const field = Object.hasOwn(this.schema, path) ? this.schema[path] : undefined;
+    const node = this.transactionCoordinator.isActive()
+      ? readRawNode(this.evaluationRuntime, path)
+      : this.blackboard.get(path);
     return buildFieldExplanation({
       path,
-      field: this.schema[path],
+      field,
       dependencies: compiled?.dependencies ?? [],
       dependents: this.dependencyGraph.getDependents(path),
-      node: this.blackboard.get(path),
+      node,
       visible: this.isFieldVisible(path),
     });
   }
@@ -1129,6 +1202,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
           this.recomputeCollectionDependents(collectionPath),
         restoreCollectionRows: (rows) => this.restoreCollectionRows(rows),
         markStateImported: () => this.frameManager.markImportedState(),
+        hasCurrentValue: (path) => readRawNode(this.evaluationRuntime, path) !== undefined,
       },
       state,
       options,

@@ -265,7 +265,9 @@ export class Evaluator implements IEvaluator {
     const left = leftResult.value;
     const right = rightResult.value;
 
-    const numericHandler = this.numericOperators[node.operator];
+    const numericHandler = Object.hasOwn(this.numericOperators, node.operator)
+      ? this.numericOperators[node.operator]
+      : undefined;
     if (numericHandler !== undefined) {
       const precisionError = this.checkNumericPrecision(node);
       if (precisionError) return precisionError;

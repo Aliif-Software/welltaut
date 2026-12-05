@@ -536,6 +536,33 @@ async function main() {
     { cwd: path.resolve(rootDir, 'packages/angular'), stdio: 'pipe' },
   );
 
+  // Smoke check dual-package CJS/ESM interop for WtValidation(WtEngine) via shared Symbol.for key.
+  const coreCjsInterop = require(path.resolve(rootDir, 'packages/core/dist/index.js'));
+  const coreEsmInterop = await import(
+    pathToFileURL(path.resolve(rootDir, 'packages/core/dist/index.mjs')).href
+  );
+  const wtCjsInterop = require(path.resolve(rootDir, 'packages/welltaut/index.js'));
+  const wtEsmInterop = await import(
+    pathToFileURL(path.resolve(rootDir, 'packages/welltaut/index.mjs')).href
+  );
+  for (const [label, EngineCtor, ValidationCtor] of [
+    ['core CJS validation + ESM engine', coreEsmInterop.WtEngine, coreCjsInterop.WtValidation],
+    ['core ESM validation + CJS engine', coreCjsInterop.WtEngine, coreEsmInterop.WtValidation],
+    ['welltaut CJS validation + ESM engine', wtEsmInterop.WtEngine, wtCjsInterop.WtValidation],
+    ['welltaut ESM validation + CJS engine', wtCjsInterop.WtEngine, wtEsmInterop.WtValidation],
+  ]) {
+    const engine = new EngineCtor();
+    const validation = new ValidationCtor(engine);
+    engine.compile({
+      x: { value: '', validations: [{ rule: coreEsmInterop.ValidationRuleName.Required, message: 'req' }] },
+    });
+    if (validation.validateField('x').valid !== false) {
+      throw new Error(`[verify-pack] Dual-package interop failed for ${label}`);
+    }
+    validation.destroy();
+    engine.destroy();
+  }
+
   checkIsolatedConsumerInstall();
 
   console.log(

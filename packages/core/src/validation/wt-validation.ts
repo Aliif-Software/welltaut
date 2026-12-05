@@ -4,7 +4,7 @@ import { type EngineInternalHost, getEngineInternalHost } from '../core/engine-i
 import { WtProtocolError } from '../core/errors';
 import type { ChangeSet, WtField, WtSchema, EngineValue, EvalError } from '../core/model';
 import { canonicalizeItemDependencies, isRuntimeScopedBinding } from '../core/schema-validator';
-import { cloneEvalError, cloneValue, valuesEqual } from '../core/transaction';
+import { cloneEvalError, cloneValue, setOwnProperty, valuesEqual } from '../core/transaction';
 import {
   extractCalledFunctions,
   extractDependencies,
@@ -59,7 +59,26 @@ export interface AsyncValidationSource {
   waitForPending(): Promise<readonly ValidationResult[]>;
   getResolvedResults(): readonly ValidationResult[];
   cancelAllPending?(): void;
+  destroy?(): void;
   invalidateForChangeSet?(changeSet: ChangeSet): void;
+}
+
+const MAX_EMAIL_LENGTH = 254;
+const MAX_EMAIL_LOCAL_LENGTH = 64;
+const WHITESPACE_CHAR_REGEX = /\s/;
+
+function isValidEmailAddress(value: string): boolean {
+  if (value.length === 0 || value.length > MAX_EMAIL_LENGTH) return false;
+  if (WHITESPACE_CHAR_REGEX.test(value)) return false;
+  const atIndex = value.indexOf('@');
+  if (atIndex <= 0 || atIndex !== value.lastIndexOf('@')) return false;
+  const local = value.slice(0, atIndex);
+  const domain = value.slice(atIndex + 1);
+  if (local.length > MAX_EMAIL_LOCAL_LENGTH || domain.length === 0) return false;
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  return labels.every((label) => label.length > 0);
 }
 
 const EMPTY_VALIDATION_MESSAGES: readonly ValidationMessage[] = Object.freeze([]);
@@ -173,7 +192,7 @@ export class WtValidation {
     this.registerValidator(ValidationRuleName.Email, (value) => {
       if (value === undefined || value === null || value === '') return true;
       if (typeof value !== 'string') return false;
-      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+      return isValidEmailAddress(value);
     });
 
     this.detachObserver = this.host.attachLifecycleObserver({
@@ -380,7 +399,11 @@ export class WtValidation {
     const errorsByPath: Record<string, readonly string[]> = {};
     for (const result of results) {
       if (!result.valid) {
-        errorsByPath[result.path] = Object.freeze(result.errors.map((error) => error.message));
+        setOwnProperty(
+          errorsByPath,
+          result.path,
+          Object.freeze(result.errors.map((error) => error.message)),
+        );
       }
     }
     const evaluationErrors: Record<string, Readonly<EvalError>> = {};
@@ -388,7 +411,7 @@ export class WtValidation {
       const snapshot = this.engine.getBlackboard().snapshot();
       for (const [path, node] of Object.entries(snapshot)) {
         if (node.kind === 'error' && this.engine.isFieldVisible(path)) {
-          evaluationErrors[path] = freezeEvalError(node.error);
+          setOwnProperty(evaluationErrors, path, freezeEvalError(node.error));
         }
       }
     }
@@ -461,8 +484,13 @@ export class WtValidation {
   private disposeInternal(): void {
     this.detachObserver?.();
     this.detachObserver = null;
-    this.asyncValidationSource?.cancelAllPending?.();
+    const asyncSource = this.asyncValidationSource;
     this.asyncValidationSource = null;
+    if (asyncSource?.destroy) {
+      asyncSource.destroy();
+    } else {
+      asyncSource?.cancelAllPending?.();
+    }
     this.validationRules.clear();
     this.validationListeners.clear();
     this.fieldSliceCache.clear();

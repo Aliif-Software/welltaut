@@ -60,7 +60,7 @@ export function buildScopedEvaluationContextForPath(params: {
   readonly readNode: (concretePath: string) => ValueNode | undefined;
 }): Record<string, ValueNode> {
   const { path, rawDeps, schema, wildcardConcretePaths, readNode } = params;
-  const context: Record<string, ValueNode> = {};
+  const context: Record<string, ValueNode> = Object.create(null) as Record<string, ValueNode>;
   const hasBrackets = path.includes('[');
   const indices = hasBrackets ? bindRowIndexAliases(path, context) : [];
   const itemPrefix = hasBrackets ? path.match(/^(.*\[\d+\])\.(.+)$/)?.[1] : undefined;
@@ -347,14 +347,14 @@ export class VisibilityStateStore {
 
     if (commitToCache) {
       for (const path of deletedPaths) {
-        if (!(path in schema)) {
+        if (!Object.hasOwn(schema, path)) {
           this.committedCache.delete(path);
         }
       }
     }
 
     for (const path of affectedPaths) {
-      if (!(path in schema)) continue;
+      if (!Object.hasOwn(schema, path)) continue;
       const field = schema[path];
       const compiled = compiledFields.get(path);
       const hasVisibilityRule = Boolean(field?.visibility?.rule && compiled?.visibilityAST?.ok);
@@ -375,7 +375,16 @@ export class VisibilityStateStore {
 
       const nextVisible = evaluateLive(path);
       if (prevVisible !== nextVisible) {
-        visibilityChanges[path] = nextVisible;
+        if (path === '__proto__') {
+          Object.defineProperty(visibilityChanges, path, {
+            value: nextVisible,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        } else {
+          visibilityChanges[path] = nextVisible;
+        }
       }
       if (commitToCache) {
         this.committedCache.set(path, nextVisible);
@@ -383,6 +392,68 @@ export class VisibilityStateStore {
     }
 
     return visibilityChanges;
+  }
+
+  /**
+   * Apply precomputed visibility cache updates after `transactionCoordinator.commit()` so
+   * visibility evaluation runs while the transaction is still rollable.
+   */
+  prepareVisibilityCommit(
+    affectedPaths: ReadonlySet<string>,
+    deletedPaths: ReadonlySet<string>,
+    schema: Readonly<WtSchema>,
+    compiledFields: ReadonlyMap<string, CompiledField>,
+    evaluateLive: (path: string) => boolean,
+  ): {
+    readonly visibilityChanges: Record<string, boolean>;
+    readonly apply: () => void;
+  } {
+    const visibilityChanges: Record<string, boolean> = {};
+    const toDelete: string[] = [];
+    const toSet: Array<readonly [string, boolean]> = [];
+
+    for (const path of deletedPaths) {
+      if (!Object.hasOwn(schema, path)) {
+        toDelete.push(path);
+      }
+    }
+
+    for (const path of affectedPaths) {
+      if (!Object.hasOwn(schema, path)) continue;
+      const field = schema[path];
+      const compiled = compiledFields.get(path);
+      const hasVisibilityRule = Boolean(field?.visibility?.rule && compiled?.visibilityAST?.ok);
+      const hadCachedEntry = this.committedCache.has(path);
+      const prevVisible = hadCachedEntry ? this.committedCache.get(path) : true;
+
+      if (!hasVisibilityRule) {
+        if (hadCachedEntry) {
+          if (prevVisible === false) {
+            visibilityChanges[path] = true;
+          }
+          toDelete.push(path);
+        }
+        continue;
+      }
+
+      const nextVisible = evaluateLive(path);
+      if (prevVisible !== nextVisible) {
+        visibilityChanges[path] = nextVisible;
+      }
+      toSet.push([path, nextVisible]);
+    }
+
+    return {
+      visibilityChanges,
+      apply: () => {
+        for (const path of toDelete) {
+          this.committedCache.delete(path);
+        }
+        for (const [path, visible] of toSet) {
+          this.committedCache.set(path, visible);
+        }
+      },
+    };
   }
 
   collectResetCandidates(

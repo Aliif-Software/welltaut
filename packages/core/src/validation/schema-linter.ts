@@ -414,12 +414,13 @@ function resolvesDependency(dep: string, schema: WtSchema, fieldPaths: Set<strin
     const collectionMatch = part.match(/^(.+)\[(?:\*|\d+)\]$/);
     if (collectionMatch) {
       const collectionName = collectionMatch[1];
-      if (!collectionName) return false;
+      if (!collectionName || !Object.hasOwn(fields, collectionName)) return false;
       const collectionField = fields[collectionName];
       if (!collectionField?.collection?.itemSchema) return false;
       fields = collectionField.collection.itemSchema;
       continue;
     }
+    if (!Object.hasOwn(fields, part)) return false;
     const field = fields[part];
     if (!field) return false;
     if (i === parts.length - 1) return true;

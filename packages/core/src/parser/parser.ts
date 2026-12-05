@@ -1,4 +1,5 @@
 import { AstNodeType, EngineLimit, ErrorCode } from '../constants';
+import { WtProtocolError } from '../core/errors';
 import type {
   ASTNode,
   BinaryExpressionNode,
@@ -82,7 +83,14 @@ export class Parser {
     this.operatorTokens = sortOperatorTokens(Object.keys(this.binaryOperators) as BinaryOperator[]);
     this.keywordLiterals = { ...DEFAULT_KEYWORD_LITERALS, ...options.keywordLiterals };
     this.stringEscapes = { ...DEFAULT_STRING_ESCAPES, ...options.stringEscapes };
-    this.maxDepth = options.maxDepth ?? MAX_EXPRESSION_DEPTH;
+    const maxDepth = options.maxDepth ?? MAX_EXPRESSION_DEPTH;
+    if (!Number.isInteger(maxDepth) || maxDepth < 1) {
+      throw new WtProtocolError(
+        ErrorCode.CompileInvalidMetadata,
+        `Invalid parser maxDepth: expected a positive integer, got ${String(maxDepth)}`,
+      );
+    }
+    this.maxDepth = maxDepth;
   }
 
   parse(input: string): ParseResult {
@@ -167,40 +175,48 @@ export class Parser {
   // Precedence-climbing parser for binary operators.
   // See https://eli.thegreenplace.net/2012/08/02/parsing-expressions-by-precedence-climbing
   private parseBinaryExpression(minimumPrecedence: number): ASTNode {
-    let left = this.parseUnary();
+    return this.withDepth(() => {
+      let left = this.parseUnary();
+      let chainDepth = 0;
 
-    while (true) {
-      this.skipWhitespace();
-      const operator = this.matchOperatorFromTable();
+      while (true) {
+        this.skipWhitespace();
+        const operator = this.matchOperatorFromTable();
 
-      if (operator === undefined) {
-        return left;
-      }
-
-      const operatorConfig = this.binaryOperators[operator];
-      if (operatorConfig.precedence < minimumPrecedence) {
-        // Rollback: the operator belongs to an outer level.
-        this.position -= operator.length;
-        return left;
-      }
-
-      // Non-associative operators cannot be chained.
-      if (operatorConfig.associativity === 'none' && left.type === AstNodeType.BinaryExpression) {
-        const leftNode = left as BinaryExpressionNode;
-        const leftConfig = this.binaryOperators[leftNode.operator];
-        if (leftConfig !== undefined && leftConfig.associativity === 'none') {
-          this.error('Comparison operators cannot be chained');
+        if (operator === undefined) {
+          return left;
         }
+
+        const operatorConfig = this.binaryOperators[operator];
+        if (operatorConfig.precedence < minimumPrecedence) {
+          // Rollback: the operator belongs to an outer level.
+          this.position -= operator.length;
+          return left;
+        }
+
+        // Non-associative operators cannot be chained.
+        if (operatorConfig.associativity === 'none' && left.type === AstNodeType.BinaryExpression) {
+          const leftNode = left as BinaryExpressionNode;
+          const leftConfig = this.binaryOperators[leftNode.operator];
+          if (leftConfig !== undefined && leftConfig.associativity === 'none') {
+            this.error('Comparison operators cannot be chained');
+          }
+        }
+
+        chainDepth += 1;
+        if (this.depth + chainDepth > this.maxDepth) {
+          this.error('Expression nesting exceeds maximum depth', ErrorCode.ParseMaxDepthExceeded);
+        }
+
+        const nextMinimumPrecedence =
+          operatorConfig.associativity === 'right'
+            ? operatorConfig.precedence
+            : operatorConfig.precedence + 1;
+
+        const right = this.parseBinaryExpression(nextMinimumPrecedence);
+        left = this.createBinaryExpression(operator, left, right);
       }
-
-      const nextMinimumPrecedence =
-        operatorConfig.associativity === 'right'
-          ? operatorConfig.precedence
-          : operatorConfig.precedence + 1;
-
-      const right = this.parseBinaryExpression(nextMinimumPrecedence);
-      left = this.createBinaryExpression(operator, left, right);
-    }
+    });
   }
 
   private parseUnary(): ASTNode {
@@ -314,6 +330,7 @@ export class Parser {
 
   private parseAccessChain(node: ASTNode): ASTNode {
     let current = node;
+    let chainDepth = 0;
 
     while (true) {
       this.skipWhitespace();
@@ -321,6 +338,11 @@ export class Parser {
 
       if (parseAccess === undefined) {
         return current;
+      }
+
+      chainDepth += 1;
+      if (this.depth + chainDepth > this.maxDepth) {
+        this.error('Expression nesting exceeds maximum depth', ErrorCode.ParseMaxDepthExceeded);
       }
 
       current = parseAccess(current);

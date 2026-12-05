@@ -83,15 +83,40 @@ export interface SchemaTransformOptions {
 }
 
 const PATH_SEPARATOR = '.';
+const FORBIDDEN_PROTO_KEY = '__proto__';
+
+function defineOwnField<T>(target: Record<string, T>, key: string, value: T): void {
+  if (key === FORBIDDEN_PROTO_KEY) {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    return;
+  }
+  target[key] = value;
+}
+
+function assertSafeAuthoringKey(key: string, currentPath: string): void {
+  if (key === FORBIDDEN_PROTO_KEY) {
+    throw new WtProtocolError(
+      ErrorCode.CompileInvalidMetadata,
+      `Forbidden prototype field key "${key}" at path "${currentPath}".`,
+    );
+  }
+}
 
 /** Type guard detecting whether a schema object is a versioned AuthoringSchema vs flat WtSchema. */
 export function isAuthoringSchema(schema: WtSchema | AuthoringSchema): schema is AuthoringSchema {
   return (
     typeof schema === 'object' &&
     schema !== null &&
+    !Array.isArray(schema) &&
     typeof (schema as AuthoringSchema).version === 'string' &&
     typeof (schema as AuthoringSchema).fields === 'object' &&
     (schema as AuthoringSchema).fields !== null &&
+    !Array.isArray((schema as AuthoringSchema).fields) &&
     !(
       'rule' in (schema as AuthoringSchema).fields &&
       typeof (schema as AuthoringSchema).fields['rule'] === 'string'
@@ -110,9 +135,18 @@ export class SchemaTransform {
     const toCanonical = new Map<string, string>();
     const toAuthoring = new Map<string, string>();
     const coreFields: WtSchema = {};
+    const visitedCoreSchemas = new Set<object>([authoring]);
+    const visitedUiSchemas = new Set<object>([authoring]);
 
-    this.transformFields(authoring.fields, '', coreFields, toCanonical, toAuthoring);
-    const resolvedUiSchema = this.resolveUiSchema(authoring);
+    this.transformFields(
+      authoring.fields,
+      '',
+      coreFields,
+      toCanonical,
+      toAuthoring,
+      visitedCoreSchemas,
+    );
+    const resolvedUiSchema = this.resolveUiSchema(authoring, '', visitedUiSchemas);
 
     return {
       schemaVersion: authoring.version,
@@ -126,7 +160,9 @@ export class SchemaTransform {
     if (typeof itemSchema !== 'string') {
       return itemSchema;
     }
-    const resolved = this.options.schemaRegistry?.[itemSchema];
+    const registry = this.options.schemaRegistry;
+    const resolved =
+      registry && Object.hasOwn(registry, itemSchema) ? registry[itemSchema] : undefined;
     if (!resolved) {
       throw new WtProtocolError(
         ErrorCode.CompileInvalidMetadata,
@@ -137,12 +173,17 @@ export class SchemaTransform {
     return resolved;
   }
 
-  private resolveUiSchema(schema: AuthoringSchema, parentPath: string = ''): AuthoringSchema {
+  private resolveUiSchema(
+    schema: AuthoringSchema,
+    parentPath: string = '',
+    visited: Set<object> = new Set([schema]),
+  ): AuthoringSchema {
     const resolvedFields: Record<string, AuthoringField> = {};
 
     for (const [key, field] of Object.entries(schema.fields)) {
       const currentPath = parentPath ? `${parentPath}.${key}` : key;
-      resolvedFields[key] = this.resolveUiField(field, currentPath);
+      assertSafeAuthoringKey(key, currentPath);
+      defineOwnField(resolvedFields, key, this.resolveUiField(field, currentPath, visited));
     }
 
     const clone: AuthoringSchema = {
@@ -161,7 +202,11 @@ export class SchemaTransform {
     return clone;
   }
 
-  private resolveUiField(field: AuthoringField, path: string): AuthoringField {
+  private resolveUiField(
+    field: AuthoringField,
+    path: string,
+    visited: Set<object>,
+  ): AuthoringField {
     const clone: AuthoringField = { type: field.type };
     for (const [key, value] of Object.entries(field)) {
       if (key === 'type' || key === 'collection' || key === 'fields') continue;
@@ -174,31 +219,72 @@ export class SchemaTransform {
     }
     if (field.collection !== undefined) {
       const target = this.resolveItemSchema(field.collection.itemSchema, path);
-      clone.collection = {
-        ...field.collection,
-        itemSchema: this.resolveUiSchema(target, path),
-      };
+      if (visited.has(target)) {
+        throw new WtProtocolError(
+          ErrorCode.CompileInvalidMetadata,
+          `Circular collection schema reference detected at "${path}".`,
+        );
+      }
+      visited.add(target);
+      try {
+        clone.collection = {
+          ...field.collection,
+          itemSchema: this.resolveUiSchema(target, path, visited),
+        };
+      } finally {
+        visited.delete(target);
+      }
     }
     if (field.fields !== undefined) {
-      const nested: Record<string, AuthoringField> = {};
-      for (const [nestedKey, nestedField] of Object.entries(field.fields)) {
-        nested[nestedKey] = this.resolveUiField(nestedField, `${path}.${nestedKey}`);
+      if (visited.has(field.fields)) {
+        throw new WtProtocolError(
+          ErrorCode.CompileInvalidMetadata,
+          `Circular nested field object detected at "${path}".`,
+        );
       }
-      clone.fields = nested;
+      visited.add(field.fields);
+      try {
+        const nested: Record<string, AuthoringField> = {};
+        for (const [nestedKey, nestedField] of Object.entries(field.fields)) {
+          const nestedPath = `${path}.${nestedKey}`;
+          assertSafeAuthoringKey(nestedKey, nestedPath);
+          defineOwnField(nested, nestedKey, this.resolveUiField(nestedField, nestedPath, visited));
+        }
+        clone.fields = nested;
+      } finally {
+        visited.delete(field.fields);
+      }
     }
     return clone;
   }
 
-  private toCoreField(field: AuthoringField, path: string): WtField {
+  private toCoreField(field: AuthoringField, path: string, visited: Set<object>): WtField {
     const coreField: WtField = {};
-    if (field.value !== undefined) coreField.value = field.value;
+    if (field.value !== undefined) {
+      coreField.value = Array.isArray(field.value) ? structuredClone(field.value) : field.value;
+    }
     if (field.rule !== undefined) coreField.rule = field.rule;
     if (field.precision !== undefined) coreField.precision = field.precision;
-    if (field.validations !== undefined) coreField.validations = field.validations;
+    if (field.validations !== undefined) {
+      coreField.validations = field.validations.map((entry) => ({ ...entry }));
+    }
     if (field.visibility !== undefined) coreField.visibility = { ...field.visibility };
     if (field.collection) {
       const itemSchema = this.resolveItemSchema(field.collection.itemSchema, path);
-      coreField.collection = { itemSchema: this.transformToCoreFields(itemSchema.fields) };
+      if (visited.has(itemSchema)) {
+        throw new WtProtocolError(
+          ErrorCode.CompileInvalidMetadata,
+          `Circular collection schema reference detected at "${path}".`,
+        );
+      }
+      visited.add(itemSchema);
+      try {
+        coreField.collection = {
+          itemSchema: this.transformToCoreFields(itemSchema.fields, visited),
+        };
+      } finally {
+        visited.delete(itemSchema);
+      }
     }
     return coreField;
   }
@@ -209,9 +295,11 @@ export class SchemaTransform {
     coreFields: WtSchema,
     toCanonical: Map<string, string>,
     toAuthoring: Map<string, string>,
+    visited: Set<object>,
   ): void {
     for (const [key, field] of Object.entries(fields)) {
       const currentPath = parentPath ? `${parentPath}.${key}` : key;
+      assertSafeAuthoringKey(key, currentPath);
 
       if (key.includes('.') || key.includes('[') || key.includes(']')) {
         throw new WtProtocolError(
@@ -222,24 +310,45 @@ export class SchemaTransform {
       }
 
       if (field.collection) {
-        const coreField = this.toCoreField(field, currentPath);
-        coreFields[currentPath] = coreField;
+        const coreField = this.toCoreField(field, currentPath, visited);
+        defineOwnField(coreFields, currentPath, coreField);
         toCanonical.set(currentPath, currentPath);
         toAuthoring.set(currentPath, currentPath);
       } else if (field.fields) {
-        this.transformFields(field.fields, currentPath, coreFields, toCanonical, toAuthoring);
+        if (visited.has(field.fields)) {
+          throw new WtProtocolError(
+            ErrorCode.CompileInvalidMetadata,
+            `Circular nested field object detected at "${currentPath}".`,
+          );
+        }
+        visited.add(field.fields);
+        try {
+          this.transformFields(
+            field.fields,
+            currentPath,
+            coreFields,
+            toCanonical,
+            toAuthoring,
+            visited,
+          );
+        } finally {
+          visited.delete(field.fields);
+        }
       } else {
-        const coreField = this.toCoreField(field, currentPath);
-        coreFields[currentPath] = coreField;
+        const coreField = this.toCoreField(field, currentPath, visited);
+        defineOwnField(coreFields, currentPath, coreField);
         toCanonical.set(currentPath, currentPath);
         toAuthoring.set(currentPath, currentPath);
       }
     }
   }
 
-  private transformToCoreFields(fields: Record<string, AuthoringField>): Record<string, WtField> {
+  private transformToCoreFields(
+    fields: Record<string, AuthoringField>,
+    visited: Set<object>,
+  ): Record<string, WtField> {
     const coreFields: Record<string, WtField> = {};
-    this.transformFields(fields, '', coreFields, new Map(), new Map());
+    this.transformFields(fields, '', coreFields, new Map(), new Map(), visited);
     return coreFields;
   }
 

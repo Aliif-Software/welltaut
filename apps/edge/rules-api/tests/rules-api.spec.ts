@@ -580,4 +580,53 @@ describe('Cloudflare Workers Hono rules API', () => {
       compileSpy.mockRestore();
     }
   });
+
+  it('rejects __proto__ keys in inputs and items, requires application/json Content-Type, reports explain(toString) as absent, and accepts null cleared numeric inputs', async () => {
+    const protoInputRes = await app.request('/evaluate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"inputs":{"__proto__":[1,2]},"items":[{"description":"Item","quantity":1,"unitPrice":10}]}',
+    });
+    expect(protoInputRes.status).toBe(HttpStatus.BadRequest);
+    const protoInputBody = (await protoInputRes.json()) as { error: { code: string } };
+    expect(protoInputBody.error.code).toBe(ApiErrorCode.InvalidPayload);
+
+    const protoItemRes = await app.request('/evaluate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"items":[{"__proto__":[1],"description":"Item","quantity":1,"unitPrice":10}]}',
+    });
+    expect(protoItemRes.status).toBe(HttpStatus.BadRequest);
+
+    const wrongTypeRes = await app.request('/evaluate', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: '{"items":[{"description":"Item","quantity":1,"unitPrice":10}]}',
+    });
+    expect(wrongTypeRes.status).toBe(HttpStatus.UnsupportedMediaType);
+    const wrongTypeBody = (await wrongTypeRes.json()) as { error: { code: string } };
+    expect(wrongTypeBody.error.code).toBe(ApiErrorCode.UnsupportedMediaType);
+
+    const charsetRes = await app.request('/evaluate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({
+        inputs: { discountRate: null },
+        items: [{ description: 'Item', quantity: 1, unitPrice: 100 }],
+        clock: FIXED_CLOCK_MS,
+      }),
+    });
+    expect(charsetRes.status).toBe(HttpStatus.Ok);
+
+    const explainProtoRes = await postJson('/explain', {
+      path: 'toString',
+      items: [{ description: 'Item', quantity: 1, unitPrice: 10 }],
+      clock: FIXED_CLOCK_MS,
+    });
+    expect(explainProtoRes.status).toBe(HttpStatus.Ok);
+    const explainBody = (await explainProtoRes.json()) as {
+      explanation: { exists: boolean; path: string };
+    };
+    expect(explainBody.explanation.exists).toBe(false);
+  });
 });

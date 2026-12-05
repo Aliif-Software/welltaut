@@ -14,7 +14,12 @@ import type {
  * lifecycle events and run read-only field expression queries without subclassing `WtEngine`. Not
  * exported from the public package entrypoint.
  */
-export const ENGINE_INTERNAL_HOST: unique symbol = Symbol('wt.internalHost');
+const ENGINE_INTERNAL_HOST_KEY = 'welltaut.internalHost.v1';
+const ENGINE_INTERNAL_HOST_BRAND = Symbol('wt.internalHost.brand');
+
+export const ENGINE_INTERNAL_HOST: typeof ENGINE_INTERNAL_HOST_BRAND = Symbol.for(
+  ENGINE_INTERNAL_HOST_KEY,
+) as typeof ENGINE_INTERNAL_HOST_BRAND;
 
 export interface EngineLifecycleObserver {
   onCompile?(schema: Readonly<WtSchema>): void;

@@ -1,6 +1,8 @@
 import { ErrorCode } from '../constants';
 import { WtProtocolError } from './errors';
 import type { WtSchema, EngineValue, ExportedEngineState } from './model';
+import { cloneSchema } from './schema-validator';
+import { cloneEvalError, setOwnProperty } from './transaction';
 
 export interface SchemaMigration {
   /** Semver-ish or free-form schema version this migration starts from. */
@@ -76,6 +78,7 @@ export function applyMigrations(
 
   let current = fromVersion;
   let currentState = cloneState(state);
+  const workingSchema = cloneSchema(schema);
   const steps: string[] = [];
   const guard = migrations.length + 2;
 
@@ -87,7 +90,7 @@ export function applyMigrations(
         `No migration path from "${current}" toward "${toVersion}" (missing from="${current}")`,
       );
     }
-    currentState = step.migrate(currentState, schema);
+    currentState = step.migrate(currentState, workingSchema);
     currentState.schemaVersion = step.to;
     steps.push(`${step.from}→${step.to}`);
     current = step.to;
@@ -113,24 +116,24 @@ export function renamePath(
   if (fromPath === toPath) {
     return next;
   }
-  if (fromPath in next.values) {
+  if (Object.hasOwn(next.values, fromPath)) {
     const val = next.values[fromPath];
     if (val !== undefined) {
-      next.values[toPath] = val;
+      setOwnProperty(next.values, toPath, val);
     }
     delete next.values[fromPath];
   }
-  if (fromPath in next.errors) {
+  if (Object.hasOwn(next.errors, fromPath)) {
     const err = next.errors[fromPath];
     if (err !== undefined) {
-      next.errors[toPath] = err;
+      setOwnProperty(next.errors, toPath, err);
     }
     delete next.errors[fromPath];
   }
-  if (next.rowKeys && fromPath in next.rowKeys) {
+  if (next.rowKeys && Object.hasOwn(next.rowKeys, fromPath)) {
     const entries = next.rowKeys[fromPath];
     if (entries !== undefined) {
-      next.rowKeys[toPath] = entries;
+      setOwnProperty(next.rowKeys, toPath, entries);
     }
     delete next.rowKeys[fromPath];
   }
@@ -144,8 +147,8 @@ export function ensureDefault(
   value: EngineValue,
 ): ExportedEngineState {
   const next = cloneState(state);
-  if (!(path in next.values)) {
-    next.values[path] = Array.isArray(value) ? structuredClone(value) : value;
+  if (!Object.hasOwn(next.values, path)) {
+    setOwnProperty(next.values, path, Array.isArray(value) ? structuredClone(value) : value);
   }
   return next;
 }
@@ -153,11 +156,11 @@ export function ensureDefault(
 function cloneState(state: ExportedEngineState): ExportedEngineState {
   const values: Record<string, EngineValue> = {};
   for (const [key, v] of Object.entries(state.values)) {
-    values[key] = Array.isArray(v) ? structuredClone(v) : v;
+    setOwnProperty(values, key, Array.isArray(v) ? structuredClone(v) : v);
   }
   const errors: ExportedEngineState['errors'] = {};
   for (const [key, err] of Object.entries(state.errors)) {
-    errors[key] = { ...err };
+    setOwnProperty(errors, key, cloneEvalError(err));
   }
   const cloned: ExportedEngineState = {
     version: state.version,
@@ -168,12 +171,15 @@ function cloneState(state: ExportedEngineState): ExportedEngineState {
     cloned.schemaVersion = state.schemaVersion;
   }
   if (state.rowKeys && Object.keys(state.rowKeys).length > 0) {
-    cloned.rowKeys = Object.fromEntries(
-      Object.entries(state.rowKeys).map(([collectionPath, entries]) => [
+    const clonedRowKeys: NonNullable<ExportedEngineState['rowKeys']> = {};
+    for (const [collectionPath, entries] of Object.entries(state.rowKeys)) {
+      setOwnProperty(
+        clonedRowKeys,
         collectionPath,
         entries.map((entry) => ({ key: entry.key, index: entry.index })),
-      ]),
-    );
+      );
+    }
+    cloned.rowKeys = clonedRowKeys;
   }
   return cloned;
 }

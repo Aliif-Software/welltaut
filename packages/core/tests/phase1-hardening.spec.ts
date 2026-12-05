@@ -1,0 +1,706 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  ArityKind,
+  AstNodeType,
+  AsyncValidationService,
+  CommandOrigin,
+  CommandType,
+  EngineHistory,
+  ErrorCode,
+  Evaluator,
+  FunctionRegistry,
+  HiddenValueBehavior,
+  MigrationPolicyKind,
+  Parser,
+  SchemaTransform,
+  ValidationRuleName,
+  WtEngine,
+  WtProtocolError,
+  WtValidation,
+  applyMigrations,
+  createRemoteValidator,
+  ensureDefault,
+  isAuthoringSchema,
+  lintSchema,
+  renamePath,
+  type AuthoringSchema,
+  type EngineValue,
+  type ExportedEngineState,
+  type WtPlugin,
+  type WtSchema,
+} from '../src';
+
+describe('Phase 1 hardening: graph & transaction integrity', () => {
+  it('rewires dynamic wildcard edges when PATCH_METADATA updates a rule', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      items: { collection: { itemSchema: { price: { value: 10 } } } },
+      total: { rule: 'SUM(items[*].price)' },
+    });
+    engine.appendItem('items');
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'total',
+      payload: { rule: 'SUM(items[*].price) * 2' },
+      origin: CommandOrigin.System,
+    });
+    expect(engine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 20 });
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'items[0].price',
+      payload: 20,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 40 });
+  });
+
+  it('wires incoming wildcard edges when PATCH_METADATA adds an ad-hoc concrete path and cleans it up on RemoveItem', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      items: { collection: { itemSchema: { price: { value: 10 }, extra: { value: 0 } } } },
+      extraSum: { rule: 'SUM(items[*].extra)' },
+    });
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'items[0].extra',
+      payload: { value: 5 },
+      origin: CommandOrigin.System,
+    });
+    expect(engine.getBlackboard().get('extraSum')).toEqual({ kind: 'value', value: 5 });
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'items[0].extra',
+      payload: 15,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('extraSum')).toEqual({ kind: 'value', value: 15 });
+
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'items[0].note',
+      payload: { value: 'custom' },
+      origin: CommandOrigin.System,
+    });
+    engine.removeItem('items', 0);
+    expect(Object.hasOwn(engine.getSchema(), 'items[0].note')).toBe(false);
+    expect(engine.getBlackboard().get('items[0].note')).toBeUndefined();
+    expect(engine.getBlackboard().get('extraSum')).toEqual({ kind: 'value', value: 0 });
+  });
+
+  it('wires dynamic wildcard edges owned by newly appended rows', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      items: {
+        collection: {
+          itemSchema: {
+            price: { value: 10 },
+            share: { rule: 'price / SUM(items[*].price)' },
+          },
+        },
+      },
+    });
+    engine.appendItem('items');
+    engine.appendItem('items');
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'items[0].price',
+      payload: 30,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('items[0].share')).toEqual({ kind: 'value', value: 0.75 });
+    expect(engine.getBlackboard().get('items[1].share')).toEqual({ kind: 'value', value: 0.25 });
+  });
+
+  it('preserves wildcard edges in both directions after preview([RemoveItem]) and rolled-back RemoveItem', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      items: {
+        collection: {
+          itemSchema: {
+            price: { value: 10 },
+            share: { rule: 'price / SUM(items[*].price)' },
+          },
+        },
+      },
+    });
+    engine.appendItem('items');
+    engine.appendItem('items');
+    engine.preview([
+      { type: CommandType.RemoveItem, path: 'items', index: 0, origin: CommandOrigin.User },
+    ]);
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'items[1].price',
+      payload: 30,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('items[0].share')).toEqual({ kind: 'value', value: 0.25 });
+    expect(engine.getBlackboard().get('items[1].share')).toEqual({ kind: 'value', value: 0.75 });
+  });
+
+  it('validates itemSchema expression syntax at compile() and rolls back partial AppendItem failures cleanly', () => {
+    const syntaxEngine = new WtEngine();
+    expect(() =>
+      syntaxEngine.compile({
+        items: { collection: { itemSchema: { a: { value: 1 }, bad: { rule: '1 + *' } } } },
+      }),
+    ).toThrowError(WtProtocolError);
+
+    const runtimeEngine = new WtEngine();
+    let shouldThrow = false;
+    runtimeEngine.registerFunction('MAYBE_THROW', { kind: ArityKind.Exact, count: 1 }, ([v]) => {
+      if (shouldThrow) throw new Error('boom');
+      return v ?? 0;
+    });
+    runtimeEngine.compile({
+      items: {
+        collection: {
+          itemSchema: {
+            a: { value: 1 },
+            b: { rule: 'MAYBE_THROW(a)' },
+          },
+        },
+      },
+    });
+    shouldThrow = true;
+    expect(() =>
+      runtimeEngine.preview([
+        { type: CommandType.AppendItem, path: 'items', origin: CommandOrigin.User },
+      ]),
+    ).toThrow('boom');
+    expect(Object.keys(runtimeEngine.getSchema())).toEqual(['items']);
+    expect(runtimeEngine.getCollectionRows('items')).toEqual([]);
+  });
+
+  it('clears deletedPaths when Delete is followed by PatchMetadata value in the same transaction', () => {
+    const engine = new WtEngine();
+    engine.compile({ x: { value: 1 }, y: { rule: 'x * 2' } });
+    const cs = engine.execute([
+      { type: CommandType.Delete, path: 'x', origin: CommandOrigin.User },
+      {
+        type: CommandType.PatchMetadata,
+        path: 'x',
+        payload: { value: 42 },
+        origin: CommandOrigin.System,
+      },
+    ]);
+    expect(cs.deletedPaths).toEqual([]);
+    expect(engine.getBlackboard().get('x')).toEqual({ kind: 'value', value: 42 });
+    expect(engine.getBlackboard().get('y')).toEqual({ kind: 'value', value: 84 });
+  });
+
+  it('avoids split-brain rollback when a visibility custom function throws during commit preparation', () => {
+    const engine = new WtEngine();
+    engine.registerFunction('BOOM', { kind: ArityKind.Exact, count: 1 }, ([v]) => {
+      if (v === 2) throw new Error('visibility boom');
+      return true;
+    });
+    engine.compile({
+      x: { value: 1 },
+      note: {
+        value: 'hi',
+        visibility: { rule: 'BOOM(x)', onHide: HiddenValueBehavior.Preserve },
+      },
+      items: { collection: { itemSchema: { price: { value: 10 } } } },
+    });
+    expect(() =>
+      engine.batch((dispatch) => {
+        dispatch({
+          type: CommandType.AppendItem,
+          path: 'items',
+          payload: { price: 50 },
+          origin: CommandOrigin.User,
+        });
+        dispatch({
+          type: CommandType.SetValue,
+          path: 'x',
+          payload: 2,
+          origin: CommandOrigin.User,
+        });
+      }),
+    ).toThrow('visibility boom');
+    expect(engine.getCollectionRows('items')).toEqual([]);
+    expect(engine.getBlackboard().get('x')).toEqual({ kind: 'value', value: 1 });
+    expect(engine.getBlackboard().get('items[0].price')).toBeUndefined();
+  });
+
+  it('evaluates newly materialized itemSchema computed fields in topological order on importState()', () => {
+    const schema: WtSchema = {
+      items: {
+        collection: {
+          itemSchema: {
+            total: { rule: 'sub + 1' },
+            sub: { rule: 'qty * price' },
+            qty: { value: 2 },
+            price: { value: 50 },
+          },
+        },
+      },
+    };
+    const source = new WtEngine();
+    source.compile(schema);
+    source.appendItem('items');
+    const exported = source.exportState();
+
+    const target = new WtEngine();
+    target.compile(schema);
+    target.importState(exported);
+    expect(target.getBlackboard().get('items[0].sub')).toEqual({ kind: 'value', value: 100 });
+    expect(target.getBlackboard().get('items[0].total')).toEqual({ kind: 'value', value: 101 });
+  });
+
+  it('rejects rowKeySeq overflow, duplicate rowKeys, and malformed importState() inputs with WtProtocolError', () => {
+    const engine = new WtEngine({ maxCollectionRows: 2 });
+    engine.compile({ items: { collection: { itemSchema: { price: { value: 1 } } } } });
+
+    const assertInvalid = (raw: unknown) => {
+      try {
+        engine.importState(raw as ExportedEngineState);
+        expect.unreachable('Expected WtProtocolError');
+      } catch (error) {
+        expect(error).toBeInstanceOf(WtProtocolError);
+        expect((error as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
+      }
+    };
+
+    assertInvalid(null);
+    assertInvalid({ version: 1, values: null, errors: {} });
+    assertInvalid({
+      version: 1,
+      values: { 'items[0].price': 1 },
+      errors: {},
+      rowKeys: { items: [{ key: 'items#9007199254740992', index: 0 }] },
+    });
+    assertInvalid({
+      version: 1,
+      values: { 'items[0].price': 1, 'items[1].price': 2 },
+      errors: {},
+      rowKeys: {
+        items: [
+          { key: 'dup', index: 0 },
+          { key: 'dup', index: 1 },
+        ],
+      },
+    });
+  });
+
+  it('preserves pre-existing rows of empty itemSchema collections when importState() rolls back', () => {
+    const engine = new WtEngine();
+    engine.compile({ x: { value: 1 }, items: { collection: { itemSchema: {} } } });
+    engine.appendItem('items');
+    expect(() =>
+      engine.importState({
+        version: 1,
+        values: { x: Number.NaN },
+        errors: {},
+        rowKeys: { items: [{ key: 'items#1', index: 0 }] },
+      }),
+    ).toThrow(WtProtocolError);
+    expect(engine.getCollectionRows('items')).toEqual([{ key: 'items#1', index: 0 }]);
+  });
+
+  it('rejects wildcard visibility cycles at compile() time via dynamic edges', () => {
+    const engine = new WtEngine();
+    try {
+      engine.compile({
+        items: { collection: { itemSchema: { price: { value: 10 } } } },
+        'items[0].price': {
+          value: 10,
+          visibility: { rule: 'flag', onHide: HiddenValueBehavior.Omit },
+        },
+        flag: {
+          value: true,
+          visibility: { rule: 'SUM(items[*].price) > 0', onHide: HiddenValueBehavior.Omit },
+        },
+      });
+      expect.unreachable('Expected CompileCycleDetected');
+    } catch (error) {
+      expect(error).toBeInstanceOf(WtProtocolError);
+      expect((error as WtProtocolError).code).toBe(ErrorCode.CompileCycleDetected);
+    }
+  });
+
+  it('enforces collection limits on PATCH_METADATA introducing new concrete rows', () => {
+    const engine = new WtEngine({ maxCollectionRows: 1, maxCollectionIndex: 2 });
+    engine.compile({ items: { collection: { itemSchema: { price: { value: 1 } } } } });
+    expect(() =>
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'items[5].price',
+        payload: { value: 10 },
+        origin: CommandOrigin.System,
+      }),
+    ).toThrowError(WtProtocolError);
+
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'items[0].price',
+      payload: { value: 10 },
+      origin: CommandOrigin.System,
+    });
+    expect(() =>
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'items[1].price',
+        payload: { value: 20 },
+        origin: CommandOrigin.System,
+      }),
+    ).toThrowError(WtProtocolError);
+  });
+
+  it('clears fields staged earlier in the same batch when importState() omits them', () => {
+    const engine = new WtEngine();
+    engine.compile({ x: {} });
+    engine.batch((dispatch) => {
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'x',
+        payload: 99,
+        origin: CommandOrigin.User,
+      });
+      engine.importState({ version: 1, values: {}, errors: {} });
+    });
+    expect(engine.getBlackboard().get('x')).toBeUndefined();
+  });
+});
+
+describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', () => {
+  it('blocks Object.prototype lookups and __proto__ mutations across core helpers', () => {
+    const engine = new WtEngine();
+    expect(() => engine.compile({ x: { rule: 'toString' } })).toThrowError(WtProtocolError);
+    expect(lintSchema({ x: { rule: 'toString' } }).ok).toBe(false);
+
+    engine.compile({ toString: { value: 'a' } });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'toString',
+      payload: 'b',
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('toString')).toEqual({ kind: 'value', value: 'b' });
+
+    const clean = new WtEngine();
+    clean.compile({ x: { value: 1 } });
+    expect(clean.explain('toString').exists).toBe(false);
+    expect(() =>
+      clean.dispatch({
+        type: CommandType.PatchMetadata,
+        path: '__proto__',
+        payload: { value: 123 },
+        origin: CommandOrigin.System,
+      }),
+    ).toThrowError(WtProtocolError);
+
+    const evaluator = new Evaluator(FunctionRegistry.createWithBuiltins());
+    const badOp = evaluator.evaluate(
+      {
+        type: AstNodeType.BinaryExpression,
+        operator: 'toString' as '+',
+        left: { type: AstNodeType.Literal, value: 1 },
+        right: { type: AstNodeType.Literal, value: 2 },
+      },
+      {},
+    );
+    expect(badOp.ok).toBe(false);
+
+    expect(() =>
+      new SchemaTransform({ schemaRegistry: {} }).transform({
+        version: '1.0',
+        fields: { items: { type: 'collection', collection: { itemSchema: 'constructor' } } },
+      }),
+    ).toThrowError(WtProtocolError);
+
+    const protoSchema = JSON.parse(
+      '{"version":"1.0","fields":{"__proto__":{"type":"number","value":1}}}',
+    ) as AuthoringSchema;
+    expect(() => new SchemaTransform().transform(protoSchema)).toThrowError(WtProtocolError);
+
+    const emptyState: ExportedEngineState = { version: 1, values: {}, errors: {} };
+    expect(Object.hasOwn(renamePath(emptyState, 'toString', 'label').values, 'label')).toBe(false);
+    expect(ensureDefault(emptyState, 'toString', 'x').values['toString']).toBe('x');
+
+    const colEngine = new WtEngine();
+    colEngine.compile({ toString: { collection: { itemSchema: { x: { value: 1 } } } } });
+    expect(() => colEngine.importState({ version: 1, values: {}, errors: {} })).not.toThrow();
+  });
+
+  it('rejects non-plain records in commands', () => {
+    const engine = new WtEngine();
+    engine.compile({ x: { value: 1 } });
+    const protoPayload = Object.create({ value: 42 }) as Record<string, unknown>;
+    expect(() =>
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'x',
+        payload: protoPayload,
+        origin: CommandOrigin.System,
+      }),
+    ).toThrowError(WtProtocolError);
+  });
+
+  it('preserves read-only isolation in explain(), PatchMetadata, custom functions, SchemaTransform, and applyMigrations()', () => {
+    const engine = new WtEngine();
+    engine.registerFunction('MUTATE_ARR', { kind: ArityKind.Exact, count: 1 }, ([arg]) => {
+      if (Array.isArray(arg)) {
+        arg.push('mutated');
+        return arg.length;
+      }
+      return 0;
+    });
+    engine.compile({
+      tags: { value: ['a'] },
+      count: { rule: 'MUTATE_ARR(tags)' },
+    });
+    expect(engine.getBlackboard().get('tags')).toEqual({ kind: 'value', value: ['a'] });
+
+    const explained = engine.explain('tags');
+    if (Array.isArray(explained.value)) {
+      explained.value.push('hacked');
+    }
+    expect(engine.getBlackboard().get('tags')).toEqual({ kind: 'value', value: ['a'] });
+
+    let pendingExplained: EngineValue | undefined;
+    const plugin: WtPlugin = {
+      name: 'peek-explain',
+      init: () => {},
+      deriveCommands: (_cs, view) => {
+        pendingExplained = view.explain('tags').value;
+        return [];
+      },
+      onDestroy: () => {},
+    };
+    engine.registerPlugin(plugin);
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'tags',
+      payload: ['a', 'b'],
+      origin: CommandOrigin.User,
+    });
+    expect(pendingExplained).toEqual(['a', 'b']);
+
+    const patchPayload = { value: [1] as EngineValue };
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'tags',
+      payload: patchPayload,
+      origin: CommandOrigin.System,
+    });
+    (patchPayload.value as number[]).push(2);
+    expect(engine.getSchema()['tags']?.value).toEqual([1]);
+
+    const authoring: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        tags: {
+          type: 'text',
+          value: ['x'],
+          validations: [{ rule: ValidationRuleName.Required, message: 'req' }],
+        },
+      },
+    };
+    const transformed = new SchemaTransform().transform(authoring);
+    expect(transformed.coreSchema['tags']?.value).not.toBe(authoring.fields['tags']?.value);
+    expect(transformed.coreSchema['tags']?.validations).not.toBe(
+      authoring.fields['tags']?.validations,
+    );
+
+    const liveSchema: WtSchema = { old: { value: 1 } };
+    applyMigrations(
+      { version: 1, schemaVersion: '1.0', values: {}, errors: {} },
+      liveSchema,
+      '2.0',
+      [
+        {
+          from: '1.0',
+          to: '2.0',
+          migrate: (state, s) => {
+            s['mutated'] = { value: 99 };
+            return state;
+          },
+        },
+      ],
+    );
+    expect(Object.hasOwn(liveSchema, 'mutated')).toBe(false);
+    expect(isAuthoringSchema({ version: '1.0', fields: [] } as unknown as AuthoringSchema)).toBe(
+      false,
+    );
+  });
+
+  it('keeps EngineHistory consistent on listener throw, failed migrate(), and throwing plugin onCompile()', () => {
+    const engine = new WtEngine();
+    engine.compile({ x: { value: 1 } });
+    const history = new EngineHistory(engine);
+    history.attach();
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'x',
+      payload: 2,
+      origin: CommandOrigin.User,
+    });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'x',
+      payload: 3,
+      origin: CommandOrigin.User,
+    });
+
+    let observedValueDuringUndo: EngineValue | undefined;
+    const unsub = history.subscribe(() => {
+      const node = engine.getBlackboard().get('x');
+      observedValueDuringUndo = node?.kind === 'value' ? node.value : undefined;
+    });
+    history.undo();
+    expect(observedValueDuringUndo).toBe(2);
+    unsub();
+
+    let callCount = 0;
+    expect(() =>
+      history.migrate({
+        kind: MigrationPolicyKind.Transform,
+        transform: (snap) => {
+          callCount += 1;
+          if (callCount === 3) throw new Error('redo migrate fail');
+          return { ...snap, schemaVersion: '2.0' };
+        },
+      }),
+    ).toThrow('redo migrate fail');
+    expect(history.depth()).toEqual({ undo: 1, redo: 1 });
+    expect(history.undo()).toBe(true);
+
+    engine.registerPlugin({
+      name: 'bad-compile',
+      init: () => {},
+      onCompile: () => {
+        throw new Error('onCompile boom');
+      },
+      onDestroy: () => {},
+    });
+    expect(() => engine.compile({ y: { value: 10 } })).toThrow('onCompile boom');
+    expect(history.depth()).toEqual({ undo: 0, redo: 0 });
+    history.detach();
+  });
+
+  it('rejects ReDoS patterns in MATCH, validates emails in linear time, and bounds recursion/depth', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      nested: { rule: 'MATCH("aaaaaaaaaaaaaaaaaaaaaaaaa!", "((a)+)+$")' },
+      alt: { rule: 'MATCH("aaaaaaaaaaaaaaaaaaaaaaaaa!", "(a|a)+$")' },
+      brace: { rule: 'MATCH("aaaaaaaaaaaaaaaaaaaaaaaaa!", "(a+){20}$")' },
+      backref: { rule: 'MATCH("aa", "(a+)\\\\1")' },
+      safe: { rule: 'MATCH("DE89370400440532013000", "^[A-Z]{2}\\\\d{2}[A-Z0-9]{11,30}$")' },
+      emailBadDots: {
+        value: 'a@b..c',
+        validations: [{ rule: ValidationRuleName.Email, message: 'bad' }],
+      },
+      emailBadLead: {
+        value: 'a@..b',
+        validations: [{ rule: ValidationRuleName.Email, message: 'bad' }],
+      },
+      emailLong: {
+        value: `a@${'.'.repeat(30_000)} `,
+        validations: [{ rule: ValidationRuleName.Email, message: 'bad' }],
+      },
+      emailOk: {
+        value: 'user.name+tag@example.co.uk',
+        validations: [{ rule: ValidationRuleName.Email, message: 'bad' }],
+      },
+      arr: { value: [] },
+    });
+
+    for (const key of ['nested', 'alt', 'brace', 'backref']) {
+      const node = engine.getBlackboard().get(key);
+      expect(node?.kind).toBe('error');
+      if (node?.kind === 'error') {
+        expect(node.error.code).toBe(ErrorCode.EvalInvalidArgument);
+      }
+    }
+    expect(engine.getBlackboard().get('safe')).toEqual({ kind: 'value', value: true });
+    expect(validation.validateField('emailBadDots').valid).toBe(false);
+    expect(validation.validateField('emailBadLead').valid).toBe(false);
+    expect(validation.validateField('emailLong').valid).toBe(false);
+    expect(validation.validateField('emailOk').valid).toBe(true);
+
+    expect(() => new Parser({ maxDepth: Number.NaN })).toThrowError(WtProtocolError);
+    expect(() => new Parser({ maxDepth: 0 })).toThrowError(WtProtocolError);
+    const parser = new Parser();
+    const longBinary = parser.parse(Array(500).fill('1').join('+'));
+    expect(longBinary.ok).toBe(false);
+    if (!longBinary.ok) {
+      expect(longBinary.error.code).toBe(ErrorCode.ParseMaxDepthExceeded);
+    }
+    const longChain = parser.parse(`a${'.b'.repeat(500)}`);
+    expect(longChain.ok).toBe(false);
+    if (!longChain.ok) {
+      expect(longChain.error.code).toBe(ErrorCode.ParseMaxDepthExceeded);
+    }
+
+    expect(() =>
+      new SchemaTransform({
+        schemaRegistry: {
+          Node: {
+            version: '1.0',
+            fields: { children: { type: 'collection', collection: { itemSchema: 'Node' } } },
+          },
+        },
+      }).transform({
+        version: '1.0',
+        fields: { root: { type: 'collection', collection: { itemSchema: 'Node' } } },
+      }),
+    ).toThrowError(WtProtocolError);
+
+    const circular: EngineValue[] = [];
+    circular.push(circular);
+    expect(() =>
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'arr',
+        payload: circular,
+        origin: CommandOrigin.User,
+      }),
+    ).toThrowError(WtProtocolError);
+  });
+
+  it('fails closed when createRemoteValidator hits internal timeout and cleans up AsyncValidationService on engine.destroy()', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        }),
+    );
+    try {
+      const engine = new WtEngine();
+      const validation = new WtValidation(engine);
+      engine.compile({ email: { value: 'a@b.com' } });
+      const asyncService = new AsyncValidationService(validation, {
+        debounceMs: 0,
+        timeoutMs: 5000,
+      });
+      asyncService.registerAsyncValidator(
+        'email',
+        createRemoteValidator('https://example.invalid/check', { timeoutMs: 15 }),
+      );
+      const res = await asyncService.validateAsync('email', 'a@b.com');
+      const summary = await validation.getValidationSummary();
+      expect(res.valid).toBe(false);
+      expect(summary.valid).toBe(false);
+      expect(summary.ready).toBe(false);
+
+      const postDestroyValidator = vi.fn(async () => ({ path: 'email', valid: true }));
+      asyncService.registerAsyncValidator('email', postDestroyValidator);
+      engine.destroy();
+      const afterDestroy = await asyncService.validateAsync('email', 'b@c.com');
+      expect(afterDestroy.valid).toBe(true);
+      expect(postDestroyValidator).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});
