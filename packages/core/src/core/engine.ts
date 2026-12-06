@@ -164,6 +164,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private emitting = false;
   private inPreview = false;
   private schemaRevision = 0;
+  private destroyGeneration = 0;
   private readonly queuedCommands: ActionCommand[] = [];
   private drainingQueue = false;
   private queuedDispatchCount = 0;
@@ -467,10 +468,14 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
 
     for (const observer of Array.from(this.lifecycleObservers)) {
-      observer.onCompile?.(this.schema);
+      try {
+        observer.onCompile?.(this.schema);
+      } catch (error) {
+        safeLogError(this.logger, 'Lifecycle observer onCompile error:', error);
+      }
     }
 
-    for (const plugin of this.plugins) {
+    for (const plugin of Array.from(this.plugins)) {
       if (this.readonlyView && plugin.onCompile) {
         try {
           plugin.onCompile(this.getSchema(), this.readonlyView);
@@ -557,19 +562,22 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       );
     }
 
+    const genAtStart = this.destroyGeneration;
     const frame = this.frameManager.pushFrame();
     const savedRowKeySeq = this.rowRegistry.getRowKeySeq();
     const savedSchemaRevision = this.schemaRevision;
     const savedOverriddenWildcardPaths = new Set(this.overriddenWildcardPaths);
     this.txDerivedCommandCount = 0;
-    this.transactionCoordinator.beginPreview();
-    this.frameManager.clearPending();
-    this.visibilityStore.beginTransaction();
-    this.inPreview = true;
-
     try {
+      this.transactionCoordinator.beginPreview();
+      this.frameManager.clearPending();
+      this.visibilityStore.beginTransaction();
+      this.inPreview = true;
       for (const command of commands) {
         this.applyWithDerivations(command);
+        if (this.destroyGeneration !== genAtStart) {
+          return this.emptyChangeSet();
+        }
       }
       applyHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
       const changeSet = this.transactionCoordinator.buildPreviewChangeSet();
@@ -583,48 +591,53 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       );
       return changeSet;
     } finally {
-      if (this.transactionCoordinator.isActive()) {
-        this.transactionCoordinator.rollback();
+      if (this.destroyGeneration === genAtStart) {
+        if (this.transactionCoordinator.isActive()) {
+          this.transactionCoordinator.rollback();
+        }
+        this.frameManager.popFrame();
+        this.rollbackFrameSavepoint(frame, true);
+        this.rowRegistry.setRowKeySeq(savedRowKeySeq);
+        this.schemaRevision = savedSchemaRevision;
+        this.overriddenWildcardPaths = savedOverriddenWildcardPaths;
+        this.effectiveDecimalCache.clear();
+        this.txDerivedCommandCount = 0;
+        this.inPreview = false;
       }
-      this.frameManager.popFrame();
-      this.rollbackFrameSavepoint(frame, true);
-      this.rowRegistry.setRowKeySeq(savedRowKeySeq);
-      this.schemaRevision = savedSchemaRevision;
-      this.overriddenWildcardPaths = savedOverriddenWildcardPaths;
-      this.effectiveDecimalCache.clear();
-      this.txDerivedCommandCount = 0;
-      this.inPreview = false;
     }
   }
 
   private runTransaction(work: () => void): ChangeSet {
+    const genAtStart = this.destroyGeneration;
     const isOutermost = !this.transactionCoordinator.isActive();
     const frame = this.frameManager.pushFrame();
-
-    if (isOutermost) {
-      this.txDerivedCommandCount = 0;
-      this.transactionCoordinator.begin();
-      this.frameManager.clearPending();
-      this.visibilityStore.beginTransaction();
-      if (this.onTraceFn !== undefined) {
-        this.activeTrace = {
-          startMs: performance.now(),
-          triggeredPaths: new Set(),
-          executionPlan: [],
-          evaluatedPaths: [],
-          skippedNoOpCount: 0,
-          visibilityErrors: [],
-        };
-      }
-    } else {
-      this.transactionCoordinator.beginNested();
-    }
 
     let committedChangeSet: ChangeSet;
     let completedTrace: ActiveTransactionTrace | null = null;
     let hasChanges = false;
     try {
+      if (isOutermost) {
+        this.txDerivedCommandCount = 0;
+        this.transactionCoordinator.begin();
+        this.frameManager.clearPending();
+        this.visibilityStore.beginTransaction();
+        if (this.onTraceFn !== undefined) {
+          this.activeTrace = {
+            startMs: performance.now(),
+            triggeredPaths: new Set(),
+            executionPlan: [],
+            evaluatedPaths: [],
+            skippedNoOpCount: 0,
+            visibilityErrors: [],
+          };
+        }
+      } else {
+        this.transactionCoordinator.beginNested();
+      }
       work();
+      if (this.destroyGeneration !== genAtStart) {
+        return this.emptyChangeSet();
+      }
       if (isOutermost) {
         applyHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
       }
@@ -666,14 +679,16 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         collectionRowsChanged;
       committedChangeSet = changeSet;
     } catch (error) {
-      if (this.transactionCoordinator.isActive()) {
-        this.transactionCoordinator.rollback();
-      }
-      this.frameManager.popFrame();
-      this.rollbackFrameSavepoint(frame, isOutermost);
-      if (isOutermost) {
-        this.txDerivedCommandCount = 0;
-        this.activeTrace = null;
+      if (this.destroyGeneration === genAtStart) {
+        if (this.transactionCoordinator.isActive()) {
+          this.transactionCoordinator.rollback();
+        }
+        this.frameManager.popFrame();
+        this.rollbackFrameSavepoint(frame, isOutermost);
+        if (isOutermost) {
+          this.txDerivedCommandCount = 0;
+          this.activeTrace = null;
+        }
       }
       throw error;
     }
@@ -698,14 +713,22 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
     if (frame.importedState) {
       for (const observer of Array.from(this.lifecycleObservers)) {
-        observer.onAfterImportCommit?.();
+        try {
+          observer.onAfterImportCommit?.();
+        } catch (error) {
+          safeLogError(this.logger, 'Lifecycle observer onAfterImportCommit error:', error);
+        }
       }
     }
     if (hasChanges) {
       this.emit(committedChangeSet);
     } else {
       for (const observer of Array.from(this.lifecycleObservers)) {
-        observer.onAfterSilentCommit?.(committedChangeSet);
+        try {
+          observer.onAfterSilentCommit?.(committedChangeSet);
+        } catch (error) {
+          safeLogError(this.logger, 'Lifecycle observer onAfterSilentCommit error:', error);
+        }
       }
     }
     return committedChangeSet;
@@ -817,23 +840,33 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   }
 
   destroy(): void {
-    for (const observer of Array.from(this.lifecycleObservers)) {
+    this.destroyGeneration += 1;
+    while (this.transactionCoordinator.isActive()) {
+      this.transactionCoordinator.rollback();
+    }
+    this.txDerivedCommandCount = 0;
+    this.activeTrace = null;
+    this.inPreview = false;
+
+    const observers = Array.from(this.lifecycleObservers);
+    this.lifecycleObservers.clear();
+    for (const observer of observers) {
       try {
         observer.onDestroy?.();
       } catch (error) {
         safeLogError(this.logger, 'Lifecycle observer onDestroy error:', error);
       }
     }
-    this.lifecycleObservers.clear();
-    for (const plugin of Array.from(this.plugins)) {
+    const plugins = Array.from(this.plugins);
+    this.plugins = [];
+    this.readonlyView = null;
+    for (const plugin of plugins) {
       try {
         plugin.onDestroy();
       } catch (error) {
         safeLogError(this.logger, 'Plugin onDestroy error:', error);
       }
     }
-    this.plugins = [];
-    this.readonlyView = null;
     this.listeners.clear();
     this.compileListeners.clear();
     this.queuedCommands.length = 0;
@@ -1251,7 +1284,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   private emit(changeSet: ChangeSet): void {
     for (const observer of Array.from(this.lifecycleObservers)) {
-      observer.onBeforeEmit?.(changeSet);
+      try {
+        observer.onBeforeEmit?.(changeSet);
+      } catch (error) {
+        safeLogError(this.logger, 'Lifecycle observer onBeforeEmit error:', error);
+      }
     }
     this.emitting = true;
     try {

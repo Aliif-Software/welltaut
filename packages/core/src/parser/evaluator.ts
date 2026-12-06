@@ -1,4 +1,5 @@
 import { AstNodeType, ErrorCode } from '../constants';
+import { createElementIterationScope } from '../core/builtins';
 import {
   ArityKind,
   FunctionMode,
@@ -711,7 +712,7 @@ export class Evaluator implements IEvaluator {
 
     const selectedValues: number[] = [];
     for (const item of source.value) {
-      const scope = { ...context, $item: { kind: 'value' as const, value: item } };
+      const scope = createElementIterationScope(context, item);
       const predicate = this.evaluateChecked(argumentAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean') {

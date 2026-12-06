@@ -82,11 +82,33 @@ export function buildScopedEvaluationContextForPath(params: {
       if (concretePaths) {
         const matcher =
           normalizedWildcard === resolvedWildcard ? null : wildcardPatternToRegex(resolvedWildcard);
+        const parentMatch =
+          resolvedWildcard !== rawDep ? rawDep.match(/^(\$parent\d*\.)(.+)$/) : null;
+        let aliasPrefix: string | null = null;
+        let stripPrefix = '';
+        if (parentMatch) {
+          const parentToken = parentMatch[1] ?? '';
+          const remainder = parentMatch[2] ?? '';
+          if (resolvedWildcard.endsWith(remainder)) {
+            stripPrefix = resolvedWildcard.slice(0, resolvedWildcard.length - remainder.length);
+            aliasPrefix = parentToken;
+          }
+        } else if (
+          resolvedWildcard !== rawDep &&
+          itemPrefix !== undefined &&
+          resolvedWildcard === `${itemPrefix}.${rawDep}`
+        ) {
+          stripPrefix = `${itemPrefix}.`;
+          aliasPrefix = '';
+        }
         for (const concretePath of concretePaths) {
           if (matcher !== null && !matcher.test(concretePath)) continue;
           const node = readNode(concretePath);
           if (node !== undefined) {
             context[concretePath] = node;
+            if (aliasPrefix !== null && concretePath.startsWith(stripPrefix)) {
+              context[`${aliasPrefix}${concretePath.slice(stripPrefix.length)}`] = node;
+            }
           }
         }
       }

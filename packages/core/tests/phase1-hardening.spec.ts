@@ -14,6 +14,9 @@ import {
   HiddenValueBehavior,
   MigrationPolicyKind,
   Parser,
+  PrecisionMode,
+  ResetMode,
+  ResetScope,
   SchemaTransform,
   ValidationRuleName,
   WtEngine,
@@ -895,5 +898,316 @@ describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', 
     expect(destroyErrors.some((args) => args[0] === 'Plugin onDestroy error:')).toBe(true);
     expect(destroyEngine.isCompiled()).toBe(false);
     expect(destroyEngine.getBlackboard().get('z')).toBeUndefined();
+  });
+
+  it('rejects nested alternation, non-repeating wrapper, and optional quantifier ReDoS patterns in MATCH()', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      wrappedAlt: { rule: 'MATCH("a!", "^((a|aa))+$")' },
+      optionalPlus: { rule: 'MATCH("a!", "((a+)?)+$")' },
+      exactOnePlus: { rule: 'MATCH("a!", "((a+){1})+$")' },
+      optionalAlt: { rule: 'MATCH("a!", "((a|aa)?)+$")' },
+      chainedBrace: { rule: 'MATCH("a", "((a{100}){1}){100}")' },
+      optionalInsidePlus: { rule: 'MATCH("a!", "^(a?a)+$")' },
+      braceOptInsidePlus: { rule: 'MATCH("a!", "^(a{0,1}a)+$")' },
+      nonCaptureSafe: { rule: 'MATCH("ab", "^(?:ab)+$")' },
+      namedSafe: { rule: 'MATCH("12", "^(?<num>\\\\d{2})$")' },
+      optionalGroupSafe: { rule: 'MATCH("+12345678901", "^(\\\\+1)?\\\\d{10}$")' },
+    });
+    for (const bad of [
+      'wrappedAlt',
+      'optionalPlus',
+      'exactOnePlus',
+      'optionalAlt',
+      'chainedBrace',
+      'optionalInsidePlus',
+      'braceOptInsidePlus',
+    ]) {
+      const node = engine.getBlackboard().get(bad);
+      expect(node?.kind).toBe('error');
+      if (node?.kind === 'error') {
+        expect(node.error.code).toBe(ErrorCode.EvalInvalidArgument);
+      }
+    }
+    expect(engine.getBlackboard().get('nonCaptureSafe')).toEqual({ kind: 'value', value: true });
+    expect(engine.getBlackboard().get('namedSafe')).toEqual({ kind: 'value', value: true });
+    expect(engine.getBlackboard().get('optionalGroupSafe')).toEqual({ kind: 'value', value: true });
+  });
+
+  it('strips outer $item.index inside PrecisionMode.Decimal SUM_IF()', () => {
+    const schema = {
+      groups: {
+        collection: {
+          itemSchema: {
+            nums: { value: [10, 20] },
+            total: { rule: 'SUM_IF(nums, $item.index == 0, $item)' },
+          },
+        },
+      },
+    };
+    const standard = new WtEngine({ defaultPrecision: PrecisionMode.Standard });
+    standard.compile(schema);
+    standard.appendItem('groups');
+
+    const decimal = new WtEngine({ defaultPrecision: PrecisionMode.Decimal });
+    decimal.compile(schema);
+    decimal.appendItem('groups');
+
+    const stdNode = standard.getBlackboard().get('groups[0].total');
+    const decNode = decimal.getBlackboard().get('groups[0].total');
+    expect(stdNode?.kind).toBe('error');
+    expect(decNode?.kind).toBe('error');
+    if (stdNode?.kind === 'error' && decNode?.kind === 'error') {
+      expect(decNode.error.code).toBe(stdNode.error.code);
+    }
+  });
+
+  it('evaluates $parent wildcards and relative nested itemSchema wildcards accurately', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      groups: {
+        collection: {
+          itemSchema: {
+            items: {
+              collection: {
+                itemSchema: {
+                  amount: { value: 0 },
+                  groupTotal: { rule: 'SUM($parent.items[*].amount)' },
+                },
+              },
+            },
+            subtotal: { rule: 'SUM(items[*].amount)' },
+          },
+        },
+      },
+    });
+    engine.appendItem('groups');
+    engine.appendItem('groups');
+    engine.appendItem('groups[0].items', { amount: 10 });
+    engine.appendItem('groups[0].items', { amount: 25 });
+    engine.appendItem('groups[1].items', { amount: 100 });
+
+    expect(engine.getBlackboard().get('groups[0].subtotal')).toEqual({ kind: 'value', value: 35 });
+    expect(engine.getBlackboard().get('groups[0].items[0].groupTotal')).toEqual({
+      kind: 'value',
+      value: 35,
+    });
+    expect(engine.getBlackboard().get('groups[0].items[1].groupTotal')).toEqual({
+      kind: 'value',
+      value: 35,
+    });
+    expect(engine.getBlackboard().get('groups[1].subtotal')).toEqual({ kind: 'value', value: 100 });
+    expect(engine.getBlackboard().get('groups[1].items[0].groupTotal')).toEqual({
+      kind: 'value',
+      value: 100,
+    });
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'groups[0].items[0].amount',
+      payload: 15,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('groups[0].subtotal')).toEqual({ kind: 'value', value: 40 });
+    expect(engine.getBlackboard().get('groups[0].items[1].groupTotal')).toEqual({
+      kind: 'value',
+      value: 40,
+    });
+  });
+
+  it('isolates throwing custom functions in expression validation during compile, dispatch, and async timeout', async () => {
+    const logged: unknown[][] = [];
+    const engine = new WtEngine({
+      logger: { error: (...args: unknown[]) => logged.push(args) },
+    });
+    engine.registerFunction('BOOM_VAL', { kind: ArityKind.Exact, count: 1 }, ([v]) => {
+      if (v === 2) throw new Error('expr boom');
+      return true;
+    });
+    const validation = new WtValidation(engine);
+    const onCompile = vi.fn();
+    const afterTransaction = vi.fn();
+    const subListener = vi.fn();
+    engine.registerPlugin({
+      name: 'observer',
+      init: () => {},
+      onCompile,
+      afterTransaction,
+      onDestroy: () => {},
+    });
+    const compileListener = vi.fn();
+    engine.subscribeToCompiles(compileListener);
+    engine.subscribe(subListener);
+    validation.subscribeToValidations(() => {});
+
+    expect(() =>
+      engine.compile({
+        a: { value: 2, validations: [{ rule: 'BOOM_VAL(a)', message: 'invalid a' }] },
+      }),
+    ).not.toThrow();
+    expect(onCompile).toHaveBeenCalledTimes(1);
+    expect(compileListener).toHaveBeenCalledTimes(1);
+    expect(validation.validateField('a').valid).toBe(false);
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 1,
+      origin: CommandOrigin.User,
+    });
+    expect(() =>
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'a',
+        payload: 2,
+        origin: CommandOrigin.User,
+      }),
+    ).not.toThrow();
+    expect(afterTransaction).toHaveBeenCalledTimes(2);
+    expect(subListener).toHaveBeenCalledTimes(2);
+    expect(logged.length).toBeGreaterThan(0);
+
+    const asyncService = new AsyncValidationService(validation, { debounceMs: 0, timeoutMs: 20 });
+    asyncService.registerAsyncValidator(
+      'a',
+      ({ signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const timedOut = await asyncService.validateAsync('a', 2);
+    expect(timedOut.valid).toBe(false);
+    await expect(asyncService.waitForPending()).resolves.toHaveLength(1);
+    asyncService.destroy();
+  });
+
+  it('handles reentrant destroy(), destroy() inside active batch(), and throwing asyncSource.destroy()', () => {
+    const engine = new WtEngine({ logger: {} });
+    let destroyCalls = 0;
+    engine.registerPlugin({
+      name: 'reentrant-destroy',
+      init: () => {},
+      onDestroy: () => {
+        destroyCalls += 1;
+        engine.destroy();
+      },
+    });
+    engine.compile({ a: { value: 1 } });
+    expect(() => engine.destroy()).not.toThrow();
+    expect(destroyCalls).toBe(1);
+
+    const commitEngine = new WtEngine({ logger: {} });
+    commitEngine.compile({ a: { value: 1 } });
+    commitEngine.batch((dispatch) => {
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'a',
+        payload: 99,
+        origin: CommandOrigin.User,
+      });
+      commitEngine.destroy();
+    });
+    expect(commitEngine.isCompiled()).toBe(false);
+    expect(commitEngine.getBlackboard().get('a')).toBeUndefined();
+
+    const rollbackEngine = new WtEngine({ logger: {} });
+    rollbackEngine.compile({
+      items: { collection: { itemSchema: { x: { value: 1 } } } },
+    });
+    rollbackEngine.appendItem('items', { x: 7 });
+    expect(() =>
+      rollbackEngine.batch((dispatch) => {
+        dispatch({
+          type: CommandType.RemoveItem,
+          path: 'items',
+          index: 0,
+          origin: CommandOrigin.User,
+        });
+        rollbackEngine.destroy();
+        throw new Error('after destroy');
+      }),
+    ).toThrow('after destroy');
+    expect(rollbackEngine.getBlackboard().get('items[0].x')).toBeUndefined();
+    expect(rollbackEngine.getCollectionRows('items')).toEqual([]);
+
+    const cleanupEngine = new WtEngine({ logger: {} });
+    const cleanupValidation = new WtValidation(cleanupEngine);
+    cleanupEngine.compile({
+      a: { value: 1, validations: [{ rule: ValidationRuleName.Required, message: 'req' }] },
+    });
+    cleanupValidation.setAsyncValidationSource({
+      getResolvedResults: () => [],
+      waitForPending: async () => [],
+      destroy: () => {
+        throw new Error('async destroy boom');
+      },
+    });
+    expect(() => cleanupValidation.destroy()).not.toThrow();
+    expect(cleanupValidation.validateField('a').valid).toBe(true);
+  });
+
+  it('rejects AppendItem scalar overrides on group: true fields and marks throwing cross-field validators impure', () => {
+    const engine = new WtEngine({ logger: {} });
+    engine.compile({
+      items: {
+        collection: {
+          itemSchema: {
+            grp: { group: true },
+            'grp.name': { value: 'ok' },
+          },
+        },
+      },
+    });
+    expect(() => engine.appendItem('items', { grp: 'hacked' })).toThrowError(
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+    );
+    expect(engine.getCollectionRows('items')).toEqual([]);
+
+    engine.appendItem('items', { 'grp.name': 'edited' });
+    engine.dispatch({
+      type: CommandType.Reset,
+      path: 'items[0]',
+      payload: { mode: ResetMode.ToSchemaDefault, scope: ResetScope.Subtree },
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('items[0].grp')).toBeUndefined();
+    expect(engine.getBlackboard().get('items[0].grp.name')).toEqual({ kind: 'value', value: 'ok' });
+
+    const valEngine = new WtEngine({ logger: {} });
+    const validation = new WtValidation(valEngine);
+    validation.registerValidator('crossThrow', (_val, ctx) => {
+      const other = ctx.engine.getBlackboard().get('other');
+      if (other?.kind === 'value' && other.value === null) {
+        throw new Error('missing other');
+      }
+      return true;
+    });
+    valEngine.compile({
+      other: { value: null },
+      target: { value: 'v', validations: [{ rule: 'crossThrow', message: 'bad' }] },
+    });
+    expect(validation.validateField('target').valid).toBe(false);
+    valEngine.dispatch({
+      type: CommandType.SetValue,
+      path: 'other',
+      payload: 'ready',
+      origin: CommandOrigin.User,
+    });
+    expect(validation.validateField('target').valid).toBe(true);
+  });
+
+  it('requires strict boolean true from async validators', async () => {
+    const engine = new WtEngine({ logger: {} });
+    const validation = new WtValidation(engine);
+    engine.compile({ code: { value: 'abc' } });
+    const asyncService = new AsyncValidationService(validation, { debounceMs: 0 });
+    asyncService.registerAsyncValidator('code', async () => ({
+      path: 'code',
+      valid: 'false' as unknown as boolean,
+      message: 'not boolean true',
+    }));
+    const res = await asyncService.validateAsync('code', 'abc');
+    expect(res.valid).toBe(false);
+    asyncService.destroy();
   });
 });

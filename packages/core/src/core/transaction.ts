@@ -695,7 +695,10 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     const rootField =
       schema && Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
     const rootInSchema =
-      rootField !== undefined && rootField.rule === undefined && rootField.collection === undefined;
+      rootField !== undefined &&
+      rootField.rule === undefined &&
+      rootField.collection === undefined &&
+      rootField.group !== true;
     const rootInState = Object.hasOwn(snapshot, command.path) || pending.has(command.path);
 
     const paths = new Set<string>();
@@ -719,7 +722,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   private resetSinglePath(path: string, mode: ResetModeType): void {
     const schema = this.getSchema?.();
     const field = schema && Object.hasOwn(schema, path) ? schema[path] : undefined;
-    if (field?.rule !== undefined || field?.collection !== undefined) {
+    if (field?.rule !== undefined || field?.collection !== undefined || field?.group === true) {
       return;
     }
     const existsInState =

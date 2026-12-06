@@ -493,21 +493,26 @@ export class WtValidation {
     this.detachObserver = null;
     const asyncSource = this.asyncValidationSource;
     this.asyncValidationSource = null;
-    if (asyncSource?.destroy) {
-      asyncSource.destroy();
-    } else {
-      asyncSource?.cancelAllPending?.();
+    try {
+      if (asyncSource?.destroy) {
+        asyncSource.destroy();
+      } else {
+        asyncSource?.cancelAllPending?.();
+      }
+    } catch (error) {
+      safeLogError(this.host.getLogger(), 'Async validation source destroy error:', error);
+    } finally {
+      this.validationRules.clear();
+      this.validationListeners.clear();
+      this.fieldSliceCache.clear();
+      this.syncResultCache.clear();
+      this.impureValidationPaths.clear();
+      this.validationReverseDeps.clear();
+      this.validationWildcardReverseDeps.clear();
+      this.validationDepsByTarget.clear();
+      this.pendingDirtyPaths.clear();
+      this.pendingCandidatePaths.clear();
     }
-    this.validationRules.clear();
-    this.validationListeners.clear();
-    this.fieldSliceCache.clear();
-    this.syncResultCache.clear();
-    this.impureValidationPaths.clear();
-    this.validationReverseDeps.clear();
-    this.validationWildcardReverseDeps.clear();
-    this.validationDepsByTarget.clear();
-    this.pendingDirtyPaths.clear();
-    this.pendingCandidatePaths.clear();
     this.hasPendingValidationChange = false;
   }
 
@@ -825,8 +830,8 @@ export class WtValidation {
     const customValidator = this.customValidators.get(rule.rule.trim());
     if (customValidator) {
       const validatorValue = Array.isArray(value) ? cloneValue(value) : value;
+      let accessedEngine = false;
       try {
-        let accessedEngine = false;
         const engine = this.engine;
         const validatorContext = {
           path: rule.path,
@@ -836,10 +841,6 @@ export class WtValidation {
           },
         };
         const passed = customValidator(validatorValue, validatorContext) === true;
-        if (accessedEngine) {
-          this.impureValidationPaths.add(rule.path);
-          this.syncResultCache.delete(rule.path);
-        }
         return passed ? 'valid' : 'failed';
       } catch (error) {
         safeLogError(
@@ -848,6 +849,11 @@ export class WtValidation {
           error,
         );
         return 'exception';
+      } finally {
+        if (accessedEngine) {
+          this.impureValidationPaths.add(rule.path);
+          this.syncResultCache.delete(rule.path);
+        }
       }
     }
 
@@ -857,7 +863,17 @@ export class WtValidation {
     }
 
     const rawDeps = rule.rawDependencies ?? extractDependencies(parseResult.node);
-    const result = this.host.evaluateFieldExpression(rule.path, parseResult.node, rawDeps, value);
+    let result: ReturnType<EngineInternalHost['evaluateFieldExpression']>;
+    try {
+      result = this.host.evaluateFieldExpression(rule.path, parseResult.node, rawDeps, value);
+    } catch (error) {
+      safeLogError(
+        this.host.getLogger(),
+        `Validation rule "${rule.rule}" threw at path "${rule.path}":`,
+        error,
+      );
+      return 'exception';
+    }
     if (!result.ok) {
       return 'failed';
     }

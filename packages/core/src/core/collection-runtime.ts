@@ -143,6 +143,15 @@ export function executeAppendCollectionItem(
   const itemSchema = collectionField.collection.itemSchema;
   const overrides = command.payload || {};
 
+  for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
+    if (fieldDef.group === true && Object.hasOwn(overrides, fieldName)) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        `Cannot write scalar override to object group field "${command.path}[${nextIndex}].${fieldName}"`,
+      );
+    }
+  }
+
   const newFields: Array<{ path: string; field: WtField }> = [];
   for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
     const itemPath = `${command.path}[${nextIndex}].${fieldName}`;

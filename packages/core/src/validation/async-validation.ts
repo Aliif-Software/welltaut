@@ -224,7 +224,7 @@ export class AsyncValidationService {
           return null;
         }
 
-        if (!result.valid) {
+        if (result.valid !== true) {
           errors.push({
             message: result.message ?? 'Async validation failed',
             rule: ValidationRuleName.Async,
@@ -324,7 +324,19 @@ export class AsyncValidationService {
     value: EngineValue,
     asyncMessage: string,
   ): ValidationRunOutcome {
-    const syncResult = this.validation.validateFieldValue(path, value);
+    let syncErrors: readonly { message: string; rule: string }[] = [];
+    let syncWarnings: readonly { message: string; rule: string }[] = [];
+    try {
+      const syncResult = this.validation.validateFieldValue(path, value);
+      syncErrors = syncResult.errors;
+      syncWarnings = syncResult.warnings;
+    } catch (error) {
+      safeLogError(
+        getEngineInternalHost(this.engine).getLogger(),
+        `Sync validation threw while finalizing async failure at "${path}":`,
+        error,
+      );
+    }
     const asyncOnly = freezeValidationResult({
       path,
       valid: false,
@@ -336,8 +348,8 @@ export class AsyncValidationService {
       combined: freezeValidationResult({
         path,
         valid: false,
-        errors: [...syncResult.errors, ...asyncOnly.errors],
-        warnings: [...syncResult.warnings],
+        errors: [...syncErrors, ...asyncOnly.errors],
+        warnings: [...syncWarnings],
       }),
     };
   }
@@ -458,10 +470,10 @@ export const createRemoteValidator = (
         return { path, valid: false, message: 'Remote validation failed' };
       }
 
-      const result = (await response.json()) as { valid: boolean; message?: string };
+      const result = (await response.json()) as { valid: unknown; message?: string };
       return {
         path,
-        valid: result.valid,
+        valid: result.valid === true,
         ...(result.message !== undefined ? { message: result.message } : {}),
       };
     } catch (error) {

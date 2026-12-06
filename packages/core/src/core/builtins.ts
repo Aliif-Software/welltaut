@@ -403,7 +403,7 @@ export const containsDefinition: FunctionDefinition = {
   },
 };
 
-function createElementIterationScope(
+export function createElementIterationScope(
   baseScope: LazyEvalContext['scope'],
   item: EngineValue,
 ): LazyEvalContext['scope'] {
@@ -552,6 +552,7 @@ function readBraceQuantifier(
   readonly end: number;
   readonly max: number;
   readonly repeating: boolean;
+  readonly variable: boolean;
   readonly tooLarge: boolean;
 } | null {
   if (pattern[start] !== '{') return null;
@@ -579,23 +580,40 @@ function readBraceQuantifier(
     minVal > MAX_MATCH_QUANTIFIER_BOUND ||
     (Number.isFinite(maxVal) && maxVal > MAX_MATCH_QUANTIFIER_BOUND)
   ) {
-    return { end: cursor, max: Number.POSITIVE_INFINITY, repeating: true, tooLarge: true };
+    return {
+      end: cursor,
+      max: Number.POSITIVE_INFINITY,
+      repeating: true,
+      variable: true,
+      tooLarge: true,
+    };
   }
-  return { end: cursor, max: maxVal, repeating: maxVal > 1, tooLarge: false };
+  return {
+    end: cursor,
+    max: maxVal,
+    repeating: maxVal > 1,
+    variable: minVal !== maxVal,
+    tooLarge: false,
+  };
 }
 
 function consumeQuantifierAfter(
   pattern: string,
   index: number,
-): { readonly nextIndex: number; readonly repeating: boolean; readonly tooLarge: boolean } | null {
+): {
+  readonly nextIndex: number;
+  readonly repeating: boolean;
+  readonly variable: boolean;
+  readonly tooLarge: boolean;
+} | null {
   const ch = pattern[index];
   if (ch === '+' || ch === '*') {
     const lazy = pattern[index + 1] === '?' ? 1 : 0;
-    return { nextIndex: index + 1 + lazy, repeating: true, tooLarge: false };
+    return { nextIndex: index + 1 + lazy, repeating: true, variable: true, tooLarge: false };
   }
   if (ch === '?') {
     const lazy = pattern[index + 1] === '?' ? 1 : 0;
-    return { nextIndex: index + 1 + lazy, repeating: false, tooLarge: false };
+    return { nextIndex: index + 1 + lazy, repeating: false, variable: true, tooLarge: false };
   }
   if (ch === '{') {
     const brace = readBraceQuantifier(pattern, index);
@@ -604,6 +622,7 @@ function consumeQuantifierAfter(
     return {
       nextIndex: brace.end + 1 + lazy,
       repeating: brace.repeating,
+      variable: brace.variable,
       tooLarge: brace.tooLarge,
     };
   }
@@ -652,8 +671,20 @@ function isSafeRegexPattern(pattern: string): boolean {
       if (pattern[i + 1] === '?') {
         const mod = pattern[i + 2];
         const mod2 = pattern[i + 3];
-        if (mod === '=' || mod === '!' || (mod === '<' && (mod2 === '=' || mod2 === '!'))) {
+        if (mod === '=' || mod === '!') {
           isLookaround = true;
+          i += 2;
+        } else if (mod === '<' && (mod2 === '=' || mod2 === '!')) {
+          isLookaround = true;
+          i += 3;
+        } else if (mod === ':') {
+          i += 2;
+        } else if (mod === '<') {
+          const closeName = pattern.indexOf('>', i + 3);
+          i = closeName !== -1 ? closeName : i + 2;
+        } else {
+          // Skip header `?` (for example inline modifier groups) so it is not read as a quantifier.
+          i += 1;
         }
       }
       stack.push({ hasQuantifier: false, hasAlternation: false, isLookaround });
@@ -672,14 +703,20 @@ function isSafeRegexPattern(pattern: string): boolean {
         if (quant.repeating && (closed.hasQuantifier || closed.hasAlternation)) {
           return false;
         }
-        if (quant.repeating) {
+        if (closed.hasQuantifier || quant.repeating || quant.variable) {
           parent.hasQuantifier = true;
+        }
+        if (closed.hasAlternation) {
+          parent.hasAlternation = true;
         }
         i = quant.nextIndex - 1;
         lastWasQuantified = true;
       } else {
         if (closed.hasQuantifier) {
           parent.hasQuantifier = true;
+        }
+        if (closed.hasAlternation) {
+          parent.hasAlternation = true;
         }
         lastWasQuantified = false;
       }
@@ -694,7 +731,7 @@ function isSafeRegexPattern(pattern: string): boolean {
     const quant = consumeQuantifierAfter(pattern, i);
     if (quant) {
       if (quant.tooLarge || lastWasQuantified) return false;
-      if (quant.repeating) {
+      if (quant.repeating || quant.variable) {
         const top = stack[stack.length - 1];
         if (top) top.hasQuantifier = true;
       }
