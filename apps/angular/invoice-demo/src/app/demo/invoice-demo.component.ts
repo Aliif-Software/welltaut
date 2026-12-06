@@ -233,7 +233,9 @@ export class InvoiceDemoComponent {
     return this.formService.isFieldVisibleSafe('discountRate');
   });
   readonly showDiscount = computed(() =>
-    this.isFinalized() ? (this.snapshot()?.discountAmount ?? 0) > 0 : this.discountVisible(),
+    this.isFinalized()
+      ? Boolean(this.snapshot()?.discountAmount && this.snapshot()?.discountAmount !== '0')
+      : this.discountVisible(),
   );
 
   readonly engineRows = computed(() => {
