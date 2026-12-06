@@ -8,7 +8,7 @@ Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema ren
 
 ```bash
 pnpm add @welltaut/angular @welltaut/core
-# peerDependencies: @angular/core @angular/common @angular/forms rxjs (^22.0.0)
+# peerDependencies: @angular/core @angular/common @angular/forms (^22.0.0), rxjs (^7.8.0)
 ```
 
 ## Entrypoints

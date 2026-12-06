@@ -160,9 +160,9 @@ interface WtPlugin {
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
 - `EngineHistory` checks `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty so value-less collection edits checkpoint without recording duplicate snapshots on metadata-only visibility flips.
 - `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, `adHocRowPrefixes`, and `schemaVersion` if compilation throws.
-- `WtEngine.registerPlugin()` invokes `plugin.init()` before recording the plugin, and `WtEngine.destroy()` isolates each `plugin.onDestroy()` call with non-throwing logger helpers (`safeLogError` / `safeLogWarn`).
-- Adapters accept `WtPluginInput` (`WtPlugin | WtPluginFactory`). Replacing `engineOptions` on a live engine requires plugin factories (`() => WtPlugin`) so candidate engines compile losslessly before disposing the prior engine without sharing or destroying surviving plugin state; raw `WtPlugin` instances fail fast with `ErrorCode.InvalidCommand`.
-- `batch()`, `execute()`, `compile()`, `importState()`, `undo()`, and `redo()` throw
+- `WtEngine.registerPlugin()` invokes `plugin.init()` before recording the plugin, and `WtEngine.destroy()` snapshots and clears observers and plugins before invoking teardown callbacks (preventing reentrant recursion) while aborting active transactions and isolating each `plugin.onDestroy()` call with non-throwing logger helpers (`safeLogError` / `safeLogWarn`).
+- Adapters accept `WtPluginInput` (`WtPlugin | WtPluginFactory`). Replacing `engineOptions` on a live engine or restoring after React 19 `<Activity mode="hidden">` teardown requires plugin factories (`() => WtPlugin`) so candidate engines compile losslessly before disposing the prior engine without sharing or reusing destroyed plugin state; raw `WtPlugin` instances fail fast with `ErrorCode.InvalidCommand`.
+- `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
   exceeded.
@@ -278,6 +278,15 @@ interface FieldVisibilityRule {
   atomic `engineOptions` replacement and React 19 `<Activity>` restoration replay that registry
   once via `replayRegisteredExtensions()` without double-applying `options`. Direct calls on raw
   `wt.engine` or `wt.validation` bypass adapter-managed replay.
+- `OwnedEngineState` stores `lastCompileOptions` (`schemaVersion` and `schemaRegistry`) only after
+  compilation succeeds, preserving imperative `api.compile()` configuration across `engineOptions`
+  replacements and React 19 `<Activity>` restorations while honoring explicit declarative prop
+  overrides and removals. Failed same-engine recompiles leave `lastSchema`, `lastSchemaSignature`,
+  and `lastCompileOptions` untouched.
+- Prop-driven `options.validators` updates are decoupled from `haveCompileOptionsChanged()` and
+  applied in place by collapsed normalized trimmed name (also notifying subscribers from imperative
+  `registerValidator()`), preserving engine identity, user edits, history, and row keys, and
+  emitting validation notifications only when observable `ValidationResult` values change.
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
 - Render children directly inside `WtFormContext.Provider`. Do not mutate React context refs during render.
 - `<WtNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.
@@ -400,7 +409,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EVAL_NUMERIC_OVERFLOW` | Any evaluated node produces `NaN` or `Infinity`. |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH`. |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
 | `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
@@ -419,7 +428,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option. |
 | `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
 | `WT_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
-| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
+| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or `preview()`. |
 
 ## 5. Working agreements

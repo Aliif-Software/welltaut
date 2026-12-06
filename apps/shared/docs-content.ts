@@ -157,24 +157,24 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
       {
         title: 'Requirements',
         bullets: [
-          'Node.js 24 (`^24.15.0`) or Node.js 26 (`^26.0.0`) across core and adapters.',
+          'Node.js 24 (^24.15.0) or Node.js 26 (^26.0.0) across core and adapters.',
           'pnpm 11 or newer for the workspace. npm and yarn work for consuming the published packages.',
-          'Angular 22.3+ for the Angular adapter, React 18 or 19 (^18.0.0 || ^19.0.0) for the React adapter.',
+          'Angular 22 (^22.0.0) for the Angular adapter, React 18 or 19 (^18.0.0 || ^19.0.0) for the React adapter.',
         ],
       },
       {
         title: 'Install the core',
         paragraphs: [
-          'Preview releases are published under the rc dist-tag. Install the engine first; the adapters depend on it.',
+          'Install the core engine first; the framework adapters depend on it.',
         ],
         code: `# pnpm
-pnpm add @welltaut/core@rc
+pnpm add @welltaut/core
 
 # npm
-npm install @welltaut/core@rc
+npm install @welltaut/core
 
 # yarn
-yarn add @welltaut/core@rc`,
+yarn add @welltaut/core`,
       },
       {
         title: 'Add an adapter',
@@ -306,7 +306,7 @@ lintSchema(schema); // { ok: boolean, issues: [...] }`,
           'preview(commands): dry-run commands in an isolated frame, returning the projected ChangeSet and rolling back without side effects.',
           'isInTransaction() and isEmitting(): inspect active transaction and subscriber emit state.',
           'subscribe(listener): observe committed ChangeSets; returns an unsubscribe function.',
-          'getBlackboard() returns ReadonlyBlackboard (`get` and `snapshot`), and explain(path) inspects raw value and error nodes, dependencies, visibility, and validations.',
+          'getBlackboard() returns ReadonlyBlackboard (get and snapshot), and explain(path) inspects raw value and error nodes, dependencies, visibility, and validations.',
         ],
         code: `import { CommandOrigin, CommandType } from '@welltaut/core';
 
@@ -558,15 +558,15 @@ engine.importState(result.state);`,
     sections: [
       {
         title: 'Install',
-        paragraphs: ['Install the engine and the Angular adapter from the rc dist-tag.'],
+        paragraphs: ['Install the engine and the Angular adapter.'],
         code: `# pnpm
-pnpm add @welltaut/core@rc @welltaut/angular@rc
+pnpm add @welltaut/core @welltaut/angular
 
 # npm
-npm install @welltaut/core@rc @welltaut/angular@rc
+npm install @welltaut/core @welltaut/angular
 
 # yarn
-yarn add @welltaut/core@rc @welltaut/angular@rc`,
+yarn add @welltaut/core @welltaut/angular`,
       },
       {
         title: 'Provide the form',
@@ -713,15 +713,15 @@ export class OrderFormComponent {}`,
     sections: [
       {
         title: 'Install',
-        paragraphs: ['Install the engine and the React adapter from the rc dist-tag.'],
+        paragraphs: ['Install the engine and the React adapter.'],
         code: `# pnpm
-pnpm add @welltaut/core@rc @welltaut/react@rc
+pnpm add @welltaut/core @welltaut/react
 
 # npm
-npm install @welltaut/core@rc @welltaut/react@rc
+npm install @welltaut/core @welltaut/react
 
 # yarn
-yarn add @welltaut/core@rc @welltaut/react@rc`,
+yarn add @welltaut/core @welltaut/react`,
       },
       {
         title: 'Form setup',

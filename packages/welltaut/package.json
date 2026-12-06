@@ -26,11 +26,12 @@
     "index.d.ts",
     "index.d.mts",
     "README.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "scripts": {
-    "build": "node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\"",
-    "prepack": "node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\""
+    "build": "node -e \"const fs=require('node:fs');fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md');fs.copyFileSync('../../LICENSE','LICENSE')\"",
+    "prepack": "node -e \"const fs=require('node:fs');fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md');fs.copyFileSync('../../LICENSE','LICENSE')\""
   },
   "dependencies": {
     "@welltaut/core": "workspace:^"

@@ -371,17 +371,21 @@ async function main() {
       );
     }
 
+    const verifyExportTarget = (label, target) => {
+      if (typeof target === 'string') {
+        assertFileExists(pkg.name, label, target, pkgDir);
+        return;
+      }
+      if (target && typeof target === 'object') {
+        for (const [condition, condTarget] of Object.entries(target)) {
+          verifyExportTarget(`${label}.${condition}`, condTarget);
+        }
+      }
+    };
+
     if (pkg.exports && typeof pkg.exports === 'object') {
       for (const [subpath, target] of Object.entries(pkg.exports)) {
-        if (typeof target === 'string') {
-          assertFileExists(pkg.name, `exports["${subpath}"]`, target, pkgDir);
-        } else if (target && typeof target === 'object') {
-          for (const [condition, condTarget] of Object.entries(target)) {
-            if (typeof condTarget === 'string') {
-              assertFileExists(pkg.name, `exports["${subpath}"].${condition}`, condTarget, pkgDir);
-            }
-          }
-        }
+        verifyExportTarget(`exports["${subpath}"]`, target);
       }
     }
   }
