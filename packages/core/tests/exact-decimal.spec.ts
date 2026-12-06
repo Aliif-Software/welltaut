@@ -145,6 +145,20 @@ describe('exact decimal engine', () => {
     expect(engine.getBlackboard().get('amount')).toMatchObject({ value: '5' });
   });
 
+  it('round trips canonical values when the configured scale exceeds the coefficient digit limit', () => {
+    const options = { decimal: { maxInputDigits: 16, maxIntermediateDigits: 32, maxScale: 80 } };
+    const schema = { input: { precision, value: '1e-80' }, equal: { rule: 'input == 1e-80' } };
+    const engine = new WtEngine(options);
+    engine.compile(schema);
+    expect(engine.getBlackboard().get('equal')).toMatchObject({ value: true });
+
+    const restored = new WtEngine(options);
+    restored.compile(schema);
+    restored.importState(JSON.parse(JSON.stringify(engine.exportState())));
+    expect(restored.getBlackboard().get('equal')).toMatchObject({ value: true });
+    expect(restored.exportState().values).toEqual(engine.exportState().values);
+  });
+
   it('migrates sparse legacy rows and retains hidden decimal input values', () => {
     const engine = new WtEngine();
     const schema = {

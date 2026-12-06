@@ -124,12 +124,12 @@ export class DecimalArithmetic {
   }
 
   parse(text: string, inputLimit = this.maxInputDigits): BigDecimal {
-    // Each exponent can have at most this many digits, plus sign and decimal punctuation.
-    if (text.length > inputLimit + String(this.maxExponent).length + 4) overflow();
+    // Bound the source while allowing leading fractional zeros in canonical values.
+    const maxTextLength = inputLimit + this.maxScale + String(this.maxExponent).length + 4;
+    if (text.length > maxTextLength) overflow();
     const lexeme = parseDecimalLexeme(text);
     if (!lexeme) throw new DecimalError(ErrorCode.EvalTypeMismatch, 'Expected a decimal string');
     if (Math.abs(lexeme.exponent) > this.maxExponent) overflow();
-    if (lexeme.integer.length + lexeme.fraction.length > inputLimit) overflow();
     let scale = lexeme.fraction.length - lexeme.exponent;
     let coefficient = (lexeme.integer + lexeme.fraction).replace(/^0+/, '');
     if (coefficient.length === 0) return new BigDecimal(0n, 0);
@@ -142,7 +142,7 @@ export class DecimalArithmetic {
       coefficient = coefficient.slice(0, -1);
       scale -= 1;
     }
-    if (scale > this.maxScale) overflow();
+    if (scale > this.maxScale || coefficient.length > inputLimit) overflow();
     return new BigDecimal(BigInt((lexeme.negative ? '-' : '') + coefficient), scale);
   }
 
