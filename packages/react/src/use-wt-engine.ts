@@ -240,8 +240,12 @@ function replayRegisteredExtensions(
   extensions: RegisteredExtensions,
   targetEngine: WtEngine,
   targetValidation: WtValidation,
+  options?: { readonly skipExistingFunctions?: boolean },
 ): void {
+  const registryView =
+    options?.skipExistingFunctions === true ? targetEngine.getFunctionRegistry() : undefined;
   for (const fn of extensions.functions.values()) {
+    if (registryView?.get(fn.name) !== undefined) continue;
     targetEngine.registerFunction(
       fn.name,
       fn.arity,
@@ -533,7 +537,9 @@ export function useWtEngineLifecycle(
         const freshValidation = new WtValidation(freshEngine);
         registerEngineValidation(freshEngine, freshValidation);
         try {
-          replayRegisteredExtensions(owner.extensions, freshEngine, freshValidation);
+          replayRegisteredExtensions(owner.extensions, freshEngine, freshValidation, {
+            skipExistingFunctions: owner.lastOptions?.engineOptions?.registry !== undefined,
+          });
           registeredExtensionEngines.add(freshEngine);
           if (owner.lastSchema) {
             compileIntoEngine(freshEngine, owner.lastSchema, owner.lastCompileOptions);

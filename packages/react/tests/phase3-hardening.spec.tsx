@@ -2663,4 +2663,143 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       consoleSpy.mockRestore();
     }
   });
+
+  it('restores Activity cleanly with a frozen custom engineOptions.registry after compile without throwing RegistryFrozen', async () => {
+    const customRegistry = FunctionRegistry.createWithBuiltins();
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        x: { type: 'number', value: 3 },
+        fromOpt: { type: 'computed', rule: 'ADD_FIVE(x)' },
+        fromImp: { type: 'computed', rule: 'TRIPLE_IT(x)' },
+      },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+
+    function CompiledCustomRegChild() {
+      const wt = useWtEngine(undefined, {
+        engineOptions: { registry: customRegistry, logger: {} },
+        functions: [
+          {
+            name: 'ADD_FIVE',
+            arity: { kind: ArityKind.Exact, count: 1 },
+            evaluate: ([v]) => Number(v) + 5,
+          },
+        ],
+      });
+      apiRef.current = wt;
+      return <span>{String(wt.getValue('fromImp') ?? '')}</span>;
+    }
+
+    const view = render(
+      <Activity mode="visible">
+        <CompiledCustomRegChild />
+      </Activity>,
+    );
+    act(() => {
+      apiRef.current?.registerFunction(
+        'TRIPLE_IT',
+        { kind: ArityKind.Exact, count: 1 },
+        ([v]) => Number(v) * 3,
+      );
+      apiRef.current?.compile(schema);
+      apiRef.current?.setValue('x', 10);
+    });
+    expect(customRegistry.isFrozen()).toBe(true);
+    expect(apiRef.current?.getValue('fromOpt')).toBe(15);
+    expect(apiRef.current?.getValue('fromImp')).toBe(30);
+    const engineBefore = apiRef.current?.engine;
+
+    view.rerender(
+      <Activity mode="hidden">
+        <CompiledCustomRegChild />
+      </Activity>,
+    );
+    await flushMicrotasks();
+
+    expect(() =>
+      view.rerender(
+        <Activity mode="visible">
+          <CompiledCustomRegChild />
+        </Activity>,
+      ),
+    ).not.toThrow();
+    expect(apiRef.current?.engine).not.toBe(engineBefore);
+    expect(apiRef.current?.compiled).toBe(true);
+    expect(apiRef.current?.getValue('x')).toBe(10);
+    expect(apiRef.current?.getValue('fromOpt')).toBe(15);
+    expect(apiRef.current?.getValue('fromImp')).toBe(30);
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('restores Activity cleanly with an unfrozen custom engineOptions.registry before compile without throwing DuplicateFunction', async () => {
+    const customRegistry = FunctionRegistry.createWithBuiltins();
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        x: { type: 'number', value: 4 },
+        fromOpt: { type: 'computed', rule: 'DOUBLE_IT(x)' },
+        fromImp: { type: 'computed', rule: 'PLUS_ONE(x)' },
+      },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+
+    function UncompiledCustomRegChild() {
+      const wt = useWtEngine(undefined, {
+        engineOptions: { registry: customRegistry, logger: {} },
+        functions: [
+          {
+            name: 'DOUBLE_IT',
+            arity: { kind: ArityKind.Exact, count: 1 },
+            evaluate: ([v]) => Number(v) * 2,
+          },
+        ],
+      });
+      apiRef.current = wt;
+      return <span>{String(wt.compiled)}</span>;
+    }
+
+    const view = render(
+      <Activity mode="visible">
+        <UncompiledCustomRegChild />
+      </Activity>,
+    );
+    act(() => {
+      apiRef.current?.registerFunction(
+        'PLUS_ONE',
+        { kind: ArityKind.Exact, count: 1 },
+        ([v]) => Number(v) + 1,
+      );
+    });
+    expect(customRegistry.isFrozen()).toBe(false);
+    const engineBefore = apiRef.current?.engine;
+
+    view.rerender(
+      <Activity mode="hidden">
+        <UncompiledCustomRegChild />
+      </Activity>,
+    );
+    await flushMicrotasks();
+
+    expect(() =>
+      view.rerender(
+        <Activity mode="visible">
+          <UncompiledCustomRegChild />
+        </Activity>,
+      ),
+    ).not.toThrow();
+    expect(apiRef.current?.engine).not.toBe(engineBefore);
+    expect(apiRef.current?.compiled).toBe(false);
+
+    act(() => {
+      apiRef.current?.compile(schema);
+    });
+    expect(apiRef.current?.getValue('fromOpt')).toBe(8);
+    expect(apiRef.current?.getValue('fromImp')).toBe(5);
+
+    view.unmount();
+    await flushMicrotasks();
+  });
 });
