@@ -22,12 +22,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { subscribeEngineField } from '../src/engine-version';
 import { WtCollection, WtField, WtForm } from '../src/ui';
 import { WtInputField } from '../src/ui/wt-input-field';
+import { useWtCollection } from '../src/use-wt-collection';
 import {
   useEngineVersion,
   useWtEngine,
   type UseWtEngineOptions,
   type UseWtEngineResult,
 } from '../src/use-wt-engine';
+import { useWtField } from '../src/use-wt-field';
 import { useWtHistory } from '../src/use-wt-history';
 
 afterEach(cleanup);
@@ -1891,5 +1893,574 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     await flushMicrotasks();
     expect(initResources[1]?.active).toBe(false);
     expect(impResources[1]?.active).toBe(false);
+  });
+
+  it('preserves imperative schemaVersion and schemaRegistry across engineOptions swap and Activity restore', async () => {
+    const itemSchema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        price: { type: 'number', value: 0.1 },
+        qty: { type: 'number', value: 1 },
+        lineTotal: { type: 'computed', rule: 'price * qty' },
+      },
+    };
+    const refSchema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        items: { type: 'collection', collection: { itemSchema: 'Item' } },
+        grandTotal: { type: 'computed', rule: 'SUM(items[*].lineTotal)' },
+      },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function Harness({ precision }: { precision: PrecisionMode }) {
+      const wt = useWtEngine(undefined, {
+        engineOptions: { defaultPrecision: precision, logger: {} },
+      });
+      apiRef.current = wt;
+      return <span data-testid="ver">{wt.schemaVersion ?? 'none'}</span>;
+    }
+
+    const view = render(
+      <Activity mode="visible">
+        <Harness precision={PrecisionMode.Standard} />
+      </Activity>,
+    );
+    act(() => {
+      apiRef.current?.compile(refSchema, {
+        schemaVersion: 'custom-v2',
+        schemaRegistry: { Item: itemSchema },
+      });
+    });
+    expect(apiRef.current?.schemaVersion).toBe('custom-v2');
+    act(() => {
+      apiRef.current?.appendItem('items', { price: 0.1, qty: 1 });
+      apiRef.current?.appendItem('items', { price: 0.2, qty: 1 });
+    });
+    expect(apiRef.current?.getValue('grandTotal')).toBeCloseTo(0.3, 10);
+
+    // Swap engineOptions: Standard to Decimal keeps custom-v2 and schemaRegistry
+    view.rerender(
+      <Activity mode="visible">
+        <Harness precision={PrecisionMode.Decimal} />
+      </Activity>,
+    );
+    expect(apiRef.current?.schemaVersion).toBe('custom-v2');
+    act(() => {
+      apiRef.current?.appendItem('items', { price: 0.1, qty: 1 });
+      apiRef.current?.appendItem('items', { price: 0.2, qty: 1 });
+    });
+    expect(apiRef.current?.getValue('grandTotal')).toBe(0.3);
+
+    // Hide inside React 19 <Activity>, flush microtask teardown, then reveal
+    view.rerender(
+      <Activity mode="hidden">
+        <Harness precision={PrecisionMode.Decimal} />
+      </Activity>,
+    );
+    await flushMicrotasks();
+
+    view.rerender(
+      <Activity mode="visible">
+        <Harness precision={PrecisionMode.Decimal} />
+      </Activity>,
+    );
+    expect(apiRef.current?.schemaVersion).toBe('custom-v2');
+    expect(apiRef.current?.engine.getCollectionRows('items')).toHaveLength(2);
+    expect(apiRef.current?.getValue('grandTotal')).toBe(0.3);
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('keeps lastSchema and lastCompileOptions intact after failed imperative or prop-driven compile', async () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const itemSchema: AuthoringSchema = {
+        version: '1.0',
+        fields: { amount: { type: 'number', value: 5 } },
+      };
+      const validSchema: AuthoringSchema = {
+        version: '1.0',
+        fields: {
+          items: { type: 'collection', collection: { itemSchema: 'Line' } },
+          total: { type: 'computed', rule: 'SUM(items[*].amount)' },
+        },
+      };
+      const missingRefSchema: AuthoringSchema = {
+        version: '2.0',
+        fields: {
+          items: { type: 'collection', collection: { itemSchema: 'MissingRef' } },
+        },
+      };
+      const cyclicSchema: AuthoringSchema = {
+        version: '3.0',
+        fields: {
+          a: { type: 'computed', rule: 'b + 1' },
+          b: { type: 'computed', rule: 'a + 1' },
+        },
+      };
+      const apiRef: { current: UseWtEngineResult | null } = { current: null };
+      function Harness({
+        schema,
+        precision,
+        schemaVersion,
+        schemaRegistry,
+      }: {
+        schema?: AuthoringSchema;
+        precision: PrecisionMode;
+        schemaVersion?: string;
+        schemaRegistry?: Record<string, AuthoringSchema>;
+      }) {
+        const wt = useWtEngine(schema, {
+          engineOptions: { defaultPrecision: precision, logger: {} },
+          ...(schemaVersion !== undefined ? { schemaVersion } : {}),
+          ...(schemaRegistry !== undefined ? { schemaRegistry } : {}),
+        });
+        apiRef.current = wt;
+        return <span>{wt.schemaVersion ?? ''}</span>;
+      }
+
+      const view = render(
+        <Harness
+          schema={validSchema}
+          precision={PrecisionMode.Standard}
+          schemaVersion="good-v1"
+          schemaRegistry={{ Line: itemSchema }}
+        />,
+      );
+      expect(apiRef.current?.schemaVersion).toBe('good-v1');
+
+      // Failed imperative compile leaves prior schema and compile config untouched
+      expect(() =>
+        apiRef.current?.compile(missingRefSchema, { schemaVersion: 'bad-imp' }),
+      ).toThrow();
+      expect(apiRef.current?.schemaVersion).toBe('good-v1');
+
+      // Subsequent engineOptions swap with schema omitted still compiles the prior valid schema & config
+      view.rerender(
+        <Harness
+          precision={PrecisionMode.Decimal}
+          schemaVersion="good-v1"
+          schemaRegistry={{ Line: itemSchema }}
+        />,
+      );
+      expect(apiRef.current?.schemaVersion).toBe('good-v1');
+      act(() => {
+        apiRef.current?.appendItem('items', { amount: 12 });
+      });
+      expect(apiRef.current?.getValue('total')).toBe(12);
+      const engineBeforePropError = apiRef.current?.engine;
+
+      // Failed prop-driven same-engine recompile keeps live engine, schema, compile config, and state intact
+      let propError: unknown;
+      try {
+        view.rerender(
+          <Harness
+            schema={cyclicSchema}
+            precision={PrecisionMode.Decimal}
+            schemaVersion="bad-prop"
+            schemaRegistry={{ Line: itemSchema }}
+          />,
+        );
+      } catch (error) {
+        propError = error;
+      }
+      expect(propError).toBeInstanceOf(WtProtocolError);
+      expect((propError as WtProtocolError).code).toBe(ErrorCode.CompileCycleDetected);
+      expect(apiRef.current?.engine).toBe(engineBeforePropError);
+      expect(apiRef.current?.schemaVersion).toBe('good-v1');
+      expect(apiRef.current?.getValue('total')).toBe(12);
+
+      view.unmount();
+      await flushMicrotasks();
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('applies explicit declarative schemaVersion and schemaRegistry overrides, removals, and async schema loads', async () => {
+    const itemV1: AuthoringSchema = {
+      version: '1.0',
+      fields: { amount: { type: 'number', value: 10 } },
+    };
+    const itemV2: AuthoringSchema = {
+      version: '1.0',
+      fields: { amount: { type: 'number', value: 25 } },
+    };
+    const schema: AuthoringSchema = {
+      version: 'schema-default-1.0',
+      fields: {
+        items: { type: 'collection', collection: { itemSchema: 'Row' } },
+        total: { type: 'computed', rule: 'SUM(items[*].amount)' },
+      },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function Harness({
+      activeSchema,
+      schemaVersion,
+      schemaRegistry,
+    }: {
+      activeSchema?: AuthoringSchema;
+      schemaVersion?: string;
+      schemaRegistry?: Record<string, AuthoringSchema>;
+    }) {
+      const wt = useWtEngine(activeSchema, {
+        engineOptions: { logger: {} },
+        ...(schemaVersion !== undefined ? { schemaVersion } : {}),
+        ...(schemaRegistry !== undefined ? { schemaRegistry } : {}),
+      });
+      apiRef.current = wt;
+      return <span>{wt.schemaVersion ?? 'uncompiled'}</span>;
+    }
+
+    // Starts uncompiled with declarative compile options, then loads schema later
+    const view = render(<Harness schemaVersion="prop-v1" schemaRegistry={{ Row: itemV1 }} />);
+    expect(apiRef.current?.compiled).toBe(false);
+
+    view.rerender(
+      <Harness activeSchema={schema} schemaVersion="prop-v1" schemaRegistry={{ Row: itemV1 }} />,
+    );
+    expect(apiRef.current?.schemaVersion).toBe('prop-v1');
+    act(() => {
+      apiRef.current?.appendItem('items');
+    });
+    expect(apiRef.current?.getValue('total')).toBe(10);
+
+    // Imperative compile overrides version while structurally identical inline props preserve it
+    act(() => {
+      apiRef.current?.compile(schema, {
+        schemaVersion: 'imp-v2',
+        schemaRegistry: { Row: itemV1 },
+      });
+      apiRef.current?.appendItem('items', { amount: 99 });
+    });
+    const inlineSchemaCopy: AuthoringSchema = JSON.parse(JSON.stringify(schema)) as AuthoringSchema;
+    const inlineRegCopy: Record<string, AuthoringSchema> = {
+      Row: JSON.parse(JSON.stringify(itemV1)) as AuthoringSchema,
+    };
+    view.rerender(
+      <Harness
+        activeSchema={inlineSchemaCopy}
+        schemaVersion="prop-v1"
+        schemaRegistry={inlineRegCopy}
+      />,
+    );
+    expect(apiRef.current?.schemaVersion).toBe('imp-v2');
+    expect(apiRef.current?.getValue('total')).toBe(99);
+
+    // Explicit declarative schemaRegistry change overrides active registry
+    view.rerender(
+      <Harness activeSchema={schema} schemaVersion="prop-v1" schemaRegistry={{ Row: itemV2 }} />,
+    );
+    act(() => {
+      apiRef.current?.appendItem('items');
+    });
+    expect(apiRef.current?.getValue('total')).toBe(25);
+
+    // Explicit removal of schemaVersion prop restores authoring schema.version
+    view.rerender(<Harness activeSchema={schema} schemaRegistry={{ Row: itemV2 }} />);
+    expect(apiRef.current?.schemaVersion).toBe('schema-default-1.0');
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('reactively updates prop and imperative validators in place without recompiling or losing edits, history, row keys, or PATCH_METADATA', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        code: {
+          type: 'text',
+          value: 'ALPHA',
+          validations: [{ rule: 'check', message: 'Code rejected' }],
+        },
+        bonus: { type: 'number', value: 1 },
+        items: {
+          type: 'collection',
+          collection: {
+            itemSchema: {
+              version: '1.0',
+              fields: { label: { type: 'text', value: 'row' } },
+            },
+          },
+        },
+      },
+    };
+    const onCompile = vi.fn();
+    const compileListener = vi.fn();
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    const rowKeysRef: { current: readonly string[] } = { current: [] };
+    const historyRef: { current: ReturnType<typeof useWtHistory> | null } = { current: null };
+
+    function FieldProbe() {
+      const field = useWtField(apiRef.current as UseWtEngineResult, 'code');
+      return <span data-testid="field-error">{field.error ?? 'ok'}</span>;
+    }
+
+    function FormBody({ wt }: { wt: UseWtEngineResult }) {
+      apiRef.current = wt;
+      const collection = useWtCollection(wt.engine, 'items');
+      rowKeysRef.current = collection.rows.map((r) => r.key);
+      const history = useWtHistory(wt.engine);
+      historyRef.current = history;
+      return (
+        <>
+          <span data-testid="engine-valid">
+            {String(wt.validations.find((r) => r.path === 'code')?.valid ?? true)}
+          </span>
+          <WtField path="code" />
+          <FieldProbe />
+        </>
+      );
+    }
+
+    const pluginFactory: WtPluginFactory = () => ({
+      name: 'compile-spy',
+      init: () => {},
+      onCompile,
+      onDestroy: () => {},
+    });
+
+    function Harness({
+      precision,
+      validators,
+    }: {
+      precision: PrecisionMode;
+      validators: Readonly<Record<string, (val: unknown) => boolean>>;
+    }) {
+      return (
+        <WtForm
+          schema={schema}
+          options={{
+            engineOptions: { defaultPrecision: precision, logger: {} },
+            plugins: [pluginFactory],
+            validators,
+          }}
+          onValidSubmit={() => {}}
+        >
+          {(wt) => <FormBody wt={wt} />}
+        </WtForm>
+      );
+    }
+
+    const fn1 = (val: unknown) => val === 'ALPHA';
+    const fn2 = (val: unknown) => val === 'BETA';
+
+    const view = render(
+      <Activity mode="visible">
+        <Harness precision={PrecisionMode.Standard} validators={{ check: fn1 }} />
+      </Activity>,
+    );
+    const engineBefore = apiRef.current?.engine;
+    const validationBefore = apiRef.current?.validation;
+    const unsubCompile = engineBefore?.subscribeToCompiles(compileListener);
+    expect(onCompile).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('engine-valid').textContent).toBe('true');
+    expect(screen.getByTestId('field-error').textContent).toBe('ok');
+
+    act(() => {
+      apiRef.current?.appendItem('items', { label: 'first' });
+      apiRef.current?.setValue('code', 'BETA');
+      apiRef.current?.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'bonus',
+        payload: { rule: '10 + 5' },
+        origin: CommandOrigin.System,
+      });
+    });
+    const rowKeysBefore = [...rowKeysRef.current];
+    const undoBefore = historyRef.current?.depth.undo ?? 0;
+    expect(screen.getByTestId('engine-valid').textContent).toBe('false');
+    expect(screen.getByTestId('field-error').textContent).toBe('Code rejected');
+    expect(apiRef.current?.getValue('bonus')).toBe(15);
+
+    // Swap prop validator callback in place
+    view.rerender(
+      <Activity mode="visible">
+        <Harness precision={PrecisionMode.Standard} validators={{ check: fn2 }} />
+      </Activity>,
+    );
+    expect(apiRef.current?.engine).toBe(engineBefore);
+    expect(apiRef.current?.validation).toBe(validationBefore);
+    expect(onCompile).toHaveBeenCalledTimes(1);
+    expect(compileListener).toHaveBeenCalledTimes(0);
+    expect(apiRef.current?.getValue('code')).toBe('BETA');
+    expect(apiRef.current?.getValue('bonus')).toBe(15);
+    expect(rowKeysRef.current).toEqual(rowKeysBefore);
+    expect(historyRef.current?.depth.undo).toBe(undoBefore);
+    expect(screen.getByTestId('engine-valid').textContent).toBe('true');
+    expect(screen.getByTestId('field-error').textContent).toBe('ok');
+
+    // Survives engineOptions replacement
+    unsubCompile?.();
+    view.rerender(
+      <Activity mode="visible">
+        <Harness precision={PrecisionMode.Decimal} validators={{ check: fn2 }} />
+      </Activity>,
+    );
+    expect(apiRef.current?.engine).not.toBe(engineBefore);
+    expect(screen.getByTestId('engine-valid').textContent).toBe('false');
+    act(() => {
+      apiRef.current?.setValue('code', 'BETA');
+    });
+    expect(screen.getByTestId('engine-valid').textContent).toBe('true');
+
+    // Survives React 19 <Activity> hide/reveal
+    view.rerender(
+      <Activity mode="hidden">
+        <Harness precision={PrecisionMode.Decimal} validators={{ check: fn2 }} />
+      </Activity>,
+    );
+    await flushMicrotasks();
+    view.rerender(
+      <Activity mode="visible">
+        <Harness precision={PrecisionMode.Decimal} validators={{ check: fn2 }} />
+      </Activity>,
+    );
+    expect(apiRef.current?.getValue('code')).toBe('BETA');
+    expect(screen.getByTestId('engine-valid').textContent).toBe('true');
+
+    // Imperative registerValidator notifies subscribed UI immediately when result changes
+    act(() => {
+      apiRef.current?.registerValidator('check', (val) => val === 'GAMMA');
+    });
+    expect(screen.getByTestId('engine-valid').textContent).toBe('false');
+    expect(screen.getByTestId('field-error').textContent).toBe('Code rejected');
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('avoids extra notifications for inline validator arrows, stabilizes duplicate trimmed keys, and tracks uncompiled validator additions', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        x: {
+          type: 'number',
+          value: 5,
+          validations: [{ rule: 'check', message: 'bad x' }],
+        },
+      },
+    };
+    let renderCount = 0;
+    const validationNotifies = vi.fn();
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+
+    function InlineHarness({ tick }: { tick: number }) {
+      renderCount += 1;
+      const wt = useWtEngine(schema, {
+        engineOptions: { logger: {} },
+        validators: {
+          check: (val) => typeof val === 'number' && val > 0,
+        },
+      });
+      apiRef.current = wt;
+      return <span data-testid="tick">{tick}</span>;
+    }
+
+    const view = render(<InlineHarness tick={1} />);
+    const unsub = apiRef.current?.validation.subscribeToValidations(validationNotifies);
+    const rendersAfterMount = renderCount;
+
+    view.rerender(<InlineHarness tick={2} />);
+    view.rerender(<InlineHarness tick={3} />);
+    expect(validationNotifies).toHaveBeenCalledTimes(0);
+    expect(renderCount).toBe(rendersAfterMount + 2);
+    unsub?.();
+    view.unmount();
+    await flushMicrotasks();
+
+    // Duplicate trimmed keys keep last-write-wins without flipping on identical rerenders
+    const firstFn = (val: unknown) => val === 1;
+    const secondFn = (val: unknown) => val === 5;
+    function DupKeyHarness({ tick }: { tick: number }) {
+      const wt = useWtEngine(schema, {
+        engineOptions: { logger: {} },
+        validators: { check: firstFn, ' check ': secondFn },
+      });
+      apiRef.current = wt;
+      return <span>{tick}</span>;
+    }
+    const dupView = render(<DupKeyHarness tick={1} />);
+    expect(apiRef.current?.validation.validateField('x').valid).toBe(true);
+    dupView.rerender(<DupKeyHarness tick={2} />);
+    expect(apiRef.current?.validation.validateField('x').valid).toBe(true);
+    dupView.unmount();
+    await flushMicrotasks();
+
+    // Uncompiled hook records newly added prop validators before schema arrives
+    function UncompiledHarness({
+      activeSchema,
+      validators,
+    }: {
+      activeSchema?: AuthoringSchema;
+      validators: Readonly<Record<string, (val: unknown) => boolean>>;
+    }) {
+      const wt = useWtEngine(activeSchema, { engineOptions: { logger: {} }, validators });
+      apiRef.current = wt;
+      return <span>{String(wt.compiled)}</span>;
+    }
+    const lateFn = (val: unknown) => val === 5;
+    const uncompiledView = render(<UncompiledHarness validators={{}} />);
+    uncompiledView.rerender(<UncompiledHarness validators={{ check: lateFn }} />);
+    uncompiledView.rerender(
+      <UncompiledHarness activeSchema={schema} validators={{ check: lateFn }} />,
+    );
+    expect(apiRef.current?.validation.validateField('x').valid).toBe(true);
+    uncompiledView.unmount();
+    await flushMicrotasks();
+  });
+
+  it('rejects Activity restoration when a destroyed raw WtPlugin instance was registered', async () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const schema: AuthoringSchema = {
+        version: '1.0',
+        fields: { x: { type: 'number', value: 1 } },
+      };
+      const rawPlugin: WtPlugin = {
+        name: 'raw-activity',
+        init: vi.fn(),
+        onDestroy: vi.fn(),
+      };
+      function RawActivityChild() {
+        const wt = useWtEngine(schema, {
+          engineOptions: { logger: {} },
+          plugins: [rawPlugin],
+        });
+        return <span>{String(wt.getValue('x'))}</span>;
+      }
+
+      const view = render(
+        <Activity mode="visible">
+          <RawActivityChild />
+        </Activity>,
+      );
+      expect(rawPlugin.init).toHaveBeenCalledTimes(1);
+
+      view.rerender(
+        <Activity mode="hidden">
+          <RawActivityChild />
+        </Activity>,
+      );
+      await flushMicrotasks();
+      expect(rawPlugin.onDestroy).toHaveBeenCalledTimes(1);
+
+      let caught: unknown;
+      try {
+        view.rerender(
+          <Activity mode="visible">
+            <RawActivityChild />
+          </Activity>,
+        );
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(WtProtocolError);
+      expect((caught as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
+      expect(rawPlugin.init).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleSpy.mockRestore();
+    }
   });
 });

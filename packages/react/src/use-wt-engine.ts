@@ -43,6 +43,7 @@ import {
   registerEngineNotifier,
   registerEngineValidation,
   subscribeEngine,
+  validationResultListsEqual,
 } from './engine-version';
 
 export { getEngineStoreSnapshot, subscribeEngine } from './engine-version';
@@ -142,6 +143,13 @@ function hasRawPluginInstance(plugins: readonly WtPluginInput[] | undefined): bo
   return plugins.some((entry) => typeof entry !== 'function');
 }
 
+type OwnedCompileOptions = CompileOptions & SchemaTransformOptions;
+
+interface NullableCompileOptionsInput {
+  readonly schemaVersion?: string | undefined;
+  readonly schemaRegistry?: Record<string, AuthoringSchema> | undefined;
+}
+
 interface RegisteredExtensions {
   readonly functions: Map<string, WtFunctionRegistration>;
   readonly validators: Map<string, CustomValidatorFn>;
@@ -156,6 +164,7 @@ interface OwnedEngineState {
   teardownScheduled: boolean;
   lastSchema: WtSchema | AuthoringSchema | undefined;
   lastSchemaSignature: string | null;
+  lastCompileOptions: OwnedCompileOptions | undefined;
   lastOptions: UseWtEngineOptions | undefined;
   savedExport: ExportedEngineState | null;
   lifecycleTick: number;
@@ -301,36 +310,119 @@ function haveEngineOptionsChanged(
   );
 }
 
+function extractCompileOptions(
+  options?: NullableCompileOptionsInput,
+): OwnedCompileOptions | undefined {
+  if (!options) return undefined;
+  const { schemaVersion, schemaRegistry } = options;
+  if (schemaVersion === undefined && schemaRegistry === undefined) return undefined;
+  return {
+    ...(schemaVersion !== undefined ? { schemaVersion } : {}),
+    ...(schemaRegistry !== undefined ? { schemaRegistry } : {}),
+  };
+}
+
+function haveSchemaRegistryChanged(
+  prev: Record<string, AuthoringSchema> | undefined,
+  next: Record<string, AuthoringSchema> | undefined,
+): boolean {
+  if (prev === next) return false;
+  const prevReg = serializeSchemaSignature(prev as unknown as WtSchema | undefined);
+  const nextReg = serializeSchemaSignature(next as unknown as WtSchema | undefined);
+  return prevReg === null || nextReg === null || prevReg !== nextReg;
+}
+
 function haveCompileOptionsChanged(
   prev: UseWtEngineOptions | undefined,
   next: UseWtEngineOptions | undefined,
 ): boolean {
   if (prev === next) return false;
   if (prev?.schemaVersion !== next?.schemaVersion) return true;
-  if (prev?.schemaRegistry !== next?.schemaRegistry) {
-    const prevReg = serializeSchemaSignature(
-      prev?.schemaRegistry as unknown as WtSchema | undefined,
-    );
-    const nextReg = serializeSchemaSignature(
-      next?.schemaRegistry as unknown as WtSchema | undefined,
-    );
-    if (prevReg === null || nextReg === null || prevReg !== nextReg) return true;
+  return haveSchemaRegistryChanged(prev?.schemaRegistry, next?.schemaRegistry);
+}
+
+function resolveEffectiveCompileOptions(
+  owner: OwnedEngineState,
+  nextPropOptions?: UseWtEngineOptions,
+): OwnedCompileOptions | undefined {
+  if (owner.lastSchema === undefined) {
+    return extractCompileOptions(nextPropOptions);
   }
-  if (
-    !shallowRecordEqualIgnoringFunctions(
-      prev?.validators as Readonly<Record<string, unknown>> | undefined,
-      next?.validators as Readonly<Record<string, unknown>> | undefined,
-    )
-  ) {
-    return true;
+  const schemaVersion =
+    nextPropOptions?.schemaVersion !== owner.lastOptions?.schemaVersion
+      ? nextPropOptions?.schemaVersion
+      : owner.lastCompileOptions?.schemaVersion;
+  const schemaRegistry = haveSchemaRegistryChanged(
+    owner.lastOptions?.schemaRegistry,
+    nextPropOptions?.schemaRegistry,
+  )
+    ? nextPropOptions?.schemaRegistry
+    : owner.lastCompileOptions?.schemaRegistry;
+  return extractCompileOptions({ schemaVersion, schemaRegistry });
+}
+
+function indexPropValidators(
+  validators?: Readonly<Record<string, CustomValidatorFn>>,
+): Map<string, CustomValidatorFn> {
+  const byTrimmedName = new Map<string, CustomValidatorFn>();
+  if (!validators) return byTrimmedName;
+  for (const [name, validate] of Object.entries(validators)) {
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    byTrimmedName.set(trimmed, validate);
   }
-  return false;
+  return byTrimmedName;
+}
+
+function collectChangedPropValidators(
+  prevValidators: Readonly<Record<string, CustomValidatorFn>> | undefined,
+  nextValidators: Readonly<Record<string, CustomValidatorFn>> | undefined,
+): Array<readonly [string, CustomValidatorFn]> {
+  if (!nextValidators || nextValidators === prevValidators) return [];
+  const prevByTrimmedName = indexPropValidators(prevValidators);
+  const collapsedNext = new Map<string, readonly [string, CustomValidatorFn]>();
+  const invalidEntries: Array<readonly [string, CustomValidatorFn]> = [];
+  for (const [rawName, validate] of Object.entries(nextValidators)) {
+    const trimmed = rawName.trim();
+    if (!trimmed) {
+      invalidEntries.push([rawName, validate]);
+      continue;
+    }
+    collapsedNext.set(trimmed, [rawName, validate]);
+  }
+  const changed: Array<readonly [string, CustomValidatorFn]> = [...invalidEntries];
+  for (const [trimmed, entry] of collapsedNext) {
+    if (prevByTrimmedName.get(trimmed) !== entry[1]) {
+      changed.push(entry);
+    }
+  }
+  return changed;
+}
+
+function notifyIfValidationsChanged(
+  engine: WtEngine,
+  validation: WtValidation,
+  prevResults: readonly ValidationResult[],
+): void {
+  if (!engine.isCompiled()) return;
+  const nextResults = validation.getValidationResults();
+  if (validationResultListsEqual(prevResults, nextResults)) return;
+  publishValidationStoreSnapshot(engine, validation, nextResults);
+  validation.notifyValidationListeners();
+}
+
+function disposeEnginePair(engine: WtEngine, validation: WtValidation): void {
+  try {
+    validation.destroy();
+  } finally {
+    engine.destroy();
+  }
 }
 
 function compileIntoEngine(
   engine: WtEngine,
   schema: WtSchema | AuthoringSchema,
-  compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
+  compileOpts?: OwnedCompileOptions,
 ): void {
   const prevUiSchema = uiSchemas.get(engine);
   if (isAuthoringSchema(schema)) {
@@ -366,13 +458,16 @@ function initializeOwnedEngine(
     registerAndRecordOptionsExtensions(owner, owner.engine, owner.validation, options);
     registeredExtensionEngines.add(owner.engine);
   }
+  let committedCompileOptions: OwnedCompileOptions | undefined;
   if (schema) {
-    const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
-    compileIntoEngine(owner.engine, schema, options ? compileOpts : undefined);
+    const compileOpts = extractCompileOptions(options);
+    compileIntoEngine(owner.engine, schema, compileOpts);
+    committedCompileOptions = compileOpts;
   }
   initializedEngines.add(owner.engine);
   owner.lastSchema = schema;
   owner.lastSchemaSignature = serializeSchemaSignature(schema);
+  owner.lastCompileOptions = committedCompileOptions;
   owner.lastOptions = options;
   publishEngineStoreSnapshot(owner.engine, null, owner.validation);
 }
@@ -400,6 +495,7 @@ export function useWtEngineLifecycle(
       teardownScheduled: false,
       lastSchema: initialSchema,
       lastSchemaSignature: serializeSchemaSignature(initialSchema),
+      lastCompileOptions: undefined,
       lastOptions: options,
       savedExport: null,
       lifecycleTick: 0,
@@ -418,6 +514,14 @@ export function useWtEngineLifecycle(
       owner.mountedCount += 1;
       if (owner.destroyed) {
         // React 19 <Activity mode="hidden"> revealed after microtask teardown: restore cleanly.
+        if (hasRawPluginInstance(owner.extensions.plugins)) {
+          owner.lifecycleListeners.delete(onStoreChange);
+          owner.mountedCount = Math.max(0, owner.mountedCount - 1);
+          throw new WtProtocolError(
+            ErrorCode.InvalidCommand,
+            'Cannot restore engine after <Activity> teardown while reusing raw WtPlugin instances; pass plugin factories (() => WtPlugin) instead.',
+          );
+        }
         const freshEngine = new WtEngine(owner.lastOptions?.engineOptions);
         const freshValidation = new WtValidation(freshEngine);
         registerEngineValidation(freshEngine, freshValidation);
@@ -425,12 +529,7 @@ export function useWtEngineLifecycle(
           replayRegisteredExtensions(owner.extensions, freshEngine, freshValidation);
           registeredExtensionEngines.add(freshEngine);
           if (owner.lastSchema) {
-            const { engineOptions: _engineOptions, ...compileOpts } = owner.lastOptions ?? {};
-            compileIntoEngine(
-              freshEngine,
-              owner.lastSchema,
-              owner.lastOptions ? compileOpts : undefined,
-            );
+            compileIntoEngine(freshEngine, owner.lastSchema, owner.lastCompileOptions);
           }
           initializedEngines.add(freshEngine);
           if (owner.savedExport && freshEngine.isCompiled()) {
@@ -438,8 +537,9 @@ export function useWtEngineLifecycle(
           }
           publishEngineStoreSnapshot(freshEngine, null, freshValidation);
         } catch (error) {
-          freshValidation.destroy();
-          freshEngine.destroy();
+          owner.lifecycleListeners.delete(onStoreChange);
+          owner.mountedCount = Math.max(0, owner.mountedCount - 1);
+          disposeEnginePair(freshEngine, freshValidation);
           throw error;
         }
         owner.engine = freshEngine;
@@ -459,8 +559,7 @@ export function useWtEngineLifecycle(
             if (owner.mountedCount > 0 || owner.destroyed) return;
             owner.savedExport = owner.engine.isCompiled() ? owner.engine.exportState() : null;
             owner.destroyed = true;
-            owner.validation.destroy();
-            owner.engine.destroy();
+            disposeEnginePair(owner.engine, owner.validation);
           });
         }
       };
@@ -508,16 +607,13 @@ export function useWtEngineLifecycle(
       const nextValidation = new WtValidation(nextEngine);
       registerEngineValidation(nextEngine, nextValidation);
 
-      const stagedValidatorInputs: Array<readonly [string, CustomValidatorFn]> = [];
-      if (options?.validators) {
-        for (const [name, validate] of Object.entries(options.validators)) {
-          if (owner.lastOptions?.validators?.[name] !== validate) {
-            stagedValidatorInputs.push([name, validate]);
-          }
-        }
-      }
+      const stagedValidatorInputs = collectChangedPropValidators(
+        owner.lastOptions?.validators,
+        options?.validators,
+      );
       const appliedValidatorEntries: Array<readonly [string, CustomValidatorFn]> = [];
       const targetSchema = initialSchema ?? prevLastSchema;
+      const effectiveCompileOpts = resolveEffectiveCompileOptions(owner, options);
 
       try {
         replayRegisteredExtensions(owner.extensions, nextEngine, nextValidation);
@@ -527,14 +623,12 @@ export function useWtEngineLifecycle(
         }
         registeredExtensionEngines.add(nextEngine);
         if (targetSchema) {
-          const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
-          compileIntoEngine(nextEngine, targetSchema, options ? compileOpts : undefined);
+          compileIntoEngine(nextEngine, targetSchema, effectiveCompileOpts);
         }
         initializedEngines.add(nextEngine);
         publishEngineStoreSnapshot(nextEngine, null, nextValidation);
       } catch (error) {
-        nextValidation.destroy();
-        nextEngine.destroy();
+        disposeEnginePair(nextEngine, nextValidation);
         throw error;
       }
 
@@ -545,12 +639,47 @@ export function useWtEngineLifecycle(
       owner.validation = nextValidation;
       owner.lastSchema = targetSchema;
       owner.lastSchemaSignature = serializeSchemaSignature(targetSchema);
+      owner.lastCompileOptions = targetSchema ? effectiveCompileOpts : undefined;
       owner.lastOptions = options;
-      prevValidation.destroy();
-      prevEngine.destroy();
+      disposeEnginePair(prevEngine, prevValidation);
       owner.lifecycleTick += 1;
       for (const listener of Array.from(owner.lifecycleListeners)) {
         listener();
+      }
+      return;
+    }
+
+    const targetSchema = initialSchema ?? prevLastSchema;
+    const changedValidators = collectChangedPropValidators(
+      owner.lastOptions?.validators,
+      options?.validators,
+    );
+
+    if (schemaChanged || (compileOptsChanged && targetSchema)) {
+      const activeEngine = owner.engine;
+      const activeValidation = owner.validation;
+      if (targetSchema) {
+        const prevResults = activeEngine.isCompiled()
+          ? activeValidation.getValidationResults()
+          : [];
+        const effectiveCompileOpts = resolveEffectiveCompileOptions(owner, options);
+        try {
+          for (const [name, validate] of changedValidators) {
+            registerAndRecordValidator(owner, activeValidation, name, validate);
+          }
+          compileIntoEngine(activeEngine, targetSchema, effectiveCompileOpts);
+        } catch (error) {
+          if (changedValidators.length > 0) {
+            notifyIfValidationsChanged(activeEngine, activeValidation, prevResults);
+          }
+          throw error;
+        }
+        owner.lastSchema = targetSchema;
+        owner.lastSchemaSignature = schemaRefChanged ? nextSignature : owner.lastSchemaSignature;
+        owner.lastCompileOptions = effectiveCompileOpts;
+        owner.lastOptions = options;
+        publishEngineStoreSnapshot(activeEngine, null, activeValidation);
+        notifyEngineListeners(activeEngine);
       }
       return;
     }
@@ -559,26 +688,17 @@ export function useWtEngineLifecycle(
       owner.lastSchema = initialSchema;
     }
 
-    if (schemaChanged || (compileOptsChanged && (initialSchema ?? owner.lastSchema))) {
-      const targetSchema = initialSchema ?? owner.lastSchema;
+    if (changedValidators.length > 0) {
       const activeEngine = owner.engine;
       const activeValidation = owner.validation;
-      if (targetSchema) {
-        if (options?.validators) {
-          for (const [name, validate] of Object.entries(options.validators)) {
-            if (owner.lastOptions?.validators?.[name] !== validate) {
-              registerAndRecordValidator(owner, activeValidation, name, validate);
-            }
-          }
+      const prevResults = activeEngine.isCompiled() ? activeValidation.getValidationResults() : [];
+      try {
+        for (const [name, validate] of changedValidators) {
+          registerAndRecordValidator(owner, activeValidation, name, validate);
         }
-        const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
-        compileIntoEngine(activeEngine, targetSchema, options ? compileOpts : undefined);
-        owner.lastSchemaSignature = nextSignature;
-        owner.lastOptions = options;
-        publishEngineStoreSnapshot(activeEngine, null, activeValidation);
-        notifyEngineListeners(activeEngine);
+      } finally {
+        notifyIfValidationsChanged(activeEngine, activeValidation, prevResults);
       }
-      return;
     }
 
     if (options !== owner.lastOptions) {
@@ -594,10 +714,12 @@ export function useWtEngineLifecycle(
       schema: WtSchema | AuthoringSchema,
       compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
     ) => {
+      const normalizedCompileOpts = extractCompileOptions(compileOpts);
       registerAndRecordOptionsExtensions(owner, engine, validation, compileOpts);
-      compileIntoEngine(engine, schema, compileOpts);
+      compileIntoEngine(engine, schema, normalizedCompileOpts);
       owner.lastSchema = schema;
       owner.lastSchemaSignature = serializeSchemaSignature(schema);
+      owner.lastCompileOptions = normalizedCompileOpts;
       publishEngineStoreSnapshot(engine, null, validation);
       notifyEngineListeners(engine);
     },
@@ -623,9 +745,11 @@ export function useWtEngineLifecycle(
   );
   const registerValidator = useCallback(
     (name: string, validate: CustomValidatorFn) => {
+      const prevResults = engine.isCompiled() ? validation.getValidationResults() : [];
       registerAndRecordValidator(owner, validation, name, validate);
+      notifyIfValidationsChanged(engine, validation, prevResults);
     },
-    [owner, validation],
+    [engine, owner, validation],
   );
   const registerPlugin = useCallback(
     (plugin: WtPluginInput) => {
@@ -773,8 +897,8 @@ export function useWtEngineSubscription(lifecycle: UseWtEngineResult): UseWtEngi
         publishEngineStoreSnapshot(engine, changeSet, validation);
         onStoreChange();
       });
-      const unsubValidation = validation.subscribeToValidations(() => {
-        publishValidationStoreSnapshot(engine, validation);
+      const unsubValidation = validation.subscribeToValidations((results) => {
+        publishValidationStoreSnapshot(engine, validation, results);
         onStoreChange();
       });
       const unsubCompile = engine.subscribeToCompiles(() => {

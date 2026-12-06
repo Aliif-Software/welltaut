@@ -203,6 +203,22 @@ function indexValidationResults(
   return map;
 }
 
+/** Order-independent structural equality check for merged validation result snapshots. */
+export function validationResultListsEqual(
+  left: readonly ValidationResult[],
+  right: readonly ValidationResult[],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  const leftByPath = indexValidationResults(left);
+  for (const rightItem of right) {
+    if (!validationResultsEqual(leftByPath.get(rightItem.path), rightItem)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function notifyPathListeners(hub: FieldSubscriptionHub, path: string): void {
   const listeners = hub.byPath.get(path);
   if (!listeners || listeners.size === 0) return;
@@ -372,13 +388,15 @@ export function publishEngineStoreSnapshot(
 export function publishValidationStoreSnapshot(
   engine: WtEngine,
   validation?: WtValidation,
+  precomputedResults?: readonly ValidationResult[],
 ): EngineStoreSnapshot {
   const previous = engineStoreSnapshots.get(engine) ?? EMPTY_STORE_SNAPSHOT;
   const activeValidation = validation ?? engineValidations.get(engine);
+  const results = precomputedResults ?? activeValidation?.getValidationResults() ?? [];
   const snapshot: EngineStoreSnapshot = Object.freeze({
     version: previous.version,
     changeSet: previous.changeSet,
-    validations: Object.freeze(activeValidation?.getValidationResults() ?? []),
+    validations: Object.isFrozen(results) ? results : Object.freeze(results),
   });
   engineStoreSnapshots.set(engine, snapshot);
   return snapshot;
