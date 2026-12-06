@@ -6,6 +6,7 @@ import {
 } from '@welltaut/core';
 import { useCallback, useSyncExternalStore } from 'react';
 
+import { invokeStoreListener } from './engine-version';
 import { useWtEngineContext } from './ui/wt-form';
 
 export interface UseWtHistoryResult {
@@ -47,8 +48,9 @@ export function useWtHistory(engine?: WtEngine): UseWtHistoryResult {
   const history = getSharedHistory(target);
 
   const subscribe = useCallback(
-    (onStoreChange: () => void) => history.subscribe(onStoreChange),
-    [history],
+    (onStoreChange: () => void) =>
+      history.subscribe(() => invokeStoreListener(target, onStoreChange)),
+    [history, target],
   );
   const getSnapshot = useCallback(() => history.getSnapshot(), [history]);
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_HISTORY_SNAPSHOT);

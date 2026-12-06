@@ -10,7 +10,8 @@ Unscoped convenience package that re-exports [`@welltaut/core`](https://www.npmj
 pnpm add welltaut
 ```
 
-Use `welltaut` when you want the core engine (`WtEngine`, `WtValidation`, `SchemaTransform`, `EngineHistory`, `ErrorCode`, `PrecisionMode`, `lintSchema`) without a `@welltaut/*` scope prefix. Framework adapters live in [`@welltaut/react`](https://www.npmjs.com/package/@welltaut/react) and [`@welltaut/angular`](https://www.npmjs.com/package/@welltaut/angular).
+- Use `welltaut` for the core engine (`WtEngine`, `WtValidation`, `SchemaTransform`, `EngineHistory`, `ErrorCode`, `PrecisionMode`, `lintSchema`) without a `@welltaut/*` scope prefix.
+- Install [`@welltaut/react`](https://www.npmjs.com/package/@welltaut/react) or [`@welltaut/angular`](https://www.npmjs.com/package/@welltaut/angular) for framework adapters.
 
 ## Quick Start
 

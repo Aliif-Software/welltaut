@@ -20,6 +20,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { invokeStoreListener } from '../engine-version';
 import {
   useWtEngineLifecycle,
   useWtEngineSubscription,
@@ -124,7 +125,7 @@ export function WtForm({
       mountedRef.current = true;
       const unsubCompile = api.engine.subscribeToCompiles(() => {
         compileGenerationRef.current += 1;
-        onStoreChange();
+        invokeStoreListener(api.engine, onStoreChange);
       });
       return () => {
         mountedRef.current = false;

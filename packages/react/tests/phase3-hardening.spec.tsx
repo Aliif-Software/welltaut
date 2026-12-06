@@ -7,6 +7,7 @@ import {
   CommandType,
   EngineHistory,
   HiddenValueBehavior,
+  PrecisionMode,
   ValidationRuleName,
   WtEngine,
   type AuthoringSchema,
@@ -18,7 +19,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { subscribeEngineField } from '../src/engine-version';
 import { WtCollection, WtField, WtForm } from '../src/ui';
 import { WtInputField } from '../src/ui/wt-input-field';
-import { useEngineVersion, useWtEngine, type UseWtEngineResult } from '../src/use-wt-engine';
+import {
+  useEngineVersion,
+  useWtEngine,
+  type UseWtEngineOptions,
+  type UseWtEngineResult,
+} from '../src/use-wt-engine';
 import { useWtHistory } from '../src/use-wt-history';
 
 afterEach(cleanup);
@@ -301,12 +307,18 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       observedLabels.push(capturedApi.resolveUiField('beta')?.ui?.label);
     });
 
-    rerender(<FormHarness schema={schemaV2} />);
-    unsub();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      rerender(<FormHarness schema={schemaV2} />);
+      unsub();
 
-    expect(observedLabels).toEqual(['Beta Label']);
-    expect(screen.getByTestId('schema-ver').textContent).toBe('2.0');
-    expect(Number(screen.getByTestId('ver').textContent)).toBeGreaterThan(versionBefore);
+      expect(observedLabels).toEqual(['Beta Label']);
+      expect(screen.getByTestId('schema-ver').textContent).toBe('2.0');
+      expect(Number(screen.getByTestId('ver').textContent)).toBeGreaterThan(versionBefore);
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('guards WtForm async submit callbacks against unmount and resets submitted on recompile', async () => {
@@ -586,5 +598,94 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Append And Clear' }));
     expect(engine.getCollectionRows('items')).toHaveLength(0);
+  });
+
+  it('handles options prop changes cleanly while ignoring structurally identical inline options', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        a: { type: 'number', value: 0.1 },
+        b: { type: 'number', value: 0.2 },
+        sum: { type: 'computed', rule: 'a + b' },
+      },
+    };
+    const onDestroy = vi.fn();
+    const plugin: WtPlugin = {
+      name: 'opts-probe',
+      init: () => {},
+      onDestroy,
+    };
+
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function OptionsHarness({ options }: { options: UseWtEngineOptions }) {
+      const wt = useWtEngine(schema, options);
+      apiRef.current = wt;
+      return (
+        <div>
+          <span data-testid="ver">{wt.schemaVersion}</span>
+          <span data-testid="sum">{String(wt.getValue('sum'))}</span>
+        </div>
+      );
+    }
+
+    const { rerender, unmount } = render(
+      <OptionsHarness
+        options={{
+          schemaVersion: '1.0',
+          engineOptions: { defaultPrecision: PrecisionMode.Standard },
+          plugins: [plugin],
+        }}
+      />,
+    );
+    expect(screen.getByTestId('ver').textContent).toBe('1.0');
+    expect(Number(screen.getByTestId('sum').textContent)).not.toBe(0.3);
+
+    // Mutate value, then re-render with a fresh structurally identical options literal
+    act(() => {
+      apiRef.current?.setValue('a', 5);
+    });
+    rerender(
+      <OptionsHarness
+        options={{
+          schemaVersion: '1.0',
+          engineOptions: { defaultPrecision: PrecisionMode.Standard },
+          plugins: [plugin],
+        }}
+      />,
+    );
+    expect(apiRef.current?.getValue('a')).toBe(5);
+    expect(onDestroy).not.toHaveBeenCalled();
+
+    // Changing compile option schemaVersion recompiles the live engine without destroying it
+    rerender(
+      <OptionsHarness
+        options={{
+          schemaVersion: '1.5',
+          engineOptions: { defaultPrecision: PrecisionMode.Standard },
+          plugins: [plugin],
+        }}
+      />,
+    );
+    await flushMicrotasks();
+    expect(screen.getByTestId('ver').textContent).toBe('1.5');
+    expect(onDestroy).not.toHaveBeenCalled();
+
+    // Changing engineOptions.defaultPrecision swaps to a new Decimal engine and destroys the old one
+    rerender(
+      <OptionsHarness
+        options={{
+          schemaVersion: '1.5',
+          engineOptions: { defaultPrecision: PrecisionMode.Decimal },
+          plugins: [plugin],
+        }}
+      />,
+    );
+    await flushMicrotasks();
+    expect(screen.getByTestId('sum').textContent).toBe('0.3');
+    expect(onDestroy).toHaveBeenCalledTimes(1);
+
+    unmount();
+    await flushMicrotasks();
+    expect(onDestroy).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,8 +1,7 @@
 # Contributing
 
-Read `DESIGN.md` before changing code. It records the design rules, settled contracts, verified
-invariants, and error code contract. If a change conflicts with it, update `DESIGN.md` in the same
-pull request and explain why.
+- Read `DESIGN.md` before changing code. It records design rules, settled contracts, verified invariants, and error codes.
+- If a change conflicts with `DESIGN.md`, update it in the same pull request and explain why.
 
 ## Setup
 
@@ -13,28 +12,29 @@ pnpm install
 pnpm run check
 ```
 
-`pnpm run check` runs typecheck, lint, format check, unit tests, benchmarks, builds, and package
-verification. It must pass before a pull request is ready.
+- `pnpm run check` runs `typecheck`, `lint`, `format:check`, `test`, `benchmark`, `build`, `verify:pack`, `docs:check`, and `verify:release`.
+- All checks must pass before a pull request is ready.
 
 ## Layout
 
-`packages/core` contains the engine, parser, dependency graph, schema transform, validation,
-history, and migrations. `packages/angular` and `packages/react` are thin adapters. Demo apps live
-under `apps/`. Shared documentation content lives in `apps/shared`.
-
-Core owns the rules. Adapters read Core state. Do not reimplement visibility, validation, or
-coercion in adapter code.
+- `packages/core`: engine, parser, dependency graph, schema transform, validation, history, and migrations.
+- `packages/welltaut`: unscoped convenience package re-exporting `@welltaut/core`.
+- `packages/angular` and `packages/react`: thin framework adapters.
+- `apps/`: Angular and React invoice demos plus the Cloudflare Workers rules API.
+- `apps/shared`: shared invoice schema, validation helpers, and documentation content.
+- Core owns the rules and adapters read Core state. Do not reimplement visibility, validation, or coercion in adapter code.
 
 ## Writing style
 
-Use plain prose in documentation. Do not use em dashes, en dashes, arrows, emojis, decorative
-symbols, section signs, or heavy emphasis. Keep code and file paths in backticks.
+- Use plain prose and prefer bullet points over lengthy paragraphs.
+- Do not use em dashes, en dashes, arrows, emojis, decorative symbols, section signs, or heavy emphasis.
+- Keep code and file paths in backticks.
 
 ## Changes
 
-Keep changes small and focused. Add a regression test that fails before the change and passes
-after it. Use named constants instead of repeated strings and numbers. Prefer discriminated unions
-over optional flags. Breaking changes are allowed at this stage, but they must be listed in
-`CHANGELOG.md`.
-
-Update `API.md`, `README.md`, and relevant package READMEs when a public contract changes.
+- Keep changes small and focused.
+- Add a regression test that fails before the change and passes after it.
+- Use named constants instead of repeated strings and numbers.
+- Prefer discriminated unions over optional flags.
+- Record any breaking changes in `CHANGELOG.md`.
+- Update `API.md`, `README.md`, and relevant package READMEs when a public contract changes.

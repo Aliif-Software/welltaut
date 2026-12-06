@@ -47,7 +47,8 @@ export function PriceCalculator() {
 
 - `useWtEngine(initialSchema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose both `engine` (`WtEngine`) and `validation` (`WtValidation`).
 - `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) and custom extensions apply before `compile()` freezes the function registry. Imperative `wt.registerFunction()` is also available before `compile()`.
-- `useWtEngine()` cleans up store subscriptions through `useSyncExternalStore` and tracks engine metadata in `WeakMap`s rather than running a `useEffect` disposal hook, so bare engines GC cleanly while staying safe under React `<StrictMode>` and React 19 `<Activity mode="hidden">`. Callers registering `AsyncValidationService` or stateful external-resource plugins should dispose them in their own lifecycle hook.
+- `useWtEngine()` manages store subscriptions and microtask-deferred teardown of owned `WtEngine` and `WtValidation` instances through `useSyncExternalStore` with zero `useEffect` hooks.
+- Owned instances are destroyed on real unmount (`plugin.onDestroy()` and attached `AsyncValidationSource.destroy()`), while preserving state across React `<StrictMode>` and React 19 `<Activity mode="hidden">`.
 - `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`value`, `visible`, `validation`, `error`), so unrelated field edits produce zero extra renders in memoized consumers when passed the stable `wt.engine` or `wt.validation` instance.
 - `useWtCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys preserved across rollback, undo, redo, and `importState()`.
 - `useWtHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore` with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`, with automatic subscription cleanup under React `<StrictMode>`.
@@ -76,6 +77,7 @@ export function App() {
 - `<WtForm>` accepts either a flat `WtSchema` or a versioned `AuthoringSchema` (`{ version, fields }`).
 - `<WtForm>` requires `onValidSubmit`. Use optional `onInvalidSubmit` to inspect `{ valid, ready, results, errorsByPath, evaluationErrors }` after a failed submit.
 - `<WtField>` and `<WtCollection>` automatically consume the nearest `<WtForm>` context (or an explicit `engine` prop).
+- `<WtField>` supports `text`, `number`, `email`, `date`, `checkbox`, `select`, `radio`, `textarea`, and `computed` controls, and renders rule-bearing fields as read-only `<output>` elements automatically.
 - Pass `renderers={{ number: MyNumberInput }}` to `<WtForm>` to override built-in field inputs with your own design-system components.
 - Pass `textResolver` (`WtTextResolver`) to `<WtForm>` (or `<WtField>`) for reactive localized labels, hints, validation messages, and option labels via `WtTextResolverContext` (`useWtTextResolver()`).
 - Import `@welltaut/react/styles.css` for the exported `--wt-*` design tokens. Component code uses those tokens without inline color literals.
