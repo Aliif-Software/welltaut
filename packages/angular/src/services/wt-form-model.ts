@@ -1,4 +1,4 @@
-import type { WtField, WtSchema } from '@welltaut/core';
+import { ErrorCode, WtProtocolError, type WtField, type WtSchema } from '@welltaut/core';
 
 import { WtFieldType } from '../constants';
 import type { NgWtField } from '../schema-transform';
@@ -17,6 +17,15 @@ export function toNumberOrNull(value: unknown): number | null {
   if (typeof value !== 'string' || value.trim() === '') return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function decimalModelValue(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') return value;
+  throw new WtProtocolError(
+    ErrorCode.InvalidCommand,
+    'Decimal inputs require a decimal string or null',
+  );
 }
 
 export interface TypedOptionLike {
@@ -116,7 +125,7 @@ export class WtFormModelBuilder {
     const resolved = this.deps.resolveField(path);
     const type = resolved?.type;
     if (type === WtFieldType.Number) {
-      if (this.deps.isDecimalInput?.(path)) return typeof value === 'string' ? value : null;
+      if (this.deps.isDecimalInput?.(path)) return decimalModelValue(value);
       return toNumberOrNull(value);
     }
     if (type === WtFieldType.Checkbox) return Boolean(value);

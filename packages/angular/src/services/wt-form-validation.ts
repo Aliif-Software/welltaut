@@ -8,7 +8,7 @@ import {
 
 import { WtFieldType } from '../constants';
 import type { NgWtField } from '../schema-transform';
-import { decodeOptionDomValue } from './wt-form-model';
+import { decimalModelValue, decodeOptionDomValue } from './wt-form-model';
 import type { WtFormValue } from './wt-form.types';
 
 interface ValidationRuleSpec {
@@ -76,12 +76,12 @@ export class WtFormValidation {
   }
 
   coerceEngineValue(path: string, value: unknown): EngineValue {
+    if (this.deps.isDecimalInput?.(path)) return decimalModelValue(value);
     if (value === undefined) return null;
     if (Array.isArray(value)) return value as EngineValue;
 
     const field = this.deps.resolveField(path);
     if (field?.type === WtFieldType.Number) {
-      if (this.deps.isDecimalInput?.(path)) return typeof value === 'string' ? value : null;
       return this.deps.toNumberOrNull(value);
     }
     if (field?.type === WtFieldType.Checkbox) {

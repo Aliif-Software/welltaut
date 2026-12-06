@@ -557,6 +557,22 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
     expect(rawResource.active).toBe(true);
   });
 
+  it('rejects a numeric write to an exact form field without clearing its committed value', () => {
+    const scope = createFormScope();
+    scope.formService.createForm({
+      version: '1',
+      fields: {
+        amount: { type: WtFieldType.Number, precision: PrecisionMode.Decimal, value: '4.25' },
+      },
+    });
+    expect(() => scope.formService.setFieldValue('amount', 10)).toThrow(
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+    );
+    expect(scope.formService.getFieldValue('amount')).toBe('4.25');
+    scope.formService.setFieldValue('amount', '5.50');
+    expect(scope.formService.getFieldValue('amount')).toBe('5.5');
+  });
+
   it('wires labelledBy from WtFieldComponent into customRendererInputs only when label is visible', () => {
     const scope = createFormScope([
       {
