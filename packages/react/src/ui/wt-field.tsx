@@ -1,5 +1,5 @@
 import { ValidationRuleName, type WtEngine } from '@welltaut/core';
-import { useId, useState, type ComponentType } from 'react';
+import { useCallback, useId, useState, type ComponentType } from 'react';
 
 import { useWtEngineSubscription, type UseWtEngineResult } from '../use-wt-engine';
 import { useWtField, type UseWtFieldResult } from '../use-wt-field';
@@ -151,6 +151,10 @@ export function WtField({
     }) ?? false;
 
   const field = useWtField(rawEngine, path, validation);
+  const onDraftError = useCallback(
+    (error: string | undefined) => validation?.setDraftError(path, error),
+    [validation, path],
+  );
   const generatedId = useId();
   const [localState, setLocalState] = useState<{
     readonly path: string;
@@ -375,9 +379,10 @@ export function WtField({
       onValueChange={field.setValue}
       rawDraft={rawDraft}
       onRawDraftChange={setRawDraft}
+      onDraftError={onDraftError}
       onInteract={onInteract}
       onBlur={onBlur}
-      rest={mergedRest}
+      rest={{ ...mergedRest, ...{ 'data-wt-input-path': path } }}
     />
   );
 }

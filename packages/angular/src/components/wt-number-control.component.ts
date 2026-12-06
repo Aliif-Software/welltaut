@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 
 import { WtControlBase } from './wt-control-base';
@@ -15,6 +15,7 @@ import { WtControlBase } from './wt-control-base';
         type="number"
         [id]="inputId()"
         [formField]="cf"
+        (input)="onNativeDraft($event)"
         [attr.data-wt-field]="fieldName()"
         [class]="inputClass"
         [class.wt-input-error]="hasError()"
@@ -31,4 +32,18 @@ export class WtNumberControlComponent extends WtControlBase {
     this.observeEngine();
     return this.formService.getNumberField(this.fieldName());
   });
+  constructor() {
+    super();
+    inject(DestroyRef).onDestroy(() =>
+      this.engineService.setDraftError(this.fieldName(), undefined),
+    );
+  }
+
+  onNativeDraft(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.engineService.setDraftError(
+      this.fieldName(),
+      input.validity.badInput ? 'Enter a valid number' : undefined,
+    );
+  }
 }

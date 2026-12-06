@@ -10,6 +10,7 @@ import {
   type ValueNode,
 } from './model';
 import { canonicalizeSingleDependency } from './schema-validator';
+import { cloneEvalError, evalErrorsEqual, setOwnProperty } from './transaction';
 
 export interface CompiledField {
   path: string;
@@ -412,15 +413,18 @@ export class VisibilityStateStore {
     evaluateLive: (path: string) => VisibilityEvaluation,
   ): {
     readonly visibilityChanges: Record<string, boolean>;
+    readonly visibilityErrorChanges: Record<string, EvalError | null>;
     readonly apply: () => void;
   } {
     const visibilityChanges: Record<string, boolean> = {};
+    const visibilityErrorChanges: Record<string, EvalError | null> = {};
     const toDelete: string[] = [];
     const toSet: Array<readonly [string, VisibilityEvaluation]> = [];
 
     for (const path of deletedPaths) {
       if (!Object.hasOwn(schema, path)) {
         toDelete.push(path);
+        if (this.getError(path)) setOwnProperty(visibilityErrorChanges, path, null);
       }
     }
 
@@ -430,7 +434,8 @@ export class VisibilityStateStore {
       const compiled = compiledFields.get(path);
       const hasVisibilityRule = Boolean(field?.visibility?.rule && compiled?.visibilityAST?.ok);
       const hadCachedEntry = this.committedCache.has(path);
-      const prevVisible = this.committedCache.get(path)?.visible ?? true;
+      const previous = this.committedCache.get(path);
+      const prevVisible = previous?.visible ?? true;
 
       if (!hasVisibilityRule) {
         if (hadCachedEntry) {
@@ -438,6 +443,7 @@ export class VisibilityStateStore {
             visibilityChanges[path] = true;
           }
           toDelete.push(path);
+          if (previous?.error) setOwnProperty(visibilityErrorChanges, path, null);
         }
         continue;
       }
@@ -446,11 +452,19 @@ export class VisibilityStateStore {
       if (prevVisible !== result.visible) {
         visibilityChanges[path] = result.visible;
       }
+      if (!evalErrorsEqual(previous?.error, result.error)) {
+        setOwnProperty(
+          visibilityErrorChanges,
+          path,
+          result.error ? cloneEvalError(result.error) : null,
+        );
+      }
       toSet.push([path, result]);
     }
 
     return {
       visibilityChanges,
+      visibilityErrorChanges,
       apply: () => {
         for (const path of toDelete) {
           this.committedCache.delete(path);

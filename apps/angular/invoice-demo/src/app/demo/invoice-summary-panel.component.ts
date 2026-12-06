@@ -16,35 +16,37 @@ import type { InvoiceSummary } from './invoice.models';
         <div class="flex justify-between text-sm">
           <span class="text-dim">Subtotal</span>
           <span class="font-mono font-medium text-foreground">{{
-            summary().subtotal | number: '1.2-2'
+            amountsReady() ? (summary().subtotal | number: '1.2-2') : 'Unavailable'
           }}</span>
         </div>
         @if (showDiscount()) {
           <div class="flex justify-between text-sm">
             <span class="text-dim">Discount ({{ summary().discountRate | percent: '1.0-2' }})</span>
             <span class="font-mono font-medium text-ok"
-              >{{ summary().discountAmount > 0 ? '-' : ''
-              }}{{ summary().discountAmount | number: '1.2-2' }}</span
+              >{{ amountsReady() && summary().discountAmount > 0 ? '-' : ''
+              }}{{
+                amountsReady() ? (summary().discountAmount | number: '1.2-2') : 'Unavailable'
+              }}</span
             >
           </div>
         }
         <div class="flex justify-between text-sm">
           <span class="text-dim">Taxable</span>
           <span class="font-mono font-medium text-foreground">{{
-            summary().taxableAmount | number: '1.2-2'
+            amountsReady() ? (summary().taxableAmount | number: '1.2-2') : 'Unavailable'
           }}</span>
         </div>
         <div class="flex justify-between text-sm">
           <span class="text-dim">Tax</span>
           <span class="font-mono font-medium text-foreground">{{
-            summary().taxAmount | number: '1.2-2'
+            amountsReady() ? (summary().taxAmount | number: '1.2-2') : 'Unavailable'
           }}</span>
         </div>
         <div class="h-px bg-line"></div>
         <div class="flex justify-between items-baseline">
           <span class="text-sm font-medium text-foreground">Total</span>
           <span class="text-2xl font-semibold font-mono text-foreground">{{
-            summary().total | number: '1.2-2'
+            amountsReady() ? (summary().total | number: '1.2-2') : 'Unavailable'
           }}</span>
         </div>
         @if (validationError()) {
@@ -70,6 +72,7 @@ import type { InvoiceSummary } from './invoice.models';
 })
 export class InvoiceSummaryPanelComponent {
   readonly summary = input.required<InvoiceSummary>();
+  readonly amountsReady = input(true);
   readonly showDiscount = input(false);
   readonly isFinalized = input(false);
   readonly validationError = input<string | null>(null);

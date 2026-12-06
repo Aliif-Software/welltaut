@@ -1,3 +1,4 @@
+import { ValidationRuleName } from '@welltaut/core';
 import type {
   AuthoringField,
   AuthoringSchema,
@@ -153,6 +154,7 @@ export function WtForm({
     event.preventDefault();
     if (submittingRef.current) return;
     submittingRef.current = true;
+    const form = event.currentTarget;
     const activeEngine = api.engine;
     const generationAtStart = compileGenerationRef.current;
     setSubmittedState({ engine: activeEngine, generation: generationAtStart });
@@ -164,6 +166,15 @@ export function WtForm({
         compileGenerationRef.current !== generationAtStart
       ) {
         return;
+      }
+      const draftPath = summary.results.find((result) =>
+        result.errors.some((error) => error.rule === ValidationRuleName.Draft),
+      )?.path;
+      if (draftPath) {
+        const control = Array.from(
+          form?.querySelectorAll<HTMLInputElement>('[data-wt-input-path]') ?? [],
+        ).find((input) => input.dataset['wtInputPath'] === draftPath);
+        control?.focus();
       }
       if (summary.ready) {
         await onValidSubmit(api);

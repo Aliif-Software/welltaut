@@ -711,8 +711,9 @@ export class Evaluator implements IEvaluator {
     }
 
     const selectedValues: number[] = [];
+    const scope = createElementIterationScope(context);
     for (const item of source.value) {
-      const scope = createElementIterationScope(context, item);
+      scope['$item'] = { kind: 'value', value: item };
       const predicate = this.evaluateChecked(argumentAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean') {

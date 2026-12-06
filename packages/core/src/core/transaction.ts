@@ -395,6 +395,24 @@ export function valuesEqual(left: unknown, right: unknown): boolean {
   return false;
 }
 
+export function evalErrorsEqual(
+  left: EvalError | undefined,
+  right: EvalError | undefined,
+): boolean {
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.code === right.code &&
+      left.message === right.message &&
+      left.path === right.path &&
+      left.dependencyPath === right.dependencyPath &&
+      left.phase === right.phase &&
+      left.rowKey === right.rowKey &&
+      valuesEqual(left.dependencyChain, right.dependencyChain))
+  );
+}
+
 export function nodeEquals(left: ValueNode | undefined, right: ValueNode | undefined): boolean {
   if (left === right) return true;
   if (!left || !right || left.kind !== right.kind) return false;
@@ -402,15 +420,7 @@ export function nodeEquals(left: ValueNode | undefined, right: ValueNode | undef
     return valuesEqual(left.value, right.value);
   }
   if (left.kind === 'error' && right.kind === 'error') {
-    return (
-      left.error.code === right.error.code &&
-      left.error.message === right.error.message &&
-      left.error.path === right.error.path &&
-      left.error.dependencyPath === right.error.dependencyPath &&
-      left.error.phase === right.error.phase &&
-      left.error.rowKey === right.error.rowKey &&
-      valuesEqual(left.error.dependencyChain, right.error.dependencyChain)
-    );
+    return evalErrorsEqual(left.error, right.error);
   }
   return false;
 }

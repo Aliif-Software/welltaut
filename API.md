@@ -131,7 +131,10 @@ class WtValidation {
 
 Use `validation.getValidationStatus(paths?)` to read live readiness without waiting for async
 validation. Pass the input and output paths for the calculation or omit them for the whole form.
-The returned issues carry field paths and collection row keys where available. Subscribe with
+Missing requested paths are reported as unavailable. The returned issues carry field paths and
+collection row keys where available. Use `validation.setDraftError(path, message)` to report invalid
+edit text without committing it. A rejected draft blocks scoped readiness and form submission.
+A successful edit, state import, or removal clears the affected draft.  Subscribe with
 `validation.subscribeToValidationStatus(listener)`. Angular provides
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
 A field slice can expose an `evaluationError` alongside its validation result.

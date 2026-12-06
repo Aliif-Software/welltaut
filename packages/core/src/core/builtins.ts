@@ -7,6 +7,7 @@ import {
   FunctionName,
   type EvalResult,
   type EngineValue,
+  type ValueNode,
   type FunctionDefinition,
   type LazyEvalContext,
 } from './model';
@@ -405,8 +406,7 @@ export const containsDefinition: FunctionDefinition = {
 
 export function createElementIterationScope(
   baseScope: LazyEvalContext['scope'],
-  item: EngineValue,
-): LazyEvalContext['scope'] {
+): Record<string, ValueNode> {
   const scope: Record<string, (typeof baseScope)[string]> = Object.create(null) as Record<
     string,
     (typeof baseScope)[string]
@@ -415,7 +415,6 @@ export function createElementIterationScope(
     if (key === '$item' || key.startsWith('$item.')) continue;
     scope[key] = value;
   }
-  scope['$item'] = { kind: 'value', value: item };
   return scope;
 }
 
@@ -429,8 +428,9 @@ export const sumIfDefinition: FunctionDefinition = {
     if (!Array.isArray(source.value))
       return typeMismatch(FunctionName.SumIf, source.value, 'array');
     let total = 0;
+    const scope = createElementIterationScope(ctx.scope);
     for (const item of source.value) {
-      const scope = createElementIterationScope(ctx.scope, item);
+      scope['$item'] = { kind: 'value', value: item };
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean')
@@ -459,8 +459,9 @@ export const countIfDefinition: FunctionDefinition = {
     if (!Array.isArray(source.value))
       return typeMismatch(FunctionName.CountIf, source.value, 'array');
     let count = 0;
+    const scope = createElementIterationScope(ctx.scope);
     for (const item of source.value) {
-      const scope = createElementIterationScope(ctx.scope, item);
+      scope['$item'] = { kind: 'value', value: item };
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean')
@@ -479,8 +480,9 @@ export const anyDefinition: FunctionDefinition = {
     const source = ctx.evaluate(nodeAt(args, 0));
     if (!source.ok) return source;
     if (!Array.isArray(source.value)) return typeMismatch(FunctionName.Any, source.value, 'array');
+    const scope = createElementIterationScope(ctx.scope);
     for (const item of source.value) {
-      const scope = createElementIterationScope(ctx.scope, item);
+      scope['$item'] = { kind: 'value', value: item };
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean')
@@ -499,8 +501,9 @@ export const allDefinition: FunctionDefinition = {
     const source = ctx.evaluate(nodeAt(args, 0));
     if (!source.ok) return source;
     if (!Array.isArray(source.value)) return typeMismatch(FunctionName.All, source.value, 'array');
+    const scope = createElementIterationScope(ctx.scope);
     for (const item of source.value) {
-      const scope = createElementIterationScope(ctx.scope, item);
+      scope['$item'] = { kind: 'value', value: item };
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean')

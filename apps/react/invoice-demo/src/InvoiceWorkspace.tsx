@@ -10,6 +10,7 @@ import {
   WtField,
   WtForm,
   useWtHistory,
+  useWtValidationStatus,
   type UseWtEngineOptions,
   type UseWtEngineResult,
 } from '@welltaut/react';
@@ -114,6 +115,8 @@ function InvoiceWorkspaceBody({
       })
     : null;
 
+  const calculation = useWtValidationStatus(wt.validation);
+  const amountsReady = isFinalized || calculation.ready;
   const values = readSummary(wt);
   const summary = isFinalized && snapshot ? snapshot : values;
   const displayedEngineState: Record<string, unknown> =
@@ -199,6 +202,7 @@ function InvoiceWorkspaceBody({
           <div className="xl:sticky xl:top-20 space-y-8">
             <InvoiceSummaryPanel
               summary={summary}
+              amountsReady={amountsReady}
               showDiscount={showDiscount}
               isFinalized={isFinalized}
               validationError={validationError}
