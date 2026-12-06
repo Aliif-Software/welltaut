@@ -12,7 +12,13 @@ export {
   provideWtPlugins,
   provideWtValidators,
 } from './wt-engine.service';
-export type { WtCompileOptions, WtFunctionRegistration, WtPathSource } from './wt-engine.service';
+export type {
+  WtCompileOptions,
+  WtFunctionRegistration,
+  WtPathSource,
+  WtPluginFactory,
+  WtPluginInput,
+} from './wt-engine.service';
 export { WtHistoryService, provideWtHistory } from './wt-history.service';
 export { WtFormIdSequence, WtFormService, provideWtForm } from './wt-form.service';
 export {

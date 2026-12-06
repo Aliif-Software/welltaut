@@ -47,7 +47,7 @@ import { BehaviorSubject, Subject } from 'rxjs';
 
 import { tryInjectOptional } from '../try-inject';
 
-export type { WtFunctionRegistration } from '@welltaut/core';
+export type { WtFunctionRegistration, WtPluginFactory, WtPluginInput } from '@welltaut/core';
 
 /** Typed provider for the optional initial schema (flat `WtSchema` or versioned `AuthoringSchema`). */
 export const WT_SCHEMA = new InjectionToken<WtSchema | AuthoringSchema | null>('WT_SCHEMA');

@@ -842,9 +842,11 @@ export class WtValidation {
         }
         return passed ? 'valid' : 'failed';
       } catch (error) {
-        this.host
-          .getLogger()
-          .error?.(`Custom validator "${rule.rule}" threw at path "${rule.path}":`, error);
+        safeLogError(
+          this.host.getLogger(),
+          `Custom validator "${rule.rule}" threw at path "${rule.path}":`,
+          error,
+        );
         return 'exception';
       }
     }

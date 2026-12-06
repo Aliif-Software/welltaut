@@ -822,6 +822,21 @@ describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', 
     expect(survivingListener).toHaveBeenCalledTimes(1);
     expect(badLoggerEngine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 5 });
 
+    // Throwing logger.error() during a throwing custom validator still returns failed ValidationResult
+    const badLoggerValidation = new WtValidation(badLoggerEngine);
+    badLoggerValidation.registerValidator('explodes', () => {
+      throw new Error('validator boom');
+    });
+    badLoggerEngine.compile({
+      a: {
+        value: 'x',
+        validations: [{ rule: 'explodes', message: 'Validator failed' }],
+      },
+    });
+    const validationRes = badLoggerValidation.validateField('a');
+    expect(validationRes.valid).toBe(false);
+    expect(validationRes.errors).toHaveLength(1);
+
     // (b) Plugin whose init() throws is NOT registered and never receives later lifecycle callbacks
     const onCompile = vi.fn();
     const deriveCommands = vi.fn(() => []);

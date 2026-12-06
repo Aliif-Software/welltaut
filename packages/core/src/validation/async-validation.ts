@@ -1,6 +1,6 @@
 import { EngineLimit, ValidationRuleName } from '../constants';
 import type { WtEngine } from '../core/engine';
-import { getEngineInternalHost } from '../core/engine-internal';
+import { getEngineInternalHost, safeLogError } from '../core/engine-internal';
 import { ChangeSet, EngineValue } from '../core/model';
 import {
   createValidResult,
@@ -307,9 +307,11 @@ export class AsyncValidationService {
         try {
           this.validation.notifyValidationListeners();
         } catch (error) {
-          getEngineInternalHost(this.engine)
-            .getLogger()
-            .error?.('Async validation notification error:', error);
+          safeLogError(
+            getEngineInternalHost(this.engine).getLogger(),
+            'Async validation notification error:',
+            error,
+          );
         }
       }
     } finally {
