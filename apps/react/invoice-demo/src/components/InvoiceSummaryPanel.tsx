@@ -11,51 +11,53 @@ function formatPercent(rate: string): string {
 
 export function InvoiceSummaryPanel({
   summary,
+  amountsReady,
   showDiscount,
   isFinalized,
   validationError,
 }: {
   summary: InvoiceSummary;
+  amountsReady: boolean;
   showDiscount: boolean;
   isFinalized: boolean;
   validationError: string | null;
 }) {
+  const amount = (value: InvoiceSummary['total']) =>
+    amountsReady ? `$${fmtMoney(value)}` : 'Unavailable';
   return (
     <div>
       <h2 className="text-sm font-semibold text-foreground mb-4">Summary</h2>
       <div className="bg-surface border border-line rounded-lg p-5 space-y-3">
         <div className="flex justify-between text-sm">
           <span className="text-dim">Subtotal</span>
-          <span className="font-mono font-medium text-foreground">
-            ${fmtMoney(summary.subtotal)}
-          </span>
+          <span className="font-mono font-medium text-foreground">{amount(summary.subtotal)}</span>
         </div>
         {showDiscount ? (
           <div className="flex justify-between text-sm">
             <span className="text-dim">Discount ({formatPercent(summary.discountRate)})</span>
             <span className="font-mono font-medium text-ok">
-              {summary.discountAmount !== '' && summary.discountAmount !== '0' ? '-' : ''}$
-              {fmtMoney(summary.discountAmount)}
+              {amountsReady && summary.discountAmount !== '' && summary.discountAmount !== '0'
+                ? '-'
+                : ''}
+              {amount(summary.discountAmount)}
             </span>
           </div>
         ) : null}
         <div className="flex justify-between text-sm">
           <span className="text-dim">Taxable</span>
           <span className="font-mono font-medium text-foreground">
-            ${fmtMoney(summary.taxableAmount)}
+            {amount(summary.taxableAmount)}
           </span>
         </div>
         <div className="flex justify-between text-sm">
           <span className="text-dim">Tax ({formatPercent(summary.taxRate)})</span>
-          <span className="font-mono font-medium text-foreground">
-            ${fmtMoney(summary.taxAmount)}
-          </span>
+          <span className="font-mono font-medium text-foreground">{amount(summary.taxAmount)}</span>
         </div>
         <div className="h-px bg-line" />
         <div className="flex justify-between items-baseline">
           <span className="text-sm font-medium text-foreground">Total</span>
           <span className="text-2xl font-semibold font-mono text-foreground">
-            ${fmtMoney(summary.total)}
+            {amount(summary.total)}
           </span>
         </div>
 

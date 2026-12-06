@@ -21,7 +21,12 @@ import type { InvoiceSummary } from './invoice.models';
           <div class="flex justify-between text-sm">
             <span class="text-dim">Discount ({{ formatPercent(summary().discountRate) }})</span>
             <span class="font-mono font-medium text-ok"
-              >{{ summary().discountAmount !== '' && summary().discountAmount !== '0' ? '-' : ''
+              >{{
+                amountsReady() &&
+                summary().discountAmount !== '' &&
+                summary().discountAmount !== '0'
+                  ? '-'
+                  : ''
               }}{{ formatMoney(summary().discountAmount) }}</span
             >
           </div>
@@ -77,6 +82,7 @@ export class InvoiceSummaryPanelComponent {
   });
 
   formatMoney(value: string): string {
+    if (!this.amountsReady()) return 'Unavailable';
     return value === '' ? '—' : String(Reflect.apply(this.moneyFormat.format, undefined, [value]));
   }
 
@@ -87,6 +93,7 @@ export class InvoiceSummaryPanelComponent {
   }
 
   readonly summary = input.required<InvoiceSummary>();
+  readonly amountsReady = input(true);
   readonly showDiscount = input(false);
   readonly isFinalized = input(false);
   readonly validationError = input<string | null>(null);

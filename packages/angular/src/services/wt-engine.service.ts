@@ -687,6 +687,10 @@ export class WtEngineService implements OnDestroy {
     });
   }
 
+  public setDraftError(path: string, message: string | undefined): void {
+    this.validation?.setDraftError(path, message);
+  }
+
   /** Await pending async validations and return the complete submit summary. */
   public getValidationSummary(): Promise<ValidationSummary> | null {
     return this.validation?.getValidationSummary() ?? null;

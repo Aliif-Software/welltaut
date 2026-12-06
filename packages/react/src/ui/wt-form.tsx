@@ -1,3 +1,4 @@
+import { ValidationRuleName } from '@welltaut/core';
 import type {
   AuthoringField,
   AuthoringSchema,
@@ -166,21 +167,14 @@ export function WtForm({
       ) {
         return;
       }
-      const invalidDraft = form?.querySelector<HTMLInputElement>('[data-wt-numeric-draft]:invalid');
-      if (invalidDraft) {
-        invalidDraft.focus();
-        onInvalidSubmit?.(api, {
-          ...summary,
-          valid: false,
-          ready: false,
-          errorsByPath: {
-            ...summary.errorsByPath,
-            [invalidDraft.dataset['wtNumericDraft'] ?? invalidDraft.id]: [
-              invalidDraft.validationMessage,
-            ],
-          },
-        });
-        return;
+      const draftPath = summary.results.find((result) =>
+        result.errors.some((error) => error.rule === ValidationRuleName.Draft),
+      )?.path;
+      if (draftPath) {
+        const control = Array.from(
+          form?.querySelectorAll<HTMLInputElement>('[data-wt-input-path]') ?? [],
+        ).find((input) => input.dataset['wtInputPath'] === draftPath);
+        control?.focus();
       }
       if (summary.ready) {
         await onValidSubmit(api);

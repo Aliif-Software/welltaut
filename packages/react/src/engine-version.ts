@@ -139,6 +139,7 @@ export function hasChangeSetEntries(changeSet: ChangeSet | null): boolean {
     Object.keys(changeSet.changes).length > 0 ||
     changeSet.deletedPaths.length > 0 ||
     Object.keys(changeSet.errors).length > 0 ||
+    changeSet.visibilityErrorChanges !== undefined ||
     Object.keys(changeSet.visibilityChanges).length > 0
   );
 }
@@ -282,6 +283,7 @@ function getOrCreateFieldHub(
       for (const path of changeSet.deletedPaths) dirtyPaths.add(path);
       for (const path of Object.keys(changeSet.errors)) dirtyPaths.add(path);
       for (const path of Object.keys(changeSet.visibilityChanges)) dirtyPaths.add(path);
+      for (const path of Object.keys(changeSet.visibilityErrorChanges ?? {})) dirtyPaths.add(path);
       for (const path of dirtyPaths) {
         notifyPathListeners(hub, path);
       }

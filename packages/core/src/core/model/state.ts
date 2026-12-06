@@ -8,6 +8,8 @@ export interface ChangeSet {
   errors: Record<string, EvalError>;
   deletedPaths: string[];
   visibilityChanges: Record<string, boolean>;
+  /** A visibility evaluation failed, changed its diagnostics, or recovered (null). */
+  visibilityErrorChanges?: Record<string, EvalError | null>;
 }
 
 export interface ReadonlyEngineView {

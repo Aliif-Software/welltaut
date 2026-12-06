@@ -110,6 +110,7 @@ import {
   setOwnProperty,
   type TransactionFrameSavepoint,
   cloneValue,
+  cloneEvalError,
   nodeEquals,
   valuesEqual,
 } from './transaction';
@@ -595,13 +596,17 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       }
       applyHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
       const changeSet = this.transactionCoordinator.buildPreviewChangeSet();
-      changeSet.visibilityChanges = this.visibilityStore.prepareVisibilityCommit(
+      const visibility = this.visibilityStore.prepareVisibilityCommit(
         frame.affectedVisibilityPaths,
         this.transactionCoordinator.getDeletedPaths(),
         this.schema,
         this.compiledFields,
         (path) => this.resolveFieldVisibilityLive(path),
-      ).visibilityChanges;
+      );
+      changeSet.visibilityChanges = visibility.visibilityChanges;
+      if (Object.keys(visibility.visibilityErrorChanges).length > 0) {
+        changeSet.visibilityErrorChanges = visibility.visibilityErrorChanges;
+      }
       return changeSet;
     } finally {
       if (this.destroyGeneration === genAtStart) {
@@ -675,6 +680,9 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.txDerivedCommandCount = 0;
       if (preparedVisibility !== null) {
         changeSet.visibilityChanges = preparedVisibility.visibilityChanges;
+        if (Object.keys(preparedVisibility.visibilityErrorChanges).length > 0) {
+          changeSet.visibilityErrorChanges = preparedVisibility.visibilityErrorChanges;
+        }
         preparedVisibility.apply();
       }
       this.visibilityStore.endTransaction();
@@ -689,6 +697,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         changeSet.deletedPaths.length > 0 ||
         Object.keys(changeSet.errors).length > 0 ||
         Object.keys(changeSet.visibilityChanges).length > 0 ||
+        changeSet.visibilityErrorChanges !== undefined ||
         collectionRowsChanged;
       committedChangeSet = changeSet;
     } catch (error) {
@@ -706,43 +715,49 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       throw error;
     }
 
-    if (completedTrace !== null && this.onTraceFn !== undefined) {
-      const traceEvent: EvaluationTraceEvent = {
-        transactionId: committedChangeSet.transactionId,
-        triggeredPaths: Array.from(completedTrace.triggeredPaths),
-        executionPlan: completedTrace.executionPlan,
-        evaluatedPaths: completedTrace.evaluatedPaths,
-        skippedNoOpCount: completedTrace.skippedNoOpCount,
-        durationMs: performance.now() - completedTrace.startMs,
-        ...(completedTrace.visibilityErrors.length > 0
-          ? { visibilityErrors: completedTrace.visibilityErrors }
-          : {}),
-      };
-      try {
-        this.onTraceFn(traceEvent);
-      } catch (traceError) {
-        safeLogError(this.logger, 'Evaluation trace listener error:', traceError);
-      }
-    }
-    if (frame.importedState) {
-      for (const observer of Array.from(this.lifecycleObservers)) {
+    this.emitting = true;
+    try {
+      if (completedTrace !== null && this.onTraceFn !== undefined) {
+        const traceEvent: EvaluationTraceEvent = {
+          transactionId: committedChangeSet.transactionId,
+          triggeredPaths: Array.from(completedTrace.triggeredPaths),
+          executionPlan: completedTrace.executionPlan,
+          evaluatedPaths: completedTrace.evaluatedPaths,
+          skippedNoOpCount: completedTrace.skippedNoOpCount,
+          durationMs: performance.now() - completedTrace.startMs,
+          ...(completedTrace.visibilityErrors.length > 0
+            ? { visibilityErrors: completedTrace.visibilityErrors.map(cloneEvalError) }
+            : {}),
+        };
         try {
-          observer.onAfterImportCommit?.();
-        } catch (error) {
-          safeLogError(this.logger, 'Lifecycle observer onAfterImportCommit error:', error);
+          this.onTraceFn(traceEvent);
+        } catch (traceError) {
+          safeLogError(this.logger, 'Evaluation trace listener error:', traceError);
         }
       }
-    }
-    if (hasChanges) {
-      this.emit(committedChangeSet);
-    } else {
-      for (const observer of Array.from(this.lifecycleObservers)) {
-        try {
-          observer.onAfterSilentCommit?.(committedChangeSet);
-        } catch (error) {
-          safeLogError(this.logger, 'Lifecycle observer onAfterSilentCommit error:', error);
+      if (frame.importedState) {
+        for (const observer of Array.from(this.lifecycleObservers)) {
+          try {
+            observer.onAfterImportCommit?.();
+          } catch (error) {
+            safeLogError(this.logger, 'Lifecycle observer onAfterImportCommit error:', error);
+          }
         }
       }
+      if (hasChanges) {
+        this.emit(committedChangeSet);
+      } else {
+        for (const observer of Array.from(this.lifecycleObservers)) {
+          try {
+            observer.onAfterSilentCommit?.(committedChangeSet);
+          } catch (error) {
+            safeLogError(this.logger, 'Lifecycle observer onAfterSilentCommit error:', error);
+          }
+        }
+      }
+    } finally {
+      this.emitting = false;
+      this.drainQueuedDispatches();
     }
     return committedChangeSet;
   }
@@ -1380,51 +1395,48 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         safeLogError(this.logger, 'Lifecycle observer onBeforeEmit error:', error);
       }
     }
-    this.emitting = true;
-    try {
-      for (const plugin of Array.from(this.plugins)) {
-        if (!plugin.afterTransaction || !this.readonlyView) continue;
-        const queueLenBefore = this.queuedCommands.length;
-        const countBefore = this.queuedDispatchCount;
-        try {
-          plugin.afterTransaction(changeSet, this.readonlyView);
-        } catch (error) {
-          this.queuedCommands.length = queueLenBefore;
-          this.queuedDispatchCount = countBefore;
-          safeLogError(this.logger, 'Plugin afterTransaction error:', error);
-        }
+    for (const plugin of Array.from(this.plugins)) {
+      if (!plugin.afterTransaction || !this.readonlyView) continue;
+      const queueLenBefore = this.queuedCommands.length;
+      const countBefore = this.queuedDispatchCount;
+      try {
+        plugin.afterTransaction(changeSet, this.readonlyView);
+      } catch (error) {
+        this.queuedCommands.length = queueLenBefore;
+        this.queuedDispatchCount = countBefore;
+        safeLogError(this.logger, 'Plugin afterTransaction error:', error);
       }
-      for (const listener of Array.from(this.listeners)) {
-        const queueLenBefore = this.queuedCommands.length;
-        const countBefore = this.queuedDispatchCount;
+    }
+    for (const listener of Array.from(this.listeners)) {
+      const queueLenBefore = this.queuedCommands.length;
+      const countBefore = this.queuedDispatchCount;
+      try {
+        listener(changeSet);
+      } catch (error) {
+        this.queuedCommands.length = queueLenBefore;
+        this.queuedDispatchCount = countBefore;
+        safeLogError(this.logger, 'ChangeSet listener error:', error);
+      }
+    }
+  }
+
+  private drainQueuedDispatches(): void {
+    if (this.drainingQueue) return;
+    this.drainingQueue = true;
+    try {
+      while (this.queuedCommands.length > 0) {
+        const command = this.queuedCommands.shift();
+        if (!command) break;
         try {
-          listener(changeSet);
+          this.dispatch(command);
         } catch (error) {
-          this.queuedCommands.length = queueLenBefore;
-          this.queuedDispatchCount = countBefore;
-          safeLogError(this.logger, 'ChangeSet listener error:', error);
+          this.queuedCommands.length = 0;
+          safeLogError(this.logger, 'Queued reentrant dispatch error:', error);
         }
       }
     } finally {
-      this.emitting = false;
-      if (!this.drainingQueue) {
-        this.drainingQueue = true;
-        try {
-          while (this.queuedCommands.length > 0) {
-            const command = this.queuedCommands.shift();
-            if (!command) break;
-            try {
-              this.dispatch(command);
-            } catch (error) {
-              this.queuedCommands.length = 0;
-              safeLogError(this.logger, 'Queued reentrant dispatch error:', error);
-            }
-          }
-        } finally {
-          this.drainingQueue = false;
-          this.queuedDispatchCount = 0;
-        }
-      }
+      this.drainingQueue = false;
+      this.queuedDispatchCount = 0;
     }
   }
 

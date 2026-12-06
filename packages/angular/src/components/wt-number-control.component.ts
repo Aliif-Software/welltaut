@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, linkedSignal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  linkedSignal,
+} from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 import { parseNumericDraft } from '@welltaut/core';
 
@@ -40,6 +47,7 @@ import { WtControlBase } from './wt-control-base';
         type="number"
         [id]="inputId()"
         [formField]="cf"
+        (input)="onNativeDraft($event)"
         [attr.data-wt-field]="fieldName()"
         [class]="inputClass"
         [class.wt-input-error]="hasError()"
@@ -52,6 +60,21 @@ import { WtControlBase } from './wt-control-base';
   `,
 })
 export class WtNumberControlComponent extends WtControlBase {
+  constructor() {
+    super();
+    inject(DestroyRef).onDestroy(() =>
+      this.engineService.setDraftError(this.fieldName(), undefined),
+    );
+  }
+
+  onNativeDraft(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.engineService.setDraftError(
+      this.fieldName(),
+      input.validity.badInput ? 'Enter a valid number' : undefined,
+    );
+  }
+
   readonly controlField = computed(() => {
     this.observeEngine();
     return this.formService.getNumberField(this.fieldName());
@@ -104,6 +127,7 @@ export class WtNumberControlComponent extends WtControlBase {
     if (parsed.kind === 'value' || parsed.kind === 'empty') {
       this.formService.setFieldValue(this.fieldName(), parsed.value);
     }
+    this.engineService.setDraftError(this.fieldName(), this.draftError() ?? undefined);
   }
 
   onBlur(): void {

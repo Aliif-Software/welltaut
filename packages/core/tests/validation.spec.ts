@@ -1310,6 +1310,82 @@ describe('validation and hidden fields', () => {
     engine.destroy();
   });
 
+  it('queues edits from readiness observers until the current changeset has been delivered', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ amount: { value: 0 } });
+    const seen: unknown[] = [];
+    engine.subscribe((changes) => seen.push(changes.changes.amount));
+    validation.subscribeToValidationStatus(() => {
+      const node = engine.getBlackboard().get('amount');
+      if (node?.kind === 'value' && node.value === 1) {
+        engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 2 });
+      }
+    });
+    engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 1 });
+    expect(seen).toEqual([1, 2]);
+  });
+
+  it('reports a path that disappears from a calculation scope', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ items: { collection: { itemSchema: { amount: { value: 0 } } } } });
+    engine.appendItem('items');
+    const path = 'items[0].amount';
+    expect(validation.getValidationStatus([path]).ready).toBe(true);
+    engine.removeItem('items', 0);
+    expect(validation.getValidationStatus([path])).toMatchObject({
+      ready: false,
+      issues: [{ path, kind: 'unavailable' }],
+    });
+    expect(validation.getValidationStatus().ready).toBe(true);
+  });
+
+  it('reports changes to visibility diagnostics while the field stays hidden and isolates trace payloads', () => {
+    const engine = new WtEngine({
+      onTrace(event) {
+        const first = event.visibilityErrors?.[0];
+        if (first) first.message = 'Mutated by trace consumer';
+      },
+    });
+    const validation = new WtValidation(engine);
+    engine.compile({
+      divisor: { value: -1 },
+      amount: {
+        value: 10,
+        visibility: { rule: '1 / divisor > 0', onHide: HiddenValueBehavior.Preserve },
+      },
+    });
+    const switchDivisor = { type: CommandType.SetValue, path: 'divisor', payload: 0 } as const;
+    expect(engine.preview([switchDivisor]).visibilityErrorChanges?.amount?.code).toBe(
+      ErrorCode.EvalDivisionByZero,
+    );
+    expect(validation.getFieldSlice('amount').evaluationError).toBeUndefined();
+    const changed = engine.dispatch(switchDivisor);
+    expect(changed.visibilityChanges).toEqual({});
+    expect(changed.visibilityErrorChanges?.amount?.message).toBe('Division by zero');
+    expect(validation.getFieldSlice('amount').evaluationError?.message).toBe('Division by zero');
+    expect(engine.dispatch({ ...switchDivisor, payload: -1 }).visibilityErrorChanges).toEqual({
+      amount: null,
+    });
+    expect(validation.getFieldSlice('amount').evaluationError).toBeUndefined();
+  });
+
+  it('keeps rejected draft text out of the blackboard and blocks calculation status and submission', async () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ amount: { value: 50 }, separate: { value: 0 } });
+    validation.setDraftError('amount', 'Enter a valid number');
+    expect(validation.getValidationStatus(['separate']).ready).toBe(true);
+    expect(validation.getFieldSlice('amount')).toMatchObject({ value: 50, isValid: false });
+    expect((await validation.getValidationSummary()).results[0]?.errors).toEqual([
+      { rule: ValidationRuleName.Draft, message: 'Enter a valid number' },
+    ]);
+    expect(validation.getValidationStatus(['amount']).ready).toBe(false);
+    engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 60 });
+    expect(validation.getValidationStatus(['amount']).ready).toBe(true);
+  });
+
   it('reports ValidationSummary.ready as false before compile() and true once compiled validly', async () => {
     const freshEngine = new WtEngine();
     const freshValidation = new WtValidation(freshEngine);

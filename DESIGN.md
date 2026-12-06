@@ -248,7 +248,9 @@ interface FieldVisibilityRule {
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
 - Field slices include `evaluationError` when an active field evaluation fails or its visibility
-  rule fails. A failed visibility rule hides the field and preserves its stored value.
+  rule fails. Changesets carry visibility diagnostic changes even when the boolean stays false.
+  Trace events receive copies of diagnostics. Post-commit callbacks share the dispatch queue.
+  A failed visibility rule hides the field and preserves its stored value.
   Hidden-value resets require a successful visibility rule that returns false.
 - `getValidationResults()` merges synchronous and resolved async results. React `validations` reads
   that list, so async failures reach field components without a separate summary call.

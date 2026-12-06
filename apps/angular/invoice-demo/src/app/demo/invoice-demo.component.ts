@@ -116,6 +116,7 @@ import { invoiceSchema } from './invoice.schema';
             <wt-invoice-summary-panel
               class="block"
               [summary]="summary()"
+              [amountsReady]="amountsReady()"
               [showDiscount]="showDiscount()"
               [isFinalized]="isFinalized()"
               [validationError]="validationError()"
@@ -226,6 +227,10 @@ export class InvoiceDemoComponent {
     };
   }
 
+  private readonly calculationStatus = this.engineService.selectValidationStatus();
+  readonly amountsReady = computed(
+    () => this.isFinalized() || this.calculationStatus()?.ready === true,
+  );
   readonly summary = computed<InvoiceSummary>(() => this.snapshot() ?? this.captureSummary());
 
   readonly discountVisible = computed(() => {

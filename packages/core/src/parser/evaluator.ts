@@ -942,9 +942,9 @@ export class Evaluator implements IEvaluator {
     const name = node.callee;
     if (!Array.isArray(source.value)) return this.aggregateTypeError(name, source.value, 'array');
     let total = new BigDecimal(0n, 0);
+    const scope = createElementIterationScope(context);
     for (const item of source.value) {
-      const encoded = encodeValue(item);
-      const scope = { ...createElementIterationScope(context, encoded.value), $item: encoded };
+      scope['$item'] = encodeValue(item);
       const predicate = this.evaluateChecked(argumentAt(node.args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean')
@@ -1014,8 +1014,9 @@ export class Evaluator implements IEvaluator {
     }
 
     const selectedValues: number[] = [];
+    const scope = createElementIterationScope(context);
     for (const item of source.value) {
-      const scope = createElementIterationScope(context, item as EngineValue);
+      scope['$item'] = { kind: 'value', value: item as EngineValue };
       const predicate = this.evaluateChecked(argumentAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean') {

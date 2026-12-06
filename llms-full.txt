@@ -473,7 +473,9 @@ interface FieldVisibilityRule {
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
 - Field slices include `evaluationError` when an active field evaluation fails or its visibility
-  rule fails. A failed visibility rule hides the field and preserves its stored value.
+  rule fails. Changesets carry visibility diagnostic changes even when the boolean stays false.
+  Trace events receive copies of diagnostics. Post-commit callbacks share the dispatch queue.
+  A failed visibility rule hides the field and preserves its stored value.
   Hidden-value resets require a successful visibility rule that returns false.
 - `getValidationResults()` merges synchronous and resolved async results. React `validations` reads
   that list, so async failures reach field components without a separate summary call.
@@ -827,7 +829,10 @@ class WtValidation {
 
 Use `validation.getValidationStatus(paths?)` to read live readiness without waiting for async
 validation. Pass the input and output paths for the calculation or omit them for the whole form.
-The returned issues carry field paths and collection row keys where available. Subscribe with
+Missing requested paths are reported as unavailable. The returned issues carry field paths and
+collection row keys where available. Use `validation.setDraftError(path, message)` to report invalid
+edit text without committing it. A rejected draft blocks scoped readiness and form submission.
+A successful edit, state import, or removal clears the affected draft.  Subscribe with
 `validation.subscribeToValidationStatus(listener)`. Angular provides
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
 A field slice can expose an `evaluationError` alongside its validation result.

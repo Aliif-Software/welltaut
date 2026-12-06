@@ -1,5 +1,5 @@
 import { parseNumericDraft, type EngineValue, type NumericDraftOptions } from '@welltaut/core';
-import type { FocusEventHandler, InputHTMLAttributes } from 'react';
+import { useCallback, type FocusEventHandler, type InputHTMLAttributes } from 'react';
 
 import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './wt-field-parts';
 
@@ -20,6 +20,7 @@ export interface WtInputFieldProps {
   draftOptions?: NumericDraftOptions;
   draftPath?: string;
   onRawDraftChange: (draft: string | null) => void;
+  onDraftError?: (error: string | undefined) => void;
   onInteract: () => void;
   onBlur?: FocusEventHandler<HTMLInputElement> | undefined;
   rest: InputHTMLAttributes<HTMLInputElement>;
@@ -43,6 +44,7 @@ export function WtInputField({
   draftOptions,
   draftPath,
   onRawDraftChange,
+  onDraftError,
   onInteract,
   onBlur,
   rest,
@@ -78,7 +80,7 @@ export function WtInputField({
     displayValue = value === null || value === undefined ? '' : String(value);
   }
 
-  const { style: restStyle, ...otherRest } = rest;
+  const { onInput, style: restStyle, ...otherRest } = rest;
   const mergedStyle = restStyle ? { ...inputStyle, ...restStyle } : inputStyle;
 
   return (
@@ -95,7 +97,13 @@ export function WtInputField({
         autoComplete={draftOptions ? 'off' : undefined}
         spellCheck={draftOptions ? false : undefined}
         data-wt-numeric-draft={draftOptions ? draftPath : undefined}
-        ref={draftOptions ? (element) => element?.setCustomValidity(draftError ?? '') : undefined}
+        ref={type === 'number' ? clearDraftOnDetach : undefined}
+        onInput={(event) => {
+          if (!draftOptions && type === 'number' && event.currentTarget.validity.badInput) {
+            onDraftError?.('Enter a valid number');
+          }
+          onInput?.(event);
+        }}
         value={displayValue}
         onBlur={(event) => {
           onInteract();
@@ -110,11 +118,17 @@ export function WtInputField({
           if (draftOptions) {
             const draft = parseNumericDraft(raw, draftOptions);
             onRawDraftChange(raw);
-            if (draft.kind === 'value' || draft.kind === 'empty') onValueChange(draft.value);
+            if (draft.kind === 'value' || draft.kind === 'empty') {
+              onValueChange(draft.value);
+              onDraftError?.(undefined);
+            } else {
+              onDraftError?.('Enter a valid number');
+            }
             return;
           }
           if (type === 'number') {
             if (event.target.validity?.badInput) {
+              onDraftError?.('Enter a valid number');
               // Preserve incomplete browser-native numeric input (e.g. "-" or "5e") mid-typing.
               onRawDraftChange(raw);
               return;
@@ -122,12 +136,16 @@ export function WtInputField({
             if (raw.trim() === '') {
               onRawDraftChange('');
               onValueChange(null);
+              onDraftError?.(undefined);
               return;
             }
             const parsed = Number(raw);
             onRawDraftChange(raw);
             if (Number.isFinite(parsed)) {
               onValueChange(parsed);
+              onDraftError?.(undefined);
+            } else {
+              onDraftError?.('Enter a valid number');
             }
           } else {
             onValueChange(raw);

@@ -43,6 +43,26 @@ describe('InvoiceWorkspace integration', () => {
     });
   });
 
+  it('blocks submission and hides amounts while a native number draft is invalid', async () => {
+    const { container } = render(<InvoiceWorkspace />);
+    const quantity = container.querySelector<HTMLInputElement>(
+      'tbody tr:first-child input[type="number"]',
+    )!;
+    Object.defineProperty(quantity, 'validity', { configurable: true, value: { badInput: true } });
+    fireEvent.input(quantity);
+    expect(screen.queryByText('$39,020.40')).toBeNull();
+    fireEvent.submit(quantity.form!);
+    await waitFor(() => expect(document.activeElement).toBe(quantity));
+    expect(screen.queryByText('Invoice finalized.')).toBeNull();
+
+    Object.defineProperty(quantity, 'validity', { configurable: true, value: { badInput: false } });
+    fireEvent.change(quantity, { target: { value: '41' } });
+    fireEvent.submit(quantity.form!);
+    await waitFor(() =>
+      expect(screen.getByText('Invoice finalized.', { exact: true })).toBeTruthy(),
+    );
+  });
+
   it('finalizes a valid invoice, records history, and resets in one batch', async () => {
     render(<InvoiceWorkspace />);
 
