@@ -280,6 +280,11 @@ export function evaluateAllVisibility(
   return result;
 }
 
+export interface VisibilityEvaluation {
+  readonly visible: boolean;
+  readonly error?: EvalError;
+}
+
 /**
  * Owns indexed `Omit` and `Reset` visibility path sets, committed `visibilityCache`, and
  * per-transaction `txVisibilityCache` memoization and invalidation.
@@ -287,8 +292,8 @@ export function evaluateAllVisibility(
 export class VisibilityStateStore {
   private omitPaths = new Set<string>();
   private resetPaths = new Set<string>();
-  private readonly committedCache = new Map<string, boolean>();
-  private txCache: Map<string, boolean> | null = null;
+  private readonly committedCache = new Map<string, VisibilityEvaluation>();
+  private txCache: Map<string, VisibilityEvaluation> | null = null;
 
   clear(): void {
     this.omitPaths.clear();
@@ -352,12 +357,12 @@ export class VisibilityStateStore {
     }
   }
 
-  getTxCached(path: string): boolean | undefined {
+  getTxCached(path: string): VisibilityEvaluation | undefined {
     return this.txCache?.get(path);
   }
 
-  setTxCached(path: string, visible: boolean): void {
-    this.txCache?.set(path, visible);
+  setTxCached(path: string, result: VisibilityEvaluation): void {
+    this.txCache?.set(path, result);
   }
 
   invalidateTxFor(changedPath: string, dependents: Iterable<string>): void {
@@ -369,12 +374,22 @@ export class VisibilityStateStore {
   }
 
   getCommitted(path: string): boolean | undefined {
-    return this.committedCache.get(path);
+    return this.committedCache.get(path)?.visible;
+  }
+
+  getError(path: string): EvalError | undefined {
+    return this.committedCache.get(path)?.error;
+  }
+
+  *getErrors(): Iterable<readonly [string, EvalError]> {
+    for (const [path, result] of this.committedCache) {
+      if (result.error) yield [path, result.error];
+    }
   }
 
   initializeCommitted(
     compiledFields: ReadonlyMap<string, CompiledField>,
-    evaluateLive: (path: string) => boolean,
+    evaluateLive: (path: string) => VisibilityEvaluation,
   ): void {
     this.committedCache.clear();
     this.withTemporaryTxCache(() => {
@@ -383,65 +398,6 @@ export class VisibilityStateStore {
         this.committedCache.set(path, evaluateLive(path));
       }
     });
-  }
-
-  computeVisibilityChanges(
-    affectedPaths: ReadonlySet<string>,
-    deletedPaths: ReadonlySet<string>,
-    schema: Readonly<WtSchema>,
-    compiledFields: ReadonlyMap<string, CompiledField>,
-    evaluateLive: (path: string) => boolean,
-    commitToCache: boolean,
-  ): Record<string, boolean> {
-    const visibilityChanges: Record<string, boolean> = {};
-
-    if (commitToCache) {
-      for (const path of deletedPaths) {
-        if (!Object.hasOwn(schema, path)) {
-          this.committedCache.delete(path);
-        }
-      }
-    }
-
-    for (const path of affectedPaths) {
-      if (!Object.hasOwn(schema, path)) continue;
-      const field = schema[path];
-      const compiled = compiledFields.get(path);
-      const hasVisibilityRule = Boolean(field?.visibility?.rule && compiled?.visibilityAST?.ok);
-      const hadCachedEntry = this.committedCache.has(path);
-      const prevVisible = hadCachedEntry ? this.committedCache.get(path) : true;
-
-      if (!hasVisibilityRule) {
-        if (hadCachedEntry) {
-          if (prevVisible === false) {
-            visibilityChanges[path] = true;
-          }
-          if (commitToCache) {
-            this.committedCache.delete(path);
-          }
-        }
-        continue;
-      }
-
-      const nextVisible = evaluateLive(path);
-      if (prevVisible !== nextVisible) {
-        if (path === '__proto__') {
-          Object.defineProperty(visibilityChanges, path, {
-            value: nextVisible,
-            enumerable: true,
-            configurable: true,
-            writable: true,
-          });
-        } else {
-          visibilityChanges[path] = nextVisible;
-        }
-      }
-      if (commitToCache) {
-        this.committedCache.set(path, nextVisible);
-      }
-    }
-
-    return visibilityChanges;
   }
 
   /**
@@ -453,14 +409,14 @@ export class VisibilityStateStore {
     deletedPaths: ReadonlySet<string>,
     schema: Readonly<WtSchema>,
     compiledFields: ReadonlyMap<string, CompiledField>,
-    evaluateLive: (path: string) => boolean,
+    evaluateLive: (path: string) => VisibilityEvaluation,
   ): {
     readonly visibilityChanges: Record<string, boolean>;
     readonly apply: () => void;
   } {
     const visibilityChanges: Record<string, boolean> = {};
     const toDelete: string[] = [];
-    const toSet: Array<readonly [string, boolean]> = [];
+    const toSet: Array<readonly [string, VisibilityEvaluation]> = [];
 
     for (const path of deletedPaths) {
       if (!Object.hasOwn(schema, path)) {
@@ -474,7 +430,7 @@ export class VisibilityStateStore {
       const compiled = compiledFields.get(path);
       const hasVisibilityRule = Boolean(field?.visibility?.rule && compiled?.visibilityAST?.ok);
       const hadCachedEntry = this.committedCache.has(path);
-      const prevVisible = hadCachedEntry ? this.committedCache.get(path) : true;
+      const prevVisible = this.committedCache.get(path)?.visible ?? true;
 
       if (!hasVisibilityRule) {
         if (hadCachedEntry) {
@@ -486,11 +442,11 @@ export class VisibilityStateStore {
         continue;
       }
 
-      const nextVisible = evaluateLive(path);
-      if (prevVisible !== nextVisible) {
-        visibilityChanges[path] = nextVisible;
+      const result = evaluateLive(path);
+      if (prevVisible !== result.visible) {
+        visibilityChanges[path] = result.visible;
       }
-      toSet.push([path, nextVisible]);
+      toSet.push([path, result]);
     }
 
     return {
@@ -499,8 +455,8 @@ export class VisibilityStateStore {
         for (const path of toDelete) {
           this.committedCache.delete(path);
         }
-        for (const [path, visible] of toSet) {
-          this.committedCache.set(path, visible);
+        for (const [path, result] of toSet) {
+          this.committedCache.set(path, result);
         }
       },
     };
@@ -541,14 +497,14 @@ export class VisibilityStateStore {
     this.resetPaths = new Set(resetPaths);
   }
 
-  exportCommitted(): Map<string, boolean> {
+  exportCommitted(): Map<string, VisibilityEvaluation> {
     return new Map(this.committedCache);
   }
 
-  restoreCommitted(snapshot: ReadonlyMap<string, boolean>): void {
+  restoreCommitted(snapshot: ReadonlyMap<string, VisibilityEvaluation>): void {
     this.committedCache.clear();
-    for (const [path, visible] of snapshot) {
-      this.committedCache.set(path, visible);
+    for (const [path, result] of snapshot) {
+      this.committedCache.set(path, result);
     }
   }
 }

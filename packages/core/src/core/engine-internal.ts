@@ -6,6 +6,7 @@ import type {
   EngineLogger,
   EngineValue,
   EvalResult,
+  EvalError,
   ValueNode,
 } from './model';
 
@@ -43,6 +44,8 @@ export interface EngineInternalHost {
     valueOverride?: EngineValue,
   ): EvalResult<EngineValue>;
   getRawBlackboardNode(path: string): ValueNode | undefined;
+  getVisibilityError?(path: string): EvalError | undefined;
+  getVisibilityErrors?(): Iterable<readonly [string, EvalError]>;
   getReadonlySchema(): Readonly<WtSchema>;
   getLogger(): EngineLogger;
 }

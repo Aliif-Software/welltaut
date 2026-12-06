@@ -1214,6 +1214,102 @@ describe('validation and hidden fields', () => {
     engine.destroy();
   });
 
+  it('includes a visibility failure that hides a required field and clears it after recovery', async () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      divisor: { value: 0 },
+      helper: {
+        rule: '1 / divisor',
+        visibility: { rule: 'false', onHide: HiddenValueBehavior.Preserve },
+      },
+      name: {
+        value: null,
+        validations: [{ rule: ValidationRuleName.Required, message: 'Name required' }],
+        visibility: { rule: 'helper > 0', onHide: HiddenValueBehavior.Preserve },
+      },
+      total: { rule: 'divisor + 0' },
+    });
+
+    expect(engine.isFieldVisible('name')).toBe(false);
+    const summary = await validation.getValidationSummary();
+    expect(summary.ready).toBe(false);
+    expect(summary.evaluationErrors.name).toMatchObject({
+      path: 'name',
+      dependencyPath: 'helper',
+      code: ErrorCode.EvalDivisionByZero,
+    });
+    expect(summary.evaluationErrors.helper).toBeUndefined();
+
+    engine.dispatch({ type: CommandType.SetValue, path: 'divisor', payload: -1 });
+    expect(engine.isFieldVisible('name')).toBe(false);
+    expect((await validation.getValidationSummary()).ready).toBe(true);
+  });
+
+  it('reports evaluation failures in field slices and clears them when a rule recovers', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ divisor: { value: 0 }, ratio: { rule: '10 / divisor' } });
+
+    const errored = validation.getFieldSlice('ratio');
+    expect(errored.isValid).toBe(false);
+    expect(errored.error).toBe('Division by zero');
+    expect(validation.getFieldSlice('ratio')).toBe(errored);
+
+    engine.dispatch({ type: CommandType.SetValue, path: 'divisor', payload: 2 });
+    expect(validation.getFieldSlice('ratio')).toMatchObject({ value: 5, isValid: true });
+    expect(validation.getFieldSlice('ratio').error).toBeUndefined();
+  });
+
+  it('observes scoped pending, incomplete and invalid issues with stable row identities', async () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const asyncValidation = new AsyncValidationService(validation, { debounceMs: 0 });
+    engine.compile({
+      items: {
+        collection: {
+          itemSchema: {
+            amount: {
+              value: null,
+              validations: [{ rule: ValidationRuleName.Required, message: 'Amount required' }],
+            },
+          },
+        },
+      },
+      due: { rule: '0' },
+    });
+    engine.appendItem('items');
+    const path = 'items[0].amount';
+    const rowKey = engine.getCollectionRowKey('items', 0);
+    const scope = [path];
+    expect(validation.getValidationStatus(scope).issues).toMatchObject([
+      { kind: 'incomplete', path, rowKey },
+    ]);
+    expect(validation.getValidationStatus(['due']).ready).toBe(true);
+    expect(engine.getBlackboard().get('due')).toEqual({ kind: 'value', value: 0 });
+
+    engine.dispatch({ type: CommandType.SetValue, path, payload: 10 });
+    asyncValidation.registerAsyncValidator(path, async (request) => ({
+      path: request.path,
+      valid: false,
+      message: 'Remote rejection',
+    }));
+    const observed: string[] = [];
+    const unsubscribe = validation.subscribeToValidationStatus(() => {
+      observed.push(...validation.getValidationStatus(scope).issues.map((issue) => issue.kind));
+    });
+    const pending = asyncValidation.validateAsync(path, 10);
+    expect(validation.getValidationStatus(scope).pendingPaths).toEqual([path]);
+    expect(validation.getValidationStatus(['due']).ready).toBe(true);
+    await pending;
+    expect(observed).toEqual(['pending', 'invalid']);
+    expect(validation.getValidationStatus(scope).ready).toBe(false);
+    engine.removeItem('items', 0);
+    expect(validation.getValidationStatus().issues).toEqual([]);
+    unsubscribe();
+    engine.destroy();
+  });
+
   it('reports ValidationSummary.ready as false before compile() and true once compiled validly', async () => {
     const freshEngine = new WtEngine();
     const freshValidation = new WtValidation(freshEngine);

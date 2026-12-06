@@ -86,13 +86,29 @@ export function getEngineFieldSlice(
   const node = engine.getBlackboard().get(path);
   const value = node?.kind === 'value' ? node.value : undefined;
   const visible = compiled ? engine.isFieldVisible(path) : true;
+  const evaluationError = visible && node?.kind === 'error' ? node.error : undefined;
   let byPath = bareFieldSlices.get(engine);
   if (!byPath) {
     byPath = new Map();
     bareFieldSlices.set(engine, byPath);
   }
   const cached = byPath.get(path);
-  if (cached && cached.visible === visible && bareValuesEqual(cached.value, value)) {
+  if (
+    cached &&
+    cached.visible === visible &&
+    ((!evaluationError && !cached.evaluationError) ||
+      (evaluationError &&
+        cached.evaluationError &&
+        evaluationError.code === cached.evaluationError.code &&
+        evaluationError.message === cached.evaluationError.message &&
+        evaluationError.path === cached.evaluationError.path &&
+        evaluationError.phase === cached.evaluationError.phase &&
+        evaluationError.dependencyPath === cached.evaluationError.dependencyPath &&
+        evaluationError.rowKey === cached.evaluationError.rowKey &&
+        JSON.stringify(evaluationError.dependencyChain) ===
+          JSON.stringify(cached.evaluationError.dependencyChain))) &&
+    bareValuesEqual(cached.value, value)
+  ) {
     return cached;
   }
   const slice: FieldSlice = Object.freeze({
@@ -100,8 +116,18 @@ export function getEngineFieldSlice(
     value: value !== undefined ? cloneBareValue(value) : undefined,
     visible,
     validation: undefined,
-    isValid: true,
-    error: undefined,
+    isValid: evaluationError === undefined,
+    error: evaluationError?.message,
+    ...(evaluationError
+      ? {
+          evaluationError: Object.freeze({
+            ...evaluationError,
+            ...(evaluationError.dependencyChain
+              ? { dependencyChain: Object.freeze([...evaluationError.dependencyChain]) }
+              : {}),
+          }),
+        }
+      : {}),
   });
   byPath.set(path, slice);
   return slice;

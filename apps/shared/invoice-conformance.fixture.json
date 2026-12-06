@@ -285,6 +285,7 @@
           "items[0].lineTotal": "EVAL_NUMERIC_OVERFLOW",
           "subtotal": "EVAL_NUMERIC_OVERFLOW",
           "discountAmount": "EVAL_NUMERIC_OVERFLOW",
+          "discountRate": "EVAL_NUMERIC_OVERFLOW",
           "taxableAmount": "EVAL_NUMERIC_OVERFLOW",
           "taxAmount": "EVAL_NUMERIC_OVERFLOW",
           "total": "EVAL_NUMERIC_OVERFLOW"

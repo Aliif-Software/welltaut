@@ -6,6 +6,8 @@ export type {
   ValidationMessage,
   ValidationResult,
   ValidationSummary,
+  ValidationStatus,
+  ValidationIssue,
 } from './wt-validation';
 export {
   AsyncValidationService,
