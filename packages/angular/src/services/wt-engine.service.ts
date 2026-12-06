@@ -32,6 +32,7 @@ import {
   FieldSlice,
   FunctionArity,
   FunctionCallback,
+  FunctionName,
   FunctionRegistrationOptions,
   ImportStateOptions,
   ReadonlyBlackboard,
@@ -94,6 +95,8 @@ const EMPTY_STATE: Readonly<Record<string, unknown>> = Object.freeze({});
  * Injectable service wrapping the WellTaut engine for Angular with Signal and Observable state
  * streams. Scope per form host via `providers: provideWtForm()` or `provideWtEngine()`.
  */
+const BUILTIN_FUNCTION_NAMES = new Set<string>(Object.values(FunctionName));
+
 function normalizeValidatorName(name: string): string {
   const key = name.trim();
   if (!key) {
@@ -147,19 +150,16 @@ export class WtEngineService implements OnDestroy {
   private readonly defaultEngineOptions = tryInjectOptional(WT_ENGINE_OPTIONS) ?? undefined;
   private readonly destroyRef = tryInjectOptional(DestroyRef);
   private destroyed = false;
+  private activeEngineOptions: EngineOptions | undefined = this.defaultEngineOptions;
   private activeLogger: EngineOptions['logger'] | undefined = this.defaultEngineOptions?.logger;
+  private readonly destroyedRawPlugins = new WeakSet<WtPlugin>();
 
   constructor() {
     const functionGroups = tryInjectOptional(WT_FUNCTIONS);
     if (functionGroups) {
       for (const group of functionGroups) {
         for (const fn of group) {
-          this.pendingFunctions.set(fn.name, {
-            name: fn.name,
-            arity: { ...fn.arity },
-            evaluate: fn.evaluate,
-            ...(fn.pure !== undefined ? { pure: fn.pure } : {}),
-          });
+          this.stagePendingFunction(fn);
         }
       }
     }
@@ -190,6 +190,25 @@ export class WtEngineService implements OnDestroy {
     this.destroyRef?.onDestroy(() => this.ngOnDestroy());
   }
 
+  private stagePendingFunction(fn: WtFunctionRegistration): void {
+    const hasCustomRegistry = this.defaultEngineOptions?.registry !== undefined;
+    if (
+      this.pendingFunctions.has(fn.name) ||
+      (!hasCustomRegistry && BUILTIN_FUNCTION_NAMES.has(fn.name))
+    ) {
+      throw new WtProtocolError(
+        ErrorCode.DuplicateFunction,
+        `Function "${fn.name}" is already registered.`,
+      );
+    }
+    this.pendingFunctions.set(fn.name, {
+      name: fn.name,
+      arity: { ...fn.arity },
+      evaluate: fn.evaluate,
+      ...(fn.pure !== undefined ? { pure: fn.pure } : {}),
+    });
+  }
+
   /**
    * Register a custom domain function. Must be called before `compile()` freezes the engine's
    * function registry; calling after compile surfaces core's `RegistryFrozen` error.
@@ -200,10 +219,19 @@ export class WtEngineService implements OnDestroy {
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
   ): void {
-    this.engine?.registerFunction(name, arity, evaluate, options);
-    this.pendingFunctions.set(name, {
+    if (this.engine) {
+      this.engine.registerFunction(name, arity, evaluate, options);
+      this.pendingFunctions.set(name, {
+        name,
+        arity: { ...arity },
+        evaluate,
+        ...(options?.pure !== undefined ? { pure: options.pure } : {}),
+      });
+      return;
+    }
+    this.stagePendingFunction({
       name,
-      arity: { ...arity },
+      arity,
       evaluate,
       ...(options?.pure !== undefined ? { pure: options.pure } : {}),
     });
@@ -320,6 +348,27 @@ export class WtEngineService implements OnDestroy {
       );
     }
 
+    if (this.engine) {
+      if (
+        engineOptions?.blackboard !== undefined &&
+        engineOptions.blackboard === this.activeEngineOptions?.blackboard
+      ) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          'Cannot replace live engineOptions while reusing the same custom blackboard instance.',
+        );
+      }
+      if (
+        engineOptions?.registry !== undefined &&
+        engineOptions.registry === this.activeEngineOptions?.registry
+      ) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          'Cannot replace live engineOptions while reusing the same custom function registry instance.',
+        );
+      }
+    }
+
     // Require plugin factories when replacing a live engine's engineOptions so candidate creation
     // and compilation can run losslessly without mutating or destroying surviving plugin state.
     if (this.engine && this.pendingPlugins.some((entry) => typeof entry !== 'function')) {
@@ -328,19 +377,37 @@ export class WtEngineService implements OnDestroy {
         'Cannot replace live engineOptions while raw WtPlugin instances are registered; register plugin factories (() => WtPlugin) instead.',
       );
     }
+    if (
+      this.pendingPlugins.some(
+        (entry) => typeof entry !== 'function' && this.destroyedRawPlugins.has(entry),
+      )
+    ) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        'Cannot reuse a raw WtPlugin instance that was destroyed after a failed compile; register plugin factories (() => WtPlugin) instead.',
+      );
+    }
 
     const candidateEngine = new WtEngine(engineOptions);
     const candidateValidation = new WtValidation(candidateEngine);
+    const initializedRawPlugins: WtPlugin[] = [];
     let candidateUiSchema: Readonly<AuthoringSchema> | undefined;
     try {
       registerFunctionsAndValidators(candidateEngine, candidateValidation);
       for (const entry of this.pendingPlugins) {
-        candidateEngine.registerPlugin(resolvePluginInput(entry));
+        const instance = resolvePluginInput(entry);
+        candidateEngine.registerPlugin(instance);
+        if (typeof entry !== 'function') {
+          initializedRawPlugins.push(instance);
+        }
       }
       candidateUiSchema = compileSchemaOnTarget(candidateEngine, schema, nextCompileOptions);
     } catch (error) {
       candidateValidation.destroy();
       candidateEngine.destroy();
+      for (const rawPlugin of initializedRawPlugins) {
+        this.destroyedRawPlugins.add(rawPlugin);
+      }
       throw error;
     }
 
@@ -353,6 +420,7 @@ export class WtEngineService implements OnDestroy {
     this.cachedSchemaRevision = -1;
     this.uiSchema = candidateUiSchema;
     this.compiledSourceSchema = schema;
+    this.activeEngineOptions = engineOptions;
     this.activeLogger = engineOptions?.logger;
 
     candidateEngine.subscribe((changeSet: ChangeSet) => {

@@ -35,6 +35,7 @@ import { WtTextControlComponent } from './wt-text-control.component';
           [hintId]="hintId()"
           [hideLabel]="hideLabel()"
           [isRequired]="isRequired()"
+          [isComputed]="isComputedField()"
           [hasError]="hasError()"
           [errorMessage]="resolvedErrorMessage()"
           [level]="level()"
@@ -67,6 +68,7 @@ export class WtFieldComponent {
 
   readonly isComputedField = computed<boolean>(() => {
     this.formService.schemaVersion();
+    this.engineService.version();
     const field = this.resolvedField();
     if (field?.type === WtFieldType.Computed || Boolean(field?.rule)) return true;
     const schema = this.engineService.getCachedSchema();
@@ -77,6 +79,7 @@ export class WtFieldComponent {
   readonly controlName = computed(() => this.formService.getControlName(this.fieldName()));
   readonly activeForm = computed(() => this.form() ?? this.formService.getForm());
   readonly fieldTree = computed<WtSignalField | null>(() => {
+    this.formService.schemaVersion();
     this.engineService.version();
     return this.formService.getField(this.fieldName());
   });
@@ -138,9 +141,13 @@ export class WtFieldComponent {
     return raw;
   });
 
-  readonly labelledBy = computed(() =>
-    Boolean(this.resolvedLabel()) && !this.hideLabel() ? `${this.inputId()}-label` : null,
-  );
+  readonly labelledBy = computed(() => {
+    const field = this.resolvedField();
+    if (!field || !this.resolvedLabel() || this.hideLabel()) return null;
+    if (field.type === WtFieldType.Checkbox) return null;
+    const usesSpanHeader = field.type === WtFieldType.Radio || this.isComputedField();
+    return usesSpanHeader ? `${this.inputId()}-label` : null;
+  });
 
   readonly describedBy = computed(() => {
     if (this.hasError()) return this.errorId();

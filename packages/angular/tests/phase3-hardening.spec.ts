@@ -7,11 +7,15 @@ import {
   signal,
 } from '@angular/core';
 import {
+  ArityKind,
   AsyncValidationService,
   CommandOrigin,
   CommandType,
   ErrorCode,
   FieldMetadataKey,
+  FunctionName,
+  FunctionRegistry,
+  InMemoryBlackboard,
   PrecisionMode,
   ValidationRuleName,
   WtProtocolError,
@@ -801,6 +805,141 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
     expect(submitted).toHaveLength(1);
 
     formComp.ngOnDestroy();
+    scope.destroy();
+  });
+
+  it('rejects duplicate pre-compile functions, destroyed raw plugins after failed compile, and reused blackboard/registry on swap', () => {
+    const preScope = createFormScope();
+    const { engineService } = preScope;
+    engineService.registerFunction('MY_FN', { kind: ArityKind.Exact, count: 1 }, ([v]) => v ?? 0);
+    expect(() =>
+      engineService.registerFunction('MY_FN', { kind: ArityKind.Exact, count: 1 }, ([v]) => v ?? 1),
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.DuplicateFunction }));
+    expect(() =>
+      engineService.registerFunction(
+        FunctionName.Sum,
+        { kind: ArityKind.Exact, count: 1 },
+        ([v]) => v ?? 0,
+      ),
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.DuplicateFunction }));
+
+    const rawInit = vi.fn();
+    const rawDestroy = vi.fn();
+    engineService.registerPlugin({
+      name: 'raw-once',
+      init: rawInit,
+      onDestroy: rawDestroy,
+    });
+    expect(() =>
+      engineService.compile({ a: { rule: 'b + 1' }, b: { rule: 'a + 1' } }),
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.CompileCycleDetected }));
+    expect(rawInit).toHaveBeenCalledTimes(1);
+    expect(rawDestroy).toHaveBeenCalledTimes(1);
+    expect(() => engineService.compile({ a: { value: 1 } })).toThrowError(
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+    );
+    expect(rawInit).toHaveBeenCalledTimes(1);
+    preScope.destroy();
+
+    const bbScope = createFormScope();
+    const sharedBlackboard = new InMemoryBlackboard();
+    bbScope.engineService.compile(
+      { x: { value: 10 } },
+      { engineOptions: { blackboard: sharedBlackboard, logger: {} } },
+    );
+    const liveBbEngine = bbScope.engineService.getEngine();
+    expect(() =>
+      bbScope.engineService.compile(
+        { x: { value: 10 } },
+        {
+          engineOptions: {
+            blackboard: sharedBlackboard,
+            defaultPrecision: PrecisionMode.Decimal,
+            logger: {},
+          },
+        },
+      ),
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+    expect(bbScope.engineService.getEngine()).toBe(liveBbEngine);
+    expect(bbScope.engineService.getValue('x')).toBe(10);
+    bbScope.destroy();
+
+    const regScope = createFormScope();
+    const sharedRegistry = FunctionRegistry.createWithBuiltins();
+    regScope.engineService.compile(
+      { x: { value: 10 } },
+      { engineOptions: { registry: sharedRegistry, logger: {} } },
+    );
+    expect(() =>
+      regScope.engineService.compile(
+        { x: { value: 10 } },
+        {
+          engineOptions: {
+            registry: sharedRegistry,
+            defaultPrecision: PrecisionMode.Decimal,
+            logger: {},
+          },
+        },
+      ),
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+    regScope.destroy();
+  });
+
+  it('omits dangling labelledBy on labelable/checkbox controls and reacts to PATCH_METADATA rule changes', () => {
+    const scope = createFormScope([
+      {
+        provide: WtFieldRegistryService,
+        useClass: WtFieldRegistryService,
+        deps: [],
+      } as StaticProvider,
+    ]);
+    const schema: NgWtSchema = {
+      version: '1.0',
+      fields: {
+        title: { type: WtFieldType.Text, value: 'Hi', ui: { label: 'Title' } },
+        agree: { type: WtFieldType.Checkbox, value: false, ui: { label: 'Agree' } },
+        dynamic: { type: WtFieldType.Number, value: 1, ui: { label: 'Dynamic' } },
+      },
+    };
+    scope.formService.createForm(schema);
+
+    const childInjector = createChildInjector(scope.injector, [
+      { provide: WtEngineService, useValue: scope.engineService },
+      { provide: WtFormService, useValue: scope.formService },
+      { provide: WtFieldRegistryService, useValue: scope.injector.get(WtFieldRegistryService) },
+      { provide: DestroyRef, useValue: scope.destroyRef },
+    ]);
+    const fieldComp = runInInjectionContext(childInjector, () => new WtFieldComponent());
+    const nameSig = signal('title');
+    bindInput(fieldComp, 'fieldName', nameSig);
+    bindInput(fieldComp, 'field', signal<NgWtField | undefined>(undefined));
+    bindInput(fieldComp, 'hideLabel', signal(false));
+
+    expect(fieldComp.labelledBy()).toBeNull();
+    nameSig.set('agree');
+    expect(fieldComp.labelledBy()).toBeNull();
+
+    nameSig.set('dynamic');
+    expect(fieldComp.isComputedField()).toBe(false);
+    expect(fieldComp.labelledBy()).toBeNull();
+
+    scope.engineService.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'dynamic',
+      payload: { [FieldMetadataKey.Rule]: '2 + 3' },
+      origin: CommandOrigin.System,
+    });
+    expect(fieldComp.isComputedField()).toBe(true);
+    expect(fieldComp.labelledBy()).toBe(`${fieldComp.inputId()}-label`);
+
+    const shellComp = runInInjectionContext(childInjector, () => new WtFieldShellComponent());
+    bindInput(shellComp, 'fieldName', signal('dynamic'));
+    bindInput(shellComp, 'field', signal<NgWtField>({ type: WtFieldType.Number, value: 1 }));
+    bindInput(shellComp, 'inputId', signal('id-dyn'));
+    bindInput(shellComp, 'errorId', signal('id-dyn-error'));
+    bindInput(shellComp, 'hintId', signal('id-dyn-hint'));
+    bindInput(shellComp, 'isComputed', signal(true));
+    expect(shellComp.hasLabelableControl()).toBe(false);
     scope.destroy();
   });
 });

@@ -595,6 +595,24 @@ export function useWtEngineLifecycle(
     const compileOptsChanged = haveCompileOptionsChanged(owner.lastOptions, options);
 
     if (engineOptsChanged) {
+      if (
+        options?.engineOptions?.blackboard !== undefined &&
+        options.engineOptions.blackboard === owner.lastOptions?.engineOptions?.blackboard
+      ) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          'Cannot replace engineOptions while reusing the same custom blackboard instance.',
+        );
+      }
+      if (
+        options?.engineOptions?.registry !== undefined &&
+        options.engineOptions.registry === owner.lastOptions?.engineOptions?.registry
+      ) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          'Cannot replace engineOptions while reusing the same custom function registry instance.',
+        );
+      }
       if (hasRawPluginInstance(owner.extensions.plugins)) {
         throw new WtProtocolError(
           ErrorCode.InvalidCommand,

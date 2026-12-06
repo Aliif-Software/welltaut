@@ -14,7 +14,10 @@ import { WtControlBase } from './wt-control-base';
       class="wt-computed-box"
       [attr.data-wt-field]="fieldName()"
       role="status"
-      [attr.aria-label]="(field().ui?.label || fieldName()) + ' computed value'"
+      [attr.aria-labelledby]="labelledBy()"
+      [attr.aria-label]="labelledBy() ? null : resolvedLabel() + ' computed value'"
+      [attr.aria-describedby]="describedBy()"
+      [attr.aria-invalid]="hasError() ? 'true' : null"
     >
       <span class="wt-computed-badge">Auto</span>
       <span class="wt-computed-value">

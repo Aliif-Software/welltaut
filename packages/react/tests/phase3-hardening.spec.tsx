@@ -7,7 +7,9 @@ import {
   CommandType,
   EngineHistory,
   ErrorCode,
+  FunctionRegistry,
   HiddenValueBehavior,
+  InMemoryBlackboard,
   PrecisionMode,
   ValidationRuleName,
   WtEngine,
@@ -2459,6 +2461,70 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       expect(caught).toBeInstanceOf(WtProtocolError);
       expect((caught as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
       expect(rawPlugin.init).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('rejects live engineOptions replacement when reusing the same custom blackboard or registry instance', async () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const schema: AuthoringSchema = {
+        version: '1.0',
+        fields: { x: { type: 'number', value: 7 } },
+      };
+      const sharedBb = new InMemoryBlackboard();
+      const apiRef: { current: UseWtEngineResult | null } = { current: null };
+      function BbHarness({
+        precision,
+        blackboard,
+      }: {
+        precision: PrecisionMode;
+        blackboard: InMemoryBlackboard;
+      }) {
+        const wt = useWtEngine(schema, {
+          engineOptions: { defaultPrecision: precision, blackboard, logger: {} },
+        });
+        apiRef.current = wt;
+        return <span>{String(wt.getValue('x'))}</span>;
+      }
+
+      const bbView = render(<BbHarness precision={PrecisionMode.Standard} blackboard={sharedBb} />);
+      const bbEngineBefore = apiRef.current?.engine;
+      let bbError: unknown;
+      try {
+        bbView.rerender(<BbHarness precision={PrecisionMode.Decimal} blackboard={sharedBb} />);
+      } catch (error) {
+        bbError = error;
+      }
+      expect(bbError).toBeInstanceOf(WtProtocolError);
+      expect((bbError as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
+      expect(apiRef.current?.engine).toBe(bbEngineBefore);
+      expect(apiRef.current?.getValue('x')).toBe(7);
+      bbView.unmount();
+      await flushMicrotasks();
+
+      const sharedReg = FunctionRegistry.createWithBuiltins();
+      function RegHarness({ precision }: { precision: PrecisionMode }) {
+        const wt = useWtEngine(schema, {
+          engineOptions: { defaultPrecision: precision, registry: sharedReg, logger: {} },
+        });
+        apiRef.current = wt;
+        return <span>{String(wt.getValue('x'))}</span>;
+      }
+      const regView = render(<RegHarness precision={PrecisionMode.Standard} />);
+      const regEngineBefore = apiRef.current?.engine;
+      let regError: unknown;
+      try {
+        regView.rerender(<RegHarness precision={PrecisionMode.Decimal} />);
+      } catch (error) {
+        regError = error;
+      }
+      expect(regError).toBeInstanceOf(WtProtocolError);
+      expect((regError as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
+      expect(apiRef.current?.engine).toBe(regEngineBefore);
+      regView.unmount();
+      await flushMicrotasks();
     } finally {
       consoleSpy.mockRestore();
     }

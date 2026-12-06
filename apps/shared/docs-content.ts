@@ -226,7 +226,7 @@ engine.batch((dispatch) => {
 });
 
 engine.getBlackboard().get('total'); // { kind: 'value', value: 480 }
-validation.validateAll(); // one result per validation rule`,
+validation.validateAll(); // one ValidationResult per validated field path`,
       },
       {
         title: 'Run the demos',
@@ -368,8 +368,7 @@ unsubscribe();`,
         },
         code: `const schema = {
   items: {
-    type: 'collection',
-    collection: { itemSchema: { amount: { type: 'number', value: 0 } } },
+    collection: { itemSchema: { amount: { value: 0 } } },
   },
   subtotal: { rule: 'SUM(items[*].amount)' },
   shipping: { rule: 'IF(subtotal > 500, 0, 25)' },
@@ -572,7 +571,7 @@ yarn add @welltaut/core @welltaut/angular`,
         title: 'Provide the form',
         paragraphs: [
           'provideWtForm() registers a form-scoped WtEngineService, WtFormService, and WtHistoryService. Put it in the providers of the component that declares <wt-form> so each form gets its own isolated engine and undo history. For headless or custom design-system UIs, provideWtEngine(schema, options) binds WT_SCHEMA (accepting either WtSchema or AuthoringSchema) and WT_COMPILE_OPTIONS so WtEngineService compiles automatically on construction, and provideWtHistory() adds form-scoped undo and redo. Forward EngineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace) through provideWtEngineOptions() or options.engineOptions.',
-          'Register domain functions, custom validators, and plugins declaratively with composable multi-providers (provideWtFunctions, provideWtValidators, provideWtPlugins). WtEngineService applies them before compile() freezes the function registry. Add provideWtTextResolver() with a plain object or signal-backed injectable service for reactive i18n in built-in components. The runtime entrypoint ships partial Ivy metadata for Angular 22 AOT builds, and provider helpers use factory providers so they also work in Vitest and Node test environments without the Angular Linker.',
+          'Register domain functions, custom validators, and plugins declaratively with composable multi-providers (provideWtFunctions, provideWtValidators, provideWtPlugins). Plugins accept WtPluginInput (WtPlugin or () => WtPlugin); pass plugin factories when replacing engineOptions on a live service. WtEngineService applies functions before compile() freezes the function registry. Add provideWtTextResolver() with a plain object or signal-backed injectable service for reactive i18n in built-in components. The runtime entrypoint ships partial Ivy metadata for Angular 22 AOT builds, and provider helpers use factory providers so they also work in Vitest and Node test environments without the Angular Linker.',
         ],
         code: `import { Component } from '@angular/core';
 import {
@@ -610,7 +609,7 @@ export class OrderFormComponent {
       {
         title: 'Form host and nodes',
         paragraphs: [
-          'wt-form compiles the schema, hosts the Signal Form, and emits formReady, valueChange, statusChange, and submitted. wt-node renders a path recursively: object groups, collections, leaf controls, or computed displays. With no projected layout, wt-form renders the full schema tree automatically.',
+          'wt-form compiles the schema, hosts the Signal Form, and emits formReady, valueChange, statusChange, submitted, and invalidSubmit. wt-node renders a path recursively: object groups, collections, leaf controls, or computed displays. With no projected layout, wt-form renders the full schema tree automatically.',
         ],
         bullets: [
           'wt-node handles nesting by level and respects engine visibility rules.',
@@ -639,7 +638,8 @@ export class OrderFormComponent {
           'collectionRowKeys(collectionPath): cached Signal of stable row keys for @for tracking.',
           'rowKeyAt(collectionPath, index) and fieldPathForRowKey(collectionPath, rowKey, prop): map row keys to field paths.',
           'removeByKey(collectionPath, rowKey) and clearCollection(collectionPath): transactional row mutations.',
-          'registerFunction(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), and provideWtTextResolver(): modular domain and i18n extension hooks.',
+          'registerFunction(), registerValidator(), registerPlugin(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), and provideWtTextResolver(): modular domain and i18n extension hooks.',
+          'WtFormService.schemaVersion: reactive signal incremented whenever the form recompiles or re-initializes.',
         ],
         code: `readonly subtotal = this.engine.selectNumber('subtotal');
 readonly customer = this.engine.selectString('customerName');
@@ -672,13 +672,13 @@ const headlessHistory = new WtHistoryService(engineService);`,
       {
         title: 'Validation',
         paragraphs: [
-          'WtFormService bridges engine validations into Signal Forms errors. required and email map to built-in errors; other rules call validateFieldValue(). Marking the form touched reveals errors without discarding the engine result.',
+          'WtFormService bridges Core validateFieldValue() results into Signal Forms errors, mapping required, requiredTrue, and email violations to built-in Signal Forms error kinds. Marking the form touched reveals errors without discarding the engine result.',
         ],
         bullets: [
           'metadata(REQUIRED) drives the asterisk in field shells.',
           'Warning-severity rules do not invalidate a field.',
-          'isFieldVisibleSafe() treats engine visibility failures as visible.',
-          'setReadonly() and setDisabled() switch the whole form state.',
+          'Visibility rule evaluation errors and non-boolean results fail closed (false) inside Core. isFieldVisibleSafe() returns true only when uncompiled or if isFieldVisible() unexpectedly throws.',
+          'setReadonly() and setDisabled() switch the whole form state and gate wt-form submit handling.',
         ],
       },
       {
@@ -779,7 +779,7 @@ yarn add @welltaut/core @welltaut/react`,
       {
         title: 'Hooks',
         paragraphs: [
-          'useWtEngine owns an engine instance and exposes mutations, snapshots, validations, visibility, and registerFunction(). Pass engineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace), functions, validators, and plugins via UseWtEngineOptions (or <WtForm options={...}>) so options and custom extensions apply before compile() freezes the function registry. Pass the raw engine (wt.engine) to useWtField for field-scoped zero-extra-render subscriptions backed by getFieldSlice(). Use useWtCollection for stable row-key collection rendering and useWtHistory for StrictMode-safe undo and redo.',
+          'useWtEngine owns an engine instance and exposes mutations, snapshots, validations, visibility, registerFunction(), registerValidator(), and registerPlugin(). Pass engineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace), functions, validators, and plugins (WtPluginInput: WtPlugin or () => WtPlugin) via UseWtEngineOptions (or <WtForm options={...}>). Adapter-managed extensions and the last successful schemaVersion and schemaRegistry persist across atomic engineOptions swaps and React 19 Activity restorations (use plugin factories when replacing engineOptions or restoring under Activity). Prop-driven options.validators updates apply in place by trimmed name without recompiling. WtField supports text, number, email, date, checkbox, select, radio, textarea, and computed controls. Pass the raw engine (wt.engine) to useWtField for field-scoped zero-extra-render subscriptions backed by getFieldSlice(). Use useWtCollection for stable row-key collection rendering and useWtHistory for StrictMode-safe undo and redo.',
         ],
         code: `import {
   useWtCollection,
@@ -810,7 +810,7 @@ const history = useWtHistory(wt.engine);
         bullets: [
           'visibility is a map of path to boolean from wt.visibility.',
           'useEngineVersion(), subscribeEngine(), and getEngineSnapshot() power external subscriptions.',
-          'Custom validators are registered with wt.registerValidator() before compile.',
+          'Custom validators can be registered before or after compile via wt.registerValidator() or reactive options.validators props.',
         ],
       },
       {
@@ -818,7 +818,7 @@ const history = useWtHistory(wt.engine);
         bullets: [
           'Hooks: useWtEngine, useWtField, useWtCollection, useWtHistory, useEngineVersion, subscribeEngine, getEngineSnapshot.',
           'Components and contexts: WtForm, WtField, WtCollection, WtNode, WtEngineContext, useWtEngineContext, WtTextResolverContext, useWtTextResolver, WtFormContext, useWtFormContext.',
-          'Types: WtFunctionRegistration, WtTextResolver, UseWtEngineOptions, WtEngineContextValue, UseWtEngineResult, UseWtFieldResult, UseWtCollectionResult, WtCollectionRow, UseWtHistoryResult, WtFieldProps, WtCollectionProps, WtCollectionRenderProps, WtNodeProps, WtNodeLabels, renderer types.',
+          'Types: WtFunctionRegistration, WtPluginFactory, WtPluginInput, WtTextResolver, UseWtEngineOptions, WtEngineContextValue, UseWtEngineResult, UseWtFieldResult, UseWtCollectionResult, WtCollectionRow, UseWtHistoryResult, WtFieldProps, WtCollectionProps, WtCollectionRenderProps, WtNodeProps, WtNodeLabels, renderer types.',
         ],
       },
     ],
