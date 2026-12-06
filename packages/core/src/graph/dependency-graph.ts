@@ -664,19 +664,31 @@ export function extractDependencies(ast: ASTNode): string[] {
 
       case AstNodeType.MemberExpression: {
         const parentPath = getPathFromNode(node.object);
-        deps.add(`${parentPath}.${node.property}`);
+        if (parentPath === null) {
+          extract(node.object);
+        } else {
+          deps.add(`${parentPath}.${node.property}`);
+        }
         break;
       }
 
       case AstNodeType.IndexExpression: {
         const objPath = getPathFromNode(node.object);
-        deps.add(`${objPath}[${node.index}]`);
+        if (objPath === null) {
+          extract(node.object);
+        } else {
+          deps.add(`${objPath}[${node.index}]`);
+        }
         break;
       }
 
       case AstNodeType.WildcardExpression: {
         const wildcardObjPath = getPathFromNode(node.object);
-        deps.add(`${wildcardObjPath}[*]`);
+        if (wildcardObjPath === null) {
+          extract(node.object);
+        } else {
+          deps.add(`${wildcardObjPath}[*]`);
+        }
         break;
       }
 
@@ -702,18 +714,24 @@ export function extractDependencies(ast: ASTNode): string[] {
     }
   };
 
-  const getPathFromNode = (node: ASTNode): string => {
+  const getPathFromNode = (node: ASTNode): string | null => {
     switch (node.type) {
       case AstNodeType.Identifier:
         return node.name;
-      case AstNodeType.MemberExpression:
-        return `${getPathFromNode(node.object)}.${node.property}`;
-      case AstNodeType.IndexExpression:
-        return `${getPathFromNode(node.object)}[${node.index}]`;
-      case AstNodeType.WildcardExpression:
-        return `${getPathFromNode(node.object)}[*]`;
+      case AstNodeType.MemberExpression: {
+        const base = getPathFromNode(node.object);
+        return base === null ? null : `${base}.${node.property}`;
+      }
+      case AstNodeType.IndexExpression: {
+        const base = getPathFromNode(node.object);
+        return base === null ? null : `${base}[${node.index}]`;
+      }
+      case AstNodeType.WildcardExpression: {
+        const base = getPathFromNode(node.object);
+        return base === null ? null : `${base}[*]`;
+      }
       default:
-        return '';
+        return null;
     }
   };
 

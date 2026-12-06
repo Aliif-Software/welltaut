@@ -1,4 +1,5 @@
 import { EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
+import { ENGINE_INTERNAL_HOST, type EngineWithInternalHost, safeLogError } from './engine-internal';
 import { WtProtocolError } from './errors';
 import type { ChangeSet, CollectionRowEntry, ExportedEngineState, IWtEngine } from './model';
 
@@ -199,7 +200,18 @@ export class EngineHistory {
       canRedo: this.canRedo(),
       depth: Object.freeze(this.depth()),
     });
-    for (const listener of this.listeners) listener();
+    const host =
+      ENGINE_INTERNAL_HOST in this.engine
+        ? (this.engine as IWtEngine & EngineWithInternalHost)[ENGINE_INTERNAL_HOST]
+        : undefined;
+    const logger = host?.getLogger() ?? console;
+    for (const listener of Array.from(this.listeners)) {
+      try {
+        listener();
+      } catch (error) {
+        safeLogError(logger, 'History listener error:', error);
+      }
+    }
   }
 
   /** Manual checkpoint (useful when autoCheckpoint is false). */

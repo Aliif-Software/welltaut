@@ -294,10 +294,45 @@ function lintField(
   lintValidations(path, field, parser, registry, issues, referenced, schema);
 
   if (field.collection?.itemSchema) {
+    const ancestorSchemas: Array<{
+      readonly prefix: string;
+      readonly fields: Record<string, WtField>;
+    }> = [];
+    for (const match of path.matchAll(/\[(\d+)\]/g)) {
+      if (match.index === undefined) continue;
+      const collectionRoot = path.slice(0, match.index);
+      const normalizedRoot = collectionRoot.replace(/\[\d+\]/g, '[*]');
+      const directFields = Object.hasOwn(schema, collectionRoot)
+        ? schema[collectionRoot]?.collection?.itemSchema
+        : undefined;
+      const rootFields =
+        directFields ??
+        (Object.hasOwn(schema, normalizedRoot)
+          ? schema[normalizedRoot]?.collection?.itemSchema
+          : undefined);
+      const nestedFromPrev =
+        rootFields ??
+        (() => {
+          const prev = ancestorSchemas[ancestorSchemas.length - 1];
+          if (!prev) return undefined;
+          const relPrefix = `${prev.prefix}.`;
+          if (!collectionRoot.startsWith(relPrefix)) return undefined;
+          const relName = collectionRoot.slice(relPrefix.length);
+          return Object.hasOwn(prev.fields, relName)
+            ? prev.fields[relName]?.collection?.itemSchema
+            : undefined;
+        })();
+      if (nestedFromPrev) {
+        ancestorSchemas.push({
+          prefix: path.slice(0, match.index + match[0].length),
+          fields: nestedFromPrev,
+        });
+      }
+    }
     lintCollectionItemSchema({
       collectionPath: path,
       itemSchema: field.collection.itemSchema,
-      ancestorSchemas: [],
+      ancestorSchemas,
       rootSchema: schema,
       fieldPaths,
       referenced,

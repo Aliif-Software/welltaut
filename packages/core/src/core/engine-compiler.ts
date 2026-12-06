@@ -124,8 +124,18 @@ function parseAndCollectDependencies(
     );
   }
   const rawDeps = extractDependencies(parseResult.node);
-  for (const dep of canonicalizeItemDependencies(path, rawDeps, rt.getSchema())) {
+  const schema = rt.getSchema();
+  for (const dep of canonicalizeItemDependencies(path, rawDeps, schema)) {
     dependencies.add(dep);
+    if (!dep.includes('[*]') && dep.includes('[') && !Object.hasOwn(schema, dep)) {
+      const bracketIdx = dep.indexOf('[');
+      if (bracketIdx > 0) {
+        const basePath = dep.slice(0, bracketIdx);
+        if (Object.hasOwn(schema, basePath)) {
+          dependencies.add(basePath);
+        }
+      }
+    }
   }
   return { parseResult, rawDeps };
 }

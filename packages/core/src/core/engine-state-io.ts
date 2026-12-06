@@ -115,8 +115,8 @@ export interface EngineStateIoHost {
 }
 
 export interface EngineStateIoHooks {
-  materializeItem(collectionPath: string, index: number): void;
-  recomputeCollectionDependents(collectionPath: string): void;
+  materializeItem(collectionPath: string, index: number): readonly string[] | void;
+  recomputeCollectionDependents(collectionPath: string, touchedPaths?: readonly string[]): void;
   restoreCollectionRows?(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void;
   markStateImported?(): void;
   hasCurrentValue?(path: string): boolean;
@@ -364,14 +364,23 @@ function ensureCollectionStructure(
         existing.add(entry.index);
       }
     }
+    const touchedPaths: string[] = [];
     let appended = false;
     for (const index of [...indices].sort((a, b) => a - b)) {
       if (existing.has(index)) continue;
-      hooks.materializeItem(collectionPath, index);
+      const added = hooks.materializeItem(collectionPath, index);
+      if (added) {
+        for (const p of added) touchedPaths.push(p);
+      }
       existing.add(index);
       appended = true;
     }
-    if (appended) hooks.recomputeCollectionDependents(collectionPath);
+    if (appended) {
+      hooks.recomputeCollectionDependents(
+        collectionPath,
+        touchedPaths.length > 0 ? touchedPaths : undefined,
+      );
+    }
   }
 }
 

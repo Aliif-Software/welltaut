@@ -253,13 +253,16 @@ export class TransactionFrameManager {
     this.currentFrame()?.structuralUndoOps.push(op);
   }
 
-  ensureFullBackup(createBackup: () => EngineStateBackup): void {
+  ensureFullBackup(
+    createBackup: () => EngineStateBackup,
+    captureRowSnapshot: boolean = false,
+  ): void {
     const top = this.currentFrame();
     if (!top) return;
     if (top.structuralUndoOps.some((op) => op.kind === 'fullBackup')) return;
     const snapshot = createBackup();
     top.structuralUndoOps.push({ kind: 'fullBackup', backup: snapshot });
-    if (top.initialCollectionRowsBackup === null) {
+    if (captureRowSnapshot && top.initialCollectionRowsBackup === null) {
       top.initialCollectionRowsBackup = snapshot.collectionRows;
     }
   }

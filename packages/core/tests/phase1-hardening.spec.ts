@@ -1210,4 +1210,233 @@ describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', 
     expect(res.valid).toBe(false);
     asyncService.destroy();
   });
+
+  it('isolates throwing EngineHistory listeners and avoids caching mid-transaction validateField()', () => {
+    const logged: unknown[][] = [];
+    const engine = new WtEngine({
+      logger: { error: (...args: unknown[]) => logged.push(args) },
+    });
+    engine.compile({ a: { value: 1 } });
+    const history = new EngineHistory(engine);
+    const secondListener = vi.fn();
+    history.subscribe(() => {
+      throw new Error('history listener boom');
+    });
+    history.subscribe(secondListener);
+
+    expect(() =>
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'a',
+        payload: 2,
+        origin: CommandOrigin.User,
+      }),
+    ).not.toThrow();
+    expect(secondListener).toHaveBeenCalledTimes(1);
+    expect(() => history.undo()).not.toThrow();
+    expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 1 });
+    expect(secondListener).toHaveBeenCalledTimes(2);
+    expect(logged.some((args) => args[0] === 'History listener error:')).toBe(true);
+    history.detach();
+
+    const txEngine = new WtEngine({ logger: {} });
+    const validation = new WtValidation(txEngine);
+    txEngine.compile({
+      b: { value: 20 },
+      items: {
+        collection: {
+          itemSchema: {
+            x: { value: 10, validations: [{ rule: 'x < b', message: 'must be below b' }] },
+          },
+        },
+      },
+    });
+    txEngine.appendItem('items');
+    expect(validation.validateField('items[0].x').valid).toBe(true);
+    expect(() =>
+      txEngine.batch((dispatch) => {
+        try {
+          txEngine.batch((inner) => {
+            inner({
+              type: CommandType.RemoveItem,
+              path: 'items',
+              index: 0,
+              origin: CommandOrigin.User,
+            });
+            throw new Error('abort inner');
+          });
+        } catch {
+          // expected inner rollback clearing syncResultCache for items[0].x
+        }
+        dispatch({
+          type: CommandType.SetValue,
+          path: 'b',
+          payload: 5,
+          origin: CommandOrigin.User,
+        });
+        expect(validation.validateField('items[0].x').valid).toBe(false);
+        throw new Error('abort outer');
+      }),
+    ).toThrow('abort outer');
+    expect(validation.validateField('items[0].x').valid).toBe(true);
+  });
+
+  it('cleans up ad-hoc nested bracket patches, recomputes 3-level partial wildcards on importState, and suppresses net no-op collection ChangeSets', () => {
+    const patchEngine = new WtEngine({ logger: {} });
+    patchEngine.compile({
+      groups: { collection: { itemSchema: { name: { value: 'g' } } } },
+    });
+    patchEngine.appendItem('groups');
+    patchEngine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'groups[0].fakeNested[0].x',
+      payload: { value: 77 },
+      origin: CommandOrigin.System,
+    });
+    expect(patchEngine.getBlackboard().get('groups[0].fakeNested[0].x')).toEqual({
+      kind: 'value',
+      value: 77,
+    });
+    patchEngine.removeItem('groups', 0);
+    expect(patchEngine.getBlackboard().get('groups[0].fakeNested[0].x')).toBeUndefined();
+    expect(Object.hasOwn(patchEngine.getSchema(), 'groups[0].fakeNested[0].x')).toBe(false);
+
+    const wildEngine = new WtEngine({ logger: {} });
+    wildEngine.compile({
+      a: {
+        collection: {
+          itemSchema: {
+            b: {
+              collection: {
+                itemSchema: {
+                  c: {
+                    collection: {
+                      itemSchema: {
+                        label: { value: '' },
+                        qty: { value: 5 },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      totalA0: { rule: 'SUM(a[0].b[*].c[*].qty)' },
+    });
+    wildEngine.importState({
+      version: 1,
+      values: { 'a[0].b[1].c[0].label': 'hello' },
+      errors: {},
+    });
+    expect(wildEngine.getBlackboard().get('totalA0')).toEqual({ kind: 'value', value: 5 });
+
+    const noopEngine = new WtEngine({ logger: {} });
+    const afterTransaction = vi.fn();
+    const onChange = vi.fn();
+    noopEngine.registerPlugin({
+      name: 'noop-check',
+      init: () => {},
+      afterTransaction,
+      onDestroy: () => {},
+    });
+    noopEngine.compile({
+      x: { value: 1 },
+      items: { collection: { itemSchema: {} } },
+    });
+    noopEngine.subscribe(onChange);
+    noopEngine.batch((dispatch) => {
+      dispatch({ type: CommandType.AppendItem, path: 'items', origin: CommandOrigin.User });
+      dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'x',
+        payload: {},
+        origin: CommandOrigin.System,
+      });
+      dispatch({
+        type: CommandType.RemoveItem,
+        path: 'items',
+        index: 0,
+        origin: CommandOrigin.User,
+      });
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(afterTransaction).not.toHaveBeenCalled();
+  });
+
+  it('wires indexed array visibility deps, preserves sibling value fields, extracts call/conditional index deps, and lints materialized nested $parent refs', () => {
+    const engine = new WtEngine({ logger: {} });
+    engine.registerFunction('MAKE_ARR', { kind: ArityKind.Exact, count: 1 }, ([v]) => [
+      v ?? null,
+      0,
+    ]);
+    const validation = new WtValidation(engine);
+    engine.compile({
+      tags: { value: ['x', 'y'] },
+      note: {
+        value: 'shown',
+        visibility: { rule: 'tags[0] == "x"', onHide: HiddenValueBehavior.Preserve },
+      },
+      seed: { value: 10 },
+      fromCall: { rule: 'MAKE_ARR(seed)[0]' },
+      items: {
+        collection: {
+          itemSchema: {
+            value: { value: 100 },
+            discount: {
+              value: 200,
+              validations: [{ rule: 'discount <= value', message: 'too high' }],
+            },
+          },
+        },
+      },
+    });
+    engine.appendItem('items');
+
+    expect(engine.isFieldVisible('note')).toBe(true);
+    const visCs = engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'tags',
+      payload: ['z', 'y'],
+      origin: CommandOrigin.User,
+    });
+    expect(visCs.visibilityChanges).toEqual({ note: false });
+    expect(engine.isFieldVisible('note')).toBe(false);
+
+    expect(engine.explain('fromCall').dependencies).toEqual(['seed']);
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'seed',
+      payload: 42,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('fromCall')).toEqual({ kind: 'value', value: 42 });
+
+    expect(validation.validateField('items[0].discount').valid).toBe(false);
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'items[0].value',
+      payload: 250,
+      origin: CommandOrigin.User,
+    });
+    expect(validation.validateField('items[0].discount').valid).toBe(true);
+
+    const nestedItemSchema = {
+      price: { value: 10 },
+      net: { rule: 'price * (1 - $parent.discount)' },
+    };
+    const lintRes = lintSchema({
+      groups: {
+        collection: {
+          itemSchema: {
+            discount: { value: 0.1 },
+            items: { collection: { itemSchema: nestedItemSchema } },
+          },
+        },
+      },
+      'groups[0].items': { collection: { itemSchema: nestedItemSchema } },
+    });
+    expect(lintRes.issues.filter((issue) => issue.severity === 'error')).toEqual([]);
+  });
 });

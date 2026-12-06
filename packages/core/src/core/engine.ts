@@ -1046,12 +1046,19 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       }
       const rowPrefix = `${collectionPath}[${index}].`;
       const tail = path.slice(rowPrefix.length);
-      if (
-        tail.length > 0 &&
-        !tail.includes('[') &&
-        !Object.hasOwn(collectionField.collection.itemSchema, tail)
-      ) {
-        this.rowRegistry.markAdHocRowPrefix(rowPrefix);
+      if (tail.length > 0) {
+        const bracketIdx = tail.indexOf('[');
+        const nestedName = bracketIdx > 0 ? tail.slice(0, bracketIdx) : undefined;
+        const isDeclaredNestedCollection =
+          nestedName !== undefined &&
+          Object.hasOwn(collectionField.collection.itemSchema, nestedName) &&
+          collectionField.collection.itemSchema[nestedName]?.collection !== undefined;
+        if (
+          !isDeclaredNestedCollection &&
+          !Object.hasOwn(collectionField.collection.itemSchema, tail)
+        ) {
+          this.rowRegistry.markAdHocRowPrefix(rowPrefix);
+        }
       }
     }
   }
@@ -1248,8 +1255,8 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
             { type: CommandType.AppendItem, path: collectionPath, payload: {} },
             index,
           ),
-        recomputeCollectionDependents: (collectionPath) =>
-          this.recomputeCollectionDependents(collectionPath),
+        recomputeCollectionDependents: (collectionPath, touchedPaths) =>
+          this.recomputeCollectionDependents(collectionPath, touchedPaths),
         restoreCollectionRows: (rows) => this.restoreCollectionRows(rows),
         markStateImported: () => this.frameManager.markImportedState(),
         hasCurrentValue: (path) => readRawNode(this.evaluationRuntime, path) !== undefined,
@@ -1481,7 +1488,19 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private restoreCollectionRows(
     rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
   ): void {
+    const before = this.rowRegistry.cloneRowsMap();
     this.ensureStructuralBackup();
     this.rowRegistry.restoreRows(this.schema, rows);
+    for (const [collectionPath, keyMap] of before) {
+      for (const [rowKey, prevIndex] of keyMap) {
+        this.frameManager.recordRowBaseline(collectionPath, rowKey, prevIndex);
+      }
+    }
+    for (const [collectionPath, entries] of Object.entries(this.rowRegistry.exportRows())) {
+      const prevMap = before.get(collectionPath);
+      for (const entry of entries) {
+        this.frameManager.recordRowBaseline(collectionPath, entry.key, prevMap?.get(entry.key));
+      }
+    }
   }
 }

@@ -622,14 +622,18 @@ export function evaluateFieldExpression(
   const deps = rawDependencies.includes(path) ? [...rawDependencies] : [...rawDependencies, path];
   const context = buildScopedEvaluationContext(rt, path, deps, resolveVisibilityEvaluator, true);
   const schema = rt.getSchema();
-  const bindValueAlias = !Object.hasOwn(schema, 'value') || path === 'value';
+  const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
+  const siblingValuePath = itemMatch?.[1] !== undefined ? `${itemMatch[1]}.value` : undefined;
+  const hasSiblingValue = siblingValuePath !== undefined && Object.hasOwn(schema, siblingValuePath);
+  const bindValueAlias = hasSiblingValue
+    ? path === siblingValuePath
+    : !Object.hasOwn(schema, 'value') || path === 'value';
   if (valueOverride !== undefined) {
     const valueNode: ValueNode = { kind: 'value', value: valueOverride };
     context[path] = valueNode;
     if (bindValueAlias) {
       context['value'] = valueNode;
     }
-    const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
     if (itemMatch?.[2]) {
       context[itemMatch[2]] = valueNode;
     }

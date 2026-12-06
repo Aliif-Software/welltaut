@@ -319,7 +319,11 @@ export class WtValidation {
     }
 
     const result = this.computeSyncValidation(path, rules);
-    if (this.engine.isCompiled() && !this.impureValidationPaths.has(path)) {
+    if (
+      this.engine.isCompiled() &&
+      !this.engine.isInTransaction() &&
+      !this.impureValidationPaths.has(path)
+    ) {
       this.syncResultCache.set(path, result);
     }
     return result;
@@ -625,7 +629,13 @@ export class WtValidation {
     schema: Readonly<WtSchema>,
     rules: readonly ValidationRule[],
   ): void {
-    const hasLiteralValueField = Object.hasOwn(schema, 'value') && path !== 'value';
+    const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
+    const siblingValuePath = itemMatch?.[1] !== undefined ? `${itemMatch[1]}.value` : undefined;
+    const hasSiblingValue =
+      siblingValuePath !== undefined && Object.hasOwn(schema, siblingValuePath);
+    const hasLiteralValueField = hasSiblingValue
+      ? path !== siblingValuePath
+      : Object.hasOwn(schema, 'value') && path !== 'value';
     const rawDeps: string[] = [];
     for (const rule of rules) {
       if (!rule.rawDependencies) continue;
