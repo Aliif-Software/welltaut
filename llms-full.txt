@@ -152,7 +152,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- Current release line: `0.1.0` (published under the `latest` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`).
+- Current release candidate is `0.1.1-alpha.1`. The stable `0.1.0` packages are available under the `latest` dist-tag.
 - Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers
@@ -1389,7 +1389,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.1-alpha.1` packages.
 
 ## Expression Language
 
@@ -1499,6 +1499,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.1.1-alpha.1] - 2026-12-06
+
+- Report committed visibility rule failures in validation summaries and keep failed visibility rules from resetting stored values.
+- Expose scoped validation status, pending checks, and field evaluation errors in Core, Angular, and React.
 
 ## [0.1.0] - 2026-12-06
 
@@ -1978,7 +1983,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0` packages. Fixes are released as a new
+Supported versions are the current published `0.1.0` packages. The maintenance prerelease is `0.1.1-alpha.1`. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas

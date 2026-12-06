@@ -1,6 +1,6 @@
 {
 	"name": "@welltaut/core",
-	"version": "0.1.0",
+	"version": "0.1.1-alpha.1",
 	"description": "Framework-independent, deterministic calculation, validation, and visibility runtime for schema-driven TypeScript applications",
 	"sideEffects": false,
 	"main": "dist/index.js",
@@ -79,6 +79,6 @@
 	},
 	"publishConfig": {
 		"access": "public",
-		"tag": "latest"
+		"tag": "next"
 	}
 }

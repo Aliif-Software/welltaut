@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1-alpha.1] - 2026-12-06
+
+- Report committed visibility rule failures in validation summaries and keep failed visibility rules from resetting stored values.
+- Expose scoped validation status, pending checks, and field evaluation errors in Core, Angular, and React.
+
 ## [0.1.0] - 2026-12-06
 
 First stable `0.1.0` release of `@welltaut/core`, `@welltaut/react`, `@welltaut/angular`, and `welltaut` (published under the `latest` dist-tag).
