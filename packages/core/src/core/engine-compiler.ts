@@ -1,4 +1,4 @@
-import { ErrorCode } from '../constants';
+import { ErrorCode, FieldMetadataKey } from '../constants';
 import { type DependencyGraph, extractDependencies } from '../graph/dependency-graph';
 import type { Evaluator } from '../parser/evaluator';
 import type { Parser } from '../parser/parser';
@@ -33,6 +33,7 @@ import {
   type TransactionCoordinator,
   type TransactionFrameManager,
   cloneValue,
+  setOwnProperty,
 } from './transaction';
 import type { CompiledField, VisibilityStateStore } from './visibility-runtime';
 
@@ -112,7 +113,7 @@ function parseAndCollectDependencies(
   rt: EngineCompilerRuntime,
   path: string,
   expression: string,
-  kind: 'rule' | 'visibility',
+  kind: typeof FieldMetadataKey.Rule | typeof FieldMetadataKey.Visibility,
   dependencies: Set<string>,
 ): { parseResult: Extract<ReturnType<Parser['parse']>, { ok: true }>; rawDeps: string[] } {
   const parseResult = rt.parser.parse(expression);
@@ -123,8 +124,18 @@ function parseAndCollectDependencies(
     );
   }
   const rawDeps = extractDependencies(parseResult.node);
-  for (const dep of canonicalizeItemDependencies(path, rawDeps, rt.getSchema())) {
+  const schema = rt.getSchema();
+  for (const dep of canonicalizeItemDependencies(path, rawDeps, schema)) {
     dependencies.add(dep);
+    if (!dep.includes('[*]') && dep.includes('[') && !Object.hasOwn(schema, dep)) {
+      const bracketIdx = dep.indexOf('[');
+      if (bracketIdx > 0) {
+        const basePath = dep.slice(0, bracketIdx);
+        if (Object.hasOwn(schema, basePath)) {
+          dependencies.add(basePath);
+        }
+      }
+    }
   }
   return { parseResult, rawDeps };
 }
@@ -146,7 +157,13 @@ export function compileField(
   const dependencies = new Set<string>();
 
   if (field.rule) {
-    const parsed = parseAndCollectDependencies(rt, path, field.rule, 'rule', dependencies);
+    const parsed = parseAndCollectDependencies(
+      rt,
+      path,
+      field.rule,
+      FieldMetadataKey.Rule,
+      dependencies,
+    );
     compiled.ruleAST = parsed.parseResult;
     compiled.rawRuleDependencies = parsed.rawDeps;
   }
@@ -156,7 +173,7 @@ export function compileField(
       rt,
       path,
       field.visibility.rule,
-      'visibility',
+      FieldMetadataKey.Visibility,
       dependencies,
     );
     compiled.visibilityAST = parsed.parseResult;
@@ -199,10 +216,17 @@ export function compileField(
 }
 
 export function recompileField(rt: EngineCompilerRuntime, path: string, field: WtField): void {
-  rt.getDependencyGraph().unregister(path);
+  const dependencyGraph = rt.getDependencyGraph();
+  const wildcardConcretePaths = rt.getWildcardConcretePaths();
+  dependencyGraph.unregister(path);
   rt.getCompiledFields().delete(path);
   rt.visibilityStore.updateIndexes(path, undefined);
   compileField(rt, path, field, false);
+  const normalizedWildcard = toConcreteWildcardKey(path);
+  if (normalizedWildcard !== undefined) {
+    dependencyGraph.addWildcardEdge(normalizedWildcard, path);
+  }
+  dependencyGraph.wireWildcardEdgesForTarget(path, wildcardConcretePaths);
   rt.visibilityStore.clearTxCache();
   if (field.rule && rt.getCompiledFields().get(path)?.ruleAST?.ok) {
     rt.recomputeField(path);
@@ -272,22 +296,24 @@ export function applyStructuralUndoOp(rt: EngineCompilerRuntime, op: StructuralU
       unregisterWildcardConcretePath(wildcardConcretePaths, path);
       notifyLifecycleObservers(rt, (observer) => observer.onFieldRemoved?.(path));
     }
-    rt.rowRegistry.undoAppendRow(
-      op.collectionPath,
-      op.concreteIndex,
-      op.prevMaxIndex,
-      op.prevRowKeySeq,
-    );
+    if (op.didRegisterRow) {
+      rt.rowRegistry.undoAppendRow(
+        op.collectionPath,
+        op.concreteIndex,
+        op.prevMaxIndex,
+        op.prevRowKeySeq,
+      );
+    }
     if (op.addedPaths.length > 0) {
       rt.bumpSchemaRevision();
     }
     return;
   }
 
-  // Pass 1 restores schema entries and static dependency edges before Pass 2 rewires dynamic
-  // wildcard edges so parent-row dependents ordered after nested children subscribe cleanly.
+  // Pass 1 restores all schema entries and static dependency edges before Pass 2 rewires dynamic
+  // wildcard edges in both directions and Pass 3 notifies observers with sibling schema entries intact.
   for (const entry of op.removedEntries) {
-    schema[entry.path] = cloneField(entry.field);
+    setOwnProperty(schema, entry.path, cloneField(entry.field));
     if (entry.compiled) {
       const cloned = cloneCompiledField(entry.compiled);
       compiledFields.set(entry.path, cloned);
@@ -297,11 +323,14 @@ export function applyStructuralUndoOp(rt: EngineCompilerRuntime, op: StructuralU
       rt.visibilityStore.updateIndexes(entry.path, cloned);
     }
     registerWildcardConcretePath(wildcardConcretePaths, entry.path);
-    notifyLifecycleObservers(rt, (observer) => observer.onFieldCompiled?.(entry.path, entry.field));
   }
   for (const entry of op.removedEntries) {
     const wildcardPath = entry.path.replace(/\[\d+\]/g, '[*]');
     dependencyGraph.addWildcardEdge(wildcardPath, entry.path);
+    dependencyGraph.wireWildcardEdgesForTarget(entry.path, wildcardConcretePaths);
+  }
+  for (const entry of op.removedEntries) {
+    notifyLifecycleObservers(rt, (observer) => observer.onFieldCompiled?.(entry.path, entry.field));
   }
 
   if (op.removedEntries.length > 0) {
@@ -350,6 +379,16 @@ export function handleAppendItem(
       );
     }
   }
+  const undoOp: Extract<StructuralUndoOp, { readonly kind: 'append' }> = {
+    kind: 'append',
+    collectionPath: command.path,
+    concreteIndex: nextIndex,
+    addedPaths: [],
+    prevRowKeySeq,
+    prevMaxIndex,
+    didRegisterRow: false,
+  };
+  rt.frameManager.pushStructuralUndoOp(undoOp);
   const result = executeAppendCollectionItem(
     command,
     schema,
@@ -364,18 +403,15 @@ export function handleAppendItem(
     (materializedIndex) => {
       const addedKey = rt.rowRegistry.registerRow(command.path, materializedIndex);
       if (addedKey !== undefined) {
+        undoOp.didRegisterRow = true;
         rt.frameManager.recordRowBaseline(command.path, addedKey, undefined);
       }
     },
+    rt.getWildcardConcretePaths(),
+    (insertedPath) => {
+      undoOp.addedPaths.push(insertedPath);
+    },
   );
-  rt.frameManager.pushStructuralUndoOp({
-    kind: 'append',
-    collectionPath: command.path,
-    concreteIndex: result.index,
-    addedPaths: result.paths,
-    prevRowKeySeq,
-    prevMaxIndex,
-  });
   for (const addedPath of result.paths) {
     if (compiledFields.get(addedPath)?.visibilityAST?.ok) {
       rt.frameManager.markAffectedVisibility(addedPath);
@@ -393,13 +429,13 @@ export function handleRemoveItem(rt: EngineCompilerRuntime, command: RemoveItemC
   const compiledFields = rt.getCompiledFields();
   const dependencyGraph = rt.getDependencyGraph();
   const wildcardConcretePaths = rt.getWildcardConcretePaths();
-  const collectionField = schema[command.path];
+  const collectionField = Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
   const rowPaths = collectionField?.collection?.itemSchema
     ? collectCollectionRowPaths(schema, command.path, command.index, rt.rowRegistry)
     : [];
   const removedEntries: RemovedFieldSnapshot[] = [];
   for (const itemPath of rowPaths) {
-    const existingField = schema[itemPath];
+    const existingField = Object.hasOwn(schema, itemPath) ? schema[itemPath] : undefined;
     if (!existingField) continue;
     const existingCompiled = compiledFields.get(itemPath);
     removedEntries.push({

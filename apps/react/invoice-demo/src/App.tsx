@@ -1,6 +1,6 @@
 import { version as coreVersion } from '@welltaut/core/package.json';
 import { useState } from 'react';
-import { NavLink, Route, Routes } from 'react-router-dom';
+import { Navigate, NavLink, Route, Routes } from 'react-router-dom';
 
 import { DocsPanel } from './DocsPanel';
 import { InvoiceWorkspace } from './InvoiceWorkspace';
@@ -114,6 +114,7 @@ export function App() {
           <Route path="/" element={<InvoiceWorkspace />} />
           <Route path="/docs" element={<DocsPanel />} />
           <Route path="/docs/:page" element={<DocsPanel />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
 

@@ -8,6 +8,7 @@ import {
 
 import { WtFieldType } from '../constants';
 import type { NgWtField } from '../schema-transform';
+import { decodeOptionDomValue } from './wt-form-model';
 import type { WtFormValue } from './wt-form.types';
 
 interface ValidationRuleSpec {
@@ -16,7 +17,6 @@ interface ValidationRuleSpec {
   severity?: 'error' | 'warning';
 }
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STRICT_RANGE_PATTERN = /value\s*[><]\s*/;
 
 /** Minimal engine/schema access needed to translate WellTaut rules into Signal Form errors. */
@@ -26,6 +26,7 @@ export interface WtValidationDeps {
   getCoreField(path: string): Readonly<WtField> | undefined;
   validateFieldValue(path: string, value: EngineValue): ValidationResult;
   toNumberOrNull(value: unknown): number | null;
+  getAsyncErrors?(path: string): readonly string[];
 }
 
 /** Translates authoring-schema validation rules into `@angular/forms/signals` errors. */
@@ -52,7 +53,8 @@ export class WtFormValidation {
   ): ValidationError.WithoutFieldTree[] | undefined {
     if (!this.deps.isCompiled()) return undefined;
     const validations = this.getValidationsForPath(path);
-    if (validations.length === 0) return undefined;
+    const asyncMessages = this.deps.getAsyncErrors?.(path) ?? [];
+    if (validations.length === 0 && asyncMessages.length === 0) return undefined;
 
     const errors: ValidationError.WithoutFieldTree[] = [];
     let coreResult: ValidationResult | undefined;
@@ -64,7 +66,10 @@ export class WtFormValidation {
     };
 
     for (const validation of validations) {
-      errors.push(...this.evaluateSingleRule(rawValue, validation, getCoreResult));
+      errors.push(...this.evaluateSingleRule(validation, getCoreResult));
+    }
+    for (const message of asyncMessages) {
+      errors.push({ kind: 'wtAsync', message });
     }
     return errors.length > 0 ? errors : undefined;
   }
@@ -80,6 +85,9 @@ export class WtFormValidation {
     if (field?.type === WtFieldType.Checkbox) {
       return Boolean(value);
     }
+    if (field?.type === WtFieldType.Select || field?.type === WtFieldType.Radio) {
+      return decodeOptionDomValue(value, field.ui?.options);
+    }
     if (
       value === null ||
       typeof value === 'string' ||
@@ -92,28 +100,22 @@ export class WtFormValidation {
   }
 
   private evaluateSingleRule(
-    rawValue: WtFormValue,
     validation: ValidationRuleSpec,
     getCoreResult: () => ValidationResult,
   ): ValidationError.WithoutFieldTree[] {
     if ((validation.severity ?? 'error') === 'warning') return [];
 
     const rule = validation.rule.trim();
-    if (rule === ValidationRuleName.Required) {
-      return this.isEmptyValue(rawValue) ? [requiredError({ message: validation.message })] : [];
-    }
-    if (rule === ValidationRuleName.RequiredTrue) {
-      return rawValue === true ? [] : [requiredError({ message: validation.message })];
-    }
-    if (rule === ValidationRuleName.Email) {
-      if (this.isEmptyValue(rawValue)) return [];
-      const isValid = typeof rawValue === 'string' && EMAIL_PATTERN.test(rawValue);
-      return isValid ? [] : [emailError({ message: validation.message })];
-    }
-
     const result = getCoreResult();
     const isViolated = result.errors.some((e) => e.rule.trim() === rule);
     if (!isViolated) return [];
+
+    if (rule === ValidationRuleName.Required || rule === ValidationRuleName.RequiredTrue) {
+      return [requiredError({ message: validation.message })];
+    }
+    if (rule === ValidationRuleName.Email) {
+      return [emailError({ message: validation.message })];
+    }
 
     const errors: ValidationError.WithoutFieldTree[] = [
       { kind: 'wt', message: validation.message },
@@ -122,10 +124,5 @@ export class WtFormValidation {
       errors.push({ kind: 'wtRange', message: validation.message });
     }
     return errors;
-  }
-
-  private isEmptyValue(value: WtFormValue): boolean {
-    if (value === null || value === undefined || value === '') return true;
-    return typeof value === 'number' && Number.isNaN(value);
   }
 }

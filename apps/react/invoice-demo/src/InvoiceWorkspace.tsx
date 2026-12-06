@@ -1,4 +1,11 @@
-import { CommandOrigin, CommandType, PrecisionMode, ResetMode, ResetScope } from '@welltaut/core';
+import {
+  CommandOrigin,
+  CommandType,
+  PrecisionMode,
+  ResetMode,
+  ResetScope,
+  type WtEngine,
+} from '@welltaut/core';
 import {
   WtField,
   WtForm,
@@ -6,7 +13,7 @@ import {
   type UseWtEngineOptions,
   type UseWtEngineResult,
 } from '@welltaut/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { deriveValidationBannerError } from '../../../shared/invoice-validation';
 import { EngineStatePanel } from './components/EngineStatePanel';
@@ -19,6 +26,8 @@ import { invoiceSchema } from './invoice.schema';
 const INVOICE_FORM_OPTIONS: UseWtEngineOptions = {
   engineOptions: { defaultPrecision: PrecisionMode.Decimal },
 };
+
+const seededEngines = new WeakSet<WtEngine>();
 
 const EDITABLE_RESET_PATHS = [
   'customerName',
@@ -76,28 +85,26 @@ function InvoiceWorkspaceBody({
   onResetInvoice: (wt: UseWtEngineResult, clearHistory: () => void) => void;
 }) {
   const history = useWtHistory(wt.engine);
-  const seededRef = useRef(false);
-
-  const seedSampleItems = useCallback(() => {
-    wt.batch((dispatch) => {
-      for (const item of sampleItems) {
-        dispatch({
-          type: CommandType.AppendItem,
-          path: 'items',
-          payload: item,
-          origin: CommandOrigin.System,
+  const seedOnMountRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node || !wt.compiled || seededEngines.has(wt.engine)) return;
+      seededEngines.add(wt.engine);
+      if (wt.engine.getCollectionRows('items').length === 0) {
+        wt.batch((dispatch) => {
+          for (const item of sampleItems) {
+            dispatch({
+              type: CommandType.AppendItem,
+              path: 'items',
+              payload: item,
+              origin: CommandOrigin.System,
+            });
+          }
         });
+        history.clear();
       }
-    });
-    history.clear();
-  }, [wt.batch, history.clear]);
-
-  useEffect(() => {
-    if (!seededRef.current && wt.compiled) {
-      seededRef.current = true;
-      seedSampleItems();
-    }
-  }, [wt.compiled, seedSampleItems]);
+    },
+    [history, wt],
+  );
 
   const validationError = showValidationBanner
     ? deriveValidationBannerError({
@@ -119,7 +126,7 @@ function InvoiceWorkspaceBody({
   const showDiscount = isFinalized ? summary.discountAmount > 0 : discountVisible;
 
   return (
-    <div>
+    <div ref={seedOnMountRef}>
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>

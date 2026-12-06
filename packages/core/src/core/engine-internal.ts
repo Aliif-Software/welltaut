@@ -14,7 +14,12 @@ import type {
  * lifecycle events and run read-only field expression queries without subclassing `WtEngine`. Not
  * exported from the public package entrypoint.
  */
-export const ENGINE_INTERNAL_HOST: unique symbol = Symbol('wt.internalHost');
+const ENGINE_INTERNAL_HOST_KEY = 'welltaut.internalHost.v1';
+const ENGINE_INTERNAL_HOST_BRAND = Symbol('wt.internalHost.brand');
+
+export const ENGINE_INTERNAL_HOST: typeof ENGINE_INTERNAL_HOST_BRAND = Symbol.for(
+  ENGINE_INTERNAL_HOST_KEY,
+) as typeof ENGINE_INTERNAL_HOST_BRAND;
 
 export interface EngineLifecycleObserver {
   onCompile?(schema: Readonly<WtSchema>): void;
@@ -52,4 +57,26 @@ export function getEngineInternalHost(engine: object): EngineInternalHost {
     throw new Error('Expected a WtEngine instance with internal host support');
   }
   return host;
+}
+
+/** Non-throwing diagnostic error logger so custom loggers cannot break post-commit isolation. */
+export function safeLogError(
+  logger: EngineLogger | undefined,
+  message: string,
+  error: unknown,
+): void {
+  try {
+    logger?.error?.(message, error);
+  } catch {
+    // Isolate throwing custom diagnostic loggers from engine and validation control flow.
+  }
+}
+
+/** Non-throwing diagnostic warning logger so custom loggers cannot abort registration calls. */
+export function safeLogWarn(logger: EngineLogger | undefined, message: string): void {
+  try {
+    logger?.warn?.(message);
+  } catch {
+    // Isolate throwing custom diagnostic loggers from engine control flow.
+  }
 }

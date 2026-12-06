@@ -1,8 +1,8 @@
-import { ValidationRuleName } from '@welltaut/core';
+import { ValidationRuleName, type WtEngine } from '@welltaut/core';
 import { useId, useState, type ComponentType } from 'react';
 
 import { useWtEngineSubscription, type UseWtEngineResult } from '../use-wt-engine';
-import { useWtField } from '../use-wt-field';
+import { useWtField, type UseWtFieldResult } from '../use-wt-field';
 import { WtCheckboxField } from './wt-checkbox-field';
 import { WtComputedField } from './wt-computed-field';
 import type { WtFieldProps, WtFieldType, WtSelectOption } from './wt-field.types';
@@ -14,6 +14,7 @@ import {
   type WtCustomFieldRendererProps,
 } from './wt-form';
 import { WtInputField } from './wt-input-field';
+import { WtRadioField } from './wt-radio-field';
 import { WtSelectField } from './wt-select-field';
 import { WtTextareaField } from './wt-textarea-field';
 
@@ -51,6 +52,26 @@ function WtCustomFieldBridge({ CustomRenderer, ...props }: WtCustomFieldBridgePr
       lifecycle={formCtx.engine}
     />
   );
+}
+
+const cachedRulePaths = new WeakMap<
+  WtEngine,
+  { readonly rev: number; readonly paths: Set<string> }
+>();
+
+function enginePathHasRule(engine: WtEngine, path: string): boolean {
+  if (!engine.isCompiled()) return false;
+  const rev = engine.getSchemaRevision();
+  let entry = cachedRulePaths.get(engine);
+  if (!entry || entry.rev !== rev) {
+    const paths = new Set<string>();
+    for (const [key, field] of Object.entries(engine.getSchema())) {
+      if (field.rule !== undefined) paths.add(key);
+    }
+    entry = { rev, paths };
+    cachedRulePaths.set(engine, entry);
+  }
+  return entry.paths.has(path);
 }
 
 function normalizeUiOptions(
@@ -96,7 +117,10 @@ export function WtField({
   }
 
   const uiField = resolveUiField(path);
-  const type = typeProp ?? (uiField?.type as WtFieldType | undefined) ?? 'text';
+  const hasRule =
+    uiField !== undefined ? Boolean(uiField.rule) : enginePathHasRule(rawEngine, path);
+  const resolvedType = typeProp ?? (uiField?.type as WtFieldType | undefined) ?? 'text';
+  const type: WtFieldType | (string & {}) = hasRule ? 'computed' : resolvedType;
   const label =
     labelProp ??
     (uiField && textResolver?.label ? textResolver.label(path, uiField) : undefined) ??
@@ -105,6 +129,7 @@ export function WtField({
     hintProp ??
     (uiField && textResolver?.hint ? textResolver.hint(path, uiField) : undefined) ??
     uiField?.ui?.hint;
+  const placeholder = rest.placeholder ?? uiField?.ui?.placeholder;
   const rawOptions = optionsProp ?? normalizeUiOptions(uiField?.ui?.options);
   const resolveOption = textResolver?.option;
   const options =
@@ -115,16 +140,70 @@ export function WtField({
         }))
       : rawOptions;
   const isRequired =
-    uiField?.validations?.some(
-      (v) =>
-        v.rule.trim() === ValidationRuleName.Required ||
-        v.rule.trim() === ValidationRuleName.RequiredTrue,
-    ) ?? false;
+    uiField?.validations?.some((v) => {
+      const ruleName = v.rule.trim();
+      if (type === 'checkbox') {
+        return ruleName === ValidationRuleName.RequiredTrue;
+      }
+      return (
+        ruleName === ValidationRuleName.Required || ruleName === ValidationRuleName.RequiredTrue
+      );
+    }) ?? false;
 
   const field = useWtField(rawEngine, path, validation);
   const generatedId = useId();
-  const [interacted, setInteracted] = useState(false);
-  const [rawDraft, setRawDraft] = useState<string | null>(null);
+  const [localState, setLocalState] = useState<{
+    readonly path: string;
+    readonly visible: boolean;
+    readonly value: typeof field.value;
+    readonly interacted: boolean;
+    readonly rawDraft: string | null;
+  }>({
+    path,
+    visible: field.visible,
+    value: field.value,
+    interacted: false,
+    rawDraft: null,
+  });
+
+  let interacted = localState.interacted;
+  let rawDraft = localState.rawDraft;
+  if (localState.path !== path || localState.visible !== field.visible) {
+    interacted = false;
+    rawDraft = null;
+    setLocalState({
+      path,
+      visible: field.visible,
+      value: field.value,
+      interacted: false,
+      rawDraft: null,
+    });
+  } else if (!Object.is(localState.value, field.value)) {
+    const draftMatchesNextValue =
+      rawDraft !== null &&
+      type === 'number' &&
+      ((rawDraft === '' && (field.value === null || field.value === undefined)) ||
+        (rawDraft.trim() !== '' &&
+          typeof field.value === 'number' &&
+          Number.isFinite(Number(rawDraft)) &&
+          Number(rawDraft) === field.value));
+    const nextDraft = draftMatchesNextValue ? rawDraft : null;
+    rawDraft = nextDraft;
+    setLocalState({
+      path,
+      visible: field.visible,
+      value: field.value,
+      interacted,
+      rawDraft: nextDraft,
+    });
+  }
+
+  const setInteracted = (next: boolean) => {
+    setLocalState((prev) => (prev.interacted === next ? prev : { ...prev, interacted: next }));
+  };
+  const setRawDraft = (next: string | null) => {
+    setLocalState((prev) => (prev.rawDraft === next ? prev : { ...prev, rawDraft: next }));
+  };
 
   if (!field.visible) return null;
 
@@ -139,8 +218,27 @@ export function WtField({
     engineCtx?.renderers?.[type];
 
   if (CustomRenderer) {
-    const resolvedField =
-      resolvedError === field.error ? field : { ...field, error: resolvedError };
+    const resolvedField: UseWtFieldResult =
+      resolvedError === field.error
+        ? field
+        : (Object.defineProperties(
+            {
+              value: field.value,
+              setValue: field.setValue,
+              visible: field.visible,
+              validation: field.validation,
+              error: resolvedError,
+              getExplanation: field.getExplanation,
+            },
+            {
+              explanation: {
+                enumerable: true,
+                get() {
+                  return field.explanation;
+                },
+              },
+            },
+          ) as UseWtFieldResult);
     const customProps = {
       path,
       field: resolvedField,
@@ -179,6 +277,8 @@ export function WtField({
     error: resolvedError,
   };
 
+  const mergedRest = placeholder !== undefined ? { ...rest, placeholder } : rest;
+
   if (type === 'checkbox') {
     return (
       <WtCheckboxField
@@ -188,40 +288,81 @@ export function WtField({
         onValueChange={field.setValue}
         onInteract={onInteract}
         onBlur={onBlur}
-        rest={rest}
+        rest={mergedRest}
       />
     );
   }
 
   if (type === 'computed') {
-    return <WtComputedField {...common} value={field.value} path={path} />;
+    const {
+      disabled: _disabled,
+      readOnly: _readOnly,
+      required: _required,
+      placeholder: _placeholder,
+      ...outputRest
+    } = mergedRest;
+    return (
+      <WtComputedField
+        {...common}
+        value={field.value}
+        path={path}
+        rest={outputRest as unknown as NonNullable<Parameters<typeof WtComputedField>[0]['rest']>}
+      />
+    );
   }
 
   if (type === 'textarea') {
+    const { disabled, readOnly, required: _required, ...textareaRest } = mergedRest;
     return (
       <WtTextareaField
         {...common}
         value={field.value}
         rows={rows}
-        disabled={rest.disabled}
-        readOnly={rest.readOnly}
+        disabled={disabled}
+        readOnly={readOnly}
         onValueChange={field.setValue}
         onInteract={onInteract}
         onBlur={onBlur}
+        rest={textareaRest as unknown as NonNullable<Parameters<typeof WtTextareaField>[0]['rest']>}
       />
     );
   }
 
   if (type === 'select') {
+    const { disabled, required: _required, ...selectRest } = mergedRest;
     return (
       <WtSelectField
         {...common}
         value={field.value}
         options={options}
-        disabled={rest.disabled}
+        disabled={disabled}
         onValueChange={field.setValue}
         onInteract={onInteract}
         onBlur={onBlur}
+        rest={selectRest as unknown as NonNullable<Parameters<typeof WtSelectField>[0]['rest']>}
+      />
+    );
+  }
+
+  if (type === 'radio') {
+    const {
+      disabled,
+      name,
+      required: _required,
+      placeholder: _placeholder,
+      ...radioRest
+    } = mergedRest;
+    return (
+      <WtRadioField
+        {...common}
+        name={name}
+        value={field.value}
+        options={options}
+        disabled={disabled}
+        onValueChange={field.setValue}
+        onInteract={onInteract}
+        onBlur={onBlur}
+        rest={radioRest as unknown as NonNullable<Parameters<typeof WtRadioField>[0]['rest']>}
       />
     );
   }
@@ -236,7 +377,7 @@ export function WtField({
       onRawDraftChange={setRawDraft}
       onInteract={onInteract}
       onBlur={onBlur}
-      rest={rest}
+      rest={mergedRest}
     />
   );
 }

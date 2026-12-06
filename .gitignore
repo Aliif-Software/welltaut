@@ -204,10 +204,9 @@ packages/*/dist/
 packages/*/build/
 packages/*/coverage/
 packages/*/CHANGELOG.md
+packages/*/LICENSE
 
 # Adapter build outputs
-packages/angular-adapter/dist/
-packages/react-adapter/dist/
 packages/core/dist/
 
 # E2E test artifacts

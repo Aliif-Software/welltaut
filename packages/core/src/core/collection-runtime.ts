@@ -10,7 +10,7 @@ import type {
   IBlackboard,
   RemoveItemCommand,
 } from './model';
-import type { TransactionCoordinator } from './transaction';
+import { setOwnProperty, type TransactionCoordinator } from './transaction';
 import type { CompiledField } from './visibility-runtime';
 
 /** Next free index for `collectionPath[i].…` entries in the schema. */
@@ -91,7 +91,9 @@ export function collectCollectionWildcardKeys(
   if (collectionPath !== normalizedRoot) {
     keys.push(`${collectionPath}[*]`);
   }
-  const collectionField = schema[collectionPath];
+  const collectionField = Object.hasOwn(schema, collectionPath)
+    ? schema[collectionPath]
+    : undefined;
   const itemSchema = collectionField?.collection?.itemSchema;
   if (!itemSchema) return keys;
 
@@ -126,8 +128,10 @@ export function executeAppendCollectionItem(
   explicitIndex?: number,
   useIncrementalWildcards: boolean = false,
   onRowMaterialized?: (index: number) => void,
+  wildcardConcretePaths?: ReadonlyMap<string, ReadonlySet<string>>,
+  onPathInserted?: (path: string) => void,
 ): { index: number; paths: string[] } {
-  const collectionField = schema[command.path];
+  const collectionField = Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
   if (!collectionField?.collection?.itemSchema) {
     throw new WtProtocolError(
       ErrorCode.CompileInvalidMetadata,
@@ -139,19 +143,32 @@ export function executeAppendCollectionItem(
   const itemSchema = collectionField.collection.itemSchema;
   const overrides = command.payload || {};
 
+  for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
+    if (fieldDef.group === true && Object.hasOwn(overrides, fieldName)) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        `Cannot write scalar override to object group field "${command.path}[${nextIndex}].${fieldName}"`,
+      );
+    }
+  }
+
   const newFields: Array<{ path: string; field: WtField }> = [];
   for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
     const itemPath = `${command.path}[${nextIndex}].${fieldName}`;
     // Keep field.value as the schema default so Reset and importState() do not treat creation overrides as schema defaults.
     const newField: WtField = { ...fieldDef };
 
-    schema[itemPath] = newField;
+    setOwnProperty(schema, itemPath, newField);
+    onPathInserted?.(itemPath);
     newFields.push({ path: itemPath, field: newField });
   }
 
   for (const { path, field } of newFields) {
     const fieldName = path.slice(`${command.path}[${nextIndex}].`.length);
-    const initialOverride = Object.hasOwn(overrides, fieldName) ? overrides[fieldName] : undefined;
+    const initialOverride =
+      field.collection === undefined && Object.hasOwn(overrides, fieldName)
+        ? overrides[fieldName]
+        : undefined;
     compileField(path, field, initialOverride);
   }
 
@@ -161,16 +178,24 @@ export function executeAppendCollectionItem(
       const wildcardPath = path.replace(/\[\d+\]/g, '[*]');
       dependencyGraph.addWildcardEdge(wildcardPath, path);
     }
+    if (wildcardConcretePaths) {
+      for (const path of newPaths) {
+        dependencyGraph.wireWildcardEdgesForTarget(path, wildcardConcretePaths);
+      }
+    }
   } else {
     syncCollectionWildcards(schema, dependencyGraph, command.path);
   }
 
   onRowMaterialized?.(nextIndex);
 
-  for (const path of newPaths) {
-    const compiled = compiledFields.get(path);
-    if (compiled?.ruleAST?.ok) {
-      recomputeField(path);
+  const computedNewPaths = newPaths.filter((path) => compiledFields.get(path)?.ruleAST?.ok);
+  if (computedNewPaths.length > 0) {
+    const computedSet = new Set(computedNewPaths);
+    for (const path of dependencyGraph.getExecutionPlan(computedNewPaths)) {
+      if (computedSet.has(path)) {
+        recomputeField(path);
+      }
     }
   }
 
@@ -195,17 +220,31 @@ export function collectCollectionRowPaths(
   index: number,
   rowRegistry?: CollectionRowRegistry,
 ): string[] {
-  const itemSchema = schema[collectionPath]?.collection?.itemSchema;
+  const itemSchema = Object.hasOwn(schema, collectionPath)
+    ? schema[collectionPath]?.collection?.itemSchema
+    : undefined;
   if (!itemSchema) return [];
 
   const paths: string[] = [];
+  const seen = new Set<string>();
   const nestedCollections: string[] = [];
   for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
     const itemPath = `${collectionPath}[${index}].${fieldName}`;
-    if (!(itemPath in schema)) continue;
+    if (!Object.hasOwn(schema, itemPath)) continue;
     paths.push(itemPath);
+    seen.add(itemPath);
     if (fieldDef.collection?.itemSchema) {
       nestedCollections.push(itemPath);
+    }
+  }
+
+  const rowPrefix = `${collectionPath}[${index}].`;
+  if (rowRegistry?.hasAdHocPatchedPaths(rowPrefix)) {
+    for (const path of Object.keys(schema)) {
+      if (path.startsWith(rowPrefix) && !seen.has(path)) {
+        paths.push(path);
+        seen.add(path);
+      }
     }
   }
 
@@ -216,17 +255,26 @@ export function collectCollectionRowPaths(
   if (rowRegistry) {
     for (const nestedPath of nestedCollections) {
       for (const row of rowRegistry.getRows(nestedPath)) {
-        paths.push(...collectCollectionRowPaths(schema, nestedPath, row.index, rowRegistry));
+        for (const descPath of collectCollectionRowPaths(
+          schema,
+          nestedPath,
+          row.index,
+          rowRegistry,
+        )) {
+          if (!seen.has(descPath)) {
+            paths.push(descPath);
+            seen.add(descPath);
+          }
+        }
       }
     }
     return paths;
   }
 
-  const rowPrefix = `${collectionPath}[${index}].`;
-  const directSet = new Set(paths);
   for (const path of Object.keys(schema)) {
-    if (path.startsWith(rowPrefix) && !directSet.has(path)) {
+    if (path.startsWith(rowPrefix) && !seen.has(path)) {
       paths.push(path);
+      seen.add(path);
     }
   }
   return paths;
@@ -246,7 +294,7 @@ export function executeRemoveCollectionItem(
   useIncrementalWildcards: boolean = false,
   preCollectedPaths?: readonly string[],
 ): string[] {
-  const collectionField = schema[command.path];
+  const collectionField = Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
   if (!collectionField?.collection?.itemSchema) {
     throw new WtProtocolError(
       ErrorCode.CompileInvalidMetadata,
@@ -259,7 +307,7 @@ export function executeRemoveCollectionItem(
   const removedPaths: string[] = [];
 
   for (const itemPath of targetPaths) {
-    if (!(itemPath in schema)) continue;
+    if (!Object.hasOwn(schema, itemPath)) continue;
     removedPaths.push(itemPath);
     dependencyGraph.unregister(itemPath);
     compiledFields.delete(itemPath);
@@ -300,13 +348,28 @@ export class CollectionRowRegistry {
   private rows = new Map<string, Map<string, number>>();
   private maxIndex = new Map<string, number>();
   private readonly cache = new Map<string, readonly CollectionRowEntry[]>();
+  private readonly adHocRowPrefixes = new Set<string>();
   private rowKeySeq = 0;
 
   clear(): void {
     this.rows.clear();
     this.maxIndex.clear();
     this.cache.clear();
+    this.adHocRowPrefixes.clear();
     this.rowKeySeq = 0;
+  }
+
+  markAdHocRowPrefix(rowPrefix: string): void {
+    this.adHocRowPrefixes.add(rowPrefix);
+  }
+
+  hasAdHocPatchedPaths(rowPrefix: string): boolean {
+    if (this.adHocRowPrefixes.size === 0) return false;
+    if (this.adHocRowPrefixes.has(rowPrefix)) return true;
+    for (const prefix of this.adHocRowPrefixes) {
+      if (prefix.startsWith(rowPrefix)) return true;
+    }
+    return false;
   }
 
   getRowKeySeq(): number {
@@ -507,7 +570,11 @@ export class CollectionRowRegistry {
     for (const collectionPath of this.rows.keys()) {
       const rows = this.getRows(collectionPath);
       if (rows.length > 0) {
-        result[collectionPath] = rows.map((row) => ({ key: row.key, index: row.index }));
+        setOwnProperty(
+          result,
+          collectionPath,
+          rows.map((row) => ({ key: row.key, index: row.index })),
+        );
       }
     }
     return result;
@@ -529,27 +596,77 @@ export class CollectionRowRegistry {
       return;
     }
 
-    this.rows.clear();
-    this.maxIndex.clear();
     let maxSeq = 0;
+    const pendingRows = new Map<string, Map<string, number>>();
     for (const [collectionPath, entries] of Object.entries(rows)) {
+      if (!Array.isArray(entries)) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          `Invalid imported rowKeys for collection "${collectionPath}": expected an array`,
+        );
+      }
       const validIndices = this.isEmptyItemSchemaCollection(schema, collectionPath)
         ? new Set(
-            entries.filter((e) => Number.isInteger(e.index) && e.index >= 0).map((e) => e.index),
+            entries
+              .filter(
+                (e) =>
+                  typeof e === 'object' &&
+                  e !== null &&
+                  Number.isSafeInteger(e.index) &&
+                  e.index >= 0,
+              )
+              .map((e) => e.index),
           )
         : new Set(listCollectionIndices(schema, collectionPath));
       const rowMap = new Map<string, number>();
       const seenIndices = new Set<number>();
       for (const entry of entries) {
+        if (
+          typeof entry !== 'object' ||
+          entry === null ||
+          typeof entry.key !== 'string' ||
+          entry.key.length === 0 ||
+          !Number.isSafeInteger(entry.index) ||
+          entry.index < 0
+        ) {
+          throw new WtProtocolError(
+            ErrorCode.InvalidCommand,
+            `Invalid imported rowKey entry for collection "${collectionPath}"`,
+          );
+        }
+        if (rowMap.has(entry.key)) {
+          throw new WtProtocolError(
+            ErrorCode.InvalidCommand,
+            `Duplicate imported rowKey "${entry.key}" in collection "${collectionPath}"`,
+          );
+        }
+        const match = entry.key.match(/#(\d+)$/);
+        if (match?.[1]) {
+          const seq = Number(match[1]);
+          if (
+            match[1].length > 16 ||
+            !Number.isSafeInteger(seq) ||
+            seq >= Number.MAX_SAFE_INTEGER
+          ) {
+            throw new WtProtocolError(
+              ErrorCode.InvalidCommand,
+              `Imported rowKey "${entry.key}" sequence exceeds safe integer range`,
+            );
+          }
+          maxSeq = Math.max(maxSeq, seq);
+        }
         if (!validIndices.has(entry.index) || seenIndices.has(entry.index)) continue;
         rowMap.set(entry.key, entry.index);
         seenIndices.add(entry.index);
-        const match = entry.key.match(/#(\d+)$/);
-        if (match?.[1]) maxSeq = Math.max(maxSeq, Number(match[1]));
       }
       if (rowMap.size > 0) {
-        this.rows.set(collectionPath, rowMap);
+        pendingRows.set(collectionPath, rowMap);
       }
+    }
+    this.rows.clear();
+    this.maxIndex.clear();
+    for (const [collectionPath, rowMap] of pendingRows) {
+      this.rows.set(collectionPath, rowMap);
     }
     this.rowKeySeq = Math.max(this.rowKeySeq, maxSeq);
     this.reconcileAll(schema);
@@ -607,20 +724,37 @@ export class CollectionRowRegistry {
     return new Map(this.maxIndex);
   }
 
+  cloneAdHocRowPrefixes(): Set<string> {
+    return new Set(this.adHocRowPrefixes);
+  }
+
   restoreFromBackup(
     rows: ReadonlyMap<string, ReadonlyMap<string, number>>,
     maxIndex: ReadonlyMap<string, number>,
     rowKeySeq: number,
+    adHocRowPrefixes?: ReadonlySet<string>,
   ): void {
     this.rows = new Map(
       Array.from(rows.entries(), ([collectionPath, entries]) => [collectionPath, new Map(entries)]),
     );
     this.maxIndex = new Map(maxIndex);
+    this.adHocRowPrefixes.clear();
+    if (adHocRowPrefixes) {
+      for (const prefix of adHocRowPrefixes) {
+        this.adHocRowPrefixes.add(prefix);
+      }
+    }
     this.cache.clear();
     this.rowKeySeq = rowKeySeq;
   }
 
   private nextRowKey(collectionPath: string): string {
+    if (!Number.isSafeInteger(this.rowKeySeq) || this.rowKeySeq >= Number.MAX_SAFE_INTEGER) {
+      throw new WtProtocolError(
+        ErrorCode.CollectionLimitExceeded,
+        'Collection row key sequence exceeded maximum safe integer',
+      );
+    }
     this.rowKeySeq += 1;
     return `${collectionPath}#${this.rowKeySeq}`;
   }
@@ -636,7 +770,9 @@ export class CollectionRowRegistry {
   }
 
   private isEmptyItemSchemaCollection(schema: WtSchema, collectionPath: string): boolean {
-    const itemSchema = schema[collectionPath]?.collection?.itemSchema;
+    const itemSchema = Object.hasOwn(schema, collectionPath)
+      ? schema[collectionPath]?.collection?.itemSchema
+      : undefined;
     return itemSchema !== undefined && Object.keys(itemSchema).length === 0;
   }
 

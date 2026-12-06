@@ -7,7 +7,11 @@ import {
   type IFunctionRegistryView,
 } from '../core/model';
 import { FunctionRegistry } from '../core/registry';
-import { canonicalizeSingleDependency, isRuntimeScopedBinding } from '../core/schema-validator';
+import {
+  canonicalizeSingleDependency,
+  isRuntimeScopedBinding,
+  resolveDependencyInSchema,
+} from '../core/schema-validator';
 import {
   DependencyGraph,
   extractCalledFunctions,
@@ -49,6 +53,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
   const fieldPaths = new Set(Object.keys(schema));
   const referenced = new Set<string>();
 
+  const visitedItemSchemas = new Set<object>();
   for (const [path, field] of Object.entries(schema)) {
     lintField(
       path,
@@ -61,7 +66,17 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
       issues,
       schema,
       options?.defaultPrecision,
+      visitedItemSchemas,
     );
+  }
+
+  // Expand dynamic wildcard edges for concrete collection paths so wildcard cycles are caught.
+  for (const path of fieldPaths) {
+    if (!path.includes('[')) continue;
+    const normalized = path.replace(/\[\d+\]/g, '[*]');
+    if (normalized !== path) {
+      dependencyGraph.addWildcardEdge(normalized, path);
+    }
   }
 
   const cycles = dependencyGraph.detectCycles();
@@ -79,7 +94,10 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
     if (!field) continue;
     const isInput = field.value !== undefined && !field.rule;
     const isCollection = !!field.collection;
-    if (!isInput && !isCollection && !referenced.has(path) && field.rule) {
+    const isGroup = field.group === true;
+    const normalized = path.includes('[') ? path.replace(/\[\d+\]/g, '[*]') : path;
+    const isReferenced = referenced.has(path) || referenced.has(normalized);
+    if (!isInput && !isCollection && !isGroup && !isReferenced && field.rule) {
       issues.push({
         severity: 'info',
         code: SchemaLintCode.UnusedComputed,
@@ -200,6 +218,7 @@ function lintField(
   issues: SchemaLintIssue[],
   schema: WtSchema,
   defaultPrecision: PrecisionMode | undefined,
+  visitedItemSchemas: Set<object>,
 ): void {
   const allDeps: string[] = [];
   lintCollectionAndRedundantValue(path, field, issues);
@@ -272,91 +291,240 @@ function lintField(
   }
 
   dependencyGraph.register(path, allDeps);
-  lintValidations(path, field, parser, registry, issues);
+  lintValidations(path, field, parser, registry, issues, referenced, schema);
 
   if (field.collection?.itemSchema) {
-    lintCollectionItemSchema(
-      path,
-      field.collection.itemSchema,
+    const ancestorSchemas: Array<{
+      readonly prefix: string;
+      readonly fields: Record<string, WtField>;
+    }> = [];
+    for (const match of path.matchAll(/\[(\d+)\]/g)) {
+      if (match.index === undefined) continue;
+      const collectionRoot = path.slice(0, match.index);
+      const normalizedRoot = collectionRoot.replace(/\[\d+\]/g, '[*]');
+      const directFields = Object.hasOwn(schema, collectionRoot)
+        ? schema[collectionRoot]?.collection?.itemSchema
+        : undefined;
+      const rootFields =
+        directFields ??
+        (Object.hasOwn(schema, normalizedRoot)
+          ? schema[normalizedRoot]?.collection?.itemSchema
+          : undefined);
+      const nestedFromPrev =
+        rootFields ??
+        (() => {
+          const prev = ancestorSchemas[ancestorSchemas.length - 1];
+          if (!prev) return undefined;
+          const relPrefix = `${prev.prefix}.`;
+          if (!collectionRoot.startsWith(relPrefix)) return undefined;
+          const relName = collectionRoot.slice(relPrefix.length);
+          return Object.hasOwn(prev.fields, relName)
+            ? prev.fields[relName]?.collection?.itemSchema
+            : undefined;
+        })();
+      if (nestedFromPrev) {
+        ancestorSchemas.push({
+          prefix: path.slice(0, match.index + match[0].length),
+          fields: nestedFromPrev,
+        });
+      }
+    }
+    lintCollectionItemSchema({
+      collectionPath: path,
+      itemSchema: field.collection.itemSchema,
+      ancestorSchemas,
+      rootSchema: schema,
+      fieldPaths,
+      referenced,
+      dependencyGraph,
       parser,
       registry,
       issues,
       defaultPrecision,
-    );
+      visited: visitedItemSchemas,
+    });
   }
 }
 
-function lintCollectionItemSchema(
-  collectionPath: string,
-  itemSchema: Record<string, WtField>,
-  parser: Parser,
-  registry: IFunctionRegistryView,
-  issues: SchemaLintIssue[],
-  defaultPrecision: PrecisionMode | undefined,
-): void {
-  for (const [itemKey, itemField] of Object.entries(itemSchema)) {
-    const itemPath = `${collectionPath}[*].${itemKey}`;
-    lintCollectionAndRedundantValue(itemPath, itemField, issues);
+function resolveItemSchemaDep(params: {
+  readonly dep: string;
+  readonly collectionPath: string;
+  readonly itemSchema: Record<string, WtField>;
+  readonly ancestorSchemas: ReadonlyArray<{
+    readonly prefix: string;
+    readonly fields: Record<string, WtField>;
+  }>;
+  readonly rootSchema: WtSchema;
+  readonly fieldPaths: Set<string>;
+}): string | null {
+  const { dep, collectionPath, itemSchema, ancestorSchemas, rootSchema, fieldPaths } = params;
+  const parentMatch = dep.match(/^\$parent(\d*)\.(.+)$/);
+  if (parentMatch?.[2]) {
+    const level = parentMatch[1] ? Number(parentMatch[1]) : 1;
+    const ancestor = ancestorSchemas[ancestorSchemas.length - level];
+    if (!ancestor) return null;
+    const tail = parentMatch[2];
+    if (Object.hasOwn(ancestor.fields, tail) || resolveDependencyInSchema(tail, ancestor.fields)) {
+      return `${ancestor.prefix}.${tail}`;
+    }
+    return null;
+  }
 
-    if (itemField.rule !== undefined) {
-      if (itemField.rule.trim() === '') {
-        issues.push({
-          severity: 'error',
-          code: SchemaLintCode.EmptyRule,
-          path: itemPath,
-          message: `Empty rule on collection item field "${itemKey}"`,
-        });
-      } else {
-        const parseResult = parser.parse(itemField.rule);
-        if (!parseResult.ok) {
+  if (Object.hasOwn(itemSchema, dep) || resolveDependencyInSchema(dep, itemSchema)) {
+    return `${collectionPath}[*].${dep}`;
+  }
+  if (resolvesDependency(dep, rootSchema, fieldPaths)) {
+    return dep;
+  }
+  return null;
+}
+
+function lintCollectionItemSchema(params: {
+  readonly collectionPath: string;
+  readonly itemSchema: Record<string, WtField>;
+  readonly ancestorSchemas: ReadonlyArray<{
+    readonly prefix: string;
+    readonly fields: Record<string, WtField>;
+  }>;
+  readonly rootSchema: WtSchema;
+  readonly fieldPaths: Set<string>;
+  readonly referenced: Set<string>;
+  readonly dependencyGraph: DependencyGraph;
+  readonly parser: Parser;
+  readonly registry: IFunctionRegistryView;
+  readonly issues: SchemaLintIssue[];
+  readonly defaultPrecision: PrecisionMode | undefined;
+  readonly visited: Set<object>;
+}): void {
+  const {
+    collectionPath,
+    itemSchema,
+    ancestorSchemas,
+    rootSchema,
+    fieldPaths,
+    referenced,
+    dependencyGraph,
+    parser,
+    registry,
+    issues,
+    defaultPrecision,
+    visited,
+  } = params;
+  if (visited.has(itemSchema)) return;
+  visited.add(itemSchema);
+
+  try {
+    for (const [itemKey, itemField] of Object.entries(itemSchema)) {
+      const itemPath = `${collectionPath}[*].${itemKey}`;
+      const itemDeps: string[] = [];
+      lintCollectionAndRedundantValue(itemPath, itemField, issues);
+
+      const recordItemExprDeps = (
+        ast: ASTNode,
+        expressionKind: 'Rule' | 'Visibility rule',
+      ): void => {
+        for (const dep of extractDependencies(ast)) {
+          if (isRuntimeScopedBinding(dep)) continue;
+          const resolved = resolveItemSchemaDep({
+            dep,
+            collectionPath,
+            itemSchema,
+            ancestorSchemas,
+            rootSchema,
+            fieldPaths,
+          });
+          if (resolved === null) {
+            issues.push({
+              severity: 'error',
+              code: SchemaLintCode.UndefinedDependency,
+              path: itemPath,
+              message: `${expressionKind} at "${itemPath}" references undefined identifier "${dep}"`,
+            });
+            continue;
+          }
+          itemDeps.push(resolved);
+          referenced.add(resolved);
+          referenced.add(resolved.replace(/\[\d+\]/g, '[*]'));
+        }
+      };
+
+      if (itemField.rule !== undefined) {
+        if (itemField.rule.trim() === '') {
           issues.push({
             severity: 'error',
-            code: SchemaLintCode.InvalidRuleSyntax,
+            code: SchemaLintCode.EmptyRule,
             path: itemPath,
-            message: `Invalid rule at "${itemPath}": ${parseResult.error.message}`,
+            message: `Empty rule on collection item field "${itemKey}"`,
           });
         } else {
-          lintImpureCalls(parseResult.node, itemPath, 'Rule', registry, issues);
-          lintNonDecimalRound(parseResult.node, itemPath, itemField, defaultPrecision, issues);
+          const parseResult = parser.parse(itemField.rule);
+          if (!parseResult.ok) {
+            issues.push({
+              severity: 'error',
+              code: SchemaLintCode.InvalidRuleSyntax,
+              path: itemPath,
+              message: `Invalid rule at "${itemPath}": ${parseResult.error.message}`,
+            });
+          } else {
+            lintImpureCalls(parseResult.node, itemPath, 'Rule', registry, issues);
+            lintNonDecimalRound(parseResult.node, itemPath, itemField, defaultPrecision, issues);
+            recordItemExprDeps(parseResult.node, 'Rule');
+          }
         }
       }
-    }
 
-    if (itemField.visibility?.rule !== undefined) {
-      if (itemField.visibility.rule.trim() === '') {
-        issues.push({
-          severity: 'error',
-          code: SchemaLintCode.EmptyVisibility,
-          path: itemPath,
-          message: `Empty visibility rule at "${itemPath}"`,
-        });
-      } else {
-        const parseResult = parser.parse(itemField.visibility.rule);
-        if (!parseResult.ok) {
+      if (itemField.visibility?.rule !== undefined) {
+        if (itemField.visibility.rule.trim() === '') {
           issues.push({
             severity: 'error',
-            code: SchemaLintCode.InvalidVisibilitySyntax,
+            code: SchemaLintCode.EmptyVisibility,
             path: itemPath,
-            message: `Invalid visibility at "${itemPath}": ${parseResult.error.message}`,
+            message: `Empty visibility rule at "${itemPath}"`,
           });
         } else {
-          lintImpureCalls(parseResult.node, itemPath, 'Visibility rule', registry, issues);
+          const parseResult = parser.parse(itemField.visibility.rule);
+          if (!parseResult.ok) {
+            issues.push({
+              severity: 'error',
+              code: SchemaLintCode.InvalidVisibilitySyntax,
+              path: itemPath,
+              message: `Invalid visibility at "${itemPath}": ${parseResult.error.message}`,
+            });
+          } else {
+            lintImpureCalls(parseResult.node, itemPath, 'Visibility rule', registry, issues);
+            recordItemExprDeps(parseResult.node, 'Visibility rule');
+          }
         }
       }
-    }
 
-    lintValidations(itemPath, itemField, parser, registry, issues);
+      if (itemDeps.length > 0) {
+        dependencyGraph.register(itemPath, itemDeps);
+      }
 
-    if (itemField.collection?.itemSchema) {
-      lintCollectionItemSchema(
-        itemPath,
-        itemField.collection.itemSchema,
-        parser,
-        registry,
-        issues,
-        defaultPrecision,
-      );
+      lintValidations(itemPath, itemField, parser, registry, issues, referenced, rootSchema);
+
+      if (itemField.collection?.itemSchema) {
+        lintCollectionItemSchema({
+          collectionPath: itemPath,
+          itemSchema: itemField.collection.itemSchema,
+          ancestorSchemas: [
+            ...ancestorSchemas,
+            { prefix: `${collectionPath}[*]`, fields: itemSchema },
+          ],
+          rootSchema,
+          fieldPaths,
+          referenced,
+          dependencyGraph,
+          parser,
+          registry,
+          issues,
+          defaultPrecision,
+          visited,
+        });
+      }
     }
+  } finally {
+    visited.delete(itemSchema);
   }
 }
 
@@ -366,8 +534,13 @@ function lintValidations(
   parser: Parser,
   registry: IFunctionRegistryView,
   issues: SchemaLintIssue[],
+  referenced: Set<string>,
+  schema: WtSchema,
 ): void {
   if (!field.validations) return;
+  const indices = [...path.matchAll(/\[(\d+)\]/g)];
+  const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
+  const itemPrefix = itemMatch?.[1];
   for (let index = 0; index < field.validations.length; index += 1) {
     const v = field.validations[index];
     if (!v) continue;
@@ -397,6 +570,15 @@ function lintValidations(
       });
     } else {
       lintImpureCalls(parseResult.node, path, `Validation rule #${index + 1}`, registry, issues);
+      for (const dep of extractDependencies(parseResult.node)) {
+        if (isRuntimeScopedBinding(dep)) continue;
+        if (dep === 'value' && !Object.hasOwn(schema, 'value')) continue;
+        const resolved = itemPrefix
+          ? canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema)
+          : dep;
+        referenced.add(resolved);
+        referenced.add(resolved.replace(/\[\d+\]/g, '[*]'));
+      }
     }
   }
 }
@@ -405,26 +587,5 @@ function resolvesDependency(dep: string, schema: WtSchema, fieldPaths: Set<strin
   if (fieldPaths.has(dep)) return true;
   const normalized = dep.replace(/\[\d+\]/g, '[*]');
   if (fieldPaths.has(normalized)) return true;
-
-  let fields: Record<string, WtField> = schema;
-  const parts = dep.split('.');
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (part === undefined) return false;
-    const collectionMatch = part.match(/^(.+)\[(?:\*|\d+)\]$/);
-    if (collectionMatch) {
-      const collectionName = collectionMatch[1];
-      if (!collectionName) return false;
-      const collectionField = fields[collectionName];
-      if (!collectionField?.collection?.itemSchema) return false;
-      fields = collectionField.collection.itemSchema;
-      continue;
-    }
-    const field = fields[part];
-    if (!field) return false;
-    if (i === parts.length - 1) return true;
-    if (!field.collection?.itemSchema) return false;
-    fields = field.collection.itemSchema;
-  }
-  return true;
+  return resolveDependencyInSchema(dep, schema);
 }

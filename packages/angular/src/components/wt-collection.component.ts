@@ -1,4 +1,12 @@
-import { Component, ChangeDetectionStrategy, computed, inject, input, signal } from '@angular/core';
+import {
+  Component,
+  ChangeDetectionStrategy,
+  computed,
+  forwardRef,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import type { EngineValue } from '@welltaut/core';
 
 import { WtFieldType } from '../constants';
@@ -6,6 +14,7 @@ import { NgWtField, NgWtSchema } from '../schema-transform';
 import { WtEngineService } from '../services/wt-engine.service';
 import { WtFormService, WtSignalForm } from '../services/wt-form.service';
 import { WtFieldComponent } from './wt-field.component';
+import { WtNodeComponent } from './wt-node.component';
 
 interface CollectionItem {
   engineIndex: number;
@@ -15,7 +24,7 @@ interface CollectionItem {
 @Component({
   selector: 'wt-collection',
   standalone: true,
-  imports: [WtFieldComponent],
+  imports: [WtFieldComponent, forwardRef(() => WtNodeComponent)],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (resolvedField()) {
@@ -61,7 +70,18 @@ interface CollectionItem {
                     </td>
                     @for (key of itemFieldKeys(); track key) {
                       <td class="wt-collection-cell">
-                        <wt-field [fieldName]="getRowFieldPath(item.key, key)" [hideLabel]="true" />
+                        @if (isNestedItemField(key)) {
+                          <wt-node
+                            [path]="getRowFieldPath(item.key, key)"
+                            [field]="getItemField(key)"
+                            [hideLabel]="true"
+                          />
+                        } @else {
+                          <wt-field
+                            [fieldName]="getRowFieldPath(item.key, key)"
+                            [hideLabel]="true"
+                          />
+                        }
                       </td>
                     }
                     <td class="wt-collection-remove-cell">
@@ -161,9 +181,10 @@ export class WtCollectionComponent {
   private readonly requestedPage = signal(0);
 
   /** Explicit input wins; otherwise resolve the collection from the authoring schema. */
-  readonly resolvedField = computed(
-    () => this.field() ?? this.formService.resolveField(this.collectionPath()),
-  );
+  readonly resolvedField = computed(() => {
+    this.formService.schemaVersion();
+    return this.field() ?? this.formService.resolveField(this.collectionPath());
+  });
 
   readonly items = computed<CollectionItem[]>(() => {
     const path = this.collectionPath();
@@ -217,19 +238,44 @@ export class WtCollectionComponent {
     return resolved && typeof resolved === 'object' ? resolved : undefined;
   }
 
+  isNestedItemField(key: string): boolean {
+    const field = this.getItemField(key);
+    return Boolean(
+      field &&
+      (field.type === WtFieldType.Object ||
+        field.fields ||
+        field.type === WtFieldType.Collection ||
+        field.collection),
+    );
+  }
+
   addItem(): void {
     const schema = this.resolveItemSchema();
     const defaults: Record<string, EngineValue> = {};
     if (schema) {
-      for (const [key, field] of Object.entries(schema.fields)) {
-        if (field.rule || field.type === WtFieldType.Collection || field.collection) continue;
-        const defaultValue = this.defaultItemValue(field);
-        if (defaultValue !== undefined) {
-          defaults[key] = defaultValue;
-        }
-      }
+      this.collectDefaultItemValues(schema.fields, '', defaults);
     }
     this.engineService.appendItem(this.collectionPath(), defaults);
+  }
+
+  private collectDefaultItemValues(
+    fields: Record<string, NgWtField>,
+    prefix: string,
+    defaults: Record<string, EngineValue>,
+  ): void {
+    for (const [key, field] of Object.entries(fields)) {
+      const fullKey = prefix ? `${prefix}.${key}` : key;
+      if (field.rule || field.type === WtFieldType.Collection || field.collection) continue;
+      if (field.fields) {
+        this.collectDefaultItemValues(field.fields, fullKey, defaults);
+        continue;
+      }
+      if (field.type === WtFieldType.Object) continue;
+      const defaultValue = this.defaultItemValue(field);
+      if (defaultValue !== undefined) {
+        defaults[fullKey] = defaultValue;
+      }
+    }
   }
 
   private defaultItemValue(field: NgWtField): EngineValue | undefined {

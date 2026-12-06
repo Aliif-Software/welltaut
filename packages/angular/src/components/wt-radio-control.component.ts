@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 
+import { encodeOptionDomValue } from '../services/wt-form-model';
 import { WtControlBase } from './wt-control-base';
 
 /** Strongly typed control component for radio button groups (`FieldTree<string, string>`). */
@@ -15,15 +16,16 @@ import { WtControlBase } from './wt-control-base';
         class="wt-radio-group"
         role="radiogroup"
         [attr.data-wt-field]="fieldName()"
+        [attr.aria-labelledby]="labelledBy()"
         [attr.aria-invalid]="hasError()"
         [attr.aria-describedby]="describedBy()"
       >
-        @for (opt of resolvedOptions(); track opt.value) {
+        @for (opt of resolvedOptions(); track encodeOptionValue(opt.value)) {
           <label class="wt-radio-option">
             <input
               type="radio"
               [formField]="cf"
-              [value]="toStringValue(opt.value)"
+              [value]="encodeOptionValue(opt.value)"
               class="wt-radio-input"
             />
             <span>{{ opt.label }}</span>
@@ -45,4 +47,8 @@ export class WtRadioControlComponent extends WtControlBase {
       label: this.resolveOptionLabel(opt.value, opt.label),
     })),
   );
+
+  encodeOptionValue(value: string | number | boolean): string {
+    return encodeOptionDomValue(value, this.field().ui?.options);
+  }
 }

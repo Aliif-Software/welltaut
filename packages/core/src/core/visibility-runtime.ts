@@ -1,3 +1,4 @@
+import { ErrorCode } from '../constants';
 import { wildcardPatternToRegex } from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
@@ -60,7 +61,7 @@ export function buildScopedEvaluationContextForPath(params: {
   readonly readNode: (concretePath: string) => ValueNode | undefined;
 }): Record<string, ValueNode> {
   const { path, rawDeps, schema, wildcardConcretePaths, readNode } = params;
-  const context: Record<string, ValueNode> = {};
+  const context: Record<string, ValueNode> = Object.create(null) as Record<string, ValueNode>;
   const hasBrackets = path.includes('[');
   const indices = hasBrackets ? bindRowIndexAliases(path, context) : [];
   const itemPrefix = hasBrackets ? path.match(/^(.*\[\d+\])\.(.+)$/)?.[1] : undefined;
@@ -69,19 +70,45 @@ export function buildScopedEvaluationContextForPath(params: {
     if (rawDep === '$index' || rawDep === '$item' || rawDep.startsWith('$item.')) {
       continue;
     }
-    if (rawDep.startsWith('$parent') && rawDep.endsWith('.index')) {
+    if (/^\$parent\d*\.index$/.test(rawDep)) {
       continue;
     }
     if (rawDep.includes('[*]')) {
-      const normalizedWildcard = rawDep.replace(/\[\d+\]/g, '[*]');
+      const resolvedWildcard = hasBrackets
+        ? canonicalizeSingleDependency(path, rawDep, indices, itemPrefix, schema)
+        : rawDep;
+      const normalizedWildcard = resolvedWildcard.replace(/\[\d+\]/g, '[*]');
       const concretePaths = wildcardConcretePaths.get(normalizedWildcard);
       if (concretePaths) {
-        const matcher = normalizedWildcard === rawDep ? null : wildcardPatternToRegex(rawDep);
+        const matcher =
+          normalizedWildcard === resolvedWildcard ? null : wildcardPatternToRegex(resolvedWildcard);
+        const parentMatch =
+          resolvedWildcard !== rawDep ? rawDep.match(/^(\$parent\d*\.)(.+)$/) : null;
+        let aliasPrefix: string | null = null;
+        let stripPrefix = '';
+        if (parentMatch) {
+          const parentToken = parentMatch[1] ?? '';
+          const remainder = parentMatch[2] ?? '';
+          if (resolvedWildcard.endsWith(remainder)) {
+            stripPrefix = resolvedWildcard.slice(0, resolvedWildcard.length - remainder.length);
+            aliasPrefix = parentToken;
+          }
+        } else if (
+          resolvedWildcard !== rawDep &&
+          itemPrefix !== undefined &&
+          resolvedWildcard === `${itemPrefix}.${rawDep}`
+        ) {
+          stripPrefix = `${itemPrefix}.`;
+          aliasPrefix = '';
+        }
         for (const concretePath of concretePaths) {
           if (matcher !== null && !matcher.test(concretePath)) continue;
           const node = readNode(concretePath);
           if (node !== undefined) {
             context[concretePath] = node;
+            if (aliasPrefix !== null && concretePath.startsWith(stripPrefix)) {
+              context[`${aliasPrefix}${concretePath.slice(stripPrefix.length)}`] = node;
+            }
           }
         }
       }
@@ -98,6 +125,22 @@ export function buildScopedEvaluationContextForPath(params: {
         context[concretePath] = node;
       }
       continue;
+    }
+
+    const bracketIdx = rawDep.indexOf('[');
+    if (bracketIdx > 0) {
+      const arrayBaseKey = rawDep.slice(0, bracketIdx);
+      const resolvedBase = hasBrackets
+        ? canonicalizeSingleDependency(path, arrayBaseKey, indices, itemPrefix, schema)
+        : arrayBaseKey;
+      const baseNode = readNode(resolvedBase);
+      if (baseNode !== undefined) {
+        context[arrayBaseKey] = baseNode;
+        if (resolvedBase !== arrayBaseKey) {
+          context[resolvedBase] = baseNode;
+        }
+        continue;
+      }
     }
 
     const sepIdx = rawDep.search(/[.[]/);
@@ -191,7 +234,14 @@ export function evaluateFieldVisibility(
     onError?.(evalResult.error);
     return false;
   }
-  return Boolean(evalResult.value);
+  if (typeof evalResult.value !== 'boolean') {
+    onError?.({
+      code: ErrorCode.EvalTypeMismatch,
+      message: `Visibility rule expected boolean, got ${typeof evalResult.value}`,
+    });
+    return false;
+  }
+  return evalResult.value;
 }
 
 /**
@@ -347,14 +397,14 @@ export class VisibilityStateStore {
 
     if (commitToCache) {
       for (const path of deletedPaths) {
-        if (!(path in schema)) {
+        if (!Object.hasOwn(schema, path)) {
           this.committedCache.delete(path);
         }
       }
     }
 
     for (const path of affectedPaths) {
-      if (!(path in schema)) continue;
+      if (!Object.hasOwn(schema, path)) continue;
       const field = schema[path];
       const compiled = compiledFields.get(path);
       const hasVisibilityRule = Boolean(field?.visibility?.rule && compiled?.visibilityAST?.ok);
@@ -375,7 +425,16 @@ export class VisibilityStateStore {
 
       const nextVisible = evaluateLive(path);
       if (prevVisible !== nextVisible) {
-        visibilityChanges[path] = nextVisible;
+        if (path === '__proto__') {
+          Object.defineProperty(visibilityChanges, path, {
+            value: nextVisible,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        } else {
+          visibilityChanges[path] = nextVisible;
+        }
       }
       if (commitToCache) {
         this.committedCache.set(path, nextVisible);
@@ -383,6 +442,68 @@ export class VisibilityStateStore {
     }
 
     return visibilityChanges;
+  }
+
+  /**
+   * Apply precomputed visibility cache updates after `transactionCoordinator.commit()` so
+   * visibility evaluation runs while the transaction is still rollable.
+   */
+  prepareVisibilityCommit(
+    affectedPaths: ReadonlySet<string>,
+    deletedPaths: ReadonlySet<string>,
+    schema: Readonly<WtSchema>,
+    compiledFields: ReadonlyMap<string, CompiledField>,
+    evaluateLive: (path: string) => boolean,
+  ): {
+    readonly visibilityChanges: Record<string, boolean>;
+    readonly apply: () => void;
+  } {
+    const visibilityChanges: Record<string, boolean> = {};
+    const toDelete: string[] = [];
+    const toSet: Array<readonly [string, boolean]> = [];
+
+    for (const path of deletedPaths) {
+      if (!Object.hasOwn(schema, path)) {
+        toDelete.push(path);
+      }
+    }
+
+    for (const path of affectedPaths) {
+      if (!Object.hasOwn(schema, path)) continue;
+      const field = schema[path];
+      const compiled = compiledFields.get(path);
+      const hasVisibilityRule = Boolean(field?.visibility?.rule && compiled?.visibilityAST?.ok);
+      const hadCachedEntry = this.committedCache.has(path);
+      const prevVisible = hadCachedEntry ? this.committedCache.get(path) : true;
+
+      if (!hasVisibilityRule) {
+        if (hadCachedEntry) {
+          if (prevVisible === false) {
+            visibilityChanges[path] = true;
+          }
+          toDelete.push(path);
+        }
+        continue;
+      }
+
+      const nextVisible = evaluateLive(path);
+      if (prevVisible !== nextVisible) {
+        visibilityChanges[path] = nextVisible;
+      }
+      toSet.push([path, nextVisible]);
+    }
+
+    return {
+      visibilityChanges,
+      apply: () => {
+        for (const path of toDelete) {
+          this.committedCache.delete(path);
+        }
+        for (const [path, visible] of toSet) {
+          this.committedCache.set(path, visible);
+        }
+      },
+    };
   }
 
   collectResetCandidates(

@@ -1,4 +1,4 @@
-import { CommandType, EngineLimit, ErrorCode, TimeZone } from '../constants';
+import { CommandType, EngineLimit, ErrorCode, FieldMetadataKey, TimeZone } from '../constants';
 import { DependencyGraph } from '../graph/dependency-graph';
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
@@ -42,6 +42,8 @@ import {
   type EngineInternalHost,
   type EngineLifecycleObserver,
   type EngineWithInternalHost,
+  safeLogError,
+  safeLogWarn,
 } from './engine-internal';
 import {
   type EngineStateBackup,
@@ -87,6 +89,7 @@ import {
 import { FunctionRegistry, IFunctionRegistry } from './registry';
 import { createEvalRuntimeContext } from './runtime-clock';
 import {
+  cloneField,
   cloneSchema,
   cloneValueNode,
   createReadOnlyBlackboardView,
@@ -98,6 +101,7 @@ import { buildFieldExplanation } from './state-io';
 import {
   TransactionCoordinator,
   TransactionFrameManager,
+  setOwnProperty,
   type TransactionFrameSavepoint,
   cloneValue,
   nodeEquals,
@@ -160,6 +164,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private emitting = false;
   private inPreview = false;
   private schemaRevision = 0;
+  private destroyGeneration = 0;
   private readonly queuedCommands: ActionCommand[] = [];
   private drainingQueue = false;
   private queuedDispatchCount = 0;
@@ -463,15 +468,29 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
 
     for (const observer of Array.from(this.lifecycleObservers)) {
-      observer.onCompile?.(this.schema);
-    }
-
-    for (const plugin of this.plugins) {
-      if (this.readonlyView && plugin.onCompile) {
-        plugin.onCompile(this.getSchema(), this.readonlyView);
+      try {
+        observer.onCompile?.(this.schema);
+      } catch (error) {
+        safeLogError(this.logger, 'Lifecycle observer onCompile error:', error);
       }
     }
-    for (const listener of this.compileListeners) listener();
+
+    for (const plugin of Array.from(this.plugins)) {
+      if (this.readonlyView && plugin.onCompile) {
+        try {
+          plugin.onCompile(this.getSchema(), this.readonlyView);
+        } catch (error) {
+          safeLogError(this.logger, 'Plugin onCompile error:', error);
+        }
+      }
+    }
+    for (const listener of Array.from(this.compileListeners)) {
+      try {
+        listener();
+      } catch (error) {
+        safeLogError(this.logger, 'Compile listener error:', error);
+      }
+    }
   }
 
   isEmitting(): boolean {
@@ -543,19 +562,22 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       );
     }
 
+    const genAtStart = this.destroyGeneration;
     const frame = this.frameManager.pushFrame();
     const savedRowKeySeq = this.rowRegistry.getRowKeySeq();
     const savedSchemaRevision = this.schemaRevision;
     const savedOverriddenWildcardPaths = new Set(this.overriddenWildcardPaths);
     this.txDerivedCommandCount = 0;
-    this.transactionCoordinator.beginPreview();
-    this.frameManager.clearPending();
-    this.visibilityStore.beginTransaction();
-    this.inPreview = true;
-
     try {
+      this.transactionCoordinator.beginPreview();
+      this.frameManager.clearPending();
+      this.visibilityStore.beginTransaction();
+      this.inPreview = true;
       for (const command of commands) {
         this.applyWithDerivations(command);
+        if (this.destroyGeneration !== genAtStart) {
+          return this.emptyChangeSet();
+        }
       }
       applyHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
       const changeSet = this.transactionCoordinator.buildPreviewChangeSet();
@@ -569,48 +591,65 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       );
       return changeSet;
     } finally {
-      if (this.transactionCoordinator.isActive()) {
-        this.transactionCoordinator.rollback();
+      if (this.destroyGeneration === genAtStart) {
+        if (this.transactionCoordinator.isActive()) {
+          this.transactionCoordinator.rollback();
+        }
+        this.frameManager.popFrame();
+        this.rollbackFrameSavepoint(frame, true);
+        this.rowRegistry.setRowKeySeq(savedRowKeySeq);
+        this.schemaRevision = savedSchemaRevision;
+        this.overriddenWildcardPaths = savedOverriddenWildcardPaths;
+        this.effectiveDecimalCache.clear();
+        this.txDerivedCommandCount = 0;
+        this.inPreview = false;
       }
-      this.frameManager.popFrame();
-      this.rollbackFrameSavepoint(frame, true);
-      this.rowRegistry.setRowKeySeq(savedRowKeySeq);
-      this.schemaRevision = savedSchemaRevision;
-      this.overriddenWildcardPaths = savedOverriddenWildcardPaths;
-      this.effectiveDecimalCache.clear();
-      this.txDerivedCommandCount = 0;
-      this.inPreview = false;
     }
   }
 
   private runTransaction(work: () => void): ChangeSet {
+    const genAtStart = this.destroyGeneration;
     const isOutermost = !this.transactionCoordinator.isActive();
     const frame = this.frameManager.pushFrame();
 
-    if (isOutermost) {
-      this.txDerivedCommandCount = 0;
-      this.transactionCoordinator.begin();
-      this.frameManager.clearPending();
-      this.visibilityStore.beginTransaction();
-      if (this.onTraceFn !== undefined) {
-        this.activeTrace = {
-          startMs: performance.now(),
-          triggeredPaths: new Set(),
-          executionPlan: [],
-          evaluatedPaths: [],
-          skippedNoOpCount: 0,
-          visibilityErrors: [],
-        };
-      }
-    } else {
-      this.transactionCoordinator.beginNested();
-    }
-
+    let committedChangeSet: ChangeSet;
+    let completedTrace: ActiveTransactionTrace | null = null;
+    let hasChanges = false;
     try {
+      if (isOutermost) {
+        this.txDerivedCommandCount = 0;
+        this.transactionCoordinator.begin();
+        this.frameManager.clearPending();
+        this.visibilityStore.beginTransaction();
+        if (this.onTraceFn !== undefined) {
+          this.activeTrace = {
+            startMs: performance.now(),
+            triggeredPaths: new Set(),
+            executionPlan: [],
+            evaluatedPaths: [],
+            skippedNoOpCount: 0,
+            visibilityErrors: [],
+          };
+        }
+      } else {
+        this.transactionCoordinator.beginNested();
+      }
       work();
+      if (this.destroyGeneration !== genAtStart) {
+        return this.emptyChangeSet();
+      }
       if (isOutermost) {
         applyHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
       }
+      const preparedVisibility = isOutermost
+        ? this.visibilityStore.prepareVisibilityCommit(
+            frame.affectedVisibilityPaths,
+            this.transactionCoordinator.getDeletedPaths(),
+            this.schema,
+            this.compiledFields,
+            (path) => this.evaluateFieldVisibilityLive(path),
+          )
+        : null;
       const changeSet = this.transactionCoordinator.commit();
       this.frameManager.popFrame();
 
@@ -621,70 +660,78 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
       this.frameManager.clearPending();
       this.txDerivedCommandCount = 0;
-      changeSet.visibilityChanges = this.visibilityStore.computeVisibilityChanges(
-        frame.affectedVisibilityPaths,
-        new Set(changeSet.deletedPaths),
-        this.schema,
-        this.compiledFields,
-        (path) => this.evaluateFieldVisibilityLive(path),
-        true,
-      );
+      if (preparedVisibility !== null) {
+        changeSet.visibilityChanges = preparedVisibility.visibilityChanges;
+        preparedVisibility.apply();
+      }
       this.visibilityStore.endTransaction();
-      const completedTrace = this.activeTrace;
+      completedTrace = this.activeTrace;
       this.activeTrace = null;
       const collectionRowsChanged =
         this.rowRegistry.hasDeltasChanged(frame.collectionRowBaseline) ||
         (frame.initialCollectionRowsBackup !== null &&
           this.rowRegistry.hasSnapshotChanged(frame.initialCollectionRowsBackup));
-      const hasChanges =
+      hasChanges =
         Object.keys(changeSet.changes).length > 0 ||
         changeSet.deletedPaths.length > 0 ||
         Object.keys(changeSet.errors).length > 0 ||
         Object.keys(changeSet.visibilityChanges).length > 0 ||
         collectionRowsChanged;
-      if (completedTrace !== null && this.onTraceFn !== undefined) {
-        const traceEvent: EvaluationTraceEvent = {
-          transactionId: changeSet.transactionId,
-          triggeredPaths: Array.from(completedTrace.triggeredPaths),
-          executionPlan: completedTrace.executionPlan,
-          evaluatedPaths: completedTrace.evaluatedPaths,
-          skippedNoOpCount: completedTrace.skippedNoOpCount,
-          durationMs: performance.now() - completedTrace.startMs,
-          ...(completedTrace.visibilityErrors.length > 0
-            ? { visibilityErrors: completedTrace.visibilityErrors }
-            : {}),
-        };
-        try {
-          this.onTraceFn(traceEvent);
-        } catch (traceError) {
-          this.logger.error?.('Evaluation trace listener error:', traceError);
-        }
-      }
-      if (frame.importedState) {
-        for (const observer of Array.from(this.lifecycleObservers)) {
-          observer.onAfterImportCommit?.();
-        }
-      }
-      if (hasChanges) {
-        this.emit(changeSet);
-      } else {
-        for (const observer of Array.from(this.lifecycleObservers)) {
-          observer.onAfterSilentCommit?.(changeSet);
-        }
-      }
-      return changeSet;
+      committedChangeSet = changeSet;
     } catch (error) {
-      if (this.transactionCoordinator.isActive()) {
-        this.transactionCoordinator.rollback();
-      }
-      this.frameManager.popFrame();
-      this.rollbackFrameSavepoint(frame, isOutermost);
-      if (isOutermost) {
-        this.txDerivedCommandCount = 0;
-        this.activeTrace = null;
+      if (this.destroyGeneration === genAtStart) {
+        if (this.transactionCoordinator.isActive()) {
+          this.transactionCoordinator.rollback();
+        }
+        this.frameManager.popFrame();
+        this.rollbackFrameSavepoint(frame, isOutermost);
+        if (isOutermost) {
+          this.txDerivedCommandCount = 0;
+          this.activeTrace = null;
+        }
       }
       throw error;
     }
+
+    if (completedTrace !== null && this.onTraceFn !== undefined) {
+      const traceEvent: EvaluationTraceEvent = {
+        transactionId: committedChangeSet.transactionId,
+        triggeredPaths: Array.from(completedTrace.triggeredPaths),
+        executionPlan: completedTrace.executionPlan,
+        evaluatedPaths: completedTrace.evaluatedPaths,
+        skippedNoOpCount: completedTrace.skippedNoOpCount,
+        durationMs: performance.now() - completedTrace.startMs,
+        ...(completedTrace.visibilityErrors.length > 0
+          ? { visibilityErrors: completedTrace.visibilityErrors }
+          : {}),
+      };
+      try {
+        this.onTraceFn(traceEvent);
+      } catch (traceError) {
+        safeLogError(this.logger, 'Evaluation trace listener error:', traceError);
+      }
+    }
+    if (frame.importedState) {
+      for (const observer of Array.from(this.lifecycleObservers)) {
+        try {
+          observer.onAfterImportCommit?.();
+        } catch (error) {
+          safeLogError(this.logger, 'Lifecycle observer onAfterImportCommit error:', error);
+        }
+      }
+    }
+    if (hasChanges) {
+      this.emit(committedChangeSet);
+    } else {
+      for (const observer of Array.from(this.lifecycleObservers)) {
+        try {
+          observer.onAfterSilentCommit?.(committedChangeSet);
+        } catch (error) {
+          safeLogError(this.logger, 'Lifecycle observer onAfterSilentCommit error:', error);
+        }
+      }
+    }
+    return committedChangeSet;
   }
 
   private rollbackFrameSavepoint(frame: TransactionFrameSavepoint, isOutermost: boolean): void {
@@ -733,7 +780,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private applyWithDerivations(command: ActionCommand, depth: number = 0): void {
     this.assertValidCommand(command);
     this.applyCommandWithRecomputation(command);
-    if (!this.readonlyView) return;
+    if (this.plugins.length === 0 || !this.readonlyView) return;
     const derivedCommands: ActionCommand[] = [];
     for (const plugin of this.plugins) {
       const derived = plugin.deriveCommands?.(command, this.readonlyView);
@@ -772,7 +819,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   registerPlugin(plugin: WtPlugin): void {
     if (this.compiled) {
-      this.logger.warn?.('Registering plugin after compile() may miss initial state');
+      safeLogWarn(this.logger, 'Registering plugin after compile() may miss initial state');
     }
     if (!this.readonlyView) {
       const checkCompiled = (): boolean => this.isCompiled();
@@ -788,20 +835,38 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         explain: (path: string) => this.explain(path),
       };
     }
-    this.plugins.push(plugin);
     plugin.init(this.readonlyView);
+    this.plugins.push(plugin);
   }
 
   destroy(): void {
-    for (const observer of Array.from(this.lifecycleObservers)) {
-      observer.onDestroy?.();
+    this.destroyGeneration += 1;
+    while (this.transactionCoordinator.isActive()) {
+      this.transactionCoordinator.rollback();
     }
+    this.txDerivedCommandCount = 0;
+    this.activeTrace = null;
+    this.inPreview = false;
+
+    const observers = Array.from(this.lifecycleObservers);
     this.lifecycleObservers.clear();
-    for (const plugin of this.plugins) {
-      plugin.onDestroy();
+    for (const observer of observers) {
+      try {
+        observer.onDestroy?.();
+      } catch (error) {
+        safeLogError(this.logger, 'Lifecycle observer onDestroy error:', error);
+      }
     }
+    const plugins = Array.from(this.plugins);
     this.plugins = [];
     this.readonlyView = null;
+    for (const plugin of plugins) {
+      try {
+        plugin.onDestroy();
+      } catch (error) {
+        safeLogError(this.logger, 'Plugin onDestroy error:', error);
+      }
+    }
     this.listeners.clear();
     this.compileListeners.clear();
     this.queuedCommands.length = 0;
@@ -897,9 +962,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.activeTrace.triggeredPaths.add(command.path);
     }
     this.ensureStructuralBackup();
+    this.enforceAndTrackPatchedCollectionPath(command.path);
     this.markAffectedVisibility(command.path);
     const existingField = Object.hasOwn(this.schema, command.path)
-      ? (this.schema[command.path] ?? {})
+      ? cloneField(this.schema[command.path] ?? {})
       : {};
     const newField: WtField = { ...existingField };
     for (const [key, entry] of Object.entries(command.payload)) {
@@ -909,15 +975,17 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         (newField as Record<string, unknown>)[key] = entry;
       }
     }
-    this.schema[command.path] = newField;
+    const clonedField = cloneField(newField);
+    setOwnProperty(this.schema, command.path, clonedField);
     if (
       command.path.includes('[') &&
-      ('precision' in command.payload || 'rule' in command.payload)
+      (Object.hasOwn(command.payload, FieldMetadataKey.Precision) ||
+        Object.hasOwn(command.payload, FieldMetadataKey.Rule))
     ) {
       this.overriddenWildcardPaths.add(normalizeWildcardPath(command.path));
     }
     this.bumpSchemaRevision();
-    recompileField(this.compilerRuntime, command.path, newField);
+    recompileField(this.compilerRuntime, command.path, clonedField);
 
     const cycles = this.dependencyGraph.detectCycles();
     if (cycles.length > 0) {
@@ -927,7 +995,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       );
     }
 
-    if (command.payload.value !== undefined && newField.rule === undefined) {
+    if (
+      Object.hasOwn(command.payload, FieldMetadataKey.Value) &&
+      command.payload.value !== undefined &&
+      clonedField.rule === undefined
+    ) {
       this.stagePendingValue(command.path, {
         kind: 'value',
         value: cloneValue(command.payload.value),
@@ -935,6 +1007,60 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
     this.transactionCoordinator.applyCommand(command);
     this.recomputeDependents(command.path);
+  }
+
+  private enforceAndTrackPatchedCollectionPath(path: string): void {
+    if (!path.includes('[')) return;
+    for (const match of path.matchAll(/\[([^[\]]*)\](?=\.)/g)) {
+      if (match.index === undefined || match[1] === undefined) continue;
+      const collectionPath = path.slice(0, match.index);
+      const collectionField = Object.hasOwn(this.schema, collectionPath)
+        ? this.schema[collectionPath]
+        : undefined;
+      if (!collectionField?.collection?.itemSchema) continue;
+      const rawToken = match[1];
+      const index = /^(?:0|[1-9]\d*)$/.test(rawToken) ? Number(rawToken) : Number.NaN;
+      if (!Number.isSafeInteger(index) || index < 0 || index > this.maxCollectionIndex) {
+        throw new WtProtocolError(
+          ErrorCode.CollectionLimitExceeded,
+          `Collection "${collectionPath}" index ${rawToken} exceeds allowed range [0, ${this.maxCollectionIndex}]`,
+        );
+      }
+      if (this.rowRegistry.getRowKey(collectionPath, index) === undefined) {
+        if (this.rowRegistry.getRowCount(collectionPath) + 1 > this.maxCollectionRows) {
+          throw new WtProtocolError(
+            ErrorCode.CollectionLimitExceeded,
+            `Collection "${collectionPath}" exceeds maximum rows (${this.maxCollectionRows})`,
+          );
+        }
+        if (this.rowRegistry.getTotalRowCount() + 1 > this.maxTotalCollectionRows) {
+          throw new WtProtocolError(
+            ErrorCode.CollectionLimitExceeded,
+            `Engine total collection rows exceed maximum (${this.maxTotalCollectionRows})`,
+          );
+        }
+        const addedKey = this.rowRegistry.registerRow(collectionPath, index);
+        if (addedKey !== undefined) {
+          this.frameManager.recordRowBaseline(collectionPath, addedKey, undefined);
+        }
+      }
+      const rowPrefix = `${collectionPath}[${index}].`;
+      const tail = path.slice(rowPrefix.length);
+      if (tail.length > 0) {
+        const bracketIdx = tail.indexOf('[');
+        const nestedName = bracketIdx > 0 ? tail.slice(0, bracketIdx) : undefined;
+        const isDeclaredNestedCollection =
+          nestedName !== undefined &&
+          Object.hasOwn(collectionField.collection.itemSchema, nestedName) &&
+          collectionField.collection.itemSchema[nestedName]?.collection !== undefined;
+        if (
+          !isDeclaredNestedCollection &&
+          !Object.hasOwn(collectionField.collection.itemSchema, tail)
+        ) {
+          this.rowRegistry.markAdHocRowPrefix(rowPrefix);
+        }
+      }
+    }
   }
 
   private applyAppendItemCommand(command: AppendItemCommand): void {
@@ -1063,7 +1189,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   isFieldVisible(path: string): boolean {
     this.assertCompiled();
-    const field = this.schema[path];
+    const field = Object.hasOwn(this.schema, path) ? this.schema[path] : undefined;
     const compiled = this.compiledFields.get(path);
     if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok) {
       return !field?.visibility?.rule;
@@ -1100,12 +1226,16 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   explain(path: string): FieldExplanation {
     this.assertCompiled();
     const compiled = this.compiledFields.get(path);
+    const field = Object.hasOwn(this.schema, path) ? this.schema[path] : undefined;
+    const node = this.transactionCoordinator.isActive()
+      ? readRawNode(this.evaluationRuntime, path)
+      : this.blackboard.get(path);
     return buildFieldExplanation({
       path,
-      field: this.schema[path],
+      field,
       dependencies: compiled?.dependencies ?? [],
       dependents: this.dependencyGraph.getDependents(path),
-      node: this.blackboard.get(path),
+      node,
       visible: this.isFieldVisible(path),
     });
   }
@@ -1125,10 +1255,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
             { type: CommandType.AppendItem, path: collectionPath, payload: {} },
             index,
           ),
-        recomputeCollectionDependents: (collectionPath) =>
-          this.recomputeCollectionDependents(collectionPath),
+        recomputeCollectionDependents: (collectionPath, touchedPaths) =>
+          this.recomputeCollectionDependents(collectionPath, touchedPaths),
         restoreCollectionRows: (rows) => this.restoreCollectionRows(rows),
         markStateImported: () => this.frameManager.markImportedState(),
+        hasCurrentValue: (path) => readRawNode(this.evaluationRuntime, path) !== undefined,
       },
       state,
       options,
@@ -1160,7 +1291,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   private emit(changeSet: ChangeSet): void {
     for (const observer of Array.from(this.lifecycleObservers)) {
-      observer.onBeforeEmit?.(changeSet);
+      try {
+        observer.onBeforeEmit?.(changeSet);
+      } catch (error) {
+        safeLogError(this.logger, 'Lifecycle observer onBeforeEmit error:', error);
+      }
     }
     this.emitting = true;
     try {
@@ -1173,7 +1308,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         } catch (error) {
           this.queuedCommands.length = queueLenBefore;
           this.queuedDispatchCount = countBefore;
-          this.logger.error?.('Plugin afterTransaction error:', error);
+          safeLogError(this.logger, 'Plugin afterTransaction error:', error);
         }
       }
       for (const listener of Array.from(this.listeners)) {
@@ -1184,7 +1319,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         } catch (error) {
           this.queuedCommands.length = queueLenBefore;
           this.queuedDispatchCount = countBefore;
-          this.logger.error?.('ChangeSet listener error:', error);
+          safeLogError(this.logger, 'ChangeSet listener error:', error);
         }
       }
     } finally {
@@ -1199,7 +1334,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
               this.dispatch(command);
             } catch (error) {
               this.queuedCommands.length = 0;
-              this.logger.error?.('Queued reentrant dispatch error:', error);
+              safeLogError(this.logger, 'Queued reentrant dispatch error:', error);
             }
           }
         } finally {
@@ -1353,7 +1488,19 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private restoreCollectionRows(
     rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
   ): void {
+    const before = this.rowRegistry.cloneRowsMap();
     this.ensureStructuralBackup();
     this.rowRegistry.restoreRows(this.schema, rows);
+    for (const [collectionPath, keyMap] of before) {
+      for (const [rowKey, prevIndex] of keyMap) {
+        this.frameManager.recordRowBaseline(collectionPath, rowKey, prevIndex);
+      }
+    }
+    for (const [collectionPath, entries] of Object.entries(this.rowRegistry.exportRows())) {
+      const prevMap = before.get(collectionPath);
+      for (const entry of entries) {
+        this.frameManager.recordRowBaseline(collectionPath, entry.key, prevMap?.get(entry.key));
+      }
+    }
   }
 }

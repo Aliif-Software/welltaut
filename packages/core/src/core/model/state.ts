@@ -26,6 +26,12 @@ export interface WtPlugin {
   onDestroy(): void;
 }
 
+/** Factory returning a fresh `WtPlugin` instance so replacement engines never share plugin state. */
+export type WtPluginFactory = () => WtPlugin;
+
+/** Either a concrete `WtPlugin` instance or a per-engine `WtPluginFactory`. */
+export type WtPluginInput = WtPlugin | WtPluginFactory;
+
 export interface CompileOptions {
   /** Explicit schema version stamped onto ExportedEngineState. */
   schemaVersion?: string;

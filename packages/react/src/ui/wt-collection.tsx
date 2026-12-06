@@ -65,7 +65,8 @@ export function WtCollection({ engine: engineProp, path, children }: WtCollectio
   const indices = rows.map((row) => row.index);
   const itemPath = (index: number, fieldKey: string) => `${path}[${index}].${fieldKey}`;
   const clear = () => {
-    const descending = [...indices].sort((a, b) => b - a);
+    const liveRows = rawEngine.isCompiled() ? rawEngine.getCollectionRows(path) : [];
+    const descending = liveRows.map((row) => row.index).sort((a, b) => b - a);
     if (descending.length === 0) return;
     const changeSet = rawEngine.batch((dispatch) => {
       for (const idx of descending) {

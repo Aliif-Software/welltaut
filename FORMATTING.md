@@ -64,7 +64,7 @@ All rules are defined in `.oxfmtrc.json`.
 
 | Rule | Value | Description |
 |------|-------|-------------|
-| `sortImports.order` | `"asc"` | Sort in ascending order (a → z) |
+| `sortImports.order` | `"asc"` | Sort in ascending order (a to z) |
 | `sortImports.ignoreCase` | `true` | Case-insensitive sorting |
 | `sortImports.newlinesBetween` | `true` | Add newlines between import groups |
 | `sortImports.internalPattern` | `["^~/*", "^@/*"]` | Pattern for identifying internal imports |
@@ -125,4 +125,3 @@ pnpm run format:check
 ## References
 
 - [Oxfmt Documentation](https://oxc.rs/docs/guide/usage/formatter)
-- [Configuration Schema](./node_modules/oxfmt/configuration_schema.json)

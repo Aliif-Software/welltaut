@@ -1,6 +1,6 @@
 {
 	"name": "@welltaut/react",
-	"version": "0.1.0-rc.8",
+	"version": "0.1.0",
 	"description": "React hooks, form context, and headless field primitives for @welltaut/core",
 	"sideEffects": [
 		"*.css"
@@ -21,10 +21,11 @@
 		"dist",
 		"styles.css",
 		"README.md",
-		"CHANGELOG.md"
+		"CHANGELOG.md",
+		"LICENSE"
 	],
 	"scripts": {
-		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && tsc --emitDeclarationOnly -p tsconfig.build.json && node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\"",
+		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && tsc --emitDeclarationOnly -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md');fs.copyFileSync('../../LICENSE','LICENSE')\"",
 		"build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json",
 		"test": "vitest run --config vitest.config.mts",
 		"benchmark": "vitest run --config vitest.config.mts --dir benchmarks",
@@ -34,7 +35,7 @@
 		"format": "oxfmt --write src tests benchmarks",
 		"format:check": "oxfmt --check src tests benchmarks",
 		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build",
-		"prepack": "node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\""
+		"prepack": "node -e \"const fs=require('node:fs');fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md');fs.copyFileSync('../../LICENSE','LICENSE')\""
 	},
 	"keywords": [
 		"welltaut",
@@ -81,6 +82,6 @@
 	"homepage": "https://github.com/Aliif-Software/welltaut#readme",
 	"publishConfig": {
 		"access": "public",
-		"tag": "rc"
+		"tag": "latest"
 	}
 }

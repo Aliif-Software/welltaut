@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { docsGroups, docsPages, sectionId } from '../../../shared/docs-content';
@@ -17,9 +16,9 @@ export function DocsPanel() {
     pages: docsPages.filter((item) => item.group === name),
   }));
 
-  useEffect(() => {
+  const scrollToTop = () => {
     window.scrollTo({ top: 0 });
-  }, [page.slug]);
+  };
 
   const scrollTo = (event: React.MouseEvent, title: string) => {
     event.preventDefault();
@@ -45,6 +44,7 @@ export function DocsPanel() {
                   <li key={item.slug}>
                     <Link
                       to={`/docs/${item.slug}`}
+                      onClick={scrollToTop}
                       className={`docs-nav-link${item.slug === page.slug ? ' active' : ''}`}
                     >
                       {item.title}
@@ -70,6 +70,7 @@ export function DocsPanel() {
                     <li key={item.slug}>
                       <Link
                         to={`/docs/${item.slug}`}
+                        onClick={scrollToTop}
                         data-cy={`docs-nav-${item.slug}`}
                         className={`docs-nav-link${item.slug === page.slug ? ' active' : ''}`}
                       >
@@ -174,7 +175,7 @@ export function DocsPanel() {
                             ) : null}
                           </a>
                         ) : (
-                          <Link to={link.href} className="docs-link-card">
+                          <Link to={link.href} onClick={scrollToTop} className="docs-link-card">
                             <span className="flex items-center gap-1 font-medium text-foreground">
                               {link.label} <span aria-hidden="true">→</span>
                             </span>
@@ -195,7 +196,11 @@ export function DocsPanel() {
 
           <nav className="mt-12 flex items-stretch justify-between gap-4 border-t border-line pt-6">
             {previousPage ? (
-              <Link to={`/docs/${previousPage.slug}`} className="docs-link-card w-1/2">
+              <Link
+                to={`/docs/${previousPage.slug}`}
+                onClick={scrollToTop}
+                className="docs-link-card w-1/2"
+              >
                 <span className="text-xs text-muted">Previous</span>
                 <span className="mt-1 block text-sm font-medium text-foreground">
                   ← {previousPage.title}
@@ -205,7 +210,11 @@ export function DocsPanel() {
               <span className="w-1/2" />
             )}
             {nextPage ? (
-              <Link to={`/docs/${nextPage.slug}`} className="docs-link-card w-1/2 text-right">
+              <Link
+                to={`/docs/${nextPage.slug}`}
+                onClick={scrollToTop}
+                className="docs-link-card w-1/2 text-right"
+              >
                 <span className="text-xs text-muted">Next</span>
                 <span className="mt-1 block text-sm font-medium text-foreground">
                   {nextPage.title} →

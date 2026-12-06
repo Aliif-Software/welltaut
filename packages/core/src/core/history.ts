@@ -1,4 +1,5 @@
 import { EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
+import { ENGINE_INTERNAL_HOST, type EngineWithInternalHost, safeLogError } from './engine-internal';
 import { WtProtocolError } from './errors';
 import type { ChangeSet, CollectionRowEntry, ExportedEngineState, IWtEngine } from './model';
 
@@ -101,8 +102,19 @@ export class EngineHistory {
 
   /** Subscribe to history state changes. The engine subscription is managed automatically. */
   subscribe(listener: () => void): () => void {
+    const wasDetached = this.unsub === null && this.unsubCompile === null;
     if (this.engine.isCompiled() && this.undoStack.length === 0) {
       this.resetBaseline();
+      this.ensureEngineSubscription();
+      this.refresh();
+    } else if (wasDetached && this.engine.isCompiled() && this.undoStack.length > 0) {
+      const latest = this.undoStack[this.undoStack.length - 1];
+      const current = this.engine.exportState();
+      if (latest && latest.schemaVersion !== current.schemaVersion) {
+        this.resetBaseline();
+      } else if (latest && JSON.stringify(latest) !== JSON.stringify(current)) {
+        this.pushCheckpoint(current);
+      }
       this.ensureEngineSubscription();
       this.refresh();
     } else {
@@ -188,7 +200,18 @@ export class EngineHistory {
       canRedo: this.canRedo(),
       depth: Object.freeze(this.depth()),
     });
-    for (const listener of this.listeners) listener();
+    const host =
+      ENGINE_INTERNAL_HOST in this.engine
+        ? (this.engine as IWtEngine & EngineWithInternalHost)[ENGINE_INTERNAL_HOST]
+        : undefined;
+    const logger = host?.getLogger() ?? console;
+    for (const listener of Array.from(this.listeners)) {
+      try {
+        listener();
+      } catch (error) {
+        safeLogError(logger, 'History listener error:', error);
+      }
+    }
   }
 
   /** Manual checkpoint (useful when autoCheckpoint is false). */
@@ -219,15 +242,14 @@ export class EngineHistory {
     const priorRedo = this.redoStack;
     this.undoStack = this.undoStack.slice(0, -1);
     this.redoStack = [...this.redoStack, current];
-    this.refresh();
     try {
       this.apply(previous);
     } catch (error) {
       this.undoStack = priorUndo;
       this.redoStack = priorRedo;
-      this.refresh();
       throw error;
     }
+    this.refresh();
     return true;
   }
 
@@ -243,15 +265,14 @@ export class EngineHistory {
     const priorRedo = this.redoStack;
     this.redoStack = this.redoStack.slice(0, -1);
     this.undoStack = [...this.undoStack, next];
-    this.refresh();
     try {
       this.apply(next);
     } catch (error) {
       this.undoStack = priorUndo;
       this.redoStack = priorRedo;
-      this.refresh();
       throw error;
     }
+    this.refresh();
     return true;
   }
 
@@ -261,8 +282,10 @@ export class EngineHistory {
       return;
     }
     const transform = policy.transform;
-    this.undoStack = this.undoStack.map(transform);
-    this.redoStack = this.redoStack.map(transform);
+    const nextUndo = this.undoStack.map(transform);
+    const nextRedo = this.redoStack.map(transform);
+    this.undoStack = nextUndo;
+    this.redoStack = nextRedo;
     this.refresh();
   }
 

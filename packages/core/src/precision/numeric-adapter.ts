@@ -23,6 +23,7 @@ const SCALE = 10 ** SCALED_DECIMAL_PLACES;
 const SCALE_BIGINT = BigInt(SCALE);
 const MAX_DECIMAL_MAGNITUDE = EngineLimit.MaxDecimalMagnitude;
 const MAX_SCALED_BIGINT = BigInt(MAX_DECIMAL_MAGNITUDE) * SCALE_BIGINT;
+const MAX_INTERMEDIATE_SUM_SCALED = 10n ** 30n;
 
 export class Ieee754Adapter implements NumericAdapter {
   readonly mode = NumericMode.Ieee754;
@@ -99,7 +100,7 @@ export class ScaledBigIntDecimalAdapter implements NumericAdapter {
   avg(values: readonly number[]): number | null {
     if (values.length === 0) return null;
     const total = this.sumScaled(values);
-    if (total === null) return NaN;
+    if (total === null || total < -MAX_SCALED_BIGINT || total > MAX_SCALED_BIGINT) return NaN;
     return this.fromScaled(this.divideRound(total, BigInt(values.length)));
   }
 
@@ -109,7 +110,7 @@ export class ScaledBigIntDecimalAdapter implements NumericAdapter {
       const scaled = this.toScaled(value);
       if (scaled === null) return null;
       total += scaled;
-      if (total < -MAX_SCALED_BIGINT || total > MAX_SCALED_BIGINT) return null;
+      if (total < -MAX_INTERMEDIATE_SUM_SCALED || total > MAX_INTERMEDIATE_SUM_SCALED) return null;
     }
     return total;
   }

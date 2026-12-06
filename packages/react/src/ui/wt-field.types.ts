@@ -12,6 +12,7 @@ export type WtFieldType =
   | 'date'
   | 'textarea'
   | 'select'
+  | 'radio'
   | 'computed';
 
 export interface WtSelectOption {
@@ -35,8 +36,7 @@ export interface WtFieldProps extends Omit<
   textResolver?: WtTextResolver;
   /**
    * When true, only display validation errors after the user edits/blurs the field or submits
-   * `<WtForm>`. Defaults to `false` when `engine` is passed directly, or `true` inside `<WtForm>`
-   * unless overridden.
+   * `<WtForm>`. Defaults to `false`.
    */
   showErrorsOnTouchOnly?: boolean;
   /** Custom component override for this specific field. */

@@ -1,6 +1,6 @@
 {
 	"name": "@welltaut/angular",
-	"version": "0.1.0-rc.8",
+	"version": "0.1.0",
 	"description": "Angular Signal Forms adapter and field registry for @welltaut/core",
 	"sideEffects": [
 		"*.css"
@@ -31,10 +31,11 @@
 		"dist",
 		"styles.css",
 		"README.md",
-		"CHANGELOG.md"
+		"CHANGELOG.md",
+		"LICENSE"
 	],
 	"scripts": {
-		"build": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && rolldown -c rolldown.config.cjs && node -e \"const fs=require('node:fs');fs.rmSync('.ngc-out',{recursive:true,force:true});fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\"",
+		"build": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && rolldown -c rolldown.config.cjs && node -e \"const fs=require('node:fs');fs.rmSync('.ngc-out',{recursive:true,force:true});fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md');fs.copyFileSync('../../LICENSE','LICENSE')\"",
 		"build:types": "node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\"",
 		"test": "vitest run --config vitest.config.mts",
 		"test:watch": "vitest --config vitest.config.mts",
@@ -44,7 +45,7 @@
 		"format": "oxfmt --write src tests",
 		"format:check": "oxfmt --check src tests",
 		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build",
-		"prepack": "node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\""
+		"prepack": "node -e \"const fs=require('node:fs');fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md');fs.copyFileSync('../../LICENSE','LICENSE')\""
 	},
 	"keywords": [
 		"welltaut",
@@ -78,7 +79,6 @@
 		"@angular/common": "^22.0.0",
 		"@angular/core": "^22.0.0",
 		"@angular/forms": "^22.0.0",
-		"@angular/platform-browser": "^22.0.0",
 		"rxjs": "^7.8.0"
 	},
 	"devDependencies": {
@@ -98,6 +98,6 @@
 	},
 	"publishConfig": {
 		"access": "public",
-		"tag": "rc"
+		"tag": "latest"
 	}
 }

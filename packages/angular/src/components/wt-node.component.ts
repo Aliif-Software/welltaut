@@ -78,9 +78,10 @@ export class WtNodeComponent {
   private readonly formService = inject(WtFormService);
   private readonly engineService = inject(WtEngineService);
 
-  readonly resolvedField = computed<NgWtField | undefined>(
-    () => this.field() ?? this.formService.resolveField(this.path()),
-  );
+  readonly resolvedField = computed<NgWtField | undefined>(() => {
+    this.formService.schemaVersion();
+    return this.field() ?? this.formService.resolveField(this.path());
+  });
 
   readonly isVisible = computed<boolean>(() => {
     this.engineService.version();

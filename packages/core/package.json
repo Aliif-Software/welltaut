@@ -1,6 +1,6 @@
 {
 	"name": "@welltaut/core",
-	"version": "0.1.0-rc.8",
+	"version": "0.1.0",
 	"description": "Framework-independent, deterministic calculation, validation, and visibility runtime for schema-driven TypeScript applications",
 	"sideEffects": false,
 	"main": "dist/index.js",
@@ -17,14 +17,14 @@
 	"files": [
 		"dist",
 		"README.md",
-		"CHANGELOG.md"
+		"CHANGELOG.md",
+		"LICENSE"
 	],
 	"directories": {
-		"doc": "docs",
 		"test": "tests"
 	},
 	"scripts": {
-		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && pnpm run build:types && node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\"",
+		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && pnpm run build:types && node -e \"const fs=require('node:fs');fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md');fs.copyFileSync('../../LICENSE','LICENSE')\"",
 		"build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json",
 		"build:fast": "rolldown -c rolldown.config.cjs",
 		"test": "vitest run --dir tests",
@@ -37,7 +37,7 @@
 		"format:check": "oxfmt --check src tests benchmarks",
 		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm test",
 		"ci": "pnpm run check && pnpm run build",
-		"prepack": "node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\"",
+		"prepack": "node -e \"const fs=require('node:fs');fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md');fs.copyFileSync('../../LICENSE','LICENSE')\"",
 		"prepublishOnly": "pnpm run ci"
 	},
 	"keywords": [
@@ -79,6 +79,6 @@
 	},
 	"publishConfig": {
 		"access": "public",
-		"tag": "rc"
+		"tag": "latest"
 	}
 }

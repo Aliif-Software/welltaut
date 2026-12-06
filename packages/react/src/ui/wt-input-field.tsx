@@ -45,16 +45,27 @@ export function WtInputField({
 }: WtInputFieldProps) {
   let displayValue: string;
   if (type === 'number' && rawDraft !== null) {
-    if (rawDraft === '' && (value === '' || value === null || value === undefined)) {
-      displayValue = '';
-    } else if (rawDraft !== '' && typeof value === 'number' && Number(rawDraft) === value) {
+    if (rawDraft.trim() === '') {
       displayValue = rawDraft;
     } else {
-      displayValue = value === null || value === undefined ? '' : String(value);
+      const draftParsed = Number(rawDraft);
+      if (!Number.isFinite(draftParsed)) {
+        // Keep partial/non-finite draft visible while typing without dispatching invalid data.
+        displayValue = rawDraft;
+      } else if (typeof value === 'number' && Object.is(draftParsed, value)) {
+        displayValue = rawDraft;
+      } else if (typeof value === 'number' && draftParsed === value) {
+        displayValue = rawDraft;
+      } else {
+        displayValue = value === null || value === undefined ? '' : String(value);
+      }
     }
   } else {
     displayValue = value === null || value === undefined ? '' : String(value);
   }
+
+  const { style: restStyle, ...otherRest } = rest;
+  const mergedStyle = restStyle ? { ...inputStyle, ...restStyle } : inputStyle;
 
   return (
     <div style={fieldStyle}>
@@ -65,25 +76,34 @@ export function WtInputField({
       ) : null}
       <input
         id={id}
-        style={inputStyle}
         type={type}
         value={displayValue}
         onBlur={(event) => {
           onInteract();
+          if (type === 'number') {
+            onRawDraftChange(null);
+          }
           onBlur?.(event);
         }}
         onChange={(event) => {
           onInteract();
           const raw = event.target.value;
           if (type === 'number') {
-            if (raw === '') {
+            if (event.target.validity?.badInput) {
+              // Preserve incomplete browser-native numeric input (e.g. "-" or "5e") mid-typing.
+              onRawDraftChange(raw);
+              return;
+            }
+            if (raw.trim() === '') {
               onRawDraftChange('');
               onValueChange(null);
               return;
             }
             const parsed = Number(raw);
             onRawDraftChange(raw);
-            onValueChange(Number.isNaN(parsed) ? raw : parsed);
+            if (Number.isFinite(parsed)) {
+              onValueChange(parsed);
+            }
           } else {
             onValueChange(raw);
           }
@@ -92,7 +112,8 @@ export function WtInputField({
         aria-required={required}
         aria-invalid={hasError}
         aria-describedby={describedBy}
-        {...rest}
+        {...otherRest}
+        style={mergedStyle}
       />
       {hasError && error ? (
         <FieldError id={errorId} message={error} />

@@ -1,6 +1,6 @@
 import { EngineLimit, ValidationRuleName } from '../constants';
 import type { WtEngine } from '../core/engine';
-import { getEngineInternalHost } from '../core/engine-internal';
+import { getEngineInternalHost, safeLogError } from '../core/engine-internal';
 import { ChangeSet, EngineValue } from '../core/model';
 import {
   createValidResult,
@@ -156,7 +156,7 @@ export class AsyncValidationService {
           .catch((error) => {
             if (
               pendingEntry.finalized ||
-              this.isCancellationError(error) ||
+              (error instanceof Error && error.message === 'Validation superseded') ||
               abortController.signal.aborted ||
               !this.isCurrentEpoch(path, epoch)
             ) {
@@ -224,14 +224,18 @@ export class AsyncValidationService {
           return null;
         }
 
-        if (!result.valid) {
+        if (result.valid !== true) {
           errors.push({
             message: result.message ?? 'Async validation failed',
             rule: ValidationRuleName.Async,
           });
         }
       } catch (error) {
-        if (this.isCancellationError(error) || abortController.signal.aborted) {
+        if (
+          abortController.signal.aborted ||
+          !this.isCurrentRequest(path, epoch) ||
+          (error instanceof Error && error.message === 'Validation superseded')
+        ) {
           return null;
         }
         errors.push({
@@ -303,9 +307,11 @@ export class AsyncValidationService {
         try {
           this.validation.notifyValidationListeners();
         } catch (error) {
-          getEngineInternalHost(this.engine)
-            .getLogger()
-            .error?.('Async validation notification error:', error);
+          safeLogError(
+            getEngineInternalHost(this.engine).getLogger(),
+            'Async validation notification error:',
+            error,
+          );
         }
       }
     } finally {
@@ -318,7 +324,19 @@ export class AsyncValidationService {
     value: EngineValue,
     asyncMessage: string,
   ): ValidationRunOutcome {
-    const syncResult = this.validation.validateFieldValue(path, value);
+    let syncErrors: readonly { message: string; rule: string }[] = [];
+    let syncWarnings: readonly { message: string; rule: string }[] = [];
+    try {
+      const syncResult = this.validation.validateFieldValue(path, value);
+      syncErrors = syncResult.errors;
+      syncWarnings = syncResult.warnings;
+    } catch (error) {
+      safeLogError(
+        getEngineInternalHost(this.engine).getLogger(),
+        `Sync validation threw while finalizing async failure at "${path}":`,
+        error,
+      );
+    }
     const asyncOnly = freezeValidationResult({
       path,
       valid: false,
@@ -330,8 +348,8 @@ export class AsyncValidationService {
       combined: freezeValidationResult({
         path,
         valid: false,
-        errors: [...syncResult.errors, ...asyncOnly.errors],
-        warnings: [...syncResult.warnings],
+        errors: [...syncErrors, ...asyncOnly.errors],
+        warnings: [...syncWarnings],
       }),
     };
   }
@@ -389,17 +407,6 @@ export class AsyncValidationService {
     return createValidResult(path);
   }
 
-  private isCancellationError(error: unknown): boolean {
-    if (!(error instanceof Error)) {
-      return false;
-    }
-    return (
-      error.message === 'Validation superseded' ||
-      error.message === 'Validation aborted' ||
-      error.name === 'AbortError'
-    );
-  }
-
   private isCurrentRequest(path: string, epoch: number): boolean {
     const current = this.pendingValidations.get(path);
     return Boolean(
@@ -430,35 +437,61 @@ export const createRemoteValidator = (
   return async ({ path, value, signal }) => {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    let combinedController: AbortController | null = null;
+    let onExternalAbort: (() => void) | null = null;
+    let onTimeoutAbort: (() => void) | null = null;
+    let requestSignal: AbortSignal;
+
+    if (typeof AbortSignal.any === 'function') {
+      requestSignal = AbortSignal.any([signal, controller.signal]);
+    } else {
+      combinedController = new AbortController();
+      const abortCombined = () => combinedController?.abort();
+      onExternalAbort = abortCombined;
+      onTimeoutAbort = abortCombined;
+      if (signal.aborted || controller.signal.aborted) {
+        combinedController.abort();
+      } else {
+        signal.addEventListener('abort', onExternalAbort, { once: true });
+        controller.signal.addEventListener('abort', onTimeoutAbort, { once: true });
+      }
+      requestSignal = combinedController.signal;
+    }
 
     try {
       const response = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path, value }),
-        signal: AbortSignal.any ? AbortSignal.any([signal, controller.signal]) : signal,
+        signal: requestSignal,
       });
-
-      clearTimeout(timeoutId);
 
       if (!response.ok) {
         return { path, valid: false, message: 'Remote validation failed' };
       }
 
-      const result = await response.json();
+      const result = (await response.json()) as { valid: unknown; message?: string };
       return {
         path,
-        valid: result.valid,
-        message: result.message,
+        valid: result.valid === true,
+        ...(result.message !== undefined ? { message: result.message } : {}),
       };
     } catch (error) {
-      clearTimeout(timeoutId);
-
-      if (error instanceof Error && error.name === 'AbortError') {
+      if (signal.aborted) {
         throw new Error('Validation aborted');
       }
-
+      if (controller.signal.aborted) {
+        return { path, valid: false, message: 'Remote validation timed out' };
+      }
       return { path, valid: false, message: `Network error: ${error}` };
+    } finally {
+      clearTimeout(timeoutId);
+      if (onExternalAbort) {
+        signal.removeEventListener('abort', onExternalAbort);
+      }
+      if (onTimeoutAbort) {
+        controller.signal.removeEventListener('abort', onTimeoutAbort);
+      }
     }
   };
 };

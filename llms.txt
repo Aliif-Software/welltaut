@@ -1,6 +1,10 @@
 # WellTaut
 
-Deterministic calculation, validation, and visibility for schema-driven forms and APIs. Core has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers. Adapters exist for Angular Signal Forms and React. The engine evaluates expressions with an AST, an incremental dependency graph, transactional state updates, validation, collections, static schema linting, and undo and redo history.
+Deterministic calculation, validation, and visibility for schema-driven forms and APIs.
+
+- Zero runtime dependencies in Core; runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers.
+- Includes AST evaluation, an incremental dependency graph, transactional updates, validation, collections, static schema linting, and undo/redo history.
+- Ships official adapters for Angular Signal Forms and React.
 
 ## Start here
 
@@ -26,6 +30,5 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 ## Verification
 
-Run `pnpm run check` from the repository root. It runs typecheck, lint, format check, unit tests,
-benchmarks, builds, package verification, and documentation checks. Run `pnpm run benchmark:report`
-to reproduce the scale benchmark report.
+- `pnpm run check`: runs `typecheck`, `lint`, `format:check`, `test`, `benchmark`, `build`, `verify:pack`, `docs:check`, and `verify:release`.
+- `pnpm run benchmark:report`: reproduces the scale benchmark report.

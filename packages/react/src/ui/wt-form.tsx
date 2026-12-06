@@ -9,10 +9,12 @@ import type {
 } from '@welltaut/core';
 import {
   createContext,
+  useCallback,
   useContext,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentType,
   type FormEvent,
   type ReactNode,
@@ -115,16 +117,54 @@ export function WtForm({
   className,
 }: WtFormProps) {
   const api = useWtEngineLifecycle(schema, options);
-  const [submitted, setSubmitted] = useState(false);
+  const mountedRef = useRef(false);
+  const compileGenerationRef = useRef(0);
+  const subscribeFormLifecycle = useCallback(
+    (onStoreChange: () => void) => {
+      mountedRef.current = true;
+      const unsubCompile = api.engine.subscribeToCompiles(() => {
+        compileGenerationRef.current += 1;
+        onStoreChange();
+      });
+      return () => {
+        mountedRef.current = false;
+        unsubCompile();
+      };
+    },
+    [api.engine],
+  );
+  const getCompileGeneration = useCallback(() => compileGenerationRef.current, []);
+  const compileGeneration = useSyncExternalStore(
+    subscribeFormLifecycle,
+    getCompileGeneration,
+    getCompileGeneration,
+  );
+  const [submittedState, setSubmittedState] = useState<{
+    readonly engine: WtEngine;
+    readonly generation: number;
+  } | null>(null);
+  const submitted =
+    submittedState !== null &&
+    submittedState.engine === api.engine &&
+    submittedState.generation === compileGeneration;
   const submittingRef = useRef(false);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (submittingRef.current) return;
     submittingRef.current = true;
-    setSubmitted(true);
+    const activeEngine = api.engine;
+    const generationAtStart = compileGenerationRef.current;
+    setSubmittedState({ engine: activeEngine, generation: generationAtStart });
     try {
       const summary = await api.validation.getValidationSummary();
+      if (
+        !mountedRef.current ||
+        !activeEngine.isCompiled() ||
+        compileGenerationRef.current !== generationAtStart
+      ) {
+        return;
+      }
       if (summary.ready) {
         await onValidSubmit(api);
         return;

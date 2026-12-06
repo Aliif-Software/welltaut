@@ -308,25 +308,54 @@ export class DependencyGraph implements IDependencyGraph {
     }
   }
 
+  // Wire dynamic edges for a single target's wildcard dependencies against existing concrete paths.
+  wireWildcardEdgesForTarget(
+    target: string,
+    wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>,
+  ): void {
+    const staticDeps = this.staticEdges.get(target);
+    if (!staticDeps || staticDeps.size === 0) return;
+
+    for (const dep of staticDeps) {
+      if (!dep.includes('[*]')) continue;
+      const normalized = dep.replace(/\[\d+\]/g, '[*]');
+      const concretePaths = wildcardConcretePaths.get(normalized);
+      if (!concretePaths || concretePaths.size === 0) continue;
+      const matcher = normalized === dep ? null : wildcardPatternToRegex(dep);
+      for (const concretePath of concretePaths) {
+        if (matcher !== null && !matcher.test(concretePath)) continue;
+        this.addWildcardEdgeForTarget(target, dep, concretePath);
+      }
+    }
+  }
+
+  private addWildcardEdgeForTarget(
+    target: string,
+    wildcardKey: string,
+    concretePath: string,
+  ): void {
+    let buckets = this.dynamicEdges.get(target);
+    if (!buckets) {
+      buckets = new Map<string, Set<string>>();
+      this.dynamicEdges.set(target, buckets);
+    }
+    let bucket = buckets.get(wildcardKey);
+    if (!bucket) {
+      bucket = new Set<string>();
+      buckets.set(wildcardKey, bucket);
+    }
+    if (!bucket.has(concretePath)) {
+      bucket.add(concretePath);
+      this.addDynamicReverseEdge(concretePath, target);
+    }
+  }
+
   private addWildcardEdgeForKey(wildcardKey: string, concretePath: string): void {
     const targets = this.staticReverseEdges.get(wildcardKey);
     if (!targets || targets.size === 0) return;
 
     for (const target of targets) {
-      let buckets = this.dynamicEdges.get(target);
-      if (!buckets) {
-        buckets = new Map<string, Set<string>>();
-        this.dynamicEdges.set(target, buckets);
-      }
-      let bucket = buckets.get(wildcardKey);
-      if (!bucket) {
-        bucket = new Set<string>();
-        buckets.set(wildcardKey, bucket);
-      }
-      if (!bucket.has(concretePath)) {
-        bucket.add(concretePath);
-        this.addDynamicReverseEdge(concretePath, target);
-      }
+      this.addWildcardEdgeForTarget(target, wildcardKey, concretePath);
     }
   }
 
@@ -363,6 +392,22 @@ export class DependencyGraph implements IDependencyGraph {
       allNodes.add(target);
       for (const dep of deps) allNodes.add(dep);
     }
+    for (const [target, buckets] of this.dynamicEdges) {
+      allNodes.add(target);
+      for (const concretePaths of buckets.values()) {
+        for (const dep of concretePaths) allNodes.add(dep);
+      }
+    }
+
+    const hasSelfEdge = (node: string): boolean => {
+      if (this.staticEdges.get(node)?.has(node)) return true;
+      const buckets = this.dynamicEdges.get(node);
+      if (!buckets) return false;
+      for (const concretePaths of buckets.values()) {
+        if (concretePaths.has(node)) return true;
+      }
+      return false;
+    };
 
     const strongconnect = (node: string): void => {
       index.set(node, currentIndex);
@@ -371,22 +416,35 @@ export class DependencyGraph implements IDependencyGraph {
       stack.push(node);
       onStack.add(node);
 
+      const visitDep = (dep: string): void => {
+        if (!index.has(dep)) {
+          strongconnect(dep);
+          const nodeLow = lowlink.get(node);
+          const depLow = lowlink.get(dep);
+          if (nodeLow !== undefined && depLow !== undefined && depLow < nodeLow) {
+            lowlink.set(node, depLow);
+          }
+        } else if (onStack.has(dep)) {
+          const nodeLow = lowlink.get(node);
+          const depIdx = index.get(dep);
+          if (nodeLow !== undefined && depIdx !== undefined && depIdx < nodeLow) {
+            lowlink.set(node, depIdx);
+          }
+        }
+      };
+
       const deps = this.staticEdges.get(node);
       if (deps) {
         for (const dep of deps) {
-          if (!index.has(dep)) {
-            strongconnect(dep);
-            const nodeLow = lowlink.get(node);
-            const depLow = lowlink.get(dep);
-            if (nodeLow !== undefined && depLow !== undefined && depLow < nodeLow) {
-              lowlink.set(node, depLow);
-            }
-          } else if (onStack.has(dep)) {
-            const nodeLow = lowlink.get(node);
-            const depIdx = index.get(dep);
-            if (nodeLow !== undefined && depIdx !== undefined && depIdx < nodeLow) {
-              lowlink.set(node, depIdx);
-            }
+          visitDep(dep);
+        }
+      }
+
+      const dynamicBuckets = this.dynamicEdges.get(node);
+      if (dynamicBuckets) {
+        for (const concretePaths of dynamicBuckets.values()) {
+          for (const dep of concretePaths) {
+            visitDep(dep);
           }
         }
       }
@@ -406,7 +464,7 @@ export class DependencyGraph implements IDependencyGraph {
           cycles.push(scc);
         } else if (scc.length === 1) {
           const singleNode = scc[0];
-          if (singleNode !== undefined && this.staticEdges.get(singleNode)?.has(singleNode)) {
+          if (singleNode !== undefined && hasSelfEdge(singleNode)) {
             cycles.push(scc);
           }
         }
@@ -606,19 +664,31 @@ export function extractDependencies(ast: ASTNode): string[] {
 
       case AstNodeType.MemberExpression: {
         const parentPath = getPathFromNode(node.object);
-        deps.add(`${parentPath}.${node.property}`);
+        if (parentPath === null) {
+          extract(node.object);
+        } else {
+          deps.add(`${parentPath}.${node.property}`);
+        }
         break;
       }
 
       case AstNodeType.IndexExpression: {
         const objPath = getPathFromNode(node.object);
-        deps.add(`${objPath}[${node.index}]`);
+        if (objPath === null) {
+          extract(node.object);
+        } else {
+          deps.add(`${objPath}[${node.index}]`);
+        }
         break;
       }
 
       case AstNodeType.WildcardExpression: {
         const wildcardObjPath = getPathFromNode(node.object);
-        deps.add(`${wildcardObjPath}[*]`);
+        if (wildcardObjPath === null) {
+          extract(node.object);
+        } else {
+          deps.add(`${wildcardObjPath}[*]`);
+        }
         break;
       }
 
@@ -644,18 +714,24 @@ export function extractDependencies(ast: ASTNode): string[] {
     }
   };
 
-  const getPathFromNode = (node: ASTNode): string => {
+  const getPathFromNode = (node: ASTNode): string | null => {
     switch (node.type) {
       case AstNodeType.Identifier:
         return node.name;
-      case AstNodeType.MemberExpression:
-        return `${getPathFromNode(node.object)}.${node.property}`;
-      case AstNodeType.IndexExpression:
-        return `${getPathFromNode(node.object)}[${node.index}]`;
-      case AstNodeType.WildcardExpression:
-        return `${getPathFromNode(node.object)}[*]`;
+      case AstNodeType.MemberExpression: {
+        const base = getPathFromNode(node.object);
+        return base === null ? null : `${base}.${node.property}`;
+      }
+      case AstNodeType.IndexExpression: {
+        const base = getPathFromNode(node.object);
+        return base === null ? null : `${base}[${node.index}]`;
+      }
+      case AstNodeType.WildcardExpression: {
+        const base = getPathFromNode(node.object);
+        return base === null ? null : `${base}[*]`;
+      }
       default:
-        return '';
+        return null;
     }
   };
 

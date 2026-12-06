@@ -1,6 +1,6 @@
 ---------------------- MODULE WtTransactionProtocol ----------------------
 (*
- * Formal specification of @welltaut/core (0.1.0-beta.4)
+ * Formal specification of @welltaut/core
  * Transaction, Re-entrancy, History (Undo/Redo), and Async Validation Protocol.
  *
  * Design decisions encoded:

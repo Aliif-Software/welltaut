@@ -8,7 +8,7 @@ Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema ren
 
 ```bash
 pnpm add @welltaut/angular @welltaut/core
-# peerDependencies: @angular/core @angular/common @angular/forms @angular/platform-browser rxjs (^22.0.0)
+# peerDependencies: @angular/core @angular/common @angular/forms (^22.0.0), rxjs (^7.8.0)
 ```
 
 ## Entrypoints
@@ -16,6 +16,7 @@ pnpm add @welltaut/angular @welltaut/core
 | Import | Description |
 |--------|-------------|
 | `@welltaut/angular` | `SchemaTransform` and `NgWtSchema` types (zero `@angular/*` runtime imports) |
+| `@welltaut/angular/schema-transform` | Standalone `SchemaTransform` and authoring schema types entrypoint (zero `@angular/*` runtime imports) |
 | `@welltaut/angular/runtime` | Partial Ivy AOT Signal Form services, DI providers (`provideWtForm`, `provideWtEngine`, `provideWtEngineOptions`, `provideWtHistory`, `provideWtFunctions`, `provideWtValidators`, `provideWtPlugins`, `provideWtTextResolver`, `provideWtFieldRenderers`), components, typed controls, and directives |
 
 ## Automatic and Custom Layout Rendering
@@ -96,7 +97,9 @@ Register custom functions, validators, plugins, history, and an optional initial
 })
 ```
 
-- **Composable extensions:** `provideWtEngineOptions()`, `provideWtFunctions()`, `provideWtValidators()`, and `provideWtPlugins()` forward `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) and register extensions (including `pure?: boolean` function metadata) prior to compilation. `provideWtEngine(schema, { engineOptions })` and `WtEngineService.compile(schema, { engineOptions })` also accept per-call `EngineOptions`.
+- **Composable extensions:** `provideWtEngineOptions()`, `provideWtFunctions()`, `provideWtValidators()`, and `provideWtPlugins()` register `EngineOptions` and extensions (including `pure?: boolean` function metadata) prior to compilation.
+- **Per-call `EngineOptions`:** `provideWtEngine(schema, { engineOptions })` and `WtEngineService.compile(schema, { engineOptions })` also accept per-call `EngineOptions`.
+- **Plugin factories (`WtPluginInput`):** `WT_PLUGINS`, `provideWtPlugins()`, and `WtEngineService.registerPlugin()` accept `WtPlugin | (() => WtPlugin)`. Use plugin factories (`() => WtPlugin`) when replacing `engineOptions` on a live service so replacement engines compile losslessly with fresh plugin instances; raw `WtPlugin` instances (including raw plugins destroyed after a failed initial compile) and reused custom `blackboard` / `registry` instances throw `WtProtocolError` (`ErrorCode.InvalidCommand`).
 - **Angular 22 AOT and SSR safety:** `@welltaut/angular/runtime` ships partial Ivy compiled metadata for AOT builds, and all provider helpers use `useFactory` so they run cleanly in Angular SSR, Vitest, and non-DOM Node environments without the Angular Linker (verified in `tests/ssr.spec.ts`).
 - **History:** `provideWtHistory()` (or `provideWtForm()`) registers form-scoped `WtHistoryService`, wrapping `EngineHistory` with `canUndo`, `canRedo`, `depth`, `undo()`, `redo()`, `clear()`, and `migrate()`.
 - **Reactive i18n:** `provideWtTextResolver()` binds `WT_TEXT_RESOLVER` to a plain object (`useValue`) or an injectable signal-backed service (`useExisting`) so built-in `<wt-field-shell>`, `<wt-field>`, `<wt-select-control>`, `<wt-radio-control>`, and `<wt-checkbox-control>` components resolve labels, hints, validation messages, and option labels reactively when locale signals change.
@@ -104,7 +107,8 @@ Register custom functions, validators, plugins, history, and an optional initial
 
 ## Custom Field Renderers
 
-`WtFieldRegistryService` comes pre-seeded with built-in typed Signal Form controls (`text`, `email`, `date`, `number`, `textarea`, `select`, `checkbox`, `radio`, `computed`). Override any built-in type or register custom control components extending `WtControlBase` via `provideWtFieldRenderers()`:
+- `WtFieldRegistryService` comes pre-seeded with typed Signal Form controls (`text`, `email`, `date`, `number`, `textarea`, `select`, `checkbox`, `radio`, `computed`).
+- Override any built-in type or register custom control components extending `WtControlBase` via `provideWtFieldRenderers()`:
 
 ```typescript
 @Component({
@@ -129,7 +133,8 @@ Register custom functions, validators, plugins, history, and an optional initial
 
 ## Styling
 
-Component styles are exported as a single optional stylesheet (`@welltaut/angular/styles.css`) backed by `--wt-*` CSS custom properties with standard system-color fallbacks. Import it once in your global stylesheet when using the built-in component layouts:
+- Styles are exported as an optional stylesheet (`@welltaut/angular/styles.css`) backed by `--wt-*` CSS custom properties with standard system-color fallbacks.
+- Import it once in your global stylesheet when using the built-in component layouts:
 
 ```css
 @import '@welltaut/angular/styles.css';

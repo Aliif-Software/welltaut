@@ -6,39 +6,25 @@ why.
 
 ## Writing style
 
-Use plain prose. Do not use em dashes, en dashes, arrows, emojis, decorative symbols, section signs,
-or heavy emphasis. Prefer short sentences and ordinary words. Avoid generated sounding filler such
-as "binding specification", "governing principles", and "in particular". Keep code and file paths
-in backticks.
+- Use plain prose and short sentences with ordinary words.
+- Prefer bullet points over lengthy paragraphs.
+- Do not use em dashes, en dashes, arrows, emojis, decorative symbols, section signs, or heavy emphasis.
+- Avoid generated sounding filler such as "binding specification", "governing principles", and "in particular".
+- Keep code and file paths in backticks.
 
 ## 1. Code style
 
-Use named constants for every fixed value. Keep shared error codes in `ErrorCode`, shared limits in
-`constants.ts`, and shared behavior names in a union type or const object. Do not repeat literal
-strings or numbers in implementation code and tests when a name already exists. Command fields use
-`CommandType` and `CommandOrigin`, built in names use `FunctionName`, errors use `ErrorCode`, hidden
-policies use `HiddenValueBehavior`, numeric modes use `NumericMode`, evaluation phases use
-`EvalPhase`, lint codes use `SchemaLintCode`, and default time zones use `TimeZone`. This applies to tests in the
-same way as source. Scan the full diff for quoted literals that match a named constant before
-calling a change complete. Use globally defined design tokens instead of raw color or size literals
-in components.
-
-Keep functions small and focused on one job. Prefer clear names, early returns, and shallow
-nesting. Keep modules cohesive and dependencies explicit. Use pure functions where practical and
-keep mutable state inside one owner.
-
-Let the types express intent. Prefer unions and exhaustive switches over boolean flag arguments.
-Do not use `any` outside parser and adapter boundaries. Do not use non-null assertions to silence
-the compiler. Handle `undefined` and `null` explicitly.
-
-Prefer composition over inheritance. Do not build a base class to share a few lines. Do not add
-interfaces, factories, registries, or layers until a second real caller needs them. Keep helpers
-local until they are used in more than one place. Direct code beats speculative structure.
-
-Comments explain why a choice exists. They do not restate the code. Tests describe behavior with
-plain names and cover one case each.
-
-When a named constant or small helper would make a rule clearer, add it in the same change.
+- Use named constants for every fixed value in both source and tests. Keep shared error codes in `ErrorCode` and shared limits in `constants.ts`.
+- Use `CommandType`, `CommandOrigin`, `FunctionName`, `ErrorCode`, `HiddenValueBehavior`, `NumericMode`, `EvalPhase`, `SchemaLintCode`, and `TimeZone` instead of repeated raw literals.
+- Scan the full diff for quoted literals that match a named constant before calling a change complete.
+- Use globally defined design tokens instead of raw color or size literals in components.
+- Keep functions small and focused on one job, with clear names, early returns, and shallow nesting.
+- Keep modules cohesive, dependencies explicit, and mutable state inside one owner.
+- Prefer discriminated unions and exhaustive switches over boolean flag arguments.
+- Do not use `any` outside parser and adapter boundaries, do not use non-null assertions, and handle `undefined` and `null` explicitly.
+- Prefer composition over inheritance. Avoid base classes, interfaces, factories, or layers until a second real caller needs them.
+- Comments explain why a choice exists rather than restating code. Tests use plain names and cover one case each.
+- Add a named constant or small helper in the same change when it makes a rule clearer.
 
 ## 2. Design rules
 
@@ -127,15 +113,10 @@ type FunctionDefinition =
   impure callee in each expression.
 - `ROUND` uses `{ kind: 'exact', count: 2 }` and requires an integer `digits` argument with
   `|digits| <= 15`. Out-of-range or non-integer `digits` fail with `EVAL_INVALID_ARGUMENT`.
-- `TODAY()` reads from the engine `clock` and formats `YYYY-MM-DD` in the configured `timeZone`
-  (default `TimeZone.Utc`, `'UTC'`) whenever an expression containing it is evaluated (calculation
-  rules, visibility rules, or validation expressions). This aligns `TODAY()` with `DATE_DIFF()` and
-  prevents drift across host time zones. `TODAY()` does not subscribe to wall-clock changes; callers
-  wanting reactive date updates bind an explicit date input field such as `effectiveDate`. When
-  `timeZone` is `'UTC'`, `TODAY()` uses a fast UTC date path; for other IANA time zones it uses
-  `Intl.DateTimeFormat`. Browser callers that want local dates pass
-  `Intl.DateTimeFormat().resolvedOptions().timeZone`. Invalid `timeZone` values throw
-  `WtProtocolError` with `WT_INVALID_TIME_ZONE` at engine construction.
+- `TODAY()` reads from the engine `clock` and formats `YYYY-MM-DD` in `timeZone` (default `TimeZone.Utc`, `'UTC'`) during evaluation, preventing drift across host time zones.
+- `TODAY()` does not subscribe to wall-clock changes; bind an explicit date input field such as `effectiveDate` for reactive updates.
+- `TODAY()` uses a fast UTC path when `timeZone` is `'UTC'` and `Intl.DateTimeFormat` (with `era: 'short'` for year `0`) for other IANA zones, clamped to ISO years `[0, 9999]`.
+- Invalid `timeZone` values throw `WtProtocolError` with `WT_INVALID_TIME_ZONE` at construction.
 - `MIN` and `MAX` accept nested arrays from wildcard paths and skip `null` operands. `CONTAINS`
   accepts `(string, string)` for substring checks and `(array, value)` for membership.
 - The evaluator checks arity once before dispatch, then branches on `mode`.
@@ -178,8 +159,10 @@ interface WtPlugin {
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
 - `EngineHistory` checks `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty so value-less collection edits checkpoint without recording duplicate snapshots on metadata-only visibility flips.
-- `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, and `schemaVersion` if compilation throws (and Angular `WtEngineService.compile()` swaps the compiled engine only after candidate compilation succeeds).
-- `batch()`, `execute()`, `compile()`, `importState()`, `undo()`, and `redo()` throw
+- `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, `adHocRowPrefixes`, and `schemaVersion` if compilation throws.
+- `WtEngine.registerPlugin()` invokes `plugin.init()` before recording the plugin, and `WtEngine.destroy()` snapshots and clears observers and plugins before invoking teardown callbacks (preventing reentrant recursion) while aborting active transactions and isolating each `plugin.onDestroy()` call with non-throwing logger helpers (`safeLogError` / `safeLogWarn`).
+- Adapters accept `WtPluginInput` (`WtPlugin | WtPluginFactory`). Replacing `engineOptions` on a live engine or restoring after React 19 `<Activity mode="hidden">` teardown requires plugin factories (`() => WtPlugin`) so candidate engines compile losslessly before disposing the prior engine without sharing or reusing destroyed plugin state; raw `WtPlugin` instances fail fast with `ErrorCode.InvalidCommand`. Reusing the exact same custom `engineOptions.blackboard` or `engineOptions.registry` instance across a live `engineOptions` replacement also fails fast with `ErrorCode.InvalidCommand`.
+- `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
   exceeded.
@@ -213,8 +196,8 @@ interface FieldVisibilityRule {
   for paths whose visibility flipped relative to their pre-transaction baseline. Non-empty
   `visibilityChanges` triggers subscriber emission even when stored values do not change (such as a
   `HiddenValueBehavior.Preserve` visibility toggle).
-- Visibility evaluation stays non-throwing and returns `false` on evaluation errors. When the
-  opt-in `onTrace` hook is enabled, visibility errors are surfaced in the trace event.
+- Visibility evaluation stays non-throwing, requires a strict boolean result (`typeof value === 'boolean'`), and fails closed (`false`) on evaluation errors or non-boolean results (reporting `EVAL_TYPE_MISMATCH` to `onError`). When the opt-in `onTrace` hook is enabled, visibility errors are surfaced in the trace event.
+- Object group nodes with `visibility` in an `AuthoringSchema` compile to non-editable `group: true` fields in `coreSchema` so `isFieldVisible(groupPath)` evaluates accurately without exposing the group path to scalar writes (`SET_VALUE`, `DELETE`, path-scoped `RESET`) or flat form models. Group visibility controls the group node itself unless child fields declare their own `visibility`.
 - `resolveVisibilityEvaluator()` selects `decimalEvaluator` when the visibility field or any
   dependency of its rule has `precision: DECIMAL`. This keeps Nisab style boundaries exact.
 - Reset policies check current visibility only for affected or staged `Reset` paths and recompute
@@ -234,13 +217,17 @@ interface FieldVisibilityRule {
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
-  `schema-linter.ts`.
+  `schema-linter.ts`. Both expression validation rules and custom JS validators require strict
+  boolean `true` (`=== true`); truthy non-boolean values such as `"false"`, `[false]`, or `1` fail
+  validation.
 - `<WtForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
 - `validateAll()` stays synchronous and returns `readonly ValidationResult[]`. `validatePaths(paths)` and
   `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
-  when the field or its dependencies resolve to `PrecisionMode.Decimal` (via explicit
-  `field.precision` or `EngineOptions.defaultPrecision`). All returned `ValidationResult`,
+  when the field (including transitively promoted computed fields) or its dependencies resolve to
+  `PrecisionMode.Decimal`. Named custom validators that read `context.engine` are tracked as
+  cross-field/impure and bypass the synchronous cache, while self-only custom validators stay
+  incrementally cached. All returned `ValidationResult`,
   `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots are
   deeply frozen so caller mutations cannot corrupt cached validation state or form readiness.
 - `WtValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
@@ -278,10 +265,32 @@ interface FieldVisibilityRule {
 ### 4.8 React adapter (React 18 and 19)
 
 - `useWtEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
-  calling `registerEngineValidation()` only) and guards initial extension registration and
-  `initialSchema` compilation with a module-level `WeakSet<WtEngine>` (`initializedEngines`). Under
-  `<StrictMode>`, `plugin.init()` and `plugin.onCompile()` execute once on the surviving instance with
-  zero `useEffect` hooks, preserving React 19 `<Activity mode="hidden">` safety.
+  calling `registerEngineValidation()` only), guards synchronous initial extension registration
+  and `initialSchema` compilation with a module-level `WeakSet<WtEngine>` (`initializedEngines`) so
+  `plugin.init()` and `plugin.onCompile()` run once under `<StrictMode>` with zero SSR flash, manages
+  store subscriptions and deferred unmount teardown through `useSyncExternalStore`, and runs
+  subsequent prop-driven `schema` / `options` / `engineOptions` synchronization and superseded-engine
+  disposal in a commit-phase `useEffect`.
+- One private `RegisteredExtensions` registry on `OwnedEngineState` records successful
+  adapter-managed functions, trimmed-name validators, and `WtPluginInput` entries across initial
+  `UseWtEngineOptions`, imperative helpers (`registerFunction`, `registerValidator`,
+  `registerPlugin`), imperative `compile()`, and prop-driven `options.validators` updates. Both
+  atomic `engineOptions` replacement and React 19 `<Activity>` restoration replay that registry
+  once via `replayRegisteredExtensions()` without double-applying `options`. Direct calls on raw
+  `wt.engine` or `wt.validation` bypass adapter-managed replay.
+- `OwnedEngineState` tracks the last observed declarative `schema` prop separately from the active
+  compiled `lastSchema` so unchanged or structurally equivalent declarative `schema` props never
+  override an imperatively compiled schema on rerender or `engineOptions` replacement; only a
+  genuinely changed declarative `schema` prop replaces it, and failed compiles leave both untouched.
+- `OwnedEngineState` stores `lastCompileOptions` (`schemaVersion` and `schemaRegistry`) only after
+  compilation succeeds, preserving imperative `api.compile()` configuration across `engineOptions`
+  replacements and React 19 `<Activity>` restorations while honoring explicit declarative prop
+  overrides and removals. Failed same-engine recompiles leave `lastSchema`, `lastSchemaSignature`,
+  and `lastCompileOptions` untouched.
+- Prop-driven `options.validators` updates are decoupled from `haveCompileOptionsChanged()` and
+  applied in place by collapsed normalized trimmed name (also notifying subscribers from imperative
+  `registerValidator()`), preserving engine identity, user edits, history, and row keys, and
+  emitting validation notifications only when observable `ValidationResult` values change.
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
 - Render children directly inside `WtFormContext.Provider`. Do not mutate React context refs during render.
 - `<WtNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.
@@ -309,32 +318,22 @@ interface FieldVisibilityRule {
 ### 4.10 Collections and precision
 
 - `PrecisionMode` supports `PrecisionMode.Standard` (`STANDARD`) and `PrecisionMode.Decimal` (`DECIMAL`). Dead `PrecisionMode.Scientific` and `PrecisionEvaluator` have been removed.
-- Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections). Structural rollback restores `RemoveItem` in two passes so parent-row dependents ordered after nested children recover dynamic wildcard edges cleanly.
-- `EngineOptions.defaultPrecision?: PrecisionMode` provides an opt-in engine-wide precision default
-  for fields without an explicit `field.precision`. `recomputeField()` also promotes unannotated rule
-  fields (`field.precision === undefined`) to `PrecisionMode.Decimal` when any direct, transitive, or
-  wildcard dependency resolves to `PrecisionMode.Decimal` (matching `PrecisionPolicy` promotion while
-  honoring explicit `field.precision: PrecisionMode.Standard` opt-outs). Wildcard resolution memoizes
-  results per schema revision (`effectiveDecimalCache`), tracks concrete-row overrides per normalized
-  wildcard key (`overriddenWildcardPaths`, restored across rollback and `preview()`), uses the O(1)
-  template shortcut only for unoverridden leaf or explicitly annotated columns, scans all matching
-  concrete rows (short-circuiting on the first decimal match) for unannotated rule or overridden
-  columns so precision never depends on row declaration order, and falls back to the nearest
-  concrete collection's declared `itemSchema` before checking the normalized root template when no
-  concrete rows match (`resolveWildcardTemplateField()`). `hasConcreteRowPrecisionOverride()` checks
-  concrete rows against every matching concrete ancestor collection template so cross-group and
-  intermediate wildcards never take a stale template shortcut. `normalizeWildcardPath()` is defined
-  once in `engine-evaluation.ts` and reused by `engine-compiler.ts` (`toConcreteWildcardKey()`).
-  `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively, and `ensureDecimalEvaluator()` lazily instantiates
-  `decimalEvaluator` whenever any field (including dynamically appended collection item fields or
-  `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)`
-  emits `SchemaLintCode.NonDecimalRound` when `ROUND(...)` is called on a non-decimal rule.
+- Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections, plus ad-hoc patched row fields).
+- Structural rollback restores `RemoveItem` in three passes: restore all schema entries, rewire dynamic wildcard edges in both directions, then fire `onFieldCompiled`.
+- `EngineOptions.defaultPrecision?: PrecisionMode` sets an opt-in engine-wide default for fields without an explicit `field.precision`.
+- `recomputeField()` promotes unannotated rule fields (`field.precision === undefined`) to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal`, while honoring explicit `PrecisionMode.Standard` opt-outs.
+- Wildcard precision resolution memoizes per schema revision (`effectiveDecimalCache`) and tracks concrete-row overrides (`overriddenWildcardPaths`, restored across rollback and `preview()`).
+- Unoverridden leaf or explicitly annotated columns take the O(1) template shortcut; unannotated rule or overridden columns scan matching concrete rows (order-independent, short-circuiting on the first decimal match) and fall back to the nearest concrete `itemSchema` before the root template.
+- `hasConcreteRowPrecisionOverride()` checks concrete rows against every matching ancestor collection template. `normalizeWildcardPath()` is defined once in `engine-evaluation.ts` and reused by `engine-compiler.ts`.
+- `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively, `ensureDecimalEvaluator()` instantiates `decimalEvaluator` lazily, and `lintSchema()` emits `SchemaLintCode.NonDecimalRound` for `ROUND(...)` on non-decimal rules.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
   `buildEvaluationContextForPath()` binds `$parent` and `$index`; `canonicalizeItemDependencies()`
   resolves those scoped names to concrete paths.
-- `NumericAdapter` uses a fixed-point `BigInt` backend with six decimal places (`ScaledDecimalPlaces = 6`) and half-away-from-zero rounding. `EngineLimit.MaxDecimalMagnitude` is `1e9` (`MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`), enforced in `toScaled()`, `fromScaled()`, and `sumScaled()` so overflowing inputs, multiplications, divisions, or aggregates return `NaN` and surface `EVAL_NUMERIC_OVERFLOW`. Because scaled intermediates stay safely below `Number.MAX_SAFE_INTEGER`, returned JS `number` values stay exact to six decimal places across `[-1e9, 1e9]`. Authors needing wider range or arbitrary decimal scale store strings or scaled integers in application storage.
+- `NumericAdapter` uses a fixed-point `BigInt` backend with six decimal places (`ScaledDecimalPlaces = 6`) and half-away-from-zero rounding.
+- `EngineLimit.MaxDecimalMagnitude` is `1e9` (`MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`), enforced on inputs, arithmetic results, and final `SUM`/`AVG` totals so overflows return `NaN` and surface `EVAL_NUMERIC_OVERFLOW`.
+- Running `SUM` accumulation uses a bounded `10n ** 30n` intermediate `BigInt` accumulator for order independence. Returned JS `number` values remain exact to six decimal places across `[-1e9, 1e9]`.
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
   field with the same name exists. Append inserts every sibling into the schema before compiling
   any of them so the check sees the full item.
@@ -345,7 +344,9 @@ interface FieldVisibilityRule {
 ### 4.11 Determinism and injectable runtime sources
 
 - `WtEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, `maxCollectionRows`, `maxTotalCollectionRows`, `maxCollectionIndex`, `maxDerivedCommands`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `WtEngine` and `WtValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
-- `WtEngine.getBlackboard()`, `IWtEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and Angular `WtEngineService.getBlackboard()` return `ReadonlyBlackboard` (`get` and `snapshot`), backed at runtime by `createReadOnlyBlackboardView()` returning deeply frozen cloned `ValueNode` objects. `WtEngine.getFunctionRegistry()` returns a cached, frozen `IFunctionRegistryView` facade, and `FunctionRegistry.register()` freezes each stored `FunctionDefinition` and its `arity`. Internal runtime helpers (`collection-runtime`, `state-io`, and `visibility-runtime`) remain module-scoped and are not exported from the public `@welltaut/core` barrel.
+- `WtEngine.getBlackboard()`, `IWtEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and Angular `WtEngineService.getBlackboard()` return `ReadonlyBlackboard` backed by deeply frozen cloned `ValueNode` objects.
+- `WtEngine.getFunctionRegistry()` returns a cached, frozen `IFunctionRegistryView`, and `FunctionRegistry.register()` freezes each stored `FunctionDefinition` and its `arity`.
+- Internal runtime helpers (`collection-runtime`, `state-io`, and `visibility-runtime`) remain module-scoped outside the public `@welltaut/core` barrel.
 - `AsyncValidationService` enforces a per-request execution `timeoutMs` (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`, `0` to disable; started after debounce) through a single `finalized`-guarded exit path so hung validators abort, record a single timeout failure notification, settle `validateAsync()` and `getValidationSummary()`, and discard late completions or external-cancellation races.
 - `clock` and `idGenerator` flow into `TransactionCoordinator`, `generateTransactionId()`, and
   `emptyChangeSet()`. `clock` and `timeZone` flow into `Evaluator` and `decimalEvaluator`.
@@ -370,14 +371,9 @@ interface FieldVisibilityRule {
   without overwriting the outer frame's pre-outer value baselines. Inner rollbacks restore only the
   inner frame, and an outer failure still rolls back value and structural changes committed by inner
   frames.
-- `WtEngine.preview(commands)` runs commands inside an isolated transaction frame (including plugin
-  `deriveCommands`, dependent recomputation, hidden resets, and `visibilityChanges`), builds the
-  resulting `ChangeSet` without writing to `blackboard`, and rolls back the frame completely in
-  `finally`. `preview()` does not consume `idGenerator`, leak `rowKeySeq`, mutate `visibilityCache`,
-  emit to subscribers or `EngineHistory`, invoke plugin `afterTransaction`, emit `onTrace`, or
-  cancel in-flight async validations. Calling `preview()` during `emit()` throws
-  `REENTRANT_TRANSACTION`, and calling it inside an active transaction throws
-  `WT_TRANSACTION_ALREADY_ACTIVE`.
+- `WtEngine.preview(commands)` runs commands in an isolated transaction frame (including `deriveCommands`, recomputation, hidden resets, and `visibilityChanges`), builds the `ChangeSet`, and rolls back completely in `finally`.
+- `preview()` does not write to `blackboard`, consume `idGenerator`, leak `rowKeySeq`, mutate `visibilityCache`, emit to subscribers or `EngineHistory`, invoke `afterTransaction` or `onTrace`, or cancel async validations.
+- Calling `preview()` during `emit()` throws `REENTRANT_TRANSACTION`; calling it inside an active transaction throws `WT_TRANSACTION_ALREADY_ACTIVE`.
 
 ### 4.13 Structured evaluation diagnostics and trace hook
 
@@ -401,12 +397,23 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 
 | ErrorCode | Condition |
 | --- | --- |
+| `COMPILE_INVALID_SYNTAX` | Expression syntax error during compilation. |
+| `COMPILE_CYCLE_DETECTED` | Circular dependency detected across static or dynamic rules. |
+| `COMPILE_UNDEFINED_IDENTIFIER` | Rule references an unknown field path. |
+| `COMPILE_INVALID_METADATA` | Invalid collection metadata, schema reference, field key, parser `maxDepth`, or `PATCH_METADATA` payload. |
+| `EVAL_UNDEFINED_RUNTIME_VALUE` | Referenced path has no value at evaluation time. |
+| `EVAL_TYPE_MISMATCH` | Operand, condition, or argument has the wrong type. |
+| `EVAL_DIVISION_BY_ZERO` | Division or modulo by zero. |
+| `EVAL_UNKNOWN_FUNCTION` | Function name is not registered. |
+| `EVAL_INVALID_ARGUMENTS` | Wrong argument count passed to a function. |
+| `EVAL_NULL_ACCESS` | Member or index access is attempted on `null`. |
+| `EVAL_OUT_OF_BOUNDS` | Array index falls outside the available elements. |
 | `EVAL_NULL_OPERAND` | Numeric operator or ordered comparison receives `null`. |
 | `EVAL_INVALID_ARGUMENT` | Built-in receives a domain-invalid value, such as `ROUND` with non-integer digits or `|digits| > 15`. |
 | `EVAL_NUMERIC_OVERFLOW` | Any evaluated node produces `NaN` or `Infinity`. |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH`. |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
 | `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
@@ -425,13 +432,13 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option. |
 | `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
 | `WT_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
-| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
+| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or `preview()`. |
 
 ## 5. Working agreements
 
 - Tests: `pnpm -r run test` from the repo root. `pnpm run check` runs typecheck, lint, format,
-  tests, benchmarks, build, `verify:pack`, and `docs:check`. `pnpm run benchmark:report` runs
+  tests, benchmarks, build, `verify:pack`, `docs:check`, and `verify:release`. `pnpm run benchmark:report` runs
   scale benchmarks and records real measured results in `docs/BENCHMARKS.md`.
 - Test style: Vitest with `environment: 'node'` in Core, Angular, React, and the edge API. React
   DOM tests use a per file `// @vitest-environment jsdom` directive and the jsdom and react-dom dev
@@ -440,9 +447,10 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 - Shared reference schemas: `apps/shared/invoice-schema.ts` is the single invoice authoring schema
   shared by the Angular demo, React demo, and Cloudflare Workers Hono reference app
   (`apps/edge/rules-api`).
-- Packaging: `scripts/verify-pack.mjs` checks package exports, the React stylesheet export, the
-  absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It also
-  packs `@welltaut/core`, installs the tarball in an isolated temporary directory, and runs
-  a consumer smoke check there. React and Angular keep in-repo smoke checks because of their peer
-  dependencies.
+- Packaging: `scripts/verify-pack.mjs` checks package exports, stylesheet exports, the
+  absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It packs
+  all four published packages (`@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and
+  `welltaut`), installs the tarballs in an isolated temporary consumer directory, verifies their
+  TypeScript declaration resolution and runtime entrypoints, and runs a four-way CJS and ESM
+  dual-package interop check for `WtValidation(WtEngine)`.
 - Docs: when a contract changes, update `API.md`, `docs`, and `CHANGELOG.md` in the same change.

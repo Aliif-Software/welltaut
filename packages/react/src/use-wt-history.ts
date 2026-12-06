@@ -4,7 +4,7 @@ import {
   type HistorySnapshot,
   type MigrationPolicy,
 } from '@welltaut/core';
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import { useWtEngineContext } from './ui/wt-form';
 
@@ -25,7 +25,18 @@ const EMPTY_HISTORY_SNAPSHOT: HistorySnapshot = Object.freeze({
   depth: Object.freeze({ undo: 0, redo: 0 }),
 });
 
-/** React wrapper around EngineHistory with no render-time ref writes. */
+const sharedHistories = new WeakMap<WtEngine, EngineHistory>();
+
+function getSharedHistory(engine: WtEngine): EngineHistory {
+  let existing = sharedHistories.get(engine);
+  if (!existing) {
+    existing = new EngineHistory(engine);
+    sharedHistories.set(engine, existing);
+  }
+  return existing;
+}
+
+/** React wrapper around a shared per-engine EngineHistory with no render-time ref writes. */
 export function useWtHistory(engine?: WtEngine): UseWtHistoryResult {
   const engineContext = useWtEngineContext();
   const target = engine ?? engineContext?.engine;
@@ -33,15 +44,7 @@ export function useWtHistory(engine?: WtEngine): UseWtHistoryResult {
     throw new Error('useWtHistory requires an engine or an enclosing <WtForm>.');
   }
 
-  const [state, setState] = useState(() => ({
-    target,
-    history: new EngineHistory(target),
-  }));
-  let history = state.history;
-  if (state.target !== target) {
-    history = new EngineHistory(target);
-    setState({ target, history });
-  }
+  const history = getSharedHistory(target);
 
   const subscribe = useCallback(
     (onStoreChange: () => void) => history.subscribe(onStoreChange),

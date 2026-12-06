@@ -1,8 +1,13 @@
 import type { EngineValue } from '@welltaut/core';
-import type { FocusEventHandler } from 'react';
+import type { FocusEventHandler, SelectHTMLAttributes } from 'react';
 
 import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './wt-field-parts';
 import type { WtSelectOption } from './wt-field.types';
+import {
+  decodeOptionValue,
+  encodeOptionValue,
+  hasOptionStringCollision,
+} from './wt-option-encoding';
 
 export interface WtSelectFieldProps {
   id: string;
@@ -20,6 +25,10 @@ export interface WtSelectFieldProps {
   onValueChange: (value: EngineValue) => void;
   onInteract: () => void;
   onBlur?: FocusEventHandler<HTMLElement> | undefined;
+  rest?: Omit<
+    SelectHTMLAttributes<HTMLSelectElement>,
+    'id' | 'value' | 'onChange' | 'onBlur' | 'disabled' | 'required'
+  >;
 }
 
 export function WtSelectField({
@@ -38,8 +47,12 @@ export function WtSelectField({
   onValueChange,
   onInteract,
   onBlur,
+  rest,
 }: WtSelectFieldProps) {
-  const displayValue = value === null || value === undefined ? '' : String(value);
+  const useTypedEncoding = hasOptionStringCollision(options);
+  const displayValue = encodeOptionValue(value, useTypedEncoding);
+  const { style: restStyle, ...otherRest } = rest ?? {};
+  const mergedStyle = restStyle ? { ...inputStyle, ...restStyle } : inputStyle;
   return (
     <div style={fieldStyle}>
       {label ? (
@@ -49,13 +62,10 @@ export function WtSelectField({
       ) : null}
       <select
         id={id}
-        style={inputStyle}
         value={displayValue}
         onChange={(event) => {
           onInteract();
-          const raw = event.target.value;
-          const matched = (options ?? []).find((option) => String(option.value) === raw);
-          onValueChange(matched ? matched.value : raw);
+          onValueChange(decodeOptionValue(event.target.value, options, useTypedEncoding));
         }}
         onBlur={(event) => {
           onInteract();
@@ -66,11 +76,13 @@ export function WtSelectField({
         disabled={disabled}
         required={required}
         aria-required={required}
+        {...otherRest}
+        style={mergedStyle}
       >
         {(options ?? []).map((option) => (
           <option
             key={`${typeof option.value}:${String(option.value)}`}
-            value={String(option.value)}
+            value={encodeOptionValue(option.value, useTypedEncoding)}
           >
             {option.label}
           </option>

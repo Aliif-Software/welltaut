@@ -157,24 +157,24 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
       {
         title: 'Requirements',
         bullets: [
-          'Node.js 24 (`^24.15.0`) or Node.js 26 (`^26.0.0`) across core and adapters.',
+          'Node.js 24 (^24.15.0) or Node.js 26 (^26.0.0) across core and adapters.',
           'pnpm 11 or newer for the workspace. npm and yarn work for consuming the published packages.',
-          'Angular 22.3+ for the Angular adapter, React 18 or 19 (^18.0.0 || ^19.0.0) for the React adapter.',
+          'Angular 22 (^22.0.0) for the Angular adapter, React 18 or 19 (^18.0.0 || ^19.0.0) for the React adapter.',
         ],
       },
       {
         title: 'Install the core',
         paragraphs: [
-          'Preview releases are published under the rc dist-tag. Install the engine first; the adapters depend on it.',
+          'Install the core engine first; the framework adapters depend on it.',
         ],
         code: `# pnpm
-pnpm add @welltaut/core@rc
+pnpm add @welltaut/core
 
 # npm
-npm install @welltaut/core@rc
+npm install @welltaut/core
 
 # yarn
-yarn add @welltaut/core@rc`,
+yarn add @welltaut/core`,
       },
       {
         title: 'Add an adapter',
@@ -226,7 +226,7 @@ engine.batch((dispatch) => {
 });
 
 engine.getBlackboard().get('total'); // { kind: 'value', value: 480 }
-validation.validateAll(); // one result per validation rule`,
+validation.validateAll(); // one ValidationResult per validated field path`,
       },
       {
         title: 'Run the demos',
@@ -265,7 +265,12 @@ pnpm run demo:react   # http://localhost:4201`,
     total: { type: 'computed', rule: 'price * qty' },
     items: {
       type: 'collection',
-      collection: { itemSchema: { description: { type: 'text', value: '' } } },
+      collection: {
+        itemSchema: {
+          version: '1.0',
+          fields: { description: { type: 'text', value: '' } },
+        },
+      },
     },
   },
 };`,
@@ -301,7 +306,7 @@ lintSchema(schema); // { ok: boolean, issues: [...] }`,
           'preview(commands): dry-run commands in an isolated frame, returning the projected ChangeSet and rolling back without side effects.',
           'isInTransaction() and isEmitting(): inspect active transaction and subscriber emit state.',
           'subscribe(listener): observe committed ChangeSets; returns an unsubscribe function.',
-          'getBlackboard() returns ReadonlyBlackboard (`get` and `snapshot`), and explain(path) inspects raw value and error nodes, dependencies, visibility, and validations.',
+          'getBlackboard() returns ReadonlyBlackboard (get and snapshot), and explain(path) inspects raw value and error nodes, dependencies, visibility, and validations.',
         ],
         code: `import { CommandOrigin, CommandType } from '@welltaut/core';
 
@@ -363,8 +368,7 @@ unsubscribe();`,
         },
         code: `const schema = {
   items: {
-    type: 'collection',
-    collection: { itemSchema: { amount: { type: 'number', value: 0 } } },
+    collection: { itemSchema: { amount: { value: 0 } } },
   },
   subtotal: { rule: 'SUM(items[*].amount)' },
   shipping: { rule: 'IF(subtotal > 500, 0, 25)' },
@@ -411,7 +415,7 @@ engine.compile({
     validations: [
       { rule: 'required', message: 'IBAN is required' },
       { rule: 'iban', message: 'Enter a valid IBAN' },
-      { rule: 'value.length > 8', message: 'IBAN is too short' },
+      { rule: 'LEN(value) > 8', message: 'IBAN is too short' },
     ],
   },
 });
@@ -461,15 +465,10 @@ history.clear();`,
         ],
         code: `import { applyMigrations, ensureDefault, renamePath } from '@welltaut/core';
 
-const result = applyMigrations(
-  exportedState,
-  [
-    { from: '1.0', to: '2.0', migrate: (state) => renamePath(state, 'oldPrice', 'price') },
-    { from: '2.0', to: '2.1', migrate: (state) => ensureDefault(state, 'currency', 'USD') },
-  ],
-  '2.1',
-  targetSchema,
-);
+const result = applyMigrations(exportedState, targetSchema, '2.1', [
+  { from: '1.0', to: '2.0', migrate: (state) => renamePath(state, 'oldPrice', 'price') },
+  { from: '2.0', to: '2.1', migrate: (state) => ensureDefault(state, 'currency', 'USD') },
+]);
 
 engine.importState(result.state);`,
       },
@@ -491,6 +490,8 @@ engine.importState(result.state);`,
             ['EVAL_UNDEFINED_RUNTIME_VALUE', 'A referenced path has no value at evaluation time'],
             ['EVAL_TYPE_MISMATCH', 'An operand or argument has the wrong type'],
             ['EVAL_DIVISION_BY_ZERO', 'Division or modulo by zero'],
+            ['EVAL_NULL_ACCESS', 'Member or index access attempted on null'],
+            ['EVAL_OUT_OF_BOUNDS', 'Array index is outside collection or array bounds'],
             ['EVAL_UNKNOWN_FUNCTION', 'The function name is not registered'],
             ['EVAL_INVALID_ARGUMENTS', 'Wrong argument count passed to a function'],
             ['EVAL_INVALID_ARGUMENT', 'Built-in received a domain-invalid value'],
@@ -537,6 +538,12 @@ engine.importState(result.state);`,
             ['WT_INVALID_VALIDATOR_NAME', 'Validator registered with an empty name'],
             ['WT_MIGRATION_ERROR', 'State migration path could not be inferred or completed'],
             ['WT_INVALID_SCHEMA_VERSION', 'Authoring schema version is missing or blank'],
+            ['WT_INVALID_TIME_ZONE', 'Invalid IANA time zone passed in EngineOptions.timeZone'],
+            ['WT_INVALID_COMMAND', 'Command payload, value, or imported state structure is invalid'],
+            [
+              'WT_READONLY_COMPUTED_FIELD',
+              'Attempted to write or mutate a rule-bearing computed field',
+            ],
           ],
         },
       },
@@ -550,21 +557,21 @@ engine.importState(result.state);`,
     sections: [
       {
         title: 'Install',
-        paragraphs: ['Install the engine and the Angular adapter from the rc dist-tag.'],
+        paragraphs: ['Install the engine and the Angular adapter.'],
         code: `# pnpm
-pnpm add @welltaut/core@rc @welltaut/angular@rc
+pnpm add @welltaut/core @welltaut/angular
 
 # npm
-npm install @welltaut/core@rc @welltaut/angular@rc
+npm install @welltaut/core @welltaut/angular
 
 # yarn
-yarn add @welltaut/core@rc @welltaut/angular@rc`,
+yarn add @welltaut/core @welltaut/angular`,
       },
       {
         title: 'Provide the form',
         paragraphs: [
           'provideWtForm() registers a form-scoped WtEngineService, WtFormService, and WtHistoryService. Put it in the providers of the component that declares <wt-form> so each form gets its own isolated engine and undo history. For headless or custom design-system UIs, provideWtEngine(schema, options) binds WT_SCHEMA (accepting either WtSchema or AuthoringSchema) and WT_COMPILE_OPTIONS so WtEngineService compiles automatically on construction, and provideWtHistory() adds form-scoped undo and redo. Forward EngineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace) through provideWtEngineOptions() or options.engineOptions.',
-          'Register domain functions, custom validators, and plugins declaratively with composable multi-providers (provideWtFunctions, provideWtValidators, provideWtPlugins). WtEngineService applies them before compile() freezes the function registry. Add provideWtTextResolver() with a plain object or signal-backed injectable service for reactive i18n in built-in components. The runtime entrypoint ships partial Ivy metadata for Angular 22 AOT builds, and provider helpers use factory providers so they also work in Vitest and Node test environments without the Angular Linker.',
+          'Register domain functions, custom validators, and plugins declaratively with composable multi-providers (provideWtFunctions, provideWtValidators, provideWtPlugins). Plugins accept WtPluginInput (WtPlugin or () => WtPlugin); pass plugin factories when replacing engineOptions on a live service. WtEngineService applies functions before compile() freezes the function registry. Add provideWtTextResolver() with a plain object or signal-backed injectable service for reactive i18n in built-in components. The runtime entrypoint ships partial Ivy metadata for Angular 22 AOT builds, and provider helpers use factory providers so they also work in Vitest and Node test environments without the Angular Linker.',
         ],
         code: `import { Component } from '@angular/core';
 import {
@@ -602,7 +609,7 @@ export class OrderFormComponent {
       {
         title: 'Form host and nodes',
         paragraphs: [
-          'wt-form compiles the schema, hosts the Signal Form, and emits formReady, valueChange, statusChange, and submitted. wt-node renders a path recursively: object groups, collections, leaf controls, or computed displays. With no projected layout, wt-form renders the full schema tree automatically.',
+          'wt-form compiles the schema, hosts the Signal Form, and emits formReady, valueChange, statusChange, submitted, and invalidSubmit. wt-node renders a path recursively: object groups, collections, leaf controls, or computed displays. With no projected layout, wt-form renders the full schema tree automatically.',
         ],
         bullets: [
           'wt-node handles nesting by level and respects engine visibility rules.',
@@ -631,7 +638,8 @@ export class OrderFormComponent {
           'collectionRowKeys(collectionPath): cached Signal of stable row keys for @for tracking.',
           'rowKeyAt(collectionPath, index) and fieldPathForRowKey(collectionPath, rowKey, prop): map row keys to field paths.',
           'removeByKey(collectionPath, rowKey) and clearCollection(collectionPath): transactional row mutations.',
-          'registerFunction(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), and provideWtTextResolver(): modular domain and i18n extension hooks.',
+          'registerFunction(), registerValidator(), registerPlugin(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), and provideWtTextResolver(): modular domain and i18n extension hooks.',
+          'WtFormService.schemaVersion: reactive signal incremented whenever the form recompiles or re-initializes.',
         ],
         code: `readonly subtotal = this.engine.selectNumber('subtotal');
 readonly customer = this.engine.selectString('customerName');
@@ -664,13 +672,13 @@ const headlessHistory = new WtHistoryService(engineService);`,
       {
         title: 'Validation',
         paragraphs: [
-          'WtFormService bridges engine validations into Signal Forms errors. required and email map to built-in errors; other rules call validateFieldValue(). Marking the form touched reveals errors without discarding the engine result.',
+          'WtFormService bridges Core validateFieldValue() results into Signal Forms errors, mapping required, requiredTrue, and email violations to built-in Signal Forms error kinds. Marking the form touched reveals errors without discarding the engine result.',
         ],
         bullets: [
           'metadata(REQUIRED) drives the asterisk in field shells.',
           'Warning-severity rules do not invalidate a field.',
-          'isFieldVisibleSafe() treats engine visibility failures as visible.',
-          'setReadonly() and setDisabled() switch the whole form state.',
+          'Visibility rule evaluation errors and non-boolean results fail closed (false) inside Core. isFieldVisibleSafe() returns true only when uncompiled or if isFieldVisible() unexpectedly throws.',
+          'setReadonly() and setDisabled() switch the whole form state and gate wt-form submit handling.',
         ],
       },
       {
@@ -705,15 +713,15 @@ export class OrderFormComponent {}`,
     sections: [
       {
         title: 'Install',
-        paragraphs: ['Install the engine and the React adapter from the rc dist-tag.'],
+        paragraphs: ['Install the engine and the React adapter.'],
         code: `# pnpm
-pnpm add @welltaut/core@rc @welltaut/react@rc
+pnpm add @welltaut/core @welltaut/react
 
 # npm
-npm install @welltaut/core@rc @welltaut/react@rc
+npm install @welltaut/core @welltaut/react
 
 # yarn
-yarn add @welltaut/core@rc @welltaut/react@rc`,
+yarn add @welltaut/core @welltaut/react`,
       },
       {
         title: 'Form setup',
@@ -771,7 +779,7 @@ yarn add @welltaut/core@rc @welltaut/react@rc`,
       {
         title: 'Hooks',
         paragraphs: [
-          'useWtEngine owns an engine instance and exposes mutations, snapshots, validations, visibility, and registerFunction(). Pass engineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace), functions, validators, and plugins via UseWtEngineOptions (or <WtForm options={...}>) so options and custom extensions apply before compile() freezes the function registry. Pass the raw engine (wt.engine) to useWtField for field-scoped zero-extra-render subscriptions backed by getFieldSlice(). Use useWtCollection for stable row-key collection rendering and useWtHistory for StrictMode-safe undo and redo.',
+          'useWtEngine owns an engine instance and exposes mutations, snapshots, validations, visibility, registerFunction(), registerValidator(), and registerPlugin(). Pass engineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace), functions, validators, and plugins (WtPluginInput: WtPlugin or () => WtPlugin) via UseWtEngineOptions (or <WtForm options={...}>). Adapter-managed extensions and the last successful schemaVersion and schemaRegistry persist across atomic engineOptions swaps and React 19 Activity restorations (use plugin factories when replacing engineOptions or restoring under Activity). Prop-driven options.validators updates apply in place by trimmed name without recompiling. WtField supports text, number, email, date, checkbox, select, radio, textarea, and computed controls. Pass the raw engine (wt.engine) to useWtField for field-scoped zero-extra-render subscriptions backed by getFieldSlice(). Use useWtCollection for stable row-key collection rendering and useWtHistory for StrictMode-safe undo and redo.',
         ],
         code: `import {
   useWtCollection,
@@ -802,7 +810,7 @@ const history = useWtHistory(wt.engine);
         bullets: [
           'visibility is a map of path to boolean from wt.visibility.',
           'useEngineVersion(), subscribeEngine(), and getEngineSnapshot() power external subscriptions.',
-          'Custom validators are registered with wt.registerValidator() before compile.',
+          'Custom validators can be registered before or after compile via wt.registerValidator() or reactive options.validators props.',
         ],
       },
       {
@@ -810,7 +818,7 @@ const history = useWtHistory(wt.engine);
         bullets: [
           'Hooks: useWtEngine, useWtField, useWtCollection, useWtHistory, useEngineVersion, subscribeEngine, getEngineSnapshot.',
           'Components and contexts: WtForm, WtField, WtCollection, WtNode, WtEngineContext, useWtEngineContext, WtTextResolverContext, useWtTextResolver, WtFormContext, useWtFormContext.',
-          'Types: WtFunctionRegistration, WtTextResolver, UseWtEngineOptions, WtEngineContextValue, UseWtEngineResult, UseWtFieldResult, UseWtCollectionResult, WtCollectionRow, UseWtHistoryResult, WtFieldProps, WtCollectionProps, WtCollectionRenderProps, WtNodeProps, WtNodeLabels, renderer types.',
+          'Types: WtFunctionRegistration, WtPluginFactory, WtPluginInput, WtTextResolver, UseWtEngineOptions, WtEngineContextValue, UseWtEngineResult, UseWtFieldResult, UseWtCollectionResult, WtCollectionRow, UseWtHistoryResult, WtFieldProps, WtCollectionProps, WtCollectionRenderProps, WtNodeProps, WtNodeLabels, renderer types.',
         ],
       },
     ],
@@ -929,6 +937,8 @@ const history = useWtHistory(wt.engine);
             ['EVAL_UNDEFINED_RUNTIME_VALUE', 'Referenced path has no value at evaluation time'],
             ['EVAL_TYPE_MISMATCH', 'Operand or argument type mismatch'],
             ['EVAL_DIVISION_BY_ZERO', 'Division or modulo by zero'],
+            ['EVAL_NULL_ACCESS', 'Member or index access attempted on null'],
+            ['EVAL_OUT_OF_BOUNDS', 'Array index is outside collection or array bounds'],
             ['EVAL_UNKNOWN_FUNCTION', 'Function not found in the registry'],
             ['EVAL_INVALID_ARGUMENTS', 'Invalid argument count passed to a function'],
             ['EVAL_INVALID_ARGUMENT', 'Built-in received a domain-invalid value'],
@@ -975,6 +985,12 @@ const history = useWtHistory(wt.engine);
             ['WT_INVALID_VALIDATOR_NAME', 'Validator registered with an empty name'],
             ['WT_MIGRATION_ERROR', 'State migration path could not be inferred or completed'],
             ['WT_INVALID_SCHEMA_VERSION', 'Authoring schema version is missing or blank'],
+            ['WT_INVALID_TIME_ZONE', 'Invalid IANA time zone passed in EngineOptions.timeZone'],
+            ['WT_INVALID_COMMAND', 'Command payload, value, or imported state structure is invalid'],
+            [
+              'WT_READONLY_COMPUTED_FIELD',
+              'Attempted to write or mutate a rule-bearing computed field',
+            ],
           ],
         },
       },

@@ -103,6 +103,7 @@ export class WtHistoryService implements OnDestroy {
   }
 
   private ensure(): EngineHistory | null {
+    if (this.destroyed) return null;
     const engine = this.engineService.getEngine();
     if (!engine) return null;
     if (this.engine !== engine) {

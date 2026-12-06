@@ -137,16 +137,25 @@ function walkTsFiles(dir) {
 function collectExportTargets(exportsField) {
   const targets = [];
   if (!exportsField || typeof exportsField !== 'object') return targets;
-  for (const [subpath, target] of Object.entries(exportsField)) {
-    if (typeof target === 'string') {
-      targets.push({ label: `exports["${subpath}"]`, relPath: target });
-    } else if (target && typeof target === 'object') {
-      for (const [condition, condTarget] of Object.entries(target)) {
-        if (typeof condTarget === 'string') {
-          targets.push({ label: `exports["${subpath}"].${condition}`, relPath: condTarget });
-        }
+
+  const visit = (node, label) => {
+    if (typeof node === 'string') {
+      targets.push({ label, relPath: node });
+      return;
+    }
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => visit(item, `${label}[${index}]`));
+      return;
+    }
+    if (node && typeof node === 'object') {
+      for (const [condition, condTarget] of Object.entries(node)) {
+        visit(condTarget, `${label}.${condition}`);
       }
     }
+  };
+
+  for (const [subpath, target] of Object.entries(exportsField)) {
+    visit(target, `exports["${subpath}"]`);
   }
   return targets;
 }
@@ -214,8 +223,13 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
       const packedChangelog = execFileSync('tar', ['-xOf', tarballPath, 'package/CHANGELOG.md'], {
         encoding: 'utf8',
       });
-      if (!packedChangelog.includes(targetVersion)) {
-        errors.push(`${pkgName}: packed CHANGELOG.md does not mention version "${targetVersion}"`);
+      const headings = Array.from(packedChangelog.matchAll(/^## \[([^\]]+)\]/gm), (m) => m[1]);
+      const unreleasedIdx = headings.indexOf('Unreleased');
+      const firstReleaseHeading = unreleasedIdx >= 0 ? headings[unreleasedIdx + 1] : headings[0];
+      if (firstReleaseHeading !== targetVersion) {
+        errors.push(
+          `${pkgName}: packed CHANGELOG.md must list "## [${targetVersion}]" as the first release section after "## [Unreleased]" (found: ${firstReleaseHeading ?? 'none'})`,
+        );
       }
     }
 

@@ -1,10 +1,14 @@
 import { ErrorCode, ValidationRuleName } from '../constants';
 import type { WtEngine } from '../core/engine';
-import { type EngineInternalHost, getEngineInternalHost } from '../core/engine-internal';
+import {
+  type EngineInternalHost,
+  getEngineInternalHost,
+  safeLogError,
+} from '../core/engine-internal';
 import { WtProtocolError } from '../core/errors';
 import type { ChangeSet, WtField, WtSchema, EngineValue, EvalError } from '../core/model';
 import { canonicalizeItemDependencies, isRuntimeScopedBinding } from '../core/schema-validator';
-import { cloneEvalError, cloneValue, valuesEqual } from '../core/transaction';
+import { cloneEvalError, cloneValue, setOwnProperty, valuesEqual } from '../core/transaction';
 import {
   extractCalledFunctions,
   extractDependencies,
@@ -59,7 +63,26 @@ export interface AsyncValidationSource {
   waitForPending(): Promise<readonly ValidationResult[]>;
   getResolvedResults(): readonly ValidationResult[];
   cancelAllPending?(): void;
+  destroy?(): void;
   invalidateForChangeSet?(changeSet: ChangeSet): void;
+}
+
+const MAX_EMAIL_LENGTH = 254;
+const MAX_EMAIL_LOCAL_LENGTH = 64;
+const WHITESPACE_CHAR_REGEX = /\s/;
+
+function isValidEmailAddress(value: string): boolean {
+  if (value.length === 0 || value.length > MAX_EMAIL_LENGTH) return false;
+  if (WHITESPACE_CHAR_REGEX.test(value)) return false;
+  const atIndex = value.indexOf('@');
+  if (atIndex <= 0 || atIndex !== value.lastIndexOf('@')) return false;
+  const local = value.slice(0, atIndex);
+  const domain = value.slice(atIndex + 1);
+  if (local.length > MAX_EMAIL_LOCAL_LENGTH || domain.length === 0) return false;
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  return labels.every((label) => label.length > 0);
 }
 
 const EMPTY_VALIDATION_MESSAGES: readonly ValidationMessage[] = Object.freeze([]);
@@ -173,7 +196,7 @@ export class WtValidation {
     this.registerValidator(ValidationRuleName.Email, (value) => {
       if (value === undefined || value === null || value === '') return true;
       if (typeof value !== 'string') return false;
-      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+      return isValidEmailAddress(value);
     });
 
     this.detachObserver = this.host.attachLifecycleObserver({
@@ -270,7 +293,10 @@ export class WtValidation {
         this.syncResultCache.delete(path);
         const rules = this.validationRules.get(path);
         if (rules && rules.length > 0 && !this.impureValidationPaths.has(path)) {
-          this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+          const result = this.computeSyncValidation(path, rules);
+          if (!this.impureValidationPaths.has(path)) {
+            this.syncResultCache.set(path, result);
+          }
         }
       }
     }
@@ -293,7 +319,11 @@ export class WtValidation {
     }
 
     const result = this.computeSyncValidation(path, rules);
-    if (this.engine.isCompiled() && !this.impureValidationPaths.has(path)) {
+    if (
+      this.engine.isCompiled() &&
+      !this.engine.isInTransaction() &&
+      !this.impureValidationPaths.has(path)
+    ) {
       this.syncResultCache.set(path, result);
     }
     return result;
@@ -380,7 +410,11 @@ export class WtValidation {
     const errorsByPath: Record<string, readonly string[]> = {};
     for (const result of results) {
       if (!result.valid) {
-        errorsByPath[result.path] = Object.freeze(result.errors.map((error) => error.message));
+        setOwnProperty(
+          errorsByPath,
+          result.path,
+          Object.freeze(result.errors.map((error) => error.message)),
+        );
       }
     }
     const evaluationErrors: Record<string, Readonly<EvalError>> = {};
@@ -388,7 +422,7 @@ export class WtValidation {
       const snapshot = this.engine.getBlackboard().snapshot();
       for (const [path, node] of Object.entries(snapshot)) {
         if (node.kind === 'error' && this.engine.isFieldVisible(path)) {
-          evaluationErrors[path] = freezeEvalError(node.error);
+          setOwnProperty(evaluationErrors, path, freezeEvalError(node.error));
         }
       }
     }
@@ -461,18 +495,28 @@ export class WtValidation {
   private disposeInternal(): void {
     this.detachObserver?.();
     this.detachObserver = null;
-    this.asyncValidationSource?.cancelAllPending?.();
+    const asyncSource = this.asyncValidationSource;
     this.asyncValidationSource = null;
-    this.validationRules.clear();
-    this.validationListeners.clear();
-    this.fieldSliceCache.clear();
-    this.syncResultCache.clear();
-    this.impureValidationPaths.clear();
-    this.validationReverseDeps.clear();
-    this.validationWildcardReverseDeps.clear();
-    this.validationDepsByTarget.clear();
-    this.pendingDirtyPaths.clear();
-    this.pendingCandidatePaths.clear();
+    try {
+      if (asyncSource?.destroy) {
+        asyncSource.destroy();
+      } else {
+        asyncSource?.cancelAllPending?.();
+      }
+    } catch (error) {
+      safeLogError(this.host.getLogger(), 'Async validation source destroy error:', error);
+    } finally {
+      this.validationRules.clear();
+      this.validationListeners.clear();
+      this.fieldSliceCache.clear();
+      this.syncResultCache.clear();
+      this.impureValidationPaths.clear();
+      this.validationReverseDeps.clear();
+      this.validationWildcardReverseDeps.clear();
+      this.validationDepsByTarget.clear();
+      this.pendingDirtyPaths.clear();
+      this.pendingCandidatePaths.clear();
+    }
     this.hasPendingValidationChange = false;
   }
 
@@ -516,7 +560,10 @@ export class WtValidation {
     if (this.engine.isCompiled()) {
       for (const [path, rules] of this.validationRules) {
         if (this.impureValidationPaths.has(path)) continue;
-        this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+        const result = this.computeSyncValidation(path, rules);
+        if (!this.impureValidationPaths.has(path)) {
+          this.syncResultCache.set(path, result);
+        }
       }
     }
   }
@@ -582,11 +629,18 @@ export class WtValidation {
     schema: Readonly<WtSchema>,
     rules: readonly ValidationRule[],
   ): void {
+    const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
+    const siblingValuePath = itemMatch?.[1] !== undefined ? `${itemMatch[1]}.value` : undefined;
+    const hasSiblingValue =
+      siblingValuePath !== undefined && Object.hasOwn(schema, siblingValuePath);
+    const hasLiteralValueField = hasSiblingValue
+      ? path !== siblingValuePath
+      : Object.hasOwn(schema, 'value') && path !== 'value';
     const rawDeps: string[] = [];
     for (const rule of rules) {
       if (!rule.rawDependencies) continue;
       for (const dep of rule.rawDependencies) {
-        if (dep === 'value' || isRuntimeScopedBinding(dep)) continue;
+        if ((dep === 'value' && !hasLiteralValueField) || isRuntimeScopedBinding(dep)) continue;
         rawDeps.push(dep);
       }
     }
@@ -603,6 +657,12 @@ export class WtValidation {
     this.addValidationReverseDep(path, path);
     for (const resolved of canonicalizeItemDependencies(path, rawDeps, schema)) {
       this.addValidationReverseDep(path, resolved);
+      if (!resolved.includes('[*]') && resolved.includes('[') && !Object.hasOwn(schema, resolved)) {
+        const bracketIdx = resolved.indexOf('[');
+        if (bracketIdx > 0) {
+          this.addValidationReverseDep(path, resolved.slice(0, bracketIdx));
+        }
+      }
     }
   }
 
@@ -730,7 +790,12 @@ export class WtValidation {
         this.syncResultCache.delete(path);
         continue;
       }
-      this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+      const result = this.computeSyncValidation(path, rules);
+      if (this.impureValidationPaths.has(path)) {
+        this.syncResultCache.delete(path);
+      } else {
+        this.syncResultCache.set(path, result);
+      }
     }
     return affected.size;
   }
@@ -775,15 +840,30 @@ export class WtValidation {
     const customValidator = this.customValidators.get(rule.rule.trim());
     if (customValidator) {
       const validatorValue = Array.isArray(value) ? cloneValue(value) : value;
+      let accessedEngine = false;
       try {
-        return customValidator(validatorValue, { path: rule.path, engine: this.engine })
-          ? 'valid'
-          : 'failed';
+        const engine = this.engine;
+        const validatorContext = {
+          path: rule.path,
+          get engine(): WtEngine {
+            accessedEngine = true;
+            return engine;
+          },
+        };
+        const passed = customValidator(validatorValue, validatorContext) === true;
+        return passed ? 'valid' : 'failed';
       } catch (error) {
-        this.host
-          .getLogger()
-          .error?.(`Custom validator "${rule.rule}" threw at path "${rule.path}":`, error);
+        safeLogError(
+          this.host.getLogger(),
+          `Custom validator "${rule.rule}" threw at path "${rule.path}":`,
+          error,
+        );
         return 'exception';
+      } finally {
+        if (accessedEngine) {
+          this.impureValidationPaths.add(rule.path);
+          this.syncResultCache.delete(rule.path);
+        }
       }
     }
 
@@ -793,12 +873,22 @@ export class WtValidation {
     }
 
     const rawDeps = rule.rawDependencies ?? extractDependencies(parseResult.node);
-    const result = this.host.evaluateFieldExpression(rule.path, parseResult.node, rawDeps, value);
+    let result: ReturnType<EngineInternalHost['evaluateFieldExpression']>;
+    try {
+      result = this.host.evaluateFieldExpression(rule.path, parseResult.node, rawDeps, value);
+    } catch (error) {
+      safeLogError(
+        this.host.getLogger(),
+        `Validation rule "${rule.rule}" threw at path "${rule.path}":`,
+        error,
+      );
+      return 'exception';
+    }
     if (!result.ok) {
       return 'failed';
     }
 
-    return result.value ? 'valid' : 'failed';
+    return result.value === true ? 'valid' : 'failed';
   }
 
   private runValidations(): void {
@@ -812,7 +902,7 @@ export class WtValidation {
       try {
         listener(results);
       } catch (error) {
-        logger.error?.('Validation listener error:', error);
+        safeLogError(logger, 'Validation listener error:', error);
       }
     }
   }

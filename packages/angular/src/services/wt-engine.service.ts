@@ -20,6 +20,7 @@ import {
   WtEngine,
   WtFunctionRegistration,
   WtPlugin,
+  WtPluginInput,
   WtProtocolError,
   WtSchema,
   WtValidation,
@@ -31,6 +32,7 @@ import {
   FieldSlice,
   FunctionArity,
   FunctionCallback,
+  FunctionName,
   FunctionRegistrationOptions,
   ImportStateOptions,
   ReadonlyBlackboard,
@@ -46,7 +48,7 @@ import { BehaviorSubject, Subject } from 'rxjs';
 
 import { tryInjectOptional } from '../try-inject';
 
-export type { WtFunctionRegistration } from '@welltaut/core';
+export type { WtFunctionRegistration, WtPluginFactory, WtPluginInput } from '@welltaut/core';
 
 /** Typed provider for the optional initial schema (flat `WtSchema` or versioned `AuthoringSchema`). */
 export const WT_SCHEMA = new InjectionToken<WtSchema | AuthoringSchema | null>('WT_SCHEMA');
@@ -76,8 +78,12 @@ export const WT_VALIDATORS = new InjectionToken<
   readonly Readonly<Record<string, CustomValidatorFn>>[]
 >('WT_VALIDATORS');
 
-/** Multi-provider token for engine plugins registered before `compile()`. */
-export const WT_PLUGINS = new InjectionToken<readonly (readonly WtPlugin[])[]>('WT_PLUGINS');
+/** Multi-provider token for engine plugins or plugin factories registered before `compile()`. */
+export const WT_PLUGINS = new InjectionToken<readonly (readonly WtPluginInput[])[]>('WT_PLUGINS');
+
+function resolvePluginInput(entry: WtPluginInput): WtPlugin {
+  return typeof entry === 'function' ? entry() : entry;
+}
 
 /** A literal engine path, a path signal, or a lazy path getter. */
 export type WtPathSource = string | Signal<string> | (() => string);
@@ -89,11 +95,22 @@ const EMPTY_STATE: Readonly<Record<string, unknown>> = Object.freeze({});
  * Injectable service wrapping the WellTaut engine for Angular with Signal and Observable state
  * streams. Scope per form host via `providers: provideWtForm()` or `provideWtEngine()`.
  */
+const BUILTIN_FUNCTION_NAMES = new Set<string>(Object.values(FunctionName));
+
+function normalizeValidatorName(name: string): string {
+  const key = name.trim();
+  if (!key) {
+    throw new WtProtocolError(ErrorCode.InvalidValidatorName, 'Validator name cannot be empty');
+  }
+  return key;
+}
+
 @Injectable()
 export class WtEngineService implements OnDestroy {
   private engine: WtEngine | null = null;
   private validation: WtValidation | null = null;
   private uiSchema: Readonly<AuthoringSchema> | undefined;
+  private compiledSourceSchema: WtSchema | AuthoringSchema | undefined;
   private cachedSchema: Readonly<WtSchema> | null = null;
   private cachedSchemaRevision = -1;
   private readonly stateSubject = new BehaviorSubject<Readonly<Record<string, unknown>>>(
@@ -127,19 +144,22 @@ export class WtEngineService implements OnDestroy {
 
   private readonly pendingFunctions = new Map<string, WtFunctionRegistration>();
   private readonly pendingValidators = new Map<string, CustomValidatorFn>();
-  private readonly pendingPlugins: WtPlugin[] = [];
+  private readonly pendingPlugins: WtPluginInput[] = [];
   private readonly rowKeySignals = new Map<string, Signal<readonly string[]>>();
   private readonly emptyFieldSlices = new Map<string, FieldSlice>();
   private readonly defaultEngineOptions = tryInjectOptional(WT_ENGINE_OPTIONS) ?? undefined;
   private readonly destroyRef = tryInjectOptional(DestroyRef);
   private destroyed = false;
+  private activeEngineOptions: EngineOptions | undefined = this.defaultEngineOptions;
+  private activeLogger: EngineOptions['logger'] | undefined = this.defaultEngineOptions?.logger;
+  private readonly destroyedRawPlugins = new WeakSet<WtPlugin>();
 
   constructor() {
     const functionGroups = tryInjectOptional(WT_FUNCTIONS);
     if (functionGroups) {
       for (const group of functionGroups) {
         for (const fn of group) {
-          this.pendingFunctions.set(fn.name, fn);
+          this.stagePendingFunction(fn);
         }
       }
     }
@@ -148,7 +168,7 @@ export class WtEngineService implements OnDestroy {
     if (validatorGroups) {
       for (const group of validatorGroups) {
         for (const [name, validate] of Object.entries(group)) {
-          this.pendingValidators.set(name, validate);
+          this.pendingValidators.set(normalizeValidatorName(name), validate);
         }
       }
     }
@@ -170,6 +190,25 @@ export class WtEngineService implements OnDestroy {
     this.destroyRef?.onDestroy(() => this.ngOnDestroy());
   }
 
+  private stagePendingFunction(fn: WtFunctionRegistration): void {
+    const hasCustomRegistry = this.defaultEngineOptions?.registry !== undefined;
+    if (
+      this.pendingFunctions.has(fn.name) ||
+      (!hasCustomRegistry && BUILTIN_FUNCTION_NAMES.has(fn.name))
+    ) {
+      throw new WtProtocolError(
+        ErrorCode.DuplicateFunction,
+        `Function "${fn.name}" is already registered.`,
+      );
+    }
+    this.pendingFunctions.set(fn.name, {
+      name: fn.name,
+      arity: { ...fn.arity },
+      evaluate: fn.evaluate,
+      ...(fn.pure !== undefined ? { pure: fn.pure } : {}),
+    });
+  }
+
   /**
    * Register a custom domain function. Must be called before `compile()` freezes the engine's
    * function registry; calling after compile surfaces core's `RegistryFrozen` error.
@@ -180,79 +219,209 @@ export class WtEngineService implements OnDestroy {
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
   ): void {
-    if (this.engine?.isCompiled()) {
+    if (this.engine) {
       this.engine.registerFunction(name, arity, evaluate, options);
+      this.pendingFunctions.set(name, {
+        name,
+        arity: { ...arity },
+        evaluate,
+        ...(options?.pure !== undefined ? { pure: options.pure } : {}),
+      });
       return;
     }
-    this.pendingFunctions.set(name, {
+    this.stagePendingFunction({
       name,
       arity,
       evaluate,
       ...(options?.pure !== undefined ? { pure: options.pure } : {}),
     });
-    this.engine?.registerFunction(name, arity, evaluate, options);
   }
 
   /** Register a named custom validator (can be called before or after compile). */
   public registerValidator(name: string, validate: CustomValidatorFn): void {
-    this.pendingValidators.set(name, validate);
-    this.validation?.registerValidator(name, validate);
+    const key = normalizeValidatorName(name);
+    this.validation?.registerValidator(key, validate);
+    this.pendingValidators.set(key, validate);
   }
 
-  /** Register an engine plugin (can be called before or after compile). */
-  public registerPlugin(plugin: WtPlugin): void {
+  /**
+   * Register an engine plugin instance or per-engine plugin factory (`() => WtPlugin`). Use a
+   * factory when replacing `engineOptions` on a live service so each engine owns fresh state.
+   */
+  public registerPlugin(plugin: WtPluginInput): void {
+    if (this.engine) {
+      this.engine.registerPlugin(resolvePluginInput(plugin));
+    }
     this.pendingPlugins.push(plugin);
-    this.engine?.registerPlugin(plugin);
   }
 
-  /** Initialize the engine with a flat WtSchema or versioned AuthoringSchema */
+  /** Returns the exact schema reference last compiled through this service. */
+  public getCompiledSourceSchema(): WtSchema | AuthoringSchema | undefined {
+    return this.compiledSourceSchema;
+  }
+
+  /** Initialize or recompile the engine with a flat WtSchema or versioned AuthoringSchema. */
   public compile(schema: WtSchema | AuthoringSchema, options?: WtCompileOptions): void {
-    const { engineOptions: callEngineOptions, ...compileOptions } = options ?? {};
-    const engineOptions: EngineOptions | undefined =
-      this.defaultEngineOptions || callEngineOptions
-        ? { ...this.defaultEngineOptions, ...callEngineOptions }
-        : undefined;
-    const candidateEngine = new WtEngine(engineOptions);
-    const candidateValidation = new WtValidation(candidateEngine);
-    for (const fn of this.pendingFunctions.values()) {
-      candidateEngine.registerFunction(
-        fn.name,
-        fn.arity,
-        fn.evaluate,
-        fn.pure !== undefined ? { pure: fn.pure } : undefined,
+    if (this.destroyed) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        'Cannot call compile() on a destroyed WtEngineService.',
       );
     }
-    for (const [name, fn] of this.pendingValidators) {
-      candidateValidation.registerValidator(name, fn);
-    }
-    for (const plugin of this.pendingPlugins) {
-      candidateEngine.registerPlugin(plugin);
-    }
+    const { engineOptions: callEngineOptions, ...compileOptions } = options ?? {};
 
-    let candidateUiSchema: Readonly<AuthoringSchema> | undefined;
-    try {
+    // Reuse existing engine when engineOptions are unchanged so live WtPlugin instances keep
+    // their lifecycle intact (atomic compile rollback on failure, no inverted onDestroy()).
+    if (this.engine && this.validation && callEngineOptions === undefined) {
+      let nextUiSchema: Readonly<AuthoringSchema> | undefined;
       if (isAuthoringSchema(schema)) {
         const result = new SchemaTransform(compileOptions).transform(schema);
-        candidateUiSchema = freezeSchemaSnapshot(result.uiSchema);
-        candidateEngine.compile(result.coreSchema, {
+        nextUiSchema = freezeSchemaSnapshot(result.uiSchema);
+        this.engine.compile(result.coreSchema, {
           ...compileOptions,
           schemaVersion: compileOptions.schemaVersion ?? result.schemaVersion,
         });
       } else {
-        candidateUiSchema = undefined;
-        candidateEngine.compile(schema, options ? compileOptions : undefined);
+        nextUiSchema = undefined;
+        this.engine.compile(schema, options ? compileOptions : undefined);
       }
+      this.rowKeySignals.clear();
+      this.cachedSchema = null;
+      this.cachedSchemaRevision = -1;
+      this.uiSchema = nextUiSchema;
+      this.compiledSourceSchema = schema;
+      this.publishCompiledState(this.validation);
+      return;
+    }
+
+    const engineOptions: EngineOptions | undefined =
+      this.defaultEngineOptions || callEngineOptions
+        ? { ...this.defaultEngineOptions, ...callEngineOptions }
+        : undefined;
+
+    const compileSchemaOnTarget = (
+      target: WtEngine,
+      targetSchema: WtSchema | AuthoringSchema,
+      targetCompileOptions: (CompileOptions & SchemaTransformOptions) | undefined,
+    ): Readonly<AuthoringSchema> | undefined => {
+      if (isAuthoringSchema(targetSchema)) {
+        const result = new SchemaTransform(targetCompileOptions).transform(targetSchema);
+        target.compile(result.coreSchema, {
+          ...targetCompileOptions,
+          schemaVersion: targetCompileOptions?.schemaVersion ?? result.schemaVersion,
+        });
+        return freezeSchemaSnapshot(result.uiSchema);
+      }
+      target.compile(targetSchema, targetCompileOptions);
+      return undefined;
+    };
+
+    const nextCompileOptions = options ? compileOptions : undefined;
+
+    const registerFunctionsAndValidators = (
+      targetEngine: WtEngine,
+      targetValidation: WtValidation,
+    ): void => {
+      for (const fn of this.pendingFunctions.values()) {
+        targetEngine.registerFunction(
+          fn.name,
+          fn.arity,
+          fn.evaluate,
+          fn.pure !== undefined ? { pure: fn.pure } : undefined,
+        );
+      }
+      for (const [name, fn] of this.pendingValidators) {
+        targetValidation.registerValidator(name, fn);
+      }
+    };
+
+    if (this.engine?.isEmitting()) {
+      throw new WtProtocolError(
+        ErrorCode.ReentrantTransaction,
+        'Cannot call compile() while inside emit().',
+      );
+    }
+    if (this.engine?.isInTransaction()) {
+      throw new WtProtocolError(
+        ErrorCode.RecompileInsideBatch,
+        'Cannot call compile() while a batch() transaction is active.',
+      );
+    }
+
+    if (this.engine) {
+      if (
+        engineOptions?.blackboard !== undefined &&
+        engineOptions.blackboard === this.activeEngineOptions?.blackboard
+      ) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          'Cannot replace live engineOptions while reusing the same custom blackboard instance.',
+        );
+      }
+      if (
+        engineOptions?.registry !== undefined &&
+        engineOptions.registry === this.activeEngineOptions?.registry
+      ) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          'Cannot replace live engineOptions while reusing the same custom function registry instance.',
+        );
+      }
+    }
+
+    // Require plugin factories when replacing a live engine's engineOptions so candidate creation
+    // and compilation can run losslessly without mutating or destroying surviving plugin state.
+    if (this.engine && this.pendingPlugins.some((entry) => typeof entry !== 'function')) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        'Cannot replace live engineOptions while raw WtPlugin instances are registered; register plugin factories (() => WtPlugin) instead.',
+      );
+    }
+    if (
+      this.pendingPlugins.some(
+        (entry) => typeof entry !== 'function' && this.destroyedRawPlugins.has(entry),
+      )
+    ) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        'Cannot reuse a raw WtPlugin instance that was destroyed after a failed compile; register plugin factories (() => WtPlugin) instead.',
+      );
+    }
+
+    const candidateEngine = new WtEngine(engineOptions);
+    const candidateValidation = new WtValidation(candidateEngine);
+    const initializedRawPlugins: WtPlugin[] = [];
+    let candidateUiSchema: Readonly<AuthoringSchema> | undefined;
+    try {
+      registerFunctionsAndValidators(candidateEngine, candidateValidation);
+      for (const entry of this.pendingPlugins) {
+        const instance = resolvePluginInput(entry);
+        candidateEngine.registerPlugin(instance);
+        if (typeof entry !== 'function') {
+          initializedRawPlugins.push(instance);
+        }
+      }
+      candidateUiSchema = compileSchemaOnTarget(candidateEngine, schema, nextCompileOptions);
     } catch (error) {
       candidateValidation.destroy();
       candidateEngine.destroy();
+      for (const rawPlugin of initializedRawPlugins) {
+        this.destroyedRawPlugins.add(rawPlugin);
+      }
       throw error;
     }
 
-    this.disposeCurrentEngine();
+    const prevEngine = this.engine;
+    const prevValidation = this.validation;
+    const prevUnsubValidation = this.unsubValidation;
+
     this.rowKeySignals.clear();
     this.cachedSchema = null;
     this.cachedSchemaRevision = -1;
     this.uiSchema = candidateUiSchema;
+    this.compiledSourceSchema = schema;
+    this.activeEngineOptions = engineOptions;
+    this.activeLogger = engineOptions?.logger;
 
     candidateEngine.subscribe((changeSet: ChangeSet) => {
       this.changeSubject.next(changeSet);
@@ -267,11 +436,11 @@ export class WtEngineService implements OnDestroy {
     this.engine = candidateEngine;
     this.validation = candidateValidation;
 
-    const initialValidations = candidateValidation.getValidationResults();
-    this.validations.set(initialValidations);
-    this.validationSubject.next(initialValidations);
-    this.updateState();
-    for (const listener of this.compileListeners) listener();
+    if (prevEngine) {
+      this.disposeEnginePair(prevEngine, prevValidation, prevUnsubValidation);
+    }
+
+    this.publishCompiledState(candidateValidation);
   }
 
   public getBlackboard(): ReadonlyBlackboard | null {
@@ -557,16 +726,56 @@ export class WtEngineService implements OnDestroy {
     return this.engine;
   }
 
+  private disposeEnginePair(
+    engine: WtEngine,
+    validation: WtValidation | null,
+    unsubValidation: (() => void) | null,
+  ): void {
+    try {
+      unsubValidation?.();
+      validation?.destroy();
+    } finally {
+      engine.destroy();
+    }
+  }
+
   private disposeCurrentEngine(): void {
     this.cachedSchema = null;
     this.cachedSchemaRevision = -1;
-    if (!this.engine) return;
-    this.unsubValidation?.();
+    const engine = this.engine;
+    if (!engine) return;
+    const validation = this.validation;
+    const unsubValidation = this.unsubValidation;
     this.unsubValidation = null;
-    this.validation?.destroy();
     this.validation = null;
-    this.engine.destroy();
     this.engine = null;
+    this.disposeEnginePair(engine, validation, unsubValidation);
+  }
+
+  private notifyListeners(listeners: ReadonlySet<() => void>, label: string): void {
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener();
+      } catch (error) {
+        try {
+          (this.activeLogger ?? console).error?.(label, error);
+        } catch {
+          // Never allow a throwing logger to abort remaining compile or state listeners.
+        }
+      }
+    }
+  }
+
+  private publishCompiledState(validation: WtValidation): void {
+    const nextValidations = validation.getValidationResults();
+    const nextSnapshot = this.getState();
+    this.validations.set(nextValidations);
+    this.state.set(nextSnapshot);
+    this.version.update((v) => v + 1);
+    this.notifyListeners(this.compileListeners, 'Compile listener error:');
+    this.validationSubject.next(nextValidations);
+    this.stateSubject.next(nextSnapshot);
+    this.notifyListeners(this.stateListeners, 'State listener error:');
   }
 
   private updateState(): void {
@@ -574,22 +783,27 @@ export class WtEngineService implements OnDestroy {
     this.state.set(nextSnapshot);
     this.version.update((v) => v + 1);
     this.stateSubject.next(nextSnapshot);
-    for (const listener of this.stateListeners) {
-      listener();
-    }
+    this.notifyListeners(this.stateListeners, 'State listener error:');
   }
 
   ngOnDestroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
     this.uiSchema = undefined;
+    this.compiledSourceSchema = undefined;
     this.cachedSchema = null;
     this.cachedSchemaRevision = -1;
     this.stateListeners.clear();
     this.compileListeners.clear();
     this.rowKeySignals.clear();
     this.emptyFieldSlices.clear();
+    this.pendingFunctions.clear();
+    this.pendingValidators.clear();
+    this.pendingPlugins.length = 0;
     this.disposeCurrentEngine();
+    this.stateSubject.complete();
+    this.validationSubject.complete();
+    this.changeSubject.complete();
   }
 }
 
@@ -645,8 +859,8 @@ export function provideWtValidators(
   };
 }
 
-/** Composable multi-provider for registering engine plugins before `compile()`. */
-export function provideWtPlugins(plugins: readonly WtPlugin[]): Provider {
+/** Composable multi-provider for registering engine plugins or factories before `compile()`. */
+export function provideWtPlugins(plugins: readonly WtPluginInput[]): Provider {
   return {
     provide: WT_PLUGINS,
     useValue: plugins,

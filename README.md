@@ -146,7 +146,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- Current release line: `0.1.0-rc.8` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`).
+- Current release line: `0.1.0` (published under the `latest` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`).
 - Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers
@@ -161,12 +161,12 @@ export function PriceForm() {
 
 - `@welltaut/core`, `@welltaut/angular`, and `@welltaut/react` publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
 - `welltaut` provides matching ESM (`index.mjs`) and CommonJS (`index.js`) entrypoints at its package root.
-- All four packages keep `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports.
+- `@welltaut/core` and `welltaut` declare `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports. `@welltaut/angular` and `@welltaut/react` omit `"type"` and expose explicit `.mjs` and `.js` entrypoints through their `exports` maps.
 - Every build checks both ESM and CommonJS formats via `pnpm run verify:pack`.
 
 | Target | Supported Versions |
 |--------|--------------------|
-| Node.js (`@welltaut/core`, `@welltaut/angular`, `@welltaut/react`) | `^24.15.0 \|\| ^26.0.0` |
+| Node.js (`@welltaut/core`, `welltaut`, `@welltaut/angular`, `@welltaut/react`) | `^24.15.0 \|\| ^26.0.0` |
 | Edge / Browser Runtimes (`@welltaut/core`) | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
 | TypeScript | `5.x` / `6.x` (strict mode) |
 | Angular (`@welltaut/angular`) | `^22.0.0` (Signal Forms, partial Ivy) |

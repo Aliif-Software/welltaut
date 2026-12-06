@@ -9,7 +9,7 @@ import type {
   FieldValidationRule,
   ValueNode,
 } from './model';
-import { cloneEvalError } from './transaction';
+import { cloneEvalError, cloneValue, setOwnProperty } from './transaction';
 
 /** Build a serializable state snapshot from blackboard value and error nodes. */
 export function buildExportedState(
@@ -21,9 +21,13 @@ export function buildExportedState(
   const errors: Record<string, EvalError> = {};
   for (const [path, node] of Object.entries(snapshot)) {
     if (node.kind === 'value') {
-      values[path] = Array.isArray(node.value) ? structuredClone(node.value) : node.value;
+      setOwnProperty(
+        values,
+        path,
+        Array.isArray(node.value) ? structuredClone(node.value) : node.value,
+      );
     } else {
-      errors[path] = cloneEvalError(node.error);
+      setOwnProperty(errors, path, cloneEvalError(node.error));
     }
   }
   const state: ExportedEngineState = { version: 1, values, errors };
@@ -31,12 +35,15 @@ export function buildExportedState(
     state.schemaVersion = schemaVersion;
   }
   if (rowKeys && Object.keys(rowKeys).length > 0) {
-    state.rowKeys = Object.fromEntries(
-      Object.entries(rowKeys).map(([path, entries]) => [
+    const exportedRowKeys: Record<string, readonly CollectionRowEntry[]> = {};
+    for (const [path, entries] of Object.entries(rowKeys)) {
+      setOwnProperty(
+        exportedRowKeys,
         path,
         entries.map((entry) => ({ key: entry.key, index: entry.index })),
-      ]),
-    );
+      );
+    }
+    state.rowKeys = exportedRowKeys;
   }
   return state;
 }
@@ -178,7 +185,7 @@ export function buildFieldExplanation(input: ExplainInput): FieldExplanation {
 
   if (field?.rule !== undefined) explanation.rule = field.rule;
   if (field?.visibility?.rule !== undefined) explanation.visibilityRule = field.visibility.rule;
-  if (node?.kind === 'value') explanation.value = node.value;
+  if (node?.kind === 'value') explanation.value = cloneValue(node.value);
   if (node?.kind === 'error') explanation.error = cloneEvalError(node.error);
 
   return explanation;
