@@ -147,7 +147,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- Current release line: `0.1.0` (published under the `latest` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`).
+- Current release candidate is `0.2.0-alpha.1`. The stable `0.1.0` packages are available under the `latest` dist-tag.
 - Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers

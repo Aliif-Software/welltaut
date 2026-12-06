@@ -1,6 +1,6 @@
 {
 	"name": "@welltaut/react",
-	"version": "0.1.0",
+	"version": "0.2.0-alpha.1",
 	"description": "React hooks, form context, and headless field primitives for @welltaut/core",
 	"sideEffects": [
 		"*.css"
@@ -82,6 +82,6 @@
 	"homepage": "https://github.com/Aliif-Software/welltaut#readme",
 	"publishConfig": {
 		"access": "public",
-		"tag": "latest"
+		"tag": "next"
 	}
 }
