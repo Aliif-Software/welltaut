@@ -198,7 +198,12 @@ export class WtFormService implements OnDestroy {
     for (const result of validations) {
       if (result.valid) continue;
       const coreField = Object.hasOwn(schema, result.path) ? schema[result.path] : undefined;
-      if (coreField?.rule !== undefined && this.isFieldVisibleSafe(result.path)) {
+      if (
+        (coreField?.rule !== undefined ||
+          coreField?.collection !== undefined ||
+          coreField?.group === true) &&
+        this.isFieldVisibleSafe(result.path)
+      ) {
         return true;
       }
     }
@@ -234,7 +239,9 @@ export class WtFormService implements OnDestroy {
   public readonly invalid = computed<boolean>(() => {
     const f = this.formSignal();
     if (!f) return false;
-    return f().invalid() || this.hasNonModelValidationOrEvalError();
+    const state = f();
+    if (state.disabled()) return false;
+    return state.invalid() || this.hasNonModelValidationOrEvalError();
   });
 
   /** Bind host component Signal inputs directly without imperative effect() calls. */
@@ -461,7 +468,7 @@ export class WtFormService implements OnDestroy {
     this.formSignal.set(fieldTree);
 
     this.unsubState = this.engineService.onStateChange(() => {
-      if (this.isSyncing || !this.uiSchema) return;
+      if (this.isSyncing || this.isCompilingFromForm || !this.uiSchema) return;
       this.syncFromEngine();
     });
     this.unsubCompile = this.engineService.onCompile(() => {
@@ -543,7 +550,8 @@ export class WtFormService implements OnDestroy {
       this.engineService.batch((dispatch) => {
         for (const [path, value] of Object.entries(values)) {
           const currentEffective = this.model.getEffectiveValue(path);
-          const nextEffective = this.model.normalizeValue(path, value);
+          if (Object.is(currentEffective, value)) continue;
+          const nextEffective = this.model.normalizeModelValue(path, value);
           if (Object.is(currentEffective, nextEffective)) continue;
 
           dispatch({
@@ -574,10 +582,6 @@ export class WtFormService implements OnDestroy {
     try {
       this.rawSetModel(this.model.buildModel());
       synced = true;
-    } catch (error) {
-      // Revert rejected edits in modelSignal so subsequent edits to other fields do not replay them.
-      this.rawSetModel(this.model.buildModel());
-      throw error;
     } finally {
       this.isSyncing = false;
     }

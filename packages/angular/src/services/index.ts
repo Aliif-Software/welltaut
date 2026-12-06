@@ -21,6 +21,13 @@ export type {
 } from './wt-engine.service';
 export { WtHistoryService, provideWtHistory } from './wt-history.service';
 export { WtFormIdSequence, WtFormService, provideWtForm } from './wt-form.service';
+export type {
+  WtFormModel,
+  WtFormStatus,
+  WtFormValue,
+  WtSignalField,
+  WtSignalForm,
+} from './wt-form.service';
 export {
   WtFieldRegistryService,
   WT_FIELD_RENDERERS,

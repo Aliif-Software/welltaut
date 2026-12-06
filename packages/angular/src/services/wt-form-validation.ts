@@ -17,24 +17,7 @@ interface ValidationRuleSpec {
   severity?: 'error' | 'warning';
 }
 
-const MAX_EMAIL_LENGTH = 254;
-const MAX_EMAIL_LOCAL_LENGTH = 64;
-const WHITESPACE_CHAR_REGEX = /\s/;
 const STRICT_RANGE_PATTERN = /value\s*[><]\s*/;
-
-function isValidEmailAddress(value: string): boolean {
-  if (value.length === 0 || value.length > MAX_EMAIL_LENGTH) return false;
-  if (WHITESPACE_CHAR_REGEX.test(value)) return false;
-  const atIndex = value.indexOf('@');
-  if (atIndex <= 0 || atIndex !== value.lastIndexOf('@')) return false;
-  const local = value.slice(0, atIndex);
-  const domain = value.slice(atIndex + 1);
-  if (local.length > MAX_EMAIL_LOCAL_LENGTH || domain.length === 0) return false;
-  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
-  const labels = domain.split('.');
-  if (labels.length < 2) return false;
-  return labels.every((label) => label.length > 0);
-}
 
 /** Minimal engine/schema access needed to translate WellTaut rules into Signal Form errors. */
 export interface WtValidationDeps {
@@ -83,7 +66,7 @@ export class WtFormValidation {
     };
 
     for (const validation of validations) {
-      errors.push(...this.evaluateSingleRule(rawValue, validation, getCoreResult));
+      errors.push(...this.evaluateSingleRule(validation, getCoreResult));
     }
     for (const message of asyncMessages) {
       errors.push({ kind: 'wtAsync', message });
@@ -117,28 +100,22 @@ export class WtFormValidation {
   }
 
   private evaluateSingleRule(
-    rawValue: WtFormValue,
     validation: ValidationRuleSpec,
     getCoreResult: () => ValidationResult,
   ): ValidationError.WithoutFieldTree[] {
     if ((validation.severity ?? 'error') === 'warning') return [];
 
     const rule = validation.rule.trim();
-    if (rule === ValidationRuleName.Required) {
-      return this.isEmptyValue(rawValue) ? [requiredError({ message: validation.message })] : [];
-    }
-    if (rule === ValidationRuleName.RequiredTrue) {
-      return rawValue === true ? [] : [requiredError({ message: validation.message })];
-    }
-    if (rule === ValidationRuleName.Email) {
-      if (this.isEmptyValue(rawValue)) return [];
-      const isValid = typeof rawValue === 'string' && isValidEmailAddress(rawValue);
-      return isValid ? [] : [emailError({ message: validation.message })];
-    }
-
     const result = getCoreResult();
     const isViolated = result.errors.some((e) => e.rule.trim() === rule);
     if (!isViolated) return [];
+
+    if (rule === ValidationRuleName.Required || rule === ValidationRuleName.RequiredTrue) {
+      return [requiredError({ message: validation.message })];
+    }
+    if (rule === ValidationRuleName.Email) {
+      return [emailError({ message: validation.message })];
+    }
 
     const errors: ValidationError.WithoutFieldTree[] = [
       { kind: 'wt', message: validation.message },
@@ -147,10 +124,5 @@ export class WtFormValidation {
       errors.push({ kind: 'wtRange', message: validation.message });
     }
     return errors;
-  }
-
-  private isEmptyValue(value: WtFormValue): boolean {
-    if (value === null || value === undefined || value === '') return true;
-    return typeof value === 'number' && Number.isNaN(value);
   }
 }

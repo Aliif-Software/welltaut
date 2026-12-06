@@ -178,7 +178,16 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
     event?.preventDefault();
     const fieldTree = this.activeForm();
     if (!fieldTree) return;
-    if (this.destroyed || this.readonly() || this.disabled() || this.submitting) return;
+    if (
+      this.destroyed ||
+      this.readonly() ||
+      this.disabled() ||
+      this.formService.isReadonly() ||
+      this.formService.isDisabled() ||
+      this.submitting
+    ) {
+      return;
+    }
     this.submitting = true;
     const engineBefore = this.engineService.getEngine();
     const revisionBefore = engineBefore?.getSchemaRevision();
@@ -189,6 +198,8 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
         this.destroyed ||
         this.readonly() ||
         this.disabled() ||
+        this.formService.isReadonly() ||
+        this.formService.isDisabled() ||
         !summary ||
         this.engineService.getEngine() !== engineBefore ||
         engineBefore?.getSchemaRevision() !== revisionBefore

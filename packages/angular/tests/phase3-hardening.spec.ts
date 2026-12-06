@@ -31,8 +31,15 @@ import {
   WtSelectControlComponent,
 } from '../src/components';
 import { WtFieldType } from '../src/constants';
+import {
+  WtEngineService,
+  type WtFormModel,
+  type WtFormStatus,
+  type WtFormValue,
+  type WtSignalField,
+  type WtSignalForm,
+} from '../src/runtime';
 import type { NgWtField, NgWtSchema } from '../src/schema-transform';
-import { WtEngineService } from '../src/services/wt-engine.service';
 import { WtFieldRegistryService } from '../src/services/wt-field-registry.service';
 import { encodeOptionDomValue, toNumberOrNull } from '../src/services/wt-form-model';
 import { WtFormService } from '../src/services/wt-form.service';
@@ -596,5 +603,204 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
     nameSig.set('unlabeledRadio');
     expect(fieldComp.labelledBy()).toBeNull();
     expect(fieldComp.customRendererInputs().labelledBy).toBeNull();
+  });
+
+  it('normalizes trimmed validator keys on engineOptions replacement and rejects blank pre-compile names', () => {
+    const scope = createFormScope();
+    const { engineService } = scope;
+    expect(() => engineService.registerValidator('   ', () => true)).toThrowError(
+      expect.objectContaining({ code: ErrorCode.InvalidValidatorName }),
+    );
+    engineService.registerValidator('iban', (v) => v === 'v1');
+    engineService.registerValidator(' iban ', (v) => v === 'v2');
+    engineService.registerValidator('iban', (v) => v === 'v3');
+
+    const schema = {
+      account: { value: 'v3', validations: [{ rule: 'iban', message: 'bad iban' }] },
+    };
+    engineService.compile(schema);
+    expect(engineService.validateField('account')?.valid).toBe(true);
+
+    engineService.compile(schema, {
+      engineOptions: { defaultPrecision: PrecisionMode.Decimal, logger: {} },
+    });
+    expect(engineService.validateField('account')?.valid).toBe(true);
+    engineService.setValue('account', 'v2');
+    expect(engineService.validateField('account')?.valid).toBe(false);
+
+    engineService.ngOnDestroy();
+    expect(() => engineService.compile(schema)).toThrowError(
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+    );
+  });
+
+  it('enforces RecompileInsideBatch and ReentrantTransaction on live engineOptions replacement', () => {
+    const scope = createFormScope();
+    const { engineService } = scope;
+    const schema = { x: { value: 1 } };
+    engineService.compile(schema, { engineOptions: { logger: {} } });
+
+    let batchError: unknown;
+    try {
+      engineService.batch(() => {
+        engineService.compile(schema, {
+          engineOptions: { defaultPrecision: PrecisionMode.Decimal, logger: {} },
+        });
+      });
+    } catch (error) {
+      batchError = error;
+    }
+    expect(batchError).toBeInstanceOf(WtProtocolError);
+    expect((batchError as WtProtocolError).code).toBe(ErrorCode.RecompileInsideBatch);
+
+    let emitError: unknown;
+    const unsub = engineService.getEngine()?.subscribe(() => {
+      try {
+        engineService.compile(schema, {
+          engineOptions: { defaultPrecision: PrecisionMode.Decimal, logger: {} },
+        });
+      } catch (error) {
+        emitError = error;
+      }
+    });
+    engineService.setValue('x', 2);
+    unsub?.();
+    expect(emitError).toBeInstanceOf(WtProtocolError);
+    expect((emitError as WtProtocolError).code).toBe(ErrorCode.ReentrantTransaction);
+    scope.destroy();
+  });
+
+  it('updates uiSchema before state sync on schema type swap and isolates throwing compile listeners', () => {
+    const scope = createFormScope();
+    const observedValues: WtFormModel[] = [];
+    const schemaV1: NgWtSchema = {
+      version: '1.0',
+      fields: { x: { type: WtFieldType.Checkbox, value: true } },
+    };
+    const schemaV2: NgWtSchema = {
+      version: '2.0',
+      fields: { x: { type: WtFieldType.Text, value: 'hello' } },
+    };
+    const logged: unknown[][] = [];
+    scope.engineService.compile(schemaV1, {
+      engineOptions: { logger: { error: (...args: unknown[]) => logged.push(args) } },
+    });
+    scope.formService.createForm(schemaV1);
+    const unsubSync = scope.formService.onModelSync(() => {
+      observedValues.push({ ...scope.formService.value() });
+    });
+    scope.engineService.onCompile(() => {
+      throw new Error('listener boom');
+    });
+
+    scope.engineService.compile(schemaV2);
+    unsubSync();
+
+    expect(observedValues.length).toBeGreaterThan(0);
+    expect(observedValues.every((m) => m['x'] === 'hello')).toBe(true);
+    expect(logged.length).toBeGreaterThan(0);
+
+    const statusCheck: WtFormStatus = scope.formService.status();
+    const valCheck: WtFormValue = scope.formService.value()['x'] ?? '';
+    const formCheck: WtSignalForm | null = scope.formService.getForm();
+    const fieldCheck: WtSignalField | null = scope.formService.getField('x');
+    expect(statusCheck).toBe('VALID');
+    expect(valCheck).toBe('hello');
+    expect(formCheck).not.toBeNull();
+    expect(fieldCheck).not.toBeNull();
+    scope.destroy();
+  });
+
+  it('preserves null and avoids double-encoding colliding select/radio options on unrelated edits', () => {
+    const scope = createFormScope();
+    const schema: NgWtSchema = {
+      version: '1.0',
+      fields: {
+        tier: {
+          type: WtFieldType.Select,
+          value: null,
+          ui: {
+            options: [
+              { label: 'Num One', value: 1 },
+              { label: 'Str One', value: '1' },
+            ],
+          },
+        },
+        name: { type: WtFieldType.Text, value: 'Alice' },
+      },
+    };
+    scope.formService.createForm(schema);
+
+    const dispatched: string[] = [];
+    scope.engineService.changes$.subscribe((cs) => {
+      dispatched.push(...Object.keys(cs.changes));
+    });
+
+    scope.formService.setFieldValue('name', 'Bob');
+    expect(scope.engineService.getValue('tier')).toBeNull();
+    expect(dispatched).toEqual(['name']);
+
+    scope.formService.setFieldValue('tier', '1');
+    expect(scope.engineService.getValue('tier')).toBe('1');
+
+    dispatched.length = 0;
+    scope.formService.setFieldValue('name', 'Carol');
+    expect(scope.engineService.getValue('tier')).toBe('1');
+    expect(dispatched).toEqual(['name']);
+    scope.destroy();
+  });
+
+  it('allows submitting valid boolean radio requiredTrue and respects programmatic setReadonly/setDisabled', async () => {
+    const scope = createFormScope();
+    const schema: NgWtSchema = {
+      version: '1.0',
+      fields: {
+        accepted: {
+          type: WtFieldType.Radio,
+          value: true,
+          ui: {
+            options: [
+              { label: 'Yes', value: true },
+              { label: 'No', value: false },
+            ],
+          },
+          validations: [{ rule: ValidationRuleName.RequiredTrue, message: 'Must accept' }],
+        },
+      },
+    };
+    const childInjector = createChildInjector(scope.injector, [
+      { provide: WtEngineService, useValue: scope.engineService },
+      { provide: WtFormService, useValue: scope.formService },
+      { provide: DestroyRef, useValue: scope.destroyRef },
+    ]);
+    const formComp = runInInjectionContext(childInjector, () => new WtFormComponent());
+    bindInput(formComp, 'schema', signal(schema));
+    bindInput(formComp, 'readonly', signal(false));
+    bindInput(formComp, 'disabled', signal(false));
+    formComp.ngOnInit();
+
+    expect(scope.formService.valid()).toBe(true);
+    const submitted: WtFormModel[] = [];
+    const invalid: ValidationSummary[] = [];
+    formComp.submitted.subscribe((m) => submitted.push(m));
+    formComp.invalidSubmit.subscribe((s) => invalid.push(s));
+
+    await formComp.onSubmit();
+    expect(submitted).toHaveLength(1);
+    expect(invalid).toHaveLength(0);
+
+    scope.formService.setReadonly(true);
+    await formComp.onSubmit();
+    expect(submitted).toHaveLength(1);
+
+    scope.formService.setReadonly(false);
+    scope.formService.setDisabled(true);
+    expect(scope.formService.status()).toBe('DISABLED');
+    expect(scope.formService.invalid()).toBe(false);
+    await formComp.onSubmit();
+    expect(submitted).toHaveLength(1);
+
+    formComp.ngOnDestroy();
+    scope.destroy();
   });
 });

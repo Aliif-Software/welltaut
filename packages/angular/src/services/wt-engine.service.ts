@@ -94,6 +94,14 @@ const EMPTY_STATE: Readonly<Record<string, unknown>> = Object.freeze({});
  * Injectable service wrapping the WellTaut engine for Angular with Signal and Observable state
  * streams. Scope per form host via `providers: provideWtForm()` or `provideWtEngine()`.
  */
+function normalizeValidatorName(name: string): string {
+  const key = name.trim();
+  if (!key) {
+    throw new WtProtocolError(ErrorCode.InvalidValidatorName, 'Validator name cannot be empty');
+  }
+  return key;
+}
+
 @Injectable()
 export class WtEngineService implements OnDestroy {
   private engine: WtEngine | null = null;
@@ -139,13 +147,19 @@ export class WtEngineService implements OnDestroy {
   private readonly defaultEngineOptions = tryInjectOptional(WT_ENGINE_OPTIONS) ?? undefined;
   private readonly destroyRef = tryInjectOptional(DestroyRef);
   private destroyed = false;
+  private activeLogger: EngineOptions['logger'] | undefined = this.defaultEngineOptions?.logger;
 
   constructor() {
     const functionGroups = tryInjectOptional(WT_FUNCTIONS);
     if (functionGroups) {
       for (const group of functionGroups) {
         for (const fn of group) {
-          this.pendingFunctions.set(fn.name, fn);
+          this.pendingFunctions.set(fn.name, {
+            name: fn.name,
+            arity: { ...fn.arity },
+            evaluate: fn.evaluate,
+            ...(fn.pure !== undefined ? { pure: fn.pure } : {}),
+          });
         }
       }
     }
@@ -154,7 +168,7 @@ export class WtEngineService implements OnDestroy {
     if (validatorGroups) {
       for (const group of validatorGroups) {
         for (const [name, validate] of Object.entries(group)) {
-          this.pendingValidators.set(name, validate);
+          this.pendingValidators.set(normalizeValidatorName(name), validate);
         }
       }
     }
@@ -186,23 +200,20 @@ export class WtEngineService implements OnDestroy {
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
   ): void {
-    if (this.engine?.isCompiled()) {
-      this.engine.registerFunction(name, arity, evaluate, options);
-      return;
-    }
+    this.engine?.registerFunction(name, arity, evaluate, options);
     this.pendingFunctions.set(name, {
       name,
-      arity,
+      arity: { ...arity },
       evaluate,
       ...(options?.pure !== undefined ? { pure: options.pure } : {}),
     });
-    this.engine?.registerFunction(name, arity, evaluate, options);
   }
 
   /** Register a named custom validator (can be called before or after compile). */
   public registerValidator(name: string, validate: CustomValidatorFn): void {
-    this.validation?.registerValidator(name, validate);
-    this.pendingValidators.set(name, validate);
+    const key = normalizeValidatorName(name);
+    this.validation?.registerValidator(key, validate);
+    this.pendingValidators.set(key, validate);
   }
 
   /**
@@ -223,6 +234,12 @@ export class WtEngineService implements OnDestroy {
 
   /** Initialize or recompile the engine with a flat WtSchema or versioned AuthoringSchema. */
   public compile(schema: WtSchema | AuthoringSchema, options?: WtCompileOptions): void {
+    if (this.destroyed) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        'Cannot call compile() on a destroyed WtEngineService.',
+      );
+    }
     const { engineOptions: callEngineOptions, ...compileOptions } = options ?? {};
 
     // Reuse existing engine when engineOptions are unchanged so live WtPlugin instances keep
@@ -245,11 +262,7 @@ export class WtEngineService implements OnDestroy {
       this.cachedSchemaRevision = -1;
       this.uiSchema = nextUiSchema;
       this.compiledSourceSchema = schema;
-      const nextValidations = this.validation.getValidationResults();
-      this.validations.set(nextValidations);
-      this.validationSubject.next(nextValidations);
-      this.updateState();
-      for (const listener of this.compileListeners) listener();
+      this.publishCompiledState(this.validation);
       return;
     }
 
@@ -294,6 +307,19 @@ export class WtEngineService implements OnDestroy {
       }
     };
 
+    if (this.engine?.isEmitting()) {
+      throw new WtProtocolError(
+        ErrorCode.ReentrantTransaction,
+        'Cannot call compile() while inside emit().',
+      );
+    }
+    if (this.engine?.isInTransaction()) {
+      throw new WtProtocolError(
+        ErrorCode.RecompileInsideBatch,
+        'Cannot call compile() while a batch() transaction is active.',
+      );
+    }
+
     // Require plugin factories when replacing a live engine's engineOptions so candidate creation
     // and compilation can run losslessly without mutating or destroying surviving plugin state.
     if (this.engine && this.pendingPlugins.some((entry) => typeof entry !== 'function')) {
@@ -318,15 +344,16 @@ export class WtEngineService implements OnDestroy {
       throw error;
     }
 
-    if (this.engine) {
-      this.disposeCurrentEngine();
-    }
+    const prevEngine = this.engine;
+    const prevValidation = this.validation;
+    const prevUnsubValidation = this.unsubValidation;
 
     this.rowKeySignals.clear();
     this.cachedSchema = null;
     this.cachedSchemaRevision = -1;
     this.uiSchema = candidateUiSchema;
     this.compiledSourceSchema = schema;
+    this.activeLogger = engineOptions?.logger;
 
     candidateEngine.subscribe((changeSet: ChangeSet) => {
       this.changeSubject.next(changeSet);
@@ -341,11 +368,11 @@ export class WtEngineService implements OnDestroy {
     this.engine = candidateEngine;
     this.validation = candidateValidation;
 
-    const initialValidations = candidateValidation.getValidationResults();
-    this.validations.set(initialValidations);
-    this.validationSubject.next(initialValidations);
-    this.updateState();
-    for (const listener of this.compileListeners) listener();
+    if (prevEngine) {
+      this.disposeEnginePair(prevEngine, prevValidation, prevUnsubValidation);
+    }
+
+    this.publishCompiledState(candidateValidation);
   }
 
   public getBlackboard(): ReadonlyBlackboard | null {
@@ -631,16 +658,56 @@ export class WtEngineService implements OnDestroy {
     return this.engine;
   }
 
+  private disposeEnginePair(
+    engine: WtEngine,
+    validation: WtValidation | null,
+    unsubValidation: (() => void) | null,
+  ): void {
+    try {
+      unsubValidation?.();
+      validation?.destroy();
+    } finally {
+      engine.destroy();
+    }
+  }
+
   private disposeCurrentEngine(): void {
     this.cachedSchema = null;
     this.cachedSchemaRevision = -1;
-    if (!this.engine) return;
-    this.unsubValidation?.();
+    const engine = this.engine;
+    if (!engine) return;
+    const validation = this.validation;
+    const unsubValidation = this.unsubValidation;
     this.unsubValidation = null;
-    this.validation?.destroy();
     this.validation = null;
-    this.engine.destroy();
     this.engine = null;
+    this.disposeEnginePair(engine, validation, unsubValidation);
+  }
+
+  private notifyListeners(listeners: ReadonlySet<() => void>, label: string): void {
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener();
+      } catch (error) {
+        try {
+          (this.activeLogger ?? console).error?.(label, error);
+        } catch {
+          // Never allow a throwing logger to abort remaining compile or state listeners.
+        }
+      }
+    }
+  }
+
+  private publishCompiledState(validation: WtValidation): void {
+    const nextValidations = validation.getValidationResults();
+    const nextSnapshot = this.getState();
+    this.validations.set(nextValidations);
+    this.state.set(nextSnapshot);
+    this.version.update((v) => v + 1);
+    this.notifyListeners(this.compileListeners, 'Compile listener error:');
+    this.validationSubject.next(nextValidations);
+    this.stateSubject.next(nextSnapshot);
+    this.notifyListeners(this.stateListeners, 'State listener error:');
   }
 
   private updateState(): void {
@@ -648,9 +715,7 @@ export class WtEngineService implements OnDestroy {
     this.state.set(nextSnapshot);
     this.version.update((v) => v + 1);
     this.stateSubject.next(nextSnapshot);
-    for (const listener of this.stateListeners) {
-      listener();
-    }
+    this.notifyListeners(this.stateListeners, 'State listener error:');
   }
 
   ngOnDestroy(): void {
@@ -664,6 +729,9 @@ export class WtEngineService implements OnDestroy {
     this.compileListeners.clear();
     this.rowKeySignals.clear();
     this.emptyFieldSlices.clear();
+    this.pendingFunctions.clear();
+    this.pendingValidators.clear();
+    this.pendingPlugins.length = 0;
     this.disposeCurrentEngine();
     this.stateSubject.complete();
     this.validationSubject.complete();

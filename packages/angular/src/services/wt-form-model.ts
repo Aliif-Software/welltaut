@@ -60,6 +60,8 @@ export function decodeOptionDomValue(
       const exact = options.find((opt) => `${typeof opt.value}:${String(opt.value)}` === value);
       if (exact) return exact.value;
     }
+    const exactString = options.find((opt) => typeof opt.value === 'string' && opt.value === value);
+    if (exactString) return exactString.value;
     const matched = options.find((opt) => String(opt.value) === value);
     if (matched) return matched.value;
     return value;
@@ -89,6 +91,24 @@ export class WtFormModelBuilder {
     const field = coreField ?? this.deps.getSchema()[path];
     if (field?.value !== undefined) return this.normalizeValue(path, field.value);
     return this.getDefaultValue(path);
+  }
+
+  normalizeModelValue(path: string, value: unknown): WtFormValue {
+    const resolved = this.deps.resolveField(path);
+    const type = resolved?.type;
+    if (type === WtFieldType.Select || type === WtFieldType.Radio) {
+      if (value === null || value === undefined || value === '') return '';
+      const options = resolved?.ui?.options;
+      if (
+        typeof value === 'string' &&
+        hasOptionValueCollision(options) &&
+        options?.some((opt) => `${typeof opt.value}:${String(opt.value)}` === value)
+      ) {
+        return value;
+      }
+      return encodeOptionDomValue(value, options);
+    }
+    return this.normalizeValue(path, value);
   }
 
   normalizeValue(path: string, value: unknown): WtFormValue {
