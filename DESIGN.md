@@ -271,6 +271,13 @@ interface FieldVisibilityRule {
   store subscriptions and deferred unmount teardown through `useSyncExternalStore`, and runs
   subsequent prop-driven `schema` / `options` / `engineOptions` synchronization and superseded-engine
   disposal in a commit-phase `useEffect`.
+- One private `RegisteredExtensions` registry on `OwnedEngineState` records successful
+  adapter-managed functions, trimmed-name validators, and `WtPluginInput` entries across initial
+  `UseWtEngineOptions`, imperative helpers (`registerFunction`, `registerValidator`,
+  `registerPlugin`), imperative `compile()`, and prop-driven `options.validators` updates. Both
+  atomic `engineOptions` replacement and React 19 `<Activity>` restoration replay that registry
+  once via `replayRegisteredExtensions()` without double-applying `options`. Direct calls on raw
+  `wt.engine` or `wt.validation` bypass adapter-managed replay.
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
 - Render children directly inside `WtFormContext.Provider`. Do not mutate React context refs during render.
 - `<WtNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.

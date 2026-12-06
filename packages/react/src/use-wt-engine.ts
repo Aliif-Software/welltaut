@@ -142,32 +142,10 @@ function hasRawPluginInstance(plugins: readonly WtPluginInput[] | undefined): bo
   return plugins.some((entry) => typeof entry !== 'function');
 }
 
-function registerEngineExtensions(
-  target: WtEngine,
-  validation: WtValidation,
-  options?: UseWtEngineOptions,
-): void {
-  if (!options) return;
-  if (options.functions) {
-    for (const fn of options.functions) {
-      target.registerFunction(
-        fn.name,
-        fn.arity,
-        fn.evaluate,
-        fn.pure !== undefined ? { pure: fn.pure } : undefined,
-      );
-    }
-  }
-  if (options.validators) {
-    for (const [name, validate] of Object.entries(options.validators)) {
-      validation.registerValidator(name, validate);
-    }
-  }
-  if (options.plugins) {
-    for (const entry of options.plugins) {
-      target.registerPlugin(resolvePluginInput(entry));
-    }
-  }
+interface RegisteredExtensions {
+  readonly functions: Map<string, WtFunctionRegistration>;
+  readonly validators: Map<string, CustomValidatorFn>;
+  readonly plugins: WtPluginInput[];
 }
 
 interface OwnedEngineState {
@@ -182,7 +160,90 @@ interface OwnedEngineState {
   savedExport: ExportedEngineState | null;
   lifecycleTick: number;
   readonly lifecycleListeners: Set<() => void>;
-  readonly imperativePlugins: WtPluginInput[];
+  readonly extensions: RegisteredExtensions;
+}
+
+function registerAndRecordFunction(
+  owner: OwnedEngineState,
+  target: WtEngine,
+  fn: WtFunctionRegistration,
+): void {
+  target.registerFunction(
+    fn.name,
+    fn.arity,
+    fn.evaluate,
+    fn.pure !== undefined ? { pure: fn.pure } : undefined,
+  );
+  const normalized: WtFunctionRegistration =
+    fn.pure !== undefined
+      ? { name: fn.name, arity: { ...fn.arity }, evaluate: fn.evaluate, pure: fn.pure }
+      : { name: fn.name, arity: { ...fn.arity }, evaluate: fn.evaluate };
+  owner.extensions.functions.set(fn.name, normalized);
+}
+
+function registerAndRecordValidator(
+  owner: OwnedEngineState,
+  validation: WtValidation,
+  name: string,
+  validate: CustomValidatorFn,
+): void {
+  validation.registerValidator(name, validate);
+  owner.extensions.validators.set(name.trim(), validate);
+}
+
+function registerAndRecordPlugin(
+  owner: OwnedEngineState,
+  target: WtEngine,
+  entry: WtPluginInput,
+): void {
+  const instance = resolvePluginInput(entry);
+  target.registerPlugin(instance);
+  owner.extensions.plugins.push(entry);
+}
+
+function registerAndRecordOptionsExtensions(
+  owner: OwnedEngineState,
+  target: WtEngine,
+  validation: WtValidation,
+  options?: UseWtEngineOptions,
+): void {
+  if (!options) return;
+  if (options.functions) {
+    for (const fn of options.functions) {
+      registerAndRecordFunction(owner, target, fn);
+    }
+  }
+  if (options.validators) {
+    for (const [name, validate] of Object.entries(options.validators)) {
+      registerAndRecordValidator(owner, validation, name, validate);
+    }
+  }
+  if (options.plugins) {
+    for (const entry of options.plugins) {
+      registerAndRecordPlugin(owner, target, entry);
+    }
+  }
+}
+
+function replayRegisteredExtensions(
+  extensions: RegisteredExtensions,
+  targetEngine: WtEngine,
+  targetValidation: WtValidation,
+): void {
+  for (const fn of extensions.functions.values()) {
+    targetEngine.registerFunction(
+      fn.name,
+      fn.arity,
+      fn.evaluate,
+      fn.pure !== undefined ? { pure: fn.pure } : undefined,
+    );
+  }
+  for (const [name, validate] of extensions.validators.entries()) {
+    targetValidation.registerValidator(name, validate);
+  }
+  for (const entry of extensions.plugins) {
+    targetEngine.registerPlugin(resolvePluginInput(entry));
+  }
 }
 
 function serializeSchemaSignature(schema: WtSchema | AuthoringSchema | undefined): string | null {
@@ -302,10 +363,7 @@ function initializeOwnedEngine(
   options?: UseWtEngineOptions,
 ): void {
   if (!registeredExtensionEngines.has(owner.engine)) {
-    registerEngineExtensions(owner.engine, owner.validation, options);
-    for (const entry of owner.imperativePlugins) {
-      owner.engine.registerPlugin(resolvePluginInput(entry));
-    }
+    registerAndRecordOptionsExtensions(owner, owner.engine, owner.validation, options);
     registeredExtensionEngines.add(owner.engine);
   }
   if (schema) {
@@ -346,7 +404,11 @@ export function useWtEngineLifecycle(
       savedExport: null,
       lifecycleTick: 0,
       lifecycleListeners: new Set(),
-      imperativePlugins: [],
+      extensions: {
+        functions: new Map(),
+        validators: new Map(),
+        plugins: [],
+      },
     };
   });
 
@@ -359,14 +421,30 @@ export function useWtEngineLifecycle(
         const freshEngine = new WtEngine(owner.lastOptions?.engineOptions);
         const freshValidation = new WtValidation(freshEngine);
         registerEngineValidation(freshEngine, freshValidation);
+        try {
+          replayRegisteredExtensions(owner.extensions, freshEngine, freshValidation);
+          registeredExtensionEngines.add(freshEngine);
+          if (owner.lastSchema) {
+            const { engineOptions: _engineOptions, ...compileOpts } = owner.lastOptions ?? {};
+            compileIntoEngine(
+              freshEngine,
+              owner.lastSchema,
+              owner.lastOptions ? compileOpts : undefined,
+            );
+          }
+          initializedEngines.add(freshEngine);
+          if (owner.savedExport && freshEngine.isCompiled()) {
+            freshEngine.importState(owner.savedExport, { allowSchemaVersionMismatch: true });
+          }
+          publishEngineStoreSnapshot(freshEngine, null, freshValidation);
+        } catch (error) {
+          freshValidation.destroy();
+          freshEngine.destroy();
+          throw error;
+        }
         owner.engine = freshEngine;
         owner.validation = freshValidation;
         owner.destroyed = false;
-        initializeOwnedEngine(owner, owner.lastSchema, owner.lastOptions);
-        if (owner.savedExport && owner.engine.isCompiled()) {
-          owner.engine.importState(owner.savedExport, { allowSchemaVersionMismatch: true });
-          publishEngineStoreSnapshot(owner.engine, null, owner.validation);
-        }
         owner.savedExport = null;
         owner.lifecycleTick += 1;
         onStoreChange();
@@ -418,11 +496,7 @@ export function useWtEngineLifecycle(
     const compileOptsChanged = haveCompileOptionsChanged(owner.lastOptions, options);
 
     if (engineOptsChanged) {
-      if (
-        hasRawPluginInstance(options?.plugins) ||
-        hasRawPluginInstance(owner.lastOptions?.plugins) ||
-        hasRawPluginInstance(owner.imperativePlugins)
-      ) {
+      if (hasRawPluginInstance(owner.extensions.plugins)) {
         throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           'Cannot replace engineOptions while reusing raw WtPlugin instances; pass plugin factories (() => WtPlugin) instead.',
@@ -430,18 +504,28 @@ export function useWtEngineLifecycle(
       }
       const prevEngine = owner.engine;
       const prevValidation = owner.validation;
-      const prevLastOptions = owner.lastOptions;
-      const prevSignature = owner.lastSchemaSignature;
       const nextEngine = new WtEngine(options?.engineOptions);
       const nextValidation = new WtValidation(nextEngine);
       registerEngineValidation(nextEngine, nextValidation);
+
+      const stagedValidatorInputs: Array<readonly [string, CustomValidatorFn]> = [];
+      if (options?.validators) {
+        for (const [name, validate] of Object.entries(options.validators)) {
+          if (owner.lastOptions?.validators?.[name] !== validate) {
+            stagedValidatorInputs.push([name, validate]);
+          }
+        }
+      }
+      const appliedValidatorEntries: Array<readonly [string, CustomValidatorFn]> = [];
+      const targetSchema = initialSchema ?? prevLastSchema;
+
       try {
-        registerEngineExtensions(nextEngine, nextValidation, options);
-        for (const entry of owner.imperativePlugins) {
-          nextEngine.registerPlugin(resolvePluginInput(entry));
+        replayRegisteredExtensions(owner.extensions, nextEngine, nextValidation);
+        for (const [name, validate] of stagedValidatorInputs) {
+          nextValidation.registerValidator(name, validate);
+          appliedValidatorEntries.push([name.trim(), validate]);
         }
         registeredExtensionEngines.add(nextEngine);
-        const targetSchema = initialSchema ?? prevLastSchema;
         if (targetSchema) {
           const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
           compileIntoEngine(nextEngine, targetSchema, options ? compileOpts : undefined);
@@ -451,15 +535,16 @@ export function useWtEngineLifecycle(
       } catch (error) {
         nextValidation.destroy();
         nextEngine.destroy();
-        owner.lastSchema = prevLastSchema;
-        owner.lastOptions = prevLastOptions;
-        owner.lastSchemaSignature = prevSignature;
         throw error;
+      }
+
+      for (const [normalizedName, validate] of appliedValidatorEntries) {
+        owner.extensions.validators.set(normalizedName, validate);
       }
       owner.engine = nextEngine;
       owner.validation = nextValidation;
-      owner.lastSchema = initialSchema ?? prevLastSchema;
-      owner.lastSchemaSignature = serializeSchemaSignature(owner.lastSchema);
+      owner.lastSchema = targetSchema;
+      owner.lastSchemaSignature = serializeSchemaSignature(targetSchema);
       owner.lastOptions = options;
       prevValidation.destroy();
       prevEngine.destroy();
@@ -482,7 +567,7 @@ export function useWtEngineLifecycle(
         if (options?.validators) {
           for (const [name, validate] of Object.entries(options.validators)) {
             if (owner.lastOptions?.validators?.[name] !== validate) {
-              activeValidation.registerValidator(name, validate);
+              registerAndRecordValidator(owner, activeValidation, name, validate);
             }
           }
         }
@@ -509,14 +594,7 @@ export function useWtEngineLifecycle(
       schema: WtSchema | AuthoringSchema,
       compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
     ) => {
-      const { plugins: compilePlugins, ...nonPluginOpts } = compileOpts ?? {};
-      registerEngineExtensions(engine, validation, compileOpts ? nonPluginOpts : undefined);
-      if (compilePlugins) {
-        for (const entry of compilePlugins) {
-          engine.registerPlugin(resolvePluginInput(entry));
-          owner.imperativePlugins.push(entry);
-        }
-      }
+      registerAndRecordOptionsExtensions(owner, engine, validation, compileOpts);
       compileIntoEngine(engine, schema, compileOpts);
       owner.lastSchema = schema;
       owner.lastSchemaSignature = serializeSchemaSignature(schema);
@@ -532,17 +610,26 @@ export function useWtEngineLifecycle(
       arity: FunctionArity,
       evaluate: FunctionCallback,
       registrationOptions?: FunctionRegistrationOptions,
-    ) => engine.registerFunction(name, arity, evaluate, registrationOptions),
-    [engine],
+    ) => {
+      registerAndRecordFunction(
+        owner,
+        engine,
+        registrationOptions?.pure !== undefined
+          ? { name, arity, evaluate, pure: registrationOptions.pure }
+          : { name, arity, evaluate },
+      );
+    },
+    [engine, owner],
   );
   const registerValidator = useCallback(
-    (name: string, validate: CustomValidatorFn) => validation.registerValidator(name, validate),
-    [validation],
+    (name: string, validate: CustomValidatorFn) => {
+      registerAndRecordValidator(owner, validation, name, validate);
+    },
+    [owner, validation],
   );
   const registerPlugin = useCallback(
     (plugin: WtPluginInput) => {
-      engine.registerPlugin(resolvePluginInput(plugin));
-      owner.imperativePlugins.push(plugin);
+      registerAndRecordPlugin(owner, engine, plugin);
     },
     [engine, owner],
   );

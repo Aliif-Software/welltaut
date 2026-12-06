@@ -16,7 +16,7 @@ import {
   type WtPlugin,
   type WtPluginFactory,
 } from '@welltaut/core';
-import { StrictMode, useState } from 'react';
+import { Activity, StrictMode, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { subscribeEngineField } from '../src/engine-version';
@@ -1095,5 +1095,801 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  it('replays imperative api.registerFunction across engineOptions replacement with decimal precision', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        a: { type: 'number', value: 0.2 },
+        total: { type: 'computed', rule: 'TENTH() + a' },
+      },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function FunctionHarness({ precision }: { precision: PrecisionMode }) {
+      const wt = useWtEngine(undefined, {
+        engineOptions: { defaultPrecision: precision, logger: {} },
+      });
+      apiRef.current = wt;
+      return <span data-testid="fn-total">{String(wt.getValue('total') ?? '')}</span>;
+    }
+
+    const view = render(<FunctionHarness precision={PrecisionMode.Standard} />);
+    const engineBefore = apiRef.current?.engine;
+    act(() => {
+      apiRef.current?.registerFunction('TENTH', { kind: ArityKind.Exact, count: 0 }, () => 0.1);
+      apiRef.current?.compile(schema);
+    });
+    expect(apiRef.current?.getValue('total')).not.toBe(0.3);
+
+    view.rerender(<FunctionHarness precision={PrecisionMode.Decimal} />);
+    expect(apiRef.current?.engine).not.toBe(engineBefore);
+    expect(apiRef.current?.getValue('total')).toBe(0.3);
+    expect(screen.getByTestId('fn-total').textContent).toBe('0.3');
+
+    act(() => {
+      apiRef.current?.setValue('a', 0.5);
+    });
+    expect(apiRef.current?.getValue('total')).toBe(0.6);
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('replays functions and validators passed via imperative api.compile across engineOptions replacement', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        b: { type: 'number', value: 0.2 },
+        total: {
+          type: 'computed',
+          rule: 'ADD_PAIR(0.1, 0) + b',
+          validations: [{ rule: 'withinLimit', message: 'Exceeds limit' }],
+        },
+      },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function CompileExtHarness({ precision }: { precision: PrecisionMode }) {
+      const wt = useWtEngine(undefined, {
+        engineOptions: { defaultPrecision: precision, logger: {} },
+      });
+      apiRef.current = wt;
+      return <span data-testid="comp-total">{String(wt.getValue('total') ?? '')}</span>;
+    }
+
+    const view = render(<CompileExtHarness precision={PrecisionMode.Standard} />);
+    const engineBefore = apiRef.current?.engine;
+    act(() => {
+      apiRef.current?.compile(schema, {
+        functions: [
+          {
+            name: 'ADD_PAIR',
+            arity: { kind: ArityKind.Exact, count: 2 },
+            evaluate: ([left, right]) => Number(left) + Number(right),
+          },
+        ],
+        validators: {
+          withinLimit: (val) => typeof val === 'number' && val <= 1,
+        },
+      });
+    });
+    expect(apiRef.current?.validation.validateField('total').valid).toBe(true);
+
+    view.rerender(<CompileExtHarness precision={PrecisionMode.Decimal} />);
+    expect(apiRef.current?.engine).not.toBe(engineBefore);
+    expect(apiRef.current?.getValue('total')).toBe(0.3);
+    expect(apiRef.current?.validation.validateField('total').valid).toBe(true);
+
+    act(() => {
+      apiRef.current?.setValue('b', 1.2);
+    });
+    expect(apiRef.current?.getValue('total')).toBe(1.3);
+    const failed = apiRef.current?.validation.validateField('total');
+    expect(failed?.valid).toBe(false);
+    expect(failed?.errors[0]?.message).toBe('Exceeds limit');
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('preserves function arity and pure: false metadata across engineOptions replacement', async () => {
+    let liveThreshold = 3;
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        score: {
+          type: 'number',
+          value: 5,
+          validations: [{ rule: 'score >= LIVE_MIN()', message: 'Below live minimum' }],
+        },
+        withOffset: { type: 'computed', rule: 'LIVE_MIN(2)' },
+        tooManyArgs: { type: 'computed', rule: 'LIVE_MIN(1, 2)' },
+      },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function MetadataHarness({ precision }: { precision: PrecisionMode }) {
+      const wt = useWtEngine(undefined, {
+        engineOptions: { defaultPrecision: precision, logger: {} },
+      });
+      apiRef.current = wt;
+      return <span>{String(wt.getValue('withOffset') ?? '')}</span>;
+    }
+
+    const view = render(<MetadataHarness precision={PrecisionMode.Standard} />);
+    const mutableArity = { kind: ArityKind.Range, min: 0, max: 1 };
+    act(() => {
+      apiRef.current?.registerFunction(
+        'LIVE_MIN',
+        mutableArity,
+        ([offset]) => liveThreshold + (typeof offset === 'number' ? offset : 0),
+        { pure: false },
+      );
+      mutableArity.max = 99;
+      apiRef.current?.compile(schema);
+    });
+
+    view.rerender(<MetadataHarness precision={PrecisionMode.Decimal} />);
+    const replayed = apiRef.current?.engine.getFunctionRegistry().get('LIVE_MIN');
+    expect(replayed?.pure).toBe(false);
+    expect(replayed?.arity).toEqual({ kind: ArityKind.Range, min: 0, max: 1 });
+    expect(apiRef.current?.getValue('withOffset')).toBe(5);
+
+    const arityNode = apiRef.current?.engine.getBlackboard().get('tooManyArgs');
+    expect(arityNode?.kind).toBe('error');
+    if (arityNode?.kind === 'error') {
+      expect(arityNode.error.code).toBe(ErrorCode.EvalInvalidArguments);
+    }
+
+    const firstCheck = apiRef.current?.validation.validateField('score');
+    expect(firstCheck?.valid).toBe(true);
+    liveThreshold = 10;
+    const secondCheck = apiRef.current?.validation.validateField('score');
+    expect(secondCheck?.valid).toBe(false);
+    expect(secondCheck?.errors[0]?.message).toBe('Below live minimum');
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('retains invalid validator results, whitespace-trimmed overrides, and rejects blank names across replacement', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        tag: {
+          type: 'text',
+          value: 'v2',
+          validations: [{ rule: 'customCheck', message: 'Tag mismatch' }],
+        },
+      },
+    };
+    const initialValidator = (value: unknown) => value === 'v1';
+    const propOverrideValidator = (value: unknown) => value === 'v3';
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function ValidatorHarness({
+      precision,
+      validators,
+    }: {
+      precision: PrecisionMode;
+      validators: Readonly<Record<string, (value: unknown) => boolean>>;
+    }) {
+      const wt = useWtEngine(schema, {
+        engineOptions: { defaultPrecision: precision, logger: {} },
+        validators,
+      });
+      apiRef.current = wt;
+      return <span>{String(wt.getValue('tag') ?? '')}</span>;
+    }
+
+    const initialMap = { customCheck: initialValidator };
+    const view = render(
+      <ValidatorHarness precision={PrecisionMode.Standard} validators={initialMap} />,
+    );
+    expect(apiRef.current?.validation.validateField('tag').valid).toBe(false);
+
+    act(() => {
+      apiRef.current?.registerValidator('  customCheck  ', (value) => value === 'v2');
+    });
+    expect(apiRef.current?.validation.validateField('tag').valid).toBe(true);
+
+    let blankError: unknown;
+    try {
+      apiRef.current?.registerValidator('   ', () => true);
+    } catch (error) {
+      blankError = error;
+    }
+    expect(blankError).toBeInstanceOf(WtProtocolError);
+    expect((blankError as WtProtocolError).code).toBe(ErrorCode.InvalidValidatorName);
+
+    // Same prop validator reference does not clobber the imperative trimmed override
+    view.rerender(<ValidatorHarness precision={PrecisionMode.Decimal} validators={initialMap} />);
+    expect(apiRef.current?.validation.validateField('tag').valid).toBe(true);
+    act(() => {
+      apiRef.current?.setValue('tag', 'v1');
+    });
+    const invalidAfterSwap = apiRef.current?.validation.validateField('tag');
+    expect(invalidAfterSwap?.valid).toBe(false);
+    expect(invalidAfterSwap?.errors[0]?.message).toBe('Tag mismatch');
+
+    // Updated prop validator callback overrides normalized key on engineOptions swap
+    view.rerender(
+      <ValidatorHarness
+        precision={PrecisionMode.Standard}
+        validators={{ ' customCheck ': propOverrideValidator }}
+      />,
+    );
+    expect(apiRef.current?.validation.validateField('tag').valid).toBe(false);
+    act(() => {
+      apiRef.current?.setValue('tag', 'v3');
+    });
+    expect(apiRef.current?.validation.validateField('tag').valid).toBe(true);
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('does not record rejected DuplicateFunction or RegistryFrozen registerFunction calls', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        x: { type: 'number', value: 4 },
+        out: { type: 'computed', rule: 'DOUBLE(x)' },
+      },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function RejectedFnHarness({ precision }: { precision: PrecisionMode }) {
+      const wt = useWtEngine(undefined, {
+        engineOptions: { defaultPrecision: precision, logger: {} },
+      });
+      apiRef.current = wt;
+      return <span>{String(wt.getValue('out') ?? '')}</span>;
+    }
+
+    const view = render(<RejectedFnHarness precision={PrecisionMode.Standard} />);
+    act(() => {
+      apiRef.current?.registerFunction(
+        'DOUBLE',
+        { kind: ArityKind.Exact, count: 1 },
+        ([val]) => Number(val) * 2,
+      );
+    });
+
+    let dupError: unknown;
+    try {
+      apiRef.current?.registerFunction(
+        'DOUBLE',
+        { kind: ArityKind.Exact, count: 1 },
+        ([val]) => Number(val) * 999,
+      );
+    } catch (error) {
+      dupError = error;
+    }
+    expect(dupError).toBeInstanceOf(WtProtocolError);
+    expect((dupError as WtProtocolError).code).toBe(ErrorCode.DuplicateFunction);
+
+    act(() => {
+      apiRef.current?.compile(schema);
+    });
+    expect(apiRef.current?.getValue('out')).toBe(8);
+
+    let frozenNewError: unknown;
+    try {
+      apiRef.current?.registerFunction('LATE_FN', { kind: ArityKind.Exact, count: 0 }, () => 1);
+    } catch (error) {
+      frozenNewError = error;
+    }
+    expect(frozenNewError).toBeInstanceOf(WtProtocolError);
+    expect((frozenNewError as WtProtocolError).code).toBe(ErrorCode.RegistryFrozen);
+
+    let frozenDupError: unknown;
+    try {
+      apiRef.current?.registerFunction(
+        'DOUBLE',
+        { kind: ArityKind.Exact, count: 1 },
+        ([val]) => Number(val) * 500,
+      );
+    } catch (error) {
+      frozenDupError = error;
+    }
+    expect(frozenDupError).toBeInstanceOf(WtProtocolError);
+    expect((frozenDupError as WtProtocolError).code).toBe(ErrorCode.RegistryFrozen);
+
+    view.rerender(<RejectedFnHarness precision={PrecisionMode.Decimal} />);
+    expect(apiRef.current?.getValue('out')).toBe(8);
+    expect(apiRef.current?.engine.getFunctionRegistry().get('LATE_FN')).toBeUndefined();
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('still blocks engineOptions replacement for an initial raw WtPlugin after an intermediate render omits plugins', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: { x: { type: 'number', value: 1 } },
+    };
+    const resource = { active: false };
+    const rawPlugin: WtPlugin = {
+      name: 'initial-raw-plugin',
+      init: () => {
+        resource.active = true;
+      },
+      onDestroy: () => {
+        resource.active = false;
+      },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function OmittedPluginHarness({
+      precision,
+      includePlugin,
+    }: {
+      precision: PrecisionMode;
+      includePlugin: boolean;
+    }) {
+      const options: UseWtEngineOptions = includePlugin
+        ? { engineOptions: { defaultPrecision: precision, logger: {} }, plugins: [rawPlugin] }
+        : { engineOptions: { defaultPrecision: precision, logger: {} } };
+      const wt = useWtEngine(schema, options);
+      apiRef.current = wt;
+      return <span>{String(wt.getValue('x'))}</span>;
+    }
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const view = render(
+        <OmittedPluginHarness precision={PrecisionMode.Standard} includePlugin={true} />,
+      );
+      const engineBefore = apiRef.current?.engine;
+      expect(resource.active).toBe(true);
+
+      // Intermediate render omits plugins without replacing engineOptions
+      view.rerender(
+        <OmittedPluginHarness precision={PrecisionMode.Standard} includePlugin={false} />,
+      );
+      expect(apiRef.current?.engine).toBe(engineBefore);
+      expect(resource.active).toBe(true);
+
+      let caught: unknown;
+      try {
+        view.rerender(
+          <OmittedPluginHarness precision={PrecisionMode.Decimal} includePlugin={false} />,
+        );
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(WtProtocolError);
+      expect((caught as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
+      expect(apiRef.current?.engine).toBe(engineBefore);
+      expect(resource.active).toBe(true);
+
+      view.unmount();
+      await flushMicrotasks();
+      expect(resource.active).toBe(false);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('keeps live engine, validation, uiSchema, extensions, state, and plugin resource intact on failed engineOptions replacement', async () => {
+    const validSchema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        note: {
+          type: 'text',
+          value: 'initial',
+          ui: { label: 'Original Note' },
+          validations: [{ rule: 'noteCheck', message: 'Invalid note' }],
+        },
+      },
+    };
+    const cyclicSchema: AuthoringSchema = {
+      version: '2.0',
+      fields: {
+        note: {
+          type: 'computed',
+          rule: 'other + 1',
+          ui: { label: 'Broken Note' },
+        },
+        other: {
+          type: 'computed',
+          rule: 'note + 1',
+        },
+      },
+    };
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // Subcase A: failing plugin factory init() during replacement with updated validator
+      const initResources: Array<{ active: boolean }> = [];
+      let initCalls = 0;
+      const flakyFactory: WtPluginFactory = () => {
+        initCalls += 1;
+        const callIndex = initCalls;
+        const resource = { active: false };
+        initResources.push(resource);
+        return {
+          name: `flaky-${callIndex}`,
+          init: () => {
+            if (callIndex === 2) {
+              throw new Error('candidate init boom');
+            }
+            resource.active = true;
+          },
+          onDestroy: () => {
+            resource.active = false;
+          },
+        };
+      };
+      const apiA: { current: UseWtEngineResult | null } = { current: null };
+      function FlakyHarness({
+        precision,
+        validators,
+      }: {
+        precision: PrecisionMode;
+        validators: Readonly<Record<string, (value: unknown) => boolean>>;
+      }) {
+        const wt = useWtEngine(validSchema, {
+          engineOptions: { defaultPrecision: precision, logger: {} },
+          plugins: [flakyFactory],
+          validators,
+        });
+        apiA.current = wt;
+        return <span>{String(wt.getValue('note') ?? '')}</span>;
+      }
+
+      const viewA = render(
+        <FlakyHarness
+          precision={PrecisionMode.Standard}
+          validators={{ noteCheck: (v) => v === 'edited' }}
+        />,
+      );
+      const engineA = apiA.current?.engine;
+      const validationA = apiA.current?.validation;
+      const uiSchemaA = apiA.current?.uiSchema;
+      act(() => {
+        apiA.current?.setValue('note', 'edited');
+      });
+      expect(apiA.current?.validation.validateField('note').valid).toBe(true);
+
+      let caughtA: unknown;
+      try {
+        viewA.rerender(
+          <FlakyHarness
+            precision={PrecisionMode.Decimal}
+            validators={{ noteCheck: (v) => v === 'ONLY_CANDIDATE' }}
+          />,
+        );
+      } catch (error) {
+        caughtA = error;
+      }
+      expect(caughtA).toBeInstanceOf(Error);
+      expect((caughtA as Error).message).toBe('candidate init boom');
+      expect(apiA.current?.engine).toBe(engineA);
+      expect(apiA.current?.validation).toBe(validationA);
+      expect(apiA.current?.uiSchema).toBe(uiSchemaA);
+      expect(apiA.current?.resolveUiField('note')?.ui?.label).toBe('Original Note');
+      expect(apiA.current?.getValue('note')).toBe('edited');
+      expect(apiA.current?.validation.validateField('note').valid).toBe(true);
+      expect(initResources).toHaveLength(2);
+      expect(initResources[0]?.active).toBe(true);
+      expect(initResources[1]?.active).toBe(false);
+      viewA.unmount();
+      await flushMicrotasks();
+      expect(initResources[0]?.active).toBe(false);
+
+      // Subcase B: invalid candidate schema paired with updated validator
+      const schemaResources: Array<{ active: boolean }> = [];
+      const goodFactory: WtPluginFactory = () => {
+        const resource = { active: false };
+        schemaResources.push(resource);
+        return {
+          name: `good-${schemaResources.length}`,
+          init: () => {
+            resource.active = true;
+          },
+          onDestroy: () => {
+            resource.active = false;
+          },
+        };
+      };
+      const apiB: { current: UseWtEngineResult | null } = { current: null };
+      function CyclicSwapHarness({
+        schema,
+        precision,
+        validators,
+      }: {
+        schema: AuthoringSchema;
+        precision: PrecisionMode;
+        validators: Readonly<Record<string, (value: unknown) => boolean>>;
+      }) {
+        const wt = useWtEngine(schema, {
+          engineOptions: { defaultPrecision: precision, logger: {} },
+          plugins: [goodFactory],
+          validators,
+        });
+        apiB.current = wt;
+        return <span>{String(wt.getValue('note') ?? '')}</span>;
+      }
+
+      const viewB = render(
+        <CyclicSwapHarness
+          schema={validSchema}
+          precision={PrecisionMode.Standard}
+          validators={{ noteCheck: (v) => v === 'kept' }}
+        />,
+      );
+      const engineB = apiB.current?.engine;
+      const validationB = apiB.current?.validation;
+      const uiSchemaB = apiB.current?.uiSchema;
+      act(() => {
+        apiB.current?.setValue('note', 'kept');
+      });
+      expect(apiB.current?.validation.validateField('note').valid).toBe(true);
+
+      let caughtB: unknown;
+      try {
+        viewB.rerender(
+          <CyclicSwapHarness
+            schema={cyclicSchema}
+            precision={PrecisionMode.Decimal}
+            validators={{ noteCheck: (v) => v === 'NEVER_APPLIED' }}
+          />,
+        );
+      } catch (error) {
+        caughtB = error;
+      }
+      expect(caughtB).toBeInstanceOf(WtProtocolError);
+      expect((caughtB as WtProtocolError).code).toBe(ErrorCode.CompileCycleDetected);
+      expect(apiB.current?.engine).toBe(engineB);
+      expect(apiB.current?.validation).toBe(validationB);
+      expect(apiB.current?.uiSchema).toBe(uiSchemaB);
+      expect(apiB.current?.resolveUiField('note')?.ui?.label).toBe('Original Note');
+      expect(apiB.current?.getValue('note')).toBe('kept');
+      expect(apiB.current?.validation.validateField('note').valid).toBe(true);
+      expect(schemaResources).toHaveLength(2);
+      expect(schemaResources[0]?.active).toBe(true);
+      expect(schemaResources[1]?.active).toBe(false);
+      viewB.unmount();
+      await flushMicrotasks();
+      expect(schemaResources[0]?.active).toBe(false);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('ignores structurally identical inline options literals without duplicate registration or recompile', async () => {
+    const onInit = vi.fn();
+    const onCompile = vi.fn();
+    const onDestroy = vi.fn();
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+
+    function InlineOptionsHarness({
+      tick,
+      precision,
+      omitPersistent,
+    }: {
+      tick: number;
+      precision: PrecisionMode;
+      omitPersistent: boolean;
+    }) {
+      const inlineSchema: AuthoringSchema = {
+        version: '1.0',
+        fields: {
+          x: {
+            type: 'number',
+            value: 1,
+            validations: [{ rule: 'positive', message: 'Must be positive' }],
+          },
+          y: { type: 'computed', rule: 'INC(x)' },
+        },
+      };
+      const baseOptions: UseWtEngineOptions = {
+        engineOptions: {
+          defaultPrecision: precision,
+          logger: { warn: () => {}, error: () => {} },
+        },
+        validators: {
+          positive: (val) => typeof val === 'number' && val > 0,
+        },
+      };
+      const options: UseWtEngineOptions = omitPersistent
+        ? baseOptions
+        : {
+            ...baseOptions,
+            functions: [
+              {
+                name: 'INC',
+                arity: { kind: ArityKind.Exact, count: 1 },
+                evaluate: ([val]) => Number(val) + 1,
+              },
+            ],
+            plugins: [
+              () => ({
+                name: `inline-plugin-${tick}`,
+                init: onInit,
+                onCompile,
+                onDestroy,
+              }),
+            ],
+          };
+      const wt = useWtEngine(inlineSchema, options);
+      apiRef.current = wt;
+      return <span data-testid="inline-y">{String(wt.getValue('y'))}</span>;
+    }
+
+    const view = render(
+      <InlineOptionsHarness tick={1} precision={PrecisionMode.Standard} omitPersistent={false} />,
+    );
+    const engineBefore = apiRef.current?.engine;
+    const validationBefore = apiRef.current?.validation;
+    act(() => {
+      apiRef.current?.setValue('x', 41);
+    });
+    expect(apiRef.current?.getValue('y')).toBe(42);
+
+    view.rerender(
+      <InlineOptionsHarness tick={2} precision={PrecisionMode.Standard} omitPersistent={false} />,
+    );
+    view.rerender(
+      <InlineOptionsHarness tick={3} precision={PrecisionMode.Standard} omitPersistent={false} />,
+    );
+    // Omitting functions and plugins on later renders does not unregister them or recompile
+    view.rerender(
+      <InlineOptionsHarness tick={4} precision={PrecisionMode.Standard} omitPersistent={true} />,
+    );
+    expect(apiRef.current?.engine).toBe(engineBefore);
+    expect(apiRef.current?.validation).toBe(validationBefore);
+    expect(apiRef.current?.getValue('x')).toBe(41);
+    expect(apiRef.current?.getValue('y')).toBe(42);
+    expect(apiRef.current?.validation.validateField('x').valid).toBe(true);
+    expect(onInit).toHaveBeenCalledTimes(1);
+    expect(onCompile).toHaveBeenCalledTimes(1);
+    expect(onDestroy).toHaveBeenCalledTimes(0);
+
+    // Persistent initial function and plugin factory replay once on engineOptions replacement
+    view.rerender(
+      <InlineOptionsHarness tick={5} precision={PrecisionMode.Decimal} omitPersistent={true} />,
+    );
+    expect(apiRef.current?.engine).not.toBe(engineBefore);
+    expect(apiRef.current?.getValue('y')).toBe(2);
+    expect(onInit).toHaveBeenCalledTimes(2);
+    expect(onCompile).toHaveBeenCalledTimes(2);
+    expect(onDestroy).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+    await flushMicrotasks();
+    expect(onDestroy).toHaveBeenCalledTimes(2);
+  });
+
+  it('replays initial and imperative extensions across React 19 Activity hidden teardown and reveal', async () => {
+    const initResources: Array<{ active: boolean }> = [];
+    const impResources: Array<{ active: boolean }> = [];
+    const initFactory: WtPluginFactory = () => {
+      const resource = { active: false };
+      initResources.push(resource);
+      return {
+        name: `activity-init-${initResources.length}`,
+        init: () => {
+          resource.active = true;
+        },
+        onDestroy: () => {
+          resource.active = false;
+        },
+      };
+    };
+    const impFactory: WtPluginFactory = () => {
+      const resource = { active: false };
+      impResources.push(resource);
+      return {
+        name: `activity-imp-${impResources.length}`,
+        init: () => {
+          resource.active = true;
+        },
+        onDestroy: () => {
+          resource.active = false;
+        },
+      };
+    };
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        x: {
+          type: 'number',
+          value: 2,
+          validations: [
+            { rule: 'initEven', message: 'Must be even' },
+            { rule: 'impUnderTen', message: 'Must be under 10' },
+          ],
+        },
+        fromInit: { type: 'computed', rule: 'ADD_ONE(x)' },
+        fromImp: { type: 'computed', rule: 'TRIPLE(x)' },
+      },
+    };
+    const initialOptions: UseWtEngineOptions = {
+      engineOptions: { logger: {} },
+      functions: [
+        {
+          name: 'ADD_ONE',
+          arity: { kind: ArityKind.Exact, count: 1 },
+          evaluate: ([val]) => Number(val) + 1,
+        },
+      ],
+      validators: {
+        initEven: (val) => typeof val === 'number' && val % 2 === 0,
+      },
+      plugins: [initFactory],
+    };
+
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function ActivityChild() {
+      const wt = useWtEngine(undefined, initialOptions);
+      apiRef.current = wt;
+      return <span data-testid="act-imp">{String(wt.getValue('fromImp') ?? '')}</span>;
+    }
+
+    const view = render(
+      <Activity mode="visible">
+        <ActivityChild />
+      </Activity>,
+    );
+    const engineBefore = apiRef.current?.engine;
+    act(() => {
+      apiRef.current?.registerFunction(
+        'TRIPLE',
+        { kind: ArityKind.Exact, count: 1 },
+        ([val]) => Number(val) * 3,
+      );
+      apiRef.current?.registerValidator(
+        'impUnderTen',
+        (val) => typeof val === 'number' && val < 10,
+      );
+      apiRef.current?.registerPlugin(impFactory);
+      apiRef.current?.compile(schema);
+      apiRef.current?.setValue('x', 6);
+    });
+    expect(apiRef.current?.getValue('fromInit')).toBe(7);
+    expect(apiRef.current?.getValue('fromImp')).toBe(18);
+    expect(apiRef.current?.validation.validateField('x').valid).toBe(true);
+    expect(initResources).toHaveLength(1);
+    expect(initResources[0]?.active).toBe(true);
+    expect(impResources).toHaveLength(1);
+    expect(impResources[0]?.active).toBe(true);
+
+    // Hide inside React 19 <Activity> and flush microtask teardown
+    view.rerender(
+      <Activity mode="hidden">
+        <ActivityChild />
+      </Activity>,
+    );
+    await flushMicrotasks();
+    expect(initResources[0]?.active).toBe(false);
+    expect(impResources[0]?.active).toBe(false);
+
+    // Reveal again: extensions replay once (no DuplicateFunction) and saved edits rehydrate
+    view.rerender(
+      <Activity mode="visible">
+        <ActivityChild />
+      </Activity>,
+    );
+    expect(apiRef.current?.engine).not.toBe(engineBefore);
+    expect(apiRef.current?.getValue('x')).toBe(6);
+    expect(apiRef.current?.getValue('fromInit')).toBe(7);
+    expect(apiRef.current?.getValue('fromImp')).toBe(18);
+    expect(apiRef.current?.validation.validateField('x').valid).toBe(true);
+    expect(initResources).toHaveLength(2);
+    expect(initResources[0]?.active).toBe(false);
+    expect(initResources[1]?.active).toBe(true);
+    expect(impResources).toHaveLength(2);
+    expect(impResources[0]?.active).toBe(false);
+    expect(impResources[1]?.active).toBe(true);
+
+    act(() => {
+      apiRef.current?.setValue('x', 11);
+    });
+    const afterEdit = apiRef.current?.validation.validateField('x');
+    expect(afterEdit?.valid).toBe(false);
+    expect(afterEdit?.errors.map((err) => err.rule).sort()).toEqual(['impUnderTen', 'initEven']);
+
+    view.unmount();
+    await flushMicrotasks();
+    expect(initResources[1]?.active).toBe(false);
+    expect(impResources[1]?.active).toBe(false);
   });
 });
