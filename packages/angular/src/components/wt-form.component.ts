@@ -90,7 +90,9 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
 
   readonly rootEntries = computed<WtRootNodeEntry[]>(() => {
     this.activeForm();
-    const uiSchema = this.formService.getUiSchema() ?? this.schema();
+    this.formService.schemaVersion();
+    const inputSchema = this.schema();
+    const uiSchema = this.formService.getUiSchema() ?? inputSchema;
     if (!uiSchema?.fields) return [];
     return Object.entries(uiSchema.fields).map(([key, field]) => ({ key, field }));
   });
@@ -178,12 +180,48 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
     if (!fieldTree) return;
     if (this.destroyed || this.readonly() || this.disabled() || this.submitting) return;
     this.submitting = true;
+    const engineBefore = this.engineService.getEngine();
+    const revisionBefore = engineBefore?.getSchemaRevision();
     try {
       fieldTree().markAsTouched();
       const summary = await this.engineService.getValidationSummary();
-      if (this.destroyed || !summary) return;
-      if (summary.ready) {
+      if (
+        this.destroyed ||
+        this.readonly() ||
+        this.disabled() ||
+        !summary ||
+        this.engineService.getEngine() !== engineBefore ||
+        engineBefore?.getSchemaRevision() !== revisionBefore
+      ) {
+        return;
+      }
+      const nativeParseErrors = fieldTree()
+        .errorSummary()
+        .filter(
+          (err) =>
+            err.kind !== 'wt' &&
+            err.kind !== 'wtRange' &&
+            err.kind !== 'wtAsync' &&
+            err.kind !== 'wtEval',
+        );
+      if (summary.ready && nativeParseErrors.length === 0) {
         this.submitted.emit(fieldTree().value());
+        return;
+      }
+      if (summary.ready && nativeParseErrors.length > 0) {
+        const errorsByPath: Record<string, readonly string[]> = {};
+        for (const err of nativeParseErrors) {
+          const message = err.message || 'Invalid input';
+          errorsByPath['_form'] = Object.freeze([...(errorsByPath['_form'] ?? []), message]);
+        }
+        this.invalidSubmit.emit(
+          Object.freeze({
+            ...summary,
+            valid: false,
+            ready: false,
+            errorsByPath: Object.freeze(errorsByPath),
+          }),
+        );
         return;
       }
       this.invalidSubmit.emit(summary);

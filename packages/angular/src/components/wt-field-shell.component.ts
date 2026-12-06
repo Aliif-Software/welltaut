@@ -18,12 +18,21 @@ import { tryInjectOptional } from '../try-inject';
   template: `
     <div class="wt-field" [attr.data-level]="level()">
       @if (showHeaderLabel()) {
-        <label [class]="labelClass()" [attr.for]="inputId()">
-          {{ resolvedLabel() }}
-          @if (isRequired()) {
-            <span class="wt-required-mark" aria-hidden="true">*</span>
-          }
-        </label>
+        @if (hasLabelableControl()) {
+          <label [class]="labelClass()" [attr.for]="inputId()">
+            {{ resolvedLabel() }}
+            @if (isRequired()) {
+              <span class="wt-required-mark" aria-hidden="true">*</span>
+            }
+          </label>
+        } @else {
+          <span [id]="inputId() + '-label'" [class]="labelClass()">
+            {{ resolvedLabel() }}
+            @if (isRequired()) {
+              <span class="wt-required-mark" aria-hidden="true">*</span>
+            }
+          </span>
+        }
       }
 
       <ng-content />
@@ -68,6 +77,11 @@ export class WtFieldShellComponent {
       !this.hideLabel() &&
       this.field().type !== WtFieldType.Checkbox,
   );
+
+  readonly hasLabelableControl = computed(() => {
+    const f = this.field();
+    return f.type !== WtFieldType.Radio && f.type !== WtFieldType.Computed && !f.rule;
+  });
 
   readonly showHint = computed(() => Boolean(this.resolvedHint()) && !this.hideLabel());
 

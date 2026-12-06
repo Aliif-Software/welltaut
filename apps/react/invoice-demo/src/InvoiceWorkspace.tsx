@@ -6,7 +6,7 @@ import {
   type UseWtEngineOptions,
   type UseWtEngineResult,
 } from '@welltaut/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { deriveValidationBannerError } from '../../../shared/invoice-validation';
 import { EngineStatePanel } from './components/EngineStatePanel';
@@ -75,29 +75,22 @@ function InvoiceWorkspaceBody({
   snapshot: FinalizedInvoice | null;
   onResetInvoice: (wt: UseWtEngineResult, clearHistory: () => void) => void;
 }) {
-  const history = useWtHistory(wt.engine);
-  const seededRef = useRef(false);
-
-  const seedSampleItems = useCallback(() => {
-    wt.batch((dispatch) => {
-      for (const item of sampleItems) {
-        dispatch({
-          type: CommandType.AppendItem,
-          path: 'items',
-          payload: item,
-          origin: CommandOrigin.System,
-        });
-      }
-    });
-    history.clear();
-  }, [wt.batch, history.clear]);
-
-  useEffect(() => {
-    if (!seededRef.current && wt.compiled) {
-      seededRef.current = true;
-      seedSampleItems();
+  useState(() => {
+    if (wt.compiled && wt.engine.getCollectionRows('items').length === 0) {
+      wt.batch((dispatch) => {
+        for (const item of sampleItems) {
+          dispatch({
+            type: CommandType.AppendItem,
+            path: 'items',
+            payload: item,
+            origin: CommandOrigin.System,
+          });
+        }
+      });
     }
-  }, [wt.compiled, seedSampleItems]);
+    return true;
+  });
+  const history = useWtHistory(wt.engine);
 
   const validationError = showValidationBanner
     ? deriveValidationBannerError({

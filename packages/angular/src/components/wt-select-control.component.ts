@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 
+import { encodeOptionDomValue } from '../services/wt-form-model';
 import { WtControlBase } from './wt-control-base';
 
 /** Strongly typed control component for select dropdowns (`FieldTree<string, string>`). */
@@ -20,8 +21,8 @@ import { WtControlBase } from './wt-control-base';
         [attr.aria-invalid]="hasError()"
         [attr.aria-describedby]="describedBy()"
       >
-        @for (opt of resolvedOptions(); track opt.value) {
-          <option [value]="toStringValue(opt.value)">{{ opt.label }}</option>
+        @for (opt of resolvedOptions(); track encodeOptionValue(opt.value)) {
+          <option [value]="encodeOptionValue(opt.value)">{{ opt.label }}</option>
         }
       </select>
     }
@@ -39,4 +40,8 @@ export class WtSelectControlComponent extends WtControlBase {
       label: this.resolveOptionLabel(opt.value, opt.label),
     })),
   );
+
+  encodeOptionValue(value: string | number | boolean): string {
+    return encodeOptionDomValue(value, this.field().ui?.options);
+  }
 }

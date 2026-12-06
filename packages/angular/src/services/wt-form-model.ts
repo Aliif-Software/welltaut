@@ -12,10 +12,62 @@ export interface WtModelDeps {
 
 export function toNumberOrNull(value: unknown): number | null {
   if (value === null || value === '' || value === undefined) return null;
-  if (typeof value === 'number') return Number.isNaN(value) ? null : value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value !== 'string' || value.trim() === '') return null;
   const parsed = Number(value);
-  return Number.isNaN(parsed) ? null : parsed;
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export interface TypedOptionLike {
+  readonly value: string | number | boolean;
+}
+
+export function hasOptionValueCollision(options: readonly TypedOptionLike[] | undefined): boolean {
+  if (!options || options.length < 2) return false;
+  const seen = new Set<string>();
+  for (const opt of options) {
+    const key = String(opt.value);
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
+export function encodeOptionDomValue(
+  value: unknown,
+  options: readonly TypedOptionLike[] | undefined,
+): string {
+  if (value === null || value === undefined) return '';
+  if (hasOptionValueCollision(options)) {
+    return `${typeof value}:${String(value)}`;
+  }
+  return String(value);
+}
+
+export function decodeOptionDomValue(
+  value: unknown,
+  options: readonly TypedOptionLike[] | undefined,
+): string | number | boolean {
+  if (!options || options.length === 0) {
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      return value;
+    }
+    return String(value ?? '');
+  }
+  const useTyped = hasOptionValueCollision(options);
+  if (typeof value === 'string') {
+    if (useTyped) {
+      const exact = options.find((opt) => `${typeof opt.value}:${String(opt.value)}` === value);
+      if (exact) return exact.value;
+    }
+    const matched = options.find((opt) => String(opt.value) === value);
+    if (matched) return matched.value;
+    return value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  return String(value ?? '');
 }
 
 /** Builds and normalizes the flat Signal Form model from engine values and schema defaults. */
@@ -40,9 +92,13 @@ export class WtFormModelBuilder {
   }
 
   normalizeValue(path: string, value: unknown): WtFormValue {
-    const type = this.deps.resolveField(path)?.type;
+    const resolved = this.deps.resolveField(path);
+    const type = resolved?.type;
     if (type === WtFieldType.Number) return toNumberOrNull(value);
     if (type === WtFieldType.Checkbox) return Boolean(value);
+    if (type === WtFieldType.Select || type === WtFieldType.Radio) {
+      return encodeOptionDomValue(value, resolved?.ui?.options);
+    }
     if (value === null || value === undefined) return '';
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
       return value;

@@ -265,7 +265,12 @@ pnpm run demo:react   # http://localhost:4201`,
     total: { type: 'computed', rule: 'price * qty' },
     items: {
       type: 'collection',
-      collection: { itemSchema: { description: { type: 'text', value: '' } } },
+      collection: {
+        itemSchema: {
+          version: '1.0',
+          fields: { description: { type: 'text', value: '' } },
+        },
+      },
     },
   },
 };`,
@@ -411,7 +416,7 @@ engine.compile({
     validations: [
       { rule: 'required', message: 'IBAN is required' },
       { rule: 'iban', message: 'Enter a valid IBAN' },
-      { rule: 'value.length > 8', message: 'IBAN is too short' },
+      { rule: 'LEN(value) > 8', message: 'IBAN is too short' },
     ],
   },
 });
@@ -461,15 +466,10 @@ history.clear();`,
         ],
         code: `import { applyMigrations, ensureDefault, renamePath } from '@welltaut/core';
 
-const result = applyMigrations(
-  exportedState,
-  [
-    { from: '1.0', to: '2.0', migrate: (state) => renamePath(state, 'oldPrice', 'price') },
-    { from: '2.0', to: '2.1', migrate: (state) => ensureDefault(state, 'currency', 'USD') },
-  ],
-  '2.1',
-  targetSchema,
-);
+const result = applyMigrations(exportedState, targetSchema, '2.1', [
+  { from: '1.0', to: '2.0', migrate: (state) => renamePath(state, 'oldPrice', 'price') },
+  { from: '2.0', to: '2.1', migrate: (state) => ensureDefault(state, 'currency', 'USD') },
+]);
 
 engine.importState(result.state);`,
       },
@@ -491,6 +491,8 @@ engine.importState(result.state);`,
             ['EVAL_UNDEFINED_RUNTIME_VALUE', 'A referenced path has no value at evaluation time'],
             ['EVAL_TYPE_MISMATCH', 'An operand or argument has the wrong type'],
             ['EVAL_DIVISION_BY_ZERO', 'Division or modulo by zero'],
+            ['EVAL_NULL_ACCESS', 'Member or index access attempted on null'],
+            ['EVAL_OUT_OF_BOUNDS', 'Array index is outside collection or array bounds'],
             ['EVAL_UNKNOWN_FUNCTION', 'The function name is not registered'],
             ['EVAL_INVALID_ARGUMENTS', 'Wrong argument count passed to a function'],
             ['EVAL_INVALID_ARGUMENT', 'Built-in received a domain-invalid value'],
@@ -537,6 +539,12 @@ engine.importState(result.state);`,
             ['WT_INVALID_VALIDATOR_NAME', 'Validator registered with an empty name'],
             ['WT_MIGRATION_ERROR', 'State migration path could not be inferred or completed'],
             ['WT_INVALID_SCHEMA_VERSION', 'Authoring schema version is missing or blank'],
+            ['WT_INVALID_TIME_ZONE', 'Invalid IANA time zone passed in EngineOptions.timeZone'],
+            ['WT_INVALID_COMMAND', 'Command payload, value, or imported state structure is invalid'],
+            [
+              'WT_READONLY_COMPUTED_FIELD',
+              'Attempted to write or mutate a rule-bearing computed field',
+            ],
           ],
         },
       },
@@ -929,6 +937,8 @@ const history = useWtHistory(wt.engine);
             ['EVAL_UNDEFINED_RUNTIME_VALUE', 'Referenced path has no value at evaluation time'],
             ['EVAL_TYPE_MISMATCH', 'Operand or argument type mismatch'],
             ['EVAL_DIVISION_BY_ZERO', 'Division or modulo by zero'],
+            ['EVAL_NULL_ACCESS', 'Member or index access attempted on null'],
+            ['EVAL_OUT_OF_BOUNDS', 'Array index is outside collection or array bounds'],
             ['EVAL_UNKNOWN_FUNCTION', 'Function not found in the registry'],
             ['EVAL_INVALID_ARGUMENTS', 'Invalid argument count passed to a function'],
             ['EVAL_INVALID_ARGUMENT', 'Built-in received a domain-invalid value'],
@@ -975,6 +985,12 @@ const history = useWtHistory(wt.engine);
             ['WT_INVALID_VALIDATOR_NAME', 'Validator registered with an empty name'],
             ['WT_MIGRATION_ERROR', 'State migration path could not be inferred or completed'],
             ['WT_INVALID_SCHEMA_VERSION', 'Authoring schema version is missing or blank'],
+            ['WT_INVALID_TIME_ZONE', 'Invalid IANA time zone passed in EngineOptions.timeZone'],
+            ['WT_INVALID_COMMAND', 'Command payload, value, or imported state structure is invalid'],
+            [
+              'WT_READONLY_COMPUTED_FIELD',
+              'Attempted to write or mutate a rule-bearing computed field',
+            ],
           ],
         },
       },

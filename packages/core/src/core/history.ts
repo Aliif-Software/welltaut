@@ -101,8 +101,19 @@ export class EngineHistory {
 
   /** Subscribe to history state changes. The engine subscription is managed automatically. */
   subscribe(listener: () => void): () => void {
+    const wasDetached = this.unsub === null && this.unsubCompile === null;
     if (this.engine.isCompiled() && this.undoStack.length === 0) {
       this.resetBaseline();
+      this.ensureEngineSubscription();
+      this.refresh();
+    } else if (wasDetached && this.engine.isCompiled() && this.undoStack.length > 0) {
+      const latest = this.undoStack[this.undoStack.length - 1];
+      const current = this.engine.exportState();
+      if (latest && latest.schemaVersion !== current.schemaVersion) {
+        this.resetBaseline();
+      } else if (latest && JSON.stringify(latest) !== JSON.stringify(current)) {
+        this.pushCheckpoint(current);
+      }
       this.ensureEngineSubscription();
       this.refresh();
     } else {

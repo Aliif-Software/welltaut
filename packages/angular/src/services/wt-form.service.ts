@@ -25,7 +25,13 @@ import {
   readonly,
   validate,
 } from '@angular/forms/signals';
-import { CommandType, freezeSchemaSnapshot, resolveAuthoringUiField } from '@welltaut/core';
+import {
+  CommandType,
+  ValidationRuleName,
+  freezeSchemaSnapshot,
+  resolveAuthoringUiField,
+  type ValueNode,
+} from '@welltaut/core';
 
 import { WtFieldType } from '../constants';
 import {
@@ -152,23 +158,28 @@ export class WtFormService implements OnDestroy {
     getCoreField: (path) => this.engineService.getCachedSchema()[path],
     validateFieldValue: (path, value) => this.engineService.validateFieldValue(path, value),
     toNumberOrNull,
+    getAsyncErrors: (path) => this.getAsyncErrorsForPath(path),
   });
 
-  private rawSetModel!: (value: WtFormModel) => void;
+  private rawSetModel: (value: WtFormModel) => void = () => {};
   private readonly modelSignal: WritableSignal<WtFormModel> = this.createSyncedModelSignal();
   private readonly formSignal = signal<WtSignalForm | null>(null);
   private readonly readonlySignal = signal(false);
   private readonly disabledSignal = signal(false);
   private readonly schemaVersionSignal = signal(0);
+  /** Reactive counter bumped on every schema compile or form re-initialization. */
+  public readonly schemaVersion: Signal<number> = this.schemaVersionSignal.asReadonly();
 
   private readonlySource: Signal<boolean> | null = null;
   private disabledSource: Signal<boolean> | null = null;
 
-  private uiSchema?: Readonly<NgWtSchema>;
-  private compiledSchema?: NgWtSchema;
+  private uiSchema: Readonly<NgWtSchema> | undefined = undefined;
+  private compiledSchema: NgWtSchema | undefined = undefined;
   private isSyncing = false;
+  private isCompilingFromForm = false;
   private transformOptions: SchemaTransformOptions = {};
   private unsubState: (() => void) | null = null;
+  private unsubCompile: (() => void) | null = null;
   private readonly modelSyncListeners = new Set<() => void>();
   private readonly destroyCallbacks: Array<() => void> = [];
 
@@ -179,6 +190,28 @@ export class WtFormService implements OnDestroy {
   /** Computed signal of the current Signal Form model values. */
   public readonly value = computed<WtFormModel>(() => this.modelSignal());
 
+  private readonly hasNonModelValidationOrEvalError = computed<boolean>(() => {
+    this.engineService.version();
+    this.schemaVersionSignal();
+    const validations = this.engineService.validations();
+    const schema = this.engineService.getCachedSchema();
+    for (const result of validations) {
+      if (result.valid) continue;
+      const coreField = Object.hasOwn(schema, result.path) ? schema[result.path] : undefined;
+      if (coreField?.rule !== undefined && this.isFieldVisibleSafe(result.path)) {
+        return true;
+      }
+    }
+    const snapshot = this.engineService.state();
+    for (const [path, rawNode] of Object.entries(snapshot)) {
+      const node = rawNode as ValueNode | undefined;
+      if (node?.kind === 'error' && this.isFieldVisibleSafe(path)) {
+        return true;
+      }
+    }
+    return false;
+  });
+
   /** Computed signal of the aggregate Signal Form validation status. */
   public readonly status = computed<WtFormStatus>(() => {
     const f = this.formSignal();
@@ -186,15 +219,23 @@ export class WtFormService implements OnDestroy {
     const state = f();
     if (state.disabled()) return 'DISABLED';
     if (state.pending()) return 'PENDING';
-    if (state.invalid()) return 'INVALID';
+    if (state.invalid() || this.hasNonModelValidationOrEvalError()) return 'INVALID';
     return 'VALID';
   });
 
   /** Computed signal indicating whether the entire Signal Form is valid. */
-  public readonly valid = computed<boolean>(() => this.formSignal()?.().valid() ?? false);
+  public readonly valid = computed<boolean>(() => {
+    const f = this.formSignal();
+    if (!f) return false;
+    return f().valid() && !this.hasNonModelValidationOrEvalError();
+  });
 
   /** Computed signal indicating whether the Signal Form has any validation errors. */
-  public readonly invalid = computed<boolean>(() => this.formSignal()?.().invalid() ?? false);
+  public readonly invalid = computed<boolean>(() => {
+    const f = this.formSignal();
+    if (!f) return false;
+    return f().invalid() || this.hasNonModelValidationOrEvalError();
+  });
 
   /** Bind host component Signal inputs directly without imperative effect() calls. */
   public bindHostInputs(inputs: { readonly?: Signal<boolean>; disabled?: Signal<boolean> }): void {
@@ -316,13 +357,50 @@ export class WtFormService implements OnDestroy {
 
   public hasError(canonicalPath: string): boolean {
     const field = this.getField(canonicalPath);
-    if (!field) return false;
+    if (!field) {
+      return this.getNonModelFieldErrors(canonicalPath).length > 0;
+    }
     const state = field();
-    return state.invalid() && (state.touched() || state.dirty());
+    if (!state.invalid()) return false;
+    if (this.getAsyncErrorsForPath(canonicalPath).length > 0) return true;
+    return state.touched() || state.dirty();
   }
 
   public getErrors(canonicalPath: string): readonly ValidationError.WithFieldTree[] {
-    return this.getField(canonicalPath)?.().errors() ?? [];
+    const field = this.getField(canonicalPath);
+    if (!field) {
+      return this.getNonModelFieldErrors(canonicalPath);
+    }
+    return field().errors();
+  }
+
+  private getAsyncErrorsForPath(canonicalPath: string): readonly string[] {
+    const entry = this.engineService.validations().find((r) => r.path === canonicalPath);
+    if (!entry || entry.valid) return [];
+    return entry.errors.filter((e) => e.rule === ValidationRuleName.Async).map((e) => e.message);
+  }
+
+  private getNonModelFieldErrors(canonicalPath: string): readonly ValidationError.WithFieldTree[] {
+    this.engineService.version();
+    if (!this.isFieldVisibleSafe(canonicalPath)) return [];
+    const errors: ValidationError.WithoutFieldTree[] = [];
+    const entry = this.engineService.validations().find((r) => r.path === canonicalPath);
+    if (entry && !entry.valid) {
+      for (const err of entry.errors) {
+        errors.push({
+          kind: err.rule === ValidationRuleName.Async ? 'wtAsync' : 'wt',
+          message: err.message,
+        });
+      }
+    }
+    const snapshot = this.engineService.state();
+    const rawNode = Object.hasOwn(snapshot, canonicalPath)
+      ? (snapshot[canonicalPath] as ValueNode | undefined)
+      : undefined;
+    if (rawNode?.kind === 'error') {
+      errors.push({ kind: 'wtEval', message: rawNode.error.message });
+    }
+    return errors as unknown as readonly ValidationError.WithFieldTree[];
   }
 
   public markAllTouched(): void {
@@ -343,11 +421,18 @@ export class WtFormService implements OnDestroy {
   }
 
   private compileSchemaIfChanged(schema: NgWtSchema): void {
-    const schemaChanged = !this.engineService.isCompiled() || this.compiledSchema !== schema;
-    if (schemaChanged) {
-      this.engineService.compile(schema, this.transformOptions);
-      this.compiledSchema = schema;
+    const alreadyCompiledSameSchema =
+      this.engineService.isCompiled() &&
+      (this.compiledSchema === schema || this.engineService.getCompiledSourceSchema() === schema);
+    if (!alreadyCompiledSameSchema) {
+      this.isCompilingFromForm = true;
+      try {
+        this.engineService.compile(schema, this.transformOptions);
+      } finally {
+        this.isCompilingFromForm = false;
+      }
     }
+    this.compiledSchema = schema;
     this.uiSchema =
       this.engineService.getUiSchema() ??
       freezeSchemaSnapshot(new SchemaTransform(this.transformOptions).transform(schema).uiSchema);
@@ -379,6 +464,14 @@ export class WtFormService implements OnDestroy {
       if (this.isSyncing || !this.uiSchema) return;
       this.syncFromEngine();
     });
+    this.unsubCompile = this.engineService.onCompile(() => {
+      if (this.isCompilingFromForm) return;
+      const source = this.engineService.getCompiledSourceSchema();
+      const nextUi = this.engineService.getUiSchema();
+      this.uiSchema = nextUi;
+      this.compiledSchema = nextUi ? (source as NgWtSchema | undefined) : undefined;
+      this.refreshModelFromEngine();
+    });
 
     return fieldTree;
   }
@@ -409,12 +502,13 @@ export class WtFormService implements OnDestroy {
           });
           validate(fieldPath, (ctx) => {
             this.engineService.version();
+            this.engineService.validations();
             this.schemaVersionSignal();
             return this.validation.evaluateFieldErrors(ctx.key(), ctx.value());
           });
         });
       },
-      { injector: this.resolveFormInjector(), name: 'wt' },
+      { injector: this.resolveFormInjector(), name: this.fieldIdPrefix },
     );
   }
 
@@ -461,6 +555,10 @@ export class WtFormService implements OnDestroy {
       });
       this.rawSetModel(this.model.buildModel());
       synced = true;
+    } catch (error) {
+      // Revert rejected edits in modelSignal so subsequent edits to other fields do not replay them.
+      this.rawSetModel(this.model.buildModel());
+      throw error;
     } finally {
       this.isSyncing = false;
     }
@@ -476,6 +574,10 @@ export class WtFormService implements OnDestroy {
     try {
       this.rawSetModel(this.model.buildModel());
       synced = true;
+    } catch (error) {
+      // Revert rejected edits in modelSignal so subsequent edits to other fields do not replay them.
+      this.rawSetModel(this.model.buildModel());
+      throw error;
     } finally {
       this.isSyncing = false;
     }
@@ -505,5 +607,7 @@ export class WtFormService implements OnDestroy {
     this.modelSyncListeners.clear();
     this.unsubState?.();
     this.unsubState = null;
+    this.unsubCompile?.();
+    this.unsubCompile = null;
   }
 }

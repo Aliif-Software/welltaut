@@ -89,6 +89,7 @@ export interface UseWtEngineResult {
 
 const uiSchemas = new WeakMap<WtEngine, Readonly<AuthoringSchema> | undefined>();
 const initializedEngines = new WeakSet<WtEngine>();
+const registeredExtensionEngines = new WeakSet<WtEngine>();
 const cachedSnapshots = new WeakMap<
   WtEngine,
   { readonly version: number; readonly value: Readonly<Record<string, unknown>> }
@@ -157,39 +158,169 @@ function registerEngineExtensions(
   }
 }
 
+interface OwnedEngineState {
+  engine: WtEngine;
+  validation: WtValidation;
+  mountedCount: number;
+  destroyed: boolean;
+  teardownScheduled: boolean;
+  lastSchema: WtSchema | AuthoringSchema | undefined;
+  lastSchemaSignature: string | null;
+  lastOptions: UseWtEngineOptions | undefined;
+  savedExport: ExportedEngineState | null;
+  lifecycleTick: number;
+  readonly lifecycleListeners: Set<() => void>;
+}
+
+function serializeSchemaSignature(schema: WtSchema | AuthoringSchema | undefined): string | null {
+  if (schema === undefined) return null;
+  try {
+    return JSON.stringify(schema);
+  } catch {
+    return null;
+  }
+}
+
+function compileIntoEngine(
+  engine: WtEngine,
+  schema: WtSchema | AuthoringSchema,
+  compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
+): void {
+  const prevUiSchema = uiSchemas.get(engine);
+  if (isAuthoringSchema(schema)) {
+    const result = new SchemaTransform(compileOpts).transform(schema);
+    // Store uiSchema BEFORE engine.compile() so synchronous subscribeToCompiles listeners read it.
+    uiSchemas.set(engine, freezeSchemaSnapshot(result.uiSchema));
+    try {
+      engine.compile(result.coreSchema, {
+        ...compileOpts,
+        schemaVersion: compileOpts?.schemaVersion ?? result.schemaVersion,
+      });
+    } catch (error) {
+      uiSchemas.set(engine, prevUiSchema);
+      throw error;
+    }
+  } else {
+    uiSchemas.set(engine, undefined);
+    try {
+      engine.compile(schema, compileOpts);
+    } catch (error) {
+      uiSchemas.set(engine, prevUiSchema);
+      throw error;
+    }
+  }
+}
+
+function initializeOwnedEngine(
+  owner: OwnedEngineState,
+  schema?: WtSchema | AuthoringSchema,
+  options?: UseWtEngineOptions,
+): void {
+  if (!registeredExtensionEngines.has(owner.engine)) {
+    registerEngineExtensions(owner.engine, owner.validation, options);
+    registeredExtensionEngines.add(owner.engine);
+  }
+  if (schema) {
+    const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
+    compileIntoEngine(owner.engine, schema, options ? compileOpts : undefined);
+  }
+  initializedEngines.add(owner.engine);
+  owner.lastSchema = schema;
+  owner.lastSchemaSignature = serializeSchemaSignature(schema);
+  owner.lastOptions = options;
+  publishEngineStoreSnapshot(owner.engine, null, owner.validation);
+}
+
 /**
- * Owns one WtEngine + WtValidation pair per hook call with StrictMode single-init semantics and
- * lazy getters, without subscribing the caller to whole-store re-renders.
+ * Owns one WtEngine + WtValidation pair per hook call with StrictMode single-init semantics,
+ * deferred teardown on real unmount (preserving StrictMode and React 19 `<Activity>` safety with
+ * zero `useEffect` hooks), and lazy getters without subscribing to whole-store re-renders.
  */
 export function useWtEngineLifecycle(
   initialSchema?: WtSchema | AuthoringSchema,
   options?: UseWtEngineOptions,
 ): UseWtEngineResult {
-  const [{ engine, validation }] = useState(() => {
+  const [owner] = useState<OwnedEngineState>(() => {
     const createdEngine = new WtEngine(options?.engineOptions);
     const createdValidation = new WtValidation(createdEngine);
     registerEngineValidation(createdEngine, createdValidation);
-    return { engine: createdEngine, validation: createdValidation };
+    return {
+      engine: createdEngine,
+      validation: createdValidation,
+      mountedCount: 0,
+      destroyed: false,
+      teardownScheduled: false,
+      lastSchema: initialSchema,
+      lastSchemaSignature: serializeSchemaSignature(initialSchema),
+      lastOptions: options,
+      savedExport: null,
+      lifecycleTick: 0,
+      lifecycleListeners: new Set(),
+    };
   });
 
-  if (!initializedEngines.has(engine)) {
-    initializedEngines.add(engine);
-    registerEngineExtensions(engine, validation, options);
-    if (initialSchema) {
-      const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
-      if (isAuthoringSchema(initialSchema)) {
-        const result = new SchemaTransform(compileOpts).transform(initialSchema);
-        engine.compile(result.coreSchema, {
-          ...compileOpts,
-          schemaVersion: compileOpts.schemaVersion ?? result.schemaVersion,
-        });
-        uiSchemas.set(engine, freezeSchemaSnapshot(result.uiSchema));
-      } else {
-        engine.compile(initialSchema, options ? compileOpts : undefined);
-        uiSchemas.set(engine, undefined);
+  const subscribeLifecycle = useCallback(
+    (onStoreChange: () => void) => {
+      owner.lifecycleListeners.add(onStoreChange);
+      owner.mountedCount += 1;
+      if (owner.destroyed) {
+        // React 19 <Activity mode="hidden"> revealed after microtask teardown: restore cleanly.
+        const freshEngine = new WtEngine(owner.lastOptions?.engineOptions);
+        const freshValidation = new WtValidation(freshEngine);
+        registerEngineValidation(freshEngine, freshValidation);
+        owner.engine = freshEngine;
+        owner.validation = freshValidation;
+        owner.destroyed = false;
+        initializeOwnedEngine(owner, owner.lastSchema, owner.lastOptions);
+        if (owner.savedExport && owner.engine.isCompiled()) {
+          owner.engine.importState(owner.savedExport, { allowSchemaVersionMismatch: true });
+          publishEngineStoreSnapshot(owner.engine, null, owner.validation);
+        }
+        owner.savedExport = null;
+        owner.lifecycleTick += 1;
+        onStoreChange();
       }
+      return () => {
+        owner.lifecycleListeners.delete(onStoreChange);
+        owner.mountedCount = Math.max(0, owner.mountedCount - 1);
+        if (owner.mountedCount === 0 && !owner.teardownScheduled) {
+          owner.teardownScheduled = true;
+          queueMicrotask(() => {
+            owner.teardownScheduled = false;
+            if (owner.mountedCount > 0 || owner.destroyed) return;
+            owner.savedExport = owner.engine.isCompiled() ? owner.engine.exportState() : null;
+            owner.destroyed = true;
+            owner.validation.destroy();
+            owner.engine.destroy();
+          });
+        }
+      };
+    },
+    [owner],
+  );
+  const getLifecycleTick = useCallback(() => owner.lifecycleTick, [owner]);
+  useSyncExternalStore(subscribeLifecycle, getLifecycleTick, getLifecycleTick);
+
+  const engine = owner.engine;
+  const validation = owner.validation;
+
+  if (!initializedEngines.has(engine)) {
+    initializeOwnedEngine(owner, initialSchema, options);
+  } else if (initialSchema !== undefined && initialSchema !== owner.lastSchema) {
+    const nextSignature = serializeSchemaSignature(initialSchema);
+    const sameInlineSchema =
+      nextSignature !== null &&
+      owner.lastSchemaSignature !== null &&
+      nextSignature === owner.lastSchemaSignature;
+    owner.lastSchema = initialSchema;
+    owner.lastOptions = options;
+    if (!sameInlineSchema) {
+      owner.lastSchemaSignature = nextSignature;
+      const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
+      compileIntoEngine(engine, initialSchema, options ? compileOpts : undefined);
+      publishEngineStoreSnapshot(engine, null, validation);
+      notifyEngineListeners(engine);
     }
-    publishEngineStoreSnapshot(engine, null, validation);
   }
 
   const compile = useCallback(
@@ -197,22 +328,33 @@ export function useWtEngineLifecycle(
       schema: WtSchema | AuthoringSchema,
       compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
     ) => {
-      registerEngineExtensions(engine, validation, compileOpts);
-      if (isAuthoringSchema(schema)) {
-        const result = new SchemaTransform(compileOpts).transform(schema);
-        engine.compile(result.coreSchema, {
-          ...compileOpts,
-          schemaVersion: compileOpts?.schemaVersion ?? result.schemaVersion,
-        });
-        uiSchemas.set(engine, freezeSchemaSnapshot(result.uiSchema));
-      } else {
-        engine.compile(schema, compileOpts);
-        uiSchemas.set(engine, undefined);
+      if (compileOpts?.functions) {
+        for (const fn of compileOpts.functions) {
+          engine.registerFunction(
+            fn.name,
+            fn.arity,
+            fn.evaluate,
+            fn.pure !== undefined ? { pure: fn.pure } : undefined,
+          );
+        }
       }
+      compileIntoEngine(engine, schema, compileOpts);
+      if (compileOpts?.validators) {
+        for (const [name, validate] of Object.entries(compileOpts.validators)) {
+          validation.registerValidator(name, validate);
+        }
+      }
+      if (compileOpts?.plugins) {
+        for (const plugin of compileOpts.plugins) {
+          engine.registerPlugin(plugin);
+        }
+      }
+      owner.lastSchema = schema;
+      owner.lastSchemaSignature = serializeSchemaSignature(schema);
       publishEngineStoreSnapshot(engine, null, validation);
       notifyEngineListeners(engine);
     },
-    [engine, validation],
+    [engine, owner, validation],
   );
 
   const registerFunction = useCallback(

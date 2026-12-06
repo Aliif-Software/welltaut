@@ -1,5 +1,9 @@
 import { fmtMoney, type InvoiceSummary } from '../invoice.models';
 
+function formatPercent(rate: number): string {
+  return `${Number((rate * 100).toFixed(2))}%`;
+}
+
 export function InvoiceSummaryPanel({
   summary,
   showDiscount,
@@ -23,7 +27,7 @@ export function InvoiceSummaryPanel({
         </div>
         {showDiscount ? (
           <div className="flex justify-between text-sm">
-            <span className="text-dim">Discount ({Math.round(summary.discountRate * 100)}%)</span>
+            <span className="text-dim">Discount ({formatPercent(summary.discountRate)})</span>
             <span className="font-mono font-medium text-ok">
               {summary.discountAmount > 0 ? '-' : ''}${fmtMoney(summary.discountAmount)}
             </span>
@@ -36,7 +40,7 @@ export function InvoiceSummaryPanel({
           </span>
         </div>
         <div className="flex justify-between text-sm">
-          <span className="text-dim">Tax ({Math.round(summary.taxRate * 100)}%)</span>
+          <span className="text-dim">Tax ({formatPercent(summary.taxRate)})</span>
           <span className="font-mono font-medium text-foreground">
             ${fmtMoney(summary.taxAmount)}
           </span>

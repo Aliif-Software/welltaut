@@ -1,5 +1,5 @@
 import type { EngineValue } from '@welltaut/core';
-import type { FocusEventHandler } from 'react';
+import type { FocusEventHandler, TextareaHTMLAttributes } from 'react';
 
 import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './wt-field-parts';
 
@@ -20,6 +20,10 @@ export interface WtTextareaFieldProps {
   onValueChange: (value: EngineValue) => void;
   onInteract: () => void;
   onBlur?: FocusEventHandler<HTMLElement> | undefined;
+  rest?: Omit<
+    TextareaHTMLAttributes<HTMLTextAreaElement>,
+    'id' | 'value' | 'onChange' | 'onBlur' | 'rows' | 'disabled' | 'readOnly' | 'required'
+  >;
 }
 
 export function WtTextareaField({
@@ -39,7 +43,10 @@ export function WtTextareaField({
   onValueChange,
   onInteract,
   onBlur,
+  rest,
 }: WtTextareaFieldProps) {
+  const { style: restStyle, ...otherRest } = rest ?? {};
+  const mergedStyle = restStyle ? { ...inputStyle, ...restStyle } : inputStyle;
   return (
     <div style={fieldStyle}>
       {label ? (
@@ -49,7 +56,6 @@ export function WtTextareaField({
       ) : null}
       <textarea
         id={id}
-        style={inputStyle}
         value={value === null || value === undefined ? '' : String(value)}
         onChange={(event) => {
           onInteract();
@@ -66,6 +72,8 @@ export function WtTextareaField({
         readOnly={readOnly}
         required={required}
         aria-required={required}
+        {...otherRest}
+        style={mergedStyle}
       />
       {hasError && error ? (
         <FieldError id={errorId} message={error} />

@@ -120,7 +120,12 @@ export function hasChangeSetEntries(changeSet: ChangeSet | null): boolean {
 /** Bump an engine's version, ignoring duplicate emissions of the same ChangeSet. */
 export function bumpEngineVersion(engine: WtEngine, changeSet?: ChangeSet): void {
   if (changeSet) {
-    if (engineStoreSnapshots.get(engine)?.changeSet === changeSet) return;
+    if (
+      lastEngineChangeSets.get(engine) === changeSet ||
+      engineStoreSnapshots.get(engine)?.changeSet === changeSet
+    ) {
+      return;
+    }
     lastEngineChangeSets.set(engine, changeSet);
   }
   const previous = engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
@@ -145,12 +150,21 @@ export function notifyEngineListeners(engine: WtEngine): void {
   for (const listener of Array.from(listeners)) listener();
 }
 
-/** Optional external-store helper for state ChangeSet subscriptions. */
+/** Optional external-store helper for state ChangeSet and compile subscriptions. */
 export function subscribeEngine(engine: WtEngine, onStoreChange: () => void): () => void {
-  return engine.subscribe((changeSet) => {
+  const unsubState = engine.subscribe((changeSet) => {
     bumpEngineVersion(engine, changeSet);
     onStoreChange();
   });
+  const unsubCompile = engine.subscribeToCompiles(() => {
+    bumpEngineVersion(engine);
+    bareFieldSlices.delete(engine);
+    onStoreChange();
+  });
+  return () => {
+    unsubState();
+    unsubCompile();
+  };
 }
 
 function validationResultsEqual(
@@ -250,6 +264,8 @@ function getOrCreateFieldHub(
       }
     }),
     unsubCompile: engine.subscribeToCompiles(() => {
+      bumpEngineVersion(engine);
+      bareFieldSlices.delete(engine);
       const nextValidations = activeValidation
         ? indexValidationResults(activeValidation.getValidationResults())
         : new Map<string, ValidationResult>();
@@ -281,13 +297,17 @@ export function subscribeEngineField(
     listeners = new Set();
     hub.byPath.set(path, listeners);
   }
-  listeners.add(onStoreChange);
-  hub.totalListeners += 1;
+  const isNewListener = !listeners.has(onStoreChange);
+  if (isNewListener) {
+    listeners.add(onStoreChange);
+    hub.totalListeners += 1;
+  }
 
   let disposed = false;
   return () => {
     if (disposed) return;
     disposed = true;
+    if (!isNewListener) return;
     const pathListeners = hub.byPath.get(path);
     if (pathListeners?.delete(onStoreChange)) {
       hub.totalListeners -= 1;
@@ -310,14 +330,7 @@ export function subscribeEngineField(
 
 /** Subscribes to state changes and schema compiles for collection structure consumers. */
 export function subscribeEngineStructure(engine: WtEngine, onStoreChange: () => void): () => void {
-  const unsubState = subscribeEngine(engine, onStoreChange);
-  const unsubCompile = engine.subscribeToCompiles(() => {
-    onStoreChange();
-  });
-  return () => {
-    unsubState();
-    unsubCompile();
-  };
+  return subscribeEngine(engine, onStoreChange);
 }
 
 export function getEngineSnapshot(engine: WtEngine): number {

@@ -1,0 +1,590 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  ArityKind,
+  AsyncValidationService,
+  CommandOrigin,
+  CommandType,
+  EngineHistory,
+  HiddenValueBehavior,
+  ValidationRuleName,
+  WtEngine,
+  type AuthoringSchema,
+  type WtPlugin,
+} from '@welltaut/core';
+import { StrictMode, useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { subscribeEngineField } from '../src/engine-version';
+import { WtCollection, WtField, WtForm } from '../src/ui';
+import { WtInputField } from '../src/ui/wt-input-field';
+import { useEngineVersion, useWtEngine, type UseWtEngineResult } from '../src/use-wt-engine';
+import { useWtHistory } from '../src/use-wt-history';
+
+afterEach(cleanup);
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('Phase 3 hardening (@welltaut/react)', () => {
+  it('guards WtInputField against Infinity, invalid drafts, whitespace, badInput, and blur reset', () => {
+    const onValueChange = vi.fn();
+    const onRawDraftChange = vi.fn();
+
+    const { rerender } = render(
+      <WtInputField
+        id="amount"
+        errorId="amount-error"
+        type="number"
+        required={false}
+        hasError={false}
+        error={undefined}
+        value={10}
+        onValueChange={onValueChange}
+        rawDraft={null}
+        onRawDraftChange={onRawDraftChange}
+        onInteract={vi.fn()}
+        rest={{}}
+      />,
+    );
+
+    const input = document.getElementById('amount') as HTMLInputElement;
+    expect(input).toBeTruthy();
+
+    // Helper for jsdom: HTMLInputElement[type=number] sanitizes non-finite/partial values to ''
+    // on assignment without exposing Chrome's raw '1e309' string or setting validity.badInput.
+    const dispatchRawChange = (raw: string, badInput = false) => {
+      const valueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+      Object.defineProperty(input, 'value', { configurable: true, get: () => raw, set: () => {} });
+      Object.defineProperty(input, 'validity', { configurable: true, value: { badInput } });
+      try {
+        fireEvent.change(input);
+      } finally {
+        if (valueDesc) {
+          Object.defineProperty(input, 'value', valueDesc);
+        }
+      }
+    };
+
+    // Non-finite numeric string ("1e309" -> Infinity) stays in rawDraft and never dispatches
+    dispatchRawChange('1e309');
+    expect(onValueChange).not.toHaveBeenCalled();
+    expect(onRawDraftChange).toHaveBeenLastCalledWith('1e309');
+
+    // Invalid/partial text never dispatches raw string
+    dispatchRawChange('-');
+    expect(onValueChange).not.toHaveBeenCalled();
+
+    // Whitespace-only clears to null instead of coercing to 0
+    onRawDraftChange.mockClear();
+    dispatchRawChange('   ');
+    expect(onValueChange).toHaveBeenCalledWith(null);
+    expect(onRawDraftChange).toHaveBeenLastCalledWith('');
+
+    // Native badInput (empty value while browser holds partial edit like "5e") keeps local draft
+    onValueChange.mockClear();
+    rerender(
+      <WtInputField
+        id="amount"
+        errorId="amount-error"
+        type="number"
+        required={false}
+        hasError={false}
+        error={undefined}
+        value={10}
+        onValueChange={onValueChange}
+        rawDraft="5e"
+        onRawDraftChange={onRawDraftChange}
+        onInteract={vi.fn()}
+        rest={{}}
+      />,
+    );
+    dispatchRawChange('', true);
+    expect(onValueChange).not.toHaveBeenCalled();
+
+    // Blur clears rawDraft so input displays committed value
+    onRawDraftChange.mockClear();
+    fireEvent.blur(input);
+    expect(onRawDraftChange).toHaveBeenCalledWith(null);
+  });
+
+  it('clears numeric rawDraft on external undo/reset and resets state on path or visibility changes', () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        show: { type: 'checkbox', value: true },
+        first: {
+          type: 'number',
+          value: 42,
+          ui: { label: 'First' },
+          visibility: { rule: 'show == true', onHide: HiddenValueBehavior.Preserve },
+        },
+        second: {
+          type: 'number',
+          value: 7,
+          ui: { label: 'Second' },
+        },
+      },
+    };
+
+    const api: { current: UseWtEngineResult | null } = { current: null };
+    function Harness() {
+      const [path, setPath] = useState<'first' | 'second'>('first');
+      const wt = useWtEngine(schema);
+      api.current = wt;
+      return (
+        <div>
+          <WtField engine={wt} path={path} />
+          <button type="button" onClick={() => setPath('second')}>
+            Switch
+          </button>
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const input = screen.getByLabelText('First') as HTMLInputElement;
+    expect(input.value).toBe('42');
+
+    const setRawNumericDraft = (el: HTMLInputElement, raw: string) => {
+      const valueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+      Object.defineProperty(el, 'value', { configurable: true, get: () => raw, set: () => {} });
+      Object.defineProperty(el, 'validity', { configurable: true, value: { badInput: false } });
+      try {
+        fireEvent.change(el);
+      } finally {
+        if (valueDesc) {
+          Object.defineProperty(el, 'value', valueDesc);
+        }
+      }
+    };
+
+    // Type non-finite draft (stored locally, engine still holds 42)
+    setRawNumericDraft(input, '1e309');
+    expect(api.current?.getValue('first')).toBe(42);
+
+    // External engine value change clears stale draft
+    act(() => {
+      api.current?.setValue('first', 99);
+    });
+    expect(input.value).toBe('99');
+
+    // Visibility toggle clears draft
+    setRawNumericDraft(input, '1e309');
+    act(() => {
+      api.current?.setValue('show', false);
+    });
+    expect(screen.queryByLabelText('First')).toBeNull();
+    act(() => {
+      api.current?.setValue('show', true);
+    });
+    expect((screen.getByLabelText('First') as HTMLInputElement).value).toBe('99');
+
+    // Path switch resets displayed value cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }));
+    expect((screen.getByLabelText('Second') as HTMLInputElement).value).toBe('7');
+  });
+
+  it('destroys hook-owned engine on real unmount while surviving StrictMode double-subscribe', async () => {
+    const onDestroy = vi.fn();
+    const plugin: WtPlugin = {
+      name: 'lifecycle-probe',
+      init: () => {},
+      onDestroy,
+    };
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: { name: { type: 'text', value: 'ok' } },
+    };
+
+    function Probe() {
+      const wt = useWtEngine(schema, { plugins: [plugin] });
+      return <span>{String(wt.getValue('name'))}</span>;
+    }
+
+    const { unmount } = render(
+      <StrictMode>
+        <Probe />
+      </StrictMode>,
+    );
+    await flushMicrotasks();
+    expect(screen.getByText('ok')).toBeTruthy();
+    expect(onDestroy).not.toHaveBeenCalled();
+
+    unmount();
+    await flushMicrotasks();
+    expect(onDestroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not poison retries after a failed initial compile and does not re-register functions', () => {
+    const badSchema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        broken: { type: 'computed', rule: 'missingRef + 1' },
+      },
+    };
+    const goodSchema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        x: { type: 'number', value: 4 },
+        doubled: { type: 'computed', rule: 'DOUBLE(x)' },
+      },
+    };
+    const fnOpt = [
+      {
+        name: 'DOUBLE',
+        arity: { kind: ArityKind.Exact, count: 1 } as const,
+        evaluate: ([v]: readonly unknown[]) => Number(v) * 2,
+      },
+    ];
+
+    let attempt = 0;
+    let caught = false;
+    function RetryHarness({ schema }: { schema: AuthoringSchema }) {
+      attempt += 1;
+      const wt = useWtEngine(schema, { functions: fnOpt });
+      return <span data-testid="out">{String(wt.getValue('doubled'))}</span>;
+    }
+
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      try {
+        render(<RetryHarness schema={badSchema} />);
+      } catch {
+        caught = true;
+      }
+      expect(caught).toBe(true);
+      expect(attempt).toBeGreaterThan(0);
+
+      render(<RetryHarness schema={goodSchema} />);
+      expect(screen.getByTestId('out').textContent).toBe('8');
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('sets uiSchema before firing subscribeToCompiles listeners and updates on schema prop swap', () => {
+    const schemaV1: AuthoringSchema = {
+      version: '1.0',
+      fields: { alpha: { type: 'text', value: 'one', ui: { label: 'Alpha Label' } } },
+    };
+    const schemaV2: AuthoringSchema = {
+      version: '2.0',
+      fields: { beta: { type: 'text', value: 'two', ui: { label: 'Beta Label' } } },
+    };
+
+    const observedLabels: Array<string | undefined> = [];
+    const api: { current: UseWtEngineResult | null } = { current: null };
+    function FormHarness({ schema }: { schema: AuthoringSchema }) {
+      const wt = useWtEngine(schema);
+      api.current = wt;
+      const version = useEngineVersion(wt.engine);
+      return (
+        <div>
+          <span data-testid="ver">{version}</span>
+          <span data-testid="schema-ver">{wt.schemaVersion}</span>
+        </div>
+      );
+    }
+
+    const { rerender } = render(<FormHarness schema={schemaV1} />);
+    const versionBefore = Number(screen.getByTestId('ver').textContent);
+    expect(api.current).not.toBeNull();
+    const capturedApi = api.current;
+    if (!capturedApi) return;
+
+    const unsub = capturedApi.engine.subscribeToCompiles(() => {
+      observedLabels.push(capturedApi.resolveUiField('beta')?.ui?.label);
+    });
+
+    rerender(<FormHarness schema={schemaV2} />);
+    unsub();
+
+    expect(observedLabels).toEqual(['Beta Label']);
+    expect(screen.getByTestId('schema-ver').textContent).toBe('2.0');
+    expect(Number(screen.getByTestId('ver').textContent)).toBeGreaterThan(versionBefore);
+  });
+
+  it('guards WtForm async submit callbacks against unmount and resets submitted on recompile', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        email: {
+          type: 'text',
+          value: 'ada@example.com',
+          ui: { label: 'Email' },
+          validations: [{ rule: ValidationRuleName.Required, message: 'Email required' }],
+        },
+      },
+    };
+    let resolveAsync: ((valid: boolean) => void) | undefined;
+    const onValidSubmit = vi.fn();
+    const capturedWt: { current: UseWtEngineResult | null } = { current: null };
+
+    const { unmount } = render(
+      <WtForm schema={schema} onValidSubmit={onValidSubmit}>
+        {(wt) => {
+          capturedWt.current = wt;
+          return (
+            <div>
+              <WtField path="email" showErrorsOnTouchOnly />
+              <button type="submit">Send</button>
+            </div>
+          );
+        }}
+      </WtForm>,
+    );
+
+    expect(capturedWt.current).not.toBeNull();
+    const activeWt = capturedWt.current;
+    if (!activeWt) return;
+    const asyncService = new AsyncValidationService(activeWt.validation, {
+      debounceMs: 0,
+    });
+    asyncService.registerAsyncValidator(
+      'email',
+      ({ path }) =>
+        new Promise((resolve) => {
+          resolveAsync = (valid) =>
+            resolve(valid ? { path, valid } : { path, valid, message: 'Taken' });
+        }),
+    );
+
+    // Trigger pending async validation then submit, and unmount before it settles
+    act(() => {
+      activeWt.setValue('email', 'grace@example.com');
+    });
+    void asyncService.validateAsync('email', 'grace@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    unmount();
+    await act(async () => {
+      resolveAsync?.(true);
+      await Promise.resolve();
+    });
+    expect(onValidSubmit).not.toHaveBeenCalled();
+
+    // Verify submitted flag resets on recompile (touch-gated error hides again)
+    const emptySchema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        title: {
+          type: 'text',
+          value: '',
+          ui: { label: 'Title' },
+          validations: [{ rule: ValidationRuleName.Required, message: 'Title required' }],
+        },
+      },
+    };
+    const secondWt: { current: UseWtEngineResult | null } = { current: null };
+    render(
+      <WtForm schema={emptySchema} onValidSubmit={() => {}}>
+        {(wt) => {
+          secondWt.current = wt;
+          return (
+            <div>
+              <WtField path="title" showErrorsOnTouchOnly />
+              <button type="submit">Submit</button>
+            </div>
+          );
+        }}
+      </WtForm>,
+    );
+
+    expect(screen.queryByText('Title required')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => {
+      expect(screen.getByText('Title required')).toBeTruthy();
+    });
+
+    act(() => {
+      secondWt.current?.compile({
+        version: '2.0',
+        fields: {
+          title: {
+            type: 'text',
+            value: '',
+            ui: { label: 'Title' },
+            validations: [{ rule: ValidationRuleName.Required, message: 'Title required' }],
+          },
+        },
+      });
+    });
+    expect(screen.queryByText('Title required')).toBeNull();
+  });
+
+  it('renders radio fields, distinguishes colliding select/radio options, renders rule fields as output, and forwards rest/placeholder', () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        choice: {
+          type: 'radio',
+          value: 1,
+          ui: {
+            label: 'Choice',
+            options: [
+              { label: 'String One', value: '1' },
+              { label: 'Number One', value: 1 },
+            ],
+          },
+        },
+        flag: {
+          type: 'select',
+          value: true,
+          ui: {
+            label: 'Flag',
+            options: [
+              { label: 'Bool True', value: true },
+              { label: 'String True', value: 'true' },
+            ],
+          },
+        },
+        notes: {
+          type: 'textarea',
+          value: '',
+          ui: { label: 'Notes', placeholder: 'Write here' },
+        },
+        derived: {
+          type: 'number',
+          rule: '10 + 5',
+          ui: { label: 'Derived' },
+        },
+      },
+    };
+
+    const wtRef: { current: UseWtEngineResult | null } = { current: null };
+    render(
+      <WtForm schema={schema} onValidSubmit={() => {}}>
+        {(wt) => {
+          wtRef.current = wt;
+          return (
+            <div>
+              <WtField path="choice" data-testid="radio-group" />
+              <WtField path="flag" data-testid="flag-select" />
+              <WtField path="notes" data-testid="notes-area" />
+              <WtField path="derived" data-testid="derived-out" />
+            </div>
+          );
+        }}
+      </WtForm>,
+    );
+
+    const radios = screen.getAllByRole('radio') as HTMLInputElement[];
+    expect(radios).toHaveLength(2);
+    expect(radios[1]?.checked).toBe(true);
+    fireEvent.click(radios[0] as HTMLInputElement);
+    expect(wtRef.current?.getValue('choice')).toBe('1');
+    fireEvent.click(radios[1] as HTMLInputElement);
+    expect(wtRef.current?.getValue('choice')).toBe(1);
+
+    const select = screen.getByTestId('flag-select') as HTMLSelectElement;
+    const stringOption = Array.from(select.options).find((opt) => opt.text === 'String True');
+    expect(stringOption).toBeDefined();
+    fireEvent.change(select, { target: { value: stringOption?.value ?? '' } });
+    expect(wtRef.current?.getValue('flag')).toBe('true');
+
+    const textarea = screen.getByTestId('notes-area') as HTMLTextAreaElement;
+    expect(textarea.placeholder).toBe('Write here');
+
+    const derived = screen.getByTestId('derived-out');
+    expect(derived.tagName).toBe('OUTPUT');
+    expect(derived.textContent).toBe('15');
+  });
+
+  it('shares useWtHistory state across callers, records changes while detached, deduplicates field listeners, and clears live collection rows', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      count: { value: 1 },
+      items: {
+        collection: {
+          itemSchema: { name: { value: '' } },
+        },
+      },
+    });
+
+    // Core EngineHistory syncs changes made while unsubscribed/detached (<Activity mode="hidden">)
+    const detachedHistory = new EngineHistory(engine);
+    const stopFirstSub = detachedHistory.subscribe(() => {});
+    stopFirstSub();
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'count',
+      payload: 2,
+      origin: CommandOrigin.User,
+    });
+    const stopSecondSub = detachedHistory.subscribe(() => {});
+    expect(detachedHistory.canUndo()).toBe(true);
+    detachedHistory.undo();
+    expect(engine.getBlackboard().get('count')).toEqual({ kind: 'value', value: 1 });
+    stopSecondSub();
+
+    // Shared useWtHistory across two sibling components
+    function HistoryPair() {
+      const first = useWtHistory(engine);
+      const second = useWtHistory(engine);
+      return (
+        <div>
+          <span data-testid="first-undo">{String(first.canUndo)}</span>
+          <span data-testid="second-undo">{String(second.canUndo)}</span>
+          <button type="button" onClick={() => second.undo()}>
+            Undo Second
+          </button>
+        </div>
+      );
+    }
+
+    render(<HistoryPair />);
+    act(() => {
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'count',
+        payload: 9,
+        origin: CommandOrigin.User,
+      });
+    });
+    expect(screen.getByTestId('first-undo').textContent).toBe('true');
+    expect(screen.getByTestId('second-undo').textContent).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Undo Second' }));
+    expect(screen.getByTestId('first-undo').textContent).toBe('false');
+    expect(engine.getBlackboard().get('count')).toEqual({ kind: 'value', value: 1 });
+
+    // Duplicate callback registration in subscribeEngineField does not invoke twice or leak
+    const cb = vi.fn();
+    const unsub1 = subscribeEngineField(engine, 'count', cb);
+    const unsub2 = subscribeEngineField(engine, 'count', cb);
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'count',
+      payload: 3,
+      origin: CommandOrigin.User,
+    });
+    expect(cb).toHaveBeenCalledTimes(1);
+    unsub1();
+    unsub2();
+
+    // WtCollection.clear() removes rows appended after render without stale closure indices
+    render(
+      <WtCollection engine={engine} path="items">
+        {(col) => (
+          <div>
+            <button
+              type="button"
+              onClick={() => {
+                col.append({ name: 'a' });
+                col.append({ name: 'b' });
+                col.clear();
+              }}
+            >
+              Append And Clear
+            </button>
+          </div>
+        )}
+      </WtCollection>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Append And Clear' }));
+    expect(engine.getCollectionRows('items')).toHaveLength(0);
+  });
+});

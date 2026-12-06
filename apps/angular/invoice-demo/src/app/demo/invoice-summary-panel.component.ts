@@ -21,7 +21,7 @@ import type { InvoiceSummary } from './invoice.models';
         </div>
         @if (showDiscount()) {
           <div class="flex justify-between text-sm">
-            <span class="text-dim">Discount ({{ summary().discountRate | percent: '1.0-0' }})</span>
+            <span class="text-dim">Discount ({{ summary().discountRate | percent: '1.0-2' }})</span>
             <span class="font-mono font-medium text-ok"
               >{{ summary().discountAmount > 0 ? '-' : ''
               }}{{ summary().discountAmount | number: '1.2-2' }}</span

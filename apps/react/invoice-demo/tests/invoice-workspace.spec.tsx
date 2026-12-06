@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WtValidation, EngineLimit, ErrorCode } from '@welltaut/core';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { App } from '../src/App';
 import { InvoiceWorkspace } from '../src/InvoiceWorkspace';
 
 afterEach(cleanup);
@@ -131,5 +133,23 @@ describe('InvoiceWorkspace integration', () => {
     } finally {
       summarySpy.mockRestore();
     }
+  });
+
+  it('displays fractional discount percentages without rounding to whole integers', () => {
+    render(<InvoiceWorkspace />);
+
+    const discountInput = screen.getByLabelText(/Discount Rate/i);
+    fireEvent.change(discountInput, { target: { value: '0.125' } });
+    expect(screen.getByText('Discount (12.5%)')).toBeTruthy();
+  });
+
+  it('redirects unknown routes back to the invoice workspace', () => {
+    render(
+      <MemoryRouter initialEntries={['/nonexistent-page']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText('Line Items (10)')).toBeTruthy();
   });
 });

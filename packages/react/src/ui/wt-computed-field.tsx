@@ -1,4 +1,5 @@
 import type { EngineValue } from '@welltaut/core';
+import type { OutputHTMLAttributes } from 'react';
 
 import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './wt-field-parts';
 
@@ -14,6 +15,7 @@ export interface WtComputedFieldProps {
   error: string | undefined;
   value: EngineValue | undefined;
   path: string;
+  rest?: Omit<OutputHTMLAttributes<HTMLOutputElement>, 'id'>;
 }
 
 export function WtComputedField({
@@ -28,16 +30,28 @@ export function WtComputedField({
   error,
   value,
   path,
+  rest,
 }: WtComputedFieldProps) {
+  const { style: restStyle, ...otherRest } = rest ?? {};
+  const mergedStyle = {
+    ...inputStyle,
+    backgroundColor: 'var(--wt-color-surface-hover, ButtonFace)',
+    ...restStyle,
+  };
   return (
     <div style={fieldStyle}>
-      <FieldLabel label={label} required={required} />
+      {label ? (
+        <label htmlFor={id}>
+          <FieldLabel label={label} required={required} />
+        </label>
+      ) : null}
       <output
         id={id}
         data-wt-computed={path}
         aria-invalid={hasError}
         aria-describedby={describedBy}
-        style={{ ...inputStyle, backgroundColor: 'var(--wt-color-surface-hover, ButtonFace)' }}
+        {...otherRest}
+        style={mergedStyle}
       >
         {value === null || value === undefined ? '' : String(value)}
       </output>
