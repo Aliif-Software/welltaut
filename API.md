@@ -22,10 +22,16 @@ class WtEngine implements IWtEngine, IExecutionEngine {
   execute(commands: ActionCommand[]): ChangeSet
   preview(commands: ActionCommand[]): ChangeSet
   subscribe(listener: (cs: ChangeSet) => void): () => void
+  subscribeToCompiles(listener: () => void): () => void
   registerPlugin(plugin: WtPlugin): void
   destroy(): void
 
   getBlackboard(): ReadonlyBlackboard
+  getCollectionLimits(): {
+    readonly maxCollectionRows: number;
+    readonly maxTotalCollectionRows: number;
+    readonly maxCollectionIndex: number;
+  }
   getSchema(): WtSchema
   getSchemaRevision(): number
   getSchemaVersion(): string | undefined
@@ -214,14 +220,11 @@ history.migrate({
 
 const unsubscribe = history.subscribe(() => console.log(history.getSnapshot()));
 
-const migrated = applyMigrations(
-  state,
-   [
-    { from: '1.0', to: '2.0', migrate: (s) => renamePath(s, 'oldPrice', 'price') },
-  ],
-  '2.0',
-  targetSchema,
-);
+const migrated = applyMigrations(state, targetSchema, '2.0', [
+  { from: '1.0', to: '2.0', migrate: (s) => renamePath(s, 'oldPrice', 'price') },
+]);
+// Optional 5-argument overload when state.schemaVersion is omitted:
+// applyMigrations(state, targetSchema, '1.0', '2.0', migrations);
 engine.importState(migrated.state);
 ```
 
@@ -235,6 +238,7 @@ engine.importState(migrated.state);
 interface WtField {
   value?: EngineValue;
   rule?: string;
+  group?: boolean;
   precision?: PrecisionMode;
   validations?: FieldValidationRule[];
   visibility?: { rule: string; onHide: HiddenValueBehavior };
@@ -365,7 +369,7 @@ Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null
 
 Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`. Other fields use `Ieee754Adapter`. Both implement `NumericAdapter`.
 
-The decimal adapter performs fixed-point arithmetic using six decimal places in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) with half-away-from-zero rounding on division and decimal scaling. It enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) on all inputs, intermediate results (`mul`, `div`, `add`, `sub`, `SUM`, `AVG`), and scaled conversions so values stay safely within `Number.MAX_SAFE_INTEGER`. Any input or intermediate exceeding `1e9` returns `NaN` from the adapter and surfaces `ErrorCode.EvalNumericOverflow` in `Evaluator`. Values returned to callers are JavaScript `number`s (IEEE-754 double precision, up to 15 significant digits total, exact to six decimals up to `1e9`). Keep values requiring wider range or exact arbitrary precision as strings or scaled integers in application storage.
+The decimal adapter performs fixed-point arithmetic using six decimal places in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) with half-away-from-zero rounding on division and decimal scaling. It enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) on all inputs, arithmetic results (`mul`, `div`, `add`, `sub`), final `SUM` totals, final `AVG` totals, and scaled conversions so values stay safely within `Number.MAX_SAFE_INTEGER`. Running `SUM` accumulation uses a bounded intermediate `BigInt` accumulator (`10n ** 30n`) so results do not depend on item order. Non-zero divisors smaller than `5e-7` round to `0` at 6-decimal scale and fail with `ErrorCode.EvalNumericOverflow`. `MOD` and `POWER` use IEEE-754 floating-point math directly. Any input or result exceeding `1e9` returns `NaN` from the adapter and surfaces `ErrorCode.EvalNumericOverflow` in `Evaluator`. Values returned to callers are JavaScript `number`s (IEEE-754 double precision, up to 15 significant digits total, exact to six decimals up to `1e9`). Keep values requiring wider range or exact arbitrary precision as strings or scaled integers in application storage.
 
 `CONTAINS(haystack, needle)` accepts a string haystack with a string needle for substring checks, and an array haystack with a value for membership. A string haystack with a non-string needle fails with `EVAL_TYPE_MISMATCH`.
 
@@ -378,6 +382,7 @@ Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree
 ### Entrypoints
 
 - `@welltaut/angular`: Schema transform types and `SchemaTransform` re-exports
+- `@welltaut/angular/schema-transform`: Standalone `SchemaTransform` and authoring schema types entrypoint (free of `@angular/*` runtime imports)
 - `@welltaut/angular/runtime`: Signal Form services (`WtFormService`, `WtEngineService`, `WtHistoryService`, `WtFieldRegistryService`), components (`WtFormComponent`, `WtNodeComponent`, `WtFieldComponent`, `WtFieldShellComponent`, `WtCollectionComponent`), `WtControlBase` and typed control components, `WtVisibilityDirective`, `WT_SCHEMA`, `WT_COMPILE_OPTIONS`, `WT_ENGINE_OPTIONS`, `WT_FUNCTIONS`, `WT_VALIDATORS`, `WT_PLUGINS`, `WT_TEXT_RESOLVER`, `provideWtForm()`, `provideWtEngine()`, `provideWtEngineOptions()`, `provideWtHistory()`, `provideWtFunctions()`, `provideWtValidators()`, `provideWtPlugins()`, `provideWtFieldRenderers()`, and `provideWtTextResolver()`
 
 ### `WtEngineService` Selectors & Helpers
@@ -386,7 +391,7 @@ Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree
 type WtPathSource = string | Signal<string> | (() => string);
 
 class WtEngineService {
-  readonly state: WritableSignal<Record<string, unknown>>;
+  readonly state: WritableSignal<Readonly<Record<string, unknown>>>;
   readonly validations: WritableSignal<readonly ValidationResult[]>;
   readonly version: WritableSignal<number>;
 
@@ -430,11 +435,14 @@ type WtFormModel = Record<string, WtFormValue>;
 type WtSignalForm = FieldTree<WtFormModel>;
 type WtSignalField = FieldTree<WtFormValue, string>;
 
+type WtFormStatus = 'VALID' | 'INVALID' | 'PENDING' | 'DISABLED';
+
 class WtFormService {
   readonly value: Signal<WtFormModel>;
-  readonly status: Signal<'VALID' | 'INVALID' | 'PENDING' | 'DISABLED'>;
+  readonly status: Signal<WtFormStatus>;
   readonly valid: Signal<boolean>;
   readonly invalid: Signal<boolean>;
+  readonly schemaVersion: Signal<number>;
 
   createForm(schema: NgWtSchema): WtSignalForm;
   getForm(): WtSignalForm | null;
@@ -443,7 +451,7 @@ class WtFormService {
   getNumberField(canonicalPath: string): Field<number | null, string> | null;
   getBooleanField(canonicalPath: string): Field<boolean, string> | null;
   hasField(canonicalPath: string): boolean;
-  resolveField(canonicalPath: string): NgWtField | undefined;
+  resolveField(canonicalPath: string): Readonly<NgWtField> | undefined;
   markAllTouched(): void;
   setReadonly(isReadonly: boolean): void;
   setDisabled(isDisabled: boolean): void;
@@ -515,7 +523,7 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 
 `<WtForm>` separates engine lifecycle (`useWtEngineLifecycle`) from whole-store subscriptions so static JSX children never re-render on ordinary field edits, gates `onValidSubmit` on `summary.ready` (routing rule failures and active visible computation errors to `onInvalidSubmit`), and scopes generated `<WtField>` DOM IDs per form instance via React `useId()` unless overridden with an explicit `id` prop. Only render-prop children (`typeof children === 'function'`) subscribe to whole-store updates, and `snapshot` and `visibility` on `UseWtEngineResult` are lazy getters cached per store version so neither `getBlackboard().snapshot()` nor `evaluateVisibility()` executes unless read. Built-in `<WtField>`, `<WtCollection>`, `<WtNode>`, and `useWtHistory()` subscribe to the stable engine context so unrelated field edits cause zero extra renders in sibling fields. Pass an optional `textResolver?: WtTextResolver` prop to `<WtForm>` (or `<WtField>`) to localize labels, hints, validation messages, and option labels reactively. Import `@welltaut/react/styles.css` for the `--wt-*` design tokens; components fall back to standard CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) with no inline color literals.
 
-`<WtNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useWtEngine(schema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseWtEngineResult` exposes `engine` (`WtEngine`), `validation` (`WtValidation`), and `registerFunction()`. `useWtEngine()` cleans up store subscriptions through `useSyncExternalStore` and keeps metadata in `WeakMap`s with no `useEffect` disposal hook, so bare engines GC cleanly while remaining safe under `<StrictMode>` and React 19 `<Activity mode="hidden">`; callers attaching `AsyncValidationService` or stateful external-resource plugins should dispose them in their own lifecycle hook. `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useWtCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useWtHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
+`<WtNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useWtEngine(schema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseWtEngineResult` exposes `engine` (`WtEngine`), `validation` (`WtValidation`), and `registerFunction()`. `useWtEngine()` manages store subscriptions and microtask-deferred teardown of hook-owned `WtEngine` and `WtValidation` instances through `useSyncExternalStore` with zero `useEffect` hooks. It destroys owned engines on real unmount while preserving state across `<StrictMode>` double-invocation and React 19 `<Activity mode="hidden">` hide and reveal cycles. `<WtField>` supports `text`, `number`, `email`, `date`, `checkbox`, `select`, `radio`, `textarea`, and `computed` controls (and automatically renders rule-bearing fields as read-only outputs). `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useWtCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useWtHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---
 
@@ -532,6 +540,8 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `EVAL_UNDEFINED_RUNTIME_VALUE` | Referenced path has no value at evaluation time |
 | `EVAL_TYPE_MISMATCH` | Operand or argument type mismatch during evaluation |
 | `EVAL_DIVISION_BY_ZERO` | Division or modulo by zero |
+| `EVAL_NULL_ACCESS` | Member or index access attempted on `null` |
+| `EVAL_OUT_OF_BOUNDS` | Array index is outside available array or collection elements |
 | `EVAL_UNKNOWN_FUNCTION` | Function name not found in registry |
 | `EVAL_INVALID_ARGUMENTS` | Invalid argument count passed to a function |
 | `EVAL_INVALID_ARGUMENT` | Built-in received a domain-invalid value |

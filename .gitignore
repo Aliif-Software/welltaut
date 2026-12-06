@@ -206,8 +206,6 @@ packages/*/coverage/
 packages/*/CHANGELOG.md
 
 # Adapter build outputs
-packages/angular-adapter/dist/
-packages/react-adapter/dist/
 packages/core/dist/
 
 # E2E test artifacts

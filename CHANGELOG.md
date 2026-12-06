@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-06
+
+First stable `0.1.0` release of `@welltaut/core`, `@welltaut/react`, `@welltaut/angular`, and `welltaut` (published under the `latest` dist-tag).
+
+### Breaking Changes
+
+- Visibility rules, validation expression rules, and custom JS validators now enforce strict booleans (`=== true`). Non-boolean truthy values such as `"false"`, `[false]`, or `1` fail validation, and non-boolean visibility results fail closed (`false`) while reporting `ErrorCode.EvalTypeMismatch`.
+- Removed unused dead error codes `ErrorCode.CompileUnsupportedOperator` and `ErrorCode.EvalDynamicCycleDetected` ahead of the `0.1.0` API freeze.
+
+### Added
+
+- `@welltaut/core`: Added `group?: boolean` on `WtField` so `type: 'object'` nodes with `visibility` compile to non-editable visibility-only group entries in `coreSchema`. Added `registerPlugin()`, `getSchemaRevision()`, and `getCollectionLimits()` to `IWtEngine`. Added optional `destroy?()` cleanup hook to `AsyncValidationSource`.
+- `@welltaut/react`: Added headless `'radio'` control support (`WtRadioField`) to `WtFieldType` and `WtField` for parity with `@welltaut/angular`, plus collision-safe typed option encoding across select and radio controls.
+- `@welltaut/angular`: Added nested object and collection rendering inside `WtCollectionComponent` with recursive default collection on `addItem()`, and exposed reactive `WtFormService.schemaVersion`.
+- Added 4-way CJS and ESM dual-package `WtValidation(WtEngine)` interop verification in `scripts/verify-pack.mjs`.
+
+### Fixed
+
+- **Core graph, transactions, and safety:** Wired incoming and outgoing dynamic wildcard edges across `AppendItem`, `recompileField()`, `detectCycles()`, and 3-pass `RemoveItem` rollback. Evaluated newly materialized collection computed fields in topological order, prevented duplicate row keys and `rowKeySeq` overflow, handled `AppendItem` rollback for empty `itemSchema`, and removed ad-hoc `PATCH_METADATA` row fields on `RemoveItem`. Moved post-commit observer notification outside rollback handling, cleared `deletedPaths` on `PATCH_METADATA` value staging, enforced collection bounds on `PATCH_METADATA`, and ran `compileListeners` inside `finally`.
+- **Prototype safety, DoS guards, and interop:** Shared `ENGINE_INTERNAL_HOST` via `Symbol.for('welltaut.internalHost.v1')` for CJS/ESM dual-package safety. Rejected `__proto__` path segments and keys across schema validation, `SchemaTransform`, state import/export, migrations, and the Edge rules API; used null-prototype maps and `Object.hasOwn` guards; added circular array and recursive `itemSchema` / `schemaRegistry` cycle guards; enforced finite positive integer `ParserOptions.maxDepth` and bounded flat binary and postfix chains; added linear-time `MATCH` regex safety and `email` validation checks; fixed `AsyncValidationService` abort/timeout handling and manual abort fallback when `AbortSignal.any` is absent.
+- **Edge rules API (`apps/edge/rules-api`):** Required `application/json` `Content-Type` (`415 Unsupported Media Type` otherwise), rejected `__proto__` payloads, tightened plain-object checks, and accepted `null` for `number` fields.
+- **Path resolution, caches, precision, built-ins, and linter:** Fixed nested wildcard (`items[*].tax.amount`, `order.items[*].price`) and indexed (`items[0].price`, `groups[0].items[1].price`, `$parent.items[0].price`) path resolution, parenthesized equality (`(a == b) == true`), literal root `value` field preservation, and sibling short-name shadowing. Tracked dynamic `context.engine` reads so cross-field custom validators bypass stale cache while self-only custom validators stay cached. Made decimal `SUM` order-independent with a bounded intermediate `BigInt` accumulator (`10n ** 30n`) while preserving the `1e9` total bound on `SUM` and `AVG`. Clamped `TODAY()` to ISO years `[0, 9999]` (with non-UTC era handling for year `0`) and prevented `$item.index` leaks inside `ANY`, `ALL`, `SUM_IF`, and `COUNT_IF`. Extended `lintSchema()` to check `itemSchema` references, wildcard cycles, and normalized `UNUSED_COMPUTED` entries.
+- **React adapter (`@welltaut/react`):** Guarded numeric `WtInputField` against `Infinity`, partial/invalid strings, whitespace-to-zero coercion, and native `badInput`, and cleared `rawDraft` on blur, external value divergence, path switch, or visibility change. Added microtask-deferred teardown of owned `WtEngine` and `WtValidation` via `useSyncExternalStore` (zero `useEffect` hooks, StrictMode and React 19 `<Activity>` safe). Prevented failed initial compiles from poisoning retries, set `uiSchema` before synchronous `subscribeToCompiles` listeners, guarded `<WtForm>` async submit callbacks against unmount and reset `submitted` on recompile, rendered rule-bearing non-`computed` fields as read-only `<output>`, forwarded `...rest` and `ui.placeholder`, shared `useWtHistory` per engine with detached checkpoint sync, included compile notifications in `useEngineVersion`, deduplicated `subscribeEngineField` listeners, and read live rows inside `WtCollection.clear()`.
+- **Angular adapter (`@welltaut/angular`):** Made `WtFormComponent.rootEntries` and child `resolvedField` react to `[schema]` changes and direct `engineService.compile()` calls. Preserved live `WtPlugin` instances across successful and failed recompiles and completed RxJS subjects in `ngOnDestroy()`. Guarded `toNumberOrNull()` with `Number.isFinite`, reverted `modelSignal` if `syncToEngine()` throws, surfaced async and computed-field validation and evaluation errors in `WtFormService`, guarded `onSubmit()` against native parse errors and post-`await` disabled/readonly/recompile transitions, skipped redundant recompiles in `createForm()`, preserved typed and colliding select/radio values, scoped radio `name` with `fieldIdPrefix`, rendered rule-bearing non-`computed` fields as computed controls, removed dangling `<label for>` on radio and computed shells, and guarded `WtHistoryService` after destroy.
+- **Demo apps and release tooling:** Removed `useEffect` (including the conditional hook in `DocsPanel.tsx`) from the React invoice demo, added a catch-all redirect route, fixed fractional discount percentage formatting in both demos, updated code snippets and missing `ErrorCode` rows in `apps/shared/docs-content.ts`, fixed `applyMigrations()` documentation across `API.md` and READMEs, removed unused `@angular/platform-browser` from `@welltaut/angular` `peerDependencies`, and hardened `scripts/verify-release.mjs` export recursion and top changelog heading verification.
+
+### Changed
+
+- Updated `@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and `welltaut` to `0.1.0` (`publishConfig.tag: "latest"`).
+- Relabeled the legacy pre-beta `0.1.0` changelog entry (`2026-07-30`) to `0.1.0-alpha.0` so `0.1.0` is unique.
+
 ## [0.1.0-rc.8] - 2026-12-05
 
 ### Changed
@@ -342,7 +373,7 @@ Validation now uses composition instead of subclassing `EavEngine`:
 
 ---
 
-## [0.1.0] - 2026-07-30
+## [0.1.0-alpha.0] - 2026-07-30
 
 ### Added
 

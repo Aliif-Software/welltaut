@@ -6,7 +6,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0-rc.8` packages. Fixes are released as a new
+Supported versions are the current published `0.1.0` packages. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas

@@ -1,6 +1,6 @@
 # welltaut
 
-Unscoped convenience package that re-exports [`@welltaut/core`](../core).
+Unscoped convenience package that re-exports [`@welltaut/core`](https://www.npmjs.com/package/@welltaut/core).
 
 [API Reference](https://github.com/Aliif-Software/welltaut/blob/main/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/main/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/main/docs/LIMITATIONS.md)
 
@@ -10,7 +10,7 @@ Unscoped convenience package that re-exports [`@welltaut/core`](../core).
 pnpm add welltaut
 ```
 
-Use `welltaut` when you want the core engine (`WtEngine`, `WtValidation`, `SchemaTransform`, `EngineHistory`, `ErrorCode`, `PrecisionMode`, `lintSchema`) without a `@welltaut/*` scope prefix. Framework adapters live in [`@welltaut/react`](../react) and [`@welltaut/angular`](../angular).
+Use `welltaut` when you want the core engine (`WtEngine`, `WtValidation`, `SchemaTransform`, `EngineHistory`, `ErrorCode`, `PrecisionMode`, `lintSchema`) without a `@welltaut/*` scope prefix. Framework adapters live in [`@welltaut/react`](https://www.npmjs.com/package/@welltaut/react) and [`@welltaut/angular`](https://www.npmjs.com/package/@welltaut/angular).
 
 ## Quick Start
 
@@ -30,7 +30,7 @@ engine.dispatch({
   payload: 5,
   origin: CommandOrigin.User,
 });
-// engine.getBlackboard().get('total') -> { kind: 'value', value: 500 }
+// engine.getBlackboard().get('total') returns { kind: 'value', value: 500 }
 ```
 
 ## License

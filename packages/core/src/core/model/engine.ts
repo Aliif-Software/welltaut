@@ -12,6 +12,7 @@ import type {
   ExportedEngineState,
   FieldExplanation,
   ImportStateOptions,
+  WtPlugin,
 } from './state';
 import type { WtSchema, EngineValue, ReadonlyBlackboard } from './value';
 
@@ -23,7 +24,9 @@ export interface IWtEngine {
     options?: FunctionRegistrationOptions,
   ): void;
   compile(schema: WtSchema, options?: CompileOptions): void;
+  getSchemaRevision(): number;
   getSchemaVersion(): string | undefined;
+  registerPlugin(plugin: WtPlugin): void;
   dispatch(command: ActionCommand): ChangeSet;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
   execute(commands: ActionCommand[]): ChangeSet;
@@ -32,6 +35,11 @@ export interface IWtEngine {
   subscribeToCompiles(listener: () => void): () => void;
   destroy(): void;
   getBlackboard(): ReadonlyBlackboard;
+  getCollectionLimits(): {
+    readonly maxCollectionRows: number;
+    readonly maxTotalCollectionRows: number;
+    readonly maxCollectionIndex: number;
+  };
   getSchema(): WtSchema;
   getFunctionRegistry(): IFunctionRegistryView;
   isCompiled(): boolean;

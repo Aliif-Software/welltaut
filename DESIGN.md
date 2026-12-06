@@ -405,6 +405,8 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 
 | ErrorCode | Condition |
 | --- | --- |
+| `EVAL_NULL_ACCESS` | Member or index access is attempted on `null`. |
+| `EVAL_OUT_OF_BOUNDS` | Array index falls outside the available elements. |
 | `EVAL_NULL_OPERAND` | Numeric operator or ordered comparison receives `null`. |
 | `EVAL_INVALID_ARGUMENT` | Built-in receives a domain-invalid value, such as `ROUND` with non-integer digits or `|digits| > 15`. |
 | `EVAL_NUMERIC_OVERFLOW` | Any evaluated node produces `NaN` or `Infinity`. |
@@ -435,7 +437,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 ## 5. Working agreements
 
 - Tests: `pnpm -r run test` from the repo root. `pnpm run check` runs typecheck, lint, format,
-  tests, benchmarks, build, `verify:pack`, and `docs:check`. `pnpm run benchmark:report` runs
+  tests, benchmarks, build, `verify:pack`, `docs:check`, and `verify:release`. `pnpm run benchmark:report` runs
   scale benchmarks and records real measured results in `docs/BENCHMARKS.md`.
 - Test style: Vitest with `environment: 'node'` in Core, Angular, React, and the edge API. React
   DOM tests use a per file `// @vitest-environment jsdom` directive and the jsdom and react-dom dev
@@ -444,9 +446,10 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 - Shared reference schemas: `apps/shared/invoice-schema.ts` is the single invoice authoring schema
   shared by the Angular demo, React demo, and Cloudflare Workers Hono reference app
   (`apps/edge/rules-api`).
-- Packaging: `scripts/verify-pack.mjs` checks package exports, the React stylesheet export, the
-  absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It also
-  packs `@welltaut/core`, installs the tarball in an isolated temporary directory, and runs
-  a consumer smoke check there. React and Angular keep in-repo smoke checks because of their peer
-  dependencies.
+- Packaging: `scripts/verify-pack.mjs` checks package exports, stylesheet exports, the
+  absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It packs
+  all four published packages (`@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and
+  `welltaut`), installs the tarballs in an isolated temporary consumer directory, verifies their
+  TypeScript declaration resolution and runtime entrypoints, and runs a four-way CJS and ESM
+  dual-package interop check for `WtValidation(WtEngine)`.
 - Docs: when a contract changes, update `API.md`, `docs`, and `CHANGELOG.md` in the same change.

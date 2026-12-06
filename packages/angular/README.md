@@ -8,7 +8,7 @@ Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema ren
 
 ```bash
 pnpm add @welltaut/angular @welltaut/core
-# peerDependencies: @angular/core @angular/common @angular/forms @angular/platform-browser rxjs (^22.0.0)
+# peerDependencies: @angular/core @angular/common @angular/forms rxjs (^22.0.0)
 ```
 
 ## Entrypoints
@@ -16,6 +16,7 @@ pnpm add @welltaut/angular @welltaut/core
 | Import | Description |
 |--------|-------------|
 | `@welltaut/angular` | `SchemaTransform` and `NgWtSchema` types (zero `@angular/*` runtime imports) |
+| `@welltaut/angular/schema-transform` | Standalone `SchemaTransform` and authoring schema types entrypoint (zero `@angular/*` runtime imports) |
 | `@welltaut/angular/runtime` | Partial Ivy AOT Signal Form services, DI providers (`provideWtForm`, `provideWtEngine`, `provideWtEngineOptions`, `provideWtHistory`, `provideWtFunctions`, `provideWtValidators`, `provideWtPlugins`, `provideWtTextResolver`, `provideWtFieldRenderers`), components, typed controls, and directives |
 
 ## Automatic and Custom Layout Rendering

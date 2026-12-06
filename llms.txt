@@ -27,5 +27,5 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 ## Verification
 
 Run `pnpm run check` from the repository root. It runs typecheck, lint, format check, unit tests,
-benchmarks, builds, package verification, and documentation checks. Run `pnpm run benchmark:report`
-to reproduce the scale benchmark report.
+benchmarks, builds, package verification, documentation checks, and release verification. Run
+`pnpm run benchmark:report` to reproduce the scale benchmark report.

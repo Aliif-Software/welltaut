@@ -118,8 +118,8 @@ const result = validation.validateField('qty');
 ## State Persistence and Migrations
 
 1. Persist your schema version alongside `engine.exportState()`.
-2. On load, compile the target schema, run `applyMigrations(savedState, steps, targetVersion, targetSchema)` if the saved state came from an older schema version, and call `engine.importState(migrated.state)`.
-3. If a history stack is attached, call `history.migrate({ kind: 'clear' })` or `history.migrate({ kind: 'transform', transform })`. Undo and redo reject snapshots whose `schemaVersion` differs from the compiled schema.
+2. On load, compile the target schema, run `applyMigrations(savedState, targetSchema, targetVersion, steps)` (or the 5-argument overload `applyMigrations(savedState, targetSchema, fromVersion, targetVersion, steps)`) if the saved state came from an older schema version, and call `engine.importState(migrated.state)`.
+3. If a history stack is attached, call `history.migrate({ kind: MigrationPolicyKind.Clear })` or `history.migrate({ kind: MigrationPolicyKind.Transform, transform })`. Undo and redo reject snapshots whose `schemaVersion` differs from the compiled schema.
 
 ## License
 

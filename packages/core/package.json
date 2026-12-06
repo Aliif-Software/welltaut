@@ -1,6 +1,6 @@
 {
 	"name": "@welltaut/core",
-	"version": "0.1.0-rc.8",
+	"version": "0.1.0",
 	"description": "Framework-independent, deterministic calculation, validation, and visibility runtime for schema-driven TypeScript applications",
 	"sideEffects": false,
 	"main": "dist/index.js",
@@ -20,7 +20,6 @@
 		"CHANGELOG.md"
 	],
 	"directories": {
-		"doc": "docs",
 		"test": "tests"
 	},
 	"scripts": {
@@ -79,6 +78,6 @@
 	},
 	"publishConfig": {
 		"access": "public",
-		"tag": "rc"
+		"tag": "latest"
 	}
 }

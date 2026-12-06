@@ -1,6 +1,6 @@
 {
 	"name": "@welltaut/angular",
-	"version": "0.1.0-rc.8",
+	"version": "0.1.0",
 	"description": "Angular Signal Forms adapter and field registry for @welltaut/core",
 	"sideEffects": [
 		"*.css"
@@ -78,7 +78,6 @@
 		"@angular/common": "^22.0.0",
 		"@angular/core": "^22.0.0",
 		"@angular/forms": "^22.0.0",
-		"@angular/platform-browser": "^22.0.0",
 		"rxjs": "^7.8.0"
 	},
 	"devDependencies": {
@@ -98,6 +97,6 @@
 	},
 	"publishConfig": {
 		"access": "public",
-		"tag": "rc"
+		"tag": "latest"
 	}
 }

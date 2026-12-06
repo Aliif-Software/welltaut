@@ -1,7 +1,7 @@
 name: Release
 
 # Publishes @welltaut/* and welltaut packages when a version tag is pushed (e.g. v0.1.0 or v0.1.0-rc.8).
-# Prerelease versions are staged under their publishConfig.tag dist-tag (e.g. "beta"); stable versions under "latest".
+# Prerelease versions are staged under their publishConfig.tag dist-tag (e.g. "rc"); stable versions under "latest".
 # Publishing uses npm trusted publishing (OIDC); no stored npm token is required.
 # Releases are staged only: a maintainer must approve them on npmjs.com with 2FA.
 # Publishing waits for the CI workflow on the tagged commit to finish successfully.
