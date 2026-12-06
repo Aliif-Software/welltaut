@@ -14,7 +14,7 @@ import type {
   ImportStateOptions,
   WtPlugin,
 } from './state';
-import type { WtSchema, EngineValue, ReadonlyBlackboard } from './value';
+import type { WtSchema, EngineValue, EvalError, ReadonlyBlackboard } from './value';
 
 export interface IWtEngine {
   registerFunction(
@@ -47,6 +47,7 @@ export interface IWtEngine {
   isEmitting(): boolean;
   evaluateVisibility(): Record<string, boolean>;
   isFieldVisible(path: string): boolean;
+  getVisibilityError(path: string): Readonly<EvalError> | undefined;
   appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet;
   removeItem(collectionPath: string, index: number): ChangeSet;
   removeItemByKey(collectionPath: string, rowKey: string): ChangeSet;

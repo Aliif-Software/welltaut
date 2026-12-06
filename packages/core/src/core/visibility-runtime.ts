@@ -440,7 +440,7 @@ export class VisibilityStateStore {
       if (!hasVisibilityRule) {
         if (hadCachedEntry) {
           if (prevVisible === false) {
-            visibilityChanges[path] = true;
+            setOwnProperty(visibilityChanges, path, true);
           }
           toDelete.push(path);
           if (previous?.error) setOwnProperty(visibilityErrorChanges, path, null);
@@ -450,7 +450,7 @@ export class VisibilityStateStore {
 
       const result = evaluateLive(path);
       if (prevVisible !== result.visible) {
-        visibilityChanges[path] = result.visible;
+        setOwnProperty(visibilityChanges, path, result.visible);
       }
       if (!evalErrorsEqual(previous?.error, result.error)) {
         setOwnProperty(

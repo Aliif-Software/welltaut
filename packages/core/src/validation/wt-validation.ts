@@ -193,6 +193,10 @@ export class WtValidation {
   private readonly draftErrors = new Map<string, string>();
   private readonly statusListeners = new Set<() => void>();
   private statusRevision = 0;
+  private suppressStatusNotifications = false;
+  private disposed = false;
+  private allDraftsResetAt = 0;
+  private readonly draftResetRevisions = new Map<string, number>();
   private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
   private readonly fieldSliceCache = new Map<string, FieldSlice>();
   private readonly syncResultCache = new Map<string, ValidationResult>();
@@ -229,7 +233,8 @@ export class WtValidation {
 
     this.detachObserver = this.host.attachLifecycleObserver({
       onCompile: (schema) => {
-        this.draftErrors.clear();
+        this.resetAllDrafts();
+        this.withoutStatusNotifications(() => this.asyncValidationSource?.cancelAllPending?.());
         this.fieldSliceCache.clear();
         this.hasPendingValidationChange = false;
         this.initializeValidationRules(schema);
@@ -255,6 +260,7 @@ export class WtValidation {
         this.syncResultCache.delete(path);
         this.impureValidationPaths.delete(path);
         this.fieldSliceCache.delete(path);
+        this.draftResetRevisions.delete(path);
         this.pendingDirtyPaths.delete(path);
         this.pendingCandidatePaths.delete(path);
         if (hadRules) {
@@ -276,20 +282,17 @@ export class WtValidation {
         this.hasPendingValidationChange = false;
       },
       onAfterImportCommit: () => {
-        if (this.draftErrors.size > 0) {
-          this.draftErrors.clear();
-          this.hasPendingValidationChange = true;
-        }
+        const hadDraftErrors = this.draftErrors.size > 0;
         const source = this.asyncValidationSource;
-        if (!source?.cancelAllPending) return;
-        const hadResolvedResults = source.getResolvedResults().length > 0;
-        source.cancelAllPending();
-        if (hadResolvedResults) {
-          this.hasPendingValidationChange = true;
-        }
+        const hadResolvedResults = (source?.getResolvedResults().length ?? 0) > 0;
+        this.resetAllDrafts();
+        this.hasPendingValidationChange ||= hadDraftErrors || hadResolvedResults;
+        this.withoutStatusNotifications(() => source?.cancelAllPending?.());
       },
-      onBeforeEmit: (changeSet) => {
+      onBeforeEmit: (changeSet, resetPaths) => {
         this.hasPendingValidationChange = false;
+        this.resetDrafts(resetPaths);
+        this.resetDrafts(this.pendingCandidatePaths);
         if (this.draftErrors.size > 0) {
           for (const path of this.draftErrors.keys()) {
             if (
@@ -302,19 +305,29 @@ export class WtValidation {
             }
           }
         }
-        this.asyncValidationSource?.invalidateForChangeSet?.(changeSet);
+        this.withoutStatusNotifications(() =>
+          this.asyncValidationSource?.invalidateForChangeSet?.(changeSet),
+        );
         this.refreshDirtyValidations(changeSet);
         this.runValidations();
         this.notifyValidationStatusListeners();
       },
-      onAfterSilentCommit: (changeSet) => {
-        const shouldNotify = this.hasPendingValidationChange;
-        this.hasPendingValidationChange = false;
+      onAfterSilentCommit: (changeSet, resetPaths) => {
+        const statusChanged =
+          this.allDraftsResetAt > this.statusRevision ||
+          (resetPaths?.size ?? 0) > 0 ||
+          this.pendingCandidatePaths.size > 0;
+        const hadResetDraftError = this.resetDrafts(resetPaths);
+        const hadMetadataDraftError = this.resetDrafts(this.pendingCandidatePaths);
         const refreshedCount = this.refreshDirtyValidations(changeSet);
-        if (shouldNotify || refreshedCount > 0) {
-          this.runValidations();
-        }
-        this.notifyValidationStatusListeners();
+        const resultsChanged =
+          this.hasPendingValidationChange ||
+          hadResetDraftError ||
+          hadMetadataDraftError ||
+          refreshedCount > 0;
+        this.hasPendingValidationChange = false;
+        if (resultsChanged) this.runValidations();
+        if (resultsChanged || statusChanged) this.notifyValidationStatusListeners();
       },
       onDestroy: () => {
         this.disposeInternal();
@@ -333,10 +346,12 @@ export class WtValidation {
       throw new WtProtocolError(ErrorCode.InvalidValidatorName, 'Validator name cannot be empty');
     }
     this.customValidators.set(key, validate);
-    if (this.engine.isCompiled()) {
+    if (this.engine.isCompiled() && !this.disposed) {
       const schema = this.host.getReadonlySchema();
+      let affected = false;
       for (const [path, field] of Object.entries(schema)) {
         if (!field.validations?.some((v) => v.rule.trim() === key)) continue;
+        affected = true;
         this.updateValidationRulesForPath(path, field, schema);
         this.syncResultCache.delete(path);
         const rules = this.validationRules.get(path);
@@ -347,6 +362,7 @@ export class WtValidation {
           }
         }
       }
+      if (affected) this.notifyValidationStatusListeners();
     }
   }
 
@@ -418,12 +434,15 @@ export class WtValidation {
   }
 
   setAsyncValidationSource(source: AsyncValidationSource | null): void {
+    if (this.disposed || this.asyncValidationSource === source) return;
     this.asyncValidationSource = source;
+    this.runValidations();
+    this.notifyValidationStatusListeners();
   }
 
   clearAsyncValidationSource(source: AsyncValidationSource): void {
     if (this.asyncValidationSource === source) {
-      this.asyncValidationSource = null;
+      this.setAsyncValidationSource(null);
     }
   }
 
@@ -502,7 +521,8 @@ export class WtValidation {
       const byKind = new Map<'incomplete' | 'invalid' | 'unavailable', ValidationMessage[]>();
       for (const message of result.errors) {
         const kind =
-          message.rule === ValidationRuleName.Required
+          message.rule.trim() === ValidationRuleName.Required ||
+          message.rule.trim() === ValidationRuleName.RequiredTrue
             ? 'incomplete'
             : message.rule === ValidationRuleName.Unavailable
               ? 'unavailable'
@@ -530,7 +550,7 @@ export class WtValidation {
   }
 
   private issueLocation(path: string): ValidationIssueLocation {
-    const match = /^(.*)\[(\d+)\](?:\.|$)/.exec(path);
+    const match = /^(.*)\[(0|[1-9]\d*)\](?:\.|$)/.exec(path);
     const rowKey =
       match?.[1] && match[2] !== undefined
         ? this.engine.getCollectionRowKey(match[1], Number(match[2]))
@@ -563,13 +583,17 @@ export class WtValidation {
             setOwnProperty(evaluationErrors, path, freezeEvalError(node.error));
           }
         }
-        for (const [path, error] of this.host.getVisibilityErrors?.() ?? []) {
+        for (const [path, error] of this.host.getVisibilityErrors()) {
           setOwnProperty(evaluationErrors, path, freezeEvalError(error));
         }
       }
     }
     const valid = results.every((result) => result.valid);
-    const ready = this.engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0;
+    const ready =
+      !this.disposed &&
+      this.engine.isCompiled() &&
+      valid &&
+      Object.keys(evaluationErrors).length === 0;
     return Object.freeze({
       valid,
       ready,
@@ -580,10 +604,40 @@ export class WtValidation {
   }
 
   private getEvaluationError(path: string): EvalError | undefined {
-    const visibilityError = this.host.getVisibilityError?.(path);
+    const visibilityError = this.host.getVisibilityError(path);
     if (visibilityError) return visibilityError;
     const node = this.host.getRawBlackboardNode(path);
     return node?.kind === 'error' && this.engine.isFieldVisible(path) ? node.error : undefined;
+  }
+
+  /** Revision of the most recent committed operation that discarded this field's edit text. */
+  getDraftResetRevision(path: string): number {
+    return this.draftResetRevisions.get(path) ?? this.allDraftsResetAt;
+  }
+
+  private resetAllDrafts(): void {
+    this.draftErrors.clear();
+    this.draftResetRevisions.clear();
+    this.allDraftsResetAt = this.statusRevision + 1;
+  }
+
+  private resetDrafts(paths?: ReadonlySet<string>): boolean {
+    let removedError = false;
+    for (const path of paths ?? []) {
+      if (this.draftErrors.delete(path)) removedError = true;
+      this.draftResetRevisions.set(path, this.statusRevision + 1);
+    }
+    return removedError;
+  }
+
+  private withoutStatusNotifications<T>(action: () => T): T {
+    const previous = this.suppressStatusNotifications;
+    this.suppressStatusNotifications = true;
+    try {
+      return action();
+    } finally {
+      this.suppressStatusNotifications = previous;
+    }
   }
 
   /** Report rejected edit text without changing the committed engine value or history. */
@@ -601,7 +655,6 @@ export class WtValidation {
       this.draftErrors.set(path, message);
     }
     this.notifyValidationListeners();
-    this.notifyValidationStatusListeners();
   }
 
   private withIssue(result: ValidationResult, rule: string, message: string): ValidationResult {
@@ -624,8 +677,9 @@ export class WtValidation {
 
   /** @internal Notifies status consumers without emitting a state ChangeSet. */
   notifyValidationStatusListeners(): void {
+    if (this.suppressStatusNotifications) return;
     this.statusRevision += 1;
-    for (const listener of this.statusListeners) {
+    for (const listener of Array.from(this.statusListeners)) {
       try {
         listener();
       } catch (error) {
@@ -684,8 +738,9 @@ export class WtValidation {
   }
 
   /** Pushes merged validation results to subscribers without emitting a state ChangeSet (I5). */
-  notifyValidationListeners(): void {
-    this.emitValidationResults(this.getValidationResults());
+  notifyValidationListeners(notifyStatus = true): void {
+    this.runValidations();
+    if (notifyStatus) this.notifyValidationStatusListeners();
   }
 
   destroy(): void {
@@ -693,23 +748,24 @@ export class WtValidation {
   }
 
   private disposeInternal(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.detachObserver?.();
     this.detachObserver = null;
     const asyncSource = this.asyncValidationSource;
     this.asyncValidationSource = null;
     try {
-      if (asyncSource?.destroy) {
-        asyncSource.destroy();
-      } else {
-        asyncSource?.cancelAllPending?.();
-      }
+      this.withoutStatusNotifications(() => {
+        if (asyncSource?.destroy) asyncSource.destroy();
+        else asyncSource?.cancelAllPending?.();
+      });
     } catch (error) {
       safeLogError(this.host.getLogger(), 'Async validation source destroy error:', error);
     } finally {
       this.validationRules.clear();
       this.draftErrors.clear();
       this.validationListeners.clear();
-      this.statusListeners.clear();
+      this.draftResetRevisions.clear();
       this.fieldSliceCache.clear();
       this.syncResultCache.clear();
       this.impureValidationPaths.clear();
@@ -720,6 +776,8 @@ export class WtValidation {
       this.pendingCandidatePaths.clear();
     }
     this.hasPendingValidationChange = false;
+    this.notifyValidationStatusListeners();
+    this.statusListeners.clear();
   }
 
   private getMergedFieldValidation(path: string): ValidationResult {

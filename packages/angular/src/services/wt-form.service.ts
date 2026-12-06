@@ -190,13 +190,16 @@ export class WtFormService implements OnDestroy {
   /** Computed signal of the current Signal Form model values. */
   public readonly value = computed<WtFormModel>(() => this.modelSignal());
 
+  private readonly coreValidationStatus = this.engineService.selectValidationStatus();
   private readonly hasNonModelValidationOrEvalError = computed<boolean>(() => {
-    this.engineService.version();
+    const status = this.coreValidationStatus();
+    if (status && Object.keys(status.evaluationErrors).length > 0) return true;
     this.schemaVersionSignal();
-    const validations = this.engineService.validations();
+    const validations = status?.results ?? [];
     const schema = this.engineService.getCachedSchema();
     for (const result of validations) {
       if (result.valid) continue;
+      if (result.errors.some(({ rule }) => rule === ValidationRuleName.Draft)) return true;
       const coreField = Object.hasOwn(schema, result.path) ? schema[result.path] : undefined;
       if (
         (coreField?.rule !== undefined ||
@@ -204,13 +207,6 @@ export class WtFormService implements OnDestroy {
           coreField?.group === true) &&
         this.isFieldVisibleSafe(result.path)
       ) {
-        return true;
-      }
-    }
-    const snapshot = this.engineService.state();
-    for (const [path, rawNode] of Object.entries(snapshot)) {
-      const node = rawNode as ValueNode | undefined;
-      if (node?.kind === 'error' && this.isFieldVisibleSafe(path)) {
         return true;
       }
     }
@@ -223,7 +219,7 @@ export class WtFormService implements OnDestroy {
     if (!f) return 'DISABLED';
     const state = f();
     if (state.disabled()) return 'DISABLED';
-    if (state.pending()) return 'PENDING';
+    if (state.pending() || this.coreValidationStatus()?.pendingPaths.length) return 'PENDING';
     if (state.invalid() || this.hasNonModelValidationOrEvalError()) return 'INVALID';
     return 'VALID';
   });
@@ -232,7 +228,11 @@ export class WtFormService implements OnDestroy {
   public readonly valid = computed<boolean>(() => {
     const f = this.formSignal();
     if (!f) return false;
-    return f().valid() && !this.hasNonModelValidationOrEvalError();
+    return (
+      f().valid() &&
+      !this.coreValidationStatus()?.pendingPaths.length &&
+      !this.hasNonModelValidationOrEvalError()
+    );
   });
 
   /** Computed signal indicating whether the Signal Form has any validation errors. */
@@ -368,6 +368,7 @@ export class WtFormService implements OnDestroy {
       return this.getNonModelFieldErrors(canonicalPath).length > 0;
     }
     const state = field();
+    if (this.getDraftErrorsForPath(canonicalPath).length > 0 && state.touched()) return true;
     if (!state.invalid()) return false;
     if (this.getAsyncErrorsForPath(canonicalPath).length > 0) return true;
     return state.touched() || state.dirty();
@@ -378,7 +379,21 @@ export class WtFormService implements OnDestroy {
     if (!field) {
       return this.getNonModelFieldErrors(canonicalPath);
     }
-    return field().errors();
+    const state = field();
+    const draftErrors = state.touched() ? this.getDraftErrorsForPath(canonicalPath) : [];
+    return [
+      ...draftErrors.map((message) => ({ kind: 'wtDraft', message, fieldTree: field })),
+      ...state.errors(),
+    ];
+  }
+
+  private getDraftErrorsForPath(canonicalPath: string): readonly string[] {
+    const result = this.engineService.validations().find((entry) => entry.path === canonicalPath);
+    return (
+      result?.errors
+        .filter(({ rule }) => rule === ValidationRuleName.Draft)
+        .map(({ message }) => message) ?? []
+    );
   }
 
   private getAsyncErrorsForPath(canonicalPath: string): readonly string[] {

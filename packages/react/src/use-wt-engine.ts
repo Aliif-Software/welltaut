@@ -240,8 +240,12 @@ function replayRegisteredExtensions(
   extensions: RegisteredExtensions,
   targetEngine: WtEngine,
   targetValidation: WtValidation,
+  options?: { readonly skipExistingFunctions?: boolean },
 ): void {
+  const registryView =
+    options?.skipExistingFunctions === true ? targetEngine.getFunctionRegistry() : undefined;
   for (const fn of extensions.functions.values()) {
+    if (registryView?.get(fn.name) !== undefined) continue;
     targetEngine.registerFunction(
       fn.name,
       fn.arity,
@@ -410,7 +414,7 @@ function notifyIfValidationsChanged(
   const nextResults = validation.getValidationResults();
   if (validationResultListsEqual(prevResults, nextResults)) return;
   publishValidationStoreSnapshot(engine, validation, nextResults);
-  validation.notifyValidationListeners();
+  validation.notifyValidationListeners(false);
 }
 
 function disposeEnginePair(engine: WtEngine, validation: WtValidation): void {
@@ -533,7 +537,9 @@ export function useWtEngineLifecycle(
         const freshValidation = new WtValidation(freshEngine);
         registerEngineValidation(freshEngine, freshValidation);
         try {
-          replayRegisteredExtensions(owner.extensions, freshEngine, freshValidation);
+          replayRegisteredExtensions(owner.extensions, freshEngine, freshValidation, {
+            skipExistingFunctions: owner.lastOptions?.engineOptions?.registry !== undefined,
+          });
           registeredExtensionEngines.add(freshEngine);
           if (owner.lastSchema) {
             compileIntoEngine(freshEngine, owner.lastSchema, owner.lastCompileOptions);

@@ -67,6 +67,7 @@ import {
   ReadonlyEngineView,
   ValueNode,
   EvalRuntimeContext,
+  EvalError,
   EvaluationTraceEvent,
   EngineLogger,
   EngineValue,
@@ -621,6 +622,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     let committedChangeSet: ChangeSet;
     let completedTrace: ActiveTransactionTrace | null = null;
     let hasChanges = false;
+    let resetPaths: ReadonlySet<string> | undefined;
     try {
       if (isOutermost) {
         this.txDerivedCommandCount = 0;
@@ -656,6 +658,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
             (path) => this.resolveFieldVisibilityLive(path),
           )
         : null;
+      if (isOutermost) resetPaths = this.transactionCoordinator.getResetPaths();
       const changeSet = this.transactionCoordinator.commit();
       this.frameManager.popFrame();
 
@@ -733,11 +736,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         }
       }
       if (hasChanges) {
-        this.emit(committedChangeSet);
+        this.emit(committedChangeSet, resetPaths);
       } else {
         for (const observer of Array.from(this.lifecycleObservers)) {
           try {
-            observer.onAfterSilentCommit?.(committedChangeSet);
+            observer.onAfterSilentCommit?.(committedChangeSet, resetPaths);
           } catch (error) {
             safeLogError(this.logger, 'Lifecycle observer onAfterSilentCommit error:', error);
           }
@@ -1309,10 +1312,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     return this.removeItem(collectionPath, concreteIndex);
   }
 
-  private emit(changeSet: ChangeSet): void {
+  private emit(changeSet: ChangeSet, resetPaths?: ReadonlySet<string>): void {
     for (const observer of Array.from(this.lifecycleObservers)) {
       try {
-        observer.onBeforeEmit?.(changeSet);
+        observer.onBeforeEmit?.(changeSet, resetPaths);
       } catch (error) {
         safeLogError(this.logger, 'Lifecycle observer onBeforeEmit error:', error);
       }
@@ -1387,6 +1390,12 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       return this.idGeneratorFn();
     }
     return `txn-${this.clockFn()}-${Math.random().toString(36).substring(2, 9)}`;
+  }
+
+  /** Committed visibility diagnostic, detached from the engine's cached state. */
+  getVisibilityError(path: string): Readonly<EvalError> | undefined {
+    const error = this.visibilityStore.getError(path);
+    return error ? cloneEvalError(error) : undefined;
   }
 
   getBlackboard(): ReadonlyBlackboard {
@@ -1508,6 +1517,12 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     const before = this.rowRegistry.cloneRowsMap();
     this.ensureStructuralBackup();
     this.rowRegistry.restoreRows(this.schema, rows);
+    if (this.rowRegistry.hasSnapshotChanged(before)) {
+      this.visibilityStore.clearTxCache();
+      for (const [path, field] of this.compiledFields) {
+        if (field.visibilityAST?.ok) this.markAffectedVisibility(path);
+      }
+    }
     for (const [collectionPath, keyMap] of before) {
       for (const [rowKey, prevIndex] of keyMap) {
         this.frameManager.recordRowBaseline(collectionPath, rowKey, prevIndex);

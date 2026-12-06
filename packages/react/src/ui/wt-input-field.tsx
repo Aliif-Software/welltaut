@@ -46,8 +46,8 @@ export function WtInputField({
   rest,
 }: WtInputFieldProps) {
   const clearDraftOnDetach = useCallback(
-    (input: HTMLInputElement | null) => {
-      if (!input) onDraftError?.(undefined);
+    (wrapper: HTMLDivElement | null) => {
+      if (!wrapper) onDraftError?.(undefined);
     },
     [onDraftError],
   );
@@ -76,7 +76,7 @@ export function WtInputField({
   const mergedStyle = restStyle ? { ...inputStyle, ...restStyle } : inputStyle;
 
   return (
-    <div style={fieldStyle}>
+    <div style={fieldStyle} ref={type === 'number' ? clearDraftOnDetach : undefined}>
       {label ? (
         <label htmlFor={id}>
           <FieldLabel label={label} required={required} />
@@ -86,7 +86,6 @@ export function WtInputField({
         id={id}
         type={type}
         value={displayValue}
-        ref={type === 'number' ? clearDraftOnDetach : undefined}
         onInput={(event) => {
           if (type === 'number' && event.currentTarget.validity.badInput) {
             onDraftError?.('Enter a valid number');

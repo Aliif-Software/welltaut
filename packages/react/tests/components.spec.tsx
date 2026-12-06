@@ -25,6 +25,31 @@ import { useWtField } from '../src/use-wt-field';
 
 afterEach(cleanup);
 
+it('updates a bare React field when a visibility diagnostic changes', () => {
+  const engine = new WtEngine();
+  engine.compile({
+    divisor: { value: -1 },
+    field: {
+      value: 5,
+      visibility: { rule: '1 / divisor > 0', onHide: HiddenValueBehavior.Preserve },
+    },
+  });
+  const Probe = () => {
+    const field = useWtField(engine, 'field');
+    return <output>{field.evaluationError?.code ?? 'clear'}</output>;
+  };
+  render(<Probe />);
+  expect(screen.getByText('clear')).toBeTruthy();
+  act(() => {
+    engine.dispatch({ type: CommandType.SetValue, path: 'divisor', payload: 0 });
+  });
+  expect(screen.getByText(ErrorCode.EvalDivisionByZero)).toBeTruthy();
+  act(() => {
+    engine.dispatch({ type: CommandType.SetValue, path: 'divisor', payload: -1 });
+  });
+  expect(screen.getByText('clear')).toBeTruthy();
+});
+
 describe('WtInputField', () => {
   it('commits null when a number input is cleared', () => {
     const onValueChange = vi.fn();

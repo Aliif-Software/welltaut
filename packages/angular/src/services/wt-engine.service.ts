@@ -536,7 +536,7 @@ export class WtEngineService implements OnDestroy {
     return computed(
       () => {
         this.version();
-        this.validations();
+        this.validationStatusVersion();
         const resolvedPath = this.readPath(path);
         return (
           this.validation?.getFieldSlice(resolvedPath) ?? this.getEmptyFieldSlice(resolvedPath)
@@ -679,12 +679,23 @@ export class WtEngineService implements OnDestroy {
   }
 
   /** Observe validation and pending async work for the current engine and optional scope. */
-  public selectValidationStatus(paths?: () => readonly string[]): Signal<ValidationStatus | null> {
+  public selectValidationStatus(
+    paths?: readonly string[] | (() => readonly string[]),
+  ): Signal<ValidationStatus | null> {
     return computed(() => {
       this.version();
       this.validationStatusVersion();
-      return this.validation?.getValidationStatus(paths?.()) ?? null;
+      return this.getValidationStatus(typeof paths === 'function' ? paths() : paths);
     });
+  }
+
+  public getValidationStatus(paths?: readonly string[]): ValidationStatus | null {
+    return this.validation?.getValidationStatus(paths) ?? null;
+  }
+
+  public getDraftResetRevision(path: string): number {
+    this.validationStatusVersion();
+    return this.validation?.getDraftResetRevision(path) ?? 0;
   }
 
   public setDraftError(path: string, message: string | undefined): void {
@@ -823,6 +834,8 @@ export class WtEngineService implements OnDestroy {
     this.pendingValidators.clear();
     this.pendingPlugins.length = 0;
     this.disposeCurrentEngine();
+    this.version.update((version) => version + 1);
+    this.validationStatusVersion.update((version) => version + 1);
     this.stateSubject.complete();
     this.validationSubject.complete();
     this.changeSubject.complete();

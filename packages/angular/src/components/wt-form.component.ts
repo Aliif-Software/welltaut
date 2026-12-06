@@ -11,7 +11,7 @@ import {
   signal,
 } from '@angular/core';
 import { FormRoot } from '@angular/forms/signals';
-import type { ValidationSummary } from '@welltaut/core';
+import { type ValidationSummary, ValidationRuleName } from '@welltaut/core';
 import type { Subscription } from 'rxjs';
 
 import { NgWtField, NgWtSchema } from '../schema-transform';
@@ -188,6 +188,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
     ) {
       return;
     }
+    const form = event?.currentTarget as HTMLFormElement | null | undefined;
     this.submitting = true;
     const engineBefore = this.engineService.getEngine();
     const revisionBefore = engineBefore?.getSchemaRevision();
@@ -206,6 +207,16 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
       ) {
         return;
       }
+      const invalidDraftPath = summary.results.find(({ errors }) =>
+        errors.some(({ rule }) => rule === ValidationRuleName.Draft),
+      )?.path;
+      if (invalidDraftPath) {
+        this.formService.getField(invalidDraftPath)?.().markAsTouched();
+        const control = Array.from(
+          form?.querySelectorAll<HTMLInputElement>('input[data-wt-field]') ?? [],
+        ).find((input) => input.dataset['wtField'] === invalidDraftPath);
+        control?.focus();
+      }
       const nativeParseErrors = fieldTree()
         .errorSummary()
         .filter(
@@ -213,7 +224,8 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
             err.kind !== 'wt' &&
             err.kind !== 'wtRange' &&
             err.kind !== 'wtAsync' &&
-            err.kind !== 'wtEval',
+            err.kind !== 'wtEval' &&
+            err.kind !== 'wtDraft',
         );
       if (summary.ready && nativeParseErrors.length === 0) {
         this.submitted.emit(fieldTree().value());

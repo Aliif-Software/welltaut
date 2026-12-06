@@ -1,5 +1,5 @@
 import { ValidationRuleName, type WtEngine } from '@welltaut/core';
-import { useCallback, useId, useState, type ComponentType } from 'react';
+import { useCallback, useId, useState, useSyncExternalStore, type ComponentType } from 'react';
 
 import { useWtEngineSubscription, type UseWtEngineResult } from '../use-wt-engine';
 import { useWtField, type UseWtFieldResult } from '../use-wt-field';
@@ -155,15 +155,35 @@ export function WtField({
     (error: string | undefined) => validation?.setDraftError(path, error),
     [validation, path],
   );
+  const subscribeToDraftReset = useCallback(
+    (listener: () => void) =>
+      type === 'number'
+        ? (validation?.subscribeToValidationStatus(listener) ?? (() => {}))
+        : () => {},
+    [type, validation],
+  );
+  const getDraftResetRevision = useCallback(
+    () => validation?.getDraftResetRevision(path) ?? 0,
+    [validation, path],
+  );
+  const draftResetRevision = useSyncExternalStore(
+    subscribeToDraftReset,
+    getDraftResetRevision,
+    getDraftResetRevision,
+  );
   const generatedId = useId();
   const [localState, setLocalState] = useState<{
     readonly path: string;
+    readonly engine: WtEngine;
+    readonly draftResetRevision: number;
     readonly visible: boolean;
     readonly value: typeof field.value;
     readonly interacted: boolean;
     readonly rawDraft: string | null;
   }>({
     path,
+    engine: rawEngine,
+    draftResetRevision,
     visible: field.visible,
     value: field.value,
     interacted: false,
@@ -172,11 +192,18 @@ export function WtField({
 
   let interacted = localState.interacted;
   let rawDraft = localState.rawDraft;
-  if (localState.path !== path || localState.visible !== field.visible) {
+  if (
+    localState.path !== path ||
+    localState.engine !== rawEngine ||
+    localState.draftResetRevision !== draftResetRevision ||
+    localState.visible !== field.visible
+  ) {
     interacted = false;
     rawDraft = null;
     setLocalState({
       path,
+      engine: rawEngine,
+      draftResetRevision,
       visible: field.visible,
       value: field.value,
       interacted: false,
@@ -195,6 +222,8 @@ export function WtField({
     rawDraft = nextDraft;
     setLocalState({
       path,
+      engine: rawEngine,
+      draftResetRevision,
       visible: field.visible,
       value: field.value,
       interacted,
@@ -232,6 +261,7 @@ export function WtField({
               visible: field.visible,
               validation: field.validation,
               error: resolvedError,
+              ...(field.evaluationError ? { evaluationError: field.evaluationError } : {}),
               getExplanation: field.getExplanation,
             },
             {
@@ -371,6 +401,7 @@ export function WtField({
     );
   }
 
+  const inputProps = { ...mergedRest, 'data-wt-input-path': path };
   return (
     <WtInputField
       {...common}
@@ -382,7 +413,7 @@ export function WtField({
       onDraftError={onDraftError}
       onInteract={onInteract}
       onBlur={onBlur}
-      rest={{ ...mergedRest, ...{ 'data-wt-input-path': path } }}
+      rest={inputProps}
     />
   );
 }

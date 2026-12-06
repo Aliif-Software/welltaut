@@ -1310,6 +1310,72 @@ describe('validation and hidden fields', () => {
     engine.destroy();
   });
 
+  it.each(['edit', 'import', 'compile', 'destroy'] as const)(
+    'publishes one coherent readiness snapshot after async invalidation on %s',
+    async (operation) => {
+      const engine = new WtEngine();
+      const validation = new WtValidation(engine);
+      const asyncService = new AsyncValidationService(validation, { debounceMs: 0 });
+      const schema = {
+        email: { value: 'a@example.com', validations: [{ rule: 'required', message: 'Required' }] },
+      };
+      engine.compile(schema);
+      asyncService.registerAsyncValidator('email', () => new Promise(() => {}));
+      const request = asyncService.validateAsync('email', 'a@example.com');
+      const snapshots: Array<{ ready: boolean; pending: readonly string[] }> = [];
+      validation.subscribeToValidationStatus(() => {
+        const { ready, pendingPaths } = validation.getValidationStatus();
+        snapshots.push({ ready, pending: pendingPaths });
+      });
+
+      if (operation === 'edit') {
+        engine.dispatch({ type: CommandType.SetValue, path: 'email', payload: '' });
+      } else if (operation === 'import') {
+        const state = engine.exportState();
+        engine.importState({ ...state, values: { ...state.values, email: '' } });
+      } else if (operation === 'compile') {
+        engine.compile({ email: { ...schema.email, value: '' } });
+      } else {
+        engine.destroy();
+      }
+
+      await request;
+      expect(snapshots).toEqual([{ ready: false, pending: [] }]);
+      engine.destroy();
+    },
+  );
+
+  it('publishes validator changes and scoped draft resets without advancing status for no-ops', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    validation.registerValidator('accepted', () => true);
+    engine.compile({
+      first: { value: 1, validations: [{ rule: 'accepted', message: 'Not accepted' }] },
+      second: { value: 2 },
+    });
+    const observed: boolean[] = [];
+    validation.subscribeToValidationStatus(() => {
+      observed.push(validation.getValidationStatus().ready);
+    });
+    engine.dispatch({ type: CommandType.SetValue, path: 'first', payload: 1 });
+    expect(observed).toEqual([]);
+    validation.registerValidator('accepted', () => false);
+    expect(observed).toEqual([false]);
+    validation.setDraftError('first', 'Invalid first draft');
+    validation.setDraftError('second', 'Invalid second draft');
+    const snapshot = engine.exportState();
+    const firstRevision = validation.getDraftResetRevision('first');
+    const secondRevision = validation.getDraftResetRevision('second');
+    engine.dispatch({ type: CommandType.Reset, path: 'first' });
+    expect(validation.getDraftResetRevision('first')).toBeGreaterThan(firstRevision);
+    expect(validation.getDraftResetRevision('second')).toBe(secondRevision);
+    expect(validation.getFieldSlice('first').error).toBe('Not accepted');
+    expect(validation.getFieldSlice('second').error).toBe('Invalid second draft');
+    engine.importState(snapshot);
+    expect(validation.getDraftResetRevision('second')).toBeGreaterThan(secondRevision);
+    expect(validation.getFieldSlice('second').error).toBeUndefined();
+  });
+
   it('queues edits from readiness observers until the current changeset has been delivered', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);
