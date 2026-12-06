@@ -71,6 +71,83 @@ describe('exact decimal engine', () => {
     ).toEqual(['unrounded', 'mean']);
   });
 
+  it('rounds exact quotients only at explicit rounding or the output boundary', () => {
+    const engine = new WtEngine({ decimal: { divisionScale: 2 } });
+    engine.compile({
+      floor: { precision, rule: `${FunctionName.Floor}(999 / 1000)` },
+      ceil: { precision, rule: `${FunctionName.Ceil}(1 / 1000)` },
+      mean: { precision, rule: `${FunctionName.Round}(${FunctionName.Avg}(1.24, 1.25), 1)` },
+      nested: {
+        precision,
+        rule: `${FunctionName.Round}(${FunctionName.If}(true, 1249 / 1000, 0) + 0, 1)`,
+      },
+      comparison: { precision, rule: '999 / 1000 < 1' },
+      total: { precision, rule: '(1 / 3) + (1 / 3) + (1 / 3)' },
+    });
+    const board = engine.getBlackboard();
+    expect(board.get('floor')).toMatchObject({ value: '0' });
+    expect(board.get('ceil')).toMatchObject({ value: '1' });
+    expect(board.get('mean')).toMatchObject({ value: '1.2' });
+    expect(board.get('nested')).toMatchObject({ value: '1.2' });
+    expect(board.get('comparison')).toMatchObject({ value: true });
+    expect(board.get('total')).toMatchObject({ value: '1' });
+  });
+
+  it('averages and cancels large terms without depending on row order', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      input: { value: '9'.repeat(64), precision },
+      square: { rule: 'input * input' },
+      average: { rule: `${FunctionName.Avg}(square, square)` },
+      forward: { rule: `${FunctionName.Sum}(square, square, -square)` },
+      reversed: { rule: `${FunctionName.Sum}(square, -square, square)` },
+      tooLarge: { rule: `${FunctionName.Sum}(square, square)` },
+      items: { collection: { itemSchema: { amount: { precision } } } },
+      filtered: { rule: `${FunctionName.SumIf}(items[*].amount, $item != 0)` },
+    });
+    const board = engine.getBlackboard();
+    const exact = (BigInt('9'.repeat(64)) ** 2n).toString();
+    for (const path of ['average', 'forward', 'reversed']) {
+      expect(board.get(path)).toMatchObject({ value: exact });
+    }
+    expect(board.get('tooLarge')).toMatchObject({ error: { code: ErrorCode.EvalNumericOverflow } });
+
+    engine.batch((dispatch) => {
+      for (const amount of [exact, exact, '-' + exact]) {
+        // Declare large terms as computed row amounts, since writable decimals have a smaller input limit.
+        dispatch({ type: CommandType.AppendItem, path: 'items', payload: { amount: '1' } });
+        const index = engine.getCollectionRows('items').length - 1;
+        dispatch({
+          type: CommandType.PatchMetadata,
+          path: `items[${index}].amount`,
+          payload: { rule: amount.startsWith('-') ? '-square' : 'square' },
+        });
+      }
+    });
+    expect(board.get('filtered')).toMatchObject({ value: exact });
+  });
+
+  it('keeps unary arithmetic and membership in the exact type domain', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      qty: { value: 2, precision: PrecisionMode.Standard },
+      balance: { value: '2', precision },
+      unary: { rule: '-qty', precision },
+      binary: { rule: '0 - qty', precision },
+      items: { collection: { itemSchema: { amount: { precision } } } },
+      hasDecimal: { rule: `${FunctionName.Contains}(items[*].amount, balance)` },
+      hasText: { rule: `${FunctionName.Contains}(items[*].amount, '2')` },
+      count: { rule: `${FunctionName.Count}(items[*].amount)`, precision },
+    });
+    engine.appendItem('items', { amount: '2.00' });
+    const board = engine.getBlackboard();
+    expect(board.get('unary')).toMatchObject({ value: '-2' });
+    expect(board.get('binary')).toMatchObject({ value: '-2' });
+    expect(board.get('hasDecimal')).toMatchObject({ value: true });
+    expect(board.get('hasText')).toMatchObject({ value: false });
+    expect(board.get('count')).toMatchObject({ value: '1' });
+  });
+
   it('compares an exact threshold and preserves equivalent split valuations', () => {
     const engine = new WtEngine();
     engine.compile({
@@ -187,6 +264,43 @@ describe('exact decimal engine', () => {
       'rows[7].label': '1.20',
     });
     expect(legacy.values['rows[7].amount']).toBe(12.34);
+  });
+
+  it('restores legacy values using the nearest concrete collection template', () => {
+    const engine = new WtEngine();
+    const schema = {
+      groups: {
+        collection: {
+          itemSchema: {
+            items: { collection: { itemSchema: { amount: { value: 0 } } } },
+          },
+        },
+      },
+      'groups[7].items': {
+        collection: { itemSchema: { amount: { precision, value: '0' } } },
+      },
+    };
+    engine.compile(schema, { schemaVersion: '3' });
+    const exactPath = 'groups[7].items[2].amount';
+    const standardPath = 'groups[2].items[4].amount';
+    const legacy = {
+      version: 1 as const,
+      schemaVersion: '2',
+      values: { [exactPath]: 12.34, [standardPath]: 4.25 },
+      errors: {},
+      rowKeys: {
+        groups: [
+          { index: 2, key: 'standard-group' },
+          { index: 7, key: 'decimal-group' },
+        ],
+        'groups[7].items': [{ index: 2, key: 'decimal-item' }],
+        'groups[2].items': [{ index: 4, key: 'standard-item' }],
+      },
+    };
+    const migrated = migrateLegacyDecimalState(legacy, schema);
+    engine.importState({ ...migrated, schemaVersion: '3' });
+    expect(engine.exportState().values).toEqual({ [exactPath]: '12.34', [standardPath]: 4.25 });
+    expect(engine.exportState().rowKeys).toEqual(legacy.rowKeys);
   });
 
   it('agrees with integer minor-unit arithmetic across row permutations', () => {

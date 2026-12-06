@@ -49,6 +49,12 @@ export function WtInputField({
   onBlur,
   rest,
 }: WtInputFieldProps) {
+  const clearDraftOnDetach = useCallback(
+    (input: HTMLInputElement | null) => {
+      if (!input) onDraftError?.(undefined);
+    },
+    [onDraftError],
+  );
   const parsed =
     draftOptions && rawDraft !== null ? parseNumericDraft(rawDraft, draftOptions) : null;
   const draftError =

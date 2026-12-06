@@ -7,12 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.0-alpha.1] - 2026-12-06
+## [0.2.0-alpha.1] - 2026-12-07
 
 - Add scoped readiness for live calculations and surface evaluation and visibility failures.
 - Store Decimal inputs and results as canonical strings. Evaluate formulas using exact bounded decimals.
 - Add explicit legacy snapshot migration and text-backed numeric drafts in Angular and React.
 - Migrate the invoice demos and Edge API to the decimal string contract.
+
+- Block finalization on invalid drafts, report unavailable fields, and serialize readiness notifications.
+- Keep exact quotients through explicit rounding and allow bounded cancellation and averages.
+- Resolve concrete nested declarations when migrating snapshots and reuse conditional iteration scope.
 
 ## [0.1.0] - 2026-12-06
 

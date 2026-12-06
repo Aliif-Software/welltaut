@@ -345,7 +345,8 @@ interface FieldVisibilityRule {
   reconstruct tags after import.
 - Decimal inputs normalize before no-op checks or transaction staging. Defaults, append overrides,
   metadata, and restored state use the same parser. `EngineOptions.decimal` bounds input,
-  exponents, scales, and intermediate values. Division uses an explicit scale and rounding mode.
+  exponents, scales, and intermediate values. Quotients retain exact fractions within an
+  expression. Explicit rounding or a boundary determines when a fraction becomes a decimal.
 - Browser controls keep draft text separate from committed values. Decimal and declared integer
   controls share the Core numeric draft parser. An invalid draft blocks adapter form submission.
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item

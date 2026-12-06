@@ -15,7 +15,13 @@ import type { PrecisionMode } from '../core/model';
 import { createEvalRuntimeContext } from '../core/runtime-clock';
 import { wildcardPatternToRegex } from '../graph/dependency-graph';
 import { Ieee754Adapter, NumericMode, type NumericAdapter } from '../precision';
-import { BigDecimal, DecimalArithmetic, DecimalError } from '../precision/big-decimal';
+import {
+  BigDecimal,
+  DecimalArithmetic,
+  DecimalError,
+  isExactNumeric,
+  type ExactNumeric,
+} from '../precision/big-decimal';
 import { decodeValue, encodeValue, type RuntimeValue } from '../precision/decimal-value';
 import type { IPrecisionPolicy } from '../precision/precision-policy';
 import type {
@@ -63,6 +69,8 @@ const EXACT_ITERATORS = new Set<string>([
 ]);
 const EXACT_FUNCTIONS = new Set<string>([
   FunctionName.Decimal,
+  FunctionName.Contains,
+  FunctionName.Len,
   FunctionName.Abs,
   FunctionName.Min,
   FunctionName.Max,
@@ -107,7 +115,7 @@ export class Evaluator implements IEvaluator {
       const result = this.evaluateChecked(ast, context);
       if (!result.ok) return result;
       if (!this.decimal) return { ok: true, value: result.value as EngineValue };
-      const { value, decimal } = encodeValue(result.value);
+      const { value, decimal } = encodeValue(result.value, this.decimal);
       return { ok: true, value, ...(decimal ? { decimal } : {}) };
     } catch (error) {
       if (!(error instanceof DecimalError)) throw error;
@@ -230,9 +238,6 @@ export class Evaluator implements IEvaluator {
 
     switch (node.operator) {
       case '-':
-        if (this.decimal && value instanceof BigDecimal) {
-          return { ok: true, value: this.decimal.negate(value) };
-        }
         if (value === null) {
           return {
             ok: false,
@@ -241,6 +246,9 @@ export class Evaluator implements IEvaluator {
               message: 'Unary minus cannot be applied to null',
             },
           };
+        }
+        if (this.decimal) {
+          return { ok: true, value: this.decimal.negate(this.exactNumber(value)) };
         }
         if (typeof value !== 'number') {
           return {
@@ -344,8 +352,8 @@ export class Evaluator implements IEvaluator {
     }
   }
 
-  private exactNumber(value: RuntimeValue): BigDecimal {
-    if (value instanceof BigDecimal) return value;
+  private exactNumber(value: RuntimeValue): ExactNumeric {
+    if (isExactNumeric(value)) return value;
     if (typeof value === 'number' && Number.isFinite(value) && this.decimal) {
       if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
         throw new DecimalError(ErrorCode.EvalNumericOverflow, 'Cannot promote an unsafe integer');
@@ -356,8 +364,7 @@ export class Evaluator implements IEvaluator {
   }
 
   private exactEquality(left: RuntimeValue, right: RuntimeValue): EvalResult<RuntimeValue> | null {
-    if (!this.decimal || (!(left instanceof BigDecimal) && !(right instanceof BigDecimal)))
-      return null;
+    if (!this.decimal || (!isExactNumeric(left) && !isExactNumeric(right))) return null;
     if (left === null || right === null) return { ok: true, value: false };
     const equal = this.decimal.compare(this.exactNumber(left), this.exactNumber(right)) === 0;
     return { ok: true, value: equal };
@@ -542,12 +549,7 @@ export class Evaluator implements IEvaluator {
 
     const obj = objectResult.value;
 
-    if (
-      obj === null ||
-      typeof obj !== 'object' ||
-      Array.isArray(obj) ||
-      obj instanceof BigDecimal
-    ) {
+    if (obj === null || typeof obj !== 'object' || Array.isArray(obj) || isExactNumeric(obj)) {
       return {
         ok: false,
         error: {
@@ -776,31 +778,45 @@ export class Evaluator implements IEvaluator {
       result = func.evaluate(args, this.runtime);
     }
 
+    if (
+      this.decimal &&
+      result.ok &&
+      typeof result.value === 'number' &&
+      BUILTIN_FUNCTION_NAMES.has(node.callee) &&
+      node.callee !== FunctionName.ToNumber
+    ) {
+      return { ok: true, value: this.exactNumber(result.value) };
+    }
     return result;
   }
 
   private encodeFunctionArgument(name: string, value: RuntimeValue): EngineValue {
-    if (value instanceof BigDecimal) {
-      if (name === FunctionName.Text || name === FunctionName.ToNumber) return value.toString();
+    if (isExactNumeric(value) && this.decimal) {
       if (name === FunctionName.DateAdd) {
-        const count = Number(value.coefficient);
-        if (value.scale === 0 && Number.isSafeInteger(count)) return count;
+        const integer = this.decimal.toInteger(value);
+        const count = Number(integer);
+        if (integer !== null && Number.isSafeInteger(count)) return count;
         throw new DecimalError(
           ErrorCode.EvalInvalidArguments,
           'DATE_ADD requires an integer day offset',
         );
       }
-      if (!BUILTIN_FUNCTION_NAMES.has(name) || name === FunctionName.Count) {
-        return value.toString();
+      if (
+        !BUILTIN_FUNCTION_NAMES.has(name) ||
+        name === FunctionName.Text ||
+        name === FunctionName.ToNumber ||
+        name === FunctionName.Count ||
+        name === FunctionName.IsNull
+      ) {
+        return this.decimal.materialize(value).toString();
       }
-      if (name === FunctionName.IsNull) return value.toString();
       throw new DecimalError(
         ErrorCode.EvalTypeMismatch,
         'Use TEXT to pass a decimal to a text function',
       );
     }
     if (Array.isArray(value)) return value.map((item) => this.encodeFunctionArgument(name, item));
-    return value;
+    return value as EngineValue;
   }
 
   private evaluateExactCall(
@@ -835,24 +851,47 @@ export class Evaluator implements IEvaluator {
       if (typeof text !== 'string') return this.aggregateTypeError(name, text ?? null, 'string');
       return { ok: true, value: arithmetic.parse(text) };
     }
-    if (name === FunctionName.Sum || name === FunctionName.Avg) {
-      let count = 0n;
-      let total = new BigDecimal(0n, 0);
-      for (const item of args.value.flat()) {
-        if (item === null) continue;
-        total = arithmetic.add(total, this.exactNumber(item));
-        count += 1n;
+    if (name === FunctionName.Len) {
+      const value = args.value[0];
+      if (typeof value !== 'string' && !Array.isArray(value)) {
+        return this.aggregateTypeError(name, value ?? null, 'string or array');
       }
-      const value =
-        name === FunctionName.Sum
-          ? total
-          : count === 0n
-            ? null
-            : arithmetic.divide(total, new BigDecimal(count, 0));
-      return { ok: true, value };
+      return { ok: true, value: new BigDecimal(BigInt(value.length), 0) };
+    }
+    if (name === FunctionName.Contains) {
+      const haystack = args.value[0];
+      const needle = args.value[1];
+      if (typeof haystack === 'string' && typeof needle === 'string') {
+        return { ok: true, value: haystack.includes(needle) };
+      }
+      if (!Array.isArray(haystack) || needle === undefined) {
+        return this.aggregateTypeError(
+          name,
+          haystack ?? null,
+          'array or string with a text needle',
+        );
+      }
+      return {
+        ok: true,
+        value: haystack.some((item) => {
+          const itemNumeric = isExactNumeric(item) || typeof item === 'number';
+          const needleNumeric = isExactNumeric(needle) || typeof needle === 'number';
+          if (itemNumeric && needleNumeric) {
+            return arithmetic.compare(this.exactNumber(item), this.exactNumber(needle)) === 0;
+          }
+          return item === needle;
+        }),
+      };
+    }
+    if (name === FunctionName.Sum || name === FunctionName.Avg) {
+      const values: ExactNumeric[] = [];
+      for (const item of args.value.flat()) {
+        if (item !== null) values.push(this.exactNumber(item));
+      }
+      return { ok: true, value: arithmetic.aggregate(values, name === FunctionName.Avg) };
     }
     if (name === FunctionName.Min || name === FunctionName.Max) {
-      let best: BigDecimal | null = null;
+      let best: ExactNumeric | null = null;
       for (const item of args.value.flat()) {
         if (item === null) continue;
         const value = this.exactNumber(item);
@@ -864,10 +903,10 @@ export class Evaluator implements IEvaluator {
     const numbers = args.value.map((item) => this.exactNumber(item));
     const a = numbers[0]!;
     const b = numbers[1]!;
-    let value: BigDecimal;
+    let value: ExactNumeric;
     switch (name) {
       case FunctionName.Abs:
-        value = a.coefficient < 0n ? arithmetic.negate(a) : a;
+        value = arithmetic.absolute(a);
         break;
       case FunctionName.Ceil:
         value = arithmetic.round(a, 0, RoundingMode.Ceil);
@@ -897,9 +936,9 @@ export class Evaluator implements IEvaluator {
   ): EvalResult<RuntimeValue> {
     const digits = this.evaluateChecked(argumentAt(node.args, 1), context);
     if (!digits.ok) return digits;
-    const places = this.exactNumber(digits.value);
-    const scale = Number(places.coefficient);
-    if (places.scale !== 0 || !Number.isSafeInteger(scale)) {
+    const places = arithmetic.toInteger(this.exactNumber(digits.value));
+    const scale = Number(places);
+    if (places === null || !Number.isSafeInteger(scale)) {
       throw new DecimalError(ErrorCode.EvalInvalidArguments, 'ROUND requires an integer scale');
     }
     let mode = arithmetic.roundingMode;
@@ -910,23 +949,7 @@ export class Evaluator implements IEvaluator {
       if (!rounding) throw new DecimalError(ErrorCode.EvalInvalidArguments, 'Invalid ROUND mode');
       mode = rounding;
     }
-    const amount = argumentAt(node.args, 0);
-    if (amount.type === AstNodeType.BinaryExpression && amount.operator === '/') {
-      const left = this.evaluateChecked(amount.left, context);
-      if (!left.ok) return left;
-      const right = this.evaluateChecked(amount.right, context);
-      if (!right.ok) return right;
-      return {
-        ok: true,
-        value: arithmetic.divide(
-          this.exactNumber(left.value),
-          this.exactNumber(right.value),
-          scale,
-          mode,
-        ),
-      };
-    }
-    const value = this.evaluateChecked(amount, context);
+    const value = this.evaluateChecked(argumentAt(node.args, 0), context);
     return value.ok
       ? { ok: true, value: arithmetic.round(this.exactNumber(value.value), scale, mode) }
       : value;
@@ -941,10 +964,11 @@ export class Evaluator implements IEvaluator {
     if (!source.ok) return source;
     const name = node.callee;
     if (!Array.isArray(source.value)) return this.aggregateTypeError(name, source.value, 'array');
-    let total = new BigDecimal(0n, 0);
+    const selectedValues: ExactNumeric[] = [];
+    let count = 0n;
     const scope = createElementIterationScope(context);
     for (const item of source.value) {
-      scope['$item'] = encodeValue(item);
+      scope['$item'] = encodeValue(item, arithmetic);
       const predicate = this.evaluateChecked(argumentAt(node.args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean')
@@ -952,19 +976,26 @@ export class Evaluator implements IEvaluator {
       if (name === FunctionName.All && !predicate.value) return { ok: true, value: false };
       if (!predicate.value) continue;
       if (name === FunctionName.Any) return { ok: true, value: true };
-      if (name === FunctionName.CountIf) total = arithmetic.add(total, new BigDecimal(1n, 0));
+      if (name === FunctionName.CountIf) count += 1n;
       if (name === FunctionName.SumIf) {
         const selected =
           node.args.length === 3
             ? this.evaluateChecked(argumentAt(node.args, 2), scope)
             : { ok: true as const, value: item };
         if (!selected.ok) return selected;
-        total = arithmetic.add(total, this.exactNumber(selected.value));
+        selectedValues.push(this.exactNumber(selected.value));
       }
     }
     return {
       ok: true,
-      value: name === FunctionName.All ? true : name === FunctionName.Any ? false : total,
+      value:
+        name === FunctionName.All
+          ? true
+          : name === FunctionName.Any
+            ? false
+            : name === FunctionName.CountIf
+              ? new BigDecimal(count, 0)
+              : arithmetic.aggregate(selectedValues, false),
     };
   }
 

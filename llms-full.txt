@@ -570,7 +570,8 @@ interface FieldVisibilityRule {
   reconstruct tags after import.
 - Decimal inputs normalize before no-op checks or transaction staging. Defaults, append overrides,
   metadata, and restored state use the same parser. `EngineOptions.decimal` bounds input,
-  exponents, scales, and intermediate values. Division uses an explicit scale and rounding mode.
+  exponents, scales, and intermediate values. Quotients retain exact fractions within an
+  expression. Explicit rounding or a boundary determines when a fraction becomes a decimal.
 - Browser controls keep draft text separate from committed values. Decimal and declared integer
   controls share the Core numeric draft parser. An invalid draft blocks adapter form submission.
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
@@ -832,7 +833,7 @@ validation. Pass the input and output paths for the calculation or omit them for
 Missing requested paths are reported as unavailable. The returned issues carry field paths and
 collection row keys where available. Use `validation.setDraftError(path, message)` to report invalid
 edit text without committing it. A rejected draft blocks scoped readiness and form submission.
-A successful edit, state import, or removal clears the affected draft.  Subscribe with
+A successful edit, state import, or removal clears the affected draft. Subscribe with
 `validation.subscribeToValidationStatus(listener)`. Angular provides
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
 A field slice can expose an `evaluationError` alongside its validation result.
@@ -1131,8 +1132,10 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   as strings and can return text for an explicit `DECIMAL(...)` conversion.
 - `EngineOptions.decimal` configures input digits, scale, intermediate digits, exponent,
   division scale, and rounding mode. Default division scale is 34 and the default rounding
-  mode is half away from zero. `ROUND(a / b, scale[, mode])` rounds the quotient once. The linter
-  reports uses of the default division scale in declared decimal rules.
+  mode is half away from zero. Division and averages keep bounded exact fractions within an
+  expression. Explicit rounding converts the fraction at the requested scale. An unrounded
+  fraction converts at the configured division scale at the expression or JavaScript function
+  boundary. The linter reports division outside explicit rounding in declared decimal rules.
 - A raw `WtSchema` field can declare `precision: PrecisionMode.Decimal` on a decimal input.
   The authoring transform marks number fields for `defaultPrecision`. An explicit
   `PrecisionMode.Standard` opts a field out. Use `canonicalDecimal()` to parse an ASCII value
@@ -1446,7 +1449,9 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
   Standard evaluation uses JavaScript numbers.
 - Default limits are 64 input digits, 36 fractional places, 128 intermediate digits, and
   exponent magnitude 100. `EngineOptions.decimal` can tune these limits within the engine bounds.
-- Division, average, and square root use the configured division scale and rounding mode.
+- Division and average keep bounded fractions until explicit rounding or a value crosses an
+  expression boundary. Unrounded fractions and square roots use the configured division scale
+  and rounding mode.
   Addition, subtraction, multiplication, and comparison use exact intermediates within the limits.
   Exact multiplication that exceeds the scale limit reports an overflow.
 - Explicit rounding should follow the calculation policy. Decimal errors appear in validation
@@ -1528,12 +1533,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.0-alpha.1] - 2026-12-06
+## [0.2.0-alpha.1] - 2026-12-07
 
 - Add scoped readiness for live calculations and surface evaluation and visibility failures.
 - Store Decimal inputs and results as canonical strings. Evaluate formulas using exact bounded decimals.
 - Add explicit legacy snapshot migration and text-backed numeric drafts in Angular and React.
 - Migrate the invoice demos and Edge API to the decimal string contract.
+
+- Block finalization on invalid drafts, report unavailable fields, and serialize readiness notifications.
+- Keep exact quotients through explicit rounding and allow bounded cancellation and averages.
+- Resolve concrete nested declarations when migrating snapshots and reuse conditional iteration scope.
 
 ## [0.1.0] - 2026-12-06
 

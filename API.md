@@ -134,7 +134,7 @@ validation. Pass the input and output paths for the calculation or omit them for
 Missing requested paths are reported as unavailable. The returned issues carry field paths and
 collection row keys where available. Use `validation.setDraftError(path, message)` to report invalid
 edit text without committing it. A rejected draft blocks scoped readiness and form submission.
-A successful edit, state import, or removal clears the affected draft.  Subscribe with
+A successful edit, state import, or removal clears the affected draft. Subscribe with
 `validation.subscribeToValidationStatus(listener)`. Angular provides
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
 A field slice can expose an `evaluationError` alongside its validation result.
@@ -433,8 +433,10 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   as strings and can return text for an explicit `DECIMAL(...)` conversion.
 - `EngineOptions.decimal` configures input digits, scale, intermediate digits, exponent,
   division scale, and rounding mode. Default division scale is 34 and the default rounding
-  mode is half away from zero. `ROUND(a / b, scale[, mode])` rounds the quotient once. The linter
-  reports uses of the default division scale in declared decimal rules.
+  mode is half away from zero. Division and averages keep bounded exact fractions within an
+  expression. Explicit rounding converts the fraction at the requested scale. An unrounded
+  fraction converts at the configured division scale at the expression or JavaScript function
+  boundary. The linter reports division outside explicit rounding in declared decimal rules.
 - A raw `WtSchema` field can declare `precision: PrecisionMode.Decimal` on a decimal input.
   The authoring transform marks number fields for `defaultPrecision`. An explicit
   `PrecisionMode.Standard` opts a field out. Use `canonicalDecimal()` to parse an ASCII value

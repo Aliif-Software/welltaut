@@ -132,6 +132,19 @@ function lintImpureCalls(
   }
 }
 
+const RATIONAL_PRESERVING_CALLS = new Set<string>([
+  FunctionName.If,
+  FunctionName.Coalesce,
+  FunctionName.Abs,
+  FunctionName.Avg,
+  FunctionName.Sum,
+  FunctionName.SumIf,
+  FunctionName.Min,
+  FunctionName.Max,
+  FunctionName.Mod,
+  FunctionName.Power,
+]);
+
 function hasImplicitDecimalDivision(node: ASTNode, rounded = false): boolean {
   switch (node.type) {
     case AstNodeType.BinaryExpression:
@@ -145,7 +158,7 @@ function hasImplicitDecimalDivision(node: ASTNode, rounded = false): boolean {
       return node.args.some((arg, index) =>
         hasImplicitDecimalDivision(
           arg,
-          rounded ||
+          (rounded && RATIONAL_PRESERVING_CALLS.has(node.callee)) ||
             (index === 0 &&
               (node.callee === FunctionName.Round ||
                 node.callee === FunctionName.Floor ||
@@ -183,7 +196,7 @@ function lintPrecisionRound(
         severity: 'warning',
         code: SchemaLintCode.UnroundedDecimalDivision,
         path,
-        message: `Rule at "${path}" relies on the engine decimal division scale`,
+        message: `Rule at "${path}" contains division outside explicit rounding`,
       });
     }
     return;

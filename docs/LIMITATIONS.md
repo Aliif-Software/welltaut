@@ -31,7 +31,9 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
   Standard evaluation uses JavaScript numbers.
 - Default limits are 64 input digits, 36 fractional places, 128 intermediate digits, and
   exponent magnitude 100. `EngineOptions.decimal` can tune these limits within the engine bounds.
-- Division, average, and square root use the configured division scale and rounding mode.
+- Division and average keep bounded fractions until explicit rounding or a value crosses an
+  expression boundary. Unrounded fractions and square roots use the configured division scale
+  and rounding mode.
   Addition, subtraction, multiplication, and comparison use exact intermediates within the limits.
   Exact multiplication that exceeds the scale limit reports an overflow.
 - Explicit rounding should follow the calculation policy. Decimal errors appear in validation

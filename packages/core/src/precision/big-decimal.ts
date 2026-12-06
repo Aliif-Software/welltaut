@@ -49,6 +49,30 @@ export class BigDecimal {
   }
 }
 
+export class DecimalFraction {
+  constructor(
+    readonly numerator: bigint,
+    readonly denominator: bigint,
+  ) {}
+}
+
+export type ExactNumeric = BigDecimal | DecimalFraction;
+
+export function isExactNumeric(value: unknown): value is ExactNumeric {
+  return value instanceof BigDecimal || value instanceof DecimalFraction;
+}
+
+function gcd(left: bigint, right: bigint): bigint {
+  let a = abs(left);
+  let b = abs(right);
+  while (b !== 0n) {
+    const remainder = a % b;
+    a = b;
+    b = remainder;
+  }
+  return a;
+}
+
 function option(name: string, value: number, min: number, max: number): number {
   if (!Number.isSafeInteger(value) || value < min || value > max) {
     throw new RangeError(`${name} must be an integer between ${min} and ${max}`);
@@ -179,61 +203,174 @@ export class DecimalArithmetic {
     ];
   }
 
-  add(left: BigDecimal, right: BigDecimal): BigDecimal {
+  private get fractionLimit(): number {
+    return this.maxIntermediateDigits + this.maxScale * 2;
+  }
+
+  private toFraction(value: ExactNumeric): DecimalFraction {
+    return value instanceof DecimalFraction
+      ? value
+      : new DecimalFraction(value.coefficient, 10n ** BigInt(value.scale));
+  }
+
+  private fraction(
+    numerator: bigint,
+    denominator: bigint,
+    limit = this.fractionLimit,
+  ): ExactNumeric {
+    if (denominator === 0n)
+      throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');
+    if (numerator === 0n) return new BigDecimal(0n, 0);
+    const common = gcd(numerator, denominator);
+    let reducedNumerator = numerator / common;
+    let reducedDenominator = denominator / common;
+    if (reducedDenominator < 0n) {
+      reducedNumerator = -reducedNumerator;
+      reducedDenominator = -reducedDenominator;
+    }
+    if (digits(reducedNumerator) > limit || digits(reducedDenominator) > limit) overflow();
+    return new DecimalFraction(reducedNumerator, reducedDenominator);
+  }
+
+  private addFractions(left: ExactNumeric, right: ExactNumeric, limit: number): ExactNumeric {
+    const a = this.toFraction(left);
+    const b = this.toFraction(right);
+    const common = gcd(a.denominator, b.denominator);
+    return this.fraction(
+      a.numerator * (b.denominator / common) + b.numerator * (a.denominator / common),
+      (a.denominator / common) * b.denominator,
+      limit,
+    );
+  }
+
+  add(left: ExactNumeric, right: ExactNumeric): ExactNumeric {
+    if (left instanceof DecimalFraction || right instanceof DecimalFraction) {
+      return this.addFractions(left, right, this.fractionLimit);
+    }
     const [a, b, scale] = this.align(left, right);
     return this.result(a + b, scale);
   }
 
-  negate(value: BigDecimal): BigDecimal {
-    return new BigDecimal(-value.coefficient, value.scale);
+  negate(value: ExactNumeric): ExactNumeric {
+    return value instanceof DecimalFraction
+      ? new DecimalFraction(-value.numerator, value.denominator)
+      : new BigDecimal(-value.coefficient, value.scale);
   }
 
-  subtract(left: BigDecimal, right: BigDecimal): BigDecimal {
+  absolute(value: ExactNumeric): ExactNumeric {
+    return this.compare(value, new BigDecimal(0n, 0)) < 0 ? this.negate(value) : value;
+  }
+
+  toInteger(value: ExactNumeric): bigint | null {
+    if (value instanceof DecimalFraction) {
+      return value.denominator === 1n ? value.numerator : null;
+    }
+    return value.scale === 0 ? value.coefficient : null;
+  }
+
+  subtract(left: ExactNumeric, right: ExactNumeric): ExactNumeric {
     return this.add(left, this.negate(right));
   }
 
-  multiply(left: BigDecimal, right: BigDecimal): BigDecimal {
+  multiply(left: ExactNumeric, right: ExactNumeric): ExactNumeric {
+    if (left instanceof DecimalFraction || right instanceof DecimalFraction) {
+      const a = this.toFraction(left);
+      const b = this.toFraction(right);
+      return this.fraction(a.numerator * b.numerator, a.denominator * b.denominator);
+    }
     if (left.coefficient === 0n || right.coefficient === 0n) return new BigDecimal(0n, 0);
     const scale = left.scale + right.scale;
     if (
       digits(left.coefficient) + digits(right.coefficient) - 1 >
       this.maxIntermediateDigits + scale
-    ) {
+    )
       overflow();
-    }
     return this.result(left.coefficient * right.coefficient, scale);
   }
 
-  divide(
-    left: BigDecimal,
-    right: BigDecimal,
-    scale = this.divisionScale,
-    mode = this.roundingMode,
-  ): BigDecimal {
-    if (right.coefficient === 0n)
-      throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');
-    this.checkRoundScale(scale);
-    const places = scale + right.scale - left.scale;
-    const workingLimit = this.maxIntermediateDigits + this.maxScale * 2;
-    const numerator = this.shift(left.coefficient, Math.max(0, places), workingLimit);
-    const denominator = this.shift(right.coefficient, Math.max(0, -places), workingLimit);
-    return this.result(roundQuotient(numerator, denominator, mode), scale);
+  divide(left: ExactNumeric, right: ExactNumeric): ExactNumeric {
+    const a = this.toFraction(left);
+    const b = this.toFraction(right);
+    return this.fraction(a.numerator * b.denominator, a.denominator * b.numerator);
   }
 
-  compare(left: BigDecimal, right: BigDecimal): number {
+  aggregate(values: readonly ExactNumeric[], average: boolean): ExactNumeric | null {
+    if (average && values.length === 0) return null;
+    // Summing n bounded terms needs at most log10(n) extra coefficient digits.
+    const allowance = String(values.length).length;
+    let coefficient = 0n;
+    let scale = 0;
+    let fraction: ExactNumeric | undefined;
+    for (const value of values) {
+      if (fraction !== undefined || value instanceof DecimalFraction) {
+        fraction = this.addFractions(
+          fraction ?? new BigDecimal(coefficient, scale),
+          value,
+          this.fractionLimit + allowance,
+        );
+      } else if (scale >= value.scale) {
+        coefficient += this.shift(
+          value.coefficient,
+          scale - value.scale,
+          this.maxIntermediateDigits + this.maxScale + allowance,
+        );
+      } else {
+        coefficient =
+          this.shift(
+            coefficient,
+            value.scale - scale,
+            this.maxIntermediateDigits + this.maxScale + allowance,
+          ) + value.coefficient;
+        scale = value.scale;
+      }
+    }
+    if (average) {
+      const total = this.toFraction(fraction ?? new BigDecimal(coefficient, scale));
+      return this.fraction(total.numerator, total.denominator * BigInt(values.length));
+    }
+    return fraction ?? this.result(coefficient, scale);
+  }
+
+  compare(left: ExactNumeric, right: ExactNumeric): number {
+    if (left instanceof DecimalFraction || right instanceof DecimalFraction) {
+      const a = this.toFraction(left);
+      const b = this.toFraction(right);
+      const difference = a.numerator * b.denominator - b.numerator * a.denominator;
+      return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+    }
     const [a, b] = this.align(left, right, this.maxIntermediateDigits + this.maxScale);
     return a < b ? -1 : a > b ? 1 : 0;
   }
 
-  mod(left: BigDecimal, right: BigDecimal): BigDecimal {
+  mod(left: ExactNumeric, right: ExactNumeric): ExactNumeric {
+    if (left instanceof DecimalFraction || right instanceof DecimalFraction) {
+      const a = this.toFraction(left);
+      const b = this.toFraction(right);
+      if (b.numerator === 0n)
+        throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');
+      return this.fraction(
+        (a.numerator * b.denominator) % (b.numerator * a.denominator),
+        a.denominator * b.denominator,
+      );
+    }
     if (right.coefficient === 0n)
       throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');
-    const [a, b, scale] = this.align(left, right);
+    const [a, b, scale] = this.align(left, right, this.maxIntermediateDigits + this.maxScale);
     return this.result(a % b, scale);
   }
 
-  round(value: BigDecimal, scale: number, mode = this.roundingMode): BigDecimal {
+  materialize(value: ExactNumeric): BigDecimal {
+    return value instanceof BigDecimal ? value : this.round(value, this.divisionScale);
+  }
+
+  round(value: ExactNumeric, scale: number, mode = this.roundingMode): BigDecimal {
     this.checkRoundScale(scale);
+    if (value instanceof DecimalFraction) {
+      const limit = this.fractionLimit + this.maxScale;
+      const numerator = this.shift(value.numerator, Math.max(0, scale), limit);
+      const denominator = this.shift(value.denominator, Math.max(0, -scale), limit);
+      return this.result(roundQuotient(numerator, denominator, mode), scale);
+    }
     if (scale >= value.scale) return value;
     return this.result(
       roundQuotient(value.coefficient, 10n ** BigInt(value.scale - scale), mode),
@@ -245,32 +382,32 @@ export class DecimalArithmetic {
     if (!Number.isSafeInteger(scale) || scale < -this.maxScale || scale > this.maxScale) overflow();
   }
 
-  power(base: BigDecimal, exponent: BigDecimal): BigDecimal {
-    if (exponent.scale !== 0)
+  power(base: ExactNumeric, exponent: ExactNumeric): ExactNumeric {
+    const integer = this.toInteger(exponent);
+    if (integer === null)
       throw new DecimalError(ErrorCode.EvalInvalidArguments, 'POWER requires an integer exponent');
-    if (abs(exponent.coefficient) > BigInt(this.maxExponent)) overflow();
-    let count = abs(exponent.coefficient);
+    if (abs(integer) > BigInt(this.maxExponent)) overflow();
+    let count = abs(integer);
     let factor = base;
-    let total = new BigDecimal(1n, 0);
+    let total: ExactNumeric = new BigDecimal(1n, 0);
     while (count > 0n) {
       if (count % 2n !== 0n) total = this.multiply(total, factor);
       count /= 2n;
       if (count > 0n) factor = this.multiply(factor, factor);
     }
-    return exponent.coefficient < 0n ? this.divide(new BigDecimal(1n, 0), total) : total;
+    return integer < 0n ? this.divide(new BigDecimal(1n, 0), total) : total;
   }
 
-  sqrt(value: BigDecimal): BigDecimal {
-    if (value.coefficient < 0n)
+  sqrt(value: ExactNumeric): BigDecimal {
+    const fraction = this.toFraction(value);
+    if (fraction.numerator < 0n)
       throw new DecimalError(ErrorCode.EvalInvalidArguments, 'SQRT requires a non-negative value');
-    if (value.coefficient === 0n) return value;
-    const places = this.divisionScale * 2 - value.scale;
     const numerator = this.shift(
-      value.coefficient,
-      Math.max(0, places),
-      this.maxIntermediateDigits + this.maxScale * 2,
+      fraction.numerator,
+      this.divisionScale * 2,
+      this.fractionLimit + this.maxScale * 2,
     );
-    const denominator = 10n ** BigInt(Math.max(0, -places));
+    const denominator = fraction.denominator;
     const scaled = numerator / denominator;
     let estimate = 1n << BigInt(Math.ceil(scaled.toString(2).length / 2));
     while (estimate > 0n) {

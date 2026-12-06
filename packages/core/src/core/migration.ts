@@ -1,10 +1,10 @@
 import { ErrorCode } from '../constants';
 import { DecimalArithmetic, type DecimalOptions } from '../precision/big-decimal';
 import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
+import { resolveWildcardTemplateField } from './engine-evaluation';
 import { WtProtocolError } from './errors';
 import {
   type PrecisionMode,
-  type WtField,
   type WtSchema,
   type EngineValue,
   type ExportedEngineState,
@@ -170,7 +170,9 @@ export function migrateLegacyDecimalState(
   const next = cloneState(state);
   const arithmetic = new DecimalArithmetic(options?.decimal);
   for (const [path, value] of Object.entries(next.values)) {
-    const field = resolveSnapshotField(schema, path);
+    const field = Object.hasOwn(schema, path)
+      ? schema[path]
+      : resolveWildcardTemplateField(schema, path);
     if (!isDecimalInput(field, options?.defaultPrecision)) continue;
     const candidate = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
     setOwnProperty(
@@ -180,17 +182,6 @@ export function migrateLegacyDecimalState(
     );
   }
   return next;
-}
-
-function resolveSnapshotField(schema: Readonly<WtSchema>, path: string): WtField | undefined {
-  if (Object.hasOwn(schema, path)) return schema[path];
-  const index = /\[\d+\]\./.exec(path);
-  if (!index) return undefined;
-  const root = path.slice(0, index.index);
-  const field = Object.hasOwn(schema, root) ? schema[root] : undefined;
-  return field?.collection
-    ? resolveSnapshotField(field.collection.itemSchema, path.slice(index.index + index[0].length))
-    : undefined;
 }
 
 function cloneState(state: ExportedEngineState): ExportedEngineState {

@@ -113,7 +113,7 @@ function walkItemSchemaField(
 }
 
 function findWildcardTemplateField(
-  schema: WtSchema,
+  schema: Readonly<WtSchema>,
   path: string,
   predicate: (templateField: WtField) => boolean,
 ): WtField | undefined {
@@ -137,7 +137,10 @@ function findWildcardTemplateField(
   return undefined;
 }
 
-export function resolveWildcardTemplateField(schema: WtSchema, path: string): WtField | undefined {
+export function resolveWildcardTemplateField(
+  schema: Readonly<WtSchema>,
+  path: string,
+): WtField | undefined {
   return findWildcardTemplateField(schema, path, () => true);
 }
 
