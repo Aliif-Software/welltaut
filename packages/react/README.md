@@ -46,6 +46,7 @@ export function PriceCalculator() {
 ```
 
 - `useWtEngine(initialSchema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose both `engine` (`WtEngine`) and `validation` (`WtValidation`).
+- `plugins` and `registerPlugin()` accept `WtPluginInput` (`WtPlugin | (() => WtPlugin)`). Pass plugin factories (`() => WtPlugin`) whenever `engineOptions` may change at runtime so each replacement engine owns isolated plugin state; swapping `engineOptions` with raw `WtPlugin` instances throws `WtProtocolError` (`ErrorCode.InvalidCommand`).
 - `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) and custom extensions apply before `compile()` freezes the function registry. Imperative `wt.registerFunction()` is also available before `compile()`.
 - `useWtEngine()` initializes owned `WtEngine` and `WtValidation` synchronously on first render and SSR, manages store subscriptions and microtask-deferred unmount teardown through `useSyncExternalStore`, and runs subsequent prop-driven `schema` / `options` / `engineOptions` updates and superseded-engine disposal inside a commit-phase `useEffect`.
 - Owned instances are destroyed on real unmount (`plugin.onDestroy()` and attached `AsyncValidationSource.destroy()`), while preserving state across React `<StrictMode>` and React 19 `<Activity mode="hidden">`.

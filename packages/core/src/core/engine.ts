@@ -42,6 +42,8 @@ import {
   type EngineInternalHost,
   type EngineLifecycleObserver,
   type EngineWithInternalHost,
+  safeLogError,
+  safeLogWarn,
 } from './engine-internal';
 import {
   type EngineStateBackup,
@@ -473,7 +475,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         try {
           plugin.onCompile(this.getSchema(), this.readonlyView);
         } catch (error) {
-          this.logger.error?.('Plugin onCompile error:', error);
+          safeLogError(this.logger, 'Plugin onCompile error:', error);
         }
       }
     }
@@ -481,7 +483,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       try {
         listener();
       } catch (error) {
-        this.logger.error?.('Compile listener error:', error);
+        safeLogError(this.logger, 'Compile listener error:', error);
       }
     }
   }
@@ -691,7 +693,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       try {
         this.onTraceFn(traceEvent);
       } catch (traceError) {
-        this.logger.error?.('Evaluation trace listener error:', traceError);
+        safeLogError(this.logger, 'Evaluation trace listener error:', traceError);
       }
     }
     if (frame.importedState) {
@@ -755,7 +757,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private applyWithDerivations(command: ActionCommand, depth: number = 0): void {
     this.assertValidCommand(command);
     this.applyCommandWithRecomputation(command);
-    if (!this.readonlyView) return;
+    if (this.plugins.length === 0 || !this.readonlyView) return;
     const derivedCommands: ActionCommand[] = [];
     for (const plugin of this.plugins) {
       const derived = plugin.deriveCommands?.(command, this.readonlyView);
@@ -794,7 +796,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   registerPlugin(plugin: WtPlugin): void {
     if (this.compiled) {
-      this.logger.warn?.('Registering plugin after compile() may miss initial state');
+      safeLogWarn(this.logger, 'Registering plugin after compile() may miss initial state');
     }
     if (!this.readonlyView) {
       const checkCompiled = (): boolean => this.isCompiled();
@@ -810,17 +812,25 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         explain: (path: string) => this.explain(path),
       };
     }
-    this.plugins.push(plugin);
     plugin.init(this.readonlyView);
+    this.plugins.push(plugin);
   }
 
   destroy(): void {
     for (const observer of Array.from(this.lifecycleObservers)) {
-      observer.onDestroy?.();
+      try {
+        observer.onDestroy?.();
+      } catch (error) {
+        safeLogError(this.logger, 'Lifecycle observer onDestroy error:', error);
+      }
     }
     this.lifecycleObservers.clear();
-    for (const plugin of this.plugins) {
-      plugin.onDestroy();
+    for (const plugin of Array.from(this.plugins)) {
+      try {
+        plugin.onDestroy();
+      } catch (error) {
+        safeLogError(this.logger, 'Plugin onDestroy error:', error);
+      }
     }
     this.plugins = [];
     this.readonlyView = null;
@@ -1254,7 +1264,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         } catch (error) {
           this.queuedCommands.length = queueLenBefore;
           this.queuedDispatchCount = countBefore;
-          this.logger.error?.('Plugin afterTransaction error:', error);
+          safeLogError(this.logger, 'Plugin afterTransaction error:', error);
         }
       }
       for (const listener of Array.from(this.listeners)) {
@@ -1265,7 +1275,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         } catch (error) {
           this.queuedCommands.length = queueLenBefore;
           this.queuedDispatchCount = countBefore;
-          this.logger.error?.('ChangeSet listener error:', error);
+          safeLogError(this.logger, 'ChangeSet listener error:', error);
         }
       }
     } finally {
@@ -1280,7 +1290,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
               this.dispatch(command);
             } catch (error) {
               this.queuedCommands.length = 0;
-              this.logger.error?.('Queued reentrant dispatch error:', error);
+              safeLogError(this.logger, 'Queued reentrant dispatch error:', error);
             }
           }
         } finally {

@@ -1,6 +1,10 @@
 import { ErrorCode, ValidationRuleName } from '../constants';
 import type { WtEngine } from '../core/engine';
-import { type EngineInternalHost, getEngineInternalHost } from '../core/engine-internal';
+import {
+  type EngineInternalHost,
+  getEngineInternalHost,
+  safeLogError,
+} from '../core/engine-internal';
 import { WtProtocolError } from '../core/errors';
 import type { ChangeSet, WtField, WtSchema, EngineValue, EvalError } from '../core/model';
 import { canonicalizeItemDependencies, isRuntimeScopedBinding } from '../core/schema-validator';
@@ -870,7 +874,7 @@ export class WtValidation {
       try {
         listener(results);
       } catch (error) {
-        logger.error?.('Validation listener error:', error);
+        safeLogError(logger, 'Validation listener error:', error);
       }
     }
   }

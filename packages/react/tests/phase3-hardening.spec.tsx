@@ -6,12 +6,15 @@ import {
   CommandOrigin,
   CommandType,
   EngineHistory,
+  ErrorCode,
   HiddenValueBehavior,
   PrecisionMode,
   ValidationRuleName,
   WtEngine,
+  WtProtocolError,
   type AuthoringSchema,
   type WtPlugin,
+  type WtPluginFactory,
 } from '@welltaut/core';
 import { StrictMode, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -609,11 +612,19 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
         sum: { type: 'computed', rule: 'a + b' },
       },
     };
-    const onDestroy = vi.fn();
-    const plugin: WtPlugin = {
-      name: 'opts-probe',
-      init: () => {},
-      onDestroy,
+    const resources: Array<{ active: boolean }> = [];
+    const pluginFactory: WtPluginFactory = () => {
+      const resource = { active: false };
+      resources.push(resource);
+      return {
+        name: `opts-probe-${resources.length}`,
+        init: () => {
+          resource.active = true;
+        },
+        onDestroy: () => {
+          resource.active = false;
+        },
+      };
     };
 
     const apiRef: { current: UseWtEngineResult | null } = { current: null };
@@ -633,12 +644,14 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
         options={{
           schemaVersion: '1.0',
           engineOptions: { defaultPrecision: PrecisionMode.Standard },
-          plugins: [plugin],
+          plugins: [pluginFactory],
         }}
       />,
     );
     expect(screen.getByTestId('ver').textContent).toBe('1.0');
     expect(Number(screen.getByTestId('sum').textContent)).not.toBe(0.3);
+    expect(resources).toHaveLength(1);
+    expect(resources[0]?.active).toBe(true);
 
     // Mutate value, then re-render with a fresh structurally identical options literal
     act(() => {
@@ -649,12 +662,13 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
         options={{
           schemaVersion: '1.0',
           engineOptions: { defaultPrecision: PrecisionMode.Standard },
-          plugins: [plugin],
+          plugins: [pluginFactory],
         }}
       />,
     );
     expect(apiRef.current?.getValue('a')).toBe(5);
-    expect(onDestroy).not.toHaveBeenCalled();
+    expect(resources).toHaveLength(1);
+    expect(resources[0]?.active).toBe(true);
 
     // Changing compile option schemaVersion recompiles the live engine without destroying it
     rerender(
@@ -662,31 +676,34 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
         options={{
           schemaVersion: '1.5',
           engineOptions: { defaultPrecision: PrecisionMode.Standard },
-          plugins: [plugin],
+          plugins: [pluginFactory],
         }}
       />,
     );
     await flushMicrotasks();
     expect(screen.getByTestId('ver').textContent).toBe('1.5');
-    expect(onDestroy).not.toHaveBeenCalled();
+    expect(resources).toHaveLength(1);
+    expect(resources[0]?.active).toBe(true);
 
-    // Changing engineOptions.defaultPrecision swaps to a new Decimal engine and destroys the old one
+    // Changing engineOptions.defaultPrecision creates a distinct resource and destroys only the old one
     rerender(
       <OptionsHarness
         options={{
           schemaVersion: '1.5',
           engineOptions: { defaultPrecision: PrecisionMode.Decimal },
-          plugins: [plugin],
+          plugins: [pluginFactory],
         }}
       />,
     );
     await flushMicrotasks();
     expect(screen.getByTestId('sum').textContent).toBe('0.3');
-    expect(onDestroy).toHaveBeenCalledTimes(1);
+    expect(resources).toHaveLength(2);
+    expect(resources[0]?.active).toBe(false);
+    expect(resources[1]?.active).toBe(true);
 
     unmount();
     await flushMicrotasks();
-    expect(onDestroy).toHaveBeenCalledTimes(2);
+    expect(resources[1]?.active).toBe(false);
   });
 
   it('registers plugins and validators before compile in api.compile(), keeps uiSchema when onCompile throws, and swaps engineOptions cleanly under StrictMode', async () => {
@@ -774,12 +791,20 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     expect(activeApi.resolveUiField('code')?.ui?.label).toBe('Code v2');
     warnSpy.mockRestore();
 
-    // engineOptions swap under <StrictMode> stays clean (commit-phase swap, exact destroy count)
-    const strictDestroy = vi.fn();
-    const strictPlugin: WtPlugin = {
-      name: 'strict-swap-probe',
-      init: () => {},
-      onDestroy: strictDestroy,
+    // engineOptions swap under <StrictMode> stays clean with per-engine plugin factory ownership
+    const strictResources: Array<{ active: boolean }> = [];
+    const strictPluginFactory: WtPluginFactory = () => {
+      const resource = { active: false };
+      strictResources.push(resource);
+      return {
+        name: `strict-swap-probe-${strictResources.length}`,
+        init: () => {
+          resource.active = true;
+        },
+        onDestroy: () => {
+          resource.active = false;
+        },
+      };
     };
     const strictSchema: AuthoringSchema = {
       version: '1.0',
@@ -792,7 +817,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     function StrictSwap({ precision }: { precision: PrecisionMode }) {
       const wt = useWtEngine(strictSchema, {
         engineOptions: { defaultPrecision: precision },
-        plugins: [strictPlugin],
+        plugins: [strictPluginFactory],
       });
       return <span data-testid="strict-sum">{String(wt.getValue('sum'))}</span>;
     }
@@ -802,7 +827,8 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
         <StrictSwap precision={PrecisionMode.Standard} />
       </StrictMode>,
     );
-    expect(strictDestroy).toHaveBeenCalledTimes(0);
+    expect(strictResources).toHaveLength(1);
+    expect(strictResources[0]?.active).toBe(true);
 
     strictView.rerender(
       <StrictMode>
@@ -810,10 +836,54 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       </StrictMode>,
     );
     expect(screen.getByTestId('strict-sum').textContent).toBe('0.3');
-    expect(strictDestroy).toHaveBeenCalledTimes(1);
+    expect(strictResources).toHaveLength(2);
+    expect(strictResources[0]?.active).toBe(false);
+    expect(strictResources[1]?.active).toBe(true);
 
     strictView.unmount();
     await flushMicrotasks();
-    expect(strictDestroy).toHaveBeenCalledTimes(2);
+    expect(strictResources[1]?.active).toBe(false);
+  });
+
+  it('rejects engineOptions replacement when a raw WtPlugin instance is supplied without destroying the live resource', () => {
+    const resource = { active: false };
+    const rawPlugin: WtPlugin = {
+      name: 'raw-react-plugin',
+      init: () => {
+        resource.active = true;
+      },
+      onDestroy: () => {
+        resource.active = false;
+      },
+    };
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: { x: { type: 'number', value: 1 } },
+    };
+    function RawHarness({ precision }: { precision: PrecisionMode }) {
+      const wt = useWtEngine(schema, {
+        engineOptions: { defaultPrecision: precision },
+        plugins: [rawPlugin],
+      });
+      return <span>{String(wt.getValue('x'))}</span>;
+    }
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const view = render(<RawHarness precision={PrecisionMode.Standard} />);
+      expect(resource.active).toBe(true);
+
+      let caught: unknown;
+      try {
+        view.rerender(<RawHarness precision={PrecisionMode.Decimal} />);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(WtProtocolError);
+      expect((caught as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
+      expect(resource.active).toBe(true);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

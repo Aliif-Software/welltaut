@@ -770,12 +770,18 @@ describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', 
       value: 'ad-hoc',
     });
 
-    // Trigger a failed recompile forcing full backup restoration via restoreEngineStateBackup()
-    expect(() =>
+    // Trigger a post-clearState() cycle failure so restoreEngineStateBackup() actually runs
+    let cycleErr: unknown;
+    try {
       engine.compile({
-        broken: { rule: 'nonexistentDep + 1' },
-      }),
-    ).toThrow(WtProtocolError);
+        a: { rule: 'b + 1' },
+        b: { rule: 'a + 1' },
+      });
+    } catch (error) {
+      cycleErr = error;
+    }
+    expect(cycleErr).toBeInstanceOf(WtProtocolError);
+    expect((cycleErr as WtProtocolError).code).toBe(ErrorCode.CompileCycleDetected);
     expect(engine.getBlackboard().get('items[0].extraNote')).toEqual({
       kind: 'value',
       value: 'ad-hoc',
@@ -785,5 +791,94 @@ describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', 
     engine.removeItem('items', 0);
     expect(Object.hasOwn(engine.getSchema(), 'items[0].extraNote')).toBe(false);
     expect(engine.getBlackboard().get('items[0].extraNote')).toBeUndefined();
+  });
+
+  it('isolates throwing custom loggers, skips failed plugin.init() registrations, and isolates plugin.onDestroy()', () => {
+    // (a) Throwing logger.error() during failing plugin.onCompile() and compileListener must not throw
+    const badLoggerEngine = new WtEngine({
+      logger: {
+        error: () => {
+          throw new Error('logger error boom');
+        },
+        warn: () => {
+          throw new Error('logger warn boom');
+        },
+      },
+    });
+    const survivingListener = vi.fn();
+    badLoggerEngine.registerPlugin({
+      name: 'bad-on-compile',
+      init: () => {},
+      onCompile: () => {
+        throw new Error('onCompile boom');
+      },
+      onDestroy: () => {},
+    });
+    badLoggerEngine.subscribeToCompiles(() => {
+      throw new Error('listener boom');
+    });
+    badLoggerEngine.subscribeToCompiles(survivingListener);
+    expect(() => badLoggerEngine.compile({ a: { value: 5 } })).not.toThrow();
+    expect(survivingListener).toHaveBeenCalledTimes(1);
+    expect(badLoggerEngine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 5 });
+
+    // (b) Plugin whose init() throws is NOT registered and never receives later lifecycle callbacks
+    const onCompile = vi.fn();
+    const deriveCommands = vi.fn(() => []);
+    const afterTransaction = vi.fn();
+    const onDestroy = vi.fn();
+    const engine = new WtEngine({ logger: {} });
+    expect(() =>
+      engine.registerPlugin({
+        name: 'bad-init',
+        init: () => {
+          throw new Error('init boom');
+        },
+        onCompile,
+        deriveCommands,
+        afterTransaction,
+        onDestroy,
+      }),
+    ).toThrow('init boom');
+
+    engine.compile({ x: { value: 1 } });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'x',
+      payload: 2,
+      origin: CommandOrigin.User,
+    });
+    engine.destroy();
+    expect(onCompile).not.toHaveBeenCalled();
+    expect(deriveCommands).not.toHaveBeenCalled();
+    expect(afterTransaction).not.toHaveBeenCalled();
+    expect(onDestroy).not.toHaveBeenCalled();
+
+    // (c) Throwing plugin.onDestroy() still destroys remaining plugins and resets engine state
+    const secondDestroy = vi.fn();
+    const destroyErrors: unknown[][] = [];
+    const destroyEngine = new WtEngine({
+      logger: {
+        error: (...args: unknown[]) => destroyErrors.push(args),
+      },
+    });
+    destroyEngine.registerPlugin({
+      name: 'bad-destroy',
+      init: () => {},
+      onDestroy: () => {
+        throw new Error('destroy boom');
+      },
+    });
+    destroyEngine.registerPlugin({
+      name: 'good-destroy',
+      init: () => {},
+      onDestroy: secondDestroy,
+    });
+    destroyEngine.compile({ z: { value: 99 } });
+    expect(() => destroyEngine.destroy()).not.toThrow();
+    expect(secondDestroy).toHaveBeenCalledTimes(1);
+    expect(destroyErrors.some((args) => args[0] === 'Plugin onDestroy error:')).toBe(true);
+    expect(destroyEngine.isCompiled()).toBe(false);
+    expect(destroyEngine.getBlackboard().get('z')).toBeUndefined();
   });
 });

@@ -2,6 +2,8 @@ export { useWtEngine, useEngineVersion } from './use-wt-engine';
 export { subscribeEngine, getEngineSnapshot } from './engine-version';
 export type {
   WtFunctionRegistration,
+  WtPluginFactory,
+  WtPluginInput,
   UseWtEngineOptions,
   UseWtEngineResult,
 } from './use-wt-engine';

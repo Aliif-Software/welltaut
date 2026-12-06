@@ -8,10 +8,16 @@ import {
 } from '@angular/core';
 import {
   AsyncValidationService,
+  CommandOrigin,
+  CommandType,
+  ErrorCode,
+  FieldMetadataKey,
   PrecisionMode,
   ValidationRuleName,
+  WtProtocolError,
   type ValidationSummary,
   type WtPlugin,
+  type WtPluginFactory,
 } from '@welltaut/core';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -439,40 +445,105 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
     expect(historyService.undo()).toBe(false);
   });
 
-  it('recovers a live engine when plugin.init() throws during an engineOptions replacement compile', () => {
-    const service = new WtEngineService();
-    let initCalls = 0;
-    const flakyPlugin: WtPlugin = {
-      name: 'flaky-init',
-      init: () => {
-        initCalls += 1;
-        if (initCalls === 2) {
-          throw new Error('init boom on replacement');
-        }
-      },
-      onDestroy: () => {},
+  it('preserves exact engine identity, PATCH_METADATA rules, and live plugin resources on failed factory replacement, rejects raw plugins, and swaps stateful factories losslessly', () => {
+    const resources: Array<{ readonly id: number; active: boolean }> = [];
+    let shouldFailInit = false;
+    const pluginFactory: WtPluginFactory = () => {
+      const resource = { id: resources.length + 1, active: false };
+      resources.push(resource);
+      return {
+        name: `stateful-${resource.id}`,
+        init: () => {
+          if (shouldFailInit) {
+            throw new Error('init boom on candidate');
+          }
+          resource.active = true;
+        },
+        onDestroy: () => {
+          resource.active = false;
+        },
+      };
     };
+
     const schemaV1: NgWtSchema = {
       version: '1.0',
-      fields: { amount: { type: WtFieldType.Number, value: 10 } },
+      fields: {
+        base: { type: WtFieldType.Number, value: 1 },
+        calc: { type: WtFieldType.Computed, rule: 'base * 2' },
+      },
     };
     const schemaV2: NgWtSchema = {
       version: '2.0',
-      fields: { amount: { type: WtFieldType.Number, value: 99 } },
+      fields: {
+        a: { type: WtFieldType.Number, value: 0.1 },
+        b: { type: WtFieldType.Number, value: 0.2 },
+        sum: { type: WtFieldType.Computed, rule: 'a + b' },
+      },
     };
 
-    service.registerPlugin(flakyPlugin);
+    const service = new WtEngineService();
+    service.registerPlugin(pluginFactory);
     service.compile(schemaV1, { engineOptions: { defaultPrecision: PrecisionMode.Standard } });
-    service.setValue('amount', 42);
+    const prevEngine = service.getEngine();
+    expect(prevEngine).not.toBeNull();
+    expect(resources[0]?.active).toBe(true);
 
+    // Mutate runtime rule via PATCH_METADATA (calc becomes 10 instead of 2)
+    service.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'calc',
+      payload: { [FieldMetadataKey.Rule]: 'base * 10' },
+      origin: CommandOrigin.System,
+    });
+    expect(service.getValue('calc')).toBe(10);
+
+    const compileListener = vi.fn();
+    service.onCompile(compileListener);
+
+    // Failed candidate init() must preserve exact live engine, patched rule, and resource
+    shouldFailInit = true;
     expect(() =>
       service.compile(schemaV2, { engineOptions: { defaultPrecision: PrecisionMode.Decimal } }),
-    ).toThrow('init boom on replacement');
+    ).toThrow('init boom on candidate');
+    expect(service.getEngine()).toBe(prevEngine);
+    expect(service.getValue('calc')).toBe(10);
+    expect(compileListener).not.toHaveBeenCalled();
+    expect(resources[0]?.active).toBe(true);
+    expect(resources[1]?.active).toBe(false);
 
-    expect(service.getEngine()).not.toBeNull();
-    expect(service.isCompiled()).toBe(true);
-    expect(service.getValue('amount')).toBe(42);
-    expect(service.getCompiledSourceSchema()).toBe(schemaV1);
+    // Successful replacement creates distinct active resource and destroys only the old one
+    shouldFailInit = false;
+    service.compile(schemaV2, { engineOptions: { defaultPrecision: PrecisionMode.Decimal } });
+    expect(service.getEngine()).not.toBe(prevEngine);
+    expect(service.getValue('sum')).toBe(0.3);
+    expect(compileListener).toHaveBeenCalledTimes(1);
+    expect(resources[0]?.active).toBe(false);
+    expect(resources[2]?.active).toBe(true);
+
+    // Raw WtPlugin instance blocks live engineOptions replacement with InvalidCommand
+    const rawResource = { active: false };
+    const rawService = new WtEngineService();
+    rawService.registerPlugin({
+      name: 'raw-plugin',
+      init: () => {
+        rawResource.active = true;
+      },
+      onDestroy: () => {
+        rawResource.active = false;
+      },
+    });
+    rawService.compile(schemaV1, { engineOptions: { defaultPrecision: PrecisionMode.Standard } });
+    const rawEngineBefore = rawService.getEngine();
+    let caught: unknown;
+    try {
+      rawService.compile(schemaV2, { engineOptions: { defaultPrecision: PrecisionMode.Decimal } });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(WtProtocolError);
+    expect((caught as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
+    expect(rawService.getEngine()).toBe(rawEngineBefore);
+    expect(rawResource.active).toBe(true);
   });
 
   it('wires labelledBy from WtFieldComponent into customRendererInputs only when label is visible', () => {

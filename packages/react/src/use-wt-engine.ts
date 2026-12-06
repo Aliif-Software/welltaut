@@ -10,10 +10,13 @@ import {
   WtEngine,
   WtFunctionRegistration,
   WtPlugin,
+  WtPluginInput,
+  WtProtocolError,
   WtSchema,
   WtValidation,
   EngineOptions,
   EngineValue,
+  ErrorCode,
   ExportedEngineState,
   FieldExplanation,
   FunctionArity,
@@ -44,13 +47,13 @@ import {
 
 export { getEngineStoreSnapshot, subscribeEngine } from './engine-version';
 
-export type { WtFunctionRegistration } from '@welltaut/core';
+export type { WtFunctionRegistration, WtPluginFactory, WtPluginInput } from '@welltaut/core';
 
 export interface UseWtEngineOptions extends CompileOptions, SchemaTransformOptions {
   readonly engineOptions?: EngineOptions;
   readonly functions?: readonly WtFunctionRegistration[];
   readonly validators?: Readonly<Record<string, CustomValidatorFn>>;
-  readonly plugins?: readonly WtPlugin[];
+  readonly plugins?: readonly WtPluginInput[];
 }
 
 export interface UseWtEngineResult {
@@ -69,7 +72,7 @@ export interface UseWtEngineResult {
     options?: FunctionRegistrationOptions,
   ) => void;
   registerValidator: (name: string, validate: CustomValidatorFn) => void;
-  registerPlugin: (plugin: WtPlugin) => void;
+  registerPlugin: (plugin: WtPluginInput) => void;
   dispatch: (command: ActionCommand) => ChangeSet;
   setValue: (path: string, value: EngineValue) => void;
   batch: (fn: (dispatch: (cmd: ActionCommand) => void) => void) => ChangeSet;
@@ -130,6 +133,15 @@ function getCachedEngineVisibility(
   return value;
 }
 
+function resolvePluginInput(entry: WtPluginInput): WtPlugin {
+  return typeof entry === 'function' ? entry() : entry;
+}
+
+function hasRawPluginInstance(plugins: readonly WtPluginInput[] | undefined): boolean {
+  if (!plugins) return false;
+  return plugins.some((entry) => typeof entry !== 'function');
+}
+
 function registerEngineExtensions(
   target: WtEngine,
   validation: WtValidation,
@@ -152,8 +164,8 @@ function registerEngineExtensions(
     }
   }
   if (options.plugins) {
-    for (const plugin of options.plugins) {
-      target.registerPlugin(plugin);
+    for (const entry of options.plugins) {
+      target.registerPlugin(resolvePluginInput(entry));
     }
   }
 }
@@ -381,7 +393,8 @@ export function useWtEngineLifecycle(
 
   useEffect(() => {
     if (owner.destroyed || !initializedEngines.has(owner.engine)) return;
-    const schemaRefChanged = initialSchema !== undefined && initialSchema !== owner.lastSchema;
+    const prevLastSchema = owner.lastSchema;
+    const schemaRefChanged = initialSchema !== undefined && initialSchema !== prevLastSchema;
     let schemaChanged = false;
     let nextSignature = owner.lastSchemaSignature;
     if (schemaRefChanged) {
@@ -391,7 +404,6 @@ export function useWtEngineLifecycle(
         owner.lastSchemaSignature !== null &&
         nextSignature === owner.lastSchemaSignature;
       schemaChanged = !sameInlineSchema;
-      owner.lastSchema = initialSchema;
     }
 
     const engineOptsChanged = haveEngineOptionsChanged(
@@ -401,6 +413,15 @@ export function useWtEngineLifecycle(
     const compileOptsChanged = haveCompileOptionsChanged(owner.lastOptions, options);
 
     if (engineOptsChanged) {
+      if (
+        hasRawPluginInstance(options?.plugins) ||
+        hasRawPluginInstance(owner.lastOptions?.plugins)
+      ) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          'Cannot replace engineOptions while reusing raw WtPlugin instances; pass plugin factories (() => WtPlugin) instead.',
+        );
+      }
       const prevEngine = owner.engine;
       const prevValidation = owner.validation;
       const prevLastOptions = owner.lastOptions;
@@ -408,19 +429,29 @@ export function useWtEngineLifecycle(
       const nextEngine = new WtEngine(options?.engineOptions);
       const nextValidation = new WtValidation(nextEngine);
       registerEngineValidation(nextEngine, nextValidation);
-      owner.engine = nextEngine;
-      owner.validation = nextValidation;
       try {
-        initializeOwnedEngine(owner, initialSchema ?? owner.lastSchema, options);
+        registerEngineExtensions(nextEngine, nextValidation, options);
+        registeredExtensionEngines.add(nextEngine);
+        const targetSchema = initialSchema ?? prevLastSchema;
+        if (targetSchema) {
+          const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
+          compileIntoEngine(nextEngine, targetSchema, options ? compileOpts : undefined);
+        }
+        initializedEngines.add(nextEngine);
+        publishEngineStoreSnapshot(nextEngine, null, nextValidation);
       } catch (error) {
-        owner.engine = prevEngine;
-        owner.validation = prevValidation;
-        owner.lastOptions = prevLastOptions;
-        owner.lastSchemaSignature = prevSignature;
         nextValidation.destroy();
         nextEngine.destroy();
+        owner.lastSchema = prevLastSchema;
+        owner.lastOptions = prevLastOptions;
+        owner.lastSchemaSignature = prevSignature;
         throw error;
       }
+      owner.engine = nextEngine;
+      owner.validation = nextValidation;
+      owner.lastSchema = initialSchema ?? prevLastSchema;
+      owner.lastSchemaSignature = serializeSchemaSignature(owner.lastSchema);
+      owner.lastOptions = options;
       prevValidation.destroy();
       prevEngine.destroy();
       owner.lifecycleTick += 1;
@@ -428,6 +459,10 @@ export function useWtEngineLifecycle(
         listener();
       }
       return;
+    }
+
+    if (schemaRefChanged) {
+      owner.lastSchema = initialSchema;
     }
 
     if (schemaChanged || (compileOptsChanged && (initialSchema ?? owner.lastSchema))) {
@@ -488,7 +523,10 @@ export function useWtEngineLifecycle(
     (name: string, validate: CustomValidatorFn) => validation.registerValidator(name, validate),
     [validation],
   );
-  const registerPlugin = useCallback((plugin: WtPlugin) => engine.registerPlugin(plugin), [engine]);
+  const registerPlugin = useCallback(
+    (plugin: WtPluginInput) => engine.registerPlugin(resolvePluginInput(plugin)),
+    [engine],
+  );
   const resolveUiField = useCallback(
     (path: string) => resolveAuthoringUiField(uiSchemas.get(engine), path),
     [engine],

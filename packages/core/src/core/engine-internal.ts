@@ -58,3 +58,25 @@ export function getEngineInternalHost(engine: object): EngineInternalHost {
   }
   return host;
 }
+
+/** Non-throwing diagnostic error logger so custom loggers cannot break post-commit isolation. */
+export function safeLogError(
+  logger: EngineLogger | undefined,
+  message: string,
+  error: unknown,
+): void {
+  try {
+    logger?.error?.(message, error);
+  } catch {
+    // Isolate throwing custom diagnostic loggers from engine and validation control flow.
+  }
+}
+
+/** Non-throwing diagnostic warning logger so custom loggers cannot abort registration calls. */
+export function safeLogWarn(logger: EngineLogger | undefined, message: string): void {
+  try {
+    logger?.warn?.(message);
+  } catch {
+    // Isolate throwing custom diagnostic loggers from engine control flow.
+  }
+}

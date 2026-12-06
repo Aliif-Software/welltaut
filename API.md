@@ -374,7 +374,15 @@ interface WtPlugin {
   afterTransaction?(changeSet: ChangeSet, view: ReadonlyEngineView): void;
   onDestroy(): void;
 }
+
+type WtPluginFactory = () => WtPlugin;
+type WtPluginInput = WtPlugin | WtPluginFactory;
 ```
+
+- `WtEngine.registerPlugin()` calls `plugin.init(view)` before storing the plugin, so a throwing `init()` never leaves a half-registered plugin receiving later callbacks.
+- `WtEngine.destroy()` isolates each `plugin.onDestroy()` call with non-throwing diagnostic logging so one failure never skips remaining cleanup.
+- Custom `EngineOptions.logger` calls are wrapped in non-throwing helpers so a throwing logger cannot break post-commit isolation.
+- React (`UseWtEngineOptions.plugins`, `registerPlugin`) and Angular (`WT_PLUGINS`, `provideWtPlugins()`, `WtEngineService.registerPlugin()`) accept `WtPluginInput` (`WtPlugin | (() => WtPlugin)`). Replacing `engineOptions` on a live engine requires plugin factories (`() => WtPlugin`) and throws `WtProtocolError` (`ErrorCode.InvalidCommand`) if raw `WtPlugin` instances are present.
 
 - `deriveCommands` is the only mutation channel for a plugin and runs inside the active transaction.
 - Derivation stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` (default `10`) or `WT_MAX_DERIVED_COMMANDS_EXCEEDED` after `maxDerivedCommands` cumulative commands in a transaction or `preview()` (default `256`).
@@ -445,7 +453,7 @@ class WtEngineService {
     options?: FunctionRegistrationOptions,
   ): void;
   registerValidator(name: string, validate: CustomValidatorFn): void;
-  registerPlugin(plugin: WtPlugin): void;
+  registerPlugin(plugin: WtPluginInput): void;
   getUiSchema(): Readonly<AuthoringSchema> | undefined;
   getCachedSchema(): Readonly<WtSchema>;
   resolveUiField(path: string): Readonly<AuthoringField> | undefined;
