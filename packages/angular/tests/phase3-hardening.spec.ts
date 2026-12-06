@@ -8,6 +8,7 @@ import {
 } from '@angular/core';
 import {
   AsyncValidationService,
+  PrecisionMode,
   ValidationRuleName,
   type ValidationSummary,
   type WtPlugin,
@@ -436,5 +437,93 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
     scope.engineService.setValue('base', 20);
     expect(historyService.canUndo()).toBe(false);
     expect(historyService.undo()).toBe(false);
+  });
+
+  it('recovers a live engine when plugin.init() throws during an engineOptions replacement compile', () => {
+    const service = new WtEngineService();
+    let initCalls = 0;
+    const flakyPlugin: WtPlugin = {
+      name: 'flaky-init',
+      init: () => {
+        initCalls += 1;
+        if (initCalls === 2) {
+          throw new Error('init boom on replacement');
+        }
+      },
+      onDestroy: () => {},
+    };
+    const schemaV1: NgWtSchema = {
+      version: '1.0',
+      fields: { amount: { type: WtFieldType.Number, value: 10 } },
+    };
+    const schemaV2: NgWtSchema = {
+      version: '2.0',
+      fields: { amount: { type: WtFieldType.Number, value: 99 } },
+    };
+
+    service.registerPlugin(flakyPlugin);
+    service.compile(schemaV1, { engineOptions: { defaultPrecision: PrecisionMode.Standard } });
+    service.setValue('amount', 42);
+
+    expect(() =>
+      service.compile(schemaV2, { engineOptions: { defaultPrecision: PrecisionMode.Decimal } }),
+    ).toThrow('init boom on replacement');
+
+    expect(service.getEngine()).not.toBeNull();
+    expect(service.isCompiled()).toBe(true);
+    expect(service.getValue('amount')).toBe(42);
+    expect(service.getCompiledSourceSchema()).toBe(schemaV1);
+  });
+
+  it('wires labelledBy from WtFieldComponent into customRendererInputs only when label is visible', () => {
+    const scope = createFormScope([
+      {
+        provide: WtFieldRegistryService,
+        useClass: WtFieldRegistryService,
+        deps: [],
+      } as StaticProvider,
+    ]);
+    const schema: NgWtSchema = {
+      version: '1.0',
+      fields: {
+        labeledRadio: {
+          type: WtFieldType.Radio,
+          value: 'a',
+          ui: { label: 'Pick One', options: [{ label: 'A', value: 'a' }] },
+        },
+        unlabeledRadio: {
+          type: WtFieldType.Radio,
+          value: 'a',
+          ui: { options: [{ label: 'A', value: 'a' }] },
+        },
+      },
+    };
+    scope.formService.createForm(schema);
+
+    const childInjector = createChildInjector(scope.injector, [
+      { provide: WtEngineService, useValue: scope.engineService },
+      { provide: WtFormService, useValue: scope.formService },
+      { provide: WtFieldRegistryService, useValue: scope.injector.get(WtFieldRegistryService) },
+      { provide: DestroyRef, useValue: scope.destroyRef },
+    ]);
+    const fieldComp = runInInjectionContext(childInjector, () => new WtFieldComponent());
+    const nameSig = signal('labeledRadio');
+    const hideLabelSig = signal(false);
+    bindInput(fieldComp, 'fieldName', nameSig);
+    bindInput(fieldComp, 'field', signal<NgWtField | undefined>(undefined));
+    bindInput(fieldComp, 'hideLabel', hideLabelSig);
+
+    const expectedId = `${fieldComp.inputId()}-label`;
+    expect(fieldComp.labelledBy()).toBe(expectedId);
+    expect(fieldComp.customRendererInputs().labelledBy).toBe(expectedId);
+
+    hideLabelSig.set(true);
+    expect(fieldComp.labelledBy()).toBeNull();
+    expect(fieldComp.customRendererInputs().labelledBy).toBeNull();
+
+    hideLabelSig.set(false);
+    nameSig.set('unlabeledRadio');
+    expect(fieldComp.labelledBy()).toBeNull();
+    expect(fieldComp.customRendererInputs().labelledBy).toBeNull();
   });
 });

@@ -95,6 +95,8 @@ export class WtEngineService implements OnDestroy {
   private validation: WtValidation | null = null;
   private uiSchema: Readonly<AuthoringSchema> | undefined;
   private compiledSourceSchema: WtSchema | AuthoringSchema | undefined;
+  private activeEngineOptions: EngineOptions | undefined;
+  private activeCompileOptions: (CompileOptions & SchemaTransformOptions) | undefined;
   private cachedSchema: Readonly<WtSchema> | null = null;
   private cachedSchemaRevision = -1;
   private readonly stateSubject = new BehaviorSubject<Readonly<Record<string, unknown>>>(
@@ -235,6 +237,7 @@ export class WtEngineService implements OnDestroy {
       this.cachedSchemaRevision = -1;
       this.uiSchema = nextUiSchema;
       this.compiledSourceSchema = schema;
+      this.activeCompileOptions = options ? compileOptions : undefined;
       const nextValidations = this.validation.getValidationResults();
       this.validations.set(nextValidations);
       this.validationSubject.next(nextValidations);
@@ -248,18 +251,24 @@ export class WtEngineService implements OnDestroy {
         ? { ...this.defaultEngineOptions, ...callEngineOptions }
         : undefined;
 
-    const compileTarget = (target: WtEngine): Readonly<AuthoringSchema> | undefined => {
-      if (isAuthoringSchema(schema)) {
-        const result = new SchemaTransform(compileOptions).transform(schema);
+    const compileSchemaOnTarget = (
+      target: WtEngine,
+      targetSchema: WtSchema | AuthoringSchema,
+      targetCompileOptions: (CompileOptions & SchemaTransformOptions) | undefined,
+    ): Readonly<AuthoringSchema> | undefined => {
+      if (isAuthoringSchema(targetSchema)) {
+        const result = new SchemaTransform(targetCompileOptions).transform(targetSchema);
         target.compile(result.coreSchema, {
-          ...compileOptions,
-          schemaVersion: compileOptions.schemaVersion ?? result.schemaVersion,
+          ...targetCompileOptions,
+          schemaVersion: targetCompileOptions?.schemaVersion ?? result.schemaVersion,
         });
         return freezeSchemaSnapshot(result.uiSchema);
       }
-      target.compile(schema, options ? compileOptions : undefined);
+      target.compile(targetSchema, targetCompileOptions);
       return undefined;
     };
+
+    const nextCompileOptions = options ? compileOptions : undefined;
 
     const registerFunctionsAndValidators = (
       targetEngine: WtEngine,
@@ -278,14 +287,57 @@ export class WtEngineService implements OnDestroy {
       }
     };
 
+    const attachEngineInstance = (
+      nextEngine: WtEngine,
+      nextValidation: WtValidation,
+      nextUi: Readonly<AuthoringSchema> | undefined,
+      sourceSchema: WtSchema | AuthoringSchema,
+      appliedEngineOptions: EngineOptions | undefined,
+      appliedCompileOptions: (CompileOptions & SchemaTransformOptions) | undefined,
+    ): void => {
+      this.rowKeySignals.clear();
+      this.cachedSchema = null;
+      this.cachedSchemaRevision = -1;
+      this.uiSchema = nextUi;
+      this.compiledSourceSchema = sourceSchema;
+      this.activeEngineOptions = appliedEngineOptions;
+      this.activeCompileOptions = appliedCompileOptions;
+
+      nextEngine.subscribe((changeSet: ChangeSet) => {
+        this.changeSubject.next(changeSet);
+        this.updateState();
+      });
+
+      this.unsubValidation = nextValidation.subscribeToValidations((results) => {
+        this.validations.set(results);
+        this.validationSubject.next(results);
+      });
+
+      this.engine = nextEngine;
+      this.validation = nextValidation;
+
+      const initialValidations = nextValidation.getValidationResults();
+      this.validations.set(initialValidations);
+      this.validationSubject.next(initialValidations);
+      this.updateState();
+    };
+
     // If replacing a live engine (different engineOptions), probe without attaching live plugins
-    // first so a failed recompile never calls plugin.onDestroy() on surviving plugins.
+    // first so a failed schema compile never calls plugin.onDestroy() on surviving plugins, and
+    // snapshot prior schema/state so a throwing plugin.init() never leaves this.engine === null.
+    const hadLiveEngine = this.engine !== null;
+    const prevSchema = this.compiledSourceSchema;
+    const prevEngineOptions = this.activeEngineOptions;
+    const prevCompileOptions = this.activeCompileOptions;
+    const prevExport: ExportedEngineState | null =
+      this.engine && this.engine.isCompiled() ? this.engine.exportState() : null;
+
     if (this.engine) {
       const probeEngine = new WtEngine(engineOptions);
       const probeValidation = new WtValidation(probeEngine);
       try {
         registerFunctionsAndValidators(probeEngine, probeValidation);
-        compileTarget(probeEngine);
+        compileSchemaOnTarget(probeEngine, schema, nextCompileOptions);
       } finally {
         probeValidation.destroy();
         probeEngine.destroy();
@@ -301,36 +353,48 @@ export class WtEngineService implements OnDestroy {
       for (const plugin of this.pendingPlugins) {
         candidateEngine.registerPlugin(plugin);
       }
-      candidateUiSchema = compileTarget(candidateEngine);
+      candidateUiSchema = compileSchemaOnTarget(candidateEngine, schema, nextCompileOptions);
     } catch (error) {
       candidateValidation.destroy();
       candidateEngine.destroy();
+      if (hadLiveEngine && prevSchema !== undefined) {
+        const recoveredEngine = new WtEngine(prevEngineOptions);
+        const recoveredValidation = new WtValidation(recoveredEngine);
+        registerFunctionsAndValidators(recoveredEngine, recoveredValidation);
+        for (const plugin of this.pendingPlugins) {
+          try {
+            recoveredEngine.registerPlugin(plugin);
+          } catch (recoveryError) {
+            prevEngineOptions?.logger?.error?.(
+              'Plugin init error during engine recovery:',
+              recoveryError,
+            );
+          }
+        }
+        const recoveredUi = compileSchemaOnTarget(recoveredEngine, prevSchema, prevCompileOptions);
+        if (prevExport) {
+          recoveredEngine.importState(prevExport, { allowSchemaVersionMismatch: true });
+        }
+        attachEngineInstance(
+          recoveredEngine,
+          recoveredValidation,
+          recoveredUi,
+          prevSchema,
+          prevEngineOptions,
+          prevCompileOptions,
+        );
+      }
       throw error;
     }
 
-    this.rowKeySignals.clear();
-    this.cachedSchema = null;
-    this.cachedSchemaRevision = -1;
-    this.uiSchema = candidateUiSchema;
-    this.compiledSourceSchema = schema;
-
-    candidateEngine.subscribe((changeSet: ChangeSet) => {
-      this.changeSubject.next(changeSet);
-      this.updateState();
-    });
-
-    this.unsubValidation = candidateValidation.subscribeToValidations((results) => {
-      this.validations.set(results);
-      this.validationSubject.next(results);
-    });
-
-    this.engine = candidateEngine;
-    this.validation = candidateValidation;
-
-    const initialValidations = candidateValidation.getValidationResults();
-    this.validations.set(initialValidations);
-    this.validationSubject.next(initialValidations);
-    this.updateState();
+    attachEngineInstance(
+      candidateEngine,
+      candidateValidation,
+      candidateUiSchema,
+      schema,
+      engineOptions,
+      nextCompileOptions,
+    );
     for (const listener of this.compileListeners) listener();
   }
 

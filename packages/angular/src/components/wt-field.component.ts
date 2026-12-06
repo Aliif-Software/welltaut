@@ -110,6 +110,12 @@ export class WtFieldComponent {
   readonly errorId = computed(() => `${this.inputId()}-error`);
   readonly hintId = computed(() => `${this.inputId()}-hint`);
 
+  readonly resolvedLabel = computed(() => {
+    const field = this.resolvedField();
+    if (!field) return undefined;
+    return this.textResolver?.label?.(this.fieldName(), field) ?? field.ui?.label;
+  });
+
   readonly resolvedHint = computed(() => {
     const field = this.resolvedField();
     if (!field) return undefined;
@@ -132,6 +138,10 @@ export class WtFieldComponent {
     return raw;
   });
 
+  readonly labelledBy = computed(() =>
+    Boolean(this.resolvedLabel()) && !this.hideLabel() ? `${this.inputId()}-label` : null,
+  );
+
   readonly describedBy = computed(() => {
     if (this.hasError()) return this.errorId();
     if (this.resolvedHint() && !this.hideLabel()) return this.hintId();
@@ -145,6 +155,7 @@ export class WtFieldComponent {
     fieldTree: this.fieldTree(),
     controlName: this.controlName(),
     inputId: this.inputId(),
+    labelledBy: this.labelledBy(),
     describedBy: this.describedBy(),
     hasError: this.hasError(),
     isRequired: this.isRequired(),

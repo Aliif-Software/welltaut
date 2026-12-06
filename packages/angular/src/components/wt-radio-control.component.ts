@@ -16,6 +16,7 @@ import { WtControlBase } from './wt-control-base';
         class="wt-radio-group"
         role="radiogroup"
         [attr.data-wt-field]="fieldName()"
+        [attr.aria-labelledby]="labelledBy()"
         [attr.aria-invalid]="hasError()"
         [attr.aria-describedby]="describedBy()"
       >

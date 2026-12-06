@@ -468,14 +468,21 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       observer.onCompile?.(this.schema);
     }
 
-    try {
-      for (const plugin of this.plugins) {
-        if (this.readonlyView && plugin.onCompile) {
+    for (const plugin of this.plugins) {
+      if (this.readonlyView && plugin.onCompile) {
+        try {
           plugin.onCompile(this.getSchema(), this.readonlyView);
+        } catch (error) {
+          this.logger.error?.('Plugin onCompile error:', error);
         }
       }
-    } finally {
-      for (const listener of this.compileListeners) listener();
+    }
+    for (const listener of Array.from(this.compileListeners)) {
+      try {
+        listener();
+      } catch (error) {
+        this.logger.error?.('Compile listener error:', error);
+      }
     }
   }
 

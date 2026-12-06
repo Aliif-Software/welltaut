@@ -23,7 +23,6 @@ const consumerPeerPackages = [
   '@angular/common@22.3.0',
   '@angular/compiler@22.3.0',
   '@angular/forms@22.3.0',
-  '@angular/platform-browser@22.3.0',
   'rxjs@7.8.2',
   'typescript@6.0.3',
   'jsdom@31.0.1',

@@ -263,10 +263,12 @@ interface FieldVisibilityRule {
 ### 4.8 React adapter (React 18 and 19)
 
 - `useWtEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
-  calling `registerEngineValidation()` only) and guards initial extension registration and
-  `initialSchema` compilation with a module-level `WeakSet<WtEngine>` (`initializedEngines`). Under
-  `<StrictMode>`, `plugin.init()` and `plugin.onCompile()` execute once on the surviving instance with
-  zero `useEffect` hooks, preserving React 19 `<Activity mode="hidden">` safety.
+  calling `registerEngineValidation()` only), guards synchronous initial extension registration
+  and `initialSchema` compilation with a module-level `WeakSet<WtEngine>` (`initializedEngines`) so
+  `plugin.init()` and `plugin.onCompile()` run once under `<StrictMode>` with zero SSR flash, manages
+  store subscriptions and deferred unmount teardown through `useSyncExternalStore`, and runs
+  subsequent prop-driven `schema` / `options` / `engineOptions` synchronization and superseded-engine
+  disposal in a commit-phase `useEffect`.
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
 - Render children directly inside `WtFormContext.Provider`. Do not mutate React context refs during render.
 - `<WtNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.

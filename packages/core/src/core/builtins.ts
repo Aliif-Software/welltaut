@@ -548,7 +548,12 @@ interface RegexGroupFrame {
 function readBraceQuantifier(
   pattern: string,
   start: number,
-): { readonly end: number; readonly max: number; readonly repeating: boolean } | null {
+): {
+  readonly end: number;
+  readonly max: number;
+  readonly repeating: boolean;
+  readonly tooLarge: boolean;
+} | null {
   if (pattern[start] !== '{') return null;
   const isAsciiDigit = (char: string | undefined): boolean =>
     char !== undefined && char >= '0' && char <= '9';
@@ -574,9 +579,9 @@ function readBraceQuantifier(
     minVal > MAX_MATCH_QUANTIFIER_BOUND ||
     (Number.isFinite(maxVal) && maxVal > MAX_MATCH_QUANTIFIER_BOUND)
   ) {
-    return { end: cursor, max: Number.POSITIVE_INFINITY, repeating: true };
+    return { end: cursor, max: Number.POSITIVE_INFINITY, repeating: true, tooLarge: true };
   }
-  return { end: cursor, max: maxVal, repeating: maxVal > 1 };
+  return { end: cursor, max: maxVal, repeating: maxVal > 1, tooLarge: false };
 }
 
 function consumeQuantifierAfter(
@@ -595,9 +600,12 @@ function consumeQuantifierAfter(
   if (ch === '{') {
     const brace = readBraceQuantifier(pattern, index);
     if (!brace) return null;
-    const tooLarge = !Number.isFinite(brace.max) && pattern[brace.end - 1] !== ',';
     const lazy = pattern[brace.end + 1] === '?' ? 1 : 0;
-    return { nextIndex: brace.end + 1 + lazy, repeating: brace.repeating, tooLarge };
+    return {
+      nextIndex: brace.end + 1 + lazy,
+      repeating: brace.repeating,
+      tooLarge: brace.tooLarge,
+    };
   }
   return null;
 }

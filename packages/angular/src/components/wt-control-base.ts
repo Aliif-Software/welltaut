@@ -17,6 +17,7 @@ export abstract class WtControlBase {
   readonly fieldTree = input<WtSignalField | null>(null);
   readonly controlName = input('');
   readonly inputId = input('');
+  readonly labelledBy = input<string | null>(null);
   readonly describedBy = input<string | null>(null);
   readonly hasError = input(false);
   readonly isRequired = input(false);

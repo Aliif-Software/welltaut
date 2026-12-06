@@ -32,36 +32,6 @@ const engineStoreSnapshots = new WeakMap<WtEngine, EngineStoreSnapshot>();
 const engineNotifiers = new WeakMap<WtEngine, Set<() => void>>();
 const engineValidations = new WeakMap<WtEngine, WtValidation>();
 const bareFieldSlices = new WeakMap<WtEngine, Map<string, FieldSlice>>();
-const deferredNotificationQueues = new WeakMap<WtEngine, Set<() => void>>();
-
-/** Defer React external-store notifications triggered during render-time schema/options updates. */
-export function invokeStoreListener(engine: WtEngine, listener: () => void): void {
-  const queue = deferredNotificationQueues.get(engine);
-  if (queue) {
-    queue.add(listener);
-    return;
-  }
-  listener();
-}
-
-export function runWithDeferredStoreNotifications(engine: WtEngine, fn: () => void): void {
-  if (deferredNotificationQueues.has(engine)) {
-    fn();
-    return;
-  }
-  const queue = new Set<() => void>();
-  deferredNotificationQueues.set(engine, queue);
-  try {
-    fn();
-  } finally {
-    deferredNotificationQueues.delete(engine);
-    if (queue.size > 0) {
-      queueMicrotask(() => {
-        for (const listener of queue) listener();
-      });
-    }
-  }
-}
 interface FieldSubscriptionHub {
   readonly byPath: Map<string, Set<() => void>>;
   totalListeners: number;
@@ -177,19 +147,19 @@ export function registerEngineNotifier(engine: WtEngine, listener: () => void): 
 export function notifyEngineListeners(engine: WtEngine): void {
   const listeners = engineNotifiers.get(engine);
   if (!listeners) return;
-  for (const listener of Array.from(listeners)) invokeStoreListener(engine, listener);
+  for (const listener of Array.from(listeners)) listener();
 }
 
 /** Optional external-store helper for state ChangeSet and compile subscriptions. */
 export function subscribeEngine(engine: WtEngine, onStoreChange: () => void): () => void {
   const unsubState = engine.subscribe((changeSet) => {
     bumpEngineVersion(engine, changeSet);
-    invokeStoreListener(engine, onStoreChange);
+    onStoreChange();
   });
   const unsubCompile = engine.subscribeToCompiles(() => {
     bumpEngineVersion(engine);
     bareFieldSlices.delete(engine);
-    invokeStoreListener(engine, onStoreChange);
+    onStoreChange();
   });
   return () => {
     unsubState();
@@ -233,11 +203,11 @@ function indexValidationResults(
   return map;
 }
 
-function notifyPathListeners(engine: WtEngine, hub: FieldSubscriptionHub, path: string): void {
+function notifyPathListeners(hub: FieldSubscriptionHub, path: string): void {
   const listeners = hub.byPath.get(path);
   if (!listeners || listeners.size === 0) return;
   for (const listener of Array.from(listeners)) {
-    invokeStoreListener(engine, listener);
+    listener();
   }
 }
 
@@ -271,7 +241,7 @@ function getOrCreateFieldHub(
       for (const path of Object.keys(changeSet.errors)) dirtyPaths.add(path);
       for (const path of Object.keys(changeSet.visibilityChanges)) dirtyPaths.add(path);
       for (const path of dirtyPaths) {
-        notifyPathListeners(engine, hub, path);
+        notifyPathListeners(hub, path);
       }
     }),
     unsubValidation: activeValidation?.subscribeToValidations((results) => {
@@ -290,7 +260,7 @@ function getOrCreateFieldHub(
       }
       hub.prevValidations = nextValidations;
       for (const path of dirtyPaths) {
-        notifyPathListeners(engine, hub, path);
+        notifyPathListeners(hub, path);
       }
     }),
     unsubCompile: engine.subscribeToCompiles(() => {
@@ -301,7 +271,7 @@ function getOrCreateFieldHub(
         : new Map<string, ValidationResult>();
       hub.prevValidations = nextValidations;
       for (const path of Array.from(hub.byPath.keys())) {
-        notifyPathListeners(engine, hub, path);
+        notifyPathListeners(hub, path);
       }
     }),
   };

@@ -25,6 +25,7 @@ export interface EngineStateBackup {
   dependencyGraph: DependencyGraph;
   collectionRows: Map<string, Map<string, number>>;
   collectionMaxIndex: Map<string, number>;
+  adHocRowPrefixes: Set<string>;
   rowKeySeq: number;
   omitVisibilityPaths: Set<string>;
   resetVisibilityPaths: Set<string>;
@@ -55,6 +56,7 @@ export function createEngineStateBackup(params: {
     dependencyGraph: params.dependencyGraph.clone(),
     collectionRows: params.rowRegistry.cloneRowsMap(),
     collectionMaxIndex: params.rowRegistry.cloneMaxIndexMap(),
+    adHocRowPrefixes: params.rowRegistry.cloneAdHocRowPrefixes(),
     rowKeySeq: params.rowRegistry.getRowKeySeq(),
     omitVisibilityPaths: params.visibilityStore.cloneOmitPaths(),
     resetVisibilityPaths: params.visibilityStore.cloneResetPaths(),
@@ -82,7 +84,12 @@ export function restoreEngineStateBackup(
   for (const [wildcardPath, concretePaths] of backup.wildcardConcretePaths.entries()) {
     restoredWildcards.set(wildcardPath, new Set(concretePaths));
   }
-  rowRegistry.restoreFromBackup(backup.collectionRows, backup.collectionMaxIndex, backup.rowKeySeq);
+  rowRegistry.restoreFromBackup(
+    backup.collectionRows,
+    backup.collectionMaxIndex,
+    backup.rowKeySeq,
+    backup.adHocRowPrefixes,
+  );
   visibilityStore.restoreIndexes(backup.omitVisibilityPaths, backup.resetVisibilityPaths);
   return {
     schema: cloneSchema(backup.schema),

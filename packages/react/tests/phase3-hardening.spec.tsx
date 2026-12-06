@@ -688,4 +688,132 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     await flushMicrotasks();
     expect(onDestroy).toHaveBeenCalledTimes(2);
   });
+
+  it('registers plugins and validators before compile in api.compile(), keeps uiSchema when onCompile throws, and swaps engineOptions cleanly under StrictMode', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const loggedErrors: unknown[][] = [];
+    const onCompileGood = vi.fn();
+    const observedValidInListener: boolean[] = [];
+
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function ImperativeHarness() {
+      const wt = useWtEngine(undefined, {
+        engineOptions: {
+          logger: {
+            warn: (...args: unknown[]) => warnSpy(...args),
+            error: (...args: unknown[]) => loggedErrors.push(args),
+          },
+        },
+      });
+      apiRef.current = wt;
+      return <span data-testid="ver">{wt.schemaVersion ?? 'none'}</span>;
+    }
+
+    render(<ImperativeHarness />);
+    expect(apiRef.current).not.toBeNull();
+    const activeApi = apiRef.current;
+    if (!activeApi) return;
+
+    const unsub = activeApi.engine.subscribeToCompiles(() => {
+      observedValidInListener.push(activeApi.validation.validateField('code').valid);
+    });
+
+    const schemaV1: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        code: {
+          type: 'text',
+          value: 'BAD',
+          ui: { label: 'Code v1' },
+          validations: [{ rule: 'startsWithOk', message: 'Must start with OK' }],
+        },
+      },
+    };
+
+    act(() => {
+      activeApi.compile(schemaV1, {
+        validators: {
+          startsWithOk: (val) => typeof val === 'string' && val.startsWith('OK'),
+        },
+        plugins: [
+          {
+            name: 'ordered-plugin',
+            init: () => {},
+            onCompile: onCompileGood,
+            onDestroy: () => {},
+          },
+          {
+            name: 'throwing-compile-plugin',
+            init: () => {},
+            onCompile: () => {
+              throw new Error('boom in onCompile');
+            },
+            onDestroy: () => {},
+          },
+        ],
+      });
+    });
+    unsub();
+
+    expect(onCompileGood).toHaveBeenCalledTimes(1);
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(observedValidInListener).toEqual([false]);
+    expect(activeApi.resolveUiField('code')?.ui?.label).toBe('Code v1');
+    expect(loggedErrors.some((args) => args[0] === 'Plugin onCompile error:')).toBe(true);
+
+    // Recompile with a second AuthoringSchema while throwing onCompile plugin stays attached:
+    // uiSchema must advance to Code v2 and NOT roll back to Code v1.
+    act(() => {
+      activeApi.compile({
+        version: '2.0',
+        fields: {
+          code: { type: 'text', value: 'OK-1', ui: { label: 'Code v2' } },
+        },
+      });
+    });
+    expect(activeApi.resolveUiField('code')?.ui?.label).toBe('Code v2');
+    warnSpy.mockRestore();
+
+    // engineOptions swap under <StrictMode> stays clean (commit-phase swap, exact destroy count)
+    const strictDestroy = vi.fn();
+    const strictPlugin: WtPlugin = {
+      name: 'strict-swap-probe',
+      init: () => {},
+      onDestroy: strictDestroy,
+    };
+    const strictSchema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        a: { type: 'number', value: 0.1 },
+        b: { type: 'number', value: 0.2 },
+        sum: { type: 'computed', rule: 'a + b' },
+      },
+    };
+    function StrictSwap({ precision }: { precision: PrecisionMode }) {
+      const wt = useWtEngine(strictSchema, {
+        engineOptions: { defaultPrecision: precision },
+        plugins: [strictPlugin],
+      });
+      return <span data-testid="strict-sum">{String(wt.getValue('sum'))}</span>;
+    }
+
+    const strictView = render(
+      <StrictMode>
+        <StrictSwap precision={PrecisionMode.Standard} />
+      </StrictMode>,
+    );
+    expect(strictDestroy).toHaveBeenCalledTimes(0);
+
+    strictView.rerender(
+      <StrictMode>
+        <StrictSwap precision={PrecisionMode.Decimal} />
+      </StrictMode>,
+    );
+    expect(screen.getByTestId('strict-sum').textContent).toBe('0.3');
+    expect(strictDestroy).toHaveBeenCalledTimes(1);
+
+    strictView.unmount();
+    await flushMicrotasks();
+    expect(strictDestroy).toHaveBeenCalledTimes(2);
+  });
 });

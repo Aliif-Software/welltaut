@@ -715,15 +715,26 @@ export class CollectionRowRegistry {
     return new Map(this.maxIndex);
   }
 
+  cloneAdHocRowPrefixes(): Set<string> {
+    return new Set(this.adHocRowPrefixes);
+  }
+
   restoreFromBackup(
     rows: ReadonlyMap<string, ReadonlyMap<string, number>>,
     maxIndex: ReadonlyMap<string, number>,
     rowKeySeq: number,
+    adHocRowPrefixes?: ReadonlySet<string>,
   ): void {
     this.rows = new Map(
       Array.from(rows.entries(), ([collectionPath, entries]) => [collectionPath, new Map(entries)]),
     );
     this.maxIndex = new Map(maxIndex);
+    this.adHocRowPrefixes.clear();
+    if (adHocRowPrefixes) {
+      for (const prefix of adHocRowPrefixes) {
+        this.adHocRowPrefixes.add(prefix);
+      }
+    }
     this.cache.clear();
     this.rowKeySeq = rowKeySeq;
   }

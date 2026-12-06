@@ -9,6 +9,7 @@ import {
   EngineHistory,
   ErrorCode,
   Evaluator,
+  FieldMetadataKey,
   FunctionRegistry,
   HiddenValueBehavior,
   MigrationPolicyKind,
@@ -570,7 +571,28 @@ describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', 
     expect(history.depth()).toEqual({ undo: 1, redo: 1 });
     expect(history.undo()).toBe(true);
 
-    engine.registerPlugin({
+    const loggedErrors: unknown[][] = [];
+    const isolatedEngine = new WtEngine({
+      logger: {
+        error: (...args: unknown[]) => {
+          loggedErrors.push(args);
+        },
+      },
+    });
+    isolatedEngine.compile({ x: { value: 1 } });
+    const isolatedHistory = new EngineHistory(isolatedEngine);
+    isolatedHistory.attach();
+    isolatedEngine.dispatch({
+      type: CommandType.SetValue,
+      path: 'x',
+      payload: 2,
+      origin: CommandOrigin.User,
+    });
+    expect(isolatedHistory.depth()).toEqual({ undo: 1, redo: 0 });
+
+    const afterPluginCompile = vi.fn();
+    const afterListener = vi.fn();
+    isolatedEngine.registerPlugin({
       name: 'bad-compile',
       init: () => {},
       onCompile: () => {
@@ -578,8 +600,25 @@ describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', 
       },
       onDestroy: () => {},
     });
-    expect(() => engine.compile({ y: { value: 10 } })).toThrow('onCompile boom');
-    expect(history.depth()).toEqual({ undo: 0, redo: 0 });
+    isolatedEngine.registerPlugin({
+      name: 'good-compile',
+      init: () => {},
+      onCompile: afterPluginCompile,
+      onDestroy: () => {},
+    });
+    isolatedEngine.subscribeToCompiles(() => {
+      throw new Error('listener boom');
+    });
+    isolatedEngine.subscribeToCompiles(afterListener);
+
+    expect(() => isolatedEngine.compile({ y: { value: 10 } })).not.toThrow();
+    expect(afterPluginCompile).toHaveBeenCalledTimes(1);
+    expect(afterListener).toHaveBeenCalledTimes(1);
+    expect(loggedErrors.some((args) => args[0] === 'Plugin onCompile error:')).toBe(true);
+    expect(loggedErrors.some((args) => args[0] === 'Compile listener error:')).toBe(true);
+    expect(isolatedEngine.getBlackboard().get('y')).toEqual({ kind: 'value', value: 10 });
+    expect(isolatedHistory.depth()).toEqual({ undo: 0, redo: 0 });
+    isolatedHistory.detach();
     history.detach();
   });
 
@@ -591,6 +630,10 @@ describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', 
       alt: { rule: 'MATCH("aaaaaaaaaaaaaaaaaaaaaaaaa!", "(a|a)+$")' },
       brace: { rule: 'MATCH("aaaaaaaaaaaaaaaaaaaaaaaaa!", "(a+){20}$")' },
       backref: { rule: 'MATCH("aa", "(a+)\\\\1")' },
+      openOver: { rule: 'MATCH("a", "a{101,}")' },
+      openHuge: { rule: 'MATCH("a", "a{999999999,}")' },
+      openMinOk: { rule: 'MATCH("aa", "a{1,}")' },
+      openEdgeOk: { rule: `MATCH("${'a'.repeat(100)}", "a{100,}")` },
       safe: { rule: 'MATCH("DE89370400440532013000", "^[A-Z]{2}\\\\d{2}[A-Z0-9]{11,30}$")' },
       emailBadDots: {
         value: 'a@b..c',
@@ -611,13 +654,15 @@ describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', 
       arr: { value: [] },
     });
 
-    for (const key of ['nested', 'alt', 'brace', 'backref']) {
+    for (const key of ['nested', 'alt', 'brace', 'backref', 'openOver', 'openHuge']) {
       const node = engine.getBlackboard().get(key);
       expect(node?.kind).toBe('error');
       if (node?.kind === 'error') {
         expect(node.error.code).toBe(ErrorCode.EvalInvalidArgument);
       }
     }
+    expect(engine.getBlackboard().get('openMinOk')).toEqual({ kind: 'value', value: true });
+    expect(engine.getBlackboard().get('openEdgeOk')).toEqual({ kind: 'value', value: true });
     expect(engine.getBlackboard().get('safe')).toEqual({ kind: 'value', value: true });
     expect(validation.validateField('emailBadDots').valid).toBe(false);
     expect(validation.validateField('emailBadLead').valid).toBe(false);
@@ -702,5 +747,43 @@ describe('Phase 1 hardening: prototype safety, isolation, DoS & async timeout', 
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('preserves adHocRowPrefixes across failed recompile rollback so RemoveItem removes ad-hoc fields', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      items: {
+        collection: {
+          itemSchema: { name: { value: '' } },
+        },
+      },
+    });
+    engine.appendItem('items', { name: 'row-0' });
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'items[0].extraNote',
+      payload: { [FieldMetadataKey.Value]: 'ad-hoc' },
+      origin: CommandOrigin.System,
+    });
+    expect(engine.getBlackboard().get('items[0].extraNote')).toEqual({
+      kind: 'value',
+      value: 'ad-hoc',
+    });
+
+    // Trigger a failed recompile forcing full backup restoration via restoreEngineStateBackup()
+    expect(() =>
+      engine.compile({
+        broken: { rule: 'nonexistentDep + 1' },
+      }),
+    ).toThrow(WtProtocolError);
+    expect(engine.getBlackboard().get('items[0].extraNote')).toEqual({
+      kind: 'value',
+      value: 'ad-hoc',
+    });
+
+    // Removing row 0 must still remove the ad-hoc patched field from both schema and blackboard
+    engine.removeItem('items', 0);
+    expect(Object.hasOwn(engine.getSchema(), 'items[0].extraNote')).toBe(false);
+    expect(engine.getBlackboard().get('items[0].extraNote')).toBeUndefined();
   });
 });

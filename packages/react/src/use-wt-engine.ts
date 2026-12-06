@@ -27,20 +27,18 @@ import {
   isAuthoringSchema,
   resolveAuthoringUiField,
 } from '@welltaut/core';
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import {
   getEngineSnapshot,
   getEngineStoreSnapshot,
   getLastEngineChangeSet,
-  invokeStoreListener,
   notifyEngineListeners,
   publishEngineStoreSnapshot,
   publishIfUnpublishedChange,
   publishValidationStoreSnapshot,
   registerEngineNotifier,
   registerEngineValidation,
-  runWithDeferredStoreNotifications,
   subscribeEngine,
 } from './engine-version';
 
@@ -208,9 +206,24 @@ function haveEngineOptionsChanged(
   prev: EngineOptions | undefined,
   next: EngineOptions | undefined,
 ): boolean {
+  if (prev === next) return false;
+  if (!prev || !next) {
+    const present = (prev ?? next) as Readonly<Record<string, unknown>> | undefined;
+    return present !== undefined && Object.keys(present).some((k) => present[k] !== undefined);
+  }
+  const { logger: prevLogger, ...prevRest } = prev;
+  const { logger: nextLogger, ...nextRest } = next;
+  if (
+    !shallowRecordEqualIgnoringFunctions(
+      prevRest as Readonly<Record<string, unknown>>,
+      nextRest as Readonly<Record<string, unknown>>,
+    )
+  ) {
+    return true;
+  }
   return !shallowRecordEqualIgnoringFunctions(
-    prev as Readonly<Record<string, unknown>> | undefined,
-    next as Readonly<Record<string, unknown>> | undefined,
+    prevLogger as Readonly<Record<string, unknown>> | undefined,
+    nextLogger as Readonly<Record<string, unknown>> | undefined,
   );
 }
 
@@ -292,8 +305,10 @@ function initializeOwnedEngine(
 
 /**
  * Owns one WtEngine + WtValidation pair per hook call with StrictMode single-init semantics,
- * deferred teardown on real unmount (preserving StrictMode and React 19 `<Activity>` safety with
- * zero `useEffect` hooks), and lazy getters without subscribing to whole-store re-renders.
+ * synchronous first-render/SSR initialization, commit-phase `useEffect` synchronization for
+ * subsequent `schema` / `options` / `engineOptions` updates and superseded-engine disposal,
+ * deferred teardown on real unmount (`useSyncExternalStore`, safe across `<StrictMode>` and React
+ * 19 `<Activity>`), and lazy getters without subscribing to whole-store re-renders.
  */
 export function useWtEngineLifecycle(
   initialSchema?: WtSchema | AuthoringSchema,
@@ -362,7 +377,10 @@ export function useWtEngineLifecycle(
 
   if (!initializedEngines.has(owner.engine)) {
     initializeOwnedEngine(owner, initialSchema, options);
-  } else {
+  }
+
+  useEffect(() => {
+    if (owner.destroyed || !initializedEngines.has(owner.engine)) return;
     const schemaRefChanged = initialSchema !== undefined && initialSchema !== owner.lastSchema;
     let schemaChanged = false;
     let nextSignature = owner.lastSchemaSignature;
@@ -403,35 +421,41 @@ export function useWtEngineLifecycle(
         nextEngine.destroy();
         throw error;
       }
-      queueMicrotask(() => {
-        prevValidation.destroy();
-        prevEngine.destroy();
-      });
-    } else if (schemaChanged || (compileOptsChanged && (initialSchema ?? owner.lastSchema))) {
+      prevValidation.destroy();
+      prevEngine.destroy();
+      owner.lifecycleTick += 1;
+      for (const listener of Array.from(owner.lifecycleListeners)) {
+        listener();
+      }
+      return;
+    }
+
+    if (schemaChanged || (compileOptsChanged && (initialSchema ?? owner.lastSchema))) {
       const targetSchema = initialSchema ?? owner.lastSchema;
       const activeEngine = owner.engine;
       const activeValidation = owner.validation;
       if (targetSchema) {
-        runWithDeferredStoreNotifications(activeEngine, () => {
-          if (options?.validators) {
-            for (const [name, validate] of Object.entries(options.validators)) {
-              if (owner.lastOptions?.validators?.[name] !== validate) {
-                activeValidation.registerValidator(name, validate);
-              }
+        if (options?.validators) {
+          for (const [name, validate] of Object.entries(options.validators)) {
+            if (owner.lastOptions?.validators?.[name] !== validate) {
+              activeValidation.registerValidator(name, validate);
             }
           }
-          const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
-          compileIntoEngine(activeEngine, targetSchema, options ? compileOpts : undefined);
-          owner.lastSchemaSignature = nextSignature;
-          owner.lastOptions = options;
-          publishEngineStoreSnapshot(activeEngine, null, activeValidation);
-          notifyEngineListeners(activeEngine);
-        });
+        }
+        const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
+        compileIntoEngine(activeEngine, targetSchema, options ? compileOpts : undefined);
+        owner.lastSchemaSignature = nextSignature;
+        owner.lastOptions = options;
+        publishEngineStoreSnapshot(activeEngine, null, activeValidation);
+        notifyEngineListeners(activeEngine);
       }
-    } else if (options !== owner.lastOptions) {
+      return;
+    }
+
+    if (options !== owner.lastOptions) {
       owner.lastOptions = options;
     }
-  }
+  }, [owner, initialSchema, options]);
 
   const engine = owner.engine;
   const validation = owner.validation;
@@ -441,27 +465,8 @@ export function useWtEngineLifecycle(
       schema: WtSchema | AuthoringSchema,
       compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
     ) => {
-      if (compileOpts?.functions) {
-        for (const fn of compileOpts.functions) {
-          engine.registerFunction(
-            fn.name,
-            fn.arity,
-            fn.evaluate,
-            fn.pure !== undefined ? { pure: fn.pure } : undefined,
-          );
-        }
-      }
+      registerEngineExtensions(engine, validation, compileOpts);
       compileIntoEngine(engine, schema, compileOpts);
-      if (compileOpts?.validators) {
-        for (const [name, validate] of Object.entries(compileOpts.validators)) {
-          validation.registerValidator(name, validate);
-        }
-      }
-      if (compileOpts?.plugins) {
-        for (const plugin of compileOpts.plugins) {
-          engine.registerPlugin(plugin);
-        }
-      }
       owner.lastSchema = schema;
       owner.lastSchemaSignature = serializeSchemaSignature(schema);
       publishEngineStoreSnapshot(engine, null, validation);
@@ -622,15 +627,15 @@ export function useWtEngineSubscription(lifecycle: UseWtEngineResult): UseWtEngi
       const unsubNotifier = registerEngineNotifier(engine, onStoreChange);
       const unsubState = engine.subscribe((changeSet) => {
         publishEngineStoreSnapshot(engine, changeSet, validation);
-        invokeStoreListener(engine, onStoreChange);
+        onStoreChange();
       });
       const unsubValidation = validation.subscribeToValidations(() => {
         publishValidationStoreSnapshot(engine, validation);
-        invokeStoreListener(engine, onStoreChange);
+        onStoreChange();
       });
       const unsubCompile = engine.subscribeToCompiles(() => {
         publishEngineStoreSnapshot(engine, null, validation);
-        invokeStoreListener(engine, onStoreChange);
+        onStoreChange();
       });
       return () => {
         unsubNotifier();
