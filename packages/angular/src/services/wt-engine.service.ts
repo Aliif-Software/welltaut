@@ -40,6 +40,7 @@ import {
   SchemaTransformOptions,
   ValidationResult,
   ValidationSummary,
+  ValidationStatus,
   freezeSchemaSnapshot,
   isAuthoringSchema,
   resolveAuthoringUiField,
@@ -123,6 +124,7 @@ export class WtEngineService implements OnDestroy {
   private readonly stateListeners = new Set<() => void>();
   private readonly compileListeners = new Set<() => void>();
   private unsubValidation: (() => void) | null = null;
+  private readonly validationStatusVersion = signal(0);
 
   /** Signal of the current engine blackboard snapshot */
   public readonly state = signal<Readonly<Record<string, unknown>>>(EMPTY_STATE);
@@ -428,10 +430,17 @@ export class WtEngineService implements OnDestroy {
       this.updateState();
     });
 
-    this.unsubValidation = candidateValidation.subscribeToValidations((results) => {
+    const unsubResults = candidateValidation.subscribeToValidations((results) => {
       this.validations.set(results);
       this.validationSubject.next(results);
     });
+    const unsubStatus = candidateValidation.subscribeToValidationStatus(() => {
+      this.validationStatusVersion.update((version) => version + 1);
+    });
+    this.unsubValidation = () => {
+      unsubResults();
+      unsubStatus();
+    };
 
     this.engine = candidateEngine;
     this.validation = candidateValidation;
@@ -667,6 +676,15 @@ export class WtEngineService implements OnDestroy {
   /** Merged synchronous and resolved asynchronous validation results. */
   public getValidationResults(): readonly ValidationResult[] {
     return this.validation?.getValidationResults() ?? Object.freeze([]);
+  }
+
+  /** Observe validation and pending async work for the current engine and optional scope. */
+  public selectValidationStatus(paths?: () => readonly string[]): Signal<ValidationStatus | null> {
+    return computed(() => {
+      this.version();
+      this.validationStatusVersion();
+      return this.validation?.getValidationStatus(paths?.()) ?? null;
+    });
   }
 
   /** Await pending async validations and return the complete submit summary. */

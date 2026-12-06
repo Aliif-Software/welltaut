@@ -37,6 +37,7 @@ export interface FieldSlice {
   readonly validation: ValidationResult | undefined;
   readonly isValid: boolean;
   readonly error: string | undefined;
+  readonly evaluationError?: Readonly<EvalError>;
 }
 
 export interface ValidationMessage {
@@ -59,9 +60,24 @@ export interface ValidationSummary {
   readonly evaluationErrors: Readonly<Record<string, Readonly<EvalError>>>;
 }
 
+export interface ValidationStatus extends ValidationSummary {
+  readonly pendingPaths: readonly string[];
+  readonly issues: readonly ValidationIssue[];
+}
+
+type ValidationIssueLocation = { readonly path: string; readonly rowKey?: string };
+
+export type ValidationIssue = ValidationIssueLocation &
+  (
+    | { readonly kind: 'pending' }
+    | { readonly kind: 'incomplete' | 'invalid'; readonly messages: readonly ValidationMessage[] }
+    | { readonly kind: 'evaluation'; readonly error: Readonly<EvalError> }
+  );
+
 export interface AsyncValidationSource {
   waitForPending(): Promise<readonly ValidationResult[]>;
   getResolvedResults(): readonly ValidationResult[];
+  getPendingPaths?(): readonly string[];
   cancelAllPending?(): void;
   destroy?(): void;
   invalidateForChangeSet?(changeSet: ChangeSet): void;
@@ -105,6 +121,21 @@ function freezeEvalError(error: EvalError): Readonly<EvalError> {
     Object.freeze(cloned.dependencyChain);
   }
   return Object.freeze(cloned);
+}
+
+function evaluationErrorsEqual(left: EvalError | undefined, right: EvalError | undefined): boolean {
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.code === right.code &&
+      left.message === right.message &&
+      left.path === right.path &&
+      left.phase === right.phase &&
+      left.rowKey === right.rowKey &&
+      left.dependencyPath === right.dependencyPath &&
+      valuesEqual(left.dependencyChain, right.dependencyChain))
+  );
 }
 
 /** Creates a deeply frozen valid ValidationResult for a path with no issues. */
@@ -165,6 +196,8 @@ export class WtValidation {
   private readonly validationRules: Map<string, ValidationRule[]> = new Map();
   private readonly validationListeners: Set<(results: readonly ValidationResult[]) => void> =
     new Set();
+  private readonly statusListeners = new Set<() => void>();
+  private statusRevision = 0;
   private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
   private readonly fieldSliceCache = new Map<string, FieldSlice>();
   private readonly syncResultCache = new Map<string, ValidationResult>();
@@ -204,6 +237,7 @@ export class WtValidation {
         this.fieldSliceCache.clear();
         this.hasPendingValidationChange = false;
         this.initializeValidationRules(schema);
+        this.notifyValidationStatusListeners();
       },
       onFieldCompiled: (path, field) => {
         const hadRules = this.validationRules.has(path);
@@ -259,6 +293,7 @@ export class WtValidation {
         this.asyncValidationSource?.invalidateForChangeSet?.(changeSet);
         this.refreshDirtyValidations(changeSet);
         this.runValidations();
+        this.notifyValidationStatusListeners();
       },
       onAfterSilentCommit: (changeSet) => {
         const shouldNotify = this.hasPendingValidationChange;
@@ -267,6 +302,7 @@ export class WtValidation {
         if (shouldNotify || refreshedCount > 0) {
           this.runValidations();
         }
+        this.notifyValidationStatusListeners();
       },
       onDestroy: () => {
         this.disposeInternal();
@@ -380,10 +416,16 @@ export class WtValidation {
   }
 
   getValidationResults(): readonly ValidationResult[] {
+    return this.collectValidationResults();
+  }
+
+  private collectValidationResults(paths?: ReadonlySet<string>): readonly ValidationResult[] {
     const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
     const byPath = new Map<string, ValidationResult>();
-    for (const result of this.validateAll()) byPath.set(result.path, result);
+    const syncResults = paths ? this.validatePaths([...paths]) : this.validateAll();
+    for (const result of syncResults) byPath.set(result.path, result);
     for (const rawAsyncResult of asyncResults) {
+      if (paths && !paths.has(rawAsyncResult.path)) continue;
       if (this.engine.isCompiled() && !this.engine.isFieldVisible(rawAsyncResult.path)) continue;
       const result = freezeValidationResult(rawAsyncResult);
       const existing = byPath.get(result.path);
@@ -406,7 +448,63 @@ export class WtValidation {
 
   async getValidationSummary(): Promise<ValidationSummary> {
     if (this.asyncValidationSource) await this.asyncValidationSource.waitForPending();
-    const results = this.getValidationResults();
+    return this.buildValidationSummary();
+  }
+
+  /** Current committed validation state. An explicit scope lists its inputs and outputs. */
+  getValidationStatus(paths?: readonly string[]): ValidationStatus {
+    const scope = paths ? new Set(paths) : undefined;
+    const summary = this.buildValidationSummary(scope);
+    const pendingPaths = Object.freeze(
+      (this.asyncValidationSource?.getPendingPaths?.() ?? []).filter(
+        (path) =>
+          (!scope || scope.has(path)) &&
+          this.engine.isCompiled() &&
+          this.engine.isFieldVisible(path),
+      ),
+    );
+    const issues: ValidationIssue[] = [];
+    for (const result of summary.results) {
+      if (result.errors.length === 0) continue;
+      const required = result.errors.filter((error) => error.rule === ValidationRuleName.Required);
+      const invalid = result.errors.filter((error) => error.rule !== ValidationRuleName.Required);
+      const location = this.issueLocation(result.path);
+      if (required.length > 0) {
+        issues.push(
+          Object.freeze({ ...location, kind: 'incomplete', messages: Object.freeze(required) }),
+        );
+      }
+      if (invalid.length > 0) {
+        issues.push(
+          Object.freeze({ ...location, kind: 'invalid', messages: Object.freeze(invalid) }),
+        );
+      }
+    }
+    for (const [path, error] of Object.entries(summary.evaluationErrors)) {
+      issues.push(Object.freeze({ ...this.issueLocation(path), kind: 'evaluation', error }));
+    }
+    for (const path of pendingPaths) {
+      issues.push(Object.freeze({ ...this.issueLocation(path), kind: 'pending' }));
+    }
+    return Object.freeze({
+      ...summary,
+      ready: summary.ready && pendingPaths.length === 0,
+      pendingPaths,
+      issues: Object.freeze(issues),
+    });
+  }
+
+  private issueLocation(path: string): ValidationIssueLocation {
+    const match = /^(.*)\[(\d+)\](?:\.|$)/.exec(path);
+    const rowKey =
+      match?.[1] && match[2] !== undefined
+        ? this.engine.getCollectionRowKey(match[1], Number(match[2]))
+        : undefined;
+    return rowKey === undefined ? { path } : { path, rowKey };
+  }
+
+  private buildValidationSummary(paths?: ReadonlySet<string>): ValidationSummary {
+    const results = this.collectValidationResults(paths);
     const errorsByPath: Record<string, readonly string[]> = {};
     for (const result of results) {
       if (!result.valid) {
@@ -419,10 +517,19 @@ export class WtValidation {
     }
     const evaluationErrors: Record<string, Readonly<EvalError>> = {};
     if (this.engine.isCompiled()) {
-      const snapshot = this.engine.getBlackboard().snapshot();
-      for (const [path, node] of Object.entries(snapshot)) {
-        if (node.kind === 'error' && this.engine.isFieldVisible(path)) {
-          setOwnProperty(evaluationErrors, path, freezeEvalError(node.error));
+      if (paths) {
+        for (const path of paths) {
+          const error = this.getEvaluationError(path);
+          if (error) setOwnProperty(evaluationErrors, path, freezeEvalError(error));
+        }
+      } else {
+        for (const [path, node] of Object.entries(this.engine.getBlackboard().snapshot())) {
+          if (node.kind === 'error' && this.engine.isFieldVisible(path)) {
+            setOwnProperty(evaluationErrors, path, freezeEvalError(node.error));
+          }
+        }
+        for (const [path, error] of this.host.getVisibilityErrors?.() ?? []) {
+          setOwnProperty(evaluationErrors, path, freezeEvalError(error));
         }
       }
     }
@@ -435,6 +542,35 @@ export class WtValidation {
       errorsByPath: Object.freeze(errorsByPath),
       evaluationErrors: Object.freeze(evaluationErrors),
     });
+  }
+
+  private getEvaluationError(path: string): EvalError | undefined {
+    const visibilityError = this.host.getVisibilityError?.(path);
+    if (visibilityError) return visibilityError;
+    const node = this.host.getRawBlackboardNode(path);
+    return node?.kind === 'error' && this.engine.isFieldVisible(path) ? node.error : undefined;
+  }
+
+  getValidationStatusRevision(): number {
+    return this.statusRevision;
+  }
+
+  /** Subscribe to changes to committed validation, evaluation, or pending async work. */
+  subscribeToValidationStatus(listener: () => void): () => void {
+    this.statusListeners.add(listener);
+    return () => this.statusListeners.delete(listener);
+  }
+
+  /** @internal Notifies status consumers without emitting a state ChangeSet. */
+  notifyValidationStatusListeners(): void {
+    this.statusRevision += 1;
+    for (const listener of this.statusListeners) {
+      try {
+        listener();
+      } catch (error) {
+        safeLogError(this.host.getLogger(), 'Validation status listener error:', error);
+      }
+    }
   }
 
   getValidationState(path: string): ValidationResult | undefined {
@@ -456,8 +592,9 @@ export class WtValidation {
     const value = node?.kind === 'value' ? node.value : undefined;
     const visible = compiled ? this.engine.isFieldVisible(path) : true;
     const validation = compiled ? this.getMergedFieldValidation(path) : undefined;
-    const error = validation?.errors[0]?.message;
-    const isValid = validation ? validation.valid : true;
+    const evaluationError = compiled ? this.getEvaluationError(path) : undefined;
+    const error = validation?.errors[0]?.message ?? evaluationError?.message;
+    const isValid = (validation?.valid ?? true) && evaluationError === undefined;
 
     const cached = this.fieldSliceCache.get(path);
     if (
@@ -465,6 +602,7 @@ export class WtValidation {
       cached.visible === visible &&
       cached.isValid === isValid &&
       cached.error === error &&
+      evaluationErrorsEqual(cached.evaluationError, evaluationError) &&
       valuesEqual(cached.value, value) &&
       validationResultEqual(cached.validation, validation)
     ) {
@@ -478,6 +616,7 @@ export class WtValidation {
       validation,
       isValid,
       error,
+      ...(evaluationError ? { evaluationError: freezeEvalError(evaluationError) } : {}),
     });
     this.fieldSliceCache.set(path, slice);
     return slice;
@@ -508,6 +647,7 @@ export class WtValidation {
     } finally {
       this.validationRules.clear();
       this.validationListeners.clear();
+      this.statusListeners.clear();
       this.fieldSliceCache.clear();
       this.syncResultCache.clear();
       this.impureValidationPaths.clear();

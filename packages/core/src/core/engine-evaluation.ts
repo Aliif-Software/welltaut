@@ -27,6 +27,7 @@ import {
 import {
   type CompiledField,
   type VisibilityEvaluatorResolver,
+  type VisibilityEvaluation,
   type VisibilityStateStore,
   buildScopedEvaluationContextForPath,
   evaluateFieldVisibility,
@@ -328,18 +329,26 @@ export function createVisibilityEvaluatorResolver(
   };
 }
 
-export function evaluateFieldVisibilityLive(
+function evaluateFieldVisibilityLive(
   rt: EngineEvaluationRuntime,
   path: string,
   resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
 ): boolean {
+  return resolveFieldVisibilityLive(rt, path, resolveVisibilityEvaluator).visible;
+}
+
+export function resolveFieldVisibilityLive(
+  rt: EngineEvaluationRuntime,
+  path: string,
+  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
+): VisibilityEvaluation {
   const cached = rt.visibilityStore.getTxCached(path);
   if (cached !== undefined) return cached;
 
   const field = rt.getSchema()[path];
   const compiled = rt.getCompiledFields().get(path);
   if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok) {
-    return !field?.visibility?.rule;
+    return { visible: !field?.visibility?.rule };
   }
 
   const context = buildScopedEvaluationContext(
@@ -349,23 +358,21 @@ export function evaluateFieldVisibilityLive(
     resolveVisibilityEvaluator,
     false,
   );
-  const activeTrace = rt.getActiveTrace();
-  const onVisibilityError =
-    activeTrace !== null
-      ? (err: EvalError): void => {
-          activeTrace.visibilityErrors.push(enrichEvalError(rt, path, err, EvalPhase.Visibility));
-        }
-      : undefined;
+  let error: EvalError | undefined;
   const visible = evaluateFieldVisibility(
     field,
     compiled,
     rt.evaluator,
     context,
     resolveVisibilityEvaluator,
-    onVisibilityError,
+    (rawError) => {
+      error = enrichEvalError(rt, path, rawError, EvalPhase.Visibility);
+      rt.getActiveTrace()?.visibilityErrors.push(error);
+    },
   );
-  rt.visibilityStore.setTxCached(path, visible);
-  return visible;
+  const result: VisibilityEvaluation = error ? { visible, error } : { visible };
+  rt.visibilityStore.setTxCached(path, result);
+  return result;
 }
 
 export function readNodeForEvaluation(
@@ -570,7 +577,8 @@ export function applyCompileHiddenResets(
     for (let pass = 0; pass < rt.maxHiddenResetPasses; pass++) {
       let changed = false;
       for (const path of rt.visibilityStore.getResetPaths()) {
-        if (evaluateFieldVisibilityLive(rt, path, resolveVisibilityEvaluator)) continue;
+        const visibility = resolveFieldVisibilityLive(rt, path, resolveVisibilityEvaluator);
+        if (visibility.visible || visibility.error) continue;
         const node = rt.blackboard.get(path);
         if (node?.kind === 'value' && node.value !== null) {
           rt.blackboard.set(path, { kind: 'value', value: null });
@@ -598,7 +606,8 @@ export function applyHiddenResets(
     );
     for (const path of candidates) {
       if (rt.frameManager.isPendingDeleted(path)) continue;
-      if (evaluateFieldVisibilityLive(rt, path, resolveVisibilityEvaluator)) continue;
+      const visibility = resolveFieldVisibilityLive(rt, path, resolveVisibilityEvaluator);
+      if (visibility.visible || visibility.error) continue;
       const current = rt.frameManager.readPendingNode(path) ?? rt.blackboard.get(path);
       if (!current || current.kind !== 'value' || current.value === null) continue;
       const nullNode: ValueNode = { kind: 'value', value: null };

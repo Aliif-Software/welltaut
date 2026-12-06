@@ -129,6 +129,13 @@ class WtValidation {
 }
 ```
 
+Use `validation.getValidationStatus(paths?)` to read live readiness without waiting for async
+validation. Pass the input and output paths for the calculation or omit them for the whole form.
+The returned issues carry field paths and collection row keys where available. Subscribe with
+`validation.subscribeToValidationStatus(listener)`. Angular provides
+`engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
+A field slice can expose an `evaluationError` alongside its validation result.
+
 Validation rule forms:
 
 | Rule | Behavior |

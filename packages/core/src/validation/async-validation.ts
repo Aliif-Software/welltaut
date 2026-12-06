@@ -105,7 +105,7 @@ export class AsyncValidationService {
     }
 
     // Cancel any pending validation for this path (clears timer + aborts + bumps epoch)
-    this.cancelPendingValidation(path);
+    this.discardValidation(path, false);
 
     const abortController = new AbortController();
     const epoch = this.bumpEpoch(path);
@@ -179,6 +179,7 @@ export class AsyncValidationService {
     };
 
     this.pendingValidations.set(path, pendingEntry);
+    this.validation.notifyValidationStatusListeners();
     return promise;
   }
 
@@ -188,6 +189,10 @@ export class AsyncValidationService {
       await Promise.all(pending);
     }
     return this.getResolvedResults();
+  }
+
+  getPendingPaths(): readonly string[] {
+    return Object.freeze([...this.pendingValidations.keys()]);
   }
 
   getResolvedResults(): readonly ValidationResult[] {
@@ -283,6 +288,7 @@ export class AsyncValidationService {
           readonly outcome: ValidationRunOutcome;
           readonly abort: boolean;
         },
+    notifyStatus = true,
   ): void {
     if (pending.finalized) return;
     pending.finalized = true;
@@ -316,6 +322,7 @@ export class AsyncValidationService {
       }
     } finally {
       pending.resolve(settledResult);
+      if (notifyStatus) this.validation.notifyValidationStatusListeners();
     }
   }
 
@@ -368,11 +375,17 @@ export class AsyncValidationService {
   }
 
   cancelPendingValidation(path: string): void {
-    this.resolvedResults.delete(path);
+    this.discardValidation(path, true);
+  }
+
+  private discardValidation(path: string, notifyStatus: boolean): void {
+    const hadResolved = this.resolvedResults.delete(path);
     this.bumpEpoch(path);
     const pending = this.pendingValidations.get(path);
     if (pending) {
-      this.finalizeRequest(path, pending, { kind: 'cancelled', abort: true });
+      this.finalizeRequest(path, pending, { kind: 'cancelled', abort: true }, notifyStatus);
+    } else if (hadResolved && notifyStatus) {
+      this.validation.notifyValidationStatusListeners();
     }
   }
 
@@ -385,12 +398,14 @@ export class AsyncValidationService {
     for (const path of paths) {
       this.bumpEpoch(path);
     }
+    const hadResolved = this.resolvedResults.size > 0;
     this.resolvedResults.clear();
     const pendingEntries = Array.from(this.pendingValidations.entries());
     this.pendingValidations.clear();
     for (const [path, pending] of pendingEntries) {
-      this.finalizeRequest(path, pending, { kind: 'cancelled', abort: true });
+      this.finalizeRequest(path, pending, { kind: 'cancelled', abort: true }, false);
     }
+    if (hadResolved || pendingEntries.length > 0) this.validation.notifyValidationStatusListeners();
   }
 
   private bumpEpoch(path: string): number {

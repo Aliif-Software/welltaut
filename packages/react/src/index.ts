@@ -1,3 +1,4 @@
+export { useWtValidationStatus } from './use-wt-validation-status';
 export { useWtEngine, useEngineVersion } from './use-wt-engine';
 export { subscribeEngine, getEngineSnapshot } from './engine-version';
 export type {

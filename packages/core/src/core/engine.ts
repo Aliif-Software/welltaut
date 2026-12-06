@@ -28,7 +28,7 @@ import {
   applyHiddenResets,
   createVisibilityEvaluatorResolver,
   evaluateFieldExpression,
-  evaluateFieldVisibilityLive,
+  resolveFieldVisibilityLive,
   invalidateTxVisibilityCacheFor,
   normalizeWildcardPath,
   readRawNode,
@@ -339,6 +339,8 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
           valueOverride,
         ),
       getRawBlackboardNode: (path) => this.blackboard.get(path),
+      getVisibilityError: (path) => this.visibilityStore.getError(path),
+      getVisibilityErrors: () => this.visibilityStore.getErrors(),
       getReadonlySchema: () => this.schema,
       getLogger: () => this.logger,
     };
@@ -428,7 +430,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.compiled = true;
       applyCompileHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
       this.visibilityStore.initializeCommitted(this.compiledFields, (path) =>
-        this.evaluateFieldVisibilityLive(path),
+        this.resolveFieldVisibilityLive(path),
       );
       if (!this.functionRegistry.isFrozen()) {
         this.functionRegistry.freeze();
@@ -581,14 +583,13 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       }
       applyHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
       const changeSet = this.transactionCoordinator.buildPreviewChangeSet();
-      changeSet.visibilityChanges = this.visibilityStore.computeVisibilityChanges(
+      changeSet.visibilityChanges = this.visibilityStore.prepareVisibilityCommit(
         frame.affectedVisibilityPaths,
         this.transactionCoordinator.getDeletedPaths(),
         this.schema,
         this.compiledFields,
-        (path) => this.evaluateFieldVisibilityLive(path),
-        false,
-      );
+        (path) => this.resolveFieldVisibilityLive(path),
+      ).visibilityChanges;
       return changeSet;
     } finally {
       if (this.destroyGeneration === genAtStart) {
@@ -647,7 +648,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
             this.transactionCoordinator.getDeletedPaths(),
             this.schema,
             this.compiledFields,
-            (path) => this.evaluateFieldVisibilityLive(path),
+            (path) => this.resolveFieldVisibilityLive(path),
           )
         : null;
       const changeSet = this.transactionCoordinator.commit();
@@ -1113,7 +1114,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   }
 
   private evaluateFieldVisibilityLive(path: string): boolean {
-    return evaluateFieldVisibilityLive(
+    return this.resolveFieldVisibilityLive(path).visible;
+  }
+
+  private resolveFieldVisibilityLive(path: string) {
+    return resolveFieldVisibilityLive(
       this.evaluationRuntime,
       path,
       this.resolveVisibilityEvaluator,

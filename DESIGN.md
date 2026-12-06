@@ -242,8 +242,14 @@ interface FieldVisibilityRule {
   `readonly errorsByPath: Readonly<Record<string, readonly string[]>>`, and
   `readonly evaluationErrors: Readonly<Record<string, Readonly<EvalError>>>`.
   `valid` strictly reflects validation rules, while `evaluationErrors` collects active visible
-  blackboard error nodes (`node.kind === 'error'`) and `ready` requires `engine.isCompiled()`,
-  `valid`, and no `evaluationErrors`.
+  blackboard error nodes (`node.kind === 'error'`) and committed visibility rule failures.
+  `ready` requires a compiled engine, valid inputs, and no evaluation errors.
+- `getValidationStatus(paths?)` adds live pending paths and typed issues with collection row keys.
+  A scope lists the fields and outputs required for the calculation. Omit the scope for the full
+  form. `subscribeToValidationStatus()` also observes pending and settled async checks.
+- Field slices include `evaluationError` when an active field evaluation fails or its visibility
+  rule fails. A failed visibility rule hides the field and preserves its stored value.
+  Hidden-value resets require a successful visibility rule that returns false.
 - `getValidationResults()` merges synchronous and resolved async results. React `validations` reads
   that list, so async failures reach field components without a separate summary call.
 
