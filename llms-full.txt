@@ -437,8 +437,8 @@ interface FieldVisibilityRule {
   for paths whose visibility flipped relative to their pre-transaction baseline. Non-empty
   `visibilityChanges` triggers subscriber emission even when stored values do not change (such as a
   `HiddenValueBehavior.Preserve` visibility toggle).
-- Visibility evaluation stays non-throwing and returns `false` on evaluation errors. When the
-  opt-in `onTrace` hook is enabled, visibility errors are surfaced in the trace event.
+- Visibility evaluation stays non-throwing, requires a strict boolean result (`typeof value === 'boolean'`), and fails closed (`false`) on evaluation errors or non-boolean results (reporting `EVAL_TYPE_MISMATCH` to `onError`). When the opt-in `onTrace` hook is enabled, visibility errors are surfaced in the trace event.
+- Object group nodes with `visibility` in an `AuthoringSchema` compile to non-editable `group: true` fields in `coreSchema` so `isFieldVisible(groupPath)` evaluates accurately without exposing the group path to scalar writes (`SET_VALUE`, `DELETE`, path-scoped `RESET`) or flat form models. Group visibility controls the group node itself unless child fields declare their own `visibility`.
 - `resolveVisibilityEvaluator()` selects `decimalEvaluator` when the visibility field or any
   dependency of its rule has `precision: DECIMAL`. This keeps Nisab style boundaries exact.
 - Reset policies check current visibility only for affected or staged `Reset` paths and recompute
@@ -458,13 +458,17 @@ interface FieldVisibilityRule {
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
-  `schema-linter.ts`.
+  `schema-linter.ts`. Both expression validation rules and custom JS validators require strict
+  boolean `true` (`=== true`); truthy non-boolean values such as `"false"`, `[false]`, or `1` fail
+  validation.
 - `<WtForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
 - `validateAll()` stays synchronous and returns `readonly ValidationResult[]`. `validatePaths(paths)` and
   `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
-  when the field or its dependencies resolve to `PrecisionMode.Decimal` (via explicit
-  `field.precision` or `EngineOptions.defaultPrecision`). All returned `ValidationResult`,
+  when the field (including transitively promoted computed fields) or its dependencies resolve to
+  `PrecisionMode.Decimal`. Named custom validators that read `context.engine` are tracked as
+  cross-field/impure and bypass the synchronous cache, while self-only custom validators stay
+  incrementally cached. All returned `ValidationResult`,
   `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots are
   deeply frozen so caller mutations cannot corrupt cached validation state or form readiness.
 - `WtValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
@@ -798,7 +802,7 @@ Validation rule forms:
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
 | Expression | Any valid WellTaut expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
-`validateField()` and `validateAll()` skip hidden paths. Synchronous validation outcomes are cached per field and deeply frozen along with all returned `ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots so callers cannot mutate cached readiness state. Cached entries are invalidated incrementally on dependency, visibility, and wildcard edits, while validation rules referencing `pure: false` functions (such as `TODAY()`) bypass the synchronous cache so direct `validateField()` and `validateAll()` calls always read current runtime state. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `evaluationErrors` contains active visible blackboard error nodes and `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
+`validateField()` and `validateAll()` skip hidden paths. Both expression validation rules and custom named validators enforce strict boolean `=== true` outcomes; truthy non-boolean values (such as `"false"`, `[false]`, or `1`) fail validation. Visibility rules likewise require a strict boolean result (`typeof value === 'boolean'`) and fail closed (`false`) with `EVAL_TYPE_MISMATCH` reported to trace/error hooks on non-boolean results. Synchronous validation outcomes are cached per field and deeply frozen along with all returned `ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots so callers cannot mutate cached readiness state. Cached entries are invalidated incrementally on dependency, visibility, and wildcard edits, while validation rules referencing `pure: false` functions (such as `TODAY()`) or named custom validators that read `ctx.engine` bypass the synchronous cache so `validateField()` and `validateAll()` always read current cross-field runtime state (while self-only custom validators remain incrementally cached). Expression validation resolves `value` to the validated field unless the schema defines a distinct literal root field named `value`. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `evaluationErrors` contains active visible blackboard error nodes and `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
 
@@ -1308,7 +1312,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 ## Numeric Precision
 
 - Fields with `precision: PrecisionMode.Decimal` (or engines configured with `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter`, which performs fixed-point arithmetic with six decimal places in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) and half-away-from-zero rounding. Unannotated rule fields also promote to `ScaledBigIntDecimalAdapter` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal` (unless explicitly marked `PrecisionMode.Standard`), using order-independent row scanning and nearest concrete collection `itemSchema` fallback when empty. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal fields (`SchemaLintCode.NonDecimalRound`).
-- The decimal adapter enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) across all inputs, `BigInt` intermediates (`add`, `sub`, `mul`, `div`, `SUM`, `AVG`), and formatted outputs, surfacing `ErrorCode.EvalNumericOverflow` when any input or intermediate exceeds `1e9`. Because scaled intermediates remain safely below `Number.MAX_SAFE_INTEGER`, returned JavaScript `number` values (up to 15 significant digits total) are exact to six decimal places throughout the entire supported `[-1e9, 1e9]` range. Keep values needing wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
+- The decimal adapter enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) on inputs, arithmetic results (`add`, `sub`, `mul`, `div`), `SUM` totals, and `AVG` totals, surfacing `ErrorCode.EvalNumericOverflow` when exceeded. Running `SUM` accumulation uses a bounded intermediate `BigInt` accumulator (`10n ** 30n`) so `SUM` and `AVG` are independent of element order (for example `SUM(6e8, 6e8, -5e8)` equals `SUM(6e8, -5e8, 6e8)` at `7e8`, while `AVG(6e8, 6e8)` still overflows because the final total exceeds `1e9`). Non-zero divisors with magnitude below `5e-7` round to `0` at 6-decimal scale and fail with `ErrorCode.EvalNumericOverflow`. `MOD` and `POWER` use IEEE-754 floating-point math directly rather than the fixed-point adapter. Because scaled outputs remain safely below `Number.MAX_SAFE_INTEGER`, returned JavaScript `number` values (up to 15 significant digits total) are exact to six decimal places throughout the entire supported `[-1e9, 1e9]` range. Keep values needing wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
 
 ## Plugins
 

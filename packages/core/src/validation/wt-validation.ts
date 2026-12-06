@@ -289,7 +289,10 @@ export class WtValidation {
         this.syncResultCache.delete(path);
         const rules = this.validationRules.get(path);
         if (rules && rules.length > 0 && !this.impureValidationPaths.has(path)) {
-          this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+          const result = this.computeSyncValidation(path, rules);
+          if (!this.impureValidationPaths.has(path)) {
+            this.syncResultCache.set(path, result);
+          }
         }
       }
     }
@@ -544,7 +547,10 @@ export class WtValidation {
     if (this.engine.isCompiled()) {
       for (const [path, rules] of this.validationRules) {
         if (this.impureValidationPaths.has(path)) continue;
-        this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+        const result = this.computeSyncValidation(path, rules);
+        if (!this.impureValidationPaths.has(path)) {
+          this.syncResultCache.set(path, result);
+        }
       }
     }
   }
@@ -610,11 +616,12 @@ export class WtValidation {
     schema: Readonly<WtSchema>,
     rules: readonly ValidationRule[],
   ): void {
+    const hasLiteralValueField = Object.hasOwn(schema, 'value') && path !== 'value';
     const rawDeps: string[] = [];
     for (const rule of rules) {
       if (!rule.rawDependencies) continue;
       for (const dep of rule.rawDependencies) {
-        if (dep === 'value' || isRuntimeScopedBinding(dep)) continue;
+        if ((dep === 'value' && !hasLiteralValueField) || isRuntimeScopedBinding(dep)) continue;
         rawDeps.push(dep);
       }
     }
@@ -631,6 +638,12 @@ export class WtValidation {
     this.addValidationReverseDep(path, path);
     for (const resolved of canonicalizeItemDependencies(path, rawDeps, schema)) {
       this.addValidationReverseDep(path, resolved);
+      if (!resolved.includes('[*]') && resolved.includes('[') && !Object.hasOwn(schema, resolved)) {
+        const bracketIdx = resolved.indexOf('[');
+        if (bracketIdx > 0) {
+          this.addValidationReverseDep(path, resolved.slice(0, bracketIdx));
+        }
+      }
     }
   }
 
@@ -758,7 +771,12 @@ export class WtValidation {
         this.syncResultCache.delete(path);
         continue;
       }
-      this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+      const result = this.computeSyncValidation(path, rules);
+      if (this.impureValidationPaths.has(path)) {
+        this.syncResultCache.delete(path);
+      } else {
+        this.syncResultCache.set(path, result);
+      }
     }
     return affected.size;
   }
@@ -804,9 +822,21 @@ export class WtValidation {
     if (customValidator) {
       const validatorValue = Array.isArray(value) ? cloneValue(value) : value;
       try {
-        return customValidator(validatorValue, { path: rule.path, engine: this.engine })
-          ? 'valid'
-          : 'failed';
+        let accessedEngine = false;
+        const engine = this.engine;
+        const validatorContext = {
+          path: rule.path,
+          get engine(): WtEngine {
+            accessedEngine = true;
+            return engine;
+          },
+        };
+        const passed = customValidator(validatorValue, validatorContext) === true;
+        if (accessedEngine) {
+          this.impureValidationPaths.add(rule.path);
+          this.syncResultCache.delete(rule.path);
+        }
+        return passed ? 'valid' : 'failed';
       } catch (error) {
         this.host
           .getLogger()
@@ -826,7 +856,7 @@ export class WtValidation {
       return 'failed';
     }
 
-    return result.value ? 'valid' : 'failed';
+    return result.value === true ? 'valid' : 'failed';
   }
 
   private runValidations(): void {

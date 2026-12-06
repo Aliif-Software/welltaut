@@ -321,6 +321,15 @@ export class SchemaTransform {
             `Circular nested field object detected at "${currentPath}".`,
           );
         }
+        if (field.visibility !== undefined) {
+          const groupField: WtField = {
+            group: true,
+            visibility: { ...field.visibility },
+          };
+          defineOwnField(coreFields, currentPath, groupField);
+          toCanonical.set(currentPath, currentPath);
+          toAuthoring.set(currentPath, currentPath);
+        }
         visited.add(field.fields);
         try {
           this.transformFields(

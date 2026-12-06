@@ -93,10 +93,13 @@ export class Parser {
     this.maxDepth = maxDepth;
   }
 
+  private parenthesizedNodes = new WeakSet<ASTNode>();
+
   parse(input: string): ParseResult {
     this.input = input.trim();
     this.position = 0;
     this.depth = 0;
+    this.parenthesizedNodes = new WeakSet<ASTNode>();
 
     if (this.input === '') {
       return {
@@ -194,8 +197,12 @@ export class Parser {
           return left;
         }
 
-        // Non-associative operators cannot be chained.
-        if (operatorConfig.associativity === 'none' && left.type === AstNodeType.BinaryExpression) {
+        // Non-associative operators cannot be chained unless explicitly parenthesized.
+        if (
+          operatorConfig.associativity === 'none' &&
+          left.type === AstNodeType.BinaryExpression &&
+          !this.parenthesizedNodes.has(left)
+        ) {
           const leftNode = left as BinaryExpressionNode;
           const leftConfig = this.binaryOperators[leftNode.operator];
           if (leftConfig !== undefined && leftConfig.associativity === 'none') {
@@ -298,6 +305,7 @@ export class Parser {
       this.error('Expected closing parenthesis');
     }
 
+    this.parenthesizedNodes.add(expression);
     return expression;
   }
 

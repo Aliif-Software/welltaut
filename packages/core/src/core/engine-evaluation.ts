@@ -304,7 +304,10 @@ function resolveEvaluatorForDependencies(
 ): Evaluator {
   const decimalEvaluator = rt.getDecimalEvaluator();
   if (!decimalEvaluator) return rt.evaluator;
-  if (resolveFieldPrecision(field, rt.defaultPrecision) === PrecisionMode.Decimal) {
+  if (
+    resolveFieldPrecision(field, rt.defaultPrecision) === PrecisionMode.Decimal ||
+    isEffectiveDecimalPath(rt, path)
+  ) {
     return decimalEvaluator;
   }
   return hasDecimalDependency(rt, path, rawDeps) ? decimalEvaluator : rt.evaluator;
@@ -618,15 +621,19 @@ export function evaluateFieldExpression(
 ): EvalResult<EngineValue> {
   const deps = rawDependencies.includes(path) ? [...rawDependencies] : [...rawDependencies, path];
   const context = buildScopedEvaluationContext(rt, path, deps, resolveVisibilityEvaluator, true);
+  const schema = rt.getSchema();
+  const bindValueAlias = !Object.hasOwn(schema, 'value') || path === 'value';
   if (valueOverride !== undefined) {
     const valueNode: ValueNode = { kind: 'value', value: valueOverride };
     context[path] = valueNode;
-    context['value'] = valueNode;
+    if (bindValueAlias) {
+      context['value'] = valueNode;
+    }
     const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-    if (itemMatch?.[2] && !(itemMatch[2] in rt.getSchema())) {
+    if (itemMatch?.[2]) {
       context[itemMatch[2]] = valueNode;
     }
-  } else {
+  } else if (bindValueAlias) {
     const existing = context[path];
     if (existing?.kind === 'value') {
       context['value'] = existing;

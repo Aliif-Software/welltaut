@@ -1,3 +1,4 @@
+import { ErrorCode } from '../constants';
 import { wildcardPatternToRegex } from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
@@ -69,14 +70,18 @@ export function buildScopedEvaluationContextForPath(params: {
     if (rawDep === '$index' || rawDep === '$item' || rawDep.startsWith('$item.')) {
       continue;
     }
-    if (rawDep.startsWith('$parent') && rawDep.endsWith('.index')) {
+    if (/^\$parent\d*\.index$/.test(rawDep)) {
       continue;
     }
     if (rawDep.includes('[*]')) {
-      const normalizedWildcard = rawDep.replace(/\[\d+\]/g, '[*]');
+      const resolvedWildcard = hasBrackets
+        ? canonicalizeSingleDependency(path, rawDep, indices, itemPrefix, schema)
+        : rawDep;
+      const normalizedWildcard = resolvedWildcard.replace(/\[\d+\]/g, '[*]');
       const concretePaths = wildcardConcretePaths.get(normalizedWildcard);
       if (concretePaths) {
-        const matcher = normalizedWildcard === rawDep ? null : wildcardPatternToRegex(rawDep);
+        const matcher =
+          normalizedWildcard === resolvedWildcard ? null : wildcardPatternToRegex(resolvedWildcard);
         for (const concretePath of concretePaths) {
           if (matcher !== null && !matcher.test(concretePath)) continue;
           const node = readNode(concretePath);
@@ -98,6 +103,22 @@ export function buildScopedEvaluationContextForPath(params: {
         context[concretePath] = node;
       }
       continue;
+    }
+
+    const bracketIdx = rawDep.indexOf('[');
+    if (bracketIdx > 0) {
+      const arrayBaseKey = rawDep.slice(0, bracketIdx);
+      const resolvedBase = hasBrackets
+        ? canonicalizeSingleDependency(path, arrayBaseKey, indices, itemPrefix, schema)
+        : arrayBaseKey;
+      const baseNode = readNode(resolvedBase);
+      if (baseNode !== undefined) {
+        context[arrayBaseKey] = baseNode;
+        if (resolvedBase !== arrayBaseKey) {
+          context[resolvedBase] = baseNode;
+        }
+        continue;
+      }
     }
 
     const sepIdx = rawDep.search(/[.[]/);
@@ -191,7 +212,14 @@ export function evaluateFieldVisibility(
     onError?.(evalResult.error);
     return false;
   }
-  return Boolean(evalResult.value);
+  if (typeof evalResult.value !== 'boolean') {
+    onError?.({
+      code: ErrorCode.EvalTypeMismatch,
+      message: `Visibility rule expected boolean, got ${typeof evalResult.value}`,
+    });
+    return false;
+  }
+  return evalResult.value;
 }
 
 /**

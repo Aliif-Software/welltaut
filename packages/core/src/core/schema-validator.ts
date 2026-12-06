@@ -81,37 +81,43 @@ export function canonicalizeItemDependencies(
   );
 }
 
+const COLLECTION_SEGMENT_SPLIT_REGEX = /\[(?:\*|\d+)\]\./;
+const TRAILING_COLLECTION_INDEX_REGEX = /^(.+)\[(?:\*|\d+)\]$/;
+
 /** Check whether a dependency identifier resolves in a schema or nested collection itemSchema. */
 export function resolveDependencyInSchema(dep: string, schema: WtSchema): boolean {
   if (Object.hasOwn(schema, dep)) return true;
 
+  const segments = dep.split(COLLECTION_SEGMENT_SPLIT_REGEX);
+  if (segments.some((segment) => segment.length === 0)) {
+    return false;
+  }
+
   let fields: Record<string, WtField> = schema;
-  const parts = dep.split('.');
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i];
+    if (segment === undefined) return false;
+    const isLast = i === segments.length - 1;
 
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (part === undefined) return false;
-    const collectionMatch = part.match(/^(.+)\[(?:\*|\d+)\]$/);
-
-    if (collectionMatch) {
-      const collectionName = collectionMatch[1];
-      if (!collectionName || !Object.hasOwn(fields, collectionName)) return false;
-      const collectionField = fields[collectionName];
+    if (!isLast) {
+      if (!Object.hasOwn(fields, segment)) return false;
+      const collectionField = fields[segment];
       if (!collectionField?.collection?.itemSchema) return false;
       fields = collectionField.collection.itemSchema;
       continue;
     }
 
-    if (!Object.hasOwn(fields, part)) return false;
-    const field = fields[part];
-    if (!field) return false;
-    if (i === parts.length - 1) return true;
+    const trailingCollection = segment.match(TRAILING_COLLECTION_INDEX_REGEX);
+    if (trailingCollection?.[1]) {
+      const baseName = trailingCollection[1];
+      if (!Object.hasOwn(fields, baseName)) return false;
+      return Boolean(fields[baseName]?.collection?.itemSchema);
+    }
 
-    if (!field.collection?.itemSchema) return false;
-    fields = field.collection.itemSchema;
+    return Object.hasOwn(fields, segment);
   }
 
-  return true;
+  return false;
 }
 
 const FORBIDDEN_PROTO_KEY = '__proto__';
@@ -170,6 +176,12 @@ function validateFieldStructure(path: string, field: WtField, parser: Parser): v
     throw new WtProtocolError(
       ErrorCode.CompileInvalidMetadata,
       `COMPILE_INVALID_METADATA: Forbidden prototype key in field path "${path}"`,
+    );
+  }
+  if (field.group === true && (field.value !== undefined || field.rule !== undefined)) {
+    throw new WtProtocolError(
+      ErrorCode.CompileInvalidMetadata,
+      `COMPILE_INVALID_METADATA: Group field at "${path}" cannot define "value" or "rule"`,
     );
   }
   if (!field.collection) return;
@@ -338,6 +350,12 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
           `Cannot write a scalar value to collection field "${path}". Use ${CommandType.AppendItem} or ${CommandType.RemoveItem}.`,
         );
       }
+      if (field?.group === true) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          `Cannot write a scalar value to object group field "${path}".`,
+        );
+      }
       if (field?.rule !== undefined) {
         throw new WtProtocolError(
           ErrorCode.ReadOnlyComputedField,
@@ -358,6 +376,12 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
         throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           `Cannot delete collection field "${path}" directly. Use ${CommandType.RemoveItem} to remove rows.`,
+        );
+      }
+      if (field?.group === true) {
+        throw new WtProtocolError(
+          ErrorCode.InvalidCommand,
+          `Cannot delete object group field "${path}" directly.`,
         );
       }
       if (field?.rule !== undefined) {
@@ -413,6 +437,12 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
             `Cannot reset collection field "${path}" directly.`,
           );
         }
+        if (field?.group === true) {
+          throw new WtProtocolError(
+            ErrorCode.InvalidCommand,
+            `Cannot reset object group field "${path}" directly.`,
+          );
+        }
         if (field?.rule !== undefined) {
           throw new WtProtocolError(
             ErrorCode.ReadOnlyComputedField,
@@ -450,15 +480,16 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
       }
       const existingField = Object.hasOwn(schema, path) ? schema[path] : undefined;
       if (
-        existingField?.collection !== undefined &&
+        (existingField?.collection !== undefined || existingField?.group === true) &&
         ((Object.hasOwn(payload, FieldMetadataKey.Value) &&
           payload[FieldMetadataKey.Value] !== undefined) ||
           (Object.hasOwn(payload, FieldMetadataKey.Rule) &&
             payload[FieldMetadataKey.Rule] !== undefined))
       ) {
+        const kindLabel = existingField?.group === true ? 'Group' : 'Collection';
         throw new WtProtocolError(
           ErrorCode.InvalidCommand,
-          `Collection field "${path}" cannot accept "${FieldMetadataKey.Value}" or "${FieldMetadataKey.Rule}" via ${CommandType.PatchMetadata}`,
+          `${kindLabel} field "${path}" cannot accept "${FieldMetadataKey.Value}" or "${FieldMetadataKey.Rule}" via ${CommandType.PatchMetadata}`,
         );
       }
       const validationError = validatePatchMetadataCommand(typedCommand, parser);

@@ -403,6 +403,22 @@ export const containsDefinition: FunctionDefinition = {
   },
 };
 
+function createElementIterationScope(
+  baseScope: LazyEvalContext['scope'],
+  item: EngineValue,
+): LazyEvalContext['scope'] {
+  const scope: Record<string, (typeof baseScope)[string]> = Object.create(null) as Record<
+    string,
+    (typeof baseScope)[string]
+  >;
+  for (const [key, value] of Object.entries(baseScope)) {
+    if (key === '$item' || key.startsWith('$item.')) continue;
+    scope[key] = value;
+  }
+  scope['$item'] = { kind: 'value', value: item };
+  return scope;
+}
+
 export const sumIfDefinition: FunctionDefinition = {
   name: FunctionName.SumIf,
   mode: FunctionMode.Lazy,
@@ -414,7 +430,7 @@ export const sumIfDefinition: FunctionDefinition = {
       return typeMismatch(FunctionName.SumIf, source.value, 'array');
     let total = 0;
     for (const item of source.value) {
-      const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
+      const scope = createElementIterationScope(ctx.scope, item);
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean')
@@ -444,7 +460,7 @@ export const countIfDefinition: FunctionDefinition = {
       return typeMismatch(FunctionName.CountIf, source.value, 'array');
     let count = 0;
     for (const item of source.value) {
-      const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
+      const scope = createElementIterationScope(ctx.scope, item);
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean')
@@ -464,7 +480,7 @@ export const anyDefinition: FunctionDefinition = {
     if (!source.ok) return source;
     if (!Array.isArray(source.value)) return typeMismatch(FunctionName.Any, source.value, 'array');
     for (const item of source.value) {
-      const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
+      const scope = createElementIterationScope(ctx.scope, item);
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean')
@@ -484,7 +500,7 @@ export const allDefinition: FunctionDefinition = {
     if (!source.ok) return source;
     if (!Array.isArray(source.value)) return typeMismatch(FunctionName.All, source.value, 'array');
     for (const item of source.value) {
-      const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
+      const scope = createElementIterationScope(ctx.scope, item);
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean')
@@ -857,8 +873,18 @@ export const todayDefinition: FunctionDefinition = {
         },
       };
     }
-    const formatted = runtime ? runtime.formatDate(nowMs) : formatUtcIsoDate(nowMs);
-    return { ok: true, value: formatted };
+    try {
+      const formatted = runtime ? runtime.formatDate(nowMs) : formatUtcIsoDate(nowMs);
+      return { ok: true, value: formatted };
+    } catch {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArgument,
+          message: `${FunctionName.Today} timestamp is out of supported YYYY-MM-DD range [0000, 9999]`,
+        },
+      };
+    }
   },
 };
 

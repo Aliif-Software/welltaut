@@ -53,6 +53,8 @@ export interface FieldVisibilityRule {
 export interface WtField {
   value?: EngineValue;
   rule?: string;
+  /** Marks a non-editable object group node that holds only group-level visibility metadata. */
+  group?: boolean;
   precision?: PrecisionMode;
   validations?: FieldValidationRule[];
   visibility?: FieldVisibilityRule;

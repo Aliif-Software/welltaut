@@ -25,7 +25,7 @@ export class WtFormModelBuilder {
   buildModel(): WtFormModel {
     const model: WtFormModel = {};
     for (const [path, field] of Object.entries(this.deps.getSchema())) {
-      if (field.rule || field.collection) continue;
+      if (field.rule || field.collection || field.group) continue;
       model[path] = this.getEffectiveValue(path, field);
     }
     return model;

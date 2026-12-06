@@ -213,8 +213,8 @@ interface FieldVisibilityRule {
   for paths whose visibility flipped relative to their pre-transaction baseline. Non-empty
   `visibilityChanges` triggers subscriber emission even when stored values do not change (such as a
   `HiddenValueBehavior.Preserve` visibility toggle).
-- Visibility evaluation stays non-throwing and returns `false` on evaluation errors. When the
-  opt-in `onTrace` hook is enabled, visibility errors are surfaced in the trace event.
+- Visibility evaluation stays non-throwing, requires a strict boolean result (`typeof value === 'boolean'`), and fails closed (`false`) on evaluation errors or non-boolean results (reporting `EVAL_TYPE_MISMATCH` to `onError`). When the opt-in `onTrace` hook is enabled, visibility errors are surfaced in the trace event.
+- Object group nodes with `visibility` in an `AuthoringSchema` compile to non-editable `group: true` fields in `coreSchema` so `isFieldVisible(groupPath)` evaluates accurately without exposing the group path to scalar writes (`SET_VALUE`, `DELETE`, path-scoped `RESET`) or flat form models. Group visibility controls the group node itself unless child fields declare their own `visibility`.
 - `resolveVisibilityEvaluator()` selects `decimalEvaluator` when the visibility field or any
   dependency of its rule has `precision: DECIMAL`. This keeps Nisab style boundaries exact.
 - Reset policies check current visibility only for affected or staged `Reset` paths and recompute
@@ -234,13 +234,17 @@ interface FieldVisibilityRule {
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
-  `schema-linter.ts`.
+  `schema-linter.ts`. Both expression validation rules and custom JS validators require strict
+  boolean `true` (`=== true`); truthy non-boolean values such as `"false"`, `[false]`, or `1` fail
+  validation.
 - `<WtForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
 - `validateAll()` stays synchronous and returns `readonly ValidationResult[]`. `validatePaths(paths)` and
   `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
-  when the field or its dependencies resolve to `PrecisionMode.Decimal` (via explicit
-  `field.precision` or `EngineOptions.defaultPrecision`). All returned `ValidationResult`,
+  when the field (including transitively promoted computed fields) or its dependencies resolve to
+  `PrecisionMode.Decimal`. Named custom validators that read `context.engine` are tracked as
+  cross-field/impure and bypass the synchronous cache, while self-only custom validators stay
+  incrementally cached. All returned `ValidationResult`,
   `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots are
   deeply frozen so caller mutations cannot corrupt cached validation state or form readiness.
 - `WtValidation` maintains `syncResultCache` and reverse edges across each validated path's rule

@@ -410,9 +410,8 @@ export class Evaluator implements IEvaluator {
     node: MemberExpressionNode,
     context: EvalContext,
   ): EvalResult<EngineValue> {
-    if (node.object.type === AstNodeType.WildcardExpression) {
-      const wildcardPath = this.getPathFromNode(node.object);
-      const fullWildcardPath = `${wildcardPath}.${node.property}`;
+    const fullWildcardPath = this.getWildcardPath(node);
+    if (fullWildcardPath !== null) {
       return this.evaluateWildcardPath(fullWildcardPath, context);
     }
 
@@ -548,16 +547,48 @@ export class Evaluator implements IEvaluator {
     return this.evaluateWildcardPath(wildcardPath, context);
   }
 
-  private getScopedPath(node: MemberExpressionNode): string | null {
-    const parts: string[] = [node.property];
-    let current: ASTNode = node.object;
-    while (current.type === AstNodeType.MemberExpression) {
-      parts.unshift(current.property);
-      current = current.object;
+  private getWildcardPath(node: ASTNode): string | null {
+    const tokens: string[] = [];
+    let hasWildcard = false;
+    let current: ASTNode = node;
+    while (true) {
+      if (current.type === AstNodeType.MemberExpression) {
+        tokens.unshift(`.${current.property}`);
+        current = current.object;
+      } else if (current.type === AstNodeType.IndexExpression) {
+        tokens.unshift(`[${current.index}]`);
+        current = current.object;
+      } else if (current.type === AstNodeType.WildcardExpression) {
+        hasWildcard = true;
+        tokens.unshift('[*]');
+        current = current.object;
+      } else if (current.type === AstNodeType.Identifier) {
+        if (!hasWildcard) return null;
+        tokens.unshift(current.name);
+        return tokens.join('');
+      } else {
+        return null;
+      }
     }
-    if (current.type !== AstNodeType.Identifier) return null;
-    parts.unshift(current.name);
-    return parts.join('.');
+  }
+
+  private getScopedPath(node: MemberExpressionNode): string | null {
+    const tokens: string[] = [`.${node.property}`];
+    let current: ASTNode = node.object;
+    while (true) {
+      if (current.type === AstNodeType.MemberExpression) {
+        tokens.unshift(`.${current.property}`);
+        current = current.object;
+      } else if (current.type === AstNodeType.IndexExpression) {
+        tokens.unshift(`[${current.index}]`);
+        current = current.object;
+      } else if (current.type === AstNodeType.Identifier) {
+        tokens.unshift(current.name);
+        return tokens.join('');
+      } else {
+        return null;
+      }
+    }
   }
 
   private getPathFromNode(node: ASTNode): string {

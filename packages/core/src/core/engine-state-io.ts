@@ -246,7 +246,7 @@ export function importEngineState(
 
     for (const [path, value] of Object.entries(state.values)) {
       const field = Object.hasOwn(currentSchema, path) ? currentSchema[path] : undefined;
-      if (field && !field.rule && !field.collection) {
+      if (field && !field.rule && !field.collection && !field.group) {
         dispatch({
           type: CommandType.SetValue,
           path,
@@ -257,7 +257,7 @@ export function importEngineState(
     }
 
     for (const [path, field] of Object.entries(currentSchema)) {
-      if (field.rule || field.collection) continue;
+      if (field.rule || field.collection || field.group) continue;
       const hasValue = hooks.hasCurrentValue
         ? hooks.hasCurrentValue(path)
         : host.getBlackboard().get(path) !== undefined;
