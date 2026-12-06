@@ -15,6 +15,7 @@ import {
 } from '@welltaut/react';
 import { useCallback, useRef, useState } from 'react';
 
+import { normalizeInvoiceNumericInput } from '../../../shared/invoice-schema';
 import { deriveValidationBannerError } from '../../../shared/invoice-validation';
 import { EngineStatePanel } from './components/EngineStatePanel';
 import { InvoiceHistoryTable } from './components/InvoiceHistoryTable';
@@ -26,6 +27,8 @@ import { invoiceSchema } from './invoice.schema';
 const INVOICE_FORM_OPTIONS: UseWtEngineOptions = {
   engineOptions: { defaultPrecision: PrecisionMode.Decimal },
 };
+
+const INVOICE_TEXT_RESOLVER = { numericInput: normalizeInvoiceNumericInput };
 
 const seededEngines = new WeakSet<WtEngine>();
 
@@ -42,13 +45,13 @@ function readSummary(wt: UseWtEngineResult): InvoiceSummary {
     customerName: String(wt.getValue('customerName') ?? ''),
     invoiceDate: String(wt.getValue('invoiceDate') ?? ''),
     itemCount: Number(wt.getValue('itemCount') ?? 0),
-    subtotal: Number(wt.getValue('subtotal') ?? 0),
-    discountRate: Number(wt.getValue('discountRate') ?? 0),
-    discountAmount: Number(wt.getValue('discountAmount') ?? 0),
-    taxableAmount: Number(wt.getValue('taxableAmount') ?? 0),
-    taxRate: Number(wt.getValue('taxRate') ?? 0),
-    taxAmount: Number(wt.getValue('taxAmount') ?? 0),
-    total: Number(wt.getValue('total') ?? 0),
+    subtotal: String(wt.getValue('subtotal') ?? ''),
+    discountRate: String(wt.getValue('discountRate') ?? ''),
+    discountAmount: String(wt.getValue('discountAmount') ?? ''),
+    taxableAmount: String(wt.getValue('taxableAmount') ?? ''),
+    taxRate: String(wt.getValue('taxRate') ?? ''),
+    taxAmount: String(wt.getValue('taxAmount') ?? ''),
+    total: String(wt.getValue('total') ?? ''),
   };
 }
 
@@ -123,7 +126,9 @@ function InvoiceWorkspaceBody({
         )
       : wt.snapshot;
   const discountVisible = wt.visibility['discountRate'] !== false;
-  const showDiscount = isFinalized ? summary.discountAmount > 0 : discountVisible;
+  const showDiscount = isFinalized
+    ? summary.discountAmount !== '' && summary.discountAmount !== '0'
+    : discountVisible;
 
   return (
     <div ref={seedOnMountRef}>
@@ -264,6 +269,7 @@ export function InvoiceWorkspace() {
     <WtForm
       schema={invoiceSchema}
       options={INVOICE_FORM_OPTIONS}
+      textResolver={INVOICE_TEXT_RESOLVER}
       onValidSubmit={handleValidSubmit}
       onInvalidSubmit={handleInvalidSubmit}
     >

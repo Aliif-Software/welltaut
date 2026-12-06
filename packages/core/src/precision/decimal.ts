@@ -1,4 +1,5 @@
 import { EngineLimit } from '../constants';
+import { parseDecimalLexeme } from './decimal-lexeme';
 
 const MAX_ROUND_DIGITS = EngineLimit.MaxRoundDigits;
 const DIGIT_FIVE = 53;
@@ -12,17 +13,11 @@ interface ParsedDecimal {
 
 function parseDecimal(value: number): ParsedDecimal | null {
   if (!Number.isFinite(value)) return null;
-  const text = String(Math.abs(value));
-  const match = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text);
-  if (!match) return null;
-  const integerDigits = match[1];
-  if (!integerDigits) return null;
-  const fractionDigits = match[2] ?? '';
-  const exponentText = match[3];
-  const exponent = exponentText === undefined ? 0 : Number(exponentText);
-  if (!Number.isSafeInteger(exponent)) return null;
+  const lexeme = parseDecimalLexeme(String(value));
+  if (!lexeme) return null;
+  const { negative, integer: integerDigits, fraction: fractionDigits, exponent } = lexeme;
   return {
-    negative: value < 0,
+    negative,
     digits: `${integerDigits}${fractionDigits}`,
     integerLength: integerDigits.length,
     exponent,

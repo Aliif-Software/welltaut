@@ -186,8 +186,8 @@ describe('E2E Integration', () => {
 
     it('should wire precision into engine evaluation', () => {
       const schema: WtSchema = {
-        Price: { value: 10.5, precision: PrecisionMode.Decimal },
-        Tax: { value: 0.08, precision: PrecisionMode.Decimal },
+        Price: { value: '10.5', precision: PrecisionMode.Decimal },
+        Tax: { value: '0.08', precision: PrecisionMode.Decimal },
         Total: { rule: 'Price * (1 + Tax)', precision: PrecisionMode.Decimal },
       };
 

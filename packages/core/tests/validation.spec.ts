@@ -463,7 +463,7 @@ describe('WtValidation', () => {
     it('should evaluate decimal-precision validation expressions without IEEE-754 drift', () => {
       engine.compile({
         amount: {
-          value: 0.3,
+          value: '0.3',
           precision: PrecisionMode.Decimal,
           validations: [
             {

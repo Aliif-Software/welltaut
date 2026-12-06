@@ -773,7 +773,7 @@ describe('@welltaut/react hooks & UI components', () => {
       ),
     );
 
-    expect(harness.result.getValue('sum')).toBe(0.3);
+    expect(harness.result.getValue('sum')).toBe('0.3');
     expect(harness.result.getValue('asOf')).toBe('2026-06-15');
 
     const cs = harness.result.dispatch({
@@ -784,7 +784,7 @@ describe('@welltaut/react hooks & UI components', () => {
     });
     expect(cs.transactionId).toBe('react-tx-1');
     expect(traces).toContain('react-tx-1');
-    expect(harness.result.getValue('sum')).toBe(0.4);
+    expect(harness.result.getValue('sum')).toBe('0.4');
 
     harness.unmount();
   });

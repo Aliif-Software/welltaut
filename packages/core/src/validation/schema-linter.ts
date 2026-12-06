@@ -1,4 +1,4 @@
-import { SchemaLintCode, ValidationRuleName } from '../constants';
+import { AstNodeType, SchemaLintCode, ValidationRuleName } from '../constants';
 import {
   FunctionName,
   PrecisionMode,
@@ -132,7 +132,44 @@ function lintImpureCalls(
   }
 }
 
-function lintNonDecimalRound(
+function hasImplicitDecimalDivision(node: ASTNode, rounded = false): boolean {
+  switch (node.type) {
+    case AstNodeType.BinaryExpression:
+      return (
+        (!rounded && node.operator === '/') ||
+        hasImplicitDecimalDivision(node.left, rounded) ||
+        hasImplicitDecimalDivision(node.right, rounded)
+      );
+    case AstNodeType.CallExpression:
+      if (!rounded && node.callee === FunctionName.Avg) return true;
+      return node.args.some((arg, index) =>
+        hasImplicitDecimalDivision(
+          arg,
+          rounded ||
+            (index === 0 &&
+              (node.callee === FunctionName.Round ||
+                node.callee === FunctionName.Floor ||
+                node.callee === FunctionName.Ceil)),
+        ),
+      );
+    case AstNodeType.UnaryExpression:
+      return hasImplicitDecimalDivision(node.argument, rounded);
+    case AstNodeType.ConditionalExpression:
+      return (
+        hasImplicitDecimalDivision(node.test, rounded) ||
+        hasImplicitDecimalDivision(node.consequent, rounded) ||
+        hasImplicitDecimalDivision(node.alternate, rounded)
+      );
+    case AstNodeType.MemberExpression:
+    case AstNodeType.IndexExpression:
+    case AstNodeType.WildcardExpression:
+      return hasImplicitDecimalDivision(node.object, rounded);
+    default:
+      return false;
+  }
+}
+
+function lintPrecisionRound(
   ast: ASTNode,
   path: string,
   field: WtField,
@@ -140,7 +177,17 @@ function lintNonDecimalRound(
   issues: SchemaLintIssue[],
 ): void {
   const effectivePrecision = field.precision ?? defaultPrecision;
-  if (effectivePrecision === PrecisionMode.Decimal) return;
+  if (effectivePrecision === PrecisionMode.Decimal) {
+    if (hasImplicitDecimalDivision(ast)) {
+      issues.push({
+        severity: 'warning',
+        code: SchemaLintCode.UnroundedDecimalDivision,
+        path,
+        message: `Rule at "${path}" relies on the engine decimal division scale`,
+      });
+    }
+    return;
+  }
   if (extractCalledFunctions(ast).includes(FunctionName.Round)) {
     issues.push({
       severity: 'warning',
@@ -242,7 +289,7 @@ function lintField(
         });
       } else {
         lintImpureCalls(parseResult.node, path, 'Rule', registry, issues);
-        lintNonDecimalRound(parseResult.node, path, field, defaultPrecision, issues);
+        lintPrecisionRound(parseResult.node, path, field, defaultPrecision, issues);
         lintExpressionDependencies({
           path,
           expressionKind: 'Rule',
@@ -467,7 +514,7 @@ function lintCollectionItemSchema(params: {
             });
           } else {
             lintImpureCalls(parseResult.node, itemPath, 'Rule', registry, issues);
-            lintNonDecimalRound(parseResult.node, itemPath, itemField, defaultPrecision, issues);
+            lintPrecisionRound(parseResult.node, itemPath, itemField, defaultPrecision, issues);
             recordItemExprDeps(parseResult.node, 'Rule');
           }
         }

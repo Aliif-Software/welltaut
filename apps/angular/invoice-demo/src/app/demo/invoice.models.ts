@@ -3,12 +3,12 @@ export interface FinalizedInvoice {
   customerName: string;
   invoiceDate: string;
   itemCount: number;
-  subtotal: number;
-  discountRate: number;
-  discountAmount: number;
-  taxableAmount: number;
-  taxAmount: number;
-  total: number;
+  subtotal: string;
+  discountRate: string;
+  discountAmount: string;
+  taxableAmount: string;
+  taxAmount: string;
+  total: string;
   finalizedAt: Date;
 }
 

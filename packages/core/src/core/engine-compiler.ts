@@ -2,6 +2,8 @@ import { ErrorCode, FieldMetadataKey } from '../constants';
 import { type DependencyGraph, extractDependencies } from '../graph/dependency-graph';
 import type { Evaluator } from '../parser/evaluator';
 import type { Parser } from '../parser/parser';
+import type { DecimalArithmetic } from '../precision/big-decimal';
+import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
 import {
   type CollectionRowRegistry,
   collectCollectionRowPaths,
@@ -52,6 +54,7 @@ export interface EngineCompilerRuntime {
   readonly frameManager: TransactionFrameManager;
   readonly lifecycleObservers: ReadonlySet<EngineLifecycleObserver>;
   readonly defaultPrecision: PrecisionMode | undefined;
+  readonly decimalArithmetic: DecimalArithmetic;
   readonly maxCollectionRows: number;
   readonly maxTotalCollectionRows: number;
   readonly maxCollectionIndex: number;
@@ -199,7 +202,20 @@ export function compileField(
   rt.visibilityStore.updateIndexes(path, compiled);
   registerWildcardConcretePath(rt.getWildcardConcretePaths(), path);
 
-  const initialValue = initialValueOverride !== undefined ? initialValueOverride : field.value;
+  const decimal = isDecimalInput(field, rt.defaultPrecision);
+  if (decimal && field.value !== undefined) {
+    field.value = normalizeDecimalInput(
+      field.value,
+      rt.decimalArithmetic,
+      ErrorCode.CompileInvalidMetadata,
+    );
+  }
+  const initialValue =
+    initialValueOverride !== undefined && decimal
+      ? normalizeDecimalInput(initialValueOverride, rt.decimalArithmetic, ErrorCode.InvalidCommand)
+      : initialValueOverride !== undefined
+        ? initialValueOverride
+        : field.value;
   if (initializeValue && initialValue !== undefined) {
     const node: ValueNode = { kind: 'value', value: cloneValue(initialValue) };
     if (rt.transactionCoordinator.isActive()) {

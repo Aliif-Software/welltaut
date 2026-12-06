@@ -27,13 +27,15 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Numeric Precision
 
-- **Fixed-Point Adapter:** Fields with `precision: PrecisionMode.Decimal` (or `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter` with six decimal places (`EngineLimit.ScaledDecimalPlaces = 6`) and half-away-from-zero rounding. Other fields use `Ieee754Adapter`.
-- **Automatic Promotion:** Unannotated rule fields promote to `ScaledBigIntDecimalAdapter` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal` (unless marked `PrecisionMode.Standard`), using order-independent row scanning and nearest concrete `itemSchema` fallback.
-- **Rounding Rules:** `ROUND` requires two arguments with an integer digit count in `[-15, 15]`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal rules (`SchemaLintCode.NonDecimalRound`).
-- **Magnitude Bounds:** `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) applies to inputs, arithmetic results (`add`, `sub`, `mul`, `div`), final `SUM` totals, and final `AVG` totals, surfacing `ErrorCode.EvalNumericOverflow` when exceeded.
-- **Order-Independent `SUM`:** Running `SUM` accumulation uses a bounded intermediate `BigInt` accumulator (`10n ** 30n`). For example, `SUM(6e8, 6e8, -5e8)` equals `SUM(6e8, -5e8, 6e8)` at `7e8`, while `AVG(6e8, 6e8)` still overflows because the final total exceeds `1e9`.
-- **Small Divisors, `MOD`, and `POWER`:** Non-zero divisors below `5e-7` round to `0` at 6-decimal scale and fail with `ErrorCode.EvalNumericOverflow`. `MOD` and `POWER` use IEEE-754 floating-point math directly.
-- **Return Range:** Returned JavaScript `number` values stay safely below `Number.MAX_SAFE_INTEGER` and exact to six decimal places across `[-1e9, 1e9]`. Store strings or scaled integers for wider range or arbitrary decimal scale.
+- Decimal evaluation preserves base-10 literals and stores numeric results as canonical strings.
+  Standard evaluation uses JavaScript numbers.
+- Default limits are 64 input digits, 36 fractional places, 128 intermediate digits, and
+  exponent magnitude 100. `EngineOptions.decimal` can tune these limits within the engine bounds.
+- Division, average, and square root use the configured division scale and rounding mode.
+  Addition, subtraction, multiplication, and comparison use exact intermediates within the limits.
+  Exact multiplication that exceeds the scale limit reports an overflow.
+- Explicit rounding should follow the calculation policy. Decimal errors appear in validation
+  readiness and can be read from the affected field slice.
 
 ## Plugins
 

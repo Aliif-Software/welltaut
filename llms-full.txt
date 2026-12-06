@@ -83,9 +83,10 @@ engine.compile({
 - Set `EngineOptions.defaultPrecision: PrecisionMode.Decimal` for whole-schema decimal evaluation, or set `precision: PrecisionMode.Decimal` on individual fields.
 - Unannotated rule fields promote automatically to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal` (set `precision: PrecisionMode.Standard` to opt out). Wildcard aggregates evaluate matching rows independent of declaration order, and empty collections fall back to the nearest concrete collection's `itemSchema` before the normalized root template.
 - `lintSchema(schema, { defaultPrecision })` emits a `SchemaLintCode.NonDecimalRound` warning when `ROUND(...)` is called on a non-decimal rule.
-- `ScaledBigIntDecimalAdapter` performs six-decimal fixed-point arithmetic in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) with half-away-from-zero rounding and enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`), surfacing `ErrorCode.EvalNumericOverflow` when any input or intermediate exceeds `1e9`.
-- Other fields use `Ieee754Adapter`. `ROUND(value, digits)` requires an integer digit count between `-15` and `15` and rounds halves away from zero.
-- Computed values are stored and returned as JS `number` values (up to 15 significant digits in total). Because scaled intermediates stay safely below `Number.MAX_SAFE_INTEGER`, returned `number` values remain exact to six decimal places across the entire `[-1e9, 1e9]` range. Store values requiring wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
+- Decimal fields use canonical strings for input and output. Intermediate arithmetic uses
+  bounded integers and decimal scales. Formula literals keep their original digits.
+- Use `EngineOptions.decimal` to configure arithmetic limits and division behavior.
+  Use `migrateLegacyDecimalState()` to upgrade persisted decimal inputs from 0.1.
 
 ## Benchmarks and Scale
 
@@ -561,9 +562,15 @@ interface FieldVisibilityRule {
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
   `buildEvaluationContextForPath()` binds `$parent` and `$index`; `canonicalizeItemDependencies()`
   resolves those scoped names to concrete paths.
-- `NumericAdapter` uses a fixed-point `BigInt` backend with six decimal places (`ScaledDecimalPlaces = 6`) and half-away-from-zero rounding.
-- `EngineLimit.MaxDecimalMagnitude` is `1e9` (`MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`), enforced on inputs, arithmetic results, and final `SUM`/`AVG` totals so overflows return `NaN` and surface `EVAL_NUMERIC_OVERFLOW`.
-- Running `SUM` accumulation uses a bounded `10n ** 30n` intermediate `BigInt` accumulator for order independence. Returned JS `number` values remain exact to six decimal places across `[-1e9, 1e9]`.
+- Decimal expressions keep an integer coefficient and scale until the blackboard or JavaScript
+  function boundary. Decimal value tags distinguish canonical strings from text within
+  evaluation. The snapshot carries only the canonical value. Schema input types and recomputation
+  reconstruct tags after import.
+- Decimal inputs normalize before no-op checks or transaction staging. Defaults, append overrides,
+  metadata, and restored state use the same parser. `EngineOptions.decimal` bounds input,
+  exponents, scales, and intermediate values. Division uses an explicit scale and rounding mode.
+- Browser controls keep draft text separate from committed values. Decimal and declared integer
+  controls share the Core numeric draft parser. An invalid draft blocks adapter form submission.
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
   field with the same name exists. Append inserts every sibling into the schema before compiling
   any of them so the check sees the full item.
@@ -1109,12 +1116,26 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - Equality (`==`, `!=`) accepts `null` against any value and rejects non-null cross-type comparisons with `EVAL_TYPE_MISMATCH`.
 - Logical `&&` and `||` verify the left operand is boolean and short-circuit lazily (`false && rhs` returns `false`, `true || rhs` returns `true` without evaluating `rhs`; both sides stay in dependency tracking).
 - Any node producing `NaN` or `Infinity` fails with `EVAL_NUMERIC_OVERFLOW`. Nesting past `MAX_EXPRESSION_DEPTH` fails with `PARSE_MAX_DEPTH_EXCEEDED`.
-- Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`; other fields use `Ieee754Adapter` (both implement `NumericAdapter`).
-- `ScaledBigIntDecimalAdapter` uses fixed-point `BigInt` math at 6 decimal places (`EngineLimit.ScaledDecimalPlaces = 6`) with half-away-from-zero rounding.
-- `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) applies to inputs, `mul`/`div`/`add`/`sub` results, final `SUM` totals, final `AVG` totals, and scaled conversions (overflows return `NaN` and surface `ErrorCode.EvalNumericOverflow`).
-- Running `SUM` accumulation uses a bounded intermediate `BigInt` accumulator (`10n ** 30n`) so results do not depend on item order.
-- Non-zero divisors smaller than `5e-7` round to `0` at 6-decimal scale and fail with `ErrorCode.EvalNumericOverflow`. `MOD` and `POWER` use IEEE-754 floating-point math directly.
-- Returned JavaScript `number` values remain exact to six decimal places up to `1e9`. Store strings or scaled integers for wider range or arbitrary precision.
+- Decimal inputs accept strings or null. Defaults, collection overrides, commands, and imports
+  normalize decimal strings before storage. Values such as `"100.00"` are stored as `"100"`.
+- Decimal expressions evaluate with bounded integer coefficients and decimal scales. Arithmetic,
+  aggregates, and comparisons retain the precision of literals. Decimal results are JSON strings.
+  Boolean and text results retain their types. Decimal arithmetic rejects text operands, even when
+  the text looks numeric. Use `DECIMAL(text)` inside a decimal expression or `TO_NUMBER(decimal)`
+  for an explicit conversion to JavaScript numbers. Custom functions receive decimal arguments
+  as strings and can return text for an explicit `DECIMAL(...)` conversion.
+- `EngineOptions.decimal` configures input digits, scale, intermediate digits, exponent,
+  division scale, and rounding mode. Default division scale is 34 and the default rounding
+  mode is half away from zero. `ROUND(a / b, scale[, mode])` rounds the quotient once. The linter
+  reports uses of the default division scale in declared decimal rules.
+- A raw `WtSchema` field can declare `precision: PrecisionMode.Decimal` on a decimal input.
+  The authoring transform marks number fields for `defaultPrecision`. An explicit
+  `PrecisionMode.Standard` opts a field out. Use `canonicalDecimal()` to parse an ASCII value
+  outside the engine. Angular and React support `WtTextResolver.numericInput` for locale input.
+- When upgrading 0.1 snapshots, use `migrateLegacyDecimalState(state, targetSchema)` within an
+  explicit schema version migration and then import the migrated state. The helper converts
+  only declared decimal inputs and retains row keys, sparse indices, and hidden values.
+  Legacy numbers are converted from their existing JavaScript representation.
 - `CONTAINS(haystack, needle)` supports `(string, string)` substring checks and `(array, value)` membership. A string haystack with a non-string needle fails with `EVAL_TYPE_MISMATCH`.
 
 ---
@@ -1416,13 +1437,15 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Numeric Precision
 
-- **Fixed-Point Adapter:** Fields with `precision: PrecisionMode.Decimal` (or `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter` with six decimal places (`EngineLimit.ScaledDecimalPlaces = 6`) and half-away-from-zero rounding. Other fields use `Ieee754Adapter`.
-- **Automatic Promotion:** Unannotated rule fields promote to `ScaledBigIntDecimalAdapter` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal` (unless marked `PrecisionMode.Standard`), using order-independent row scanning and nearest concrete `itemSchema` fallback.
-- **Rounding Rules:** `ROUND` requires two arguments with an integer digit count in `[-15, 15]`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal rules (`SchemaLintCode.NonDecimalRound`).
-- **Magnitude Bounds:** `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) applies to inputs, arithmetic results (`add`, `sub`, `mul`, `div`), final `SUM` totals, and final `AVG` totals, surfacing `ErrorCode.EvalNumericOverflow` when exceeded.
-- **Order-Independent `SUM`:** Running `SUM` accumulation uses a bounded intermediate `BigInt` accumulator (`10n ** 30n`). For example, `SUM(6e8, 6e8, -5e8)` equals `SUM(6e8, -5e8, 6e8)` at `7e8`, while `AVG(6e8, 6e8)` still overflows because the final total exceeds `1e9`.
-- **Small Divisors, `MOD`, and `POWER`:** Non-zero divisors below `5e-7` round to `0` at 6-decimal scale and fail with `ErrorCode.EvalNumericOverflow`. `MOD` and `POWER` use IEEE-754 floating-point math directly.
-- **Return Range:** Returned JavaScript `number` values stay safely below `Number.MAX_SAFE_INTEGER` and exact to six decimal places across `[-1e9, 1e9]`. Store strings or scaled integers for wider range or arbitrary decimal scale.
+- Decimal evaluation preserves base-10 literals and stores numeric results as canonical strings.
+  Standard evaluation uses JavaScript numbers.
+- Default limits are 64 input digits, 36 fractional places, 128 intermediate digits, and
+  exponent magnitude 100. `EngineOptions.decimal` can tune these limits within the engine bounds.
+- Division, average, and square root use the configured division scale and rounding mode.
+  Addition, subtraction, multiplication, and comparison use exact intermediates within the limits.
+  Exact multiplication that exceeds the scale limit reports an overflow.
+- Explicit rounding should follow the calculation policy. Decimal errors appear in validation
+  readiness and can be read from the affected field slice.
 
 ## Plugins
 

@@ -16,8 +16,8 @@ It executes the shared invoice schema in `apps/shared/invoice-schema.ts`, the sa
 ```json
 {
   "items": [
-    { "description": "Architecture Review", "quantity": 10, "unitPrice": 150 },
-    { "description": "Implementation", "quantity": 5, "unitPrice": 100 }
+    { "description": "Architecture Review", "quantity": 10, "unitPrice": "150" },
+    { "description": "Implementation", "quantity": 5, "unitPrice": "100" }
   ],
   "inputs": {
     "discountRate": 0.1
@@ -33,3 +33,5 @@ It executes the shared invoice schema in `apps/shared/invoice-schema.ts`, the sa
 - `pnpm run test`: runs Hono `app.request()` integration and portability tests.
 - `pnpm run build`: bundles `src/index.ts` as a platform-neutral ESM Worker bundle in `dist/index.mjs`.
 - `pnpm run dev`: starts local Workers development via Wrangler.
+
+Monetary amounts and rates use decimal strings in both request and response JSON. Quantity remains a JSON number.

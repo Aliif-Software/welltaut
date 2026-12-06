@@ -5,6 +5,8 @@ import type { ErrorCode } from '../constants';
 export interface LiteralNode {
   type: 'Literal';
   value: number | string | boolean | null;
+  /** Source lexeme for numeric literals. */
+  raw?: string;
 }
 
 export interface IdentifierNode {

@@ -279,13 +279,13 @@ describe('Phase 2 hardening: strict booleans, paths, validation caches, precisio
     const e4 = new WtEngine();
     const v4 = new WtValidation(e4);
     e4.compile({
-      price: { value: 0.1, precision: PrecisionMode.Decimal },
+      price: { value: '0.1', precision: PrecisionMode.Decimal },
       total: {
         rule: 'price + 0.2',
         validations: [{ rule: 'value == 0.1 + 0.2', message: 'decimal mismatch' }],
       },
     });
-    expect(e4.getBlackboard().get('total')).toEqual({ kind: 'value', value: 0.3 });
+    expect(e4.getBlackboard().get('total')).toMatchObject({ kind: 'value', value: '0.3' });
     expect(v4.validateField('total').valid).toBe(true);
   });
 

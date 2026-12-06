@@ -13,7 +13,11 @@ export interface EvalError {
   dependencyChain?: readonly string[];
 }
 
-export type ValueNode = { kind: 'value'; value: EngineValue } | { kind: 'error'; error: EvalError };
+export type DecimalShape = true | readonly (DecimalShape | null)[];
+
+export type ValueNode =
+  | { kind: 'value'; value: EngineValue; decimal?: DecimalShape }
+  | { kind: 'error'; error: EvalError };
 export type EvalResult<T> = { ok: true; value: T } | { ok: false; error: EvalError };
 
 export interface ReadonlyBlackboard {
@@ -56,6 +60,8 @@ export interface WtField {
   /** Marks a non-editable object group node that holds only group-level visibility metadata. */
   group?: boolean;
   precision?: PrecisionMode;
+  /** Whether the authoring field is numeric when engine precision supplies its default. */
+  numericInput?: true;
   validations?: FieldValidationRule[];
   visibility?: FieldVisibilityRule;
   collection?: {

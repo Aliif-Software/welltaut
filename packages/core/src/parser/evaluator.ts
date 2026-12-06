@@ -1,4 +1,4 @@
-import { AstNodeType, ErrorCode } from '../constants';
+import { AstNodeType, ErrorCode, RoundingMode } from '../constants';
 import { createElementIterationScope } from '../core/builtins';
 import {
   ArityKind,
@@ -7,6 +7,7 @@ import {
   type EvalResult,
   type EvalRuntimeContext,
   type EngineValue,
+  type DecimalShape,
   type IFunctionRegistryView,
   type ValueNode,
 } from '../core/model';
@@ -14,6 +15,8 @@ import type { PrecisionMode } from '../core/model';
 import { createEvalRuntimeContext } from '../core/runtime-clock';
 import { wildcardPatternToRegex } from '../graph/dependency-graph';
 import { Ieee754Adapter, NumericMode, type NumericAdapter } from '../precision';
+import { BigDecimal, DecimalArithmetic, DecimalError } from '../precision/big-decimal';
+import { decodeValue, encodeValue, type RuntimeValue } from '../precision/decimal-value';
 import type { IPrecisionPolicy } from '../precision/precision-policy';
 import type {
   ASTNode,
@@ -33,12 +36,13 @@ export interface IEvaluator {
 }
 
 type EvalContext = Readonly<Record<string, ValueNode>>;
-type NumericBinaryHandler = (left: number, right: number) => EvalResult<EngineValue>;
+type EvaluationResult = EvalResult<EngineValue> & { readonly decimal?: DecimalShape };
+type NumericBinaryHandler = (left: number, right: number) => EvalResult<RuntimeValue>;
 
 type TypedNodeEvaluator<T extends ASTNode> = (
   node: T,
   context: EvalContext,
-) => EvalResult<EngineValue>;
+) => EvalResult<RuntimeValue>;
 
 type NodeEvaluatorMap = {
   [K in AstNodeType]: TypedNodeEvaluator<Extract<ASTNode, { type: K }>>;
@@ -48,6 +52,28 @@ const DECIMAL_AGGREGATES = new Set<string>([
   FunctionName.Sum,
   FunctionName.Avg,
   FunctionName.SumIf,
+]);
+
+const BUILTIN_FUNCTION_NAMES = new Set<string>(Object.values(FunctionName));
+const EXACT_ITERATORS = new Set<string>([
+  FunctionName.SumIf,
+  FunctionName.CountIf,
+  FunctionName.Any,
+  FunctionName.All,
+]);
+const EXACT_FUNCTIONS = new Set<string>([
+  FunctionName.Decimal,
+  FunctionName.Abs,
+  FunctionName.Min,
+  FunctionName.Max,
+  FunctionName.Round,
+  FunctionName.Sum,
+  FunctionName.Avg,
+  FunctionName.Sqrt,
+  FunctionName.Power,
+  FunctionName.Mod,
+  FunctionName.Ceil,
+  FunctionName.Floor,
 ]);
 
 function argumentAt(args: readonly ASTNode[], index: number): ASTNode {
@@ -71,15 +97,29 @@ export class Evaluator implements IEvaluator {
     private numericAdapter: NumericAdapter = new Ieee754Adapter(),
     private precisionContext?: NumericPrecisionContext,
     runtime?: EvalRuntimeContext,
+    private readonly decimal?: DecimalArithmetic,
   ) {
     this.runtime = runtime ?? createEvalRuntimeContext();
   }
 
-  evaluate(ast: ASTNode, context: EvalContext): EvalResult<EngineValue> {
-    return this.evaluateChecked(ast, context);
+  evaluate(ast: ASTNode, context: EvalContext): EvaluationResult {
+    try {
+      const result = this.evaluateChecked(ast, context);
+      if (!result.ok) return result;
+      if (!this.decimal) return { ok: true, value: result.value as EngineValue };
+      const { value, decimal } = encodeValue(result.value);
+      return { ok: true, value, ...(decimal ? { decimal } : {}) };
+    } catch (error) {
+      if (!(error instanceof DecimalError)) throw error;
+      return { ok: false, error: { code: error.code, message: error.message } };
+    }
   }
 
-  private evaluateChecked(node: ASTNode, context: EvalContext): EvalResult<EngineValue> {
+  private readValue(node: Extract<ValueNode, { kind: 'value' }>): RuntimeValue {
+    return this.decimal ? decodeValue(node.value, node.decimal, this.decimal) : node.value;
+  }
+
+  private evaluateChecked(node: ASTNode, context: EvalContext): EvalResult<RuntimeValue> {
     const result = this.evaluateNodeUnchecked(node, context);
     if (result.ok && typeof result.value === 'number' && !Number.isFinite(result.value)) {
       return {
@@ -107,7 +147,7 @@ export class Evaluator implements IEvaluator {
       this.evaluateConditionalExpression(node, context),
   };
 
-  private evaluateNodeUnchecked(node: ASTNode, context: EvalContext): EvalResult<EngineValue> {
+  private evaluateNodeUnchecked(node: ASTNode, context: EvalContext): EvalResult<RuntimeValue> {
     if (!Object.hasOwn(this.nodeEvaluators, node.type)) {
       return {
         ok: false,
@@ -120,15 +160,19 @@ export class Evaluator implements IEvaluator {
     const evaluate = this.nodeEvaluators[node.type] as (
       target: ASTNode,
       ctx: EvalContext,
-    ) => EvalResult<EngineValue>;
+    ) => EvalResult<RuntimeValue>;
     return evaluate(node, context);
   }
 
-  private evaluateLiteral(node: LiteralNode): EvalResult<EngineValue> {
-    return { ok: true, value: node.value };
+  private evaluateLiteral(node: LiteralNode): EvalResult<RuntimeValue> {
+    const value =
+      this.decimal && typeof node.value === 'number'
+        ? this.decimal.parse(node.raw ?? String(node.value))
+        : node.value;
+    return { ok: true, value };
   }
 
-  private evaluateIdentifier(node: IdentifierNode, context: EvalContext): EvalResult<EngineValue> {
+  private evaluateIdentifier(node: IdentifierNode, context: EvalContext): EvalResult<RuntimeValue> {
     if (!Object.hasOwn(context, node.name)) {
       return {
         ok: false,
@@ -156,13 +200,13 @@ export class Evaluator implements IEvaluator {
       return this.propagateNodeError(valueNode, node.name);
     }
 
-    return { ok: true, value: valueNode.value };
+    return { ok: true, value: this.readValue(valueNode) };
   }
 
   private propagateNodeError(
     valueNode: Extract<ValueNode, { kind: 'error' }>,
     fallbackPath: string,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     return {
       ok: false,
       error: {
@@ -178,7 +222,7 @@ export class Evaluator implements IEvaluator {
   private evaluateUnaryExpression(
     node: UnaryExpressionNode,
     context: EvalContext,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     const argumentResult = this.evaluateChecked(node.argument, context);
     if (!argumentResult.ok) return argumentResult;
 
@@ -186,6 +230,9 @@ export class Evaluator implements IEvaluator {
 
     switch (node.operator) {
       case '-':
+        if (this.decimal && value instanceof BigDecimal) {
+          return { ok: true, value: this.decimal.negate(value) };
+        }
         if (value === null) {
           return {
             ok: false,
@@ -252,7 +299,7 @@ export class Evaluator implements IEvaluator {
   private evaluateBinaryExpression(
     node: BinaryExpressionNode,
     context: EvalContext,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     if (node.operator === '&&' || node.operator === '||') {
       return this.evaluateLogicalBinary(node, context);
     }
@@ -272,14 +319,20 @@ export class Evaluator implements IEvaluator {
     if (numericHandler !== undefined) {
       const precisionError = this.checkNumericPrecision(node);
       if (precisionError) return precisionError;
+      if (this.decimal && left !== null && right !== null) {
+        return { ok: true, value: this.exactBinary(node.operator, left, right, this.decimal) };
+      }
       return this.applyNumericBinary(node.operator, left, right, numericHandler);
     }
 
     switch (node.operator) {
       case '==':
-        return this.evaluateEquality(left, right);
+        return this.exactEquality(left, right) ?? this.evaluateEquality(left, right);
       case '!=':
-        return this.evaluateInequality(left, right);
+        const equality = this.exactEquality(left, right);
+        return equality?.ok
+          ? { ok: true, value: !equality.value }
+          : this.evaluateInequality(left, right);
       default:
         return {
           ok: false,
@@ -291,7 +344,56 @@ export class Evaluator implements IEvaluator {
     }
   }
 
-  private checkNumericPrecision(node: BinaryExpressionNode): EvalResult<EngineValue> | null {
+  private exactNumber(value: RuntimeValue): BigDecimal {
+    if (value instanceof BigDecimal) return value;
+    if (typeof value === 'number' && Number.isFinite(value) && this.decimal) {
+      if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+        throw new DecimalError(ErrorCode.EvalNumericOverflow, 'Cannot promote an unsafe integer');
+      }
+      return this.decimal.parse(String(value));
+    }
+    throw new DecimalError(ErrorCode.EvalTypeMismatch, 'Expected a numeric value');
+  }
+
+  private exactEquality(left: RuntimeValue, right: RuntimeValue): EvalResult<RuntimeValue> | null {
+    if (!this.decimal || (!(left instanceof BigDecimal) && !(right instanceof BigDecimal)))
+      return null;
+    if (left === null || right === null) return { ok: true, value: false };
+    const equal = this.decimal.compare(this.exactNumber(left), this.exactNumber(right)) === 0;
+    return { ok: true, value: equal };
+  }
+
+  private exactBinary(
+    operator: BinaryExpressionNode['operator'],
+    left: RuntimeValue,
+    right: RuntimeValue,
+    arithmetic: DecimalArithmetic,
+  ): RuntimeValue {
+    const a = this.exactNumber(left);
+    const b = this.exactNumber(right);
+    switch (operator) {
+      case '+':
+        return arithmetic.add(a, b);
+      case '-':
+        return arithmetic.subtract(a, b);
+      case '*':
+        return arithmetic.multiply(a, b);
+      case '/':
+        return arithmetic.divide(a, b);
+      case '<':
+        return arithmetic.compare(a, b) < 0;
+      case '<=':
+        return arithmetic.compare(a, b) <= 0;
+      case '>':
+        return arithmetic.compare(a, b) > 0;
+      case '>=':
+        return arithmetic.compare(a, b) >= 0;
+      default:
+        throw new DecimalError(ErrorCode.EvalInvalidArguments, 'Unexpected decimal operator');
+    }
+  }
+
+  private checkNumericPrecision(node: BinaryExpressionNode): EvalResult<RuntimeValue> | null {
     if (!this.precisionContext) return null;
     const leftPath = this.getPathFromNode(node.left);
     const rightPath = this.getPathFromNode(node.right);
@@ -311,10 +413,10 @@ export class Evaluator implements IEvaluator {
 
   private applyNumericBinary(
     operator: string,
-    left: EngineValue,
-    right: EngineValue,
+    left: RuntimeValue,
+    right: RuntimeValue,
     handler: NumericBinaryHandler,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     if (left === null || right === null) {
       return {
         ok: false,
@@ -330,7 +432,7 @@ export class Evaluator implements IEvaluator {
     return handler(left, right);
   }
 
-  private evaluateEquality(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
+  private evaluateEquality(left: RuntimeValue, right: RuntimeValue): EvalResult<RuntimeValue> {
     if (left === null || right === null) {
       return { ok: true, value: left === right };
     }
@@ -346,7 +448,7 @@ export class Evaluator implements IEvaluator {
     return { ok: true, value: left === right };
   }
 
-  private evaluateInequality(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
+  private evaluateInequality(left: RuntimeValue, right: RuntimeValue): EvalResult<RuntimeValue> {
     if (left === null || right === null) {
       return { ok: true, value: left !== right };
     }
@@ -365,7 +467,7 @@ export class Evaluator implements IEvaluator {
   private evaluateLogicalBinary(
     node: BinaryExpressionNode,
     context: EvalContext,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     const isAnd = node.operator === '&&';
     const label = isAnd ? 'Logical AND' : 'Logical OR';
 
@@ -410,7 +512,7 @@ export class Evaluator implements IEvaluator {
   private evaluateMemberExpression(
     node: MemberExpressionNode,
     context: EvalContext,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     const fullWildcardPath = this.getWildcardPath(node);
     if (fullWildcardPath !== null) {
       return this.evaluateWildcardPath(fullWildcardPath, context);
@@ -432,7 +534,7 @@ export class Evaluator implements IEvaluator {
       if (valueNode.kind === 'error') {
         return this.propagateNodeError(valueNode, scopedPath);
       }
-      return { ok: true, value: valueNode.value };
+      return { ok: true, value: this.readValue(valueNode) };
     }
 
     const objectResult = this.evaluateChecked(node.object, context);
@@ -440,7 +542,12 @@ export class Evaluator implements IEvaluator {
 
     const obj = objectResult.value;
 
-    if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
+    if (
+      obj === null ||
+      typeof obj !== 'object' ||
+      Array.isArray(obj) ||
+      obj instanceof BigDecimal
+    ) {
       return {
         ok: false,
         error: {
@@ -451,7 +558,7 @@ export class Evaluator implements IEvaluator {
       };
     }
 
-    const record = obj as Record<string, EngineValue>;
+    const record = obj as unknown as Record<string, EngineValue>;
     if (!Object.hasOwn(record, node.property)) {
       return {
         ok: false,
@@ -481,16 +588,16 @@ export class Evaluator implements IEvaluator {
   private evaluateWildcardPath(
     wildcardPath: string,
     context: EvalContext,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     const regex = wildcardPatternToRegex(wildcardPath);
 
-    const values: EngineValue[] = [];
+    const values: RuntimeValue[] = [];
     for (const [path, valueNode] of Object.entries(context)) {
       if (!regex.test(path)) continue;
       if (valueNode.kind === 'error') {
         return this.propagateNodeError(valueNode, path);
       }
-      values.push(valueNode.value);
+      values.push(this.readValue(valueNode));
     }
 
     return { ok: true, value: values };
@@ -499,7 +606,7 @@ export class Evaluator implements IEvaluator {
   private evaluateIndexExpression(
     node: IndexExpressionNode,
     context: EvalContext,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     const objectResult = this.evaluateChecked(node.object, context);
     if (!objectResult.ok) return objectResult;
 
@@ -543,7 +650,7 @@ export class Evaluator implements IEvaluator {
   private evaluateWildcardExpression(
     node: WildcardExpressionNode,
     context: EvalContext,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     const wildcardPath = this.getPathFromNode(node);
     return this.evaluateWildcardPath(wildcardPath, context);
   }
@@ -612,7 +719,7 @@ export class Evaluator implements IEvaluator {
   private evaluateCallExpression(
     node: CallExpressionNode,
     context: EvalContext,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     const func = this.functionRegistry.get(node.callee);
 
     if (!func) {
@@ -645,30 +752,226 @@ export class Evaluator implements IEvaluator {
       };
     }
 
+    if (this.decimal) {
+      const result = this.evaluateExactCall(node, context, this.decimal);
+      if (result !== null) return result;
+    }
     const decimalResult = this.evaluateDecimalAggregate(node, context);
     if (decimalResult !== null) return decimalResult;
 
-    let result: EvalResult<EngineValue>;
+    let result: EvalResult<RuntimeValue>;
     if (func.mode === FunctionMode.Lazy) {
       result = func.evaluate(node.args, {
         scope: context,
         runtime: this.runtime,
-        evaluate: (arg) => this.evaluateChecked(arg, context),
-        evaluateIn: (arg, scope) => this.evaluateChecked(arg, scope),
+        evaluate: (arg) => this.evaluate(arg, context),
+        evaluateIn: (arg, scope) => this.evaluate(arg, scope),
       });
     } else {
       const argsResult = this.evaluateArgumentList(node.args, context);
       if (!argsResult.ok) return argsResult;
-      result = func.evaluate(argsResult.value, this.runtime);
+      const args = this.decimal
+        ? argsResult.value.map((value) => this.encodeFunctionArgument(node.callee, value))
+        : (argsResult.value as EngineValue[]);
+      result = func.evaluate(args, this.runtime);
     }
 
     return result;
   }
 
+  private encodeFunctionArgument(name: string, value: RuntimeValue): EngineValue {
+    if (value instanceof BigDecimal) {
+      if (name === FunctionName.Text || name === FunctionName.ToNumber) return value.toString();
+      if (name === FunctionName.DateAdd) {
+        const count = Number(value.coefficient);
+        if (value.scale === 0 && Number.isSafeInteger(count)) return count;
+        throw new DecimalError(
+          ErrorCode.EvalInvalidArguments,
+          'DATE_ADD requires an integer day offset',
+        );
+      }
+      if (!BUILTIN_FUNCTION_NAMES.has(name) || name === FunctionName.Count) {
+        return value.toString();
+      }
+      if (name === FunctionName.IsNull) return value.toString();
+      throw new DecimalError(
+        ErrorCode.EvalTypeMismatch,
+        'Use TEXT to pass a decimal to a text function',
+      );
+    }
+    if (Array.isArray(value)) return value.map((item) => this.encodeFunctionArgument(name, item));
+    return value;
+  }
+
+  private evaluateExactCall(
+    node: CallExpressionNode,
+    context: EvalContext,
+    arithmetic: DecimalArithmetic,
+  ): EvalResult<RuntimeValue> | null {
+    const name = node.callee;
+    if (name === FunctionName.If) {
+      const condition = this.evaluateChecked(argumentAt(node.args, 0), context);
+      if (!condition.ok) return condition;
+      if (typeof condition.value !== 'boolean')
+        return this.aggregateTypeError(name, condition.value, 'boolean');
+      return this.evaluateChecked(argumentAt(node.args, condition.value ? 1 : 2), context);
+    }
+    if (name === FunctionName.Coalesce) {
+      for (const arg of node.args) {
+        const result = this.evaluateChecked(arg, context);
+        if (!result.ok || result.value !== null) return result;
+      }
+      return { ok: true, value: null };
+    }
+
+    if (EXACT_ITERATORS.has(name)) return this.evaluateExactIterator(node, context, arithmetic);
+
+    if (!EXACT_FUNCTIONS.has(name)) return null;
+    if (name === FunctionName.Round) return this.evaluateExactRound(node, context, arithmetic);
+    const args = this.evaluateArgumentList(node.args, context);
+    if (!args.ok) return args;
+    if (name === FunctionName.Decimal) {
+      const text = args.value[0];
+      if (typeof text !== 'string') return this.aggregateTypeError(name, text ?? null, 'string');
+      return { ok: true, value: arithmetic.parse(text) };
+    }
+    if (name === FunctionName.Sum || name === FunctionName.Avg) {
+      let count = 0n;
+      let total = new BigDecimal(0n, 0);
+      for (const item of args.value.flat()) {
+        if (item === null) continue;
+        total = arithmetic.add(total, this.exactNumber(item));
+        count += 1n;
+      }
+      const value =
+        name === FunctionName.Sum
+          ? total
+          : count === 0n
+            ? null
+            : arithmetic.divide(total, new BigDecimal(count, 0));
+      return { ok: true, value };
+    }
+    if (name === FunctionName.Min || name === FunctionName.Max) {
+      let best: BigDecimal | null = null;
+      for (const item of args.value.flat()) {
+        if (item === null) continue;
+        const value = this.exactNumber(item);
+        const order = best === null ? 0 : arithmetic.compare(value, best);
+        if (best === null || (name === FunctionName.Min ? order < 0 : order > 0)) best = value;
+      }
+      return { ok: true, value: best };
+    }
+    const numbers = args.value.map((item) => this.exactNumber(item));
+    const a = numbers[0]!;
+    const b = numbers[1]!;
+    let value: BigDecimal;
+    switch (name) {
+      case FunctionName.Abs:
+        value = a.coefficient < 0n ? arithmetic.negate(a) : a;
+        break;
+      case FunctionName.Ceil:
+        value = arithmetic.round(a, 0, RoundingMode.Ceil);
+        break;
+      case FunctionName.Floor:
+        value = arithmetic.round(a, 0, RoundingMode.Floor);
+        break;
+      case FunctionName.Mod:
+        value = arithmetic.mod(a, b);
+        break;
+      case FunctionName.Power:
+        value = arithmetic.power(a, b);
+        break;
+      case FunctionName.Sqrt:
+        value = arithmetic.sqrt(a);
+        break;
+      default:
+        throw new DecimalError(ErrorCode.EvalInvalidArguments, 'Unexpected decimal function');
+    }
+    return { ok: true, value };
+  }
+
+  private evaluateExactRound(
+    node: CallExpressionNode,
+    context: EvalContext,
+    arithmetic: DecimalArithmetic,
+  ): EvalResult<RuntimeValue> {
+    const digits = this.evaluateChecked(argumentAt(node.args, 1), context);
+    if (!digits.ok) return digits;
+    const places = this.exactNumber(digits.value);
+    const scale = Number(places.coefficient);
+    if (places.scale !== 0 || !Number.isSafeInteger(scale)) {
+      throw new DecimalError(ErrorCode.EvalInvalidArguments, 'ROUND requires an integer scale');
+    }
+    let mode = arithmetic.roundingMode;
+    if (node.args.length === 3) {
+      const resolved = this.evaluateChecked(argumentAt(node.args, 2), context);
+      if (!resolved.ok) return resolved;
+      const rounding = Object.values(RoundingMode).find((value) => value === resolved.value);
+      if (!rounding) throw new DecimalError(ErrorCode.EvalInvalidArguments, 'Invalid ROUND mode');
+      mode = rounding;
+    }
+    const amount = argumentAt(node.args, 0);
+    if (amount.type === AstNodeType.BinaryExpression && amount.operator === '/') {
+      const left = this.evaluateChecked(amount.left, context);
+      if (!left.ok) return left;
+      const right = this.evaluateChecked(amount.right, context);
+      if (!right.ok) return right;
+      return {
+        ok: true,
+        value: arithmetic.divide(
+          this.exactNumber(left.value),
+          this.exactNumber(right.value),
+          scale,
+          mode,
+        ),
+      };
+    }
+    const value = this.evaluateChecked(amount, context);
+    return value.ok
+      ? { ok: true, value: arithmetic.round(this.exactNumber(value.value), scale, mode) }
+      : value;
+  }
+
+  private evaluateExactIterator(
+    node: CallExpressionNode,
+    context: EvalContext,
+    arithmetic: DecimalArithmetic,
+  ): EvalResult<RuntimeValue> {
+    const source = this.evaluateChecked(argumentAt(node.args, 0), context);
+    if (!source.ok) return source;
+    const name = node.callee;
+    if (!Array.isArray(source.value)) return this.aggregateTypeError(name, source.value, 'array');
+    let total = new BigDecimal(0n, 0);
+    for (const item of source.value) {
+      const encoded = encodeValue(item);
+      const scope = { ...createElementIterationScope(context, encoded.value), $item: encoded };
+      const predicate = this.evaluateChecked(argumentAt(node.args, 1), scope);
+      if (!predicate.ok) return predicate;
+      if (typeof predicate.value !== 'boolean')
+        return this.aggregateTypeError(name, predicate.value, 'boolean');
+      if (name === FunctionName.All && !predicate.value) return { ok: true, value: false };
+      if (!predicate.value) continue;
+      if (name === FunctionName.Any) return { ok: true, value: true };
+      if (name === FunctionName.CountIf) total = arithmetic.add(total, new BigDecimal(1n, 0));
+      if (name === FunctionName.SumIf) {
+        const selected =
+          node.args.length === 3
+            ? this.evaluateChecked(argumentAt(node.args, 2), scope)
+            : { ok: true as const, value: item };
+        if (!selected.ok) return selected;
+        total = arithmetic.add(total, this.exactNumber(selected.value));
+      }
+    }
+    return {
+      ok: true,
+      value: name === FunctionName.All ? true : name === FunctionName.Any ? false : total,
+    };
+  }
+
   private evaluateDecimalAggregate(
     node: CallExpressionNode,
     context: EvalContext,
-  ): EvalResult<EngineValue> | null {
+  ): EvalResult<RuntimeValue> | null {
     if (this.numericAdapter.mode !== NumericMode.FixedDecimal) return null;
     if (!DECIMAL_AGGREGATES.has(node.callee)) return null;
     if (node.callee === FunctionName.SumIf) {
@@ -678,7 +981,7 @@ export class Evaluator implements IEvaluator {
     const argsResult = this.evaluateArgumentList(node.args, context);
     if (!argsResult.ok) return argsResult;
     const numbers: number[] = [];
-    const add = (value: EngineValue): boolean => {
+    const add = (value: RuntimeValue): boolean => {
       if (value === null) return true;
       if (typeof value !== 'number') return false;
       numbers.push(value);
@@ -703,7 +1006,7 @@ export class Evaluator implements IEvaluator {
   private evaluateDecimalSumIf(
     args: readonly ASTNode[],
     context: EvalContext,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     const source = this.evaluateChecked(argumentAt(args, 0), context);
     if (!source.ok) return source;
     if (!Array.isArray(source.value)) {
@@ -712,7 +1015,7 @@ export class Evaluator implements IEvaluator {
 
     const selectedValues: number[] = [];
     for (const item of source.value) {
-      const scope = createElementIterationScope(context, item);
+      const scope = createElementIterationScope(context, item as EngineValue);
       const predicate = this.evaluateChecked(argumentAt(args, 1), scope);
       if (!predicate.ok) return predicate;
       if (typeof predicate.value !== 'boolean') {
@@ -722,7 +1025,7 @@ export class Evaluator implements IEvaluator {
       const selected =
         args.length === 3
           ? this.evaluateChecked(argumentAt(args, 2), scope)
-          : ({ ok: true, value: item } as EvalResult<EngineValue>);
+          : ({ ok: true, value: item } as EvalResult<RuntimeValue>);
       if (!selected.ok) return selected;
       if (typeof selected.value !== 'number') {
         return this.aggregateTypeError(FunctionName.SumIf, selected.value, 'number');
@@ -734,9 +1037,9 @@ export class Evaluator implements IEvaluator {
 
   private aggregateTypeError(
     operation: string,
-    value: EngineValue,
+    value: RuntimeValue,
     expected: string,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     return {
       ok: false,
       error: {
@@ -749,8 +1052,8 @@ export class Evaluator implements IEvaluator {
   private evaluateArgumentList(
     args: readonly ASTNode[],
     context: EvalContext,
-  ): EvalResult<EngineValue[]> {
-    const values: EngineValue[] = [];
+  ): EvalResult<RuntimeValue[]> {
+    const values: RuntimeValue[] = [];
     for (const arg of args) {
       const result = this.evaluateChecked(arg, context);
       if (!result.ok) return result;
@@ -762,7 +1065,7 @@ export class Evaluator implements IEvaluator {
   private evaluateConditionalExpression(
     node: ConditionalExpressionNode,
     context: EvalContext,
-  ): EvalResult<EngineValue> {
+  ): EvalResult<RuntimeValue> {
     const testResult = this.evaluateChecked(node.test, context);
     if (!testResult.ok) return testResult;
     if (typeof testResult.value !== 'boolean') {
@@ -781,8 +1084,8 @@ export class Evaluator implements IEvaluator {
 
   private typeMismatchError(
     operator: string,
-    left: EngineValue,
-    right: EngineValue,
+    left: RuntimeValue,
+    right: RuntimeValue,
   ): EvalResult<never> {
     return {
       ok: false,

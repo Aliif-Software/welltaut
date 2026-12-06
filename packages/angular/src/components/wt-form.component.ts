@@ -188,6 +188,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
     ) {
       return;
     }
+    const form = event?.currentTarget as HTMLFormElement | null | undefined;
     this.submitting = true;
     const engineBefore = this.engineService.getEngine();
     const revisionBefore = engineBefore?.getSchemaRevision();
@@ -204,6 +205,25 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
         this.engineService.getEngine() !== engineBefore ||
         engineBefore?.getSchemaRevision() !== revisionBefore
       ) {
+        return;
+      }
+      const invalidDraft = form?.querySelector<HTMLInputElement>('[data-wt-draft-invalid]');
+      if (invalidDraft) {
+        invalidDraft.focus();
+        const path = invalidDraft.dataset['wtNumericDraft'] ?? '_form';
+        this.invalidSubmit.emit(
+          Object.freeze({
+            ...summary,
+            valid: false,
+            ready: false,
+            errorsByPath: Object.freeze({
+              ...summary.errorsByPath,
+              [path]: Object.freeze([
+                invalidDraft.dataset['wtDraftInvalid'] ?? 'Enter a valid number',
+              ]),
+            }),
+          }),
+        );
         return;
       }
       const nativeParseErrors = fieldTree()

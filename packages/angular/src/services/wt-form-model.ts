@@ -7,6 +7,7 @@ import type { WtFormModel, WtFormValue } from './wt-form.types';
 export interface WtModelDeps {
   getSchema(): Readonly<WtSchema>;
   getValue(path: string): unknown;
+  isDecimalInput?(path: string): boolean;
   resolveField(path: string): NgWtField | undefined;
 }
 
@@ -114,7 +115,10 @@ export class WtFormModelBuilder {
   normalizeValue(path: string, value: unknown): WtFormValue {
     const resolved = this.deps.resolveField(path);
     const type = resolved?.type;
-    if (type === WtFieldType.Number) return toNumberOrNull(value);
+    if (type === WtFieldType.Number) {
+      if (this.deps.isDecimalInput?.(path)) return typeof value === 'string' ? value : null;
+      return toNumberOrNull(value);
+    }
     if (type === WtFieldType.Checkbox) return Boolean(value);
     if (type === WtFieldType.Select || type === WtFieldType.Radio) {
       return encodeOptionDomValue(value, resolved?.ui?.options);

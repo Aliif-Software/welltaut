@@ -300,8 +300,8 @@ function haveEngineOptionsChanged(
     const present = (prev ?? next) as Readonly<Record<string, unknown>> | undefined;
     return present !== undefined && Object.keys(present).some((k) => present[k] !== undefined);
   }
-  const { logger: prevLogger, ...prevRest } = prev;
-  const { logger: nextLogger, ...nextRest } = next;
+  const { logger: prevLogger, decimal: prevDecimal, ...prevRest } = prev;
+  const { logger: nextLogger, decimal: nextDecimal, ...nextRest } = next;
   if (
     !shallowRecordEqualIgnoringFunctions(
       prevRest as Readonly<Record<string, unknown>>,
@@ -310,9 +310,15 @@ function haveEngineOptionsChanged(
   ) {
     return true;
   }
-  return !shallowRecordEqualIgnoringFunctions(
-    prevLogger as Readonly<Record<string, unknown>> | undefined,
-    nextLogger as Readonly<Record<string, unknown>> | undefined,
+  return (
+    !shallowRecordEqualIgnoringFunctions(
+      prevLogger as Readonly<Record<string, unknown>> | undefined,
+      nextLogger as Readonly<Record<string, unknown>> | undefined,
+    ) ||
+    !shallowRecordEqualIgnoringFunctions(
+      prevDecimal as Readonly<Record<string, unknown>> | undefined,
+      nextDecimal as Readonly<Record<string, unknown>> | undefined,
+    )
   );
 }
 

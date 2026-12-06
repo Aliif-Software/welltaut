@@ -420,12 +420,26 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - Equality (`==`, `!=`) accepts `null` against any value and rejects non-null cross-type comparisons with `EVAL_TYPE_MISMATCH`.
 - Logical `&&` and `||` verify the left operand is boolean and short-circuit lazily (`false && rhs` returns `false`, `true || rhs` returns `true` without evaluating `rhs`; both sides stay in dependency tracking).
 - Any node producing `NaN` or `Infinity` fails with `EVAL_NUMERIC_OVERFLOW`. Nesting past `MAX_EXPRESSION_DEPTH` fails with `PARSE_MAX_DEPTH_EXCEEDED`.
-- Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`; other fields use `Ieee754Adapter` (both implement `NumericAdapter`).
-- `ScaledBigIntDecimalAdapter` uses fixed-point `BigInt` math at 6 decimal places (`EngineLimit.ScaledDecimalPlaces = 6`) with half-away-from-zero rounding.
-- `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) applies to inputs, `mul`/`div`/`add`/`sub` results, final `SUM` totals, final `AVG` totals, and scaled conversions (overflows return `NaN` and surface `ErrorCode.EvalNumericOverflow`).
-- Running `SUM` accumulation uses a bounded intermediate `BigInt` accumulator (`10n ** 30n`) so results do not depend on item order.
-- Non-zero divisors smaller than `5e-7` round to `0` at 6-decimal scale and fail with `ErrorCode.EvalNumericOverflow`. `MOD` and `POWER` use IEEE-754 floating-point math directly.
-- Returned JavaScript `number` values remain exact to six decimal places up to `1e9`. Store strings or scaled integers for wider range or arbitrary precision.
+- Decimal inputs accept strings or null. Defaults, collection overrides, commands, and imports
+  normalize decimal strings before storage. Values such as `"100.00"` are stored as `"100"`.
+- Decimal expressions evaluate with bounded integer coefficients and decimal scales. Arithmetic,
+  aggregates, and comparisons retain the precision of literals. Decimal results are JSON strings.
+  Boolean and text results retain their types. Decimal arithmetic rejects text operands, even when
+  the text looks numeric. Use `DECIMAL(text)` inside a decimal expression or `TO_NUMBER(decimal)`
+  for an explicit conversion to JavaScript numbers. Custom functions receive decimal arguments
+  as strings and can return text for an explicit `DECIMAL(...)` conversion.
+- `EngineOptions.decimal` configures input digits, scale, intermediate digits, exponent,
+  division scale, and rounding mode. Default division scale is 34 and the default rounding
+  mode is half away from zero. `ROUND(a / b, scale[, mode])` rounds the quotient once. The linter
+  reports uses of the default division scale in declared decimal rules.
+- A raw `WtSchema` field can declare `precision: PrecisionMode.Decimal` on a decimal input.
+  The authoring transform marks number fields for `defaultPrecision`. An explicit
+  `PrecisionMode.Standard` opts a field out. Use `canonicalDecimal()` to parse an ASCII value
+  outside the engine. Angular and React support `WtTextResolver.numericInput` for locale input.
+- When upgrading 0.1 snapshots, use `migrateLegacyDecimalState(state, targetSchema)` within an
+  explicit schema version migration and then import the migrated state. The helper converts
+  only declared decimal inputs and retains row keys, sparse indices, and hidden values.
+  Legacy numbers are converted from their existing JavaScript representation.
 - `CONTAINS(haystack, needle)` supports `(string, string)` substring checks and `(array, value)` membership. A string haystack with a non-string needle fails with `EVAL_TYPE_MISMATCH`.
 
 ---

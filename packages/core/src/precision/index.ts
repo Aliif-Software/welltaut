@@ -4,3 +4,7 @@ export { Ieee754Adapter, NumericMode, ScaledBigIntDecimalAdapter } from './numer
 export type { NumericAdapter } from './numeric-adapter';
 export { roundFixed, roundSignificant } from './decimal-precision';
 export type { RoundingMode } from '../constants';
+export type { DecimalOptions } from './big-decimal';
+export { canonicalDecimal } from './decimal-input';
+export { normalizeNumericText, parseNumericDraft } from './numeric-draft';
+export type { NumericDraftOptions, NumericDraftResult } from './numeric-draft';

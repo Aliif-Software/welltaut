@@ -1,3 +1,4 @@
+import { parseNumericDraft, type NumericDraftOptions } from '@welltaut/core';
 import { ValidationRuleName, type WtEngine } from '@welltaut/core';
 import { useId, useState, type ComponentType } from 'react';
 
@@ -151,6 +152,18 @@ export function WtField({
     }) ?? false;
 
   const field = useWtField(rawEngine, path, validation);
+  const exact = type === 'number' && rawEngine.isDecimalInput(path);
+  const integer = type === 'number' && uiField?.ui?.integer === true;
+  const draftOptions: NumericDraftOptions | undefined =
+    exact || integer
+      ? {
+          exact,
+          integer,
+          ...(uiField && textResolver?.numericInput
+            ? { normalize: (text: string) => textResolver.numericInput!(text, path, uiField) }
+            : {}),
+        }
+      : undefined;
   const generatedId = useId();
   const [localState, setLocalState] = useState<{
     readonly path: string;
@@ -179,14 +192,18 @@ export function WtField({
       rawDraft: null,
     });
   } else if (!Object.is(localState.value, field.value)) {
+    const parsed =
+      draftOptions && rawDraft !== null ? parseNumericDraft(rawDraft, draftOptions) : undefined;
     const draftMatchesNextValue =
-      rawDraft !== null &&
-      type === 'number' &&
-      ((rawDraft === '' && (field.value === null || field.value === undefined)) ||
-        (rawDraft.trim() !== '' &&
-          typeof field.value === 'number' &&
-          Number.isFinite(Number(rawDraft)) &&
-          Number(rawDraft) === field.value));
+      parsed?.kind === 'value'
+        ? parsed.value === field.value
+        : rawDraft !== null &&
+          type === 'number' &&
+          ((rawDraft === '' && (field.value === null || field.value === undefined)) ||
+            (rawDraft.trim() !== '' &&
+              typeof field.value === 'number' &&
+              Number.isFinite(Number(rawDraft)) &&
+              Number(rawDraft) === field.value));
     const nextDraft = draftMatchesNextValue ? rawDraft : null;
     rawDraft = nextDraft;
     setLocalState({
@@ -371,6 +388,7 @@ export function WtField({
     <WtInputField
       {...common}
       type={type}
+      {...(draftOptions ? { draftOptions, draftPath: path } : {})}
       value={field.value}
       onValueChange={field.setValue}
       rawDraft={rawDraft}

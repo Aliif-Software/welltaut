@@ -1,5 +1,6 @@
 import {
   HiddenValueBehavior,
+  normalizeNumericText,
   PrecisionMode,
   ValidationRuleName,
   type AuthoringSchema,
@@ -24,7 +25,7 @@ export const INVOICE_CURRENCY_SCALE = 2;
  */
 export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE): AuthoringSchema {
   return {
-    version: '2.0',
+    version: '3.0',
     fields: {
       customerName: {
         type: 'text',
@@ -67,7 +68,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
         type: 'collection',
         collection: {
           itemSchema: {
-            version: '2.0',
+            version: '3.0',
             fields: {
               description: {
                 type: 'text',
@@ -81,12 +82,13 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
               quantity: {
                 type: 'number',
                 value: 1,
+                precision: PrecisionMode.Standard,
                 validations: [{ rule: 'value > 0', message: 'Quantity must be greater than 0' }],
                 ui: { label: 'Quantity' },
               },
               unitPrice: {
                 type: 'number',
-                value: 0,
+                value: '0',
                 precision: PrecisionMode.Decimal,
                 validations: [{ rule: 'value >= 0', message: 'Price cannot be negative' }],
                 ui: { label: 'Unit Price' },
@@ -107,6 +109,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       itemCount: {
         type: 'computed',
         rule: 'COUNT(items[*].description)',
+        precision: PrecisionMode.Standard,
         validations: [{ rule: 'value >= 1', message: 'At least one line item is required' }],
         ui: { label: 'Number of Items' },
       },
@@ -118,7 +121,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       },
       discountRate: {
         type: 'number',
-        value: 0,
+        value: '0',
         precision: PrecisionMode.Decimal,
         visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'subtotal > 1000' },
         validations: [
@@ -144,7 +147,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       },
       taxRate: {
         type: 'number',
-        value: 0.08,
+        value: '0.08',
         precision: PrecisionMode.Decimal,
         validations: [
           { rule: 'value >= 0', message: 'Tax rate cannot be negative' },
@@ -169,3 +172,11 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
 }
 
 export const invoiceSchema: AuthoringSchema = createInvoiceSchema();
+
+/** Numeric draft resolver for the two invoice demos. */
+export function normalizeInvoiceNumericInput(raw: string): string {
+  const separator = new Intl.NumberFormat(globalThis.navigator?.language)
+    .formatToParts(1.1)
+    .find((part) => part.type === 'decimal')?.value;
+  return normalizeNumericText(raw, separator);
+}

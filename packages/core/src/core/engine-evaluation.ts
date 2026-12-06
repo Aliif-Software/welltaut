@@ -7,11 +7,13 @@ import {
 import type { ASTNode } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
 import type { PrecisionPolicy } from '../precision';
+import { isDecimalInput } from '../precision/decimal-input';
 import { collectCollectionWildcardKeys } from './collection-runtime';
 import {
   type WtField,
   type WtSchema,
   type EngineValue,
+  type DecimalShape,
   type EvalError,
   type EvalResult,
   type IBlackboard,
@@ -381,8 +383,14 @@ export function readNodeForEvaluation(
   useEffectiveValues: boolean,
   resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
 ): ValueNode | undefined {
-  const raw = readRawNode(rt, path);
-  if (raw === undefined) return undefined;
+  const node = readRawNode(rt, path);
+  if (node === undefined) return undefined;
+  const raw =
+    node.kind === 'value' &&
+    typeof node.value === 'string' &&
+    isDecimalInput(rt.getSchema()[path], rt.defaultPrecision)
+      ? { ...node, decimal: true as const }
+      : node;
   if (!useEffectiveValues || !rt.visibilityStore.isOmitPath(path)) {
     return raw;
   }
@@ -468,7 +476,7 @@ export function recomputeField(
   );
   const previousOwner = rt.precisionContext.ownerPath;
   rt.precisionContext.ownerPath = path;
-  let result: EvalResult<EngineValue>;
+  let result: EvalResult<EngineValue> & { readonly decimal?: DecimalShape };
   try {
     const decimalEvaluator = rt.getDecimalEvaluator();
     const selectedEvaluator =
@@ -481,7 +489,7 @@ export function recomputeField(
   }
 
   const node: ValueNode = result.ok
-    ? { kind: 'value', value: result.value }
+    ? { kind: 'value', value: result.value, ...(result.decimal ? { decimal: result.decimal } : {}) }
     : { kind: 'error', error: enrichEvalError(rt, path, result.error, EvalPhase.Evaluate) };
 
   const current = readRawNode(rt, path);
@@ -638,7 +646,19 @@ export function evaluateFieldExpression(
     ? path === siblingValuePath
     : !Object.hasOwn(schema, 'value') || path === 'value';
   if (valueOverride !== undefined) {
-    const valueNode: ValueNode = { kind: 'value', value: valueOverride };
+    const field = rt.getSchema()[path];
+    const existing = context[path];
+    const decimal =
+      typeof valueOverride === 'string' && isDecimalInput(field, rt.defaultPrecision)
+        ? true
+        : existing?.kind === 'value' && nodeEquals(existing, { ...existing, value: valueOverride })
+          ? existing.decimal
+          : undefined;
+    const valueNode: ValueNode = {
+      kind: 'value',
+      value: valueOverride,
+      ...(decimal ? { decimal } : {}),
+    };
     context[path] = valueNode;
     if (bindValueAlias) {
       context['value'] = valueNode;

@@ -32,11 +32,11 @@ describe('Cloudflare Workers Hono rules API', () => {
   it('evaluates the shared invoice schema and applies discount when subtotal > 1000', async () => {
     const response = await postJson('/evaluate', {
       items: [
-        { description: 'Architecture Review', quantity: 10, unitPrice: 150 },
-        { description: 'Implementation', quantity: 5, unitPrice: 100 },
+        { description: 'Architecture Review', quantity: 10, unitPrice: '150' },
+        { description: 'Implementation', quantity: 5, unitPrice: '100' },
       ],
       inputs: {
-        discountRate: 0.1,
+        discountRate: '0.1',
       },
       clock: FIXED_CLOCK_MS,
       timeZone: TimeZone.Utc,
@@ -52,40 +52,40 @@ describe('Cloudflare Workers Hono rules API', () => {
     };
 
     expect(body.values['itemCount']).toBe(2);
-    expect(body.values['subtotal']).toBe(2000);
-    expect(body.values['discountAmount']).toBe(200);
-    expect(body.values['taxableAmount']).toBe(1800);
-    expect(body.values['taxAmount']).toBe(144);
-    expect(body.values['total']).toBe(1944);
+    expect(body.values['subtotal']).toBe('2000');
+    expect(body.values['discountAmount']).toBe('200');
+    expect(body.values['taxableAmount']).toBe('1800');
+    expect(body.values['taxAmount']).toBe('144');
+    expect(body.values['total']).toBe('1944');
     expect(body.errors).toEqual({});
     expect(body.changeSet.transactionId).toBe('invoice-req-1');
     expect(body.changeSet.timestamp).toBe(FIXED_CLOCK_MS);
-    expect(body.state.schemaVersion).toBe('2.0');
+    expect(body.state.schemaVersion).toBe('3.0');
     expect('deterministic' in body).toBe(false);
   });
 
   it('keeps discountAmount at 0 when subtotal is at or below 1000', async () => {
     const response = await postJson('/evaluate', {
-      items: [{ description: 'Advisory', quantity: 10, unitPrice: 100 }],
+      items: [{ description: 'Advisory', quantity: 10, unitPrice: '100' }],
       inputs: {
-        discountRate: 0.2,
+        discountRate: '0.2',
       },
       clock: FIXED_CLOCK_MS,
     });
 
     expect(response.status).toBe(HttpStatus.Ok);
     const body = (await response.json()) as { values: Record<string, unknown> };
-    expect(body.values['subtotal']).toBe(1000);
-    expect(body.values['discountAmount']).toBe(0);
-    expect(body.values['taxableAmount']).toBe(1000);
-    expect(body.values['taxAmount']).toBe(80);
-    expect(body.values['total']).toBe(1080);
+    expect(body.values['subtotal']).toBe('1000');
+    expect(body.values['discountAmount']).toBe('0');
+    expect(body.values['taxableAmount']).toBe('1000');
+    expect(body.values['taxAmount']).toBe('80');
+    expect(body.values['total']).toBe('1080');
   });
 
   it('produces identical replay payloads for identical clock, timeZone, and idPrefix', async () => {
     const payload = {
-      items: [{ description: 'Audit', quantity: 4, unitPrice: 300 }],
-      inputs: { discountRate: 0.15, taxRate: 0.1 },
+      items: [{ description: 'Audit', quantity: 4, unitPrice: '300' }],
+      inputs: { discountRate: '0.15', taxRate: '0.1' },
       clock: FIXED_CLOCK_MS,
       timeZone: TimeZone.Utc,
       idPrefix: 'replay',
@@ -101,7 +101,7 @@ describe('Cloudflare Workers Hono rules API', () => {
 
   it('returns HTTP 400 with ErrorCode.InvalidTimeZone for invalid IANA time zones', async () => {
     const response = await postJson('/evaluate', {
-      items: [{ description: 'Service', quantity: 1, unitPrice: 100 }],
+      items: [{ description: 'Service', quantity: 1, unitPrice: '100' }],
       timeZone: 'Mars/Olympus_Mons',
     });
 
@@ -121,7 +121,7 @@ describe('Cloudflare Workers Hono rules API', () => {
     expect(badJsonBody.error.code).toBe(ApiErrorCode.InvalidJson);
 
     const missingPath = await postJson('/explain', {
-      items: [{ description: 'Service', quantity: 1, unitPrice: 100 }],
+      items: [{ description: 'Service', quantity: 1, unitPrice: '100' }],
     });
     expect(missingPath.status).toBe(HttpStatus.BadRequest);
     const missingPathBody = (await missingPath.json()) as { error: { code: string } };
@@ -139,7 +139,7 @@ describe('Cloudflare Workers Hono rules API', () => {
     expect(nestedInputBody.error.code).toBe(ApiErrorCode.InvalidPayload);
 
     const nestedItemResponse = await postJson('/evaluate', {
-      items: [{ description: { text: 'not-an-engine-value' }, quantity: 1, unitPrice: 10 }],
+      items: [{ description: { text: 'not-an-engine-value' }, quantity: 1, unitPrice: '10' }],
     });
     expect(nestedItemResponse.status).toBe(HttpStatus.BadRequest);
     const nestedItemBody = (await nestedItemResponse.json()) as { error: { code: string } };
@@ -149,8 +149,8 @@ describe('Cloudflare Workers Hono rules API', () => {
   it('explains a computed field and attaches an EvaluationTraceEvent on POST /explain', async () => {
     const response = await postJson('/explain', {
       path: 'total',
-      items: [{ description: 'License', quantity: 2, unitPrice: 600 }],
-      inputs: { discountRate: 0.1 },
+      items: [{ description: 'License', quantity: 2, unitPrice: '600' }],
+      inputs: { discountRate: '0.1' },
       clock: FIXED_CLOCK_MS,
       timeZone: TimeZone.Utc,
       idPrefix: 'explain-tx',
@@ -176,7 +176,7 @@ describe('Cloudflare Workers Hono rules API', () => {
     };
 
     expect(body.explanation.path).toBe('total');
-    expect(body.explanation.value).toBe(1166.4);
+    expect(body.explanation.value).toBe('1166.4');
     expect(body.explanation.rule).toBe('taxableAmount + taxAmount');
     expect(body.explanation.dependencies).toEqual(['taxableAmount', 'taxAmount']);
     expect(body.explanation.visible).toBe(true);
@@ -189,7 +189,7 @@ describe('Cloudflare Workers Hono rules API', () => {
 
   it('rejects schema validation failures with HTTP 400 and structured errors', async () => {
     const invalidEmail = await postJson('/evaluate', {
-      items: [{ description: 'Consulting', quantity: 1, unitPrice: 100 }],
+      items: [{ description: 'Consulting', quantity: 1, unitPrice: '100' }],
       inputs: { customerEmail: 'not-an-email' },
     });
     expect(invalidEmail.status).toBe(HttpStatus.BadRequest);
@@ -200,7 +200,7 @@ describe('Cloudflare Workers Hono rules API', () => {
     expect(emailBody.error.errorsByPath['customerEmail']).toContain('Invalid email address');
 
     const negativeQty = await postJson('/evaluate', {
-      items: [{ description: 'Consulting', quantity: -2, unitPrice: 100 }],
+      items: [{ description: 'Consulting', quantity: -2, unitPrice: '100' }],
     });
     expect(negativeQty.status).toBe(HttpStatus.BadRequest);
     const qtyBody = (await negativeQty.json()) as {
@@ -212,7 +212,7 @@ describe('Cloudflare Workers Hono rules API', () => {
     );
 
     const missingDescription = await postJson('/evaluate', {
-      items: [{ quantity: 1, unitPrice: 100 }],
+      items: [{ quantity: 1, unitPrice: '100' }],
     });
     expect(missingDescription.status).toBe(HttpStatus.BadRequest);
     const descBody = (await missingDescription.json()) as {
@@ -224,8 +224,8 @@ describe('Cloudflare Workers Hono rules API', () => {
     );
 
     const excessiveDiscount = await postJson('/evaluate', {
-      items: [{ description: 'Enterprise', quantity: 2, unitPrice: 600 }],
-      inputs: { discountRate: 0.6 },
+      items: [{ description: 'Enterprise', quantity: 2, unitPrice: '600' }],
+      inputs: { discountRate: '0.6' },
     });
     expect(excessiveDiscount.status).toBe(HttpStatus.BadRequest);
     const discountBody = (await excessiveDiscount.json()) as {
@@ -235,7 +235,13 @@ describe('Cloudflare Workers Hono rules API', () => {
     expect(discountBody.error.errorsByPath['discountRate']).toContain('Maximum discount is 50%');
 
     const numericOverflow = await postJson('/evaluate', {
-      items: [{ description: 'Enterprise', quantity: 2, unitPrice: 600000000 }],
+      items: [
+        {
+          description: 'Enterprise',
+          quantity: Number.MAX_SAFE_INTEGER + 1,
+          unitPrice: '600000000',
+        },
+      ],
     });
     expect(numericOverflow.status).toBe(HttpStatus.BadRequest);
     const overflowBody = (await numericOverflow.json()) as {
@@ -249,7 +255,7 @@ describe('Cloudflare Workers Hono rules API', () => {
     const invalidDateAndTaxAndEmptyItems = await postJson('/evaluate', {
       invoiceDate: '01/15/2026',
       items: [],
-      inputs: { taxRate: 1.5 },
+      inputs: { taxRate: '1.5' },
     });
     expect(invalidDateAndTaxAndEmptyItems.status).toBe(HttpStatus.BadRequest);
     const multiBody = (await invalidDateAndTaxAndEmptyItems.json()) as {
@@ -266,7 +272,7 @@ describe('Cloudflare Workers Hono rules API', () => {
 
     const impossibleDate = await postJson('/evaluate', {
       invoiceDate: '2026-02-31',
-      items: [{ description: 'Advisory', quantity: 1, unitPrice: 100 }],
+      items: [{ description: 'Advisory', quantity: 1, unitPrice: '100' }],
     });
     expect(impossibleDate.status).toBe(HttpStatus.BadRequest);
     const impossibleBody = (await impossibleDate.json()) as {
@@ -279,7 +285,7 @@ describe('Cloudflare Workers Hono rules API', () => {
 
     const nonLeapYearDate = await postJson('/evaluate', {
       invoiceDate: '2026-02-29',
-      items: [{ description: 'Advisory', quantity: 1, unitPrice: 100 }],
+      items: [{ description: 'Advisory', quantity: 1, unitPrice: '100' }],
     });
     expect(nonLeapYearDate.status).toBe(HttpStatus.BadRequest);
     const nonLeapBody = (await nonLeapYearDate.json()) as {
@@ -292,7 +298,7 @@ describe('Cloudflare Workers Hono rules API', () => {
 
     const leapYearDate = await postJson('/evaluate', {
       invoiceDate: '2024-02-29',
-      items: [{ description: 'Advisory', quantity: 1, unitPrice: 100 }],
+      items: [{ description: 'Advisory', quantity: 1, unitPrice: '100' }],
     });
     expect(leapYearDate.status).toBe(HttpStatus.Ok);
     const leapBody = (await leapYearDate.json()) as { values: Record<string, unknown> };
@@ -302,40 +308,40 @@ describe('Cloudflare Workers Hono rules API', () => {
   it('uses PrecisionMode.Decimal and applies invoiceDate cleanly per request without stale caching', async () => {
     const first = await postJson('/evaluate', {
       invoiceDate: '2026-01-15',
-      items: [{ description: 'Micro', quantity: 3, unitPrice: 0.1 }],
+      items: [{ description: 'Micro', quantity: 3, unitPrice: '0.1' }],
     });
     expect(first.status).toBe(HttpStatus.Ok);
     const firstBody = (await first.json()) as { values: Record<string, unknown> };
     expect(firstBody.values['invoiceDate']).toBe('2026-01-15');
-    expect(firstBody.values['items[0].lineTotal']).toBe(0.3);
-    expect(firstBody.values['subtotal']).toBe(0.3);
-    expect(firstBody.values['taxRate']).toBe(0.08);
-    expect(firstBody.values['taxAmount']).toBe(0.02);
-    expect(firstBody.values['total']).toBe(0.32);
+    expect(firstBody.values['items[0].lineTotal']).toBe('0.3');
+    expect(firstBody.values['subtotal']).toBe('0.3');
+    expect(firstBody.values['taxRate']).toBe('0.08');
+    expect(firstBody.values['taxAmount']).toBe('0.02');
+    expect(firstBody.values['total']).toBe('0.32');
 
     const tieCase = await postJson('/evaluate', {
       invoiceDate: '2026-01-15',
       items: [
-        { description: 'Half-cent item', quantity: 1, unitPrice: 1.005 },
-        { description: 'Base item', quantity: 1, unitPrice: 9.04 },
+        { description: 'Half-cent item', quantity: 1, unitPrice: '1.005' },
+        { description: 'Base item', quantity: 1, unitPrice: '9.04' },
       ],
-      inputs: { taxRate: 0.1 },
+      inputs: { taxRate: '0.1' },
     });
     expect(tieCase.status).toBe(HttpStatus.Ok);
     const tieBody = (await tieCase.json()) as { values: Record<string, unknown> };
-    expect(tieBody.values['items[0].lineTotal']).toBe(1.01);
-    expect(tieBody.values['subtotal']).toBe(10.05);
-    expect(tieBody.values['taxAmount']).toBe(1.01);
-    expect(tieBody.values['total']).toBe(11.06);
+    expect(tieBody.values['items[0].lineTotal']).toBe('1.01');
+    expect(tieBody.values['subtotal']).toBe('10.05');
+    expect(tieBody.values['taxAmount']).toBe('1.01');
+    expect(tieBody.values['total']).toBe('11.06');
 
     const second = await postJson('/evaluate', {
       invoiceDate: '2026-02-20',
-      items: [{ description: 'Micro', quantity: 1, unitPrice: 10 }],
+      items: [{ description: 'Micro', quantity: 1, unitPrice: '10' }],
     });
     expect(second.status).toBe(HttpStatus.Ok);
     const secondBody = (await second.json()) as { values: Record<string, unknown> };
     expect(secondBody.values['invoiceDate']).toBe('2026-02-20');
-    expect(secondBody.values['subtotal']).toBe(10);
+    expect(secondBody.values['subtotal']).toBe('10');
 
     expect(PrecisionMode.Decimal).toBe('DECIMAL');
   });
@@ -356,7 +362,7 @@ describe('Cloudflare Workers Hono rules API', () => {
     const tooManyItems = Array.from({ length: RequestLimit.MaxItemsLength + 1 }, (_, i) => ({
       description: `Item ${i}`,
       quantity: 1,
-      unitPrice: 1,
+      unitPrice: '1',
     }));
     const itemsLimitRes = await postJson('/evaluate', { items: tooManyItems });
     expect(itemsLimitRes.status).toBe(HttpStatus.BadRequest);
@@ -375,33 +381,34 @@ describe('Cloudflare Workers Hono rules API', () => {
 
   it('rejects wrong domain input types, unknown keys, computed keys, and whitespace-only text', async () => {
     for (const invalidPayload of [
-      { items: [{ description: true, quantity: 1, unitPrice: 10 }] },
-      { items: [{ description: false, quantity: 1, unitPrice: 10 }] },
-      { items: [{ description: ['array-text'], quantity: 1, unitPrice: 10 }] },
-      { items: [{ description: 123, quantity: 1, unitPrice: 10 }] },
-      { items: [{ description: null, quantity: 1, unitPrice: 10 }] },
-      { items: [{ description: 'Valid', quantity: true, unitPrice: 10 }] },
-      { items: [{ description: 'Valid', quantity: 1, unitPrice: '10' }] },
-      { items: [{ description: 'Valid', quantity: 1, unitPrice: 10, extra: 'nope' }] },
-      { items: [{ description: 'Valid', quantity: 1, unitPrice: 10, lineTotal: 999 }] },
+      { items: [{ description: true, quantity: 1, unitPrice: '10' }] },
+      { items: [{ description: false, quantity: 1, unitPrice: '10' }] },
+      { items: [{ description: ['array-text'], quantity: 1, unitPrice: '10' }] },
+      { items: [{ description: 123, quantity: 1, unitPrice: '10' }] },
+      { items: [{ description: null, quantity: 1, unitPrice: '10' }] },
+      { items: [{ description: 'Valid', quantity: true, unitPrice: '10' }] },
+      { items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: 'Valid', quantity: 1, unitPrice: '1e50000' }] },
+      { items: [{ description: 'Valid', quantity: 1, unitPrice: '10', extra: 'nope' }] },
+      { items: [{ description: 'Valid', quantity: 1, unitPrice: '10', lineTotal: 999 }] },
       {
-        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        items: [{ description: 'Valid', quantity: 1, unitPrice: '10' }],
         inputs: { customerName: ['Acme'] },
       },
       {
-        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        items: [{ description: 'Valid', quantity: 1, unitPrice: '10' }],
         inputs: { 'items[0].description': true },
       },
       {
-        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
-        inputs: { taxRate: '0.08' },
+        items: [{ description: 'Valid', quantity: 1, unitPrice: '10' }],
+        inputs: { taxRate: 0.08 },
       },
       {
-        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        items: [{ description: 'Valid', quantity: 1, unitPrice: '10' }],
         inputs: { subtotal: 500 },
       },
       {
-        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        items: [{ description: 'Valid', quantity: 1, unitPrice: '10' }],
         inputs: { unknownField: 'x' },
       },
     ]) {
@@ -412,7 +419,7 @@ describe('Cloudflare Workers Hono rules API', () => {
     }
 
     const blankDescRes = await postJson('/evaluate', {
-      items: [{ description: '   ', quantity: 1, unitPrice: 10 }],
+      items: [{ description: '   ', quantity: 1, unitPrice: '10' }],
       inputs: { customerName: '  \t ' },
     });
     expect(blankDescRes.status).toBe(HttpStatus.BadRequest);
@@ -469,7 +476,7 @@ describe('Cloudflare Workers Hono rules API', () => {
     // Split multi-byte UTF-8 sequence across chunks inside the byte limit decodes cleanly.
     const validBytes = encoder.encode(
       JSON.stringify({
-        items: [{ description: 'Café \u{1F4C4}', quantity: 1, unitPrice: 10 }],
+        items: [{ description: 'Café \u{1F4C4}', quantity: 1, unitPrice: '10' }],
       }),
     );
     const splitAt = validBytes.indexOf(0xf0) + 2;
@@ -537,12 +544,12 @@ describe('Cloudflare Workers Hono rules API', () => {
       const items = Array.from({ length: 50 }, (_, index) => ({
         description: `Line ${index + 1}`,
         quantity: 1,
-        unitPrice: 10.01,
+        unitPrice: '10.01',
       }));
       const response = await postJson('/evaluate', {
         invoiceDate: '2026-03-15',
         items,
-        inputs: { taxRate: 0.08 },
+        inputs: { taxRate: '0.08' },
       });
       expect(response.status).toBe(HttpStatus.Ok);
       expect(dispatchSpy).not.toHaveBeenCalled();
@@ -552,9 +559,9 @@ describe('Cloudflare Workers Hono rules API', () => {
       };
       expect(body.changeSet.transactionId).toMatch(/-1$/);
       expect(body.values['itemCount']).toBe(50);
-      expect(body.values['subtotal']).toBe(500.5);
-      expect(body.values['taxAmount']).toBe(40.04);
-      expect(body.values['total']).toBe(540.54);
+      expect(body.values['subtotal']).toBe('500.5');
+      expect(body.values['taxAmount']).toBe('40.04');
+      expect(body.values['total']).toBe('540.54');
     } finally {
       dispatchSpy.mockRestore();
     }
@@ -566,7 +573,7 @@ describe('Cloudflare Workers Hono rules API', () => {
     });
     try {
       const response = await postJson('/evaluate', {
-        items: [{ description: 'Item', quantity: 1, unitPrice: 10 }],
+        items: [{ description: 'Item', quantity: 1, unitPrice: '10' }],
       });
       expect(response.status).toBe(HttpStatus.InternalError);
       const body = (await response.json()) as { error: { code: string; message: string } };
@@ -612,7 +619,7 @@ describe('Cloudflare Workers Hono rules API', () => {
       headers: { 'content-type': 'application/json; charset=utf-8' },
       body: JSON.stringify({
         inputs: { discountRate: null },
-        items: [{ description: 'Item', quantity: 1, unitPrice: 100 }],
+        items: [{ description: 'Item', quantity: 1, unitPrice: '100' }],
         clock: FIXED_CLOCK_MS,
       }),
     });
@@ -620,7 +627,7 @@ describe('Cloudflare Workers Hono rules API', () => {
 
     const explainProtoRes = await postJson('/explain', {
       path: 'toString',
-      items: [{ description: 'Item', quantity: 1, unitPrice: 10 }],
+      items: [{ description: 'Item', quantity: 1, unitPrice: '10' }],
       clock: FIXED_CLOCK_MS,
     });
     expect(explainProtoRes.status).toBe(HttpStatus.Ok);

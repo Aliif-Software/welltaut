@@ -243,7 +243,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const goodSchema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        x: { type: 'number', value: 4 },
+        x: { type: 'number', value: 4, precision: PrecisionMode.Standard },
         doubled: { type: 'computed', rule: 'DOUBLE(x)' },
       },
     };
@@ -611,8 +611,8 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        a: { type: 'number', value: 0.1 },
-        b: { type: 'number', value: 0.2 },
+        a: { type: 'number', value: 0.1, precision: PrecisionMode.Standard },
+        b: { type: 'number', value: 0.2, precision: PrecisionMode.Standard },
         sum: { type: 'computed', rule: 'a + b' },
       },
     };
@@ -813,8 +813,8 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const strictSchema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        a: { type: 'number', value: 0.1 },
-        b: { type: 'number', value: 0.2 },
+        a: { type: 'number', value: 0.1, precision: PrecisionMode.Standard },
+        b: { type: 'number', value: 0.2, precision: PrecisionMode.Standard },
         sum: { type: 'computed', rule: 'a + b' },
       },
     };
@@ -862,7 +862,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     };
     const schema: AuthoringSchema = {
       version: '1.0',
-      fields: { x: { type: 'number', value: 1 } },
+      fields: { x: { type: 'number', value: 1, precision: PrecisionMode.Standard } },
     };
     function RawHarness({ precision }: { precision: PrecisionMode }) {
       const wt = useWtEngine(schema, {
@@ -895,8 +895,8 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        a: { type: 'number', value: 0.1 },
-        b: { type: 'number', value: 0.2 },
+        a: { type: 'number', value: 0.1, precision: PrecisionMode.Standard },
+        b: { type: 'number', value: 0.2, precision: PrecisionMode.Standard },
         sum: { type: 'computed', rule: 'a + b' },
       },
     };
@@ -967,8 +967,8 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        a: { type: 'number', value: 0.1 },
-        b: { type: 'number', value: 0.2 },
+        a: { type: 'number', value: 0.1, precision: PrecisionMode.Standard },
+        b: { type: 'number', value: 0.2, precision: PrecisionMode.Standard },
         sum: { type: 'computed', rule: 'a + b' },
       },
     };
@@ -1017,7 +1017,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
   it('blocks engineOptions replacement when a raw WtPlugin is registered via registerPlugin() or api.compile()', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
-      fields: { x: { type: 'number', value: 1 } },
+      fields: { x: { type: 'number', value: 1, precision: PrecisionMode.Standard } },
     };
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
@@ -1105,7 +1105,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        a: { type: 'number', value: 0.2 },
+        a: { type: 'number', value: 0.2, precision: PrecisionMode.Standard },
         total: { type: 'computed', rule: 'TENTH() + a' },
       },
     };
@@ -1128,13 +1128,13 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
 
     view.rerender(<FunctionHarness precision={PrecisionMode.Decimal} />);
     expect(apiRef.current?.engine).not.toBe(engineBefore);
-    expect(apiRef.current?.getValue('total')).toBe(0.3);
+    expect(apiRef.current?.getValue('total')).toBe('0.3');
     expect(screen.getByTestId('fn-total').textContent).toBe('0.3');
 
     act(() => {
       apiRef.current?.setValue('a', 0.5);
     });
-    expect(apiRef.current?.getValue('total')).toBe(0.6);
+    expect(apiRef.current?.getValue('total')).toBe('0.6');
 
     view.unmount();
     await flushMicrotasks();
@@ -1144,7 +1144,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        b: { type: 'number', value: 0.2 },
+        b: { type: 'number', value: 0.2, precision: PrecisionMode.Standard },
         total: {
           type: 'computed',
           rule: 'ADD_PAIR(0.1, 0) + b',
@@ -1173,7 +1173,8 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
           },
         ],
         validators: {
-          withinLimit: (val) => typeof val === 'number' && val <= 1,
+          withinLimit: (val) =>
+            (typeof val === 'number' || typeof val === 'string') && Number(val) <= 1,
         },
       });
     });
@@ -1181,13 +1182,13 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
 
     view.rerender(<CompileExtHarness precision={PrecisionMode.Decimal} />);
     expect(apiRef.current?.engine).not.toBe(engineBefore);
-    expect(apiRef.current?.getValue('total')).toBe(0.3);
+    expect(apiRef.current?.getValue('total')).toBe('0.3');
     expect(apiRef.current?.validation.validateField('total').valid).toBe(true);
 
     act(() => {
       apiRef.current?.setValue('b', 1.2);
     });
-    expect(apiRef.current?.getValue('total')).toBe(1.3);
+    expect(apiRef.current?.getValue('total')).toBe('1.3');
     const failed = apiRef.current?.validation.validateField('total');
     expect(failed?.valid).toBe(false);
     expect(failed?.errors[0]?.message).toBe('Exceeds limit');
@@ -1204,6 +1205,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
         score: {
           type: 'number',
           value: 5,
+          precision: PrecisionMode.Standard,
           validations: [{ rule: 'score >= LIVE_MIN()', message: 'Below live minimum' }],
         },
         withOffset: { type: 'computed', rule: 'LIVE_MIN(2)' },
@@ -1225,7 +1227,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       apiRef.current?.registerFunction(
         'LIVE_MIN',
         mutableArity,
-        ([offset]) => liveThreshold + (typeof offset === 'number' ? offset : 0),
+        ([offset]) => liveThreshold + (offset === undefined ? 0 : Number(offset)),
         { pure: false },
       );
       mutableArity.max = 99;
@@ -1335,7 +1337,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        x: { type: 'number', value: 4 },
+        x: { type: 'number', value: 4, precision: PrecisionMode.Standard },
         out: { type: 'computed', rule: 'DOUBLE(x)' },
       },
     };
@@ -1408,7 +1410,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
   it('still blocks engineOptions replacement for an initial raw WtPlugin after an intermediate render omits plugins', async () => {
     const schema: AuthoringSchema = {
       version: '1.0',
-      fields: { x: { type: 'number', value: 1 } },
+      fields: { x: { type: 'number', value: 1, precision: PrecisionMode.Standard } },
     };
     const resource = { active: false };
     const rawPlugin: WtPlugin = {
@@ -1679,6 +1681,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
           x: {
             type: 'number',
             value: 1,
+            precision: PrecisionMode.Standard,
             validations: [{ rule: 'positive', message: 'Must be positive' }],
           },
           y: { type: 'computed', rule: 'INC(x)' },
@@ -1901,8 +1904,8 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const itemSchema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        price: { type: 'number', value: 0.1 },
-        qty: { type: 'number', value: 1 },
+        price: { type: 'number', value: 0.1, precision: PrecisionMode.Standard },
+        qty: { type: 'number', value: 1, precision: PrecisionMode.Standard },
         lineTotal: { type: 'computed', rule: 'price * qty' },
       },
     };
@@ -1951,7 +1954,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       apiRef.current?.appendItem('items', { price: 0.1, qty: 1 });
       apiRef.current?.appendItem('items', { price: 0.2, qty: 1 });
     });
-    expect(apiRef.current?.getValue('grandTotal')).toBe(0.3);
+    expect(apiRef.current?.getValue('grandTotal')).toBe('0.3');
 
     // Hide inside React 19 <Activity>, flush microtask teardown, then reveal
     view.rerender(
@@ -1968,7 +1971,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     );
     expect(apiRef.current?.schemaVersion).toBe('custom-v2');
     expect(apiRef.current?.engine.getCollectionRows('items')).toHaveLength(2);
-    expect(apiRef.current?.getValue('grandTotal')).toBe(0.3);
+    expect(apiRef.current?.getValue('grandTotal')).toBe('0.3');
 
     view.unmount();
     await flushMicrotasks();
@@ -1979,7 +1982,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     try {
       const itemSchema: AuthoringSchema = {
         version: '1.0',
-        fields: { amount: { type: 'number', value: 5 } },
+        fields: { amount: { type: 'number', value: 5, precision: PrecisionMode.Standard } },
       };
       const validSchema: AuthoringSchema = {
         version: '1.0',
@@ -2050,7 +2053,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       act(() => {
         apiRef.current?.appendItem('items', { amount: 12 });
       });
-      expect(apiRef.current?.getValue('total')).toBe(12);
+      expect(apiRef.current?.getValue('total')).toBe('12');
       const engineBeforePropError = apiRef.current?.engine;
 
       // Failed prop-driven same-engine recompile keeps live engine, schema, compile config, and state intact
@@ -2071,7 +2074,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       expect((propError as WtProtocolError).code).toBe(ErrorCode.CompileCycleDetected);
       expect(apiRef.current?.engine).toBe(engineBeforePropError);
       expect(apiRef.current?.schemaVersion).toBe('good-v1');
-      expect(apiRef.current?.getValue('total')).toBe(12);
+      expect(apiRef.current?.getValue('total')).toBe('12');
 
       view.unmount();
       await flushMicrotasks();
@@ -2083,11 +2086,11 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
   it('applies explicit declarative schemaVersion and schemaRegistry overrides, removals, and async schema loads', async () => {
     const itemV1: AuthoringSchema = {
       version: '1.0',
-      fields: { amount: { type: 'number', value: 10 } },
+      fields: { amount: { type: 'number', value: 10, precision: PrecisionMode.Standard } },
     };
     const itemV2: AuthoringSchema = {
       version: '1.0',
-      fields: { amount: { type: 'number', value: 25 } },
+      fields: { amount: { type: 'number', value: 25, precision: PrecisionMode.Standard } },
     };
     const schema: AuthoringSchema = {
       version: 'schema-default-1.0',
@@ -2176,7 +2179,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
           value: 'ALPHA',
           validations: [{ rule: 'check', message: 'Code rejected' }],
         },
-        bonus: { type: 'number', value: 1 },
+        bonus: { type: 'number', value: 1, precision: PrecisionMode.Standard },
         items: {
           type: 'collection',
           collection: {
@@ -2418,7 +2421,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     try {
       const schema: AuthoringSchema = {
         version: '1.0',
-        fields: { x: { type: 'number', value: 1 } },
+        fields: { x: { type: 'number', value: 1, precision: PrecisionMode.Standard } },
       };
       const rawPlugin: WtPlugin = {
         name: 'raw-activity',
@@ -2471,7 +2474,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     try {
       const schema: AuthoringSchema = {
         version: '1.0',
-        fields: { x: { type: 'number', value: 7 } },
+        fields: { x: { type: 'number', value: 7, precision: PrecisionMode.Standard } },
       };
       const sharedBb = new InMemoryBlackboard();
       const apiRef: { current: UseWtEngineResult | null } = { current: null };
@@ -2533,14 +2536,14 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
   it('preserves imperatively compiled schema across unchanged declarative rerenders and engineOptions swaps, while honoring changed declarative schemas and rolling back failed ones', async () => {
     const schemaA: AuthoringSchema = {
       version: '1.0',
-      fields: { a: { type: 'number', value: 1 } },
+      fields: { a: { type: 'number', value: 1, precision: PrecisionMode.Standard } },
     };
     const schemaB: AuthoringSchema = {
       version: '2.0',
       fields: {
-        b: { type: 'number', value: 2 },
-        left: { type: 'number', value: 0.1 },
-        right: { type: 'number', value: 0.2 },
+        b: { type: 'number', value: 2, precision: PrecisionMode.Standard },
+        left: { type: 'number', value: 0.1, precision: PrecisionMode.Standard },
+        right: { type: 'number', value: 0.2, precision: PrecisionMode.Standard },
         sum: { type: 'computed', rule: 'left + right' },
       },
     };
@@ -2603,7 +2606,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     // Rerender with structurally identical inline clone of schemaA -> zero recompiles, schemaB stays active
     const schemaAClone: AuthoringSchema = {
       version: '1.0',
-      fields: { a: { type: 'number', value: 1 } },
+      fields: { a: { type: 'number', value: 1, precision: PrecisionMode.Standard } },
     };
     view.rerender(<Harness schema={schemaAClone} precision={PrecisionMode.Standard} tick={3} />);
     expect(onCompile).toHaveBeenCalledTimes(2);
@@ -2617,7 +2620,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     expect(onCompile).toHaveBeenCalledTimes(3);
     expect(apiRef.current?.schemaVersion).toBe('imp-b');
     expect(apiRef.current?.getValue('b')).toBe(2);
-    expect(apiRef.current?.getValue('sum')).toBe(0.3);
+    expect(apiRef.current?.getValue('sum')).toBe('0.3');
     expect(apiRef.current?.getValue('a')).toBeUndefined();
 
     // Clearing declarative schema to undefined leaves schemaB active without recompiling
@@ -2669,7 +2672,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        x: { type: 'number', value: 3 },
+        x: { type: 'number', value: 3, precision: PrecisionMode.Standard },
         fromOpt: { type: 'computed', rule: 'ADD_FIVE(x)' },
         fromImp: { type: 'computed', rule: 'TRIPLE_IT(x)' },
       },
@@ -2739,7 +2742,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const schema: AuthoringSchema = {
       version: '1.0',
       fields: {
-        x: { type: 'number', value: 4 },
+        x: { type: 'number', value: 4, precision: PrecisionMode.Standard },
         fromOpt: { type: 'computed', rule: 'DOUBLE_IT(x)' },
         fromImp: { type: 'computed', rule: 'PLUS_ONE(x)' },
       },

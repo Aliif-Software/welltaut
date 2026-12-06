@@ -4,6 +4,7 @@ import {
   WtEngine,
   WtProtocolError,
   WtValidation,
+  canonicalDecimal,
   PrecisionMode,
   SchemaTransform,
   TimeZone,
@@ -293,6 +294,21 @@ function validateDomainFieldValue(
     case 'number':
       if (value === null) {
         return { ok: true, value };
+      }
+      if (field.precision !== PrecisionMode.Standard) {
+        if (typeof value === 'string') {
+          try {
+            return { ok: true, value: canonicalDecimal(value) };
+          } catch {
+            // Report a protocol error without exposing payload contents.
+          }
+        }
+        return {
+          ok: false,
+          status: HttpStatus.BadRequest,
+          code: ApiErrorCode.InvalidPayload,
+          message: `Field "${fieldPath}" must be a decimal string or null`,
+        };
       }
       if (typeof value !== 'number' || !Number.isFinite(value)) {
         return {

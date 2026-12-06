@@ -14,9 +14,11 @@ import {
   WtNodeComponent,
   provideWtEngineOptions,
   provideWtForm,
+  provideWtTextResolver,
 } from '@welltaut/angular/runtime';
 import { CommandOrigin, CommandType, PrecisionMode, ResetMode, ResetScope } from '@welltaut/core';
 
+import { normalizeInvoiceNumericInput } from '../../../../../shared/invoice-schema';
 import { deriveValidationBannerError } from '../../../../../shared/invoice-validation';
 import { EngineStatePanelComponent } from './engine-state-panel.component';
 import { InvoiceHistoryTableComponent } from './invoice-history-table.component';
@@ -30,6 +32,7 @@ import { invoiceSchema } from './invoice.schema';
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [
     ...provideWtForm(),
+    provideWtTextResolver({ numericInput: normalizeInvoiceNumericInput }),
     provideWtEngineOptions({ defaultPrecision: PrecisionMode.Decimal }),
   ],
   imports: [
@@ -134,16 +137,16 @@ export class InvoiceDemoComponent {
   readonly engineState = this.engineService.state;
 
   private readonly sampleItems = [
-    { description: 'Consulting Services', quantity: 40, unitPrice: 150 },
-    { description: 'UI/UX Design', quantity: 25, unitPrice: 120 },
-    { description: 'Frontend Development', quantity: 80, unitPrice: 95 },
-    { description: 'Backend API Development', quantity: 60, unitPrice: 110 },
-    { description: 'Database Architecture', quantity: 20, unitPrice: 130 },
-    { description: 'DevOps Setup', quantity: 15, unitPrice: 140 },
-    { description: 'QA & Testing', quantity: 30, unitPrice: 85 },
-    { description: 'Project Management', quantity: 35, unitPrice: 100 },
-    { description: 'Technical Documentation', quantity: 12, unitPrice: 75 },
-    { description: 'Deployment & Launch', quantity: 8, unitPrice: 160 },
+    { description: 'Consulting Services', quantity: 40, unitPrice: '150' },
+    { description: 'UI/UX Design', quantity: 25, unitPrice: '120' },
+    { description: 'Frontend Development', quantity: 80, unitPrice: '95' },
+    { description: 'Backend API Development', quantity: 60, unitPrice: '110' },
+    { description: 'Database Architecture', quantity: 20, unitPrice: '130' },
+    { description: 'DevOps Setup', quantity: 15, unitPrice: '140' },
+    { description: 'QA & Testing', quantity: 30, unitPrice: '85' },
+    { description: 'Project Management', quantity: 35, unitPrice: '100' },
+    { description: 'Technical Documentation', quantity: 12, unitPrice: '75' },
+    { description: 'Deployment & Launch', quantity: 8, unitPrice: '160' },
   ];
 
   constructor() {
@@ -169,12 +172,12 @@ export class InvoiceDemoComponent {
   readonly customerName = this.engineService.selectString('customerName');
   readonly invoiceDate = this.engineService.selectString('invoiceDate');
   readonly itemCount = this.engineService.selectNumber('itemCount');
-  readonly subtotal = this.engineService.selectNumber('subtotal');
-  readonly discountRate = this.engineService.selectNumber('discountRate');
-  readonly discountAmount = this.engineService.selectNumber('discountAmount');
-  readonly taxableAmount = this.engineService.selectNumber('taxableAmount');
-  readonly taxAmount = this.engineService.selectNumber('taxAmount');
-  readonly total = this.engineService.selectNumber('total');
+  readonly subtotal = this.engineService.selectString('subtotal');
+  readonly discountRate = this.engineService.selectString('discountRate');
+  readonly discountAmount = this.engineService.selectString('discountAmount');
+  readonly taxableAmount = this.engineService.selectString('taxableAmount');
+  readonly taxAmount = this.engineService.selectString('taxAmount');
+  readonly total = this.engineService.selectString('total');
 
   readonly isFinalized = signal(false);
   readonly finalizedInvoices = signal<FinalizedInvoice[]>([]);

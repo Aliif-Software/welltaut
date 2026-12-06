@@ -483,7 +483,7 @@ export class Parser {
       this.error('Invalid number literal');
     }
 
-    return { type: AstNodeType.Literal, value };
+    return { type: AstNodeType.Literal, value, raw: numStr };
   }
 
   private parseNumberString(): string {

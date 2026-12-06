@@ -1,4 +1,4 @@
-import { DatePipe, DecimalPipe } from '@angular/common';
+import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 
 import type { FinalizedInvoice } from './invoice.models';
@@ -6,7 +6,7 @@ import type { FinalizedInvoice } from './invoice.models';
 @Component({
   selector: 'wt-invoice-history-table',
   standalone: true,
-  imports: [DatePipe, DecimalPipe],
+  imports: [DatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (invoices().length > 0) {
@@ -44,10 +44,10 @@ import type { FinalizedInvoice } from './invoice.models';
                     {{ invoice.itemCount }}
                   </td>
                   <td class="px-4 py-3 text-right font-mono text-foreground">
-                    {{ invoice.subtotal | number: '1.2-2' }}
+                    {{ formatMoney(invoice.subtotal) }}
                   </td>
                   <td class="px-4 py-3 text-right font-mono font-medium text-foreground">
-                    {{ invoice.total | number: '1.2-2' }}
+                    {{ formatMoney(invoice.total) }}
                   </td>
                   <td class="px-4 py-3 text-right text-xs text-muted">
                     {{ invoice.finalizedAt | date: 'short' }}
@@ -94,6 +94,15 @@ import type { FinalizedInvoice } from './invoice.models';
   `,
 })
 export class InvoiceHistoryTableComponent {
+  private readonly moneyFormat = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+  formatMoney(value: string): string {
+    return value === '' ? '—' : String(Reflect.apply(this.moneyFormat.format, undefined, [value]));
+  }
+
   readonly invoices = input.required<FinalizedInvoice[]>();
   readonly paginated = input.required<FinalizedInvoice[]>();
   readonly isFinalized = input(false);

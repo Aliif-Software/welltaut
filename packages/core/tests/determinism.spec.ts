@@ -25,8 +25,8 @@ function createSteppingClock(startMs: number, stepMs: number): () => number {
 describe('Determinism contract', () => {
   it('replays identical ChangeSets and exported state across two engines with injected runtime sources', () => {
     const schema: WtSchema = {
-      rate: { value: 100, precision: PrecisionMode.Decimal },
-      qty: { value: 2, precision: PrecisionMode.Decimal },
+      rate: { value: '100', precision: PrecisionMode.Decimal },
+      qty: { value: '2', precision: PrecisionMode.Decimal },
       today: { rule: 'TODAY()' },
       daysSinceEpochDate: { rule: "DATE_DIFF(TODAY(), '2026-06-01')" },
       total: { rule: 'rate * qty', precision: PrecisionMode.Decimal },
@@ -42,9 +42,9 @@ describe('Determinism contract', () => {
     };
 
     const commands: ActionCommand[] = [
-      { type: CommandType.SetValue, path: 'qty', payload: 5, origin: CommandOrigin.User },
+      { type: CommandType.SetValue, path: 'qty', payload: '5', origin: CommandOrigin.User },
       { type: CommandType.AppendItem, path: 'items', payload: { amount: 12 } },
-      { type: CommandType.SetValue, path: 'rate', payload: 125.5, origin: CommandOrigin.User },
+      { type: CommandType.SetValue, path: 'rate', payload: '125.5', origin: CommandOrigin.User },
     ];
 
     const startMs = Date.UTC(2026, 5, 15, 1, 30, 0);

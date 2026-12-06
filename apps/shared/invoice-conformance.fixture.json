@@ -3,7 +3,7 @@
   "timeZone": "UTC",
   "idPrefix": "conformance-tx",
   "schema": {
-    "version": "2.0",
+    "version": "3.0",
     "fields": {
       "customerName": {
         "type": "text",
@@ -58,7 +58,7 @@
         "type": "collection",
         "collection": {
           "itemSchema": {
-            "version": "2.0",
+            "version": "3.0",
             "fields": {
               "description": {
                 "type": "text",
@@ -81,6 +81,7 @@
               "quantity": {
                 "type": "number",
                 "value": 1,
+                "precision": "STANDARD",
                 "validations": [
                   {
                     "rule": "value > 0",
@@ -93,7 +94,7 @@
               },
               "unitPrice": {
                 "type": "number",
-                "value": 0,
+                "value": "0",
                 "precision": "DECIMAL",
                 "validations": [
                   {
@@ -123,6 +124,7 @@
       "itemCount": {
         "type": "computed",
         "rule": "COUNT(items[*].description)",
+        "precision": "STANDARD",
         "validations": [
           {
             "rule": "value >= 1",
@@ -143,7 +145,7 @@
       },
       "discountRate": {
         "type": "number",
-        "value": 0,
+        "value": "0",
         "precision": "DECIMAL",
         "visibility": {
           "onHide": "preserve",
@@ -182,7 +184,7 @@
       },
       "taxRate": {
         "type": "number",
-        "value": 0.08,
+        "value": "0.08",
         "precision": "DECIMAL",
         "validations": [
           {
@@ -221,24 +223,24 @@
       "id": "standard-discount-decimal",
       "invoiceDate": "2026-03-15",
       "items": [
-        { "description": "Hosting Base", "quantity": 1, "unitPrice": 1000 },
-        { "description": "Decimal Addon A", "quantity": 1, "unitPrice": 0.1 },
-        { "description": "Decimal Addon B", "quantity": 1, "unitPrice": 0.2 }
+        { "description": "Hosting Base", "quantity": 1, "unitPrice": "1000" },
+        { "description": "Decimal Addon A", "quantity": 1, "unitPrice": "0.1" },
+        { "description": "Decimal Addon B", "quantity": 1, "unitPrice": "0.2" }
       ],
       "inputs": {
-        "discountRate": 0.1,
-        "taxRate": 0.08
+        "discountRate": "0.1",
+        "taxRate": "0.08"
       },
       "expected": {
         "valid": true,
         "ready": true,
         "discountRateVisible": true,
         "values": {
-          "subtotal": 1000.3,
-          "discountAmount": 100.03,
-          "taxableAmount": 900.27,
-          "taxAmount": 72.02,
-          "total": 972.29
+          "subtotal": "1000.3",
+          "discountAmount": "100.03",
+          "taxableAmount": "900.27",
+          "taxAmount": "72.02",
+          "total": "972.29"
         },
         "evaluationErrorCodes": {},
         "errorsByPath": {}
@@ -248,22 +250,22 @@
       "id": "monetary-rounding-half-away",
       "invoiceDate": "2026-03-15",
       "items": [
-        { "description": "Half-cent tie unit", "quantity": 1, "unitPrice": 1.005 },
-        { "description": "Tax tie base", "quantity": 1, "unitPrice": 9.04 }
+        { "description": "Half-cent tie unit", "quantity": 1, "unitPrice": "1.005" },
+        { "description": "Tax tie base", "quantity": 1, "unitPrice": "9.04" }
       ],
       "inputs": {
-        "taxRate": 0.1
+        "taxRate": "0.1"
       },
       "expected": {
         "valid": true,
         "ready": true,
         "discountRateVisible": false,
         "values": {
-          "subtotal": 10.05,
-          "discountAmount": 0,
-          "taxableAmount": 10.05,
-          "taxAmount": 1.01,
-          "total": 11.06
+          "subtotal": "10.05",
+          "discountAmount": "0",
+          "taxableAmount": "10.05",
+          "taxAmount": "1.01",
+          "total": "11.06"
         },
         "evaluationErrorCodes": {},
         "errorsByPath": {}
@@ -273,7 +275,11 @@
       "id": "decimal-overflow",
       "invoiceDate": "2026-03-15",
       "items": [
-        { "description": "Enterprise License", "quantity": 2, "unitPrice": 600000000 }
+        {
+          "description": "Enterprise License",
+          "quantity": 9007199254740992,
+          "unitPrice": "600000000"
+        }
       ],
       "inputs": {},
       "expected": {
@@ -298,18 +304,18 @@
       "invoiceDate": "2026-02-29",
       "items": [],
       "inputs": {
-        "taxRate": -0.5
+        "taxRate": "-0.5"
       },
       "expected": {
         "valid": false,
         "ready": false,
         "discountRateVisible": false,
         "values": {
-          "subtotal": 0,
-          "discountAmount": 0,
-          "taxableAmount": 0,
-          "taxAmount": 0,
-          "total": 0
+          "subtotal": "0",
+          "discountAmount": "0",
+          "taxableAmount": "0",
+          "taxAmount": "0",
+          "total": "0"
         },
         "evaluationErrorCodes": {},
         "errorsByPath": {

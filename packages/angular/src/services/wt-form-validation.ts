@@ -24,6 +24,7 @@ export interface WtValidationDeps {
   isCompiled(): boolean;
   resolveField(path: string): NgWtField | undefined;
   getCoreField(path: string): Readonly<WtField> | undefined;
+  isDecimalInput?(path: string): boolean;
   validateFieldValue(path: string, value: EngineValue): ValidationResult;
   toNumberOrNull(value: unknown): number | null;
   getAsyncErrors?(path: string): readonly string[];
@@ -80,6 +81,7 @@ export class WtFormValidation {
 
     const field = this.deps.resolveField(path);
     if (field?.type === WtFieldType.Number) {
+      if (this.deps.isDecimalInput?.(path)) return typeof value === 'string' ? value : null;
       return this.deps.toNumberOrNull(value);
     }
     if (field?.type === WtFieldType.Checkbox) {

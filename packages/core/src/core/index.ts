@@ -14,5 +14,5 @@ export { WtProtocolError } from './errors';
 export type { EngineErrorCode } from './errors';
 export { EngineHistory } from './history';
 export type { EngineHistoryOptions, HistorySnapshot, MigrationPolicy } from './history';
-export { applyMigrations, ensureDefault, renamePath } from './migration';
+export { applyMigrations, ensureDefault, migrateLegacyDecimalState, renamePath } from './migration';
 export type { MigrationResult, SchemaMigration } from './migration';

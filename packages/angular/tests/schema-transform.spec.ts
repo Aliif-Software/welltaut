@@ -23,7 +23,7 @@ describe('SchemaTransform', () => {
       const result = transform.transform(authoring);
 
       expect(result.coreSchema).toEqual({
-        Price: { value: 100 },
+        Price: { value: 100, numericInput: true },
       });
       expect(result.pathMaps.toCanonical.get('Price')).toBe('Price');
       expect(result.pathMaps.toAuthoring.get('Price')).toBe('Price');
@@ -47,6 +47,7 @@ describe('SchemaTransform', () => {
       // Core should not have UI metadata but should keep validations
       expect(result.coreSchema.Price).toEqual({
         value: 100,
+        numericInput: true,
         validations: [{ rule: 'Price > 0', message: 'Must be positive' }],
       });
 
@@ -101,6 +102,7 @@ describe('SchemaTransform', () => {
       const result = transform.transform(authoring);
       expect(result.coreSchema.discountRate).toEqual({
         value: 0,
+        numericInput: true,
         visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'subtotal > 1000' },
       });
     });
@@ -138,12 +140,12 @@ describe('SchemaTransform', () => {
 
       const result = withRegistry.transform(authoring);
       expect(result.coreSchema.items?.collection?.itemSchema).toEqual({
-        qty: { value: 1 },
-        price: { value: 0 },
+        qty: { value: 1, numericInput: true },
+        price: { value: 0, numericInput: true },
       });
       expect(result.coreSchema['nestedGroup.subItems']?.collection?.itemSchema).toEqual({
-        qty: { value: 1 },
-        price: { value: 0 },
+        qty: { value: 1, numericInput: true },
+        price: { value: 0, numericInput: true },
       });
 
       // uiSchema must have resolved NgWtSchema objects, not raw strings

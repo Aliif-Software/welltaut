@@ -337,9 +337,15 @@ interface FieldVisibilityRule {
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
   `buildEvaluationContextForPath()` binds `$parent` and `$index`; `canonicalizeItemDependencies()`
   resolves those scoped names to concrete paths.
-- `NumericAdapter` uses a fixed-point `BigInt` backend with six decimal places (`ScaledDecimalPlaces = 6`) and half-away-from-zero rounding.
-- `EngineLimit.MaxDecimalMagnitude` is `1e9` (`MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`), enforced on inputs, arithmetic results, and final `SUM`/`AVG` totals so overflows return `NaN` and surface `EVAL_NUMERIC_OVERFLOW`.
-- Running `SUM` accumulation uses a bounded `10n ** 30n` intermediate `BigInt` accumulator for order independence. Returned JS `number` values remain exact to six decimal places across `[-1e9, 1e9]`.
+- Decimal expressions keep an integer coefficient and scale until the blackboard or JavaScript
+  function boundary. Decimal value tags distinguish canonical strings from text within
+  evaluation. The snapshot carries only the canonical value. Schema input types and recomputation
+  reconstruct tags after import.
+- Decimal inputs normalize before no-op checks or transaction staging. Defaults, append overrides,
+  metadata, and restored state use the same parser. `EngineOptions.decimal` bounds input,
+  exponents, scales, and intermediate values. Division uses an explicit scale and rounding mode.
+- Browser controls keep draft text separate from committed values. Decimal and declared integer
+  controls share the Core numeric draft parser. An invalid draft blocks adapter form submission.
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
   field with the same name exists. Append inserts every sibling into the schema before compiling
   any of them so the check sees the full item.

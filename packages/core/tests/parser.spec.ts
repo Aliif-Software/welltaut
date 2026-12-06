@@ -17,7 +17,7 @@ describe('Parser', () => {
       const result = parser.parse('42');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Literal', value: 42 },
+        node: { type: 'Literal', value: 42, raw: '42' },
       });
     });
 
@@ -25,7 +25,7 @@ describe('Parser', () => {
       const result = parser.parse('3.14');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Literal', value: 3.14 },
+        node: { type: 'Literal', value: 3.14, raw: '3.14' },
       });
     });
 
@@ -56,15 +56,15 @@ describe('Parser', () => {
     it('should parse valid scientific notation literals', () => {
       expect(parser.parse('1e6')).toEqual({
         ok: true,
-        node: { type: AstNodeType.Literal, value: 1e6 },
+        node: { type: AstNodeType.Literal, value: 1e6, raw: '1e6' },
       });
       expect(parser.parse('1E-3')).toEqual({
         ok: true,
-        node: { type: AstNodeType.Literal, value: 1e-3 },
+        node: { type: AstNodeType.Literal, value: 1e-3, raw: '1E-3' },
       });
       expect(parser.parse('2.5e+4')).toEqual({
         ok: true,
-        node: { type: AstNodeType.Literal, value: 2.5e4 },
+        node: { type: AstNodeType.Literal, value: 2.5e4, raw: '2.5e+4' },
       });
     });
 

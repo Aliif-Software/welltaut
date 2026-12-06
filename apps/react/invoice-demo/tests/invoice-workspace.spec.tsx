@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { WtValidation, EngineLimit, ErrorCode } from '@welltaut/core';
+import { WtValidation } from '@welltaut/core';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -84,25 +84,26 @@ describe('InvoiceWorkspace integration', () => {
     expect(redoButton.disabled).toBe(true);
   });
 
-  it('blocks finalize submission when a decimal overflow calculation error occurs', async () => {
+  it('keeps an invalid decimal draft visible and blocks invoice submission', async () => {
     const { container } = render(<InvoiceWorkspace />);
-
-    const firstRowNumberInputs = container.querySelectorAll(
-      'tbody tr:first-child input[type="number"]',
+    const input = container.querySelector<HTMLInputElement>(
+      'tbody tr:first-child input[inputmode="decimal"]',
     );
-    const unitPriceInput = firstRowNumberInputs[1];
-    expect(unitPriceInput).toBeDefined();
-    if (!unitPriceInput) return;
-
-    fireEvent.change(unitPriceInput, {
-      target: { value: String(EngineLimit.MaxDecimalMagnitude) },
-    });
+    expect(input).not.toBeNull();
+    fireEvent.change(input!, { target: { value: '1e50000' } });
+    fireEvent.blur(input!);
+    expect(input?.value).toBe('1e50000');
+    expect(input?.getAttribute('aria-invalid')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
-
-    await waitFor(() => {
-      expect(screen.getByText(new RegExp(ErrorCode.EvalNumericOverflow))).toBeTruthy();
-    });
+    await waitFor(() => expect(input).toBe(document.activeElement));
     expect(screen.queryByText('Invoice finalized.')).toBeNull();
+
+    fireEvent.change(input!, { target: { value: '150.00' } });
+    expect(input?.value).toBe('150.00');
+    fireEvent.blur(input!);
+    expect(input?.value).toBe('150');
+    fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
+    await waitFor(() => expect(screen.getByText('Invoice finalized.')).toBeTruthy());
   });
 
   it('advances the summary validation banner synchronously without polling getValidationSummary', async () => {

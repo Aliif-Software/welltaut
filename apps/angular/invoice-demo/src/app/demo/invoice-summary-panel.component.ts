@@ -1,4 +1,3 @@
-import { DecimalPipe, PercentPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
 import type { InvoiceSummary } from './invoice.models';
@@ -6,7 +5,6 @@ import type { InvoiceSummary } from './invoice.models';
 @Component({
   selector: 'wt-invoice-summary-panel',
   standalone: true,
-  imports: [DecimalPipe, PercentPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div>
@@ -16,35 +14,35 @@ import type { InvoiceSummary } from './invoice.models';
         <div class="flex justify-between text-sm">
           <span class="text-dim">Subtotal</span>
           <span class="font-mono font-medium text-foreground">{{
-            summary().subtotal | number: '1.2-2'
+            formatMoney(summary().subtotal)
           }}</span>
         </div>
         @if (showDiscount()) {
           <div class="flex justify-between text-sm">
-            <span class="text-dim">Discount ({{ summary().discountRate | percent: '1.0-2' }})</span>
+            <span class="text-dim">Discount ({{ formatPercent(summary().discountRate) }})</span>
             <span class="font-mono font-medium text-ok"
-              >{{ summary().discountAmount > 0 ? '-' : ''
-              }}{{ summary().discountAmount | number: '1.2-2' }}</span
+              >{{ summary().discountAmount !== '' && summary().discountAmount !== '0' ? '-' : ''
+              }}{{ formatMoney(summary().discountAmount) }}</span
             >
           </div>
         }
         <div class="flex justify-between text-sm">
           <span class="text-dim">Taxable</span>
           <span class="font-mono font-medium text-foreground">{{
-            summary().taxableAmount | number: '1.2-2'
+            formatMoney(summary().taxableAmount)
           }}</span>
         </div>
         <div class="flex justify-between text-sm">
           <span class="text-dim">Tax</span>
           <span class="font-mono font-medium text-foreground">{{
-            summary().taxAmount | number: '1.2-2'
+            formatMoney(summary().taxAmount)
           }}</span>
         </div>
         <div class="h-px bg-line"></div>
         <div class="flex justify-between items-baseline">
           <span class="text-sm font-medium text-foreground">Total</span>
           <span class="text-2xl font-semibold font-mono text-foreground">{{
-            summary().total | number: '1.2-2'
+            formatMoney(summary().total)
           }}</span>
         </div>
         @if (validationError()) {
@@ -69,6 +67,25 @@ import type { InvoiceSummary } from './invoice.models';
   `,
 })
 export class InvoiceSummaryPanelComponent {
+  private readonly moneyFormat = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  private readonly percentFormat = new Intl.NumberFormat('en-US', {
+    style: 'percent',
+    maximumFractionDigits: 2,
+  });
+
+  formatMoney(value: string): string {
+    return value === '' ? '—' : String(Reflect.apply(this.moneyFormat.format, undefined, [value]));
+  }
+
+  formatPercent(value: string): string {
+    return value === ''
+      ? '—'
+      : String(Reflect.apply(this.percentFormat.format, undefined, [value]));
+  }
+
   readonly summary = input.required<InvoiceSummary>();
   readonly showDiscount = input(false);
   readonly isFinalized = input(false);

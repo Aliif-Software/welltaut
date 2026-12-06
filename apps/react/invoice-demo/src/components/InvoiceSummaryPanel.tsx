@@ -1,7 +1,12 @@
 import { fmtMoney, type InvoiceSummary } from '../invoice.models';
 
-function formatPercent(rate: number): string {
-  return `${Number((rate * 100).toFixed(2))}%`;
+const percentFormat = new Intl.NumberFormat('en-US', {
+  style: 'percent',
+  maximumFractionDigits: 2,
+});
+
+function formatPercent(rate: string): string {
+  return rate === '' ? '—' : String(Reflect.apply(percentFormat.format, undefined, [rate]));
 }
 
 export function InvoiceSummaryPanel({
@@ -29,7 +34,8 @@ export function InvoiceSummaryPanel({
           <div className="flex justify-between text-sm">
             <span className="text-dim">Discount ({formatPercent(summary.discountRate)})</span>
             <span className="font-mono font-medium text-ok">
-              {summary.discountAmount > 0 ? '-' : ''}${fmtMoney(summary.discountAmount)}
+              {summary.discountAmount !== '' && summary.discountAmount !== '0' ? '-' : ''}$
+              {fmtMoney(summary.discountAmount)}
             </span>
           </div>
         ) : null}

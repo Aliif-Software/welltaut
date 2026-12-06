@@ -151,10 +151,12 @@ export class WtFormService implements OnDestroy {
     getSchema: () => this.engineService.getCachedSchema(),
     getValue: (path) => this.engineService.getValue(path),
     resolveField: (path) => this.resolveField(path),
+    isDecimalInput: (path) => this.engineService.getEngine()?.isDecimalInput(path) ?? false,
   });
   private readonly validation = new WtFormValidation({
     isCompiled: () => this.engineService.isCompiled(),
     resolveField: (path) => this.resolveField(path),
+    isDecimalInput: (path) => this.engineService.getEngine()?.isDecimalInput(path) ?? false,
     getCoreField: (path) => this.engineService.getCachedSchema()[path],
     validateFieldValue: (path, value) => this.engineService.validateFieldValue(path, value),
     toNumberOrNull,

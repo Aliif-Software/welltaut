@@ -2,7 +2,13 @@ import { CommandType, EngineLimit, ErrorCode, FieldMetadataKey, TimeZone } from 
 import { DependencyGraph } from '../graph/dependency-graph';
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
-import { PrecisionPolicy, ScaledBigIntDecimalAdapter } from '../precision';
+import { PrecisionPolicy } from '../precision';
+import { DecimalArithmetic, type DecimalOptions } from '../precision/big-decimal';
+import {
+  isDecimalInput,
+  normalizeDecimalDefaults,
+  normalizeDecimalInput,
+} from '../precision/decimal-input';
 import {
   type AuthoringSchema,
   type SchemaTransformOptions,
@@ -126,6 +132,7 @@ export interface EngineOptions {
   readonly maxCollectionIndex?: number;
   readonly maxDerivedCommands?: number;
   readonly defaultPrecision?: PrecisionMode;
+  readonly decimal?: DecimalOptions;
   readonly clock?: () => number;
   readonly timeZone?: string;
   readonly idGenerator?: () => string;
@@ -177,6 +184,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private readonly maxDerivedCommands: number;
   private txDerivedCommandCount = 0;
   private readonly defaultPrecision: PrecisionMode | undefined;
+  private readonly decimalArithmetic: DecimalArithmetic;
   private readonly clockFn: () => number;
   private readonly idGeneratorFn: (() => string) | undefined;
   private readonly onTraceFn: ((event: EvaluationTraceEvent) => void) | undefined;
@@ -237,6 +245,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     this.maxCollectionIndex = maxCollectionIndex;
     this.maxDerivedCommands = maxDerivedCommands;
     this.defaultPrecision = options.defaultPrecision;
+    this.decimalArithmetic = new DecimalArithmetic(options.decimal);
     this.clockFn = options.clock ?? (() => Date.now());
     this.idGeneratorFn = options.idGenerator;
     this.onTraceFn = options.onTrace;
@@ -302,6 +311,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       frameManager: this.frameManager,
       lifecycleObservers: this.lifecycleObservers,
       defaultPrecision: this.defaultPrecision,
+      decimalArithmetic: this.decimalArithmetic,
       maxCollectionRows: this.maxCollectionRows,
       maxTotalCollectionRows: this.maxTotalCollectionRows,
       maxCollectionIndex: this.maxCollectionIndex,
@@ -386,6 +396,8 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       nextSchemaVersion = options?.schemaVersion;
     }
     validateSchemaDefinition(schema, this.parser, resolveDependencyInSchema);
+    const nextSchema = cloneSchema(schema);
+    normalizeDecimalDefaults(nextSchema, this.defaultPrecision, this.decimalArithmetic);
 
     const priorState = this.compiled
       ? {
@@ -404,7 +416,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.compiled = false;
       this.clearState();
       this.schemaVersion = nextSchemaVersion;
-      this.schema = cloneSchema(schema);
+      this.schema = nextSchema;
       this.bumpSchemaRevision();
 
       for (const [path, field] of Object.entries(this.schema)) {
@@ -780,6 +792,19 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   private applyWithDerivations(command: ActionCommand, depth: number = 0): void {
     this.assertValidCommand(command);
+    if (
+      command.type === CommandType.SetValue &&
+      isDecimalInput(this.schema[command.path], this.defaultPrecision)
+    ) {
+      command = {
+        ...command,
+        payload: normalizeDecimalInput(
+          command.payload,
+          this.decimalArithmetic,
+          ErrorCode.InvalidCommand,
+        ),
+      };
+    }
     this.applyCommandWithRecomputation(command);
     if (this.plugins.length === 0 || !this.readonlyView) return;
     const derivedCommands: ActionCommand[] = [];
@@ -905,13 +930,41 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     return resolveFieldPrecision(field, this.defaultPrecision);
   }
 
+  /** Whether writes to this input use canonical decimal strings. */
+  isDecimalInput(path: string): boolean {
+    return (
+      Object.hasOwn(this.schema, path) && isDecimalInput(this.schema[path], this.defaultPrecision)
+    );
+  }
+
+  /** Options for parsing drafts that will be written to this engine. */
+  getDecimalOptions(): DecimalOptions {
+    const {
+      maxInputDigits,
+      maxScale,
+      maxIntermediateDigits,
+      maxExponent,
+      divisionScale,
+      roundingMode,
+    } = this.decimalArithmetic;
+    return {
+      maxInputDigits,
+      maxScale,
+      maxIntermediateDigits,
+      maxExponent,
+      divisionScale,
+      roundingMode,
+    };
+  }
+
   private ensureDecimalEvaluator(): Evaluator {
     if (!this.decimalEvaluator) {
       this.decimalEvaluator = new Evaluator(
         this.functionRegistry,
-        new ScaledBigIntDecimalAdapter(),
+        undefined,
         this.precisionContext,
         this.evalRuntime,
+        this.decimalArithmetic,
       );
     }
     return this.decimalEvaluator;
@@ -974,6 +1027,31 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         delete (newField as Record<string, unknown>)[key];
       } else {
         (newField as Record<string, unknown>)[key] = entry;
+      }
+    }
+    const decimal = isDecimalInput(newField, this.defaultPrecision);
+    if (decimal && newField.value !== undefined) {
+      newField.value = normalizeDecimalInput(
+        newField.value,
+        this.decimalArithmetic,
+        ErrorCode.InvalidCommand,
+      );
+    }
+    if (decimal && command.payload.value !== undefined) {
+      command = { ...command, payload: { ...command.payload, value: newField.value } };
+    } else if (decimal) {
+      const current = readRawNode(this.evaluationRuntime, command.path);
+      if (current?.kind === 'value') {
+        const value = normalizeDecimalInput(
+          current.value,
+          this.decimalArithmetic,
+          ErrorCode.InvalidCommand,
+        );
+        if (value !== current.value) {
+          const node: ValueNode = { kind: 'value', value };
+          this.stagePendingValue(command.path, node);
+          this.transactionCoordinator.stageNode(command.path, node);
+        }
       }
     }
     const clonedField = cloneField(newField);

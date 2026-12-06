@@ -955,7 +955,7 @@ describe('WtEngine', () => {
     it('evaluates decimal field visibility with decimal math', () => {
       engine.compile({
         amount: {
-          value: 5,
+          value: '5',
           precision: PrecisionMode.Decimal,
           visibility: { rule: '0.1 + 0.2 == 0.3', onHide: HiddenValueBehavior.Preserve },
         },
@@ -1113,7 +1113,7 @@ describe('WtEngine', () => {
       items: {
         collection: {
           itemSchema: {
-            amount: { value: 0.1, precision: PrecisionMode.Decimal },
+            amount: { value: '0.1', precision: PrecisionMode.Decimal },
             itemVisible: {
               value: 'item',
               visibility: { rule: 'amount + 0.2 == 0.3', onHide: HiddenValueBehavior.Preserve },
@@ -1133,7 +1133,7 @@ describe('WtEngine', () => {
         },
       },
     });
-    engine.appendItem('items', { amount: 0.1 });
+    engine.appendItem('items', { amount: '0.1' });
     engine.appendItem('taxes', { rate: 0.1 });
 
     // Root `amount` stays IEEE-754 (0.1 + 0.2 !== 0.3), while `items[0].amount` is Decimal (0.1 + 0.2 === 0.3)
@@ -1151,13 +1151,13 @@ describe('WtEngine', () => {
       items: {
         collection: {
           itemSchema: {
-            amount: { value: 0.1, precision: PrecisionMode.Decimal },
+            amount: { value: '0.1', precision: PrecisionMode.Decimal },
             total: { rule: 'amount + 0.2', precision: PrecisionMode.Decimal },
           },
         },
       },
     });
-    engine.appendItem('items', { amount: 0.1 });
+    engine.appendItem('items', { amount: '0.1' });
     engine.dispatch({
       type: CommandType.SetValue,
       path: 'amount',
@@ -1171,7 +1171,10 @@ describe('WtEngine', () => {
       origin: CommandOrigin.User,
     });
 
-    expect(engine.getBlackboard().get('items[0].total')).toEqual({ kind: 'value', value: 0.3 });
+    expect(engine.getBlackboard().get('items[0].total')).toMatchObject({
+      kind: 'value',
+      value: '0.3',
+    });
     expect(engine.getBlackboard().get('rootSum')).toEqual({ kind: 'value', value: 0.1 + 0.2 });
     engine.destroy();
   });
@@ -1193,21 +1196,21 @@ describe('WtEngine', () => {
   it('does not treat boolean dependencies as mixed precision operands', () => {
     engine.compile({
       flag: { value: true },
-      amount: { value: 5, precision: PrecisionMode.Decimal },
+      amount: { value: '5', precision: PrecisionMode.Decimal },
       result: { rule: 'IF(flag, amount, 0)', precision: PrecisionMode.Decimal },
     });
 
-    expect(engine.getBlackboard().get('result')).toMatchObject({ kind: 'value', value: 5 });
+    expect(engine.getBlackboard().get('result')).toMatchObject({ kind: 'value', value: '5' });
   });
 
-  it('uses scaled decimal arithmetic for precision decimal fields', () => {
+  it('uses exact decimal arithmetic for precision decimal fields', () => {
     engine.compile({
-      a: { value: 0.1, precision: PrecisionMode.Decimal },
-      b: { value: 0.2, precision: PrecisionMode.Decimal },
+      a: { value: '0.1', precision: PrecisionMode.Decimal },
+      b: { value: '0.2', precision: PrecisionMode.Decimal },
       sum: { rule: 'a + b', precision: PrecisionMode.Decimal },
     });
 
-    expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: 0.3 });
+    expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: '0.3' });
   });
 
   it('compiles flat schemas with pre-materialized collection items using $index, $parent.index, $item, and valid $parent bindings', () => {

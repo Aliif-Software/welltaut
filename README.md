@@ -77,9 +77,10 @@ engine.compile({
 - Set `EngineOptions.defaultPrecision: PrecisionMode.Decimal` for whole-schema decimal evaluation, or set `precision: PrecisionMode.Decimal` on individual fields.
 - Unannotated rule fields promote automatically to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal` (set `precision: PrecisionMode.Standard` to opt out). Wildcard aggregates evaluate matching rows independent of declaration order, and empty collections fall back to the nearest concrete collection's `itemSchema` before the normalized root template.
 - `lintSchema(schema, { defaultPrecision })` emits a `SchemaLintCode.NonDecimalRound` warning when `ROUND(...)` is called on a non-decimal rule.
-- `ScaledBigIntDecimalAdapter` performs six-decimal fixed-point arithmetic in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) with half-away-from-zero rounding and enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`), surfacing `ErrorCode.EvalNumericOverflow` when any input or intermediate exceeds `1e9`.
-- Other fields use `Ieee754Adapter`. `ROUND(value, digits)` requires an integer digit count between `-15` and `15` and rounds halves away from zero.
-- Computed values are stored and returned as JS `number` values (up to 15 significant digits in total). Because scaled intermediates stay safely below `Number.MAX_SAFE_INTEGER`, returned `number` values remain exact to six decimal places across the entire `[-1e9, 1e9]` range. Store values requiring wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
+- Decimal fields use canonical strings for input and output. Intermediate arithmetic uses
+  bounded integers and decimal scales. Formula literals keep their original digits.
+- Use `EngineOptions.decimal` to configure arithmetic limits and division behavior.
+  Use `migrateLegacyDecimalState()` to upgrade persisted decimal inputs from 0.1.
 
 ## Benchmarks and Scale
 

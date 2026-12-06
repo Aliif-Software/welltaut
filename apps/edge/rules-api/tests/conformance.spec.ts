@@ -146,7 +146,7 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
     try {
       const transformed = new SchemaTransform().transform(createInvoiceSchema('2026-03-15'));
       engine.compile(transformed.coreSchema, { schemaVersion: transformed.schemaVersion });
-      engine.appendItem('items', { description: 'Initial', quantity: 1, unitPrice: 10 });
+      engine.appendItem('items', { description: 'Initial', quantity: 1, unitPrice: '10' });
 
       for (const badText of [true, false, ['array'], [], 42, '   ', '']) {
         engine.dispatch({

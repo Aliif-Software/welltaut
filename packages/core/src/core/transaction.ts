@@ -342,7 +342,11 @@ export function cloneEvalError(error: EvalError): EvalError {
 
 function cloneNode(node: ValueNode): ValueNode {
   if (node.kind === 'value') {
-    return { kind: 'value', value: cloneValue(node.value) };
+    return {
+      kind: 'value',
+      value: cloneValue(node.value),
+      ...(node.decimal ? { decimal: structuredClone(node.decimal) } : {}),
+    };
   }
   return { kind: 'error', error: cloneEvalError(node.error) };
 }
@@ -399,7 +403,10 @@ export function nodeEquals(left: ValueNode | undefined, right: ValueNode | undef
   if (left === right) return true;
   if (!left || !right || left.kind !== right.kind) return false;
   if (left.kind === 'value' && right.kind === 'value') {
-    return valuesEqual(left.value, right.value);
+    return (
+      valuesEqual(left.value, right.value) &&
+      JSON.stringify(left.decimal) === JSON.stringify(right.decimal)
+    );
   }
   if (left.kind === 'error' && right.kind === 'error') {
     return (

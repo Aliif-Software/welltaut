@@ -5,33 +5,34 @@ export interface FinalizedInvoice {
   customerName: string;
   invoiceDate: string;
   itemCount: number;
-  subtotal: number;
-  discountRate: number;
-  discountAmount: number;
-  taxableAmount: number;
-  taxRate: number;
-  taxAmount: number;
-  total: number;
+  subtotal: string;
+  discountRate: string;
+  discountAmount: string;
+  taxableAmount: string;
+  taxRate: string;
+  taxAmount: string;
+  total: string;
   finalizedAt: string;
 }
 
 export type InvoiceSummary = Omit<FinalizedInvoice, 'id' | 'finalizedAt'>;
 
 export const sampleItems: Array<Record<string, EngineValue>> = [
-  { description: 'Consulting Services', quantity: 40, unitPrice: 150 },
-  { description: 'UI/UX Design', quantity: 25, unitPrice: 120 },
-  { description: 'Frontend Development', quantity: 80, unitPrice: 95 },
-  { description: 'Backend API Development', quantity: 60, unitPrice: 110 },
-  { description: 'Database Architecture', quantity: 20, unitPrice: 130 },
-  { description: 'DevOps Setup', quantity: 15, unitPrice: 140 },
-  { description: 'QA & Testing', quantity: 30, unitPrice: 85 },
-  { description: 'Project Management', quantity: 35, unitPrice: 100 },
-  { description: 'Technical Documentation', quantity: 12, unitPrice: 75 },
-  { description: 'Deployment & Launch', quantity: 8, unitPrice: 160 },
+  { description: 'Consulting Services', quantity: 40, unitPrice: '150' },
+  { description: 'UI/UX Design', quantity: 25, unitPrice: '120' },
+  { description: 'Frontend Development', quantity: 80, unitPrice: '95' },
+  { description: 'Backend API Development', quantity: 60, unitPrice: '110' },
+  { description: 'Database Architecture', quantity: 20, unitPrice: '130' },
+  { description: 'DevOps Setup', quantity: 15, unitPrice: '140' },
+  { description: 'QA & Testing', quantity: 30, unitPrice: '85' },
+  { description: 'Project Management', quantity: 35, unitPrice: '100' },
+  { description: 'Technical Documentation', quantity: 12, unitPrice: '75' },
+  { description: 'Deployment & Launch', quantity: 8, unitPrice: '160' },
 ];
 
 export function fmtMoney(n: unknown): string {
-  const num = typeof n === 'number' && Number.isFinite(n) ? n : 0;
+  if (n === '' || (typeof n !== 'string' && typeof n !== 'number')) return '—';
+  const num = n;
   const fixed = roundFixed(num, 2);
   const negative = fixed.startsWith('-');
   const unsigned = negative ? fixed.slice(1) : fixed;

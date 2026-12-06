@@ -15,6 +15,8 @@ export const FunctionMode = {
 export type FunctionMode = (typeof FunctionMode)[keyof typeof FunctionMode];
 
 export const FunctionName = {
+  Decimal: 'DECIMAL',
+  ToNumber: 'TO_NUMBER',
   Abs: 'ABS',
   Min: 'MIN',
   Max: 'MAX',

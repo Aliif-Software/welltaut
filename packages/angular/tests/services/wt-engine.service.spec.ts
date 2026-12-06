@@ -655,11 +655,11 @@ describe('WtEngineService', () => {
 
     try {
       const provided = injector.get(WtEngineService);
-      expect(provided.getValue('sum')).toBe(0.3);
+      expect(provided.getValue('sum')).toBe('0.3');
       expect(provided.getValue('asOf')).toBe('2026-06-15');
 
       provided.setValue('a', 0.2);
-      expect(provided.getValue('sum')).toBe(0.4);
+      expect(provided.getValue('sum')).toBe('0.4');
       expect(traces).toContain('tx-1');
     } finally {
       injector.destroy();
@@ -677,7 +677,7 @@ describe('WtEngineService', () => {
     try {
       const provided = defaultOptionsInjector.get(WtEngineService);
       provided.compile(schema);
-      expect(provided.getValue('sum')).toBe(0.3);
+      expect(provided.getValue('sum')).toBe('0.3');
       expect(provided.getValue('asOf')).toBe('2026-06-15');
 
       // Per-call engineOptions override DI defaults while preserving unspecified keys

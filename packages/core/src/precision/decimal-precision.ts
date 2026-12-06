@@ -6,6 +6,7 @@
 
 import { EngineLimit, RoundingMode } from '../constants';
 import type { RoundingMode as RoundingModeType } from '../constants';
+import { parseDecimalLexeme } from './decimal-lexeme';
 
 interface ParsedDecimal {
   negative: boolean;
@@ -22,15 +23,9 @@ function parseDecimal(input: number | string): ParsedDecimal {
     throw new RangeError(`Invalid finite decimal value: "${raw}"`);
   }
 
-  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(raw);
-  if (!match || (!match[2] && !match[3])) {
-    throw new RangeError(`Malformed decimal string: "${raw}"`);
-  }
-
-  const negative = match[1] === '-';
-  const intPart = match[2] ?? '';
-  const fracPart = match[3] ?? '';
-  const exp = match[4] ? Number.parseInt(match[4], 10) : 0;
+  const lexeme = parseDecimalLexeme(raw);
+  if (!lexeme) throw new RangeError('Malformed decimal string');
+  const { negative, integer: intPart, fraction: fracPart, exponent: exp } = lexeme;
   if (!Number.isFinite(exp) || Math.abs(exp) > EngineLimit.MaxDecimalExponentMagnitude) {
     throw new RangeError(`Exponent magnitude exceeds ${EngineLimit.MaxDecimalExponentMagnitude}`);
   }

@@ -149,10 +149,11 @@ export function WtForm({
     submittedState.generation === compileGeneration;
   const submittingRef = useRef(false);
 
-  const handleSubmit = async (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submittingRef.current) return;
     submittingRef.current = true;
+    const form = event.currentTarget;
     const activeEngine = api.engine;
     const generationAtStart = compileGenerationRef.current;
     setSubmittedState({ engine: activeEngine, generation: generationAtStart });
@@ -163,6 +164,22 @@ export function WtForm({
         !activeEngine.isCompiled() ||
         compileGenerationRef.current !== generationAtStart
       ) {
+        return;
+      }
+      const invalidDraft = form?.querySelector<HTMLInputElement>('[data-wt-numeric-draft]:invalid');
+      if (invalidDraft) {
+        invalidDraft.focus();
+        onInvalidSubmit?.(api, {
+          ...summary,
+          valid: false,
+          ready: false,
+          errorsByPath: {
+            ...summary.errorsByPath,
+            [invalidDraft.dataset['wtNumericDraft'] ?? invalidDraft.id]: [
+              invalidDraft.validationMessage,
+            ],
+          },
+        });
         return;
       }
       if (summary.ready) {

@@ -59,36 +59,40 @@ describe('decimal-precision', () => {
     });
     const validation = new WtValidation(engine);
     engine.compile({
-      a: { value: 0.1 },
-      b: { value: 0.2 },
+      a: { value: '0.1', numericInput: true },
+      b: { value: '0.2', numericInput: true },
       sum: { rule: 'a + b' },
       exactVisible: {
         value: 'shown',
         visibility: { rule: 'a + b == 0.3', onHide: HiddenValueBehavior.Preserve },
       },
       checked: {
-        value: 0.3,
+        value: '0.3',
+        numericInput: true,
         validations: [{ rule: 'value >= a + b', message: 'Must reach sum' }],
       },
       standardSum: {
-        rule: 'a + b',
+        rule: 'TO_NUMBER(a) + TO_NUMBER(b)',
         precision: PrecisionMode.Standard,
       },
       items: {
         collection: {
           itemSchema: {
-            price: { value: 0.1 },
+            price: { value: '0.1', numericInput: true },
             line: { rule: 'price + 0.2' },
           },
         },
       },
     });
-    engine.appendItem('items', { price: 0.1 });
+    engine.appendItem('items', { price: '0.1' });
 
-    expect(engine.getBlackboard().get('sum')).toEqual({ kind: 'value', value: 0.3 });
+    expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: '0.3' });
     expect(engine.isFieldVisible('exactVisible')).toBe(true);
     expect(validation.validateField('checked').valid).toBe(true);
-    expect(engine.getBlackboard().get('items[0].line')).toEqual({ kind: 'value', value: 0.3 });
+    expect(engine.getBlackboard().get('items[0].line')).toMatchObject({
+      kind: 'value',
+      value: '0.3',
+    });
     expect(engine.getBlackboard().get('standardSum')).toEqual({
       kind: 'value',
       value: 0.1 + 0.2,
@@ -102,28 +106,37 @@ describe('decimal-precision', () => {
     const engine = new WtEngine();
     try {
       engine.compile({
-        unitPrice: { value: 0.1, precision: PrecisionMode.Decimal },
+        unitPrice: { value: '0.1', precision: PrecisionMode.Decimal },
         fee: { value: 0.2 },
         promotedSum: { rule: 'unitPrice + fee' },
         transitiveTotal: { rule: 'promotedSum + 0.3' },
-        explicitStandard: { rule: 'unitPrice + fee', precision: PrecisionMode.Standard },
+        explicitStandard: { rule: 'TO_NUMBER(unitPrice) + fee', precision: PrecisionMode.Standard },
         afterExplicitStandard: { rule: 'explicitStandard + 0.3' },
         items: {
           collection: {
             itemSchema: {
-              amount: { value: 0.1, precision: PrecisionMode.Decimal },
+              amount: { value: '0.1', precision: PrecisionMode.Decimal },
             },
           },
         },
         wildcardSum: { rule: 'SUM(items[*].amount)' },
       });
 
-      engine.appendItem('items', { amount: 0.1 });
-      engine.appendItem('items', { amount: 0.2 });
+      engine.appendItem('items', { amount: '0.1' });
+      engine.appendItem('items', { amount: '0.2' });
 
-      expect(engine.getBlackboard().get('promotedSum')).toEqual({ kind: 'value', value: 0.3 });
-      expect(engine.getBlackboard().get('transitiveTotal')).toEqual({ kind: 'value', value: 0.6 });
-      expect(engine.getBlackboard().get('wildcardSum')).toEqual({ kind: 'value', value: 0.3 });
+      expect(engine.getBlackboard().get('promotedSum')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
+      expect(engine.getBlackboard().get('transitiveTotal')).toMatchObject({
+        kind: 'value',
+        value: '0.6',
+      });
+      expect(engine.getBlackboard().get('wildcardSum')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
       expect(engine.getBlackboard().get('explicitStandard')).toEqual({
         kind: 'value',
         value: 0.1 + 0.2,
@@ -147,7 +160,7 @@ describe('decimal-precision', () => {
               items: {
                 collection: {
                   itemSchema: {
-                    amount: { value: 0, precision: PrecisionMode.Decimal },
+                    amount: { value: '0', precision: PrecisionMode.Decimal },
                     qty: { value: 1 },
                     computedLine: { rule: 'qty * amount' },
                   },
@@ -161,16 +174,16 @@ describe('decimal-precision', () => {
       });
 
       engine.appendItem('groups');
-      engine.appendItem('groups[0].items', { amount: 0.1, qty: 1 });
-      engine.appendItem('groups[0].items', { amount: 0.2, qty: 1 });
+      engine.appendItem('groups[0].items', { amount: '0.1', qty: 1 });
+      engine.appendItem('groups[0].items', { amount: '0.2', qty: 1 });
 
-      expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({
+      expect(engine.getBlackboard().get('firstGroupTotal')).toMatchObject({
         kind: 'value',
-        value: 0.3,
+        value: '0.3',
       });
-      expect(engine.getBlackboard().get('firstGroupComputedTotal')).toEqual({
+      expect(engine.getBlackboard().get('firstGroupComputedTotal')).toMatchObject({
         kind: 'value',
-        value: 0.3,
+        value: '0.3',
       });
     } finally {
       engine.destroy();
@@ -211,13 +224,13 @@ describe('decimal-precision', () => {
       patchedEngine.dispatch({
         type: CommandType.PatchMetadata,
         path: 'groups[0].items[0].amount',
-        payload: { precision: PrecisionMode.Decimal },
+        payload: { precision: PrecisionMode.Decimal, value: '0.1' },
         origin: CommandOrigin.User,
       });
 
-      expect(patchedEngine.getBlackboard().get('firstGroupTotal')).toEqual({
+      expect(patchedEngine.getBlackboard().get('firstGroupTotal')).toMatchObject({
         kind: 'value',
-        value: 0.3,
+        value: '0.3',
       });
       expect(patchedEngine.getBlackboard().get('secondGroupTotal')).toEqual({
         kind: 'value',
@@ -234,13 +247,13 @@ describe('decimal-precision', () => {
       const schema: Record<
         string,
         {
-          value?: number;
+          value?: number | string;
           rule?: string;
           precision?: PrecisionMode;
           collection?: { itemSchema: Record<string, { value?: number }> };
         }
       > = {
-        unrelatedDecimal: { value: 0.1, precision: PrecisionMode.Decimal },
+        unrelatedDecimal: { value: '0.1', precision: PrecisionMode.Decimal },
         f0: { value: 1 },
         items: { collection: { itemSchema: { quantity: { value: 1 } } } },
         totalQty: { rule: 'SUM(items[*].quantity)' },
@@ -285,7 +298,7 @@ describe('decimal-precision', () => {
     try {
       compiledEngine.compile({
         items: { collection: { itemSchema: { amount: { value: 0 } } } },
-        'items[0].amount': { value: 0.1, precision: PrecisionMode.Decimal },
+        'items[0].amount': { value: '0.1', precision: PrecisionMode.Decimal },
         'items[1].amount': { value: 0.2 },
         total: { rule: 'SUM(items[*].amount)' },
       });
@@ -299,11 +312,14 @@ describe('decimal-precision', () => {
       patchedEngine.dispatch({
         type: CommandType.PatchMetadata,
         path: 'items[0].amount',
-        payload: { precision: PrecisionMode.Decimal },
+        payload: { precision: PrecisionMode.Decimal, value: '0.1' },
         origin: CommandOrigin.User,
       });
 
-      expect(compiledEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 0.3 });
+      expect(compiledEngine.getBlackboard().get('total')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
       expect(compiledEngine.getBlackboard().get('total')).toEqual(
         patchedEngine.getBlackboard().get('total'),
       );
@@ -317,13 +333,16 @@ describe('decimal-precision', () => {
     const ruleEngine = new WtEngine();
     try {
       ruleEngine.compile({
-        decimalSeed: { value: 0.1, precision: PrecisionMode.Decimal },
+        decimalSeed: { value: '0.1', precision: PrecisionMode.Decimal },
         items: { collection: { itemSchema: { amount: { value: 0 } } } },
         'items[0].amount': { rule: 'decimalSeed' },
         'items[1].amount': { value: 0.2 },
         total: { rule: 'SUM(items[*].amount)' },
       });
-      expect(ruleEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 0.3 });
+      expect(ruleEngine.getBlackboard().get('total')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
     } finally {
       ruleEngine.destroy();
     }
@@ -334,7 +353,7 @@ describe('decimal-precision', () => {
       compiledStandard.compile({
         items: {
           collection: {
-            itemSchema: { amount: { value: 0, precision: PrecisionMode.Decimal } },
+            itemSchema: { amount: { value: '0', precision: PrecisionMode.Decimal } },
           },
         },
         'items[0].amount': { value: 0.1, precision: PrecisionMode.Standard },
@@ -345,24 +364,24 @@ describe('decimal-precision', () => {
       patchedStandard.compile({
         items: {
           collection: {
-            itemSchema: { amount: { value: 0, precision: PrecisionMode.Decimal } },
+            itemSchema: { amount: { value: '0', precision: PrecisionMode.Decimal } },
           },
         },
-        'items[0].amount': { value: 0.1, precision: PrecisionMode.Decimal },
-        'items[1].amount': { value: 0.2, precision: PrecisionMode.Decimal },
+        'items[0].amount': { value: '0.1', precision: PrecisionMode.Decimal },
+        'items[1].amount': { value: '0.2', precision: PrecisionMode.Decimal },
         total: { rule: 'SUM(items[*].amount)' },
       });
       patchedStandard.batch((dispatch) => {
         dispatch({
           type: CommandType.PatchMetadata,
           path: 'items[0].amount',
-          payload: { precision: PrecisionMode.Standard },
+          payload: { precision: PrecisionMode.Standard, value: 0.1 },
           origin: CommandOrigin.User,
         });
         dispatch({
           type: CommandType.PatchMetadata,
           path: 'items[1].amount',
-          payload: { precision: PrecisionMode.Standard },
+          payload: { precision: PrecisionMode.Standard, value: 0.2 },
           origin: CommandOrigin.User,
         });
       });
@@ -387,7 +406,7 @@ describe('decimal-precision', () => {
         groups: {
           collection: {
             itemSchema: {
-              rate: { value: 1, precision: PrecisionMode.Decimal },
+              rate: { value: '1', precision: PrecisionMode.Decimal },
               items: {
                 collection: {
                   itemSchema: {
@@ -413,9 +432,9 @@ describe('decimal-precision', () => {
         kind: 'value',
         value: 0.1 + 0.2,
       });
-      expect(emptyGroupEngine.getBlackboard().get('group1Total')).toEqual({
+      expect(emptyGroupEngine.getBlackboard().get('group1Total')).toMatchObject({
         kind: 'value',
-        value: 0.3,
+        value: '0.3',
       });
     } finally {
       emptyGroupEngine.destroy();
@@ -452,7 +471,7 @@ describe('decimal-precision', () => {
         'groups[0].items[0].amount': { rule: 'qty * $parent.rate' },
         'groups[0].items[1].qty': { value: 0.2 },
         'groups[0].items[1].amount': { rule: 'qty * $parent.rate' },
-        'groups[1].rate': { value: 1, precision: PrecisionMode.Decimal },
+        'groups[1].rate': { value: '1', precision: PrecisionMode.Decimal },
         'groups[1].items': {
           collection: {
             itemSchema: {
@@ -473,9 +492,9 @@ describe('decimal-precision', () => {
         kind: 'value',
         value: 0.1 + 0.2,
       });
-      expect(mixedParentEngine.getBlackboard().get('group1Total')).toEqual({
+      expect(mixedParentEngine.getBlackboard().get('group1Total')).toMatchObject({
         kind: 'value',
-        value: 0.3,
+        value: '0.3',
       });
     } finally {
       mixedParentEngine.destroy();
@@ -507,11 +526,11 @@ describe('decimal-precision', () => {
         {
           type: CommandType.PatchMetadata,
           path: 'items[0].amount',
-          payload: { precision: PrecisionMode.Decimal },
+          payload: { precision: PrecisionMode.Decimal, value: '0.1' },
           origin: CommandOrigin.User,
         },
       ]);
-      expect(previewCs.changes['total']).toBe(0.3);
+      expect(previewCs.changes['total']).toBe('0.3');
       expect(readOverrideCount()).toBe(0);
       expect(engine.getBlackboard().get('total')).toEqual({
         kind: 'value',
@@ -523,7 +542,7 @@ describe('decimal-precision', () => {
           dispatch({
             type: CommandType.PatchMetadata,
             path: 'items[0].amount',
-            payload: { precision: PrecisionMode.Decimal },
+            payload: { precision: PrecisionMode.Decimal, value: '0.1' },
             origin: CommandOrigin.User,
           });
           throw new Error('force rollback');
@@ -570,7 +589,7 @@ describe('decimal-precision', () => {
       };
       const decimalEntries = decimalFirst
         ? {
-            'groups[0].rate': { value: 1, precision: PrecisionMode.Decimal },
+            'groups[0].rate': { value: '1', precision: PrecisionMode.Decimal },
             'groups[0].items': childSchema,
             'groups[0].items[0].qty': { value: 0.1 },
             'groups[0].items[0].amount': { rule: 'qty * $parent.rate' },
@@ -588,7 +607,7 @@ describe('decimal-precision', () => {
             'groups[0].items[0].amount': { rule: 'qty * $parent.rate' },
             'groups[0].items[1].qty': { value: 0.3 },
             'groups[0].items[1].amount': { rule: 'qty * $parent.rate' },
-            'groups[1].rate': { value: 1, precision: PrecisionMode.Decimal },
+            'groups[1].rate': { value: '1', precision: PrecisionMode.Decimal },
             'groups[1].items': childSchema,
             'groups[1].items[0].qty': { value: 0.1 },
             'groups[1].items[0].amount': { rule: 'qty * $parent.rate' },
@@ -613,8 +632,14 @@ describe('decimal-precision', () => {
       standardFirst.compile(buildNestedSchema(false));
       decimalFirst.compile(buildNestedSchema(true));
 
-      expect(standardFirst.getBlackboard().get('allTotal')).toEqual({ kind: 'value', value: 0.6 });
-      expect(decimalFirst.getBlackboard().get('allTotal')).toEqual({ kind: 'value', value: 0.6 });
+      expect(standardFirst.getBlackboard().get('allTotal')).toMatchObject({
+        kind: 'value',
+        value: '0.6',
+      });
+      expect(decimalFirst.getBlackboard().get('allTotal')).toMatchObject({
+        kind: 'value',
+        value: '0.6',
+      });
     } finally {
       standardFirst.destroy();
       decimalFirst.destroy();
@@ -623,7 +648,7 @@ describe('decimal-precision', () => {
     // Sibling-shadowing rows sharing the exact same unannotated template rule (`qty * factor`)
     // also produce 0.6 regardless of whether the standard or decimal row is declared first.
     const buildShadowSchema = (decimalFirstRow: boolean) => ({
-      factor: { value: 1, precision: PrecisionMode.Decimal },
+      factor: { value: '1', precision: PrecisionMode.Decimal },
       items: {
         collection: {
           itemSchema: {
@@ -661,8 +686,14 @@ describe('decimal-precision', () => {
     try {
       shadowStdFirst.compile(buildShadowSchema(false));
       shadowDecFirst.compile(buildShadowSchema(true));
-      expect(shadowStdFirst.getBlackboard().get('total')).toEqual({ kind: 'value', value: 0.6 });
-      expect(shadowDecFirst.getBlackboard().get('total')).toEqual({ kind: 'value', value: 0.6 });
+      expect(shadowStdFirst.getBlackboard().get('total')).toMatchObject({
+        kind: 'value',
+        value: '0.6',
+      });
+      expect(shadowDecFirst.getBlackboard().get('total')).toMatchObject({
+        kind: 'value',
+        value: '0.6',
+      });
     } finally {
       shadowStdFirst.destroy();
       shadowDecFirst.destroy();
@@ -675,7 +706,7 @@ describe('decimal-precision', () => {
       engine.compile({
         decimalItems: {
           collection: {
-            itemSchema: { amount: { value: 0, precision: PrecisionMode.Decimal } },
+            itemSchema: { amount: { value: '0', precision: PrecisionMode.Decimal } },
           },
         },
         plainItems: {
@@ -693,7 +724,10 @@ describe('decimal-precision', () => {
       });
 
       // Empty decimal template initializes decimalEvaluator and evaluates to exact 0.3 immediately.
-      expect(engine.getBlackboard().get('decimalEmpty')).toEqual({ kind: 'value', value: 0.3 });
+      expect(engine.getBlackboard().get('decimalEmpty')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
       expect(engine.getBlackboard().get('plainEmpty')).toEqual({
         kind: 'value',
         value: 0.1 + 0.2,
@@ -704,7 +738,7 @@ describe('decimal-precision', () => {
       engine.dispatch({
         type: CommandType.PatchMetadata,
         path: 'other[0].x',
-        payload: { precision: PrecisionMode.Decimal },
+        payload: { precision: PrecisionMode.Decimal, value: '0.1' },
         origin: CommandOrigin.User,
       });
       engine.dispatch({
@@ -713,18 +747,21 @@ describe('decimal-precision', () => {
         payload: { rule: 'SUM(decimalItems[*].amount) + 0.1 + 0.2' },
         origin: CommandOrigin.User,
       });
-      expect(engine.getBlackboard().get('decimalEmpty')).toEqual({ kind: 'value', value: 0.3 });
+      expect(engine.getBlackboard().get('decimalEmpty')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
       expect(engine.getBlackboard().get('plainEmpty')).toEqual({
         kind: 'value',
         value: 0.1 + 0.2,
       });
 
       // Appending, overriding to Standard, then removing the only row returns to template precision (0.3).
-      engine.appendItem('decimalItems', { amount: 0 });
+      engine.appendItem('decimalItems', { amount: '0' });
       engine.dispatch({
         type: CommandType.PatchMetadata,
         path: 'decimalItems[0].amount',
-        payload: { precision: PrecisionMode.Standard },
+        payload: { precision: PrecisionMode.Standard, value: 0 },
         origin: CommandOrigin.User,
       });
       expect(engine.getBlackboard().get('decimalEmpty')).toEqual({
@@ -732,7 +769,10 @@ describe('decimal-precision', () => {
         value: 0.1 + 0.2,
       });
       engine.removeItem('decimalItems', 0);
-      expect(engine.getBlackboard().get('decimalEmpty')).toEqual({ kind: 'value', value: 0.3 });
+      expect(engine.getBlackboard().get('decimalEmpty')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
     } finally {
       engine.destroy();
     }
@@ -755,7 +795,7 @@ describe('decimal-precision', () => {
         },
         'groups[0].items': {
           collection: {
-            itemSchema: { amount: { value: 0, precision: PrecisionMode.Decimal } },
+            itemSchema: { amount: { value: '0', precision: PrecisionMode.Decimal } },
           },
         },
         'groups[1].items': {
@@ -769,7 +809,10 @@ describe('decimal-precision', () => {
       });
 
       // Empty concrete nested decimal collection must already resolve to 0.3 while sibling uses root template.
-      expect(engine.getBlackboard().get('group0Total')).toEqual({ kind: 'value', value: 0.3 });
+      expect(engine.getBlackboard().get('group0Total')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
       expect(engine.getBlackboard().get('group1Total')).toEqual({
         kind: 'value',
         value: 0.1 + 0.2,
@@ -780,24 +823,33 @@ describe('decimal-precision', () => {
       });
 
       // Appending a zero-valued row keeps group0Total at 0.3 and promotes allGroupsTotal via root override detection.
-      engine.appendItem('groups[0].items', { amount: 0 });
-      expect(engine.getBlackboard().get('group0Total')).toEqual({ kind: 'value', value: 0.3 });
-      expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 0.3 });
+      engine.appendItem('groups[0].items', { amount: '0' });
+      expect(engine.getBlackboard().get('group0Total')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
+      expect(engine.getBlackboard().get('allGroupsTotal')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
 
       // Removing that row must keep group0Total at 0.3 instead of falling back to the non-decimal root template.
       engine.removeItem('groups[0].items', 0);
-      expect(engine.getBlackboard().get('group0Total')).toEqual({ kind: 'value', value: 0.3 });
+      expect(engine.getBlackboard().get('group0Total')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
       expect(engine.getBlackboard().get('group1Total')).toEqual({
         kind: 'value',
         value: 0.1 + 0.2,
       });
 
       // Patching a concrete row to Standard overrides while present, then reverts to groups[0].items template on removal.
-      engine.appendItem('groups[0].items', { amount: 0 });
+      engine.appendItem('groups[0].items', { amount: '0' });
       engine.dispatch({
         type: CommandType.PatchMetadata,
         path: 'groups[0].items[0].amount',
-        payload: { precision: PrecisionMode.Standard },
+        payload: { precision: PrecisionMode.Standard, value: 0 },
         origin: CommandOrigin.User,
       });
       expect(engine.getBlackboard().get('group0Total')).toEqual({
@@ -805,7 +857,10 @@ describe('decimal-precision', () => {
         value: 0.1 + 0.2,
       });
       engine.removeItem('groups[0].items', 0);
-      expect(engine.getBlackboard().get('group0Total')).toEqual({ kind: 'value', value: 0.3 });
+      expect(engine.getBlackboard().get('group0Total')).toMatchObject({
+        kind: 'value',
+        value: '0.3',
+      });
     } finally {
       engine.destroy();
     }
@@ -822,7 +877,7 @@ describe('decimal-precision', () => {
                   itemSchema: {
                     items: {
                       collection: {
-                        itemSchema: { amount: { value: 0, precision: PrecisionMode.Decimal } },
+                        itemSchema: { amount: { value: '0', precision: PrecisionMode.Decimal } },
                       },
                     },
                   },
@@ -844,7 +899,7 @@ describe('decimal-precision', () => {
         },
         'regions[0].groups[1].items': {
           collection: {
-            itemSchema: { amount: { value: 0, precision: PrecisionMode.Decimal } },
+            itemSchema: { amount: { value: '0', precision: PrecisionMode.Decimal } },
           },
         },
         region0Group0Total: { rule: 'SUM(regions[0].groups[0].items[*].amount) + 0.1 + 0.2' },
@@ -857,28 +912,28 @@ describe('decimal-precision', () => {
         kind: 'value',
         value: 0.1 + 0.2,
       });
-      expect(nestedEngine.getBlackboard().get('region0Group1Total')).toEqual({
+      expect(nestedEngine.getBlackboard().get('region0Group1Total')).toMatchObject({
         kind: 'value',
-        value: 0.3,
+        value: '0.3',
       });
-      expect(nestedEngine.getBlackboard().get('region1Group0Total')).toEqual({
+      expect(nestedEngine.getBlackboard().get('region1Group0Total')).toMatchObject({
         kind: 'value',
-        value: 0.3,
+        value: '0.3',
       });
       expect(nestedEngine.getBlackboard().get('region0AllTotal')).toEqual({
         kind: 'value',
         value: 0.1 + 0.2,
       });
 
-      nestedEngine.appendItem('regions[0].groups[1].items', { amount: 0 });
-      expect(nestedEngine.getBlackboard().get('region0AllTotal')).toEqual({
+      nestedEngine.appendItem('regions[0].groups[1].items', { amount: '0' });
+      expect(nestedEngine.getBlackboard().get('region0AllTotal')).toMatchObject({
         kind: 'value',
-        value: 0.3,
+        value: '0.3',
       });
       nestedEngine.removeItem('regions[0].groups[1].items', 0);
-      expect(nestedEngine.getBlackboard().get('region0Group1Total')).toEqual({
+      expect(nestedEngine.getBlackboard().get('region0Group1Total')).toMatchObject({
         kind: 'value',
-        value: 0.3,
+        value: '0.3',
       });
     } finally {
       nestedEngine.destroy();

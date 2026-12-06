@@ -1,6 +1,14 @@
 import { ErrorCode } from '../constants';
+import { DecimalArithmetic, type DecimalOptions } from '../precision/big-decimal';
+import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
 import { WtProtocolError } from './errors';
-import type { WtSchema, EngineValue, ExportedEngineState } from './model';
+import {
+  type PrecisionMode,
+  type WtField,
+  type WtSchema,
+  type EngineValue,
+  type ExportedEngineState,
+} from './model';
 import { cloneSchema } from './schema-validator';
 import { cloneEvalError, setOwnProperty } from './transaction';
 
@@ -151,6 +159,38 @@ export function ensureDefault(
     setOwnProperty(next.values, path, Array.isArray(value) ? structuredClone(value) : value);
   }
   return next;
+}
+
+/** Convert numeric snapshot values for declared Decimal input paths before importing 0.1 state. */
+export function migrateLegacyDecimalState(
+  state: ExportedEngineState,
+  schema: Readonly<WtSchema>,
+  options?: { readonly defaultPrecision?: PrecisionMode; readonly decimal?: DecimalOptions },
+): ExportedEngineState {
+  const next = cloneState(state);
+  const arithmetic = new DecimalArithmetic(options?.decimal);
+  for (const [path, value] of Object.entries(next.values)) {
+    const field = resolveSnapshotField(schema, path);
+    if (!isDecimalInput(field, options?.defaultPrecision)) continue;
+    const candidate = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
+    setOwnProperty(
+      next.values,
+      path,
+      normalizeDecimalInput(candidate, arithmetic, ErrorCode.MigrationError),
+    );
+  }
+  return next;
+}
+
+function resolveSnapshotField(schema: Readonly<WtSchema>, path: string): WtField | undefined {
+  if (Object.hasOwn(schema, path)) return schema[path];
+  const index = /\[\d+\]\./.exec(path);
+  if (!index) return undefined;
+  const root = path.slice(0, index.index);
+  const field = Object.hasOwn(schema, root) ? schema[root] : undefined;
+  return field?.collection
+    ? resolveSnapshotField(field.collection.itemSchema, path.slice(index.index + index[0].length))
+    : undefined;
 }
 
 function cloneState(state: ExportedEngineState): ExportedEngineState {

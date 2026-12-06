@@ -67,6 +67,30 @@ function collectNumbers(args: readonly EngineValue[], operation: string): Number
   return { kind: 'values', values };
 }
 
+export const toNumberDefinition: FunctionDefinition = {
+  name: FunctionName.ToNumber,
+  arity: { kind: ArityKind.Exact, count: 1 },
+  mode: FunctionMode.Eager,
+  evaluate: (args) => {
+    const value = valueAt(args, 0);
+    if (typeof value === 'number') return numericResult(value);
+    if (typeof value !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(value)) {
+      return typeMismatch(FunctionName.ToNumber, value, 'canonical decimal string or number');
+    }
+    return numericResult(Number(value));
+  },
+};
+
+export const decimalDefinition: FunctionDefinition = {
+  name: FunctionName.Decimal,
+  arity: { kind: ArityKind.Exact, count: 1 },
+  mode: FunctionMode.Eager,
+  evaluate: () => ({
+    ok: false,
+    error: { code: ErrorCode.EvalTypeMismatch, message: 'DECIMAL requires decimal precision' },
+  }),
+};
+
 export const absDefinition: FunctionDefinition = {
   name: FunctionName.Abs,
   mode: FunctionMode.Eager,
@@ -113,8 +137,16 @@ export const maxDefinition: FunctionDefinition = {
 export const roundDefinition: FunctionDefinition = {
   name: FunctionName.Round,
   mode: FunctionMode.Eager,
-  arity: { kind: ArityKind.Exact, count: 2 },
+  arity: { kind: ArityKind.Range, min: 2, max: 3 },
   evaluate: (args) => {
+    if (args.length !== 2)
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArguments,
+          message: 'Standard ROUND requires two arguments',
+        },
+      };
     const x = valueAt(args, 0);
     const digits = valueAt(args, 1);
     if (typeof x !== 'number' || typeof digits !== 'number') {
@@ -934,6 +966,8 @@ export const todayDefinition: FunctionDefinition = {
 };
 
 export const allBuiltins: readonly FunctionDefinition[] = [
+  decimalDefinition,
+  toNumberDefinition,
   absDefinition,
   minDefinition,
   maxDefinition,

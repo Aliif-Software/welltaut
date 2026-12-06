@@ -31,7 +31,7 @@ export function LineItemsTable({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => append({ description: 'New Service', quantity: 1, unitPrice: 100 })}
+            onClick={() => append({ description: 'New Service', quantity: 1, unitPrice: '100' })}
             className="h-8 px-3 text-xs font-semibold text-on-brand bg-brand hover:bg-brand-hover rounded-md transition-colors"
           >
             + Add

@@ -486,8 +486,8 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
     const schemaV2: NgWtSchema = {
       version: '2.0',
       fields: {
-        a: { type: WtFieldType.Number, value: 0.1 },
-        b: { type: WtFieldType.Number, value: 0.2 },
+        a: { type: WtFieldType.Number, value: '0.1' },
+        b: { type: WtFieldType.Number, value: '0.2' },
         sum: { type: WtFieldType.Computed, rule: 'a + b' },
       },
     };
@@ -526,7 +526,7 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
     shouldFailInit = false;
     service.compile(schemaV2, { engineOptions: { defaultPrecision: PrecisionMode.Decimal } });
     expect(service.getEngine()).not.toBe(prevEngine);
-    expect(service.getValue('sum')).toBe(0.3);
+    expect(service.getValue('sum')).toBe('0.3');
     expect(compileListener).toHaveBeenCalledTimes(1);
     expect(resources[0]?.active).toBe(false);
     expect(resources[2]?.active).toBe(true);
