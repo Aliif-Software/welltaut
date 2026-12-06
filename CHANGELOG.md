@@ -7,10 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.1-alpha.1] - 2026-12-06
+## [0.1.1-alpha.1] - 2026-12-07
 
 - Report committed visibility rule failures in validation summaries and keep failed visibility rules from resetting stored values.
 - Expose scoped validation status, pending checks, and field evaluation errors in Core, Angular, and React.
+
+- Block finalization when numeric draft text is invalid and report unavailable scoped fields.
+- Preserve transaction order and publish visibility diagnostic changes without exposing cached errors.
+- Reuse collection iteration scope in conditional aggregations.
 
 ## [0.1.0] - 2026-12-06
 

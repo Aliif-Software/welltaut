@@ -825,7 +825,7 @@ validation. Pass the input and output paths for the calculation or omit them for
 Missing requested paths are reported as unavailable. The returned issues carry field paths and
 collection row keys where available. Use `validation.setDraftError(path, message)` to report invalid
 edit text without committing it. A rejected draft blocks scoped readiness and form submission.
-A successful edit, state import, or removal clears the affected draft.  Subscribe with
+A successful edit, state import, or removal clears the affected draft. Subscribe with
 `validation.subscribeToValidationStatus(listener)`. Angular provides
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
 A field slice can expose an `evaluationError` alongside its validation result.
@@ -1505,10 +1505,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.1-alpha.1] - 2026-12-06
+## [0.1.1-alpha.1] - 2026-12-07
 
 - Report committed visibility rule failures in validation summaries and keep failed visibility rules from resetting stored values.
 - Expose scoped validation status, pending checks, and field evaluation errors in Core, Angular, and React.
+
+- Block finalization when numeric draft text is invalid and report unavailable scoped fields.
+- Preserve transaction order and publish visibility diagnostic changes without exposing cached errors.
+- Reuse collection iteration scope in conditional aggregations.
 
 ## [0.1.0] - 2026-12-06
 
