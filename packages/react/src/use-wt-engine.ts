@@ -164,6 +164,8 @@ interface OwnedEngineState {
   teardownScheduled: boolean;
   lastSchema: WtSchema | AuthoringSchema | undefined;
   lastSchemaSignature: string | null;
+  lastObservedSchema: WtSchema | AuthoringSchema | undefined;
+  lastObservedSchemaSignature: string | null;
   lastCompileOptions: OwnedCompileOptions | undefined;
   lastOptions: UseWtEngineOptions | undefined;
   savedExport: ExportedEngineState | null;
@@ -465,8 +467,11 @@ function initializeOwnedEngine(
     committedCompileOptions = compileOpts;
   }
   initializedEngines.add(owner.engine);
+  const schemaSignature = serializeSchemaSignature(schema);
   owner.lastSchema = schema;
-  owner.lastSchemaSignature = serializeSchemaSignature(schema);
+  owner.lastSchemaSignature = schemaSignature;
+  owner.lastObservedSchema = schema;
+  owner.lastObservedSchemaSignature = schemaSignature;
   owner.lastCompileOptions = committedCompileOptions;
   owner.lastOptions = options;
   publishEngineStoreSnapshot(owner.engine, null, owner.validation);
@@ -493,8 +498,10 @@ export function useWtEngineLifecycle(
       mountedCount: 0,
       destroyed: false,
       teardownScheduled: false,
-      lastSchema: initialSchema,
-      lastSchemaSignature: serializeSchemaSignature(initialSchema),
+      lastSchema: undefined,
+      lastSchemaSignature: null,
+      lastObservedSchema: undefined,
+      lastObservedSchemaSignature: null,
       lastCompileOptions: undefined,
       lastOptions: options,
       savedExport: null,
@@ -576,16 +583,17 @@ export function useWtEngineLifecycle(
   useEffect(() => {
     if (owner.destroyed || !initializedEngines.has(owner.engine)) return;
     const prevLastSchema = owner.lastSchema;
-    const schemaRefChanged = initialSchema !== undefined && initialSchema !== prevLastSchema;
-    let schemaChanged = false;
-    let nextSignature = owner.lastSchemaSignature;
-    if (schemaRefChanged) {
-      nextSignature = serializeSchemaSignature(initialSchema);
-      const sameInlineSchema =
-        nextSignature !== null &&
-        owner.lastSchemaSignature !== null &&
-        nextSignature === owner.lastSchemaSignature;
-      schemaChanged = !sameInlineSchema;
+    const propSchemaRefChanged =
+      initialSchema !== undefined && initialSchema !== owner.lastObservedSchema;
+    let propSchemaChanged = false;
+    let nextObservedSignature = owner.lastObservedSchemaSignature;
+    if (propSchemaRefChanged) {
+      nextObservedSignature = serializeSchemaSignature(initialSchema);
+      const sameObservedInlineSchema =
+        nextObservedSignature !== null &&
+        owner.lastObservedSchemaSignature !== null &&
+        nextObservedSignature === owner.lastObservedSchemaSignature;
+      propSchemaChanged = !sameObservedInlineSchema;
     }
 
     const engineOptsChanged = haveEngineOptionsChanged(
@@ -593,6 +601,7 @@ export function useWtEngineLifecycle(
       options?.engineOptions,
     );
     const compileOptsChanged = haveCompileOptionsChanged(owner.lastOptions, options);
+    const targetSchema = propSchemaChanged ? initialSchema : prevLastSchema;
 
     if (engineOptsChanged) {
       if (
@@ -630,7 +639,6 @@ export function useWtEngineLifecycle(
         options?.validators,
       );
       const appliedValidatorEntries: Array<readonly [string, CustomValidatorFn]> = [];
-      const targetSchema = initialSchema ?? prevLastSchema;
       const effectiveCompileOpts = resolveEffectiveCompileOptions(owner, options);
 
       try {
@@ -656,7 +664,12 @@ export function useWtEngineLifecycle(
       owner.engine = nextEngine;
       owner.validation = nextValidation;
       owner.lastSchema = targetSchema;
-      owner.lastSchemaSignature = serializeSchemaSignature(targetSchema);
+      owner.lastSchemaSignature = propSchemaChanged
+        ? nextObservedSignature
+        : owner.lastSchemaSignature;
+      owner.lastObservedSchema = initialSchema;
+      owner.lastObservedSchemaSignature =
+        initialSchema !== undefined ? nextObservedSignature : null;
       owner.lastCompileOptions = targetSchema ? effectiveCompileOpts : undefined;
       owner.lastOptions = options;
       disposeEnginePair(prevEngine, prevValidation);
@@ -667,13 +680,12 @@ export function useWtEngineLifecycle(
       return;
     }
 
-    const targetSchema = initialSchema ?? prevLastSchema;
     const changedValidators = collectChangedPropValidators(
       owner.lastOptions?.validators,
       options?.validators,
     );
 
-    if (schemaChanged || (compileOptsChanged && targetSchema)) {
+    if (propSchemaChanged || (compileOptsChanged && targetSchema)) {
       const activeEngine = owner.engine;
       const activeValidation = owner.validation;
       if (targetSchema) {
@@ -693,7 +705,12 @@ export function useWtEngineLifecycle(
           throw error;
         }
         owner.lastSchema = targetSchema;
-        owner.lastSchemaSignature = schemaRefChanged ? nextSignature : owner.lastSchemaSignature;
+        owner.lastSchemaSignature = propSchemaChanged
+          ? nextObservedSignature
+          : owner.lastSchemaSignature;
+        owner.lastObservedSchema = initialSchema;
+        owner.lastObservedSchemaSignature =
+          initialSchema !== undefined ? nextObservedSignature : null;
         owner.lastCompileOptions = effectiveCompileOpts;
         owner.lastOptions = options;
         publishEngineStoreSnapshot(activeEngine, null, activeValidation);
@@ -702,8 +719,11 @@ export function useWtEngineLifecycle(
       return;
     }
 
-    if (schemaRefChanged) {
-      owner.lastSchema = initialSchema;
+    if (propSchemaRefChanged) {
+      owner.lastObservedSchema = initialSchema;
+    } else if (initialSchema === undefined && owner.lastObservedSchema !== undefined) {
+      owner.lastObservedSchema = undefined;
+      owner.lastObservedSchemaSignature = null;
     }
 
     if (changedValidators.length > 0) {

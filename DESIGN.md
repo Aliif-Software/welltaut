@@ -278,6 +278,10 @@ interface FieldVisibilityRule {
   atomic `engineOptions` replacement and React 19 `<Activity>` restoration replay that registry
   once via `replayRegisteredExtensions()` without double-applying `options`. Direct calls on raw
   `wt.engine` or `wt.validation` bypass adapter-managed replay.
+- `OwnedEngineState` tracks the last observed declarative `schema` prop separately from the active
+  compiled `lastSchema` so unchanged or structurally equivalent declarative `schema` props never
+  override an imperatively compiled schema on rerender or `engineOptions` replacement; only a
+  genuinely changed declarative `schema` prop replaces it, and failed compiles leave both untouched.
 - `OwnedEngineState` stores `lastCompileOptions` (`schemaVersion` and `schemaRegistry`) only after
   compilation succeeds, preserving imperative `api.compile()` configuration across `engineOptions`
   replacements and React 19 `<Activity>` restorations while honoring explicit declarative prop

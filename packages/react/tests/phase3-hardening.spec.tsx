@@ -2529,4 +2529,138 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       consoleSpy.mockRestore();
     }
   });
+
+  it('preserves imperatively compiled schema across unchanged declarative rerenders and engineOptions swaps, while honoring changed declarative schemas and rolling back failed ones', async () => {
+    const schemaA: AuthoringSchema = {
+      version: '1.0',
+      fields: { a: { type: 'number', value: 1 } },
+    };
+    const schemaB: AuthoringSchema = {
+      version: '2.0',
+      fields: {
+        b: { type: 'number', value: 2 },
+        left: { type: 'number', value: 0.1 },
+        right: { type: 'number', value: 0.2 },
+        sum: { type: 'computed', rule: 'left + right' },
+      },
+    };
+    const schemaC: AuthoringSchema = {
+      version: '3.0',
+      fields: { c: { type: 'text', value: 'from-c' } },
+    };
+    const schemaBad: AuthoringSchema = {
+      version: '4.0',
+      fields: {
+        x: { type: 'computed', rule: 'y + 1' },
+        y: { type: 'computed', rule: 'x + 1' },
+      },
+    };
+
+    const onCompile = vi.fn();
+    const pluginFactory: WtPluginFactory = () => ({
+      name: 'precedence-spy',
+      init: () => {},
+      onCompile,
+      onDestroy: () => {},
+    });
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function Harness({
+      schema,
+      precision,
+      tick,
+    }: {
+      schema?: AuthoringSchema;
+      precision: PrecisionMode;
+      tick: number;
+    }) {
+      const wt = useWtEngine(schema, {
+        engineOptions: { defaultPrecision: precision, logger: {} },
+        plugins: [pluginFactory],
+      });
+      apiRef.current = wt;
+      return <span data-testid="tick">{tick}</span>;
+    }
+
+    const view = render(<Harness schema={schemaA} precision={PrecisionMode.Standard} tick={1} />);
+    expect(onCompile).toHaveBeenCalledTimes(1);
+    expect(apiRef.current?.getValue('a')).toBe(1);
+
+    // Imperatively compile schemaB and edit field b to 99
+    act(() => {
+      apiRef.current?.compile(schemaB, { schemaVersion: 'imp-b' });
+      apiRef.current?.setValue('b', 99);
+    });
+    expect(onCompile).toHaveBeenCalledTimes(2);
+    expect(apiRef.current?.getValue('b')).toBe(99);
+    expect(apiRef.current?.schemaVersion).toBe('imp-b');
+
+    // Rerender with unchanged schemaA ref (new options object literal) -> zero recompiles, schemaB stays active
+    view.rerender(<Harness schema={schemaA} precision={PrecisionMode.Standard} tick={2} />);
+    expect(onCompile).toHaveBeenCalledTimes(2);
+    expect(apiRef.current?.getValue('b')).toBe(99);
+    expect(apiRef.current?.schemaVersion).toBe('imp-b');
+
+    // Rerender with structurally identical inline clone of schemaA -> zero recompiles, schemaB stays active
+    const schemaAClone: AuthoringSchema = {
+      version: '1.0',
+      fields: { a: { type: 'number', value: 1 } },
+    };
+    view.rerender(<Harness schema={schemaAClone} precision={PrecisionMode.Standard} tick={3} />);
+    expect(onCompile).toHaveBeenCalledTimes(2);
+    expect(apiRef.current?.getValue('b')).toBe(99);
+    expect(apiRef.current?.schemaVersion).toBe('imp-b');
+
+    // Swap engineOptions (Standard to Decimal) while declarative schemaA is still unchanged -> compiles schemaB in Decimal
+    const engineBeforeSwap = apiRef.current?.engine;
+    view.rerender(<Harness schema={schemaAClone} precision={PrecisionMode.Decimal} tick={4} />);
+    expect(apiRef.current?.engine).not.toBe(engineBeforeSwap);
+    expect(onCompile).toHaveBeenCalledTimes(3);
+    expect(apiRef.current?.schemaVersion).toBe('imp-b');
+    expect(apiRef.current?.getValue('b')).toBe(2);
+    expect(apiRef.current?.getValue('sum')).toBe(0.3);
+    expect(apiRef.current?.getValue('a')).toBeUndefined();
+
+    // Clearing declarative schema to undefined leaves schemaB active without recompiling
+    view.rerender(<Harness precision={PrecisionMode.Decimal} tick={5} />);
+    expect(onCompile).toHaveBeenCalledTimes(3);
+    expect(apiRef.current?.getValue('b')).toBe(2);
+
+    // Genuinely changed declarative schemaC overrides imperative schemaB
+    view.rerender(<Harness schema={schemaC} precision={PrecisionMode.Decimal} tick={6} />);
+    expect(onCompile).toHaveBeenCalledTimes(4);
+    expect(apiRef.current?.getValue('c')).toBe('from-c');
+    expect(apiRef.current?.getValue('b')).toBeUndefined();
+    view.unmount();
+    await flushMicrotasks();
+
+    // Failed declarative schemaBad leaves lastObservedSchema and active imperative schemaB intact
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const failView = render(
+        <Harness schema={schemaA} precision={PrecisionMode.Standard} tick={1} />,
+      );
+      act(() => {
+        apiRef.current?.compile(schemaB, { schemaVersion: 'imp-b' });
+        apiRef.current?.setValue('b', 77);
+      });
+      const liveEngine = apiRef.current?.engine;
+      let caught: unknown;
+      try {
+        failView.rerender(
+          <Harness schema={schemaBad} precision={PrecisionMode.Standard} tick={2} />,
+        );
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(WtProtocolError);
+      expect((caught as WtProtocolError).code).toBe(ErrorCode.CompileCycleDetected);
+      expect(apiRef.current?.engine).toBe(liveEngine);
+      expect(apiRef.current?.schemaVersion).toBe('imp-b');
+      expect(apiRef.current?.getValue('b')).toBe(77);
+      failView.unmount();
+      await flushMicrotasks();
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
 });
