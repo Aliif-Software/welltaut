@@ -74,11 +74,12 @@ export const toNumberDefinition: FunctionDefinition = {
   mode: FunctionMode.Eager,
   evaluate: (args) => {
     const value = valueAt(args, 0);
-    if (typeof value === 'number') return numericResult(value);
-    if (typeof value !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(value)) {
+    if (typeof value === 'number') return numericResult(value === 0 ? 0 : value);
+    if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/.test(value)) {
       return typeMismatch(FunctionName.ToNumber, value, 'canonical decimal string or number');
     }
-    return numericResult(Number(value));
+    const number = Number(value);
+    return numericResult(number === 0 ? 0 : number);
   },
 };
 

@@ -1,6 +1,11 @@
-import { parseNumericDraft, type NumericDraftOptions } from '@welltaut/core';
+import {
+  canonicalDecimal,
+  DecimalError,
+  parseNumericDraft,
+  type NumericDraftOptions,
+} from '@welltaut/core';
 import { ValidationRuleName, type WtEngine } from '@welltaut/core';
-import { useCallback, useId, useState, type ComponentType } from 'react';
+import { useCallback, useId, useState, useSyncExternalStore, type ComponentType } from 'react';
 
 import { useWtEngineSubscription, type UseWtEngineResult } from '../use-wt-engine';
 import { useWtField, type UseWtFieldResult } from '../use-wt-field';
@@ -120,7 +125,9 @@ export function WtField({
   const uiField = resolveUiField(path);
   const hasRule =
     uiField !== undefined ? Boolean(uiField.rule) : enginePathHasRule(rawEngine, path);
-  const resolvedType = typeProp ?? (uiField?.type as WtFieldType | undefined) ?? 'text';
+  const decimalInput = rawEngine.isDecimalInput(path);
+  const resolvedType =
+    typeProp ?? (uiField?.type as WtFieldType | undefined) ?? (decimalInput ? 'number' : 'text');
   const type: WtFieldType | (string & {}) = hasRule ? 'computed' : resolvedType;
   const label =
     labelProp ??
@@ -132,14 +139,10 @@ export function WtField({
     uiField?.ui?.hint;
   const placeholder = rest.placeholder ?? uiField?.ui?.placeholder;
   const rawOptions = optionsProp ?? normalizeUiOptions(uiField?.ui?.options);
-  const resolveOption = textResolver?.option;
-  const options =
-    rawOptions && resolveOption
-      ? rawOptions.map((option) => ({
-          ...option,
-          label: resolveOption(option.value, option.label, path) ?? option.label,
-        }))
-      : rawOptions;
+  const options = rawOptions?.map((option) => ({
+    ...option,
+    label: textResolver?.option?.(option.value, option.label, path) ?? option.label,
+  }));
   const isRequired =
     uiField?.validations?.some((v) => {
       const ruleName = v.rule.trim();
@@ -156,27 +159,49 @@ export function WtField({
     (error: string | undefined) => validation?.setDraftError(path, error),
     [validation, path],
   );
-  const exact = type === 'number' && rawEngine.isDecimalInput(path);
+  const exact = type === 'number' && decimalInput;
+  const normalize = textResolver?.numericInput;
   const integer = type === 'number' && uiField?.ui?.integer === true;
   const draftOptions: NumericDraftOptions | undefined =
     exact || integer
       ? {
           exact,
           integer,
-          ...(uiField && textResolver?.numericInput
-            ? { normalize: (text: string) => textResolver.numericInput!(text, path, uiField) }
+          ...(exact ? { decimal: rawEngine.getDecimalOptions() } : {}),
+          ...(uiField && normalize
+            ? { normalize: (text: string) => normalize(text, path, uiField) }
             : {}),
         }
       : undefined;
+  const subscribeToDraftReset = useCallback(
+    (listener: () => void) =>
+      type === 'number' || (type === 'text' && !typeProp && !uiField)
+        ? (validation?.subscribeToValidationStatus(listener) ?? (() => {}))
+        : () => {},
+    [type, typeProp, uiField, validation],
+  );
+  const getDraftResetRevision = useCallback(
+    () => validation?.getDraftResetRevision(path) ?? 0,
+    [validation, path],
+  );
+  const draftResetRevision = useSyncExternalStore(
+    subscribeToDraftReset,
+    getDraftResetRevision,
+    getDraftResetRevision,
+  );
   const generatedId = useId();
   const [localState, setLocalState] = useState<{
     readonly path: string;
+    readonly engine: WtEngine;
+    readonly draftResetRevision: number;
     readonly visible: boolean;
     readonly value: typeof field.value;
     readonly interacted: boolean;
     readonly rawDraft: string | null;
   }>({
     path,
+    engine: rawEngine,
+    draftResetRevision,
     visible: field.visible,
     value: field.value,
     interacted: false,
@@ -185,11 +210,18 @@ export function WtField({
 
   let interacted = localState.interacted;
   let rawDraft = localState.rawDraft;
-  if (localState.path !== path || localState.visible !== field.visible) {
+  if (
+    localState.path !== path ||
+    localState.engine !== rawEngine ||
+    localState.draftResetRevision !== draftResetRevision ||
+    localState.visible !== field.visible
+  ) {
     interacted = false;
     rawDraft = null;
     setLocalState({
       path,
+      engine: rawEngine,
+      draftResetRevision,
       visible: field.visible,
       value: field.value,
       interacted: false,
@@ -201,7 +233,8 @@ export function WtField({
     const draftMatchesNextValue =
       parsed?.kind === 'value'
         ? parsed.value === field.value
-        : rawDraft !== null &&
+        : !draftOptions &&
+          rawDraft !== null &&
           type === 'number' &&
           ((rawDraft === '' && (field.value === null || field.value === undefined)) ||
             (rawDraft.trim() !== '' &&
@@ -212,6 +245,8 @@ export function WtField({
     rawDraft = nextDraft;
     setLocalState({
       path,
+      engine: rawEngine,
+      draftResetRevision,
       visible: field.visible,
       value: field.value,
       interacted,
@@ -249,6 +284,7 @@ export function WtField({
               visible: field.visible,
               validation: field.validation,
               error: resolvedError,
+              ...(field.evaluationError ? { evaluationError: field.evaluationError } : {}),
               getExplanation: field.getExplanation,
             },
             {
@@ -349,15 +385,30 @@ export function WtField({
     );
   }
 
+  const setOptionValue: typeof field.setValue = (value) =>
+    field.setValue(decimalInput && value === '' ? null : value);
+  const matchingOption =
+    decimalInput && (type === 'select' || type === 'radio') && typeof field.value === 'string'
+      ? options?.find(({ value }) => {
+          if (typeof value !== 'string' || value === '') return false;
+          try {
+            return canonicalDecimal(value, rawEngine.getDecimalOptions()) === field.value;
+          } catch (error) {
+            if (!(error instanceof DecimalError)) throw error;
+            return false;
+          }
+        })
+      : undefined;
+  const optionValue = matchingOption?.value ?? field.value;
   if (type === 'select') {
     const { disabled, required: _required, ...selectRest } = mergedRest;
     return (
       <WtSelectField
         {...common}
-        value={field.value}
+        value={optionValue}
         options={options}
         disabled={disabled}
-        onValueChange={field.setValue}
+        onValueChange={setOptionValue}
         onInteract={onInteract}
         onBlur={onBlur}
         rest={selectRest as unknown as NonNullable<Parameters<typeof WtSelectField>[0]['rest']>}
@@ -377,10 +428,10 @@ export function WtField({
       <WtRadioField
         {...common}
         name={name}
-        value={field.value}
+        value={optionValue}
         options={options}
         disabled={disabled}
-        onValueChange={field.setValue}
+        onValueChange={setOptionValue}
         onInteract={onInteract}
         onBlur={onBlur}
         rest={radioRest as unknown as NonNullable<Parameters<typeof WtRadioField>[0]['rest']>}
@@ -388,11 +439,13 @@ export function WtField({
     );
   }
 
+  const inputProps = { ...mergedRest, 'data-wt-input-path': path };
   return (
     <WtInputField
       {...common}
       type={type}
       {...(draftOptions ? { draftOptions, draftPath: path } : {})}
+      showIncompleteDraftError={submitted}
       value={field.value}
       onValueChange={field.setValue}
       rawDraft={rawDraft}
@@ -400,7 +453,7 @@ export function WtField({
       onDraftError={onDraftError}
       onInteract={onInteract}
       onBlur={onBlur}
-      rest={{ ...mergedRest, ...{ 'data-wt-input-path': path } }}
+      rest={inputProps}
     />
   );
 }

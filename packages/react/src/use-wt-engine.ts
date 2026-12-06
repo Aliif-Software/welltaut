@@ -420,7 +420,7 @@ function notifyIfValidationsChanged(
   const nextResults = validation.getValidationResults();
   if (validationResultListsEqual(prevResults, nextResults)) return;
   publishValidationStoreSnapshot(engine, validation, nextResults);
-  validation.notifyValidationListeners();
+  validation.notifyValidationListeners(false);
 }
 
 function disposeEnginePair(engine: WtEngine, validation: WtValidation): void {

@@ -134,6 +134,20 @@ describe('Invoice Demo: Visual', () => {
   });
 
   describe('Finalization flow', () => {
+    it('blocks an invalid decimal draft and retains the discount after correction and finalize', () => {
+      const rate = '[data-wt-numeric-draft="discountRate"]';
+      cy.get(rate).clear().type('1e50000').blur();
+      cy.contains('Unavailable').should('be.visible');
+      cy.contains('button', 'Finalize Invoice').click();
+      cy.get(rate).should('be.focused');
+      cy.contains('Invoice finalized.').should('not.exist');
+      cy.get(rate).clear().type('0.1').blur();
+      cy.contains('Discount (10%)').should('be.visible');
+      cy.contains('button', 'Finalize Invoice').click();
+      cy.contains('Invoice finalized.').should('be.visible');
+      cy.contains('Discount (10%)').should('be.visible');
+    });
+
     it('hides editable form and shows read-only snapshot after finalize', () => {
       // Fill required fields so validation passes
       cy.get('[data-wt-field="customerName"]').clear().type('Test Corp');

@@ -82,6 +82,7 @@ export const ValidationRuleName = {
   Async: 'async',
   Draft: 'draft',
   Unavailable: 'unavailable',
+  Numeric: 'numeric',
 } as const;
 export type ValidationRuleName = (typeof ValidationRuleName)[keyof typeof ValidationRuleName];
 

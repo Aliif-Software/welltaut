@@ -76,11 +76,16 @@ export class WtFormValidation {
   }
 
   coerceEngineValue(path: string, value: unknown): EngineValue {
-    if (this.deps.isDecimalInput?.(path)) return decimalModelValue(value);
+    const field = this.deps.resolveField(path);
+    if (this.deps.isDecimalInput?.(path)) {
+      if (field?.type === WtFieldType.Select || field?.type === WtFieldType.Radio) {
+        if (value === '' || value == null) return null;
+        return decimalModelValue(decodeOptionDomValue(value, field.ui?.options));
+      }
+      return decimalModelValue(value);
+    }
     if (value === undefined) return null;
     if (Array.isArray(value)) return value as EngineValue;
-
-    const field = this.deps.resolveField(path);
     if (field?.type === WtFieldType.Number) {
       return this.deps.toNumberOrNull(value);
     }

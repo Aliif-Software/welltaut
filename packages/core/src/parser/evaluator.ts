@@ -773,7 +773,9 @@ export class Evaluator implements IEvaluator {
       const argsResult = this.evaluateArgumentList(node.args, context);
       if (!argsResult.ok) return argsResult;
       const args = this.decimal
-        ? argsResult.value.map((value) => this.encodeFunctionArgument(node.callee, value))
+        ? argsResult.value.map((value, index) =>
+            this.encodeFunctionArgument(node.callee, value, index),
+          )
         : (argsResult.value as EngineValue[]);
       result = func.evaluate(args, this.runtime);
     }
@@ -790,14 +792,14 @@ export class Evaluator implements IEvaluator {
     return result;
   }
 
-  private encodeFunctionArgument(name: string, value: RuntimeValue): EngineValue {
+  private encodeFunctionArgument(name: string, value: RuntimeValue, index: number): EngineValue {
     if (isExactNumeric(value) && this.decimal) {
-      if (name === FunctionName.DateAdd) {
+      if (name === FunctionName.DateAdd && index === 1) {
         const integer = this.decimal.toInteger(value);
         const count = Number(integer);
         if (integer !== null && Number.isSafeInteger(count)) return count;
         throw new DecimalError(
-          ErrorCode.EvalInvalidArguments,
+          ErrorCode.EvalInvalidArgument,
           'DATE_ADD requires an integer day offset',
         );
       }
@@ -815,7 +817,8 @@ export class Evaluator implements IEvaluator {
         'Use TEXT to pass a decimal to a text function',
       );
     }
-    if (Array.isArray(value)) return value.map((item) => this.encodeFunctionArgument(name, item));
+    if (Array.isArray(value))
+      return value.map((item) => this.encodeFunctionArgument(name, item, index));
     return value as EngineValue;
   }
 
@@ -843,7 +846,9 @@ export class Evaluator implements IEvaluator {
     if (EXACT_ITERATORS.has(name)) return this.evaluateExactIterator(node, context, arithmetic);
 
     if (!EXACT_FUNCTIONS.has(name)) return null;
-    if (name === FunctionName.Round) return this.evaluateExactRound(node, context, arithmetic);
+    if (name === FunctionName.Round || name === FunctionName.Floor || name === FunctionName.Ceil) {
+      return this.evaluateExactRound(node, context, arithmetic);
+    }
     const args = this.evaluateArgumentList(node.args, context);
     if (!args.ok) return args;
     if (name === FunctionName.Decimal) {
@@ -900,25 +905,17 @@ export class Evaluator implements IEvaluator {
       }
       return { ok: true, value: best };
     }
-    const numbers = args.value.map((item) => this.exactNumber(item));
-    const a = numbers[0]!;
-    const b = numbers[1]!;
+    const a = this.exactNumber(args.value[0] ?? null);
     let value: ExactNumeric;
     switch (name) {
       case FunctionName.Abs:
         value = arithmetic.absolute(a);
         break;
-      case FunctionName.Ceil:
-        value = arithmetic.round(a, 0, RoundingMode.Ceil);
-        break;
-      case FunctionName.Floor:
-        value = arithmetic.round(a, 0, RoundingMode.Floor);
-        break;
       case FunctionName.Mod:
-        value = arithmetic.mod(a, b);
+        value = arithmetic.mod(a, this.exactNumber(args.value[1] ?? null));
         break;
       case FunctionName.Power:
-        value = arithmetic.power(a, b);
+        value = arithmetic.power(a, this.exactNumber(args.value[1] ?? null));
         break;
       case FunctionName.Sqrt:
         value = arithmetic.sqrt(a);
@@ -934,25 +931,40 @@ export class Evaluator implements IEvaluator {
     context: EvalContext,
     arithmetic: DecimalArithmetic,
   ): EvalResult<RuntimeValue> {
+    const amount = argumentAt(node.args, 0);
+    const squareRoot =
+      amount.type === AstNodeType.CallExpression && amount.callee === FunctionName.Sqrt;
+    const operand = this.evaluateChecked(
+      squareRoot && amount.args.length === 1 ? argumentAt(amount.args, 0) : amount,
+      context,
+    );
+    if (!operand.ok) return operand;
+    const value = this.exactNumber(operand.value);
+    if (squareRoot && arithmetic.compare(value, new BigDecimal(0n, 0)) < 0) {
+      throw new DecimalError(ErrorCode.EvalInvalidArgument, 'SQRT requires a non-negative value');
+    }
+    const round = (scale: number, mode: RoundingMode) =>
+      squareRoot ? arithmetic.sqrt(value, scale, mode) : arithmetic.round(value, scale, mode);
+    if (node.callee === FunctionName.Floor || node.callee === FunctionName.Ceil) {
+      const mode = node.callee === FunctionName.Floor ? RoundingMode.Floor : RoundingMode.Ceil;
+      return { ok: true, value: round(0, mode) };
+    }
     const digits = this.evaluateChecked(argumentAt(node.args, 1), context);
     if (!digits.ok) return digits;
     const places = arithmetic.toInteger(this.exactNumber(digits.value));
     const scale = Number(places);
     if (places === null || !Number.isSafeInteger(scale)) {
-      throw new DecimalError(ErrorCode.EvalInvalidArguments, 'ROUND requires an integer scale');
+      throw new DecimalError(ErrorCode.EvalInvalidArgument, 'ROUND requires an integer scale');
     }
     let mode = arithmetic.roundingMode;
     if (node.args.length === 3) {
       const resolved = this.evaluateChecked(argumentAt(node.args, 2), context);
       if (!resolved.ok) return resolved;
       const rounding = Object.values(RoundingMode).find((value) => value === resolved.value);
-      if (!rounding) throw new DecimalError(ErrorCode.EvalInvalidArguments, 'Invalid ROUND mode');
+      if (!rounding) throw new DecimalError(ErrorCode.EvalInvalidArgument, 'Invalid ROUND mode');
       mode = rounding;
     }
-    const value = this.evaluateChecked(argumentAt(node.args, 0), context);
-    return value.ok
-      ? { ok: true, value: arithmetic.round(this.exactNumber(value.value), scale, mode) }
-      : value;
+    return { ok: true, value: round(scale, mode) };
   }
 
   private evaluateExactIterator(
@@ -1076,7 +1088,7 @@ export class Evaluator implements IEvaluator {
       ok: false,
       error: {
         code: ErrorCode.EvalTypeMismatch,
-        message: `${operation} expected ${expected}, got ${typeof value}`,
+        message: `${operation} expected ${expected}, got ${isExactNumeric(value) ? 'decimal' : typeof value}`,
       },
     };
   }

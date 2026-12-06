@@ -32,8 +32,13 @@ export const sampleItems: Array<Record<string, EngineValue>> = [
 
 export function fmtMoney(n: unknown): string {
   if (n === '' || (typeof n !== 'string' && typeof n !== 'number')) return '—';
-  const num = n;
-  const fixed = roundFixed(num, 2);
+  let fixed: string;
+  try {
+    fixed = roundFixed(n, 2);
+  } catch (error) {
+    if (error instanceof RangeError) return '—';
+    throw error;
+  }
   const negative = fixed.startsWith('-');
   const unsigned = negative ? fixed.slice(1) : fixed;
   const [intPart = '0', fracPart = '00'] = unsigned.split('.');

@@ -73,6 +73,7 @@ import {
   ReadonlyEngineView,
   ValueNode,
   EvalRuntimeContext,
+  EvalError,
   EvaluationTraceEvent,
   EngineLogger,
   EngineValue,
@@ -111,6 +112,7 @@ import {
   type TransactionFrameSavepoint,
   cloneValue,
   cloneEvalError,
+  cloneNode,
   nodeEquals,
   valuesEqual,
 } from './transaction';
@@ -461,7 +463,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         this.dependencyGraph = restored.dependencyGraph;
         this.wildcardConcretePaths = restored.wildcardConcretePaths;
         for (const [path, node] of Object.entries(priorState.blackboardSnapshot)) {
-          this.blackboard.set(path, cloneValueNode(node));
+          this.blackboard.set(path, cloneNode(node));
         }
         this.visibilityStore.restoreCommitted(priorState.committedVisibility);
         this.schemaVersion = priorState.schemaVersion;
@@ -633,6 +635,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     let committedChangeSet: ChangeSet;
     let completedTrace: ActiveTransactionTrace | null = null;
     let hasChanges = false;
+    let resetPaths: ReadonlySet<string> | undefined;
     try {
       if (isOutermost) {
         this.txDerivedCommandCount = 0;
@@ -668,6 +671,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
             (path) => this.resolveFieldVisibilityLive(path),
           )
         : null;
+      if (isOutermost) resetPaths = this.transactionCoordinator.getResetPaths();
       const changeSet = this.transactionCoordinator.commit();
       this.frameManager.popFrame();
 
@@ -745,11 +749,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         }
       }
       if (hasChanges) {
-        this.emit(committedChangeSet);
+        this.emit(committedChangeSet, resetPaths);
       } else {
         for (const observer of Array.from(this.lifecycleObservers)) {
           try {
-            observer.onAfterSilentCommit?.(committedChangeSet);
+            observer.onAfterSilentCommit?.(committedChangeSet, resetPaths);
           } catch (error) {
             safeLogError(this.logger, 'Lifecycle observer onAfterSilentCommit error:', error);
           }
@@ -820,7 +824,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         ),
       };
     }
-    this.applyCommandWithRecomputation(command);
+    command = this.applyCommandWithRecomputation(command);
     if (this.plugins.length === 0 || !this.readonlyView) return;
     const derivedCommands: ActionCommand[] = [];
     for (const plugin of this.plugins) {
@@ -953,6 +957,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   }
 
   /** Options for parsing drafts that will be written to this engine. */
+  isDecimalResult(path: string): boolean {
+    const node = this.blackboard.get(path);
+    return node?.kind === 'value' && node.decimal === true;
+  }
+
   getDecimalOptions(): DecimalOptions {
     const {
       maxInputDigits,
@@ -986,7 +995,9 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   }
 
   private readonly commandHandlers: {
-    readonly [K in CommandType]: (command: Extract<ActionCommand, { type: K }>) => void;
+    readonly [K in CommandType]: (
+      command: Extract<ActionCommand, { type: K }>,
+    ) => ActionCommand | void;
   } = {
     [CommandType.SetValue]: (command) => this.applySetValueCommand(command),
     [CommandType.Delete]: (command) => this.applyDeleteCommand(command),
@@ -996,15 +1007,17 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     [CommandType.RemoveItem]: (command) => this.applyRemoveItemCommand(command),
   };
 
-  private applyCommandWithRecomputation(command: ActionCommand): void {
+  private applyCommandWithRecomputation(command: ActionCommand): ActionCommand {
     if (!Object.hasOwn(this.commandHandlers, command.type)) {
       throw new WtProtocolError(
         ErrorCode.InvalidCommand,
         `Unknown command type: ${String(command.type)}`,
       );
     }
-    const handler = this.commandHandlers[command.type] as (target: ActionCommand) => void;
-    handler(command);
+    const handler = this.commandHandlers[command.type] as (
+      target: ActionCommand,
+    ) => ActionCommand | void;
+    return handler(command) ?? command;
   }
 
   private applySetValueCommand(command: SetValueCommand): void {
@@ -1026,7 +1039,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     this.recomputeDependents(command.path);
   }
 
-  private applyPatchMetadataCommand(command: PatchMetadataCommand): void {
+  private applyPatchMetadataCommand(command: PatchMetadataCommand): PatchMetadataCommand {
     if (this.activeTrace !== null) {
       this.activeTrace.triggeredPaths.add(command.path);
     }
@@ -1054,15 +1067,13 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
     if (decimal && command.payload.value !== undefined) {
       command = { ...command, payload: { ...command.payload, value: newField.value } };
-    } else if (decimal) {
+    } else if (newField.rule === undefined && command.payload.value === undefined) {
       const current = readRawNode(this.evaluationRuntime, command.path);
       if (current?.kind === 'value') {
-        const value = normalizeDecimalInput(
-          current.value,
-          this.decimalArithmetic,
-          ErrorCode.InvalidCommand,
-        );
-        if (value !== current.value) {
+        const value = decimal
+          ? normalizeDecimalInput(current.value, this.decimalArithmetic, ErrorCode.InvalidCommand)
+          : current.value;
+        if (value !== current.value || current.decimal !== undefined) {
           const node: ValueNode = { kind: 'value', value };
           this.stagePendingValue(command.path, node);
           this.transactionCoordinator.stageNode(command.path, node);
@@ -1101,6 +1112,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
     this.transactionCoordinator.applyCommand(command);
     this.recomputeDependents(command.path);
+    return command;
   }
 
   private enforceAndTrackPatchedCollectionPath(path: string): void {
@@ -1157,13 +1169,24 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
   }
 
-  private applyAppendItemCommand(command: AppendItemCommand): void {
+  private applyAppendItemCommand(command: AppendItemCommand): AppendItemCommand {
     const addedPaths = handleAppendItem(this.compilerRuntime, command);
     if (this.activeTrace !== null) {
       this.activeTrace.triggeredPaths.add(command.path);
       for (const added of addedPaths) this.activeTrace.triggeredPaths.add(added);
     }
     this.recomputeCollectionDependents(command.path, addedPaths);
+    if (!command.payload || this.plugins.length === 0) return command;
+    const entries = { ...command.payload };
+    for (const path of addedPaths) {
+      const rowEnd = path.indexOf('].', command.path.length);
+      if (rowEnd < 0) continue;
+      const relative = path.slice(rowEnd + 2);
+      if (!Object.hasOwn(entries, relative) || !this.isDecimalInput(path)) continue;
+      const node = readRawNode(this.evaluationRuntime, path);
+      if (node?.kind === 'value') setOwnProperty(entries, relative, cloneValue(node.value));
+    }
+    return { ...command, payload: entries };
   }
 
   private applyRemoveItemCommand(command: RemoveItemCommand): void {
@@ -1387,10 +1410,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     return this.removeItem(collectionPath, concreteIndex);
   }
 
-  private emit(changeSet: ChangeSet): void {
+  private emit(changeSet: ChangeSet, resetPaths?: ReadonlySet<string>): void {
     for (const observer of Array.from(this.lifecycleObservers)) {
       try {
-        observer.onBeforeEmit?.(changeSet);
+        observer.onBeforeEmit?.(changeSet, resetPaths);
       } catch (error) {
         safeLogError(this.logger, 'Lifecycle observer onBeforeEmit error:', error);
       }
@@ -1465,6 +1488,12 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       return this.idGeneratorFn();
     }
     return `txn-${this.clockFn()}-${Math.random().toString(36).substring(2, 9)}`;
+  }
+
+  /** Committed visibility diagnostic, detached from the engine's cached state. */
+  getVisibilityError(path: string): Readonly<EvalError> | undefined {
+    const error = this.visibilityStore.getError(path);
+    return error ? cloneEvalError(error) : undefined;
   }
 
   getBlackboard(): ReadonlyBlackboard {
@@ -1586,6 +1615,12 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     const before = this.rowRegistry.cloneRowsMap();
     this.ensureStructuralBackup();
     this.rowRegistry.restoreRows(this.schema, rows);
+    if (this.rowRegistry.hasSnapshotChanged(before)) {
+      this.visibilityStore.clearTxCache();
+      for (const [path, field] of this.compiledFields) {
+        if (field.visibilityAST?.ok) this.markAffectedVisibility(path);
+      }
+    }
     for (const [collectionPath, keyMap] of before) {
       for (const [rowKey, prevIndex] of keyMap) {
         this.frameManager.recordRowBaseline(collectionPath, rowKey, prevIndex);

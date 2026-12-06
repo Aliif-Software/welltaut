@@ -1,6 +1,7 @@
 import {
   CommandOrigin,
   CommandType,
+  DecimalError,
   WtEngine,
   WtProtocolError,
   WtValidation,
@@ -299,8 +300,8 @@ function validateDomainFieldValue(
         if (typeof value === 'string') {
           try {
             return { ok: true, value: canonicalDecimal(value) };
-          } catch {
-            // Report a protocol error without exposing payload contents.
+          } catch (error) {
+            if (!(error instanceof DecimalError)) throw error;
           }
         }
         return {
@@ -377,6 +378,7 @@ function parseEvaluateBody(raw: unknown): ParseResult<EvaluateRequestBody> {
       }
       const typedEntry = validateDomainFieldValue(field, entryValue, `inputs.${key}`);
       if (!typedEntry.ok) return typedEntry;
+      parsedInputs.value[key] = typedEntry.value;
     }
     inputs = parsedInputs.value;
   }
@@ -419,6 +421,7 @@ function parseEvaluateBody(raw: unknown): ParseResult<EvaluateRequestBody> {
         }
         const typedEntry = validateDomainFieldValue(field, entryValue, `items[${i}].${key}`);
         if (!typedEntry.ok) return typedEntry;
+        parsedItem.value[key] = typedEntry.value;
       }
       items.push(parsedItem.value);
     }

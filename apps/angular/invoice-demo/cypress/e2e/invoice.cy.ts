@@ -42,6 +42,7 @@ describe('Invoice Demo', () => {
 
     it('updates the order summary subtotal', () => {
       cy.get('[data-wt-action="add-item"]').click();
+      cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".description"]').clear().type('Consulting');
       cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".quantity"]').clear().type('2');
       cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".unitPrice"]').clear().type('100').blur();
 
@@ -50,10 +51,11 @@ describe('Invoice Demo', () => {
 
     it('calculates tax at 8% of taxable amount', () => {
       cy.get('[data-wt-action="add-item"]').click();
+      cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".description"]').clear().type('Consulting');
       cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".quantity"]').clear().type('1');
       cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".unitPrice"]').clear().type('100').blur();
 
-      cy.contains('span.text-dim', /^Tax$/).siblings().should('contain', '8.00');
+      cy.contains('span.text-dim', /^Tax(?: \(.*\))?$/).siblings().should('contain', '8.00');
     });
 
     it('hides the discount section when subtotal is <= 1000 and shows it when subtotal exceeds 1000', () => {

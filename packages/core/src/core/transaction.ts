@@ -340,7 +340,7 @@ export function cloneEvalError(error: EvalError): EvalError {
   };
 }
 
-function cloneNode(node: ValueNode): ValueNode {
+export function cloneNode(node: ValueNode): ValueNode {
   if (node.kind === 'value') {
     return {
       kind: 'value',
@@ -571,6 +571,10 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     return this.txDepth > 0;
   }
 
+  getResetPaths(): ReadonlySet<string> {
+    return this.requireFrame().resetPaths;
+  }
+
   getDepth(): number {
     return this.txDepth;
   }
@@ -752,7 +756,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
         this.deletedPaths().add(path);
       }
       this.pendingChanges().delete(path);
-      this.requireFrame().resetPaths.delete(path);
+      this.requireFrame().resetPaths.add(path);
       return;
     }
     if (field?.value !== undefined) {

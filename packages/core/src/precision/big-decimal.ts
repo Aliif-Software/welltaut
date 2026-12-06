@@ -10,6 +10,15 @@ export interface DecimalOptions {
   readonly roundingMode?: RoundingMode;
 }
 
+const decimalOptionKeys = new Set([
+  'maxInputDigits',
+  'maxScale',
+  'maxIntermediateDigits',
+  'maxExponent',
+  'divisionScale',
+  'roundingMode',
+]);
+
 export class DecimalError extends Error {
   constructor(
     readonly code: ErrorCode,
@@ -109,6 +118,15 @@ export class DecimalArithmetic {
   readonly roundingMode: RoundingMode;
 
   constructor(options?: DecimalOptions) {
+    if (
+      options !== undefined &&
+      (options === null || typeof options !== 'object' || Array.isArray(options))
+    ) {
+      throw new TypeError('Decimal options must be an object');
+    }
+    for (const key of Object.keys(options ?? {})) {
+      if (!decimalOptionKeys.has(key)) throw new TypeError(`Unknown decimal option: ${key}`);
+    }
     const hardLimit = EngineLimit.MaxDecimalPrecisionDigits;
     this.maxInputDigits = option(
       'maxInputDigits',
@@ -366,7 +384,7 @@ export class DecimalArithmetic {
   round(value: ExactNumeric, scale: number, mode = this.roundingMode): BigDecimal {
     this.checkRoundScale(scale);
     if (value instanceof DecimalFraction) {
-      const limit = this.fractionLimit + this.maxScale;
+      const limit = this.fractionLimit + Math.abs(scale);
       const numerator = this.shift(value.numerator, Math.max(0, scale), limit);
       const denominator = this.shift(value.denominator, Math.max(0, -scale), limit);
       return this.result(roundQuotient(numerator, denominator, mode), scale);
@@ -379,35 +397,43 @@ export class DecimalArithmetic {
   }
 
   private checkRoundScale(scale: number): void {
-    if (!Number.isSafeInteger(scale) || scale < -this.maxScale || scale > this.maxScale) overflow();
+    if (
+      !Number.isSafeInteger(scale) ||
+      scale < -this.maxIntermediateDigits ||
+      scale > this.maxScale
+    ) {
+      throw new DecimalError(
+        ErrorCode.EvalInvalidArgument,
+        'ROUND scale is outside the configured range',
+      );
+    }
   }
 
   power(base: ExactNumeric, exponent: ExactNumeric): ExactNumeric {
     const integer = this.toInteger(exponent);
     if (integer === null)
-      throw new DecimalError(ErrorCode.EvalInvalidArguments, 'POWER requires an integer exponent');
+      throw new DecimalError(ErrorCode.EvalInvalidArgument, 'POWER requires an integer exponent');
     if (abs(integer) > BigInt(this.maxExponent)) overflow();
     let count = abs(integer);
-    let factor = base;
-    let total: ExactNumeric = new BigDecimal(1n, 0);
+    const one = new BigDecimal(1n, 0);
+    let factor = integer < 0n ? this.divide(one, base) : base;
+    let total: ExactNumeric = one;
     while (count > 0n) {
       if (count % 2n !== 0n) total = this.multiply(total, factor);
       count /= 2n;
       if (count > 0n) factor = this.multiply(factor, factor);
     }
-    return integer < 0n ? this.divide(new BigDecimal(1n, 0), total) : total;
+    return total;
   }
 
-  sqrt(value: ExactNumeric): BigDecimal {
+  sqrt(value: ExactNumeric, scale = this.divisionScale, mode = this.roundingMode): BigDecimal {
+    this.checkRoundScale(scale);
     const fraction = this.toFraction(value);
     if (fraction.numerator < 0n)
-      throw new DecimalError(ErrorCode.EvalInvalidArguments, 'SQRT requires a non-negative value');
-    const numerator = this.shift(
-      fraction.numerator,
-      this.divisionScale * 2,
-      this.fractionLimit + this.maxScale * 2,
-    );
-    const denominator = fraction.denominator;
+      throw new DecimalError(ErrorCode.EvalInvalidArgument, 'SQRT requires a non-negative value');
+    const limit = this.fractionLimit + Math.abs(scale) * 2;
+    const numerator = this.shift(fraction.numerator, Math.max(0, scale) * 2, limit);
+    const denominator = this.shift(fraction.denominator, Math.max(0, -scale) * 2, limit);
     const scaled = numerator / denominator;
     let estimate = 1n << BigInt(Math.ceil(scaled.toString(2).length / 2));
     while (estimate > 0n) {
@@ -415,20 +441,17 @@ export class DecimalArithmetic {
       if (next >= estimate) break;
       estimate = next;
     }
-    if (
-      estimate * estimate * denominator !== numerator &&
-      this.roundingMode !== RoundingMode.Floor
-    ) {
+    if (estimate * estimate * denominator !== numerator && mode !== RoundingMode.Floor) {
       const boundary = estimate * 2n + 1n;
       const halfway = numerator * 4n - boundary * boundary * denominator;
       if (
-        this.roundingMode === RoundingMode.Ceil ||
+        mode === RoundingMode.Ceil ||
         halfway > 0n ||
-        (halfway === 0n && (this.roundingMode === RoundingMode.HalfUp || estimate % 2n !== 0n))
+        (halfway === 0n && (mode === RoundingMode.HalfUp || estimate % 2n !== 0n))
       ) {
         estimate += 1n;
       }
     }
-    return this.result(estimate, this.divisionScale);
+    return this.result(estimate, scale);
   }
 }

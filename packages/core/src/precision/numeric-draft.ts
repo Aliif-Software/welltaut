@@ -17,7 +17,7 @@ export function normalizeNumericText(raw: string, decimalSeparator = '.'): strin
   const digits = raw.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) =>
     String(digit.charCodeAt(0) & 15),
   );
-  if (decimalSeparator === '.') return digits;
+  if (decimalSeparator === '' || decimalSeparator === '.') return digits;
   // A second separator should fail the decimal grammar rather than silently becoming a grouping mark.
   return digits.includes('.') ? digits : digits.replaceAll(decimalSeparator, '.');
 }
@@ -25,18 +25,24 @@ export function normalizeNumericText(raw: string, decimalSeparator = '.'): strin
 export function parseNumericDraft(raw: string, options?: NumericDraftOptions): NumericDraftResult {
   const text = options?.normalize?.(raw) ?? raw;
   if (text === '') return { kind: 'empty', value: null };
-  if (/^[+-]?(?:\.|(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?)?$/.test(text)) {
+  if (options?.integer) {
+    if (text === '+' || text === '-') return { kind: 'incomplete' };
+    if (!/^[+-]?\d+$/.test(text)) return { kind: 'invalid' };
+  } else if (/^[+-]?(?:\.|(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?)?$/.test(text)) {
     return { kind: 'incomplete' };
+  } else if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) {
+    return { kind: 'invalid' };
   }
-  try {
-    const parsed = new DecimalArithmetic(options?.decimal).parse(text);
-    if (options?.integer && parsed.scale !== 0) return { kind: 'invalid' };
-    if (options?.exact) return { kind: 'value', value: parsed.toString() };
+  if (!options?.exact) {
     const value = Number(text);
     if (!Number.isFinite(value) || (options?.integer && !Number.isSafeInteger(value))) {
       return { kind: 'invalid' };
     }
-    return { kind: 'value', value };
+    return { kind: 'value', value: value === 0 ? 0 : value };
+  }
+  try {
+    const parsed = new DecimalArithmetic(options.decimal).parse(text);
+    return { kind: 'value', value: parsed.toString() };
   } catch (error) {
     if (!(error instanceof DecimalError)) throw error;
     return { kind: 'invalid' };

@@ -7,7 +7,7 @@ import {
   linkedSignal,
 } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
-import { parseNumericDraft } from '@welltaut/core';
+import { parseNumericDraft, type WtEngine } from '@welltaut/core';
 
 import { WtControlBase } from './wt-control-base';
 
@@ -24,14 +24,13 @@ import { WtControlBase } from './wt-control-base';
         autocomplete="off"
         spellcheck="false"
         [attr.data-wt-numeric-draft]="fieldName()"
-        [attr.data-wt-draft-invalid]="draftError()"
         [id]="inputId()"
         [attr.data-wt-field]="fieldName()"
         [class]="inputClass"
         [class.wt-input-error]="hasError() || draftError()"
         [placeholder]="field().ui?.placeholder || ''"
         [attr.aria-invalid]="hasError() || draftError() ? 'true' : null"
-        [attr.aria-describedby]="draftError() ? inputId() + '-draft-error' : describedBy()"
+        [attr.aria-describedby]="describedBy()"
         [attr.aria-required]="isRequired()"
         [disabled]="formService.isDisabled()"
         [readOnly]="readonly() || formService.isReadonly()"
@@ -39,9 +38,6 @@ import { WtControlBase } from './wt-control-base';
         (input)="onDraft($event)"
         (blur)="onBlur()"
       />
-      @if (draftError(); as message) {
-        <p [id]="inputId() + '-draft-error'" class="wt-field-error" role="alert">{{ message }}</p>
-      }
     } @else if (controlField(); as cf) {
       <input
         type="number"
@@ -87,14 +83,31 @@ export class WtNumberControlComponent extends WtControlBase {
 
   readonly integer = computed(() => this.field().ui?.integer === true);
   readonly useDraft = computed(() => this.exact() || this.integer());
-  readonly draft = linkedSignal<{ path: string; value: unknown }, string>({
+  readonly draft = linkedSignal<
+    {
+      engine: WtEngine | null;
+      revision: number;
+      path: string;
+      value: unknown;
+    },
+    string
+  >({
     source: () => {
       this.observeEngine();
       const path = this.fieldName();
-      return { path, value: this.formService.getFieldValue(path) };
+      return {
+        engine: this.engineService.getEngine(),
+        revision: this.engineService.getDraftResetRevision(path),
+        path,
+        value: this.formService.getFieldValue(path),
+      };
     },
     computation: (source, previous) => {
-      if (source.path === previous?.source.path) {
+      if (
+        source.path === previous?.source.path &&
+        source.engine === previous.source.engine &&
+        source.revision === previous.source.revision
+      ) {
         if (Object.is(source.value, previous.source.value)) return previous.value;
         const parsed = this.parse(previous.value);
         if (parsed.kind === 'value' && parsed.value === source.value) return previous.value;
@@ -124,6 +137,7 @@ export class WtNumberControlComponent extends WtControlBase {
     const input = event.target as HTMLInputElement;
     this.draft.set(input.value);
     const parsed = this.parse(input.value);
+    this.formService.getField(this.fieldName())?.().markAsDirty();
     if (parsed.kind === 'value' || parsed.kind === 'empty') {
       this.formService.setFieldValue(this.fieldName(), parsed.value);
     }

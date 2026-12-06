@@ -268,7 +268,7 @@ export class SchemaTransform {
     }
     if (field.rule !== undefined) coreField.rule = field.rule;
     if (field.precision !== undefined) coreField.precision = field.precision;
-    if (field.type === 'number' && field.rule === undefined) coreField.numericInput = true;
+    if (field.type === 'number') coreField.numericInput = true;
     if (field.validations !== undefined) {
       coreField.validations = field.validations.map((entry) => ({ ...entry }));
     }

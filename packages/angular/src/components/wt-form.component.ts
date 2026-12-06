@@ -11,7 +11,7 @@ import {
   signal,
 } from '@angular/core';
 import { FormRoot } from '@angular/forms/signals';
-import type { ValidationSummary } from '@welltaut/core';
+import { type ValidationSummary, ValidationRuleName } from '@welltaut/core';
 import type { Subscription } from 'rxjs';
 
 import { NgWtField, NgWtSchema } from '../schema-transform';
@@ -207,24 +207,15 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
       ) {
         return;
       }
-      const invalidDraft = form?.querySelector<HTMLInputElement>('[data-wt-draft-invalid]');
-      if (invalidDraft) {
-        invalidDraft.focus();
-        const path = invalidDraft.dataset['wtNumericDraft'] ?? '_form';
-        this.invalidSubmit.emit(
-          Object.freeze({
-            ...summary,
-            valid: false,
-            ready: false,
-            errorsByPath: Object.freeze({
-              ...summary.errorsByPath,
-              [path]: Object.freeze([
-                invalidDraft.dataset['wtDraftInvalid'] ?? 'Enter a valid number',
-              ]),
-            }),
-          }),
-        );
-        return;
+      const invalidDraftPath = summary.results.find(({ errors }) =>
+        errors.some(({ rule }) => rule === ValidationRuleName.Draft),
+      )?.path;
+      if (invalidDraftPath) {
+        this.formService.getField(invalidDraftPath)?.().markAsTouched();
+        const control = Array.from(
+          form?.querySelectorAll<HTMLInputElement>('input[data-wt-field]') ?? [],
+        ).find((input) => input.dataset['wtField'] === invalidDraftPath);
+        control?.focus();
       }
       const nativeParseErrors = fieldTree()
         .errorSummary()
@@ -233,7 +224,8 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
             err.kind !== 'wt' &&
             err.kind !== 'wtRange' &&
             err.kind !== 'wtAsync' &&
-            err.kind !== 'wtEval',
+            err.kind !== 'wtEval' &&
+            err.kind !== 'wtDraft',
         );
       if (summary.ready && nativeParseErrors.length === 0) {
         this.submitted.emit(fieldTree().value());

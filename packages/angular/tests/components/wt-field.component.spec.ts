@@ -10,10 +10,11 @@ import {
 import {
   AsyncValidationService,
   HiddenValueBehavior,
+  PrecisionMode,
   ValidationRuleName,
   type ValidationSummary,
 } from '@welltaut/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   WtCheckboxControlComponent,
@@ -314,6 +315,44 @@ describe('WtFieldComponent', () => {
     expect(formComp.rootEntries().length).toBe(4);
     formComp.ngOnDestroy();
 
+    harness.destroy();
+  });
+
+  it('blocks eventless submit and restores a same-value decimal edit after import', async () => {
+    const schema: NgWtSchema = {
+      version: '1',
+      fields: {
+        amount: { type: WtFieldType.Number, precision: PrecisionMode.Decimal, value: '1' },
+      },
+    };
+    const harness = createFieldTestHarness(schema, 'amount');
+    const { childInjector, engineService, formService } = harness;
+    const form = runInInjectionContext(childInjector, () => new WtFormComponent());
+    const control = runInInjectionContext(childInjector, () => new WtNumberControlComponent());
+    Object.assign(form, {
+      schema: signal(schema),
+      readonly: signal(false),
+      disabled: signal(false),
+    });
+    Object.assign(control, { fieldName: signal('amount'), field: signal(schema.fields['amount']) });
+    form.ngOnInit();
+    const submitted = vi.fn();
+    const invalid = vi.fn();
+    form.submitted.subscribe(submitted);
+    form.invalidSubmit.subscribe(invalid);
+    control.onDraft({ target: { value: '-' } } as unknown as Event);
+    expect(formService.status()).toBe('INVALID');
+    await form.onSubmit();
+    expect(invalid).toHaveBeenCalledOnce();
+    expect(submitted).not.toHaveBeenCalled();
+    const engine = engineService.getEngine();
+    if (!engine) throw new Error('Expected a compiled engine');
+    engine.importState(engine.exportState());
+    expect(control.draft()).toBe('1');
+    expect(formService.status()).toBe('VALID');
+    await form.onSubmit();
+    expect(submitted).toHaveBeenCalledOnce();
+    form.ngOnDestroy();
     harness.destroy();
   });
 

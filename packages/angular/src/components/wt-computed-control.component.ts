@@ -1,6 +1,7 @@
 import { DecimalPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
+import { ChangeDetectionStrategy, Component, LOCALE_ID, computed } from '@angular/core';
 
+import { tryInjectOptional } from '../try-inject';
 import { WtControlBase } from './wt-control-base';
 
 /** Strongly typed display component for rule-computed fields. */
@@ -24,7 +25,7 @@ import { WtControlBase } from './wt-control-base';
         @if (isNumericComputed()) {
           {{ numericComputedValue() | number: '1.2-2' }}
         } @else {
-          {{ computedValue() ?? '' }}
+          {{ decimalDisplay() ?? computedValue() ?? '' }}
         }
       </span>
     </div>
@@ -32,6 +33,18 @@ import { WtControlBase } from './wt-control-base';
 })
 export class WtComputedControlComponent extends WtControlBase {
   readonly computedValue = this.engineService.selectValue(() => this.fieldName());
+  private readonly moneyFormat = new Intl.NumberFormat(tryInjectOptional(LOCALE_ID) ?? 'en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  readonly decimalDisplay = computed(() => {
+    const value = this.computedValue();
+    this.observeEngine();
+    return typeof value === 'string' &&
+      this.engineService.getEngine()?.isDecimalResult(this.fieldName())
+      ? String(Reflect.apply(this.moneyFormat.format, undefined, [value]))
+      : null;
+  });
 
   readonly isNumericComputed = computed(() => typeof this.computedValue() === 'number');
   readonly numericComputedValue = computed<number | null>(() => {

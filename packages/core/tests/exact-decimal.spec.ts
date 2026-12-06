@@ -14,12 +14,80 @@ import {
   parseNumericDraft,
   PrecisionMode,
   WtEngine,
+  WtValidation,
+  roundFixed,
   EngineHistory,
 } from '../src';
 
 const precision = PrecisionMode.Decimal;
 
 describe('exact decimal engine', () => {
+  it('preserves computed decimal types when a recompile fails and clears tags when a rule is removed', () => {
+    const engine = new WtEngine();
+    const schema = {
+      input: { precision, value: '2' },
+      delta: { precision, value: '4' },
+      subtotal: { rule: 'input + 1' },
+      total: { rule: 'subtotal + delta' },
+    };
+    engine.compile(schema);
+    expect(() => engine.compile({ cycle: { rule: 'cycle + 1' } })).toThrow();
+    engine.dispatch({ type: CommandType.SetValue, path: 'delta', payload: '5' });
+    expect(engine.getBlackboard().get('total')).toMatchObject({ value: '8' });
+
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'subtotal',
+      payload: { rule: undefined, precision: PrecisionMode.Standard },
+    });
+    const fresh = new WtEngine();
+    fresh.compile({ ...schema, subtotal: { value: '3', precision: PrecisionMode.Standard } });
+    fresh.importState(engine.exportState());
+    expect(engine.getBlackboard().get('total')).toEqual(fresh.getBlackboard().get('total'));
+    expect(engine.getBlackboard().get('total')).toMatchObject({
+      error: { code: ErrorCode.EvalTypeMismatch },
+    });
+  });
+
+  it('rounds square roots once, preserves operand errors, and accepts negative scales', () => {
+    const engine = new WtEngine({ decimal: { maxScale: 3, divisionScale: 2 } });
+    engine.compile({
+      empty: { value: null, precision },
+      order: { rule: "ROUND(empty / 3, 2, 'bad')" },
+      root: { rule: 'ROUND(SQRT(1.552), 1)', precision },
+      impact: { rule: 'ROUND(SQRT(22500), -2)', precision },
+      negativeScale: { rule: 'ROUND(1234, -3)', precision },
+      invalidScale: { rule: 'ROUND(1234, 4)', precision },
+    });
+    const board = engine.getBlackboard();
+    expect(board.get('order')).toMatchObject({ error: { code: ErrorCode.EvalNullOperand } });
+    expect(board.get('root')).toMatchObject({ value: '1.2' });
+    expect(board.get('impact')).toMatchObject({ value: '200' });
+    expect(board.get('negativeScale')).toMatchObject({ value: '1000' });
+    expect(board.get('invalidScale')).toMatchObject({
+      error: { code: ErrorCode.EvalInvalidArgument },
+    });
+
+    const wider = new WtEngine();
+    wider.compile({ power: { rule: 'POWER(0.1, -40)', precision } });
+    expect(wider.getBlackboard().get('power')).toMatchObject({ value: '1' + '0'.repeat(40) });
+  });
+
+  it('applies input limits to validation overrides and keeps the type of computed decimal values', () => {
+    const engine = new WtEngine({ decimal: { maxInputDigits: 6 } });
+    const validation = new WtValidation(engine);
+    const validations = [{ rule: 'value < 20', message: 'Too many' }];
+    engine.compile({
+      input: { precision, value: '1', validations },
+      computed: { rule: 'input + 1', validations },
+    });
+    expect(validation.validateFieldValue('input', 10).valid).toBe(false);
+    expect(validation.validateFieldValue('input', '1234567').valid).toBe(false);
+    expect(validation.validateFieldValue('input', '10.00').valid).toBe(true);
+    expect(validation.validateFieldValue('computed', '10').valid).toBe(true);
+    expect(roundFixed('0.' + '0'.repeat(999) + '1', 2)).toBe('0.00');
+  });
+
   it('retains literals, aggregates and products through comparisons', () => {
     const engine = new WtEngine({ decimal: { divisionScale: 2 } });
     engine.compile({

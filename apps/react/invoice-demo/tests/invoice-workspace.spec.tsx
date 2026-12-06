@@ -104,23 +104,40 @@ describe('InvoiceWorkspace integration', () => {
     expect(redoButton.disabled).toBe(true);
   });
 
+  it('blocks finalization on a numeric overflow in a committed calculation', async () => {
+    const { container } = render(<InvoiceWorkspace />);
+    const quantity = container.querySelector<HTMLInputElement>(
+      'tbody tr:first-child input[type="number"]',
+    );
+    if (!quantity) throw new Error('Missing quantity input');
+    fireEvent.change(quantity, { target: { value: '9007199254740992' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(/numeric overflow|unsafe integer|exceeds configured arithmetic limits/i)
+          .length,
+      ).toBeGreaterThan(0),
+    );
+    expect(screen.queryByText('Invoice finalized.')).toBeNull();
+  });
+
   it('keeps an invalid decimal draft visible and blocks invoice submission', async () => {
     const { container } = render(<InvoiceWorkspace />);
     const input = container.querySelector<HTMLInputElement>(
       'tbody tr:first-child input[inputmode="decimal"]',
     );
-    expect(input).not.toBeNull();
-    fireEvent.change(input!, { target: { value: '1e50000' } });
-    fireEvent.blur(input!);
+    if (!input) throw new Error('Missing amount input');
+    fireEvent.change(input, { target: { value: '1e50000' } });
+    fireEvent.blur(input);
     expect(input?.value).toBe('1e50000');
     expect(input?.getAttribute('aria-invalid')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
     await waitFor(() => expect(input).toBe(document.activeElement));
     expect(screen.queryByText('Invoice finalized.')).toBeNull();
 
-    fireEvent.change(input!, { target: { value: '150.00' } });
+    fireEvent.change(input, { target: { value: '150.00' } });
     expect(input?.value).toBe('150.00');
-    fireEvent.blur(input!);
+    fireEvent.blur(input);
     expect(input?.value).toBe('150');
     fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
     await waitFor(() => expect(screen.getByText('Invoice finalized.')).toBeTruthy());

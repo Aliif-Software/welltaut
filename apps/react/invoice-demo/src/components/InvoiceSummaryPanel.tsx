@@ -22,8 +22,12 @@ export function InvoiceSummaryPanel({
   isFinalized: boolean;
   validationError: string | null;
 }) {
-  const amount = (value: InvoiceSummary['total']) =>
-    amountsReady ? `$${fmtMoney(value)}` : 'Unavailable';
+  const amount = (value: InvoiceSummary['total']) => {
+    if (!amountsReady) return 'Unavailable';
+    const money = fmtMoney(value);
+    if (money === '—') return money;
+    return money.startsWith('-') ? `-$${money.slice(1)}` : `$${money}`;
+  };
   return (
     <div>
       <h2 className="text-sm font-semibold text-foreground mb-4">Summary</h2>
@@ -36,7 +40,10 @@ export function InvoiceSummaryPanel({
           <div className="flex justify-between text-sm">
             <span className="text-dim">Discount ({formatPercent(summary.discountRate)})</span>
             <span className="font-mono font-medium text-ok">
-              {amountsReady && summary.discountAmount !== '' && summary.discountAmount !== '0'
+              {amountsReady &&
+              summary.discountAmount !== '' &&
+              summary.discountAmount !== '0' &&
+              !summary.discountAmount.startsWith('-')
                 ? '-'
                 : ''}
               {amount(summary.discountAmount)}

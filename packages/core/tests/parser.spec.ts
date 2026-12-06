@@ -17,7 +17,7 @@ describe('Parser', () => {
       const result = parser.parse('42');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Literal', value: 42, raw: '42' },
+        node: { type: AstNodeType.Literal, value: 42, raw: '42' },
       });
     });
 
@@ -25,7 +25,7 @@ describe('Parser', () => {
       const result = parser.parse('3.14');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Literal', value: 3.14, raw: '3.14' },
+        node: { type: AstNodeType.Literal, value: 3.14, raw: '3.14' },
       });
     });
 

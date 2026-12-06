@@ -23,17 +23,19 @@ function parseDecimal(input: number | string): ParsedDecimal {
     throw new RangeError(`Invalid finite decimal value: "${raw}"`);
   }
 
+  if (raw.length > EngineLimit.MaxDecimalPrecisionDigits * 2 + 8) {
+    throw new RangeError('Decimal text exceeds the supported length');
+  }
   const lexeme = parseDecimalLexeme(raw);
   if (!lexeme) throw new RangeError('Malformed decimal string');
   const { negative, integer: intPart, fraction: fracPart, exponent: exp } = lexeme;
   if (!Number.isFinite(exp) || Math.abs(exp) > EngineLimit.MaxDecimalExponentMagnitude) {
     throw new RangeError(`Exponent magnitude exceeds ${EngineLimit.MaxDecimalExponentMagnitude}`);
   }
-  if (intPart.length + fracPart.length > EngineLimit.MaxDecimalPrecisionDigits) {
+  let digits = (intPart + fracPart).replace(/^0+/, '') || '0';
+  if (Math.max(digits.length, fracPart.length) > EngineLimit.MaxDecimalPrecisionDigits) {
     throw new RangeError(`Input digit count exceeds ${EngineLimit.MaxDecimalPrecisionDigits}`);
   }
-
-  let digits = (intPart + fracPart).replace(/^0+/, '') || '0';
   let scale = fracPart.length - exp;
 
   if (digits === '0') {

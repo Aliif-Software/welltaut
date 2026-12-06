@@ -184,11 +184,12 @@ export class InvoiceDemoComponent {
   readonly finalizedInvoices = signal<FinalizedInvoice[]>([]);
   private readonly showValidationBanner = signal(false);
 
+  private readonly coreValidationStatus = this.engineService.selectValidationStatus();
   readonly validationError = computed<string | null>(() => {
     if (!this.showValidationBanner()) return null;
     this.engineService.version();
     return deriveValidationBannerError({
-      validations: this.engineService.validations(),
+      validations: this.coreValidationStatus()?.results ?? [],
       state: this.engineState(),
       isVisible: (path) => this.formService.isFieldVisibleSafe(path),
     });

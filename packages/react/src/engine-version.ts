@@ -86,7 +86,10 @@ export function getEngineFieldSlice(
   const node = engine.getBlackboard().get(path);
   const value = node?.kind === 'value' ? node.value : undefined;
   const visible = compiled ? engine.isFieldVisible(path) : true;
-  const evaluationError = visible && node?.kind === 'error' ? node.error : undefined;
+  const evaluationError = compiled
+    ? (engine.getVisibilityError(path) ??
+      (visible && node?.kind === 'error' ? node.error : undefined))
+    : undefined;
   let byPath = bareFieldSlices.get(engine);
   if (!byPath) {
     byPath = new Map();
@@ -105,8 +108,12 @@ export function getEngineFieldSlice(
         evaluationError.phase === cached.evaluationError.phase &&
         evaluationError.dependencyPath === cached.evaluationError.dependencyPath &&
         evaluationError.rowKey === cached.evaluationError.rowKey &&
-        JSON.stringify(evaluationError.dependencyChain) ===
-          JSON.stringify(cached.evaluationError.dependencyChain))) &&
+        (evaluationError.dependencyChain === cached.evaluationError.dependencyChain ||
+          (evaluationError.dependencyChain?.length ===
+            cached.evaluationError.dependencyChain?.length &&
+            evaluationError.dependencyChain?.every(
+              (value, index) => value === cached.evaluationError?.dependencyChain?.[index],
+            ) === true)))) &&
     bareValuesEqual(cached.value, value)
   ) {
     return cached;

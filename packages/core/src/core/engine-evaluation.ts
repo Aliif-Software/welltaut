@@ -652,7 +652,9 @@ export function evaluateFieldExpression(
     const field = rt.getSchema()[path];
     const existing = context[path];
     const decimal =
-      typeof valueOverride === 'string' && isDecimalInput(field, rt.defaultPrecision)
+      typeof valueOverride === 'string' &&
+      (isDecimalInput(field, rt.defaultPrecision) ||
+        (existing?.kind === 'value' && existing.decimal === true))
         ? true
         : existing?.kind === 'value' && nodeEquals(existing, { ...existing, value: valueOverride })
           ? existing.decimal

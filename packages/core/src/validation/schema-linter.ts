@@ -154,17 +154,28 @@ function hasImplicitDecimalDivision(node: ASTNode, rounded = false): boolean {
         hasImplicitDecimalDivision(node.right, rounded)
       );
     case AstNodeType.CallExpression:
-      if (!rounded && node.callee === FunctionName.Avg) return true;
-      return node.args.some((arg, index) =>
-        hasImplicitDecimalDivision(
+      if (node.callee === FunctionName.Sqrt || (!rounded && node.callee === FunctionName.Avg)) {
+        return true;
+      }
+      const explicitRounding =
+        node.callee === FunctionName.Round ||
+        node.callee === FunctionName.Floor ||
+        node.callee === FunctionName.Ceil;
+      return node.args.some((arg, index) => {
+        if (
+          explicitRounding &&
+          index === 0 &&
+          arg.type === AstNodeType.CallExpression &&
+          arg.callee === FunctionName.Sqrt
+        ) {
+          return arg.args.some((operand) => hasImplicitDecimalDivision(operand, true));
+        }
+        return hasImplicitDecimalDivision(
           arg,
           (rounded && RATIONAL_PRESERVING_CALLS.has(node.callee)) ||
-            (index === 0 &&
-              (node.callee === FunctionName.Round ||
-                node.callee === FunctionName.Floor ||
-                node.callee === FunctionName.Ceil)),
-        ),
-      );
+            (index === 0 && explicitRounding),
+        );
+      });
     case AstNodeType.UnaryExpression:
       return hasImplicitDecimalDivision(node.argument, rounded);
     case AstNodeType.ConditionalExpression:
@@ -196,7 +207,7 @@ function lintPrecisionRound(
         severity: 'warning',
         code: SchemaLintCode.UnroundedDecimalDivision,
         path,
-        message: `Rule at "${path}" contains division outside explicit rounding`,
+        message: `Rule at "${path}" uses a decimal operation that rounds at the configured division scale`,
       });
     }
     return;

@@ -110,15 +110,15 @@ function InvoiceWorkspaceBody({
     [history, wt],
   );
 
+  const calculation = useWtValidationStatus(wt.validation);
   const validationError = showValidationBanner
     ? deriveValidationBannerError({
-        validations: wt.validations,
+        validations: calculation.results,
         state: wt.snapshot,
         isVisible: (path) => wt.visibility[path] !== false,
       })
     : null;
 
-  const calculation = useWtValidationStatus(wt.validation);
   const amountsReady = isFinalized || calculation.ready;
   const values = readSummary(wt);
   const summary = isFinalized && snapshot ? snapshot : values;
@@ -142,7 +142,7 @@ function InvoiceWorkspaceBody({
             {isFinalized
               ? 'Invoice finalized. Create a new one below.'
               : 'Complete the form to generate an invoice (shared AuthoringSchema v' +
-                (wt.schemaVersion ?? '2.0') +
+                (wt.schemaVersion ?? invoiceSchema.version) +
                 ').'}
           </p>
         </div>
@@ -187,7 +187,7 @@ function InvoiceWorkspaceBody({
                     Volume Discount Unlocked (Subtotal &gt; $1,000)
                   </h2>
                   <div className="max-w-xs">
-                    <WtField path="discountRate" step="0.05" />
+                    <WtField path="discountRate" />
                   </div>
                 </section>
               ) : null}

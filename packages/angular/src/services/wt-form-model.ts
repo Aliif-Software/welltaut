@@ -1,4 +1,12 @@
-import { ErrorCode, WtProtocolError, type WtField, type WtSchema } from '@welltaut/core';
+import {
+  canonicalDecimal,
+  DecimalError,
+  ErrorCode,
+  WtProtocolError,
+  type DecimalOptions,
+  type WtField,
+  type WtSchema,
+} from '@welltaut/core';
 
 import { WtFieldType } from '../constants';
 import type { NgWtField } from '../schema-transform';
@@ -8,6 +16,7 @@ export interface WtModelDeps {
   getSchema(): Readonly<WtSchema>;
   getValue(path: string): unknown;
   isDecimalInput?(path: string): boolean;
+  getDecimalOptions?(): DecimalOptions | undefined;
   resolveField(path: string): NgWtField | undefined;
 }
 
@@ -108,6 +117,7 @@ export class WtFormModelBuilder {
     const type = resolved?.type;
     if (type === WtFieldType.Select || type === WtFieldType.Radio) {
       if (value === null || value === undefined || value === '') return '';
+      if (this.deps.isDecimalInput?.(path)) decimalModelValue(value);
       const options = resolved?.ui?.options;
       if (
         typeof value === 'string' &&
@@ -130,7 +140,21 @@ export class WtFormModelBuilder {
     }
     if (type === WtFieldType.Checkbox) return Boolean(value);
     if (type === WtFieldType.Select || type === WtFieldType.Radio) {
-      return encodeOptionDomValue(value, resolved?.ui?.options);
+      const options = resolved?.ui?.options;
+      if (this.deps.isDecimalInput?.(path) && typeof value === 'string') {
+        const decimalOptions = this.deps.getDecimalOptions?.();
+        const match = options?.find((option) => {
+          if (typeof option.value !== 'string' || option.value === '') return false;
+          try {
+            return canonicalDecimal(option.value, decimalOptions) === value;
+          } catch (error) {
+            if (!(error instanceof DecimalError)) throw error;
+            return false;
+          }
+        });
+        return encodeOptionDomValue(match?.value ?? value, options);
+      }
+      return encodeOptionDomValue(value, options);
     }
     if (value === null || value === undefined) return '';
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {

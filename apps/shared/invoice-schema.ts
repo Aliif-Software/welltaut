@@ -173,10 +173,17 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
 
 export const invoiceSchema: AuthoringSchema = createInvoiceSchema();
 
+let cachedLocale: string | undefined;
+let cachedDecimalSeparator: string | undefined;
+
 /** Numeric draft resolver for the two invoice demos. */
 export function normalizeInvoiceNumericInput(raw: string): string {
-  const separator = new Intl.NumberFormat(globalThis.navigator?.language)
-    .formatToParts(1.1)
-    .find((part) => part.type === 'decimal')?.value;
-  return normalizeNumericText(raw, separator);
+  const locale = globalThis.navigator?.language;
+  if (cachedDecimalSeparator === undefined || cachedLocale !== locale) {
+    cachedLocale = locale;
+    cachedDecimalSeparator = new Intl.NumberFormat(locale)
+      .formatToParts(1.1)
+      .find((part) => part.type === 'decimal')?.value ?? '.';
+  }
+  return normalizeNumericText(raw, cachedDecimalSeparator);
 }

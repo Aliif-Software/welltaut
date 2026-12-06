@@ -1,5 +1,5 @@
 import { parseNumericDraft, type EngineValue, type NumericDraftOptions } from '@welltaut/core';
-import { useCallback, type FocusEventHandler, type InputHTMLAttributes } from 'react';
+import { useCallback, useState, type FocusEventHandler, type InputHTMLAttributes } from 'react';
 
 import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './wt-field-parts';
 
@@ -19,6 +19,7 @@ export interface WtInputFieldProps {
   rawDraft: string | null;
   draftOptions?: NumericDraftOptions;
   draftPath?: string;
+  showIncompleteDraftError?: boolean;
   onRawDraftChange: (draft: string | null) => void;
   onDraftError?: (error: string | undefined) => void;
   onInteract: () => void;
@@ -43,6 +44,7 @@ export function WtInputField({
   rawDraft,
   draftOptions,
   draftPath,
+  showIncompleteDraftError,
   onRawDraftChange,
   onDraftError,
   onInteract,
@@ -50,19 +52,21 @@ export function WtInputField({
   rest,
 }: WtInputFieldProps) {
   const clearDraftOnDetach = useCallback(
-    (input: HTMLInputElement | null) => {
-      if (!input) onDraftError?.(undefined);
+    (wrapper: HTMLDivElement | null) => {
+      if (!wrapper) onDraftError?.(undefined);
     },
     [onDraftError],
   );
   const parsed =
     draftOptions && rawDraft !== null ? parseNumericDraft(rawDraft, draftOptions) : null;
-  const draftError =
-    parsed?.kind === 'incomplete' || parsed?.kind === 'invalid'
-      ? 'Enter a valid number'
-      : undefined;
-  const activeError = draftError ?? error;
-  const invalid = !!draftError || hasError;
+  const [blurredDraft, setBlurredDraft] = useState<string | null>(null);
+  const hasDraftError = parsed?.kind === 'incomplete' || parsed?.kind === 'invalid';
+  const hideIncomplete =
+    parsed?.kind === 'incomplete' && !showIncompleteDraftError && blurredDraft !== rawDraft;
+  const activeError = hideIncomplete
+    ? undefined
+    : (error ?? (hasDraftError ? 'Enter a valid number' : undefined));
+  const invalid = !hideIncomplete && (hasDraftError || hasError);
   let displayValue: string;
   if (draftOptions && rawDraft !== null) {
     displayValue = rawDraft;
@@ -90,7 +94,7 @@ export function WtInputField({
   const mergedStyle = restStyle ? { ...inputStyle, ...restStyle } : inputStyle;
 
   return (
-    <div style={fieldStyle}>
+    <div style={fieldStyle} ref={type === 'number' ? clearDraftOnDetach : undefined}>
       {label ? (
         <label htmlFor={id}>
           <FieldLabel label={label} required={required} />
@@ -103,7 +107,6 @@ export function WtInputField({
         autoComplete={draftOptions ? 'off' : undefined}
         spellCheck={draftOptions ? false : undefined}
         data-wt-numeric-draft={draftOptions ? draftPath : undefined}
-        ref={type === 'number' ? clearDraftOnDetach : undefined}
         onInput={(event) => {
           if (!draftOptions && type === 'number' && event.currentTarget.validity.badInput) {
             onDraftError?.('Enter a valid number');
@@ -113,7 +116,8 @@ export function WtInputField({
         value={displayValue}
         onBlur={(event) => {
           onInteract();
-          if (type === 'number' && !draftError) {
+          setBlurredDraft(rawDraft);
+          if (type === 'number' && !hasDraftError) {
             onRawDraftChange(null);
           }
           onBlur?.(event);
@@ -123,6 +127,7 @@ export function WtInputField({
           const raw = event.target.value;
           if (draftOptions) {
             const draft = parseNumericDraft(raw, draftOptions);
+            setBlurredDraft(null);
             onRawDraftChange(raw);
             if (draft.kind === 'value' || draft.kind === 'empty') {
               onValueChange(draft.value);
@@ -160,7 +165,7 @@ export function WtInputField({
         required={required}
         aria-required={required}
         aria-invalid={invalid}
-        aria-describedby={draftError ? errorId : describedBy}
+        aria-describedby={invalid ? errorId : hasError ? hintId : describedBy}
         {...otherRest}
         style={mergedStyle}
       />

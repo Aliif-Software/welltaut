@@ -62,11 +62,11 @@ export class AsyncValidationService {
       throw new RangeError('timeoutMs must be a non-negative finite number');
     }
     this.timeoutMs = timeoutMs;
-    this.validation.setAsyncValidationSource(this);
     this.unsubEngine = this.engine.subscribe((changeSet) => {
       this.invalidateForChangeSet(changeSet);
     });
     this.unsubCompile = this.engine.subscribeToCompiles(() => this.cancelAllPending());
+    this.validation.setAsyncValidationSource(this);
   }
 
   registerAsyncValidator(path: string, validator: AsyncValidator): void {
@@ -300,7 +300,15 @@ export class AsyncValidationService {
     try {
       const expectedEpoch = this.getPathEpoch(path);
       if (resolution.abort) {
-        pending.abortController.abort();
+        try {
+          pending.abortController.abort();
+        } catch (error) {
+          safeLogError(
+            getEngineInternalHost(this.engine).getLogger(),
+            'Async validation abort error:',
+            error,
+          );
+        }
       }
       if (
         resolution.kind === 'resolved' &&
@@ -311,7 +319,7 @@ export class AsyncValidationService {
         settledResult = resolution.outcome.combined;
         // I5: notify validation consumers only; never emit a state ChangeSet or touch history.
         try {
-          this.validation.notifyValidationListeners();
+          this.validation.notifyValidationListeners(false);
         } catch (error) {
           safeLogError(
             getEngineInternalHost(this.engine).getLogger(),
@@ -389,7 +397,7 @@ export class AsyncValidationService {
     }
   }
 
-  cancelAllPending(): void {
+  cancelAllPending(notifyStatus = true): void {
     const paths = new Set<string>([
       ...this.pendingValidations.keys(),
       ...this.resolvedResults.keys(),
@@ -405,7 +413,9 @@ export class AsyncValidationService {
     for (const [path, pending] of pendingEntries) {
       this.finalizeRequest(path, pending, { kind: 'cancelled', abort: true }, false);
     }
-    if (hadResolved || pendingEntries.length > 0) this.validation.notifyValidationStatusListeners();
+    if (notifyStatus && (hadResolved || pendingEntries.length > 0)) {
+      this.validation.notifyValidationStatusListeners();
+    }
   }
 
   private bumpEpoch(path: string): number {
@@ -430,15 +440,16 @@ export class AsyncValidationService {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
     this.destroyed = true;
-    this.cancelAllPending();
+    this.validation.clearAsyncValidationSource(this);
+    this.cancelAllPending(false);
     this.resolvedResults.clear();
     this.asyncValidators.clear();
     this.unsubEngine?.();
     this.unsubEngine = null;
     this.unsubCompile?.();
     this.unsubCompile = null;
-    this.validation.clearAsyncValidationSource(this);
   }
 }
 

@@ -10,6 +10,7 @@ import {
   EngineHistory,
   ErrorCode,
   HiddenValueBehavior,
+  PrecisionMode,
   type AuthoringSchema,
   type WtTextResolver,
 } from '@welltaut/core';
@@ -24,6 +25,67 @@ import { useWtEngine } from '../src/use-wt-engine';
 import { useWtField } from '../src/use-wt-field';
 
 afterEach(cleanup);
+
+it('updates a bare React field when a visibility diagnostic changes', () => {
+  const engine = new WtEngine();
+  engine.compile({
+    divisor: { value: -1 },
+    field: {
+      value: 5,
+      visibility: { rule: '1 / divisor > 0', onHide: HiddenValueBehavior.Preserve },
+    },
+  });
+  const Probe = () => {
+    const field = useWtField(engine, 'field');
+    return <output>{field.evaluationError?.code ?? 'clear'}</output>;
+  };
+  render(<Probe />);
+  expect(screen.getByText('clear')).toBeTruthy();
+  act(() => {
+    engine.dispatch({ type: CommandType.SetValue, path: 'divisor', payload: 0 });
+  });
+  expect(screen.getByText(ErrorCode.EvalDivisionByZero)).toBeTruthy();
+  act(() => {
+    engine.dispatch({ type: CommandType.SetValue, path: 'divisor', payload: -1 });
+  });
+  expect(screen.getByText('clear')).toBeTruthy();
+});
+
+it('uses exact draft bounds for a flat decimal field and clears a draft on a same-value reset', async () => {
+  const onValidSubmit = vi.fn();
+  render(
+    <WtForm
+      schema={{ amount: { value: '1', precision: PrecisionMode.Decimal } }}
+      options={{ engineOptions: { decimal: { maxScale: 2, divisionScale: 2 } } }}
+      onValidSubmit={onValidSubmit}
+    >
+      {(api) => (
+        <>
+          <WtField path="amount" label="Amount" />
+          <button
+            type="button"
+            onClick={() => api.engine.dispatch({ path: 'amount', type: CommandType.Reset })}
+          >
+            Reset
+          </button>
+          <button type="submit">Submit</button>
+        </>
+      )}
+    </WtForm>,
+  );
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+  expect(input.getAttribute('inputmode')).toBe('decimal');
+  fireEvent.change(input, { target: { value: '1.234' } });
+  expect(input.value).toBe('1.234');
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  expect(onValidSubmit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+  expect(input.value).toBe('1');
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+  await waitFor(() => expect(onValidSubmit).toHaveBeenCalledOnce());
+});
 
 describe('WtInputField', () => {
   it('commits null when a number input is cleared', () => {

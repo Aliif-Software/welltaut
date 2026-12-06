@@ -24,7 +24,8 @@ import type { InvoiceSummary } from './invoice.models';
               >{{
                 amountsReady() &&
                 summary().discountAmount !== '' &&
-                summary().discountAmount !== '0'
+                summary().discountAmount !== '0' &&
+                !summary().discountAmount.startsWith('-')
                   ? '-'
                   : ''
               }}{{ formatMoney(summary().discountAmount) }}</span
