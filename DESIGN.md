@@ -111,7 +111,7 @@ type FunctionDefinition =
   visibility, validations, and nested `collection.itemSchema` definitions (including lazy branches),
   and emits a warning with `SchemaLintCode.ImpureFunctionCall` (`IMPURE_FUNCTION_CALL`) per distinct
   impure callee in each expression.
-- `ROUND` uses `{ kind: 'exact', count: 2 }` and requires an integer `digits` argument with
+- `ROUND` takes two or three arguments and requires an integer `digits` argument. Standard precision uses
   `|digits| <= 15`. Out-of-range or non-integer `digits` fail with `EVAL_INVALID_ARGUMENT`.
 - `TODAY()` reads from the engine `clock` and formats `YYYY-MM-DD` in `timeZone` (default `TimeZone.Utc`, `'UTC'`) during evaluation, preventing drift across host time zones.
 - `TODAY()` does not subscribe to wall-clock changes; bind an explicit date input field such as `effectiveDate` for reactive updates.
@@ -120,9 +120,10 @@ type FunctionDefinition =
 - `MIN` and `MAX` accept nested arrays from wildcard paths and skip `null` operands. `CONTAINS`
   accepts `(string, string)` for substring checks and `(array, value)` for membership.
 - The evaluator checks arity once before dispatch, then branches on `mode`.
-- `ROUND` rounds halves away from zero through string and `BigInt` math in both adapters. The
-  evaluator accumulates `SUM`, `AVG`, and `SUM_IF` through the active `NumericAdapter` so fixed
-  decimal totals do not drift above one billion.
+- `ROUND` defaults to rounding halves away from zero. Decimal rules can choose an explicit rounding mode.
+  Exact `SUM`, `AVG`, and `SUM_IF` accumulate with bounded intermediate headroom.
+  Explicit rounding acts on exact quotients and directly rounded square roots. Other square roots
+  use the configured division scale.
 - `evaluateChecked()` wraps every node boundary. Any `NaN` or `Infinity` fails with
   `EVAL_NUMERIC_OVERFLOW`, including inside custom functions.
 

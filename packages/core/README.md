@@ -25,7 +25,7 @@ Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as 
 - Synchronous and asynchronous validation via composed `WtValidation(engine)`, `registerValidator`, and `AsyncValidationService(validation)` with automatic epoch-based cancellation, `getFieldSlice()`, and `getValidationSummary()`
 - `explain(path)` introspection, `exportState()` / `importState()`, atomic `EngineHistory` undo/redo with explicit migration policy, and `applyMigrations` state migration helpers
 - `WtPlugin` lifecycle hooks (`init`, `onCompile`, `deriveCommands`, `afterTransaction`, `onDestroy`) with a read-only engine view
-- Fixed-point arithmetic for `DECIMAL` fields through `ScaledBigIntDecimalAdapter` plus BigInt-backed `roundFixed()` and `roundSignificant()` helpers
+- Bounded exact decimal arithmetic with canonical string inputs and results, plus `roundFixed()` and `roundSignificant()`
 - Lazy `IF`, `COALESCE`, `SUM_IF`, `COUNT_IF`, `ANY`, and `ALL`, plus string and date built-ins
 - `lintSchema(schema, options?)` static schema linter with cycle checks, impure function warnings (`SchemaLintCode.ImpureFunctionCall`), and non-decimal `ROUND` warnings (`SchemaLintCode.NonDecimalRound`)
 
@@ -79,15 +79,16 @@ history.undo(); // restores n to 21 and out to 42
 
 ## Numeric Precision Boundary
 
-- Opt in to decimal arithmetic globally with `defaultPrecision: PrecisionMode.Decimal` in `EngineOptions`, or per field with `precision: PrecisionMode.Decimal`.
-- Decimal rules evaluate through `ScaledBigIntDecimalAdapter` using six decimal places (`EngineLimit.ScaledDecimalPlaces = 6`).
-- Inputs or intermediates exceeding `EngineLimit.MaxDecimalMagnitude` (`1e9`) fail with `ErrorCode.EvalNumericOverflow`.
-- Unannotated rule fields promote to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to decimal (use `precision: PrecisionMode.Standard` to opt out).
-- Wildcard dependency checks scan matching rows independent of declaration order, and empty collections fall back to the nearest concrete collection `itemSchema` before the normalized root template.
-- Because scaled `BigInt` intermediates stay safely below `Number.MAX_SAFE_INTEGER`, returned JavaScript `number` values remain exact to six decimal places across `[-1e9, 1e9]`.
-- Store values needing wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
+- Writable Decimal fields accept decimal strings or `null`. Core normalizes input text with the same grammar as `canonicalDecimal(text, options?)`. Standard fields retain JavaScript number semantics.
+- Decimal calculations use bounded arbitrary-precision coefficients. Configure `EngineOptions.decimal` to choose input digits, scale, intermediate digits, exponent limits, division scale, and rounding mode.
+- Use `DECIMAL(text)` to interpret text as an exact number in Decimal rules. Use `TO_NUMBER(value)` when deliberately converting to a JavaScript number. Use `ROUND(value, scale[, mode])` for an explicit rounding boundary.
+- `SchemaLintCode.UnroundedDecimalDivision` flags calculations that can depend on the configured division scale.
+- Call `migrateLegacyDecimalState(snapshot, targetSchema, options?)` before importing a snapshot from 0.1 with legacy numeric inputs.
 
 ## Validation
+
+Read current calculation readiness with `validation.getValidationStatus(paths?)`. It includes pending work, invalid edits, evaluation errors, and missing scoped fields. Use `subscribeToValidationStatus(listener)` for updates and `getValidationSummary()` for submit-time validation.
+
 
 Compose `WtValidation` around any `WtEngine` when your schema includes `validations`:
 

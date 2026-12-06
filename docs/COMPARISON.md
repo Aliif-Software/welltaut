@@ -11,7 +11,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 | Incremental dependency graph | Yes (O(\|affected\|) reverse-edge DAG) | No (caller orchestrates) | No (caller orchestrates) | Yes (cell dependency graph) | Manual watch/effect wiring |
 | Transactional rollback and `preview()` | Yes (nested savepoints and dry-run) | No | No | Undo/redo stack | No |
 | Conditional visibility (`omit` / `preserve` / `reset`) | Built-in with incremental diffs | No | No | No | Manual UI code |
-| Fixed-point decimal mode | Yes (`BigInt` 6dp `ScaledBigIntDecimalAdapter`) | IEEE-754 only | IEEE-754 only | IEEE-754 | IEEE-754 |
+| Exact decimal mode | Yes (bounded decimal arithmetic and canonical strings) | IEEE-754 only | IEEE-754 only | IEEE-754 | IEEE-754 |
 | Injectable `clock`, `timeZone`, `idGenerator` | Yes (replay deterministic) | No | No | Limited | No |
 | Runtime dependencies | Zero | Zero | Zero | Multiple | Framework-bound |
 | Runs on edge workers without Node polyfills | Yes | Yes | Yes | Heavy footprint | Browser/SSR UI only |

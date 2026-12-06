@@ -29,7 +29,7 @@ jobs:
               --commit "$COMMIT_SHA" \
               --workflow "CI" \
               --json status,conclusion \
-              --jq 'if any(.[]; .status == "completed" and .conclusion == "success") then "success" elif any(.[]; .status == "completed") then "failed" else "pending" end' \
+              --jq 'if any(.[]; .status == "completed" and .conclusion == "success") then "success" elif length == 0 or any(.[]; .status != "completed") then "pending" else "failed" end' \
               2>/dev/null || echo "pending")
             echo "CI status (attempt $attempt): $result"
             if [ "$result" = "success" ]; then

@@ -43,7 +43,7 @@ const DEMO_VERSION_SOURCES = [
     label: 'apps/react/invoice-demo/src/App.tsx',
   },
 ];
-const STALE_PRERELEASE_PATTERN = /\b\d+\.\d+\.\d+-(?:beta|rc)\.\d+\b/g;
+const STALE_PRERELEASE_PATTERN = /\b\d+\.\d+\.\d+-(?:alpha|beta|rc)\.\d+\b/g;
 const BUNDLE_SIZE_TARGETS = [
   { label: '@welltaut/core (ESM)', relPath: 'packages/core/dist/index.mjs' },
   { label: '@welltaut/core (CJS)', relPath: 'packages/core/dist/index.js' },
@@ -117,7 +117,7 @@ function resolveExpectedPublishTag(version) {
   if (version.includes('-rc.')) {
     return 'rc';
   }
-  return 'next';
+  return /^0\.1\.\d+-alpha\./.test(version) ? 'next-0.1' : 'next';
 }
 
 function walkTsFiles(dir) {
@@ -367,6 +367,10 @@ async function verifyAngularPartialIvyArtifacts(angularDir) {
 async function verifyEdgeDecimalArtifact() {
   try {
     const workerPath = path.join(root, 'apps/edge/rules-api/dist/index.mjs');
+    if (!fs.existsSync(workerPath)) {
+      errors.push('Missing Edge Worker bundle. Run pnpm --filter @welltaut/edge-rules-api run build.');
+      return;
+    }
     const { default: worker } = await import(pathToFileURL(workerPath).href);
     const response = await worker.request('/evaluate', {
       method: 'POST',
@@ -386,7 +390,7 @@ async function verifyEdgeDecimalArtifact() {
       response.status !== 200 ||
       result.values?.['items[0].lineTotal'] !== '400000000000000000005'
     ) {
-      errors.push('Edge Worker exact decimal response failed');
+      errors.push(`Edge Worker exact decimal response failed (HTTP ${response.status}): ${JSON.stringify(result)}`);
     }
   } catch (error) {
     errors.push(

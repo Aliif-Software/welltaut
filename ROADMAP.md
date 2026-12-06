@@ -15,6 +15,10 @@ Issues and pull requests are welcome.
 - Headless `@welltaut/react` and partial-Ivy `@welltaut/angular` Signal Forms adapters, shared
   invoice reference demos, and Cloudflare Workers Hono reference API (`apps/edge/rules-api`).
 
+## `0.2.0` Alpha
+
+- Decimal fields use canonical string values and bounded exact arithmetic. The alpha includes explicit migration for legacy snapshots.
+
 ## Post `0.1.0` Candidates
 
 - **Pre-resolved wildcard arrays:** Pass concrete collection arrays directly into wildcard aggregate
@@ -23,9 +27,6 @@ Issues and pull requests are welcome.
 - **Hybrid delta-based `EngineHistory`:** Record compact value deltas for value-only commits while
   falling back to full snapshots on structural changes, cutting memory and undo cost on very large
   schemas.
-- **Wider exact decimal and `BigInt` support (`0.2.0`):** Explore canonical string wire values with
-  bounded internal `BigInt` arithmetic for domains requiring magnitude beyond `1e9` or scale beyond
-  six decimal places.
 - **Community regression fixtures:** Expand real-world domain schemas (tax-tiered invoices, mortgage
   schedules, multi-step conditional forms) alongside `fast-check` property suites.
 

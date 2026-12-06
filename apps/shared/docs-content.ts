@@ -338,7 +338,7 @@ unsubscribe();`,
           rows: [
             ['ABS', '1', 'Absolute value'],
             ['MIN / MAX', '1+', 'Minimum or maximum; supports collection wildcards'],
-            ['ROUND', '2', 'Round to an integer digit count between -15 and 15'],
+            ['ROUND', '2 to 3', 'Round at an explicit scale. Decimal rules accept an optional rounding mode'],
             ['SUM / COUNT / AVG', '1+', 'Aggregate arguments or a collection wildcard'],
             ['IF', '3', 'Lazy conditional branch IF(condition, whenTrue, whenFalse)'],
             ['COALESCE / IS_NULL', '1+ / 1', 'First non-null value and null check'],
@@ -378,7 +378,7 @@ unsubscribe();`,
       {
         title: 'Precision and rounding',
         paragraphs: [
-          'Fields configured with decimal precision evaluate through ScaledBigIntDecimalAdapter with six decimal places of BigInt intermediate arithmetic. For deterministic UI formatting or application calculations outside rules, core exports exact BigInt rounding helpers that avoid IEEE-754 binary drift.',
+          'Decimal fields accept canonicalizable strings and expose canonical strings. Set EngineOptions.decimal to bound precision and choose the division scale and rounding mode. Use DECIMAL(text) to parse exact numbers in a rule, TO_NUMBER(value) for explicit number conversion, and roundFixed() for display.',
         ],
         bullets: [
           'roundFixed(value, fractionDigits, mode?): rounds a number or decimal string to exact fixed fractional places.',
@@ -399,7 +399,7 @@ roundSignificant(1234.56, 3); // '1230'`,
         ],
         bullets: [
           'validateAll(), validateField(path), validateFieldValue(path, value), validatePaths(paths), and validateSubtree(prefix): run synchronous validation checks.',
-          'getValidationResults() and getValidationSummary(): inspect merged sync and async results, or await pending async validators before submit.',
+          'getValidationStatus(paths?) reports live readiness and pending work. Use getValidationSummary() to wait for pending validators before submit.',
           'getValidationState(path) and getFieldSlice(path): read cached per-field state and validation slices.',
           'subscribeToValidations(listener): react to sync and async validation changes.',
           'AsyncValidationService: debounced async validators with AbortController cancellation, execution timeoutMs enforcement (default 5000ms), and automatic epoch invalidation.',
@@ -634,14 +634,14 @@ export class OrderFormComponent {
         bullets: [
           'selectValue(), selectNumber(), selectString(), and selectBoolean(): reactive selectors bound to field paths.',
           'selectFieldSlice(path): O(1) field-scoped Signal backed by core getFieldSlice() with Object.is equality.',
-          'getUiSchema(), resolveUiField(path), getValidationResults(), and getValidationSummary(): authoring UI metadata and merged validation access directly on WtEngineService.',
+          'getUiSchema(), resolveUiField(path), selectValidationStatus(), and getValidationSummary(): authoring UI metadata and merged validation access directly on WtEngineService.',
           'collectionRowKeys(collectionPath): cached Signal of stable row keys for @for tracking.',
           'rowKeyAt(collectionPath, index) and fieldPathForRowKey(collectionPath, rowKey, prop): map row keys to field paths.',
           'removeByKey(collectionPath, rowKey) and clearCollection(collectionPath): transactional row mutations.',
           'registerFunction(), registerValidator(), registerPlugin(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), and provideWtTextResolver(): modular domain and i18n extension hooks.',
           'WtFormService.schemaVersion: reactive signal incremented whenever the form recompiles or re-initializes.',
         ],
-        code: `readonly subtotal = this.engine.selectNumber('subtotal');
+        code: `readonly subtotal = this.engine.selectString('subtotal');
 readonly customer = this.engine.selectString('customerName');
 readonly itemKeys = this.engine.collectionRowKeys('items');
 
@@ -840,7 +840,7 @@ const history = useWtHistory(wt.engine);
             ],
             [
               'WtValidation',
-              'Composed validation runtime for any WtEngine with sync/async merging, validatePaths(), validateSubtree(), getFieldSlice(), getValidationResults(), and getValidationSummary()',
+              'Composed validation runtime for any WtEngine with sync/async merging, validatePaths(), validateSubtree(), getFieldSlice(), getValidationStatus(), and getValidationSummary()',
             ],
             ['WtProtocolError', 'Typed protocol error thrown with a documented ErrorCode'],
             [
@@ -873,7 +873,7 @@ const history = useWtHistory(wt.engine);
         },
         bullets: [
           'Services: WtEngineService, WtFormService, WtHistoryService (supports headless new WtHistoryService(engineService)), WtFieldRegistryService.',
-          'Engine helpers: registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), getValidationResults(), getValidationSummary(), collectionRowKeys(), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
+          'Engine helpers: registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), selectValidationStatus(), getValidationSummary(), collectionRowKeys(), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
           'Components and directives: WtFormComponent, WtNodeComponent, WtFieldComponent, WtFieldShellComponent, WtCollectionComponent, WtVisibilityDirective.',
           'Providers and tokens: provideWtForm(), provideWtEngine(schema, options), provideWtEngineOptions(engineOptions), provideWtHistory(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), provideWtTextResolver(), WT_SCHEMA, WT_COMPILE_OPTIONS, WT_ENGINE_OPTIONS, WT_FUNCTIONS, WT_VALIDATORS, WT_PLUGINS, WT_TEXT_RESOLVER, provideWtFieldRenderers().',
         ],
@@ -893,7 +893,7 @@ const history = useWtHistory(wt.engine);
           rows: [
             ['ABS', '1', 'Absolute value'],
             ['MIN / MAX', '1+', 'Minimum or maximum, including collection wildcards'],
-            ['ROUND', '2', 'Round to an integer digit count between -15 and 15'],
+            ['ROUND', '2 to 3', 'Round at an explicit scale. Decimal rules accept an optional rounding mode'],
             ['SUM / COUNT / AVG', '1+', 'Aggregate arguments or a collection wildcard'],
             ['IF', '3', 'Lazy conditional branch'],
             ['COALESCE / IS_NULL', '1+ / 1', 'First non-null value and null check'],

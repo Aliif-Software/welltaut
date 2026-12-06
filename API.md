@@ -120,6 +120,8 @@ class WtValidation {
   setAsyncValidationSource(source: AsyncValidationSource | null): void
   clearAsyncValidationSource(source: AsyncValidationSource): void
   getValidationResults(): readonly ValidationResult[]
+  getValidationStatus(paths?: readonly string[]): ValidationStatus
+  subscribeToValidationStatus(listener: () => void): () => void
   getValidationSummary(): Promise<ValidationSummary>
   getValidationState(path: string): ValidationResult | undefined
   getFieldSlice(path: string): FieldSlice
@@ -201,6 +203,7 @@ function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintRe
 - Performs static analysis on a `WtSchema` without engine compilation across rules, visibility, validations, and nested `collection.itemSchema` definitions (including lazy branches such as `IF` and `COALESCE`).
 - Checks empty rules, syntax errors, undefined dependencies, value and visibility cycles (including wildcard cycles), and unused computed fields.
 - Emits `SchemaLintCode.ImpureFunctionCall` warnings for `TODAY()` or custom `pure: false` functions (deduplicated per function name in each expression AST).
+- Emits `SchemaLintCode.UnroundedDecimalDivision` when an exact rule can depend on the configured division scale.
 - Emits `SchemaLintCode.NonDecimalRound` warnings when `ROUND(...)` runs on non-decimal rules (`field.precision ?? options?.defaultPrecision !== PrecisionMode.Decimal`).
 - Emits `SchemaLintCode.RedundantFieldValue` warnings when a field defines both `value` and `rule`, and `SchemaLintCode.InvalidCollectionField` errors when a `collection` field defines `value` or `rule`.
 - When `options.registry` is omitted, resolves functions against `FunctionRegistry.createWithBuiltins()` and does not see custom engine functions.
@@ -408,7 +411,8 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 |----------|-------|-------------|
 | `ABS` | 1 | Absolute value |
 | `MIN` / `MAX` | Variadic (1+) | Minimum or maximum numeric value across arguments or collection wildcards. `null` operands are skipped and an all-null set returns `null` |
-| `ROUND` | 2 | Round a number to an integer digit count between `-15` and `15`, with halves away from zero |
+| `ROUND` | 2 or 3 | Round at the requested scale. Decimal rules accept an optional rounding mode |
+| `DECIMAL` / `TO_NUMBER` | 1, 1 | Parse a decimal string in an exact rule or explicitly convert a decimal to a JavaScript number |
 | `SUM` / `COUNT` / `AVG` | Variadic (1+) | Sum, count, or average across arguments or collection wildcards. `null` operands are skipped |
 | `IF` | 3 | Lazy conditional branch `IF(condition, whenTrue, whenFalse)`. Both `IF` and ternary `cond ? a : b` require a boolean condition (`EVAL_TYPE_MISMATCH` otherwise) |
 | `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
@@ -489,6 +493,8 @@ class WtEngineService {
   selectBoolean(path: WtPathSource, fallback?: boolean): Signal<boolean>;
   selectFieldSlice(path: WtPathSource): Signal<FieldSlice>;
   getValidationResults(): readonly ValidationResult[];
+  getValidationStatus(paths?: readonly string[]): ValidationStatus | null;
+  selectValidationStatus(paths?: readonly string[] | (() => readonly string[])): Signal<ValidationStatus | null>;
   getValidationSummary(): Promise<ValidationSummary> | null;
   getEngine(): WtEngine | null;
   getValidation(): WtValidation | null;

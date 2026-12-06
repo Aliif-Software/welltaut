@@ -20,7 +20,7 @@ It executes the shared invoice schema in `apps/shared/invoice-schema.ts`, the sa
     { "description": "Implementation", "quantity": 5, "unitPrice": "100" }
   ],
   "inputs": {
-    "discountRate": 0.1
+    "discountRate": "0.1"
   },
   "clock": 1773576000000,
   "timeZone": "UTC",
