@@ -364,6 +364,37 @@ async function verifyAngularPartialIvyArtifacts(angularDir) {
   }
 }
 
+async function verifyEdgeDecimalArtifact() {
+  try {
+    const workerPath = path.join(root, 'apps/edge/rules-api/dist/index.mjs');
+    const { default: worker } = await import(pathToFileURL(workerPath).href);
+    const response = await worker.request('/evaluate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        items: [
+          {
+            description: 'Exact consumer check',
+            quantity: 4,
+            unitPrice: '100000000000000000001.25',
+          },
+        ],
+      }),
+    });
+    const result = await response.json();
+    if (
+      response.status !== 200 ||
+      result.values?.['items[0].lineTotal'] !== '400000000000000000005'
+    ) {
+      errors.push('Edge Worker exact decimal response failed');
+    }
+  } catch (error) {
+    errors.push(
+      `Edge Worker smoke check failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 const rootPkgPath = path.join(root, 'package.json');
 if (!fs.existsSync(rootPkgPath)) {
   errors.push(`Missing ${rootPkgPath}`);
@@ -460,6 +491,7 @@ for (const pkg of PACKAGES) {
 }
 
 await verifyAngularPartialIvyArtifacts(path.join(root, 'packages', 'angular'));
+await verifyEdgeDecimalArtifact();
 verifyDocumentVersions(TARGET_VERSION);
 
 // Strict zero-framework boundary check in packages/core/src

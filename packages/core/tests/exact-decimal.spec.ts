@@ -91,6 +91,28 @@ describe('exact decimal engine', () => {
     expect(engine.getBlackboard().get('valuation')).toMatchObject({ value: '9.8' });
   });
 
+  it.each([0, 2, 3])(
+    'uses portable estate formulas above the legacy ceiling at scale %d',
+    (scale) => {
+      const engine = new WtEngine();
+      engine.compile({
+        assets: { collection: { itemSchema: { amount: { precision } } } },
+        digits: { value: scale, precision: PrecisionMode.Standard },
+        debt: { value: '0.12', precision },
+        requested: { value: '8000000000000.01', precision },
+        gross: { rule: `${FunctionName.Sum}(assets[*].amount)` },
+        net: { rule: `${FunctionName.Round}(gross - debt, digits)` },
+        consentRequired: { rule: 'net > 0 && requested * 3 > net' },
+      });
+      for (let i = 0; i < 3; i++) engine.appendItem('assets', { amount: '8000000000000' });
+      expect(engine.getBlackboard().get('gross')).toMatchObject({ value: '24000000000000' });
+      expect(engine.getBlackboard().get('net')).toMatchObject({
+        value: scale === 0 ? '24000000000000' : '23999999999999.88',
+      });
+      expect(engine.getBlackboard().get('consentRequired')).toMatchObject({ value: true });
+    },
+  );
+
   it('normalizes writes before history comparison and rejects invalid batches atomically', () => {
     const engine = new WtEngine();
     engine.compile({ cash: { precision, value: '100.00' }, note: { value: 'original' } });
