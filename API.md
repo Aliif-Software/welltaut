@@ -122,6 +122,9 @@ class WtValidation {
   getValidationResults(): readonly ValidationResult[]
   getValidationStatus(paths?: readonly string[]): ValidationStatus
   subscribeToValidationStatus(listener: () => void): () => void
+  getValidationStatusRevision(): number
+  setDraftError(path: string, message: string | undefined): void
+  getDraftResetRevision(path: string): number
   getValidationSummary(): Promise<ValidationSummary>
   getValidationState(path: string): ValidationResult | undefined
   getFieldSlice(path: string): FieldSlice
@@ -323,7 +326,8 @@ interface ChangeSet {
   changes: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
   deletedPaths: string[];
-  visibilityChanges: Record<string, boolean>;
+  visibilityChanges: Record<string, boolean>
+  visibilityErrorChanges?: Record<string, EvalError | null>;
 }
 
 interface EvaluationTraceEvent {
@@ -602,6 +606,10 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - Pass `textResolver?: WtTextResolver` to `<WtForm>` or `<WtField>` for reactive localization of labels, hints, validation messages, and option labels.
 - Import `@welltaut/react/styles.css` for `--wt-*` design tokens. Components fall back to CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) with zero inline color literals.
 - `<WtNode path="..." labels={{ add, remove }} />` renders objects, collections, and leaf fields recursively (`labels` defaults to `Add` and `Remove`).
+- `useWtValidationStatus(source?, paths?)` subscribes to current readiness. Pass a `WtValidation`, a
+  `useWtEngine()` result, or omit the source inside a `WtForm`. Specify the inputs and outputs
+  that participate in a calculation to scope the status.
+
 - `useWtEngine(schema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose `engine`, `validation`, `registerFunction()`, `registerValidator()`, and `registerPlugin()`.
 - `useWtEngine()` records successful adapter-managed registrations (`UseWtEngineOptions`, `registerFunction()`, `registerValidator()`, `registerPlugin()`, and imperative `compile(schema, options)`) in a single owner-level extension registry, replaying them automatically across atomic `engineOptions` replacements and React 19 `<Activity mode="hidden">` restorations.
 - Registered functions and plugins are persistent for the hook owner lifetime. Omitting `functions` or `plugins` on later renders does not unregister them or bypass the `WtPluginFactory` guard on `engineOptions` replacement or `<Activity>` restoration.

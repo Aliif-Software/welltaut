@@ -317,6 +317,24 @@ describe('WtFieldComponent', () => {
     harness.destroy();
   });
 
+  it('updates scoped readiness when a draft is rejected and on engine teardown', () => {
+    const harness = createFieldTestHarness(
+      {
+        version: '1',
+        fields: { amount: { type: WtFieldType.Number, value: 1 } },
+      },
+      'amount',
+    );
+    const status = harness.engineService.selectValidationStatus(['amount']);
+    expect(status()?.ready).toBe(true);
+    harness.engineService.setDraftError('amount', 'Invalid draft');
+    expect(status()?.issues).toMatchObject([{ kind: 'invalid', path: 'amount' }]);
+    harness.engineService.setDraftError('amount', undefined);
+    expect(status()?.ready).toBe(true);
+    harness.destroy();
+    expect(status()).toBeNull();
+  });
+
   it('should gate WtFormComponent.onSubmit() on ValidationSummary.ready and emit valueChange and statusChange', async () => {
     const scope = createFormScope();
     const formComp = runInInjectionContext(scope.injector, () => new WtFormComponent());

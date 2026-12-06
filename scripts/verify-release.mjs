@@ -111,13 +111,8 @@ function resolveExpectedPublishTag(version) {
   if (!version.includes('-')) {
     return 'latest';
   }
-  if (version.includes('-beta.')) {
-    return 'beta';
-  }
-  if (version.includes('-rc.')) {
-    return 'rc';
-  }
-  return /^0\.1\.\d+-alpha\./.test(version) ? 'next-0.1' : 'next';
+  const tag = version.includes('-beta.') ? 'beta' : version.includes('-rc.') ? 'rc' : 'next';
+  return /^0\.1\.[1-9]\d*-/.test(version) ? `${tag}-0.1` : tag;
 }
 
 function walkTsFiles(dir) {

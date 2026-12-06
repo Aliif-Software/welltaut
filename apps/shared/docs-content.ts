@@ -805,7 +805,7 @@ const history = useWtHistory(wt.engine);
       {
         title: 'Validation',
         paragraphs: [
-          'wt.validations contains merged synchronous and resolved async ValidationResult items; a result is valid when errors is empty. For submit handlers with async validators or computation error gating, await wt.validation.getValidationSummary() to inspect { valid, ready, results, errorsByPath, evaluationErrors }.',
+          'useWtValidationStatus(wt, paths?) subscribes to calculation or form readiness. wt.validations contains merged synchronous and resolved async ValidationResult items; a result is valid when errors is empty. For submit handlers with async validators or computation error gating, await wt.validation.getValidationSummary() to inspect { valid, ready, results, errorsByPath, evaluationErrors }.',
         ],
         bullets: [
           'visibility is a map of path to boolean from wt.visibility.',

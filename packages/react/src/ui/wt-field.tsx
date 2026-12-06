@@ -1,4 +1,4 @@
-import { ValidationRuleName, type WtEngine } from '@welltaut/core';
+import { InvalidNumericDraftMessage, ValidationRuleName, type WtEngine } from '@welltaut/core';
 import { useCallback, useId, useState, useSyncExternalStore, type ComponentType } from 'react';
 
 import { useWtEngineSubscription, type UseWtEngineResult } from '../use-wt-engine';
@@ -176,6 +176,7 @@ export function WtField({
     readonly path: string;
     readonly engine: WtEngine;
     readonly draftResetRevision: number;
+    readonly nativeInputRevision: number;
     readonly visible: boolean;
     readonly value: typeof field.value;
     readonly interacted: boolean;
@@ -184,6 +185,7 @@ export function WtField({
     path,
     engine: rawEngine,
     draftResetRevision,
+    nativeInputRevision: 0,
     visible: field.visible,
     value: field.value,
     interacted: false,
@@ -192,6 +194,7 @@ export function WtField({
 
   let interacted = localState.interacted;
   let rawDraft = localState.rawDraft;
+  let nativeInputRevision = localState.nativeInputRevision;
   if (
     localState.path !== path ||
     localState.engine !== rawEngine ||
@@ -200,10 +203,12 @@ export function WtField({
   ) {
     interacted = false;
     rawDraft = null;
+    nativeInputRevision += 1;
     setLocalState({
       path,
       engine: rawEngine,
       draftResetRevision,
+      nativeInputRevision,
       visible: field.visible,
       value: field.value,
       interacted: false,
@@ -224,6 +229,7 @@ export function WtField({
       path,
       engine: rawEngine,
       draftResetRevision,
+      nativeInputRevision,
       visible: field.visible,
       value: field.value,
       interacted,
@@ -407,8 +413,18 @@ export function WtField({
       {...common}
       type={type}
       value={field.value}
-      onValueChange={field.setValue}
+      onValueChange={(value) => {
+        if (type !== 'number' || !Object.is(value, field.value)) field.setValue(value);
+      }}
       rawDraft={rawDraft}
+      draftResetRevision={nativeInputRevision}
+      nativeDraftInvalid={
+        field.validation?.errors.some(({ rule }) => rule === ValidationRuleName.Draft) ?? false
+      }
+      draftErrorMessage={
+        (uiField && textResolver?.error?.(InvalidNumericDraftMessage, path, uiField)) ||
+        InvalidNumericDraftMessage
+      }
       onRawDraftChange={setRawDraft}
       onDraftError={onDraftError}
       onInteract={onInteract}

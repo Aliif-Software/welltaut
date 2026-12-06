@@ -623,6 +623,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     let completedTrace: ActiveTransactionTrace | null = null;
     let hasChanges = false;
     let resetPaths: ReadonlySet<string> | undefined;
+    let unchangedWrites: ReadonlySet<string> | undefined;
     try {
       if (isOutermost) {
         this.txDerivedCommandCount = 0;
@@ -658,7 +659,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
             (path) => this.resolveFieldVisibilityLive(path),
           )
         : null;
-      if (isOutermost) resetPaths = this.transactionCoordinator.getResetPaths();
+      if (isOutermost) {
+        resetPaths = this.transactionCoordinator.getResetPaths();
+        unchangedWrites = this.transactionCoordinator.getUnchangedWrites();
+      }
       const changeSet = this.transactionCoordinator.commit();
       this.frameManager.popFrame();
 
@@ -736,11 +740,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         }
       }
       if (hasChanges) {
-        this.emit(committedChangeSet, resetPaths);
+        this.emit(committedChangeSet, resetPaths, unchangedWrites);
       } else {
         for (const observer of Array.from(this.lifecycleObservers)) {
           try {
-            observer.onAfterSilentCommit?.(committedChangeSet, resetPaths);
+            observer.onAfterSilentCommit?.(committedChangeSet, resetPaths, unchangedWrites);
           } catch (error) {
             safeLogError(this.logger, 'Lifecycle observer onAfterSilentCommit error:', error);
           }
@@ -959,6 +963,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   private applySetValueCommand(command: SetValueCommand): void {
     if (this.isNoOpSetValue(command)) {
+      this.transactionCoordinator.recordUnchangedWrite(command.path);
       if (this.activeTrace !== null) {
         this.activeTrace.triggeredPaths.add(command.path);
         this.activeTrace.skippedNoOpCount += 1;
@@ -1312,10 +1317,14 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     return this.removeItem(collectionPath, concreteIndex);
   }
 
-  private emit(changeSet: ChangeSet, resetPaths?: ReadonlySet<string>): void {
+  private emit(
+    changeSet: ChangeSet,
+    resetPaths?: ReadonlySet<string>,
+    unchangedWrites?: ReadonlySet<string>,
+  ): void {
     for (const observer of Array.from(this.lifecycleObservers)) {
       try {
-        observer.onBeforeEmit?.(changeSet, resetPaths);
+        observer.onBeforeEmit?.(changeSet, resetPaths, unchangedWrites);
       } catch (error) {
         safeLogError(this.logger, 'Lifecycle observer onBeforeEmit error:', error);
       }

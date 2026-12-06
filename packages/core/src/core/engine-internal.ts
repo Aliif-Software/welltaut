@@ -29,8 +29,16 @@ export interface EngineLifecycleObserver {
   onSchemaRestored?(schema: Readonly<WtSchema>): void;
   onRollback?(): void;
   onAfterImportCommit?(): void;
-  onBeforeEmit?(changeSet: ChangeSet, resetPaths?: ReadonlySet<string>): void;
-  onAfterSilentCommit?(changeSet: ChangeSet, resetPaths?: ReadonlySet<string>): void;
+  onBeforeEmit?(
+    changeSet: ChangeSet,
+    resetPaths?: ReadonlySet<string>,
+    unchangedWrites?: ReadonlySet<string>,
+  ): void;
+  onAfterSilentCommit?(
+    changeSet: ChangeSet,
+    resetPaths?: ReadonlySet<string>,
+    unchangedWrites?: ReadonlySet<string>,
+  ): void;
   onDestroy?(): void;
 }
 

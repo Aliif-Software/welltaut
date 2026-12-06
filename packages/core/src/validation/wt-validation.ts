@@ -260,7 +260,6 @@ export class WtValidation {
         this.syncResultCache.delete(path);
         this.impureValidationPaths.delete(path);
         this.fieldSliceCache.delete(path);
-        this.draftResetRevisions.delete(path);
         this.pendingDirtyPaths.delete(path);
         this.pendingCandidatePaths.delete(path);
         if (hadRules) {
@@ -289,16 +288,23 @@ export class WtValidation {
         this.hasPendingValidationChange ||= hadDraftErrors || hadResolvedResults;
         this.withoutStatusNotifications(() => source?.cancelAllPending?.());
       },
-      onBeforeEmit: (changeSet, resetPaths) => {
+      onBeforeEmit: (changeSet, resetPaths, unchangedWrites) => {
         this.hasPendingValidationChange = false;
         this.resetDrafts(resetPaths);
         this.resetDrafts(this.pendingCandidatePaths);
+        this.resetRejectedWrites(unchangedWrites);
+        const schema = this.host.getReadonlySchema();
+        for (const path of changeSet.deletedPaths) {
+          this.draftErrors.delete(path);
+          if (Object.hasOwn(schema, path))
+            this.draftResetRevisions.set(path, this.statusRevision + 1);
+          else this.draftResetRevisions.delete(path);
+        }
         if (this.draftErrors.size > 0) {
           for (const path of this.draftErrors.keys()) {
             if (
               Object.hasOwn(changeSet.changes, path) ||
               Object.hasOwn(changeSet.errors, path) ||
-              changeSet.deletedPaths.includes(path) ||
               changeSet.visibilityChanges[path] === false
             ) {
               this.draftErrors.delete(path);
@@ -312,18 +318,20 @@ export class WtValidation {
         this.runValidations();
         this.notifyValidationStatusListeners();
       },
-      onAfterSilentCommit: (changeSet, resetPaths) => {
+      onAfterSilentCommit: (changeSet, resetPaths, unchangedWrites) => {
         const statusChanged =
           this.allDraftsResetAt > this.statusRevision ||
           (resetPaths?.size ?? 0) > 0 ||
           this.pendingCandidatePaths.size > 0;
         const hadResetDraftError = this.resetDrafts(resetPaths);
         const hadMetadataDraftError = this.resetDrafts(this.pendingCandidatePaths);
+        const hadRejectedWrite = this.resetRejectedWrites(unchangedWrites);
         const refreshedCount = this.refreshDirtyValidations(changeSet);
         const resultsChanged =
           this.hasPendingValidationChange ||
           hadResetDraftError ||
           hadMetadataDraftError ||
+          hadRejectedWrite ||
           refreshedCount > 0;
         this.hasPendingValidationChange = false;
         if (resultsChanged) this.runValidations();
@@ -451,6 +459,7 @@ export class WtValidation {
   }
 
   private collectValidationResults(paths?: ReadonlySet<string>): readonly ValidationResult[] {
+    if (this.disposed) return Object.freeze([]);
     const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
     const byPath = new Map<string, ValidationResult>();
     const schema = paths && this.engine.isCompiled() ? this.host.getReadonlySchema() : undefined;
@@ -571,7 +580,7 @@ export class WtValidation {
       }
     }
     const evaluationErrors: Record<string, Readonly<EvalError>> = {};
-    if (this.engine.isCompiled()) {
+    if (!this.disposed && this.engine.isCompiled()) {
       if (paths) {
         for (const path of paths) {
           const error = this.getEvaluationError(path);
@@ -630,6 +639,17 @@ export class WtValidation {
     return removedError;
   }
 
+  private resetRejectedWrites(paths?: ReadonlySet<string>): boolean {
+    if (this.draftErrors.size === 0) return false;
+    let reset = false;
+    for (const path of paths ?? []) {
+      if (!this.draftErrors.delete(path)) continue;
+      this.draftResetRevisions.set(path, this.statusRevision + 1);
+      reset = true;
+    }
+    return reset;
+  }
+
   private withoutStatusNotifications<T>(action: () => T): T {
     const previous = this.suppressStatusNotifications;
     this.suppressStatusNotifications = true;
@@ -642,6 +662,7 @@ export class WtValidation {
 
   /** Report rejected edit text without changing the committed engine value or history. */
   setDraftError(path: string, message: string | undefined): void {
+    if (this.disposed) return;
     if (message === undefined) {
       if (!this.draftErrors.delete(path)) return;
     } else {
@@ -702,8 +723,8 @@ export class WtValidation {
    * field's value, visibility, and merged sync+async validation state.
    */
   getFieldSlice(path: string): FieldSlice {
-    const compiled = this.engine.isCompiled();
-    const node = this.host.getRawBlackboardNode(path);
+    const compiled = !this.disposed && this.engine.isCompiled();
+    const node = this.disposed ? undefined : this.host.getRawBlackboardNode(path);
     const value = node?.kind === 'value' ? node.value : undefined;
     const visible = compiled ? this.engine.isFieldVisible(path) : true;
     const validation = compiled ? this.getMergedFieldValidation(path) : undefined;

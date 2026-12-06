@@ -22,6 +22,7 @@ import { WtSelectField } from '../src/ui/wt-select-field';
 import { WtTextareaField } from '../src/ui/wt-textarea-field';
 import { useWtEngine } from '../src/use-wt-engine';
 import { useWtField } from '../src/use-wt-field';
+import { useWtValidationStatus } from '../src/use-wt-validation-status';
 
 afterEach(cleanup);
 
@@ -48,6 +49,37 @@ it('updates a bare React field when a visibility diagnostic changes', () => {
     engine.dispatch({ type: CommandType.SetValue, path: 'divisor', payload: -1 });
   });
   expect(screen.getByText('clear')).toBeTruthy();
+});
+
+it('recovers a native badInput draft when an input event keeps the reported value empty', async () => {
+  const submit = vi.fn();
+  function Status() {
+    const status = useWtValidationStatus(undefined, ['amount']);
+    return <output>{status.ready ? 'Ready' : 'Blocked'}</output>;
+  }
+  render(
+    <WtForm
+      schema={{ version: '1', fields: { amount: { type: 'number', value: null } } }}
+      onValidSubmit={submit}
+    >
+      <WtField path="amount" label="Amount" />
+      <Status />
+      <button type="submit">Submit</button>
+    </WtForm>,
+  );
+  const input = screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Amount' });
+  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
+  fireEvent.input(input);
+  expect(screen.getByText('Blocked')).toBeTruthy();
+  expect(screen.getByText('Enter a valid number')).toBeTruthy();
+  fireEvent.blur(input);
+  expect(screen.getByText('Blocked')).toBeTruthy();
+  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } });
+  fireEvent.input(input);
+  expect(screen.getByText('Ready')).toBeTruthy();
+  expect(screen.queryByText('Enter a valid number')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
 });
 
 describe('WtInputField', () => {

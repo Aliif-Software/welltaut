@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   OnChanges,
   OnDestroy,
   OnInit,
@@ -9,6 +10,7 @@ import {
   input,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { FormRoot } from '@angular/forms/signals';
 import { type ValidationSummary, ValidationRuleName } from '@welltaut/core';
@@ -44,6 +46,7 @@ export interface WtRootNodeEntry {
   template: `
     @if (form(); as activeForm) {
       <form
+        #formElement
         [formRoot]="activeForm"
         (submit)="onSubmit($event)"
         novalidate
@@ -77,6 +80,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
   private readonly engineService = inject(WtEngineService);
   private readonly formService = inject(WtFormService);
   private readonly activeForm = signal<WtSignalForm | null>(null);
+  private readonly formElement = viewChild<ElementRef<HTMLFormElement>>('formElement');
   private lastCompiledSchema: NgWtSchema | null = null;
   private lastEmittedValue: WtFormModel | undefined;
   private lastEmittedStatus: WtFormStatus | undefined;
@@ -188,7 +192,9 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
     ) {
       return;
     }
-    const form = event?.currentTarget as HTMLFormElement | null | undefined;
+    const form =
+      (event?.currentTarget as HTMLFormElement | null | undefined) ??
+      this.formElement()?.nativeElement;
     this.submitting = true;
     const engineBefore = this.engineService.getEngine();
     const revisionBefore = engineBefore?.getSchemaRevision();
@@ -207,14 +213,16 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
       ) {
         return;
       }
-      const invalidDraftPath = summary.results.find(({ errors }) =>
-        errors.some(({ rule }) => rule === ValidationRuleName.Draft),
-      )?.path;
-      if (invalidDraftPath) {
-        this.formService.getField(invalidDraftPath)?.().markAsTouched();
+      const invalidDraftPaths = new Set(
+        summary.results
+          .filter(({ errors }) => errors.some(({ rule }) => rule === ValidationRuleName.Draft))
+          .map(({ path }) => path),
+      );
+      for (const path of invalidDraftPaths) this.formService.getField(path)?.().markAsTouched();
+      if (invalidDraftPaths.size > 0 && form) {
         const control = Array.from(
-          form?.querySelectorAll<HTMLInputElement>('input[data-wt-field]') ?? [],
-        ).find((input) => input.dataset['wtField'] === invalidDraftPath);
+          form.querySelectorAll<HTMLInputElement>('input[data-wt-field]'),
+        ).find((input) => invalidDraftPaths.has(input.dataset['wtField'] ?? '') && !input.disabled);
         control?.focus();
       }
       const nativeParseErrors = fieldTree()

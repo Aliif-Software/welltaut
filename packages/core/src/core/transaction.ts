@@ -328,6 +328,7 @@ interface FrameState {
   pendingChanges: Map<string, ValueNode>;
   deletedPaths: Set<string>;
   resetPaths: Set<string>;
+  unchangedWrites: Set<string>;
   structuralPaths: Set<string>;
   transactionId: string;
   startTime: number;
@@ -432,6 +433,7 @@ function snapshotFrame(frame: FrameState): FrameState {
     ),
     deletedPaths: new Set(frame.deletedPaths),
     resetPaths: new Set(frame.resetPaths),
+    unchangedWrites: new Set(frame.unchangedWrites),
     structuralPaths: new Set(frame.structuralPaths),
     transactionId: frame.transactionId,
     startTime: frame.startTime,
@@ -475,6 +477,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       pendingChanges: new Map(),
       deletedPaths: new Set(),
       resetPaths: new Set(),
+      unchangedWrites: new Set(),
       structuralPaths: new Set(),
       transactionId: TransactionConstant.PreviewId,
       startTime: this.clock(),
@@ -490,6 +493,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
         pendingChanges: new Map(),
         deletedPaths: new Set(),
         resetPaths: new Set(),
+        unchangedWrites: new Set(),
         structuralPaths: new Set(),
         transactionId: this.generateId(),
         startTime: this.clock(),
@@ -566,6 +570,14 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   getResetPaths(): ReadonlySet<string> {
     return this.requireFrame().resetPaths;
+  }
+
+  recordUnchangedWrite(path: string): void {
+    this.requireFrame().unchangedWrites.add(path);
+  }
+
+  getUnchangedWrites(): ReadonlySet<string> {
+    return this.requireFrame().unchangedWrites;
   }
 
   getDepth(): number {
