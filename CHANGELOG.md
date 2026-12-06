@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Let valid edits recover from native number drafts, clear rejected text on committed replacement, and keep unrelated text errors out of arithmetic readiness.
+- Restore Decimal draft errors when React Activity reveals a field. Preserve terminating quotients, bound count and date results, and retain average headroom through explicit rounding.
 - Block submit and hide unavailable invoice totals for invalid drafts. Clear drafts on committed reset and restore, and honor engine limits while editing.
 - Publish consistent async readiness updates. Refresh and isolate visibility diagnostics for hidden fields.
 - Preserve decimal values and calculation types through rollback, metadata edits, and snapshot round trips.

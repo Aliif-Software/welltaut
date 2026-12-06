@@ -339,6 +339,8 @@ unsubscribe();`,
             ['ABS', '1', 'Absolute value'],
             ['MIN / MAX', '1+', 'Minimum or maximum; supports collection wildcards'],
             ['ROUND', '2 to 3', 'Round at an explicit scale. Decimal rules accept an optional rounding mode'],
+            ['DECIMAL', '1', 'Interpret decimal text within an exact rule'],
+            ['TO_NUMBER', '1', 'Explicitly convert an exact decimal value to a JavaScript number'],
             ['SUM / COUNT / AVG', '1+', 'Aggregate arguments or a collection wildcard'],
             ['IF', '3', 'Lazy conditional branch IF(condition, whenTrue, whenFalse)'],
             ['COALESCE / IS_NULL', '1+ / 1', 'First non-null value and null check'],
@@ -378,7 +380,7 @@ unsubscribe();`,
       {
         title: 'Precision and rounding',
         paragraphs: [
-          'Decimal fields accept canonicalizable strings and expose canonical strings. Set EngineOptions.decimal to bound precision and choose the division scale and rounding mode. Use DECIMAL(text) to parse exact numbers in a rule, TO_NUMBER(value) for explicit number conversion, and roundFixed() for display.',
+          'Decimal fields accept canonicalizable strings and expose canonical strings. Set EngineOptions.decimal to bound precision and choose the division scale and rounding mode. Use DECIMAL(text) to parse exact numbers in a rule, TO_NUMBER(value) for explicit number conversion, and roundFixed() for display. Use canonicalDecimal() to normalize external input and migrateLegacyDecimalState() for older snapshots. UnroundedDecimalDivision flags implicit rounding.',
         ],
         bullets: [
           'roundFixed(value, fractionDigits, mode?): rounds a number or decimal string to exact fixed fractional places.',
@@ -805,7 +807,7 @@ const history = useWtHistory(wt.engine);
       {
         title: 'Validation',
         paragraphs: [
-          'wt.validations contains merged synchronous and resolved async ValidationResult items; a result is valid when errors is empty. For submit handlers with async validators or computation error gating, await wt.validation.getValidationSummary() to inspect { valid, ready, results, errorsByPath, evaluationErrors }.',
+          'useWtValidationStatus(wt, paths?) subscribes to calculation or form readiness. wt.validations contains merged synchronous and resolved async ValidationResult items; a result is valid when errors is empty. For submit handlers with async validators or computation error gating, await wt.validation.getValidationSummary() to inspect { valid, ready, results, errorsByPath, evaluationErrors }.',
         ],
         bullets: [
           'visibility is a map of path to boolean from wt.visibility.',
@@ -894,6 +896,8 @@ const history = useWtHistory(wt.engine);
             ['ABS', '1', 'Absolute value'],
             ['MIN / MAX', '1+', 'Minimum or maximum, including collection wildcards'],
             ['ROUND', '2 to 3', 'Round at an explicit scale. Decimal rules accept an optional rounding mode'],
+            ['DECIMAL', '1', 'Interpret decimal text within an exact rule'],
+            ['TO_NUMBER', '1', 'Explicitly convert an exact decimal value to a JavaScript number'],
             ['SUM / COUNT / AVG', '1+', 'Aggregate arguments or a collection wildcard'],
             ['IF', '3', 'Lazy conditional branch'],
             ['COALESCE / IS_NULL', '1+ / 1', 'First non-null value and null check'],

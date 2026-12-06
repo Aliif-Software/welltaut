@@ -1317,7 +1317,10 @@ describe('validation and hidden fields', () => {
       const validation = new WtValidation(engine);
       const asyncService = new AsyncValidationService(validation, { debounceMs: 0 });
       const schema = {
-        email: { value: 'a@example.com', validations: [{ rule: 'required', message: 'Required' }] },
+        email: {
+          value: 'a@example.com',
+          validations: [{ rule: ValidationRuleName.Required, message: 'Required' }],
+        },
       };
       engine.compile(schema);
       asyncService.registerAsyncValidator('email', () => new Promise(() => {}));
@@ -1344,6 +1347,51 @@ describe('validation and hidden fields', () => {
       engine.destroy();
     },
   );
+
+  it('clears a rejected edit on a same-value write or absent delete and preserves reset revisions on rollback', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      amount: { value: 1 },
+      missing: {},
+      items: { collection: { itemSchema: { amount: { value: 1 } } } },
+    });
+    validation.setDraftError('amount', 'Bad amount');
+    validation.setDraftError('missing', 'Bad missing');
+    const amountRevision = validation.getDraftResetRevision('amount');
+    const missingRevision = validation.getDraftResetRevision('missing');
+    engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 1 });
+    engine.dispatch({ type: CommandType.Delete, path: 'missing' });
+    expect(validation.getDraftResetRevision('amount')).toBeGreaterThan(amountRevision);
+    expect(validation.getDraftResetRevision('missing')).toBeGreaterThan(missingRevision);
+    expect(validation.getValidationStatus().ready).toBe(true);
+
+    engine.appendItem('items');
+    const rowPath = 'items[0].amount';
+    engine.dispatch({ type: CommandType.Reset, path: rowPath });
+    const rowRevision = validation.getDraftResetRevision(rowPath);
+    expect(() =>
+      engine.batch((dispatch) => {
+        dispatch({ type: CommandType.RemoveItem, path: 'items', index: 0 });
+        throw new Error('abort');
+      }),
+    ).toThrow('abort');
+    expect(validation.getDraftResetRevision(rowPath)).toBe(rowRevision);
+  });
+
+  it('publishes a clean terminal snapshot and ignores later draft writes', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ broken: { rule: '1 / 0' }, input: { value: 1 } });
+    expect(validation.getValidationStatus().evaluationErrors).toHaveProperty('broken');
+    const seen: Array<ReturnType<typeof validation.getValidationStatus>> = [];
+    validation.subscribeToValidationStatus(() => seen.push(validation.getValidationStatus()));
+    engine.destroy();
+    validation.setDraftError('input', 'Unexpected draft');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ ready: false, issues: [], evaluationErrors: {} });
+    expect(validation.getFieldSlice('input').value).toBeUndefined();
+  });
 
   it('publishes validator changes and scoped draft resets without advancing status for no-ops', () => {
     const engine = new WtEngine();
@@ -1487,7 +1535,12 @@ describe('validation and hidden fields', () => {
       );
 
       testEngine.compile(
-        { username: { value: 'alice', validations: [{ rule: 'required', message: 'Required' }] } },
+        {
+          username: {
+            value: 'alice',
+            validations: [{ rule: ValidationRuleName.Required, message: 'Required' }],
+          },
+        },
         { schemaVersion: '1.0' },
       );
 

@@ -631,6 +631,30 @@ export function applyHiddenResets(
   }
 }
 
+function overrideDecimalShape(
+  value: EngineValue,
+  previous: EngineValue | undefined,
+  previousShape: DecimalShape | null | undefined,
+  exact: boolean,
+): DecimalShape | undefined {
+  if (typeof value === 'string') {
+    return previousShape === true || (exact && (previous === null || previous === undefined))
+      ? true
+      : undefined;
+  }
+  if (!Array.isArray(value)) return undefined;
+  const shapes = value.map(
+    (entry, index) =>
+      overrideDecimalShape(
+        entry,
+        Array.isArray(previous) ? previous[index] : undefined,
+        Array.isArray(previousShape) ? previousShape[index] : undefined,
+        exact,
+      ) ?? null,
+  );
+  return shapes.some((shape) => shape !== null) ? shapes : undefined;
+}
+
 export function evaluateFieldExpression(
   rt: EngineEvaluationRuntime,
   path: string,
@@ -649,16 +673,17 @@ export function evaluateFieldExpression(
     ? path === siblingValuePath
     : !Object.hasOwn(schema, 'value') || path === 'value';
   if (valueOverride !== undefined) {
-    const field = rt.getSchema()[path];
-    const existing = context[path];
+    const field = schema[path];
+    const existing = readRawNode(rt, path);
     const decimal =
-      typeof valueOverride === 'string' &&
-      (isDecimalInput(field, rt.defaultPrecision) ||
-        (existing?.kind === 'value' && existing.decimal === true))
+      isDecimalInput(field, rt.defaultPrecision) && typeof valueOverride === 'string'
         ? true
-        : existing?.kind === 'value' && nodeEquals(existing, { ...existing, value: valueOverride })
-          ? existing.decimal
-          : undefined;
+        : overrideDecimalShape(
+            valueOverride,
+            existing?.kind === 'value' ? existing.value : undefined,
+            existing?.kind === 'value' ? existing.decimal : undefined,
+            field?.rule !== undefined && isEffectiveDecimalPath(rt, path),
+          );
     const valueNode: ValueNode = {
       kind: 'value',
       value: valueOverride,

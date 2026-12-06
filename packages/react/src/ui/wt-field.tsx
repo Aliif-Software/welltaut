@@ -4,8 +4,15 @@ import {
   parseNumericDraft,
   type NumericDraftOptions,
 } from '@welltaut/core';
-import { ValidationRuleName, type WtEngine } from '@welltaut/core';
-import { useCallback, useId, useState, useSyncExternalStore, type ComponentType } from 'react';
+import { InvalidNumericDraftMessage, ValidationRuleName, type WtEngine } from '@welltaut/core';
+import {
+  useCallback,
+  useId,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+} from 'react';
 
 import { useWtEngineSubscription, type UseWtEngineResult } from '../use-wt-engine';
 import { useWtField, type UseWtFieldResult } from '../use-wt-field';
@@ -162,17 +169,20 @@ export function WtField({
   const exact = type === 'number' && decimalInput;
   const normalize = textResolver?.numericInput;
   const integer = type === 'number' && uiField?.ui?.integer === true;
-  const draftOptions: NumericDraftOptions | undefined =
-    exact || integer
-      ? {
-          exact,
-          integer,
-          ...(exact ? { decimal: rawEngine.getDecimalOptions() } : {}),
-          ...(uiField && normalize
-            ? { normalize: (text: string) => normalize(text, path, uiField) }
-            : {}),
-        }
-      : undefined;
+  const draftOptions = useMemo<NumericDraftOptions | undefined>(
+    () =>
+      exact || integer
+        ? {
+            exact,
+            integer,
+            ...(exact ? { decimal: rawEngine.getDecimalOptions() } : {}),
+            ...(uiField && normalize
+              ? { normalize: (text) => normalize(text, path, uiField) }
+              : {}),
+          }
+        : undefined,
+    [exact, integer, rawEngine, uiField, normalize, path],
+  );
   const subscribeToDraftReset = useCallback(
     (listener: () => void) =>
       type === 'number' || (type === 'text' && !typeProp && !uiField)
@@ -194,6 +204,7 @@ export function WtField({
     readonly path: string;
     readonly engine: WtEngine;
     readonly draftResetRevision: number;
+    readonly nativeInputRevision: number;
     readonly visible: boolean;
     readonly value: typeof field.value;
     readonly interacted: boolean;
@@ -202,6 +213,7 @@ export function WtField({
     path,
     engine: rawEngine,
     draftResetRevision,
+    nativeInputRevision: 0,
     visible: field.visible,
     value: field.value,
     interacted: false,
@@ -210,6 +222,7 @@ export function WtField({
 
   let interacted = localState.interacted;
   let rawDraft = localState.rawDraft;
+  let nativeInputRevision = localState.nativeInputRevision;
   if (
     localState.path !== path ||
     localState.engine !== rawEngine ||
@@ -218,10 +231,12 @@ export function WtField({
   ) {
     interacted = false;
     rawDraft = null;
+    nativeInputRevision += 1;
     setLocalState({
       path,
       engine: rawEngine,
       draftResetRevision,
+      nativeInputRevision,
       visible: field.visible,
       value: field.value,
       interacted: false,
@@ -247,6 +262,7 @@ export function WtField({
       path,
       engine: rawEngine,
       draftResetRevision,
+      nativeInputRevision,
       visible: field.visible,
       value: field.value,
       interacted,
@@ -447,8 +463,18 @@ export function WtField({
       {...(draftOptions ? { draftOptions, draftPath: path } : {})}
       showIncompleteDraftError={submitted}
       value={field.value}
-      onValueChange={field.setValue}
+      onValueChange={(value) => {
+        if (type !== 'number' || !Object.is(value, field.value)) field.setValue(value);
+      }}
       rawDraft={rawDraft}
+      draftResetRevision={nativeInputRevision}
+      nativeDraftInvalid={
+        field.validation?.errors.some(({ rule }) => rule === ValidationRuleName.Draft) ?? false
+      }
+      draftErrorMessage={
+        (uiField && textResolver?.error?.(InvalidNumericDraftMessage, path, uiField)) ||
+        InvalidNumericDraftMessage
+      }
       onRawDraftChange={setRawDraft}
       onDraftError={onDraftError}
       onInteract={onInteract}

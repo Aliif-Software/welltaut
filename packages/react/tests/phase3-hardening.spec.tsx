@@ -119,7 +119,12 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     dispatchRawChange('', true);
     expect(onValueChange).not.toHaveBeenCalled();
 
-    // Blur clears rawDraft so input displays committed value
+    // An invalid native edit stays visible and blocks submission even after blur.
+    onRawDraftChange.mockClear();
+    fireEvent.blur(input);
+    expect(onRawDraftChange).not.toHaveBeenCalled();
+
+    dispatchRawChange('10');
     onRawDraftChange.mockClear();
     fireEvent.blur(input);
     expect(onRawDraftChange).toHaveBeenCalledWith(null);

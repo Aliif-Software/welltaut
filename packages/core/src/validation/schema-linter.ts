@@ -147,13 +147,27 @@ const RATIONAL_PRESERVING_CALLS = new Set<string>([
 
 function hasImplicitDecimalDivision(node: ASTNode, rounded = false): boolean {
   switch (node.type) {
-    case AstNodeType.BinaryExpression:
+    case AstNodeType.BinaryExpression: {
+      const comparesExactly = ['==', '!=', '<', '<=', '>', '>='].includes(node.operator);
       return (
         (!rounded && node.operator === '/') ||
-        hasImplicitDecimalDivision(node.left, rounded) ||
-        hasImplicitDecimalDivision(node.right, rounded)
+        hasImplicitDecimalDivision(node.left, rounded || comparesExactly) ||
+        hasImplicitDecimalDivision(node.right, rounded || comparesExactly)
       );
-    case AstNodeType.CallExpression:
+    }
+    case AstNodeType.CallExpression: {
+      const exponent = node.args[1];
+      if (
+        !rounded &&
+        node.callee === FunctionName.Power &&
+        !(
+          exponent?.type === AstNodeType.Literal &&
+          typeof exponent.value === 'number' &&
+          exponent.value >= 0
+        )
+      ) {
+        return true;
+      }
       if (node.callee === FunctionName.Sqrt || (!rounded && node.callee === FunctionName.Avg)) {
         return true;
       }
@@ -176,6 +190,7 @@ function hasImplicitDecimalDivision(node: ASTNode, rounded = false): boolean {
             (index === 0 && explicitRounding),
         );
       });
+    }
     case AstNodeType.UnaryExpression:
       return hasImplicitDecimalDivision(node.argument, rounded);
     case AstNodeType.ConditionalExpression:

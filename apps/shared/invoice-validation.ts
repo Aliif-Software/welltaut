@@ -39,3 +39,21 @@ export function deriveValidationBannerError(params: {
   }
   return null;
 }
+
+/** Scope the amount display to the committed inputs and outputs used by invoice arithmetic. */
+export function invoiceCalculationPaths(rows: readonly { readonly index: number }[]): string[] {
+  return [
+    'subtotal',
+    'discountRate',
+    'discountAmount',
+    'taxableAmount',
+    'taxRate',
+    'taxAmount',
+    'total',
+    ...rows.flatMap(({ index }) => [
+      `items[${index}].quantity`,
+      `items[${index}].unitPrice`,
+      `items[${index}].lineTotal`,
+    ]),
+  ];
+}

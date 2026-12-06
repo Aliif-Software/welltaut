@@ -75,6 +75,8 @@ export const DateConstant = {
   IsoDatePartLength: 2,
 } as const;
 
+export const InvalidNumericDraftMessage = 'Enter a valid number';
+
 export const ValidationRuleName = {
   Required: 'required',
   RequiredTrue: 'requiredTrue',

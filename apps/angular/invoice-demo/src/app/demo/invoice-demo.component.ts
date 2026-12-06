@@ -19,7 +19,10 @@ import {
 import { CommandOrigin, CommandType, PrecisionMode, ResetMode, ResetScope } from '@welltaut/core';
 
 import { normalizeInvoiceNumericInput } from '../../../../../shared/invoice-schema';
-import { deriveValidationBannerError } from '../../../../../shared/invoice-validation';
+import {
+  deriveValidationBannerError,
+  invoiceCalculationPaths,
+} from '../../../../../shared/invoice-validation';
 import { EngineStatePanelComponent } from './engine-state-panel.component';
 import { InvoiceHistoryTableComponent } from './invoice-history-table.component';
 import { InvoiceSummaryPanelComponent } from './invoice-summary-panel.component';
@@ -228,7 +231,9 @@ export class InvoiceDemoComponent {
     };
   }
 
-  private readonly calculationStatus = this.engineService.selectValidationStatus();
+  private readonly calculationStatus = this.engineService.selectValidationStatus(() =>
+    invoiceCalculationPaths(this.engineService.getEngine()?.getCollectionRows('items') ?? []),
+  );
   readonly amountsReady = computed(
     () => this.isFinalized() || this.calculationStatus()?.ready === true,
   );

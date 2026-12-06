@@ -30,6 +30,7 @@ describe('InvoiceWorkspace integration', () => {
 
     const customerNameInput = screen.getByLabelText(/Customer Name/i);
     fireEvent.change(customerNameInput, { target: { value: '   ' } });
+    expect(screen.getByText('$39,020.40')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
 
     await waitFor(() => {

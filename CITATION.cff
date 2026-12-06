@@ -4,7 +4,7 @@ message: If you use this software, please cite it using these metadata.
 title: WellTaut
 abstract: Deterministic calculation, validation, and visibility for schema-driven forms and APIs.
 version: 0.2.0-alpha.1
-date-released: '2026-12-06'
+date-released: '2026-12-07'
 license: MIT
 repository-code: https://github.com/Aliif-Software/welltaut
 authors:

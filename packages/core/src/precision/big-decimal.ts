@@ -188,6 +188,10 @@ export class DecimalArithmetic {
     return new BigDecimal(BigInt((lexeme.negative ? '-' : '') + coefficient), scale);
   }
 
+  fromInteger(value: bigint): BigDecimal {
+    return this.result(value, 0);
+  }
+
   private result(coefficient: bigint, scale: number): BigDecimal {
     if (coefficient === 0n) return new BigDecimal(0n, 0);
     if (scale < 0) {
@@ -226,12 +230,13 @@ export class DecimalArithmetic {
   }
 
   private toFraction(value: ExactNumeric): DecimalFraction {
-    return value instanceof DecimalFraction
-      ? value
-      : new DecimalFraction(value.coefficient, 10n ** BigInt(value.scale));
+    if (value instanceof DecimalFraction) return value;
+    const denominator = 10n ** BigInt(value.scale);
+    const common = denominator === 1n ? 1n : gcd(value.coefficient, denominator);
+    return new DecimalFraction(value.coefficient / common, denominator / common);
   }
 
-  private fraction(
+  private normalizeFraction(
     numerator: bigint,
     denominator: bigint,
     limit = this.fractionLimit,
@@ -239,33 +244,66 @@ export class DecimalArithmetic {
     if (denominator === 0n)
       throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');
     if (numerator === 0n) return new BigDecimal(0n, 0);
-    const common = gcd(numerator, denominator);
-    let reducedNumerator = numerator / common;
-    let reducedDenominator = denominator / common;
-    if (reducedDenominator < 0n) {
-      reducedNumerator = -reducedNumerator;
-      reducedDenominator = -reducedDenominator;
+    if (denominator < 0n) {
+      numerator = -numerator;
+      denominator = -denominator;
     }
-    if (digits(reducedNumerator) > limit || digits(reducedDenominator) > limit) overflow();
-    return new DecimalFraction(reducedNumerator, reducedDenominator);
+    if (digits(numerator) > limit || digits(denominator) > limit) overflow();
+
+    // A reduced quotient terminates in base ten only when its denominator has factors 2 and 5.
+    let rest = denominator;
+    let twos = 0;
+    let fives = 0;
+    while (twos < this.maxScale && (rest & 1n) === 0n) {
+      rest /= 2n;
+      twos += 1;
+    }
+    while (fives < this.maxScale && rest % 5n === 0n) {
+      rest /= 5n;
+      fives += 1;
+    }
+    if (rest === 1n) {
+      const scale = Math.max(twos, fives);
+      const coefficient = numerator * 2n ** BigInt(scale - twos) * 5n ** BigInt(scale - fives);
+      if (digits(coefficient) <= this.maxIntermediateDigits)
+        return new BigDecimal(coefficient, scale);
+    }
+    return new DecimalFraction(numerator, denominator);
+  }
+
+  private multiplyFractions(
+    a: DecimalFraction,
+    b: DecimalFraction,
+    limit = this.fractionLimit,
+  ): ExactNumeric {
+    if (b.denominator === 0n)
+      throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');
+    if (a.numerator === 0n || b.numerator === 0n) return new BigDecimal(0n, 0);
+    const crossA = gcd(a.numerator, b.denominator);
+    const crossB = gcd(b.numerator, a.denominator);
+    return this.normalizeFraction(
+      (a.numerator / crossA) * (b.numerator / crossB),
+      (a.denominator / crossB) * (b.denominator / crossA),
+      limit,
+    );
   }
 
   private addFractions(left: ExactNumeric, right: ExactNumeric, limit: number): ExactNumeric {
     const a = this.toFraction(left);
     const b = this.toFraction(right);
     const common = gcd(a.denominator, b.denominator);
-    return this.fraction(
-      a.numerator * (b.denominator / common) + b.numerator * (a.denominator / common),
-      (a.denominator / common) * b.denominator,
-      limit,
-    );
+    const leftFactor = a.denominator / common;
+    const rightFactor = b.denominator / common;
+    const sum = a.numerator * rightFactor + b.numerator * leftFactor;
+    const divisor = gcd(sum, common);
+    return this.normalizeFraction(sum / divisor, leftFactor * (b.denominator / divisor), limit);
   }
 
   add(left: ExactNumeric, right: ExactNumeric): ExactNumeric {
     if (left instanceof DecimalFraction || right instanceof DecimalFraction) {
       return this.addFractions(left, right, this.fractionLimit);
     }
-    const [a, b, scale] = this.align(left, right);
+    const [a, b, scale] = this.align(left, right, this.maxIntermediateDigits + this.maxScale);
     return this.result(a + b, scale);
   }
 
@@ -292,9 +330,7 @@ export class DecimalArithmetic {
 
   multiply(left: ExactNumeric, right: ExactNumeric): ExactNumeric {
     if (left instanceof DecimalFraction || right instanceof DecimalFraction) {
-      const a = this.toFraction(left);
-      const b = this.toFraction(right);
-      return this.fraction(a.numerator * b.numerator, a.denominator * b.denominator);
+      return this.multiplyFractions(this.toFraction(left), this.toFraction(right));
     }
     if (left.coefficient === 0n || right.coefficient === 0n) return new BigDecimal(0n, 0);
     const scale = left.scale + right.scale;
@@ -307,9 +343,11 @@ export class DecimalArithmetic {
   }
 
   divide(left: ExactNumeric, right: ExactNumeric): ExactNumeric {
-    const a = this.toFraction(left);
     const b = this.toFraction(right);
-    return this.fraction(a.numerator * b.denominator, a.denominator * b.numerator);
+    return this.multiplyFractions(
+      this.toFraction(left),
+      new DecimalFraction(b.denominator, b.numerator),
+    );
   }
 
   aggregate(values: readonly ExactNumeric[], average: boolean): ExactNumeric | null {
@@ -344,7 +382,14 @@ export class DecimalArithmetic {
     }
     if (average) {
       const total = this.toFraction(fraction ?? new BigDecimal(coefficient, scale));
-      return this.fraction(total.numerator, total.denominator * BigInt(values.length));
+      return this.multiplyFractions(
+        total,
+        new DecimalFraction(1n, BigInt(values.length)),
+        this.fractionLimit + allowance,
+      );
+    }
+    if (fraction instanceof DecimalFraction) {
+      return this.normalizeFraction(fraction.numerator, fraction.denominator);
     }
     return fraction ?? this.result(coefficient, scale);
   }
@@ -366,10 +411,14 @@ export class DecimalArithmetic {
       const b = this.toFraction(right);
       if (b.numerator === 0n)
         throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');
-      return this.fraction(
-        (a.numerator * b.denominator) % (b.numerator * a.denominator),
-        a.denominator * b.denominator,
-      );
+      const common = gcd(a.denominator, b.denominator);
+      const leftFactor = a.denominator / common;
+      const rightFactor = b.denominator / common;
+      const remainder = (a.numerator * rightFactor) % (b.numerator * leftFactor);
+      // The remainder is already coprime with leftFactor. Reduce against the smaller
+      // denominator before forming the least common denominator.
+      const divisor = gcd(remainder, b.denominator);
+      return this.normalizeFraction(remainder / divisor, leftFactor * (b.denominator / divisor));
     }
     if (right.coefficient === 0n)
       throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');

@@ -17,7 +17,10 @@ import {
 import { useCallback, useRef, useState } from 'react';
 
 import { normalizeInvoiceNumericInput } from '../../../shared/invoice-schema';
-import { deriveValidationBannerError } from '../../../shared/invoice-validation';
+import {
+  deriveValidationBannerError,
+  invoiceCalculationPaths,
+} from '../../../shared/invoice-validation';
 import { EngineStatePanel } from './components/EngineStatePanel';
 import { InvoiceHistoryTable } from './components/InvoiceHistoryTable';
 import { InvoiceSummaryPanel } from './components/InvoiceSummaryPanel';
@@ -110,10 +113,14 @@ function InvoiceWorkspaceBody({
     [history, wt],
   );
 
-  const calculation = useWtValidationStatus(wt.validation);
+  const calculation = useWtValidationStatus(
+    wt.validation,
+    invoiceCalculationPaths(wt.engine.getCollectionRows('items')),
+  );
+  const formValidation = useWtValidationStatus(wt.validation);
   const validationError = showValidationBanner
     ? deriveValidationBannerError({
-        validations: calculation.results,
+        validations: formValidation.results,
         state: wt.snapshot,
         isVisible: (path) => wt.visibility[path] !== false,
       })

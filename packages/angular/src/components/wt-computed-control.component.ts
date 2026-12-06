@@ -1,5 +1,6 @@
 import { DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, LOCALE_ID, computed } from '@angular/core';
+import { roundFixed } from '@welltaut/core';
 
 import { tryInjectOptional } from '../try-inject';
 import { WtControlBase } from './wt-control-base';
@@ -40,10 +41,14 @@ export class WtComputedControlComponent extends WtControlBase {
   readonly decimalDisplay = computed(() => {
     const value = this.computedValue();
     this.observeEngine();
-    return typeof value === 'string' &&
-      this.engineService.getEngine()?.isDecimalResult(this.fieldName())
+    if (
+      typeof value !== 'string' ||
+      !this.engineService.getEngine()?.isDecimalResult(this.fieldName())
+    )
+      return null;
+    return Number.isFinite(Number(value))
       ? String(Reflect.apply(this.moneyFormat.format, undefined, [value]))
-      : null;
+      : roundFixed(value, 2);
   });
 
   readonly isNumericComputed = computed(() => typeof this.computedValue() === 'number');

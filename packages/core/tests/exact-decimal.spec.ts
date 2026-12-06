@@ -14,14 +14,103 @@ import {
   parseNumericDraft,
   PrecisionMode,
   WtEngine,
+  FunctionRegistry,
+  ArityKind,
   WtValidation,
   roundFixed,
   EngineHistory,
 } from '../src';
+import { roundDefinition } from '../src/core/builtins';
 
 const precision = PrecisionMode.Decimal;
 
 describe('exact decimal engine', () => {
+  it('keeps terminating quotients exact beyond the configured division scale', () => {
+    const engine = new WtEngine({ decimal: { divisionScale: 2 } });
+    engine.compile({
+      added: { precision, rule: '1.2345 + 3 / 3' },
+      multiplied: { precision, rule: '0.0025 * (1 / 2)' },
+      converted: { precision, rule: '1e-36 + 3 / 3' },
+      smallAverage: { precision, rule: 'AVG(1e-36, 1e-36)' },
+      repeating: { precision, rule: '1 / 3' },
+      cancelled: { precision, rule: '(1 / 3) * (3 / 2)' },
+    });
+    expect(engine.getBlackboard().get('added')).toMatchObject({ value: '2.2345' });
+    expect(engine.getBlackboard().get('multiplied')).toMatchObject({ value: '0.00125' });
+    expect(engine.getBlackboard().get('converted')).toMatchObject({
+      value: '1.' + '0'.repeat(35) + '1',
+    });
+    expect(engine.getBlackboard().get('smallAverage')).toMatchObject({
+      value: '0.' + '0'.repeat(35) + '1',
+    });
+    expect(engine.getBlackboard().get('repeating')).toMatchObject({ value: '0.33' });
+    expect(engine.getBlackboard().get('cancelled')).toMatchObject({ value: '0.5' });
+  });
+
+  it('gives integer-returning builtins the intermediate result bound', () => {
+    const engine = new WtEngine({ decimal: { maxInputDigits: 4 } });
+    engine.compile({ difference: { precision, rule: "DATE_DIFF('2026-01-01', '1990-01-01')" } });
+    expect(engine.getBlackboard().get('difference')).toMatchObject({ value: '13149' });
+
+    const bounded = new WtEngine({ decimal: { maxInputDigits: 2, maxIntermediateDigits: 2 } });
+    bounded.compile({
+      text: { value: 'x'.repeat(100) },
+      values: { value: Array.from({ length: 100 }, () => 1) },
+      length: { precision, rule: 'LEN(text)' },
+      count: { precision, rule: 'COUNT(values)' },
+      selected: { precision, rule: 'COUNT_IF(values, true)' },
+      dependent: { precision, rule: 'length + 1' },
+    });
+    for (const path of ['length', 'count', 'selected', 'dependent']) {
+      expect(bounded.getBlackboard().get(path)).toMatchObject({
+        error: { code: ErrorCode.EvalNumericOverflow },
+      });
+    }
+  });
+
+  it('retains bounded AVG headroom until rounding with zero fractional scale', () => {
+    const engine = new WtEngine({
+      decimal: { maxInputDigits: 4, maxIntermediateDigits: 4, maxScale: 0 },
+    });
+    engine.compile({
+      halfUp: { precision, rule: "ROUND(AVG(9999, 9998), 0, 'half-up')" },
+      halfEven: { precision, rule: "ROUND(AVG(9999, 9998), 0, 'half-even')" },
+      mixedSign: { precision, rule: 'AVG(9999, -9998)' },
+    });
+    expect(engine.getBlackboard().get('halfUp')).toMatchObject({ value: '9999' });
+    expect(engine.getBlackboard().get('halfEven')).toMatchObject({ value: '9998' });
+    expect(engine.getBlackboard().get('mixedSign')).toMatchObject({ value: '1' });
+  });
+
+  it('types validation overrides when the stored decimal result is absent, errored or an array', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const validations = [{ rule: 'value < 20', message: 'Outside bounds' }];
+    engine.compile({
+      input: { precision, value: '1' },
+      nullable: { precision, rule: 'IF(true, null, input)', validations },
+      errored: { rule: 'input / 0', validations },
+      rows: { collection: { itemSchema: { amount: { precision } } } },
+      array: {
+        rule: 'rows[*].amount',
+        validations: [{ rule: 'SUM(value) < 20', message: 'Outside bounds' }],
+      },
+    });
+    engine.appendItem('rows', { amount: '4' });
+    expect(validation.validateFieldValue('nullable', '10').valid).toBe(true);
+    expect(validation.validateFieldValue('errored', '10').valid).toBe(true);
+    expect(validation.validateFieldValue('array', ['10']).valid).toBe(true);
+  });
+
+  it('does not fuse a custom SQRT registered by the caller', () => {
+    const registry = new FunctionRegistry();
+    registry.register(roundDefinition);
+    registry.registerFunction(FunctionName.Sqrt, { kind: ArityKind.Exact, count: 1 }, () => 7);
+    const engine = new WtEngine({ registry });
+    engine.compile({ result: { precision, rule: 'ROUND(SQRT(4), 0)' } });
+    expect(engine.getBlackboard().get('result')).toMatchObject({ value: '7' });
+  });
+
   it('preserves computed decimal types when a recompile fails and clears tags when a rule is removed', () => {
     const engine = new WtEngine();
     const schema = {

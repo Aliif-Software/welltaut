@@ -1,5 +1,5 @@
 import { AstNodeType, ErrorCode, RoundingMode } from '../constants';
-import { createElementIterationScope } from '../core/builtins';
+import { allBuiltins, createElementIterationScope, sqrtDefinition } from '../core/builtins';
 import {
   ArityKind,
   FunctionMode,
@@ -60,7 +60,9 @@ const DECIMAL_AGGREGATES = new Set<string>([
   FunctionName.SumIf,
 ]);
 
-const BUILTIN_FUNCTION_NAMES = new Set<string>(Object.values(FunctionName));
+const BUILTIN_DEFINITIONS = new Map(
+  allBuiltins.map((definition) => [definition.name, definition.evaluate]),
+);
 const EXACT_ITERATORS = new Set<string>([
   FunctionName.SumIf,
   FunctionName.CountIf,
@@ -71,6 +73,8 @@ const EXACT_FUNCTIONS = new Set<string>([
   FunctionName.Decimal,
   FunctionName.Contains,
   FunctionName.Len,
+  FunctionName.Count,
+  FunctionName.IsNull,
   FunctionName.Abs,
   FunctionName.Min,
   FunctionName.Max,
@@ -754,11 +758,12 @@ export class Evaluator implements IEvaluator {
       };
     }
 
-    if (this.decimal) {
+    const builtin = func.evaluate === BUILTIN_DEFINITIONS.get(node.callee);
+    if (this.decimal && builtin) {
       const result = this.evaluateExactCall(node, context, this.decimal);
       if (result !== null) return result;
     }
-    const decimalResult = this.evaluateDecimalAggregate(node, context);
+    const decimalResult = builtin ? this.evaluateDecimalAggregate(node, context) : null;
     if (decimalResult !== null) return decimalResult;
 
     let result: EvalResult<RuntimeValue>;
@@ -774,7 +779,7 @@ export class Evaluator implements IEvaluator {
       if (!argsResult.ok) return argsResult;
       const args = this.decimal
         ? argsResult.value.map((value, index) =>
-            this.encodeFunctionArgument(node.callee, value, index),
+            this.encodeFunctionArgument(node.callee, value, index, builtin),
           )
         : (argsResult.value as EngineValue[]);
       result = func.evaluate(args, this.runtime);
@@ -784,17 +789,22 @@ export class Evaluator implements IEvaluator {
       this.decimal &&
       result.ok &&
       typeof result.value === 'number' &&
-      BUILTIN_FUNCTION_NAMES.has(node.callee) &&
+      builtin &&
       node.callee !== FunctionName.ToNumber
     ) {
-      return { ok: true, value: this.exactNumber(result.value) };
+      return { ok: true, value: this.decimal.fromInteger(BigInt(result.value)) };
     }
     return result;
   }
 
-  private encodeFunctionArgument(name: string, value: RuntimeValue, index: number): EngineValue {
+  private encodeFunctionArgument(
+    name: string,
+    value: RuntimeValue,
+    index: number,
+    builtin: boolean,
+  ): EngineValue {
     if (isExactNumeric(value) && this.decimal) {
-      if (name === FunctionName.DateAdd && index === 1) {
+      if (builtin && name === FunctionName.DateAdd && index === 1) {
         const integer = this.decimal.toInteger(value);
         const count = Number(integer);
         if (integer !== null && Number.isSafeInteger(count)) return count;
@@ -803,13 +813,7 @@ export class Evaluator implements IEvaluator {
           'DATE_ADD requires an integer day offset',
         );
       }
-      if (
-        !BUILTIN_FUNCTION_NAMES.has(name) ||
-        name === FunctionName.Text ||
-        name === FunctionName.ToNumber ||
-        name === FunctionName.Count ||
-        name === FunctionName.IsNull
-      ) {
+      if (!builtin || name === FunctionName.Text || name === FunctionName.ToNumber) {
         return this.decimal.materialize(value).toString();
       }
       throw new DecimalError(
@@ -818,7 +822,7 @@ export class Evaluator implements IEvaluator {
       );
     }
     if (Array.isArray(value))
-      return value.map((item) => this.encodeFunctionArgument(name, item, index));
+      return value.map((item) => this.encodeFunctionArgument(name, item, index, builtin));
     return value as EngineValue;
   }
 
@@ -861,7 +865,17 @@ export class Evaluator implements IEvaluator {
       if (typeof value !== 'string' && !Array.isArray(value)) {
         return this.aggregateTypeError(name, value ?? null, 'string or array');
       }
-      return { ok: true, value: new BigDecimal(BigInt(value.length), 0) };
+      return { ok: true, value: arithmetic.fromInteger(BigInt(value.length)) };
+    }
+    if (name === FunctionName.Count) {
+      const count = args.value.reduce<number>(
+        (total, value) => total + (Array.isArray(value) ? value.length : 1),
+        0,
+      );
+      return { ok: true, value: arithmetic.fromInteger(BigInt(count)) };
+    }
+    if (name === FunctionName.IsNull) {
+      return { ok: true, value: args.value[0] === null };
     }
     if (name === FunctionName.Contains) {
       const haystack = args.value[0];
@@ -933,11 +947,11 @@ export class Evaluator implements IEvaluator {
   ): EvalResult<RuntimeValue> {
     const amount = argumentAt(node.args, 0);
     const squareRoot =
-      amount.type === AstNodeType.CallExpression && amount.callee === FunctionName.Sqrt;
-    const operand = this.evaluateChecked(
-      squareRoot && amount.args.length === 1 ? argumentAt(amount.args, 0) : amount,
-      context,
-    );
+      amount.type === AstNodeType.CallExpression &&
+      amount.callee === FunctionName.Sqrt &&
+      amount.args.length === 1 &&
+      this.functionRegistry.get(FunctionName.Sqrt)?.evaluate === sqrtDefinition.evaluate;
+    const operand = this.evaluateChecked(squareRoot ? argumentAt(amount.args, 0) : amount, context);
     if (!operand.ok) return operand;
     const value = this.exactNumber(operand.value);
     if (squareRoot && arithmetic.compare(value, new BigDecimal(0n, 0)) < 0) {
@@ -1006,7 +1020,7 @@ export class Evaluator implements IEvaluator {
           : name === FunctionName.Any
             ? false
             : name === FunctionName.CountIf
-              ? new BigDecimal(count, 0)
+              ? arithmetic.fromInteger(count)
               : arithmetic.aggregate(selectedValues, false),
     };
   }

@@ -75,7 +75,11 @@ export const toNumberDefinition: FunctionDefinition = {
   evaluate: (args) => {
     const value = valueAt(args, 0);
     if (typeof value === 'number') return numericResult(value === 0 ? 0 : value);
-    if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/.test(value)) {
+    if (
+      typeof value !== 'string' ||
+      value === '-0' ||
+      !/^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/.test(value)
+    ) {
       return typeMismatch(FunctionName.ToNumber, value, 'canonical decimal string or number');
     }
     const number = Number(value);
