@@ -886,4 +886,214 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       errorSpy.mockRestore();
     }
   });
+
+  it('replays imperative registerPlugin and api.compile plugin factories across engineOptions replacement', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        a: { type: 'number', value: 0.1 },
+        b: { type: 'number', value: 0.2 },
+        sum: { type: 'computed', rule: 'a + b' },
+      },
+    };
+    const registeredResources: Array<{ active: boolean }> = [];
+    const compiledResources: Array<{ active: boolean }> = [];
+    const registeredFactory: WtPluginFactory = () => {
+      const resource = { active: false };
+      registeredResources.push(resource);
+      return {
+        name: `imp-reg-${registeredResources.length}`,
+        init: () => {
+          resource.active = true;
+        },
+        onDestroy: () => {
+          resource.active = false;
+        },
+      };
+    };
+    const compiledFactory: WtPluginFactory = () => {
+      const resource = { active: false };
+      compiledResources.push(resource);
+      return {
+        name: `imp-compile-${compiledResources.length}`,
+        init: () => {
+          resource.active = true;
+        },
+        onDestroy: () => {
+          resource.active = false;
+        },
+      };
+    };
+
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function ImperativeFactoryHarness({ precision }: { precision: PrecisionMode }) {
+      const wt = useWtEngine(undefined, {
+        engineOptions: { defaultPrecision: precision, logger: {} },
+      });
+      apiRef.current = wt;
+      return <span data-testid="imp-sum">{String(wt.getValue('sum') ?? '')}</span>;
+    }
+
+    const view = render(<ImperativeFactoryHarness precision={PrecisionMode.Standard} />);
+    act(() => {
+      apiRef.current?.registerPlugin(registeredFactory);
+      apiRef.current?.compile(schema, { plugins: [compiledFactory] });
+    });
+    expect(registeredResources).toHaveLength(1);
+    expect(registeredResources[0]?.active).toBe(true);
+    expect(compiledResources).toHaveLength(1);
+    expect(compiledResources[0]?.active).toBe(true);
+
+    view.rerender(<ImperativeFactoryHarness precision={PrecisionMode.Decimal} />);
+    expect(screen.getByTestId('imp-sum').textContent).toBe('0.3');
+    expect(registeredResources).toHaveLength(2);
+    expect(registeredResources[0]?.active).toBe(false);
+    expect(registeredResources[1]?.active).toBe(true);
+    expect(compiledResources).toHaveLength(2);
+    expect(compiledResources[0]?.active).toBe(false);
+    expect(compiledResources[1]?.active).toBe(true);
+
+    view.unmount();
+    await flushMicrotasks();
+    expect(registeredResources[1]?.active).toBe(false);
+    expect(compiledResources[1]?.active).toBe(false);
+  });
+
+  it('does not record a plugin whose init() throws in registerPlugin()', async () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        a: { type: 'number', value: 0.1 },
+        b: { type: 'number', value: 0.2 },
+        sum: { type: 'computed', rule: 'a + b' },
+      },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function ThrowingInitHarness({ precision }: { precision: PrecisionMode }) {
+      const wt = useWtEngine(schema, {
+        engineOptions: { defaultPrecision: precision, logger: {} },
+      });
+      apiRef.current = wt;
+      return <span data-testid="throw-sum">{String(wt.getValue('sum'))}</span>;
+    }
+
+    const view = render(<ThrowingInitHarness precision={PrecisionMode.Standard} />);
+    const badRawInit = vi.fn(() => {
+      throw new Error('raw init boom');
+    });
+    const badFactoryInit = vi.fn(() => {
+      throw new Error('factory init boom');
+    });
+
+    expect(() =>
+      apiRef.current?.registerPlugin({
+        name: 'failing-raw',
+        init: badRawInit,
+        onDestroy: () => {},
+      }),
+    ).toThrow('raw init boom');
+    expect(() =>
+      apiRef.current?.registerPlugin(() => ({
+        name: 'failing-factory',
+        init: badFactoryInit,
+        onDestroy: () => {},
+      })),
+    ).toThrow('factory init boom');
+
+    // Neither failed raw plugin nor failed factory blocks or re-runs on engineOptions swap
+    view.rerender(<ThrowingInitHarness precision={PrecisionMode.Decimal} />);
+    expect(screen.getByTestId('throw-sum').textContent).toBe('0.3');
+    expect(badRawInit).toHaveBeenCalledTimes(1);
+    expect(badFactoryInit).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('blocks engineOptions replacement when a raw WtPlugin is registered via registerPlugin() or api.compile()', () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: { x: { type: 'number', value: 1 } },
+    };
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // Case 1: raw plugin via api.registerPlugin()
+      const regResource = { active: false };
+      const regApi: { current: UseWtEngineResult | null } = { current: null };
+      function RegHarness({ precision }: { precision: PrecisionMode }) {
+        const wt = useWtEngine(schema, {
+          engineOptions: { defaultPrecision: precision, logger: {} },
+        });
+        regApi.current = wt;
+        return <span>{String(wt.getValue('x'))}</span>;
+      }
+      const regView = render(<RegHarness precision={PrecisionMode.Standard} />);
+      const regEngineBefore = regApi.current?.engine;
+      regApi.current?.registerPlugin({
+        name: 'raw-imperative',
+        init: () => {
+          regResource.active = true;
+        },
+        onDestroy: () => {
+          regResource.active = false;
+        },
+      });
+      expect(regResource.active).toBe(true);
+
+      let regCaught: unknown;
+      try {
+        regView.rerender(<RegHarness precision={PrecisionMode.Decimal} />);
+      } catch (error) {
+        regCaught = error;
+      }
+      expect(regCaught).toBeInstanceOf(WtProtocolError);
+      expect((regCaught as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
+      expect(regApi.current?.engine).toBe(regEngineBefore);
+      expect(regResource.active).toBe(true);
+      regView.unmount();
+
+      // Case 2: raw plugin via api.compile(schema, { plugins: [rawPlugin] })
+      const compResource = { active: false };
+      const compApi: { current: UseWtEngineResult | null } = { current: null };
+      function CompHarness({ precision }: { precision: PrecisionMode }) {
+        const wt = useWtEngine(undefined, {
+          engineOptions: { defaultPrecision: precision, logger: {} },
+        });
+        compApi.current = wt;
+        return <span>{String(wt.getValue('x') ?? '')}</span>;
+      }
+      const compView = render(<CompHarness precision={PrecisionMode.Standard} />);
+      const compEngineBefore = compApi.current?.engine;
+      act(() => {
+        compApi.current?.compile(schema, {
+          plugins: [
+            {
+              name: 'raw-compiled',
+              init: () => {
+                compResource.active = true;
+              },
+              onDestroy: () => {
+                compResource.active = false;
+              },
+            },
+          ],
+        });
+      });
+      expect(compResource.active).toBe(true);
+
+      let compCaught: unknown;
+      try {
+        compView.rerender(<CompHarness precision={PrecisionMode.Decimal} />);
+      } catch (error) {
+        compCaught = error;
+      }
+      expect(compCaught).toBeInstanceOf(WtProtocolError);
+      expect((compCaught as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
+      expect(compApi.current?.engine).toBe(compEngineBefore);
+      expect(compResource.active).toBe(true);
+      compView.unmount();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

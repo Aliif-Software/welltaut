@@ -182,6 +182,7 @@ interface OwnedEngineState {
   savedExport: ExportedEngineState | null;
   lifecycleTick: number;
   readonly lifecycleListeners: Set<() => void>;
+  readonly imperativePlugins: WtPluginInput[];
 }
 
 function serializeSchemaSignature(schema: WtSchema | AuthoringSchema | undefined): string | null {
@@ -302,6 +303,9 @@ function initializeOwnedEngine(
 ): void {
   if (!registeredExtensionEngines.has(owner.engine)) {
     registerEngineExtensions(owner.engine, owner.validation, options);
+    for (const entry of owner.imperativePlugins) {
+      owner.engine.registerPlugin(resolvePluginInput(entry));
+    }
     registeredExtensionEngines.add(owner.engine);
   }
   if (schema) {
@@ -342,6 +346,7 @@ export function useWtEngineLifecycle(
       savedExport: null,
       lifecycleTick: 0,
       lifecycleListeners: new Set(),
+      imperativePlugins: [],
     };
   });
 
@@ -415,7 +420,8 @@ export function useWtEngineLifecycle(
     if (engineOptsChanged) {
       if (
         hasRawPluginInstance(options?.plugins) ||
-        hasRawPluginInstance(owner.lastOptions?.plugins)
+        hasRawPluginInstance(owner.lastOptions?.plugins) ||
+        hasRawPluginInstance(owner.imperativePlugins)
       ) {
         throw new WtProtocolError(
           ErrorCode.InvalidCommand,
@@ -431,6 +437,9 @@ export function useWtEngineLifecycle(
       registerEngineValidation(nextEngine, nextValidation);
       try {
         registerEngineExtensions(nextEngine, nextValidation, options);
+        for (const entry of owner.imperativePlugins) {
+          nextEngine.registerPlugin(resolvePluginInput(entry));
+        }
         registeredExtensionEngines.add(nextEngine);
         const targetSchema = initialSchema ?? prevLastSchema;
         if (targetSchema) {
@@ -500,7 +509,14 @@ export function useWtEngineLifecycle(
       schema: WtSchema | AuthoringSchema,
       compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
     ) => {
-      registerEngineExtensions(engine, validation, compileOpts);
+      const { plugins: compilePlugins, ...nonPluginOpts } = compileOpts ?? {};
+      registerEngineExtensions(engine, validation, compileOpts ? nonPluginOpts : undefined);
+      if (compilePlugins) {
+        for (const entry of compilePlugins) {
+          engine.registerPlugin(resolvePluginInput(entry));
+          owner.imperativePlugins.push(entry);
+        }
+      }
       compileIntoEngine(engine, schema, compileOpts);
       owner.lastSchema = schema;
       owner.lastSchemaSignature = serializeSchemaSignature(schema);
@@ -524,8 +540,11 @@ export function useWtEngineLifecycle(
     [validation],
   );
   const registerPlugin = useCallback(
-    (plugin: WtPluginInput) => engine.registerPlugin(resolvePluginInput(plugin)),
-    [engine],
+    (plugin: WtPluginInput) => {
+      engine.registerPlugin(resolvePluginInput(plugin));
+      owner.imperativePlugins.push(plugin);
+    },
+    [engine, owner],
   );
   const resolveUiField = useCallback(
     (path: string) => resolveAuthoringUiField(uiSchemas.get(engine), path),
