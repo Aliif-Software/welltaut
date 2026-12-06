@@ -146,7 +146,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- Current release candidate is `0.1.1-alpha.1`. The stable `0.1.0` packages are available under the `latest` dist-tag.
+- The `0.1.1-alpha.1` alpha uses the `next-0.1` npm dist-tag. The stable `0.1.0` packages are available under the `latest` dist-tag.
 - Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers

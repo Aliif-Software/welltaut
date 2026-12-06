@@ -140,6 +140,10 @@ Register custom functions, validators, plugins, history, and an optional initial
 @import '@welltaut/angular/styles.css';
 ```
 
+## Calculation Readiness
+
+Use `engineService.selectValidationStatus(paths?)` for reactive readiness and `getValidationStatus(paths?)` for an immediate snapshot. Field slices expose `evaluationError` for calculation and visibility failures.
+
 ## License
 
 MIT

@@ -82,6 +82,6 @@
 	"homepage": "https://github.com/Aliif-Software/welltaut#readme",
 	"publishConfig": {
 		"access": "public",
-		"tag": "next"
+		"tag": "next-0.1"
 	}
 }

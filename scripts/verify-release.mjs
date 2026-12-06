@@ -43,7 +43,7 @@ const DEMO_VERSION_SOURCES = [
     label: 'apps/react/invoice-demo/src/App.tsx',
   },
 ];
-const STALE_PRERELEASE_PATTERN = /\b\d+\.\d+\.\d+-(?:beta|rc)\.\d+\b/g;
+const STALE_PRERELEASE_PATTERN = /\b\d+\.\d+\.\d+-(?:alpha|beta|rc)\.\d+\b/g;
 const BUNDLE_SIZE_TARGETS = [
   { label: '@welltaut/core (ESM)', relPath: 'packages/core/dist/index.mjs' },
   { label: '@welltaut/core (CJS)', relPath: 'packages/core/dist/index.js' },
@@ -117,7 +117,7 @@ function resolveExpectedPublishTag(version) {
   if (version.includes('-rc.')) {
     return 'rc';
   }
-  return 'next';
+  return /^0\.1\.\d+-alpha\./.test(version) ? 'next-0.1' : 'next';
 }
 
 function walkTsFiles(dir) {

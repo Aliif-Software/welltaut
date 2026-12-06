@@ -79,6 +79,6 @@
 	},
 	"publishConfig": {
 		"access": "public",
-		"tag": "next"
+		"tag": "next-0.1"
 	}
 }

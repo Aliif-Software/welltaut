@@ -94,6 +94,10 @@ export function App() {
 - `useWtHistory()` wraps `EngineHistory` with `undo`, `redo`, `clear`, and `migrate`.
 - Component contract tests live in `tests/components.spec.tsx` and use jsdom with `@testing-library/react`.
 
+## Calculation Readiness
+
+Use `useWtValidationStatus(wt.validation, paths?)` for reactive readiness and pending work. Field hooks expose `evaluationError` for calculation and visibility failures.
+
 ## License
 
 MIT

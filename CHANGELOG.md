@@ -9,12 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.1-alpha.1] - 2026-12-07
 
-- Report committed visibility rule failures in validation summaries and keep failed visibility rules from resetting stored values.
-- Expose scoped validation status, pending checks, and field evaluation errors in Core, Angular, and React.
+### Added
 
-- Block finalization when numeric draft text is invalid and report unavailable scoped fields.
-- Preserve transaction order and publish visibility diagnostic changes without exposing cached errors.
-- Reuse collection iteration scope in conditional aggregations.
+- Added validation and calculation readiness checks in Core, React, and Angular, including committed visibility diagnostics.
+
+### Fixed
+
+- Block submit on invalid numeric drafts, discard draft text when restoring committed state, and hide unavailable invoice amounts.
+- Publish a single readiness update after async invalidation and committed validation are consistent. Preserve commit order for reentrant listeners.
+- Report missing scoped paths as unavailable and refresh visibility diagnostics when a field remains hidden.
+- Reuse a single conditional aggregate iteration scope.
+- Restore React 19 Activity trees with a custom function registry.
+
+### Changed
+
+- Use the `next-0.1` npm dist-tag for this maintenance alpha.
 
 ## [0.1.0] - 2026-12-06
 

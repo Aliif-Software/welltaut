@@ -399,7 +399,7 @@ roundSignificant(1234.56, 3); // '1230'`,
         ],
         bullets: [
           'validateAll(), validateField(path), validateFieldValue(path, value), validatePaths(paths), and validateSubtree(prefix): run synchronous validation checks.',
-          'getValidationResults() and getValidationSummary(): inspect merged sync and async results, or await pending async validators before submit.',
+          'getValidationStatus(paths?) reports live readiness and pending work. Use getValidationSummary() to wait for pending validators before submit.',
           'getValidationState(path) and getFieldSlice(path): read cached per-field state and validation slices.',
           'subscribeToValidations(listener): react to sync and async validation changes.',
           'AsyncValidationService: debounced async validators with AbortController cancellation, execution timeoutMs enforcement (default 5000ms), and automatic epoch invalidation.',
@@ -634,7 +634,7 @@ export class OrderFormComponent {
         bullets: [
           'selectValue(), selectNumber(), selectString(), and selectBoolean(): reactive selectors bound to field paths.',
           'selectFieldSlice(path): O(1) field-scoped Signal backed by core getFieldSlice() with Object.is equality.',
-          'getUiSchema(), resolveUiField(path), getValidationResults(), and getValidationSummary(): authoring UI metadata and merged validation access directly on WtEngineService.',
+          'getUiSchema(), resolveUiField(path), selectValidationStatus(), and getValidationSummary(): authoring UI metadata and merged validation access directly on WtEngineService.',
           'collectionRowKeys(collectionPath): cached Signal of stable row keys for @for tracking.',
           'rowKeyAt(collectionPath, index) and fieldPathForRowKey(collectionPath, rowKey, prop): map row keys to field paths.',
           'removeByKey(collectionPath, rowKey) and clearCollection(collectionPath): transactional row mutations.',

@@ -120,6 +120,8 @@ class WtValidation {
   setAsyncValidationSource(source: AsyncValidationSource | null): void
   clearAsyncValidationSource(source: AsyncValidationSource): void
   getValidationResults(): readonly ValidationResult[]
+  getValidationStatus(paths?: readonly string[]): ValidationStatus
+  subscribeToValidationStatus(listener: () => void): () => void
   getValidationSummary(): Promise<ValidationSummary>
   getValidationState(path: string): ValidationResult | undefined
   getFieldSlice(path: string): FieldSlice
@@ -473,6 +475,8 @@ class WtEngineService {
   selectBoolean(path: WtPathSource, fallback?: boolean): Signal<boolean>;
   selectFieldSlice(path: WtPathSource): Signal<FieldSlice>;
   getValidationResults(): readonly ValidationResult[];
+  getValidationStatus(paths?: readonly string[]): ValidationStatus | null;
+  selectValidationStatus(paths?: readonly string[] | (() => readonly string[])): Signal<ValidationStatus | null>;
   getValidationSummary(): Promise<ValidationSummary> | null;
   getEngine(): WtEngine | null;
   getValidation(): WtValidation | null;
