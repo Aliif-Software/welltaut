@@ -82,6 +82,48 @@ describe('exact decimal engine', () => {
     expect(engine.getBlackboard().get('mixedSign')).toMatchObject({ value: '1' });
   });
 
+  it('keeps AVG headroom through materialization, ROUND, and SQRT at positive scales', () => {
+    const engine = new WtEngine({
+      decimal: { maxInputDigits: 4, maxIntermediateDigits: 4, maxScale: 1, divisionScale: 1 },
+    });
+    engine.compile({
+      rows: { collection: { itemSchema: { amount: { precision } } } },
+      average: { rule: 'AVG(rows[*].amount)' },
+      rounded: { rule: 'ROUND(AVG(rows[*].amount), 1)' },
+      squareRoot: { rule: 'SQRT(AVG(rows[*].amount))' },
+      rootRounded: { rule: 'ROUND(SQRT(AVG(rows[*].amount)), 1)' },
+    });
+    engine.batch((dispatch) => {
+      for (let index = 0; index < 101; index += 1) {
+        dispatch({
+          type: CommandType.AppendItem,
+          path: 'rows',
+          payload: { amount: index === 100 ? '999.7' : '999.9' },
+        });
+      }
+    });
+    const board = engine.getBlackboard();
+    expect(board.get('average')).toMatchObject({ value: '999.9' });
+    expect(board.get('rounded')).toMatchObject({ value: '999.9' });
+    expect(board.get('squareRoot')).toMatchObject({ value: '31.6' });
+    expect(board.get('rootRounded')).toMatchObject({ value: '31.6' });
+  });
+
+  it('keeps computed text overrides as text when the stored result is null', () => {
+    const engine = new WtEngine({ defaultPrecision: precision });
+    const validation = new WtValidation(engine);
+    engine.compile({
+      total: { precision, value: '50' },
+      badge: {
+        rule: "IF(total > 100, 'VIP', null)",
+        validations: [{ rule: "LEN(value) == 3 && value == 'VIP'", message: 'Invalid badge' }],
+      },
+    });
+    expect(engine.getBlackboard().get('badge')).toMatchObject({ value: null });
+    expect(validation.validateFieldValue('badge', 'VIP').valid).toBe(true);
+    expect(validation.validateFieldValue('badge', 'OTHER').valid).toBe(false);
+  });
+
   it('types validation overrides when the stored decimal result is absent, errored or an array', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);

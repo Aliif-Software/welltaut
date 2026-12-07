@@ -29,7 +29,7 @@ import { WtControlBase } from './wt-control-base';
         [id]="inputId()"
         [attr.data-wt-field]="fieldName()"
         [class]="inputClass"
-        [class.wt-input-error]="hasError() || draftError()"
+        [class.wt-input-error]="hasError()"
         [placeholder]="field().ui?.placeholder || ''"
         [attr.aria-invalid]="hasError() ? 'true' : null"
         [attr.aria-describedby]="describedBy()"

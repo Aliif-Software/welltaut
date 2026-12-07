@@ -229,6 +229,13 @@ export class DecimalArithmetic {
     return this.maxIntermediateDigits + this.maxScale * 2;
   }
 
+  private fractionShiftLimit(value: DecimalFraction, places: number): number {
+    // An aggregate can keep extra digits in the exact fraction until the final result is rounded.
+    return (
+      Math.max(this.fractionLimit, digits(value.numerator), digits(value.denominator)) + places
+    );
+  }
+
   private toFraction(value: ExactNumeric): DecimalFraction {
     if (value instanceof DecimalFraction) return value;
     const denominator = 10n ** BigInt(value.scale);
@@ -433,7 +440,7 @@ export class DecimalArithmetic {
   round(value: ExactNumeric, scale: number, mode = this.roundingMode): BigDecimal {
     this.checkRoundScale(scale);
     if (value instanceof DecimalFraction) {
-      const limit = this.fractionLimit + Math.abs(scale);
+      const limit = this.fractionShiftLimit(value, Math.abs(scale));
       const numerator = this.shift(value.numerator, Math.max(0, scale), limit);
       const denominator = this.shift(value.denominator, Math.max(0, -scale), limit);
       return this.result(roundQuotient(numerator, denominator, mode), scale);
@@ -480,7 +487,7 @@ export class DecimalArithmetic {
     const fraction = this.toFraction(value);
     if (fraction.numerator < 0n)
       throw new DecimalError(ErrorCode.EvalInvalidArgument, 'SQRT requires a non-negative value');
-    const limit = this.fractionLimit + Math.abs(scale) * 2;
+    const limit = this.fractionShiftLimit(fraction, Math.abs(scale) * 2);
     const numerator = this.shift(fraction.numerator, Math.max(0, scale) * 2, limit);
     const denominator = this.shift(fraction.denominator, Math.max(0, -scale) * 2, limit);
     const scaled = numerator / denominator;

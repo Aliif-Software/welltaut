@@ -7,6 +7,7 @@ import {
 import type { ASTNode } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
 import type { PrecisionPolicy } from '../precision';
+import { DecimalError, type DecimalArithmetic } from '../precision/big-decimal';
 import { isDecimalInput } from '../precision/decimal-input';
 import { collectCollectionWildcardKeys } from './collection-runtime';
 import {
@@ -63,6 +64,7 @@ export interface EngineEvaluationRuntime {
   readonly hasWildcardPrecisionOverride: (normalizedWildcardPath: string) => boolean;
   readonly evaluator: Evaluator;
   readonly getDecimalEvaluator: () => Evaluator | null;
+  readonly decimalArithmetic: DecimalArithmetic;
   readonly precisionContext: EnginePrecisionState;
   readonly defaultPrecision: PrecisionMode | undefined;
   readonly getActiveTrace: () => ActiveTransactionTrace | null;
@@ -635,12 +637,18 @@ function overrideDecimalShape(
   value: EngineValue,
   previous: EngineValue | undefined,
   previousShape: DecimalShape | null | undefined,
-  exact: boolean,
+  inferDecimal: DecimalArithmetic | undefined,
 ): DecimalShape | undefined {
   if (typeof value === 'string') {
-    return previousShape === true || (exact && (previous === null || previous === undefined))
-      ? true
-      : undefined;
+    if (previousShape === true) return true;
+    if (!inferDecimal || (previous !== null && previous !== undefined)) return undefined;
+    try {
+      inferDecimal.parse(value, inferDecimal.maxIntermediateDigits);
+      return true;
+    } catch (error) {
+      if (!(error instanceof DecimalError)) throw error;
+      return undefined;
+    }
   }
   if (!Array.isArray(value)) return undefined;
   const shapes = value.map(
@@ -649,7 +657,7 @@ function overrideDecimalShape(
         entry,
         Array.isArray(previous) ? previous[index] : undefined,
         Array.isArray(previousShape) ? previousShape[index] : undefined,
-        exact,
+        inferDecimal,
       ) ?? null,
   );
   return shapes.some((shape) => shape !== null) ? shapes : undefined;
@@ -682,7 +690,9 @@ export function evaluateFieldExpression(
             valueOverride,
             existing?.kind === 'value' ? existing.value : undefined,
             existing?.kind === 'value' ? existing.decimal : undefined,
-            field?.rule !== undefined && isEffectiveDecimalPath(rt, path),
+            field?.rule !== undefined && isEffectiveDecimalPath(rt, path)
+              ? rt.decimalArithmetic
+              : undefined,
           );
     const valueNode: ValueNode = {
       kind: 'value',

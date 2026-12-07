@@ -64,8 +64,13 @@ export function WtInputField({
 }: WtInputFieldProps) {
   const attachDraftControl = useCallback(
     (wrapper: HTMLDivElement | null) => {
-      const input = wrapper?.querySelector('input');
-      if (!input || !onDraftError) return;
+      if (!onDraftError) return;
+      if (!wrapper) {
+        onDraftError(undefined);
+        return;
+      }
+      const input = wrapper.querySelector('input');
+      if (!input) return;
       if (draftOptions) {
         const draft = parseNumericDraft(input.value, draftOptions);
         onDraftError(
@@ -74,7 +79,6 @@ export function WtInputField({
       } else if (input.validity.badInput) {
         onDraftError(draftErrorMessage);
       }
-      return () => onDraftError(undefined);
     },
     [onDraftError, draftErrorMessage, draftOptions],
   );
@@ -98,8 +102,12 @@ export function WtInputField({
   const hasDraftError = parsed?.kind === 'incomplete' || parsed?.kind === 'invalid';
   const hideIncomplete =
     parsed?.kind === 'incomplete' && !showIncompleteDraftError && blurredDraft !== rawDraft;
-  const activeError = hideIncomplete ? undefined : hasDraftError ? draftErrorMessage : error;
-  const invalid = !hideIncomplete && (hasDraftError || hasError);
+  const activeError = hideIncomplete
+    ? undefined
+    : hasDraftError || nativeDraftInvalid
+      ? draftErrorMessage
+      : error;
+  const invalid = !hideIncomplete && (hasDraftError || nativeDraftInvalid || hasError);
   let displayValue: string;
   if (draftOptions && rawDraft !== null) {
     displayValue = rawDraft;

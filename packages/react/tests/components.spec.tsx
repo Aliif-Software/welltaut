@@ -10,6 +10,8 @@ import {
   EngineHistory,
   ErrorCode,
   HiddenValueBehavior,
+  InvalidNumericDraftMessage,
+  ValidationRuleName,
   PrecisionMode,
   type AuthoringSchema,
   type WtTextResolver,
@@ -88,6 +90,38 @@ it('uses exact draft bounds for a flat decimal field and clears a draft on a sam
   await waitFor(() => expect(onValidSubmit).toHaveBeenCalledOnce());
 });
 
+it('shows the native draft error before a committed required error', () => {
+  const quantityRequired = 'Quantity is required';
+  render(
+    <WtForm
+      schema={{
+        version: '1',
+        fields: {
+          quantity: {
+            type: 'number',
+            value: null,
+            validations: [{ rule: ValidationRuleName.Required, message: quantityRequired }],
+          },
+        },
+      }}
+      onValidSubmit={vi.fn()}
+    >
+      <WtField path="quantity" label="Quantity" />
+    </WtForm>,
+  );
+  const input = screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Quantity' });
+  expect(screen.getByRole('alert').textContent).toBe(quantityRequired);
+  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
+  fireEvent.input(input);
+  expect(screen.getByRole('alert').textContent).toBe(InvalidNumericDraftMessage);
+  expect(document.getElementById(input.getAttribute('aria-describedby') ?? '')).toBe(
+    screen.getByRole('alert'),
+  );
+  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } });
+  fireEvent.input(input);
+  expect(screen.getByRole('alert').textContent).toBe(quantityRequired);
+});
+
 it('recovers a native badInput draft when an input event keeps the reported value empty', async () => {
   const submit = vi.fn();
   function Status() {
@@ -129,7 +163,7 @@ it('restores rejected Decimal edits across Activity and displays the draft error
         type: 'number',
         value: null,
         precision: PrecisionMode.Decimal,
-        validations: [{ rule: 'required', message: 'Amount is required' }],
+        validations: [{ rule: ValidationRuleName.Required, message: 'Amount is required' }],
       },
     },
   };
@@ -154,6 +188,12 @@ it('restores rejected Decimal edits across Activity and displays the draft error
   expect(screen.getByText('Enter a valid number')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
   await waitFor(() => expect(invalid).toHaveBeenCalledOnce());
+  expect(invalid).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      errorsByPath: { amount: expect.arrayContaining([InvalidNumericDraftMessage]) },
+    }),
+  );
   expect(submit).not.toHaveBeenCalled();
 });
 

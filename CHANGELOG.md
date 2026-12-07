@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clear draft errors on conditional unmount under React 18 and prioritize native draft feedback over committed required errors.
+- Preserve average headroom when rounding or taking a square root at nonzero scale, and preserve text overrides when a computed value is null.
 - Let valid edits recover from native number drafts, clear rejected text on committed replacement, and keep unrelated text errors out of arithmetic readiness.
 - Restore Decimal draft errors when React Activity reveals a field. Preserve terminating quotients, bound count and date results, and retain average headroom through explicit rounding.
 - Block submit and hide unavailable invoice totals for invalid drafts. Clear drafts on committed reset and restore, and honor engine limits while editing.

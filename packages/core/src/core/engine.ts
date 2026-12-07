@@ -290,6 +290,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       hasWildcardPrecisionOverride: (normalizedPath) =>
         this.overriddenWildcardPaths.has(normalizedPath),
       evaluator: this.evaluator,
+      decimalArithmetic: this.decimalArithmetic,
       getDecimalEvaluator: () => this.decimalEvaluator,
       precisionContext: this.precisionContext,
       defaultPrecision: this.defaultPrecision,

@@ -81,18 +81,46 @@ jobs:
                 total: { type: 'computed', rule: 'price * qty' }
               }
             };
-            ReactDOM.flushSync(() => {
+            const { InvalidNumericDraftMessage } = require('@welltaut/core');
+            const errors = [];
+            const originalConsoleError = console.error;
+            console.error = (...args) => {
+              errors.push(args.map(String).join(' '));
+              originalConsoleError(...args);
+            };
+            let validation;
+            const render = (showPrice) => ReactDOM.flushSync(() => {
               root.render(
-                React.createElement(
-                  WtForm,
-                  { schema, onValidSubmit: () => {} },
-                  React.createElement(WtField, { path: 'price' }),
-                  React.createElement(WtField, { path: 'total' })
-                )
+                React.createElement(WtForm, { schema, onValidSubmit: () => {} }, (api) => {
+                  validation = api.validation;
+                  return React.createElement(
+                    React.Fragment,
+                    null,
+                    showPrice ? React.createElement(WtField, { path: 'price' }) : null,
+                    React.createElement(WtField, { path: 'total' })
+                  );
+                })
               );
             });
+            render(true);
             const output = container.querySelector('[data-wt-computed=\"total\"]')?.textContent;
             if (output !== '100') throw new Error('Expected computed total 100 under React 18, got ' + output);
+            const price = container.querySelector('input[type=number]');
+            if (!price || !validation) throw new Error('Expected the mounted price field and validation');
+            Object.defineProperty(price, 'validity', { configurable: true, value: { badInput: true } });
+            ReactDOM.flushSync(() => price.dispatchEvent(new window.Event('input', { bubbles: true })));
+            const scope = ['price'];
+            const status = validation.getValidationStatus(scope);
+            if (status.ready || !status.errorsByPath.price?.includes(InvalidNumericDraftMessage)) {
+              throw new Error('Expected the React 18 numeric draft to block readiness');
+            }
+            render(false);
+            if (!validation.getValidationStatus(scope).ready) {
+              throw new Error('The React 18 draft persisted after conditional unmount');
+            }
+            if (errors.some(message => /callback ref|cleanup function/i.test(message))) {
+              throw new Error('Unexpected React 18 callback ref warning');
+            }
             root.unmount();
             console.log('React ' + React.version + ' compat passed');
           "
