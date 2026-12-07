@@ -23,7 +23,7 @@ export function normalizeNumericText(raw: string, decimalSeparator = '.'): strin
 }
 
 export function parseNumericDraft(raw: string, options?: NumericDraftOptions): NumericDraftResult {
-  const text = options?.normalize?.(raw) ?? raw;
+  const text = (options?.normalize?.(raw) ?? raw).trim();
   if (text === '') return { kind: 'empty', value: null };
   if (options?.integer) {
     if (text === '+' || text === '-') return { kind: 'incomplete' };

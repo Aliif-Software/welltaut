@@ -31,6 +31,10 @@ const lastEngineChangeSets = new WeakMap<WtEngine, ChangeSet>();
 const engineStoreSnapshots = new WeakMap<WtEngine, EngineStoreSnapshot>();
 const engineNotifiers = new WeakMap<WtEngine, Set<() => void>>();
 const engineValidations = new WeakMap<WtEngine, WtValidation>();
+const numericEditResets = new WeakMap<
+  WtValidation,
+  { revision: number; allResetRevision: number; readonly byPath: Map<string, number> }
+>();
 const bareFieldSlices = new WeakMap<WtEngine, Map<string, FieldSlice>>();
 interface FieldSubscriptionHub {
   readonly byPath: Map<string, Set<() => void>>;
@@ -39,6 +43,7 @@ interface FieldSubscriptionHub {
   readonly unsubState: () => void;
   readonly unsubValidation: (() => void) | undefined;
   readonly unsubCompile: () => void;
+  readonly unsubDrafts: (() => void) | undefined;
 }
 
 const fieldSubscriptionHubs = new WeakMap<
@@ -55,6 +60,54 @@ const collectionRowSnapshots = new WeakMap<
 
 export function registerEngineValidation(engine: WtEngine, validation: WtValidation): void {
   engineValidations.set(engine, validation);
+  ensureNumericEditResets(validation);
+}
+
+function ensureNumericEditResets(validation: WtValidation) {
+  const existing = numericEditResets.get(validation);
+  if (existing) return existing;
+
+  // Activity can detach a field's subscription while preserving its local input state.
+  const resets = { revision: 0, allResetRevision: 0, byPath: new Map<string, number>() };
+  numericEditResets.set(validation, resets);
+  validation.subscribeToDraftChanges((change) => {
+    if (change.kind !== 'reset') return;
+    resets.revision += 1;
+    if (change.paths) {
+      for (const path of change.paths) {
+        if (resets.byPath.has(path)) resets.byPath.set(path, resets.revision);
+      }
+    } else {
+      resets.allResetRevision = resets.revision;
+    }
+    for (const path of change.removedPaths ?? []) resets.byPath.delete(path);
+  });
+  return resets;
+}
+
+export function getNumericEditResetRevision(
+  validation: WtValidation | undefined,
+  path: string,
+): number {
+  const resets = validation && numericEditResets.get(validation);
+  return Math.max(resets?.byPath.get(path) ?? 0, resets?.allResetRevision ?? 0);
+}
+
+export function trackNumericEditReset(validation: WtValidation | undefined, path: string): number {
+  if (!validation) return 0;
+  const resets = ensureNumericEditResets(validation);
+  const revision = getNumericEditResetRevision(validation, path);
+  resets.byPath.set(path, revision);
+  return revision;
+}
+
+export function subscribeNumericEditReset(
+  validation: WtValidation,
+  path: string,
+  listener: () => void,
+): () => void {
+  trackNumericEditReset(validation, path);
+  return validation.subscribeToEditReset(path, listener);
 }
 
 export function getRegisteredValidation(engine: WtEngine): WtValidation | undefined {
@@ -217,12 +270,12 @@ function validationResultsEqual(
   for (let i = 0; i < left.errors.length; i += 1) {
     const a = left.errors[i];
     const b = right.errors[i];
-    if (!a || !b || a.message !== b.message || a.rule !== b.rule) return false;
+    if (!a || !b || a.message !== b.message || a.rule !== b.rule || a.code !== b.code) return false;
   }
   for (let i = 0; i < left.warnings.length; i += 1) {
     const a = left.warnings[i];
     const b = right.warnings[i];
-    if (!a || !b || a.message !== b.message || a.rule !== b.rule) return false;
+    if (!a || !b || a.message !== b.message || a.rule !== b.rule || a.code !== b.code) return false;
   }
   return true;
 }
@@ -314,6 +367,14 @@ function getOrCreateFieldHub(
         notifyPathListeners(hub, path);
       }
     }),
+    unsubDrafts: activeValidation?.subscribeToDraftChanges((change) => {
+      if (change.kind === 'edit') {
+        notifyPathListeners(hub, change.path);
+        return;
+      }
+      for (const path of change.paths ?? Array.from(hub.byPath.keys()))
+        notifyPathListeners(hub, path);
+    }),
     unsubCompile: engine.subscribeToCompiles(() => {
       bumpEngineVersion(engine);
       bareFieldSlices.delete(engine);
@@ -370,6 +431,7 @@ export function subscribeEngineField(
       hub.unsubState();
       hub.unsubValidation?.();
       hub.unsubCompile();
+      hub.unsubDrafts?.();
       const byValidation = fieldSubscriptionHubs.get(engine);
       byValidation?.delete(activeValidation ?? null);
       if (byValidation && byValidation.size === 0) {

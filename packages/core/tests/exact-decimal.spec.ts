@@ -531,6 +531,18 @@ describe('exact decimal engine', () => {
     );
   });
 
+  it('classifies numeric drafts after normalizing and trimming surrounding whitespace', () => {
+    expect(parseNumericDraft('   ')).toEqual({ kind: 'empty', value: null });
+    expect(parseNumericDraft(' 42 ')).toEqual({ kind: 'value', value: 42 });
+    expect(parseNumericDraft(' - ')).toEqual({ kind: 'incomplete' });
+    expect(
+      parseNumericDraft(' ۱۲,۵۰ ', {
+        exact: true,
+        normalize: (text) => normalizeNumericText(text, ','),
+      }),
+    ).toEqual({ kind: 'value', value: '12.5' });
+  });
+
   it('distinguishes empty, incomplete, invalid integer and localized decimal drafts', () => {
     expect(parseNumericDraft('', { exact: true })).toEqual({ kind: 'empty', value: null });
     expect(parseNumericDraft('-', { exact: true })).toEqual({ kind: 'incomplete' });

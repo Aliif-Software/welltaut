@@ -90,7 +90,7 @@ it('uses exact draft bounds for a flat decimal field and clears a draft on a sam
   await waitFor(() => expect(onValidSubmit).toHaveBeenCalledOnce());
 });
 
-it('shows the native draft error before a committed required error', () => {
+it('shows the numeric draft error before a committed required error', () => {
   const quantityRequired = 'Quantity is required';
   render(
     <WtForm
@@ -109,20 +109,18 @@ it('shows the native draft error before a committed required error', () => {
       <WtField path="quantity" label="Quantity" />
     </WtForm>,
   );
-  const input = screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Quantity' });
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quantity' });
   expect(screen.getByRole('alert').textContent).toBe(quantityRequired);
-  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
-  fireEvent.input(input);
+  fireEvent.input(input, { target: { value: 'abc' } });
   expect(screen.getByRole('alert').textContent).toBe(InvalidNumericDraftMessage);
   expect(document.getElementById(input.getAttribute('aria-describedby') ?? '')).toBe(
     screen.getByRole('alert'),
   );
-  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } });
-  fireEvent.input(input);
+  fireEvent.input(input, { target: { value: '' } });
   expect(screen.getByRole('alert').textContent).toBe(quantityRequired);
 });
 
-it('recovers a native badInput draft when an input event keeps the reported value empty', async () => {
+it('recovers after deleting rejected text from a field with an empty committed value', async () => {
   const submit = vi.fn();
   function Status() {
     const status = useWtValidationStatus(undefined, ['amount']);
@@ -138,15 +136,13 @@ it('recovers a native badInput draft when an input event keeps the reported valu
       <button type="submit">Submit</button>
     </WtForm>,
   );
-  const input = screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Amount' });
-  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
-  fireEvent.input(input);
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+  fireEvent.input(input, { target: { value: 'abc' } });
   expect(screen.getByText('Blocked')).toBeTruthy();
   expect(screen.getByText('Enter a valid number')).toBeTruthy();
   fireEvent.blur(input);
   expect(screen.getByText('Blocked')).toBeTruthy();
-  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } });
-  fireEvent.input(input);
+  fireEvent.input(input, { target: { value: '' } });
   expect(screen.getByText('Ready')).toBeTruthy();
   expect(screen.queryByText('Enter a valid number')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
@@ -219,9 +215,9 @@ describe('WtInputField', () => {
       />,
     );
 
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '' } });
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
     expect(onValueChange).toHaveBeenCalledWith(null);
-    expect(onRawDraftChange).toHaveBeenCalledWith('');
+    expect(onRawDraftChange).toHaveBeenCalledWith('', null);
   });
 
   it('uses exported wt design tokens in inline styles', () => {

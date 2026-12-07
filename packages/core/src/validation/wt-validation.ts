@@ -38,6 +38,23 @@ interface ValidationRule {
   rawDependencies?: string[];
 }
 
+export interface FieldDraft {
+  readonly text: string;
+  readonly message: string;
+  readonly code?: string;
+}
+
+/** @internal Draft notifications routed by the framework adapters. */
+export type FieldDraftChange =
+  | { readonly kind: 'edit'; readonly path: string }
+  | {
+      readonly kind: 'reset';
+      readonly paths?: ReadonlySet<string>;
+      readonly removedPaths?: readonly string[];
+    };
+
+type DraftReset = Extract<FieldDraftChange, { kind: 'reset' }>;
+
 export interface FieldSlice {
   readonly path: string;
   readonly value: EngineValue | undefined;
@@ -46,10 +63,12 @@ export interface FieldSlice {
   readonly isValid: boolean;
   readonly error: string | undefined;
   readonly evaluationError?: Readonly<EvalError>;
+  readonly draft?: FieldDraft;
 }
 
 export interface ValidationMessage {
   readonly message: string;
+  readonly code?: string;
   readonly rule: string;
 }
 
@@ -117,7 +136,9 @@ const EMPTY_VALIDATION_MESSAGES: readonly ValidationMessage[] = Object.freeze([]
 function freezeMessages(messages: readonly ValidationMessage[]): readonly ValidationMessage[] {
   if (messages.length === 0) return EMPTY_VALIDATION_MESSAGES;
   return Object.freeze(
-    messages.map((entry) => Object.freeze({ message: entry.message, rule: entry.rule })),
+    messages.map(({ message, rule, code }) =>
+      Object.freeze({ message, rule, ...(code === undefined ? {} : { code }) }),
+    ),
   );
 }
 
@@ -162,7 +183,7 @@ function validationMessagesEqual(
   for (let i = 0; i < left.length; i++) {
     const a = left[i];
     const b = right[i];
-    if (!a || !b || a.message !== b.message || a.rule !== b.rule) return false;
+    if (!a || !b || a.message !== b.message || a.rule !== b.rule || a.code !== b.code) return false;
   }
   return true;
 }
@@ -192,13 +213,14 @@ export class WtValidation {
   private readonly validationRules: Map<string, ValidationRule[]> = new Map();
   private readonly validationListeners: Set<(results: readonly ValidationResult[]) => void> =
     new Set();
-  private readonly draftErrors = new Map<string, string>();
+  private readonly drafts = new Map<string, FieldDraft>();
+  private readonly draftListeners = new Set<(change: FieldDraftChange) => void>();
+  private readonly editResetListeners = new Map<string, Set<() => void>>();
   private readonly statusListeners = new Set<() => void>();
   private statusRevision = 0;
   private suppressStatusNotifications = false;
   private disposed = false;
-  private allDraftsResetAt = 0;
-  private readonly draftResetRevisions = new Map<string, number>();
+  private importedDraftReset = false;
   private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
   private readonly fieldSliceCache = new Map<string, FieldSlice>();
   private readonly syncResultCache = new Map<string, ValidationResult>();
@@ -235,12 +257,13 @@ export class WtValidation {
 
     this.detachObserver = this.host.attachLifecycleObserver({
       onCompile: (schema) => {
-        this.resetAllDrafts();
         this.withoutStatusNotifications(() => this.asyncValidationSource?.cancelAllPending?.());
         this.fieldSliceCache.clear();
         this.hasPendingValidationChange = false;
         this.initializeValidationRules(schema);
+        this.drafts.clear();
         this.notifyValidationStatusListeners();
+        this.publishDraftChange({ kind: 'reset' });
       },
       onFieldCompiled: (path, field) => {
         const hadRules = this.validationRules.has(path);
@@ -283,61 +306,38 @@ export class WtValidation {
         this.hasPendingValidationChange = false;
       },
       onAfterImportCommit: () => {
-        const hadDraftErrors = this.draftErrors.size > 0;
+        const hadDrafts = this.drafts.size > 0;
         const source = this.asyncValidationSource;
         const hadResolvedResults = (source?.getResolvedResults().length ?? 0) > 0;
-        this.resetAllDrafts();
-        this.hasPendingValidationChange ||= hadDraftErrors || hadResolvedResults;
+        const hadPending = (source?.getPendingPaths?.().length ?? 0) > 0;
+        this.drafts.clear();
+        this.importedDraftReset = true;
+        this.hasPendingValidationChange ||= hadDrafts || hadResolvedResults || hadPending;
         this.withoutStatusNotifications(() => source?.cancelAllPending?.());
       },
       onBeforeEmit: (changeSet, resetPaths, unchangedWrites) => {
         this.hasPendingValidationChange = false;
-        this.resetDrafts(resetPaths);
-        this.resetDrafts(this.pendingCandidatePaths);
-        this.resetRejectedWrites(unchangedWrites);
-        const schema = this.host.getReadonlySchema();
-        for (const path of changeSet.deletedPaths) {
-          this.draftErrors.delete(path);
-          if (Object.hasOwn(schema, path))
-            this.draftResetRevisions.set(path, this.statusRevision + 1);
-          else this.draftResetRevisions.delete(path);
-        }
-        if (this.draftErrors.size > 0) {
-          for (const path of this.draftErrors.keys()) {
-            if (
-              Object.hasOwn(changeSet.changes, path) ||
-              Object.hasOwn(changeSet.errors, path) ||
-              changeSet.visibilityChanges[path] === false
-            ) {
-              this.draftErrors.delete(path);
-            }
-          }
-        }
+        const { reset } = this.clearCommittedDrafts(changeSet, resetPaths, unchangedWrites);
         this.withoutStatusNotifications(() =>
           this.asyncValidationSource?.invalidateForChangeSet?.(changeSet),
         );
         this.refreshDirtyValidations(changeSet);
         this.runValidations();
         this.notifyValidationStatusListeners();
+        if (reset) this.publishDraftChange(reset);
       },
       onAfterSilentCommit: (changeSet, resetPaths, unchangedWrites) => {
-        const statusChanged =
-          this.allDraftsResetAt > this.statusRevision ||
-          (resetPaths?.size ?? 0) > 0 ||
-          this.pendingCandidatePaths.size > 0;
-        const hadResetDraftError = this.resetDrafts(resetPaths);
-        const hadMetadataDraftError = this.resetDrafts(this.pendingCandidatePaths);
-        const hadRejectedWrite = this.resetRejectedWrites(unchangedWrites);
+        const { reset, removedDraft } = this.clearCommittedDrafts(
+          changeSet,
+          resetPaths,
+          unchangedWrites,
+        );
         const refreshedCount = this.refreshDirtyValidations(changeSet);
         const resultsChanged =
-          this.hasPendingValidationChange ||
-          hadResetDraftError ||
-          hadMetadataDraftError ||
-          hadRejectedWrite ||
-          refreshedCount > 0;
+          this.hasPendingValidationChange || removedDraft || refreshedCount > 0;
         this.hasPendingValidationChange = false;
-        if (resultsChanged) this.runValidations();
-        if (resultsChanged || statusChanged) this.notifyValidationStatusListeners();
+        if (resultsChanged) this.notifyValidationListeners();
+        if (reset) this.publishDraftChange(reset);
       },
       onDestroy: () => {
         this.disposeInternal();
@@ -508,7 +508,7 @@ export class WtValidation {
         }),
       );
     }
-    for (const [path, message] of this.draftErrors) {
+    for (const [path, draft] of this.drafts) {
       if (paths && !paths.has(path)) continue;
       if (!this.engine.isCompiled() || !this.engine.isFieldVisible(path)) continue;
       byPath.set(
@@ -516,7 +516,8 @@ export class WtValidation {
         this.withIssue(
           byPath.get(path) ?? createValidResult(path),
           ValidationRuleName.Draft,
-          message,
+          draft.message,
+          draft.code,
         ),
       );
     }
@@ -636,35 +637,39 @@ export class WtValidation {
     return node?.kind === 'error' && this.engine.isFieldVisible(path) ? node.error : undefined;
   }
 
-  /** Revision of the most recent committed operation that discarded this field's edit text. */
-  getDraftResetRevision(path: string): number {
-    return this.draftResetRevisions.get(path) ?? this.allDraftsResetAt;
-  }
-
-  private resetAllDrafts(): void {
-    this.draftErrors.clear();
-    this.draftResetRevisions.clear();
-    this.allDraftsResetAt = this.statusRevision + 1;
-  }
-
-  private resetDrafts(paths?: ReadonlySet<string>): boolean {
-    let removedError = false;
-    for (const path of paths ?? []) {
-      if (this.draftErrors.delete(path)) removedError = true;
-      this.draftResetRevisions.set(path, this.statusRevision + 1);
+  private clearCommittedDrafts(
+    changeSet: ChangeSet,
+    resetPaths?: ReadonlySet<string>,
+    unchangedWrites?: ReadonlySet<string>,
+  ): { readonly reset?: DraftReset; readonly removedDraft: boolean } {
+    const schema = this.host.getReadonlySchema();
+    const removedPaths = changeSet.deletedPaths.filter((path) => !Object.hasOwn(schema, path));
+    const removed = removedPaths.length > 0 ? { removedPaths } : {};
+    if (this.importedDraftReset) {
+      this.importedDraftReset = false;
+      this.drafts.clear();
+      return { reset: { kind: 'reset', ...removed }, removedDraft: false };
     }
-    return removedError;
-  }
 
-  private resetRejectedWrites(paths?: ReadonlySet<string>): boolean {
-    if (this.draftErrors.size === 0) return false;
-    let reset = false;
-    for (const path of paths ?? []) {
-      if (!this.draftErrors.delete(path)) continue;
-      this.draftResetRevisions.set(path, this.statusRevision + 1);
-      reset = true;
+    const paths = new Set([
+      ...(resetPaths ?? []),
+      ...(unchangedWrites ?? []),
+      ...this.pendingCandidatePaths,
+      ...Object.keys(changeSet.changes),
+      ...Object.keys(changeSet.errors),
+      ...changeSet.deletedPaths,
+    ]);
+    for (const [path, visible] of Object.entries(changeSet.visibilityChanges)) {
+      if (!visible) paths.add(path);
     }
-    return reset;
+    let removedDraft = false;
+    for (const path of paths) {
+      if (this.drafts.delete(path)) removedDraft = true;
+    }
+    return {
+      ...(paths.size > 0 ? { reset: { kind: 'reset', paths, ...removed } } : {}),
+      removedDraft,
+    };
   }
 
   private withoutStatusNotifications<T>(action: () => T): T {
@@ -677,29 +682,81 @@ export class WtValidation {
     }
   }
 
-  /** Report rejected edit text without changing the committed engine value or history. */
-  setDraftError(path: string, message: string | undefined): void {
+  /** Store rejected edit text and its issue without changing committed engine state. */
+  setDraft(path: string, draft: FieldDraft | undefined): void {
     if (this.disposed) return;
-    if (message === undefined) {
-      if (!this.draftErrors.delete(path)) return;
+    const previous = this.drafts.get(path);
+    if (draft === undefined) {
+      if (!this.drafts.delete(path)) return;
     } else {
       if (
         !this.engine.isCompiled() ||
         !Object.hasOwn(this.host.getReadonlySchema(), path) ||
         !this.engine.isFieldVisible(path) ||
-        this.draftErrors.get(path) === message
+        (previous?.text === draft.text &&
+          previous.message === draft.message &&
+          previous.code === draft.code)
       )
         return;
-      this.draftErrors.set(path, message);
+      const { text, message, code } = draft;
+      this.drafts.set(
+        path,
+        Object.freeze({ text, message, ...(code === undefined ? {} : { code }) }),
+      );
     }
-    this.notifyValidationListeners();
+    this.publishDraftChange({ kind: 'edit', path });
+    if (previous?.message !== draft?.message || previous?.code !== draft?.code) {
+      this.notifyValidationListeners();
+    }
   }
 
-  private withIssue(result: ValidationResult, rule: string, message: string): ValidationResult {
+  /** @internal Subscribe to editor updates and committed edit resets. */
+  subscribeToDraftChanges(listener: (change: FieldDraftChange) => void): () => void {
+    this.draftListeners.add(listener);
+    return () => this.draftListeners.delete(listener);
+  }
+
+  /** @internal Observe committed resets for a single editor. */
+  subscribeToEditReset(path: string, listener: () => void): () => void {
+    const listeners = this.editResetListeners.get(path) ?? new Set<() => void>();
+    this.editResetListeners.set(path, listeners);
+    listeners.add(listener);
+    return () => {
+      if (listeners.delete(listener) && listeners.size === 0) this.editResetListeners.delete(path);
+    };
+  }
+
+  private publishDraftChange(change: FieldDraftChange): void {
+    const resetPaths =
+      change.kind === 'reset' ? (change.paths ?? Array.from(this.editResetListeners.keys())) : [];
+    for (const listener of Array.from(this.draftListeners)) {
+      try {
+        listener(change);
+      } catch (error) {
+        safeLogError(this.host.getLogger(), 'Draft listener error:', error);
+      }
+    }
+    for (const path of resetPaths) {
+      for (const listener of Array.from(this.editResetListeners.get(path) ?? [])) {
+        try {
+          listener();
+        } catch (error) {
+          safeLogError(this.host.getLogger(), 'Edit reset listener error:', error);
+        }
+      }
+    }
+  }
+
+  private withIssue(
+    result: ValidationResult,
+    rule: string,
+    message: string,
+    code?: string,
+  ): ValidationResult {
     return freezeValidationResult({
       ...result,
       valid: false,
-      errors: [...result.errors, { rule, message }],
+      errors: [...result.errors, { rule, message, ...(code === undefined ? {} : { code }) }],
     });
   }
 
@@ -746,10 +803,13 @@ export class WtValidation {
     const visible = compiled ? this.engine.isFieldVisible(path) : true;
     const validation = compiled ? this.getMergedFieldValidation(path) : undefined;
     const evaluationError = compiled ? this.getEvaluationError(path) : undefined;
-    const error = validation?.errors[0]?.message ?? evaluationError?.message;
+    const draft = compiled && visible ? this.drafts.get(path) : undefined;
+    const error = draft?.message ?? validation?.errors[0]?.message ?? evaluationError?.message;
     const isValid = (validation?.valid ?? true) && evaluationError === undefined;
 
     const cached = this.fieldSliceCache.get(path);
+    const sameValidation =
+      cached !== undefined && validationResultEqual(cached.validation, validation);
     if (
       cached &&
       cached.visible === visible &&
@@ -757,7 +817,8 @@ export class WtValidation {
       cached.error === error &&
       evalErrorsEqual(cached.evaluationError, evaluationError) &&
       valuesEqual(cached.value, value) &&
-      validationResultEqual(cached.validation, validation)
+      cached.draft === draft &&
+      sameValidation
     ) {
       return cached;
     }
@@ -766,10 +827,11 @@ export class WtValidation {
       path,
       value: value !== undefined ? freezeEngineValue(value) : undefined,
       visible,
-      validation,
+      validation: sameValidation ? cached?.validation : validation,
       isValid,
       error,
       ...(evaluationError ? { evaluationError: freezeEvalError(evaluationError) } : {}),
+      ...(draft ? { draft } : {}),
     });
     this.fieldSliceCache.set(path, slice);
     return slice;
@@ -801,9 +863,10 @@ export class WtValidation {
       safeLogError(this.host.getLogger(), 'Async validation source destroy error:', error);
     } finally {
       this.validationRules.clear();
-      this.draftErrors.clear();
+      this.drafts.clear();
+      this.draftListeners.clear();
+      this.editResetListeners.clear();
       this.validationListeners.clear();
-      this.draftResetRevisions.clear();
       this.fieldSliceCache.clear();
       this.syncResultCache.clear();
       this.impureValidationPaths.clear();
@@ -821,11 +884,11 @@ export class WtValidation {
   private getMergedFieldValidation(path: string): ValidationResult {
     const fieldResult = this.validateField(path);
     if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) return fieldResult;
-    const draft = this.draftErrors.get(path);
+    const draft = this.drafts.get(path);
     const syncResult =
       draft === undefined
         ? fieldResult
-        : this.withIssue(fieldResult, ValidationRuleName.Draft, draft);
+        : this.withIssue(fieldResult, ValidationRuleName.Draft, draft.message, draft.code);
     const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
     const asyncForPath = asyncResults.find((result) => result.path === path);
     if (!asyncForPath) return syncResult;

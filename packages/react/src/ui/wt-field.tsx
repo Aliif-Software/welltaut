@@ -1,10 +1,5 @@
-import {
-  canonicalDecimal,
-  DecimalError,
-  parseNumericDraft,
-  type NumericDraftOptions,
-} from '@welltaut/core';
-import { InvalidNumericDraftMessage, ValidationRuleName, type WtEngine } from '@welltaut/core';
+import { canonicalDecimal, DecimalError, type NumericDraftOptions } from '@welltaut/core';
+import { ValidationRuleName, type FieldDraft, type WtEngine } from '@welltaut/core';
 import {
   useCallback,
   useId,
@@ -14,6 +9,11 @@ import {
   type ComponentType,
 } from 'react';
 
+import {
+  getNumericEditResetRevision,
+  subscribeNumericEditReset,
+  trackNumericEditReset,
+} from '../engine-version';
 import { useWtEngineSubscription, type UseWtEngineResult } from '../use-wt-engine';
 import { useWtField, type UseWtFieldResult } from '../use-wt-field';
 import { WtCheckboxField } from './wt-checkbox-field';
@@ -162,8 +162,8 @@ export function WtField({
     }) ?? false;
 
   const field = useWtField(rawEngine, path, validation);
-  const onDraftError = useCallback(
-    (error: string | undefined) => validation?.setDraftError(path, error),
+  const onDraftChange = useCallback(
+    (draft: FieldDraft | undefined) => validation?.setDraft(path, draft),
     [validation, path],
   );
   const exact = type === 'number' && decimalInput;
@@ -171,7 +171,7 @@ export function WtField({
   const integer = type === 'number' && uiField?.ui?.integer === true;
   const draftOptions = useMemo<NumericDraftOptions | undefined>(
     () =>
-      exact || integer
+      type === 'number'
         ? {
             exact,
             integer,
@@ -181,30 +181,29 @@ export function WtField({
               : {}),
           }
         : undefined,
-    [exact, integer, rawEngine, uiField, normalize, path],
+    [type, exact, integer, rawEngine, uiField, normalize, path],
   );
-  const subscribeToDraftReset = useCallback(
+  const subscribeToReset = useCallback(
     (listener: () => void) =>
-      type === 'number' || (type === 'text' && !typeProp && !uiField)
-        ? (validation?.subscribeToValidationStatus(listener) ?? (() => {}))
+      type === 'number' && validation
+        ? subscribeNumericEditReset(validation, path, listener)
         : () => {},
-    [type, typeProp, uiField, validation],
+    [type, validation, path],
   );
-  const getDraftResetRevision = useCallback(
-    () => validation?.getDraftResetRevision(path) ?? 0,
-    [validation, path],
+  const getResetRevision = useCallback(
+    () => (type === 'number' ? getNumericEditResetRevision(validation, path) : 0),
+    [type, validation, path],
   );
   const draftResetRevision = useSyncExternalStore(
-    subscribeToDraftReset,
-    getDraftResetRevision,
-    getDraftResetRevision,
+    subscribeToReset,
+    getResetRevision,
+    getResetRevision,
   );
   const generatedId = useId();
   const [localState, setLocalState] = useState<{
     readonly path: string;
     readonly engine: WtEngine;
     readonly draftResetRevision: number;
-    readonly nativeInputRevision: number;
     readonly visible: boolean;
     readonly value: typeof field.value;
     readonly interacted: boolean;
@@ -213,7 +212,6 @@ export function WtField({
     path,
     engine: rawEngine,
     draftResetRevision,
-    nativeInputRevision: 0,
     visible: field.visible,
     value: field.value,
     interacted: false,
@@ -222,59 +220,51 @@ export function WtField({
 
   let interacted = localState.interacted;
   let rawDraft = localState.rawDraft;
-  let nativeInputRevision = localState.nativeInputRevision;
   if (
     localState.path !== path ||
     localState.engine !== rawEngine ||
-    localState.draftResetRevision !== draftResetRevision ||
     localState.visible !== field.visible
   ) {
     interacted = false;
     rawDraft = null;
-    nativeInputRevision += 1;
     setLocalState({
       path,
       engine: rawEngine,
       draftResetRevision,
-      nativeInputRevision,
       visible: field.visible,
       value: field.value,
       interacted: false,
       rawDraft: null,
     });
-  } else if (!Object.is(localState.value, field.value)) {
-    const parsed =
-      draftOptions && rawDraft !== null ? parseNumericDraft(rawDraft, draftOptions) : undefined;
-    const draftMatchesNextValue =
-      parsed?.kind === 'value'
-        ? parsed.value === field.value
-        : !draftOptions &&
-          rawDraft !== null &&
-          type === 'number' &&
-          ((rawDraft === '' && (field.value === null || field.value === undefined)) ||
-            (rawDraft.trim() !== '' &&
-              typeof field.value === 'number' &&
-              Number.isFinite(Number(rawDraft)) &&
-              Number(rawDraft) === field.value));
-    const nextDraft = draftMatchesNextValue ? rawDraft : null;
-    rawDraft = nextDraft;
+  } else if (
+    localState.draftResetRevision !== draftResetRevision ||
+    !Object.is(localState.value, field.value)
+  ) {
+    rawDraft = null;
     setLocalState({
-      path,
-      engine: rawEngine,
+      ...localState,
       draftResetRevision,
-      nativeInputRevision,
-      visible: field.visible,
       value: field.value,
-      interacted,
-      rawDraft: nextDraft,
+      rawDraft: null,
     });
   }
 
   const setInteracted = (next: boolean) => {
     setLocalState((prev) => (prev.interacted === next ? prev : { ...prev, interacted: next }));
   };
-  const setRawDraft = (next: string | null) => {
-    setLocalState((prev) => (prev.rawDraft === next ? prev : { ...prev, rawDraft: next }));
+  const setRawDraft = (next: string | null, parsedValue?: string | number | null) => {
+    const node = rawEngine.getBlackboard().get(path);
+    const value = node?.kind === 'value' ? node.value : undefined;
+    const rawDraft = Object.is(value, parsedValue) ? next : null;
+    // A restored row can keep its mounted editor after removal evicted its reset entry.
+    const revision =
+      rawDraft === null ? getResetRevision() : trackNumericEditReset(validation, path);
+    setLocalState((prev) => ({
+      ...prev,
+      draftResetRevision: revision,
+      value,
+      rawDraft,
+    }));
   };
 
   if (!field.visible) return null;
@@ -300,6 +290,7 @@ export function WtField({
               visible: field.visible,
               validation: field.validation,
               error: resolvedError,
+              ...(field.draft ? { draft: field.draft } : {}),
               ...(field.evaluationError ? { evaluationError: field.evaluationError } : {}),
               getExplanation: field.getExplanation,
             },
@@ -467,16 +458,9 @@ export function WtField({
         if (type !== 'number' || !Object.is(value, field.value)) field.setValue(value);
       }}
       rawDraft={rawDraft}
-      draftResetRevision={nativeInputRevision}
-      nativeDraftInvalid={
-        field.validation?.errors.some(({ rule }) => rule === ValidationRuleName.Draft) ?? false
-      }
-      draftErrorMessage={
-        (uiField && textResolver?.error?.(InvalidNumericDraftMessage, path, uiField)) ||
-        InvalidNumericDraftMessage
-      }
+      draft={field.draft}
       onRawDraftChange={setRawDraft}
-      onDraftError={onDraftError}
+      onDraftChange={onDraftChange}
       onInteract={onInteract}
       onBlur={onBlur}
       rest={inputProps}

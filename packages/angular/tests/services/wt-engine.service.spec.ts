@@ -11,14 +11,16 @@ import {
   WtProtocolError,
   WtSchema,
   ErrorCode,
+  EngineHistory,
   ExportedEngineState,
   HiddenValueBehavior,
   PrecisionMode,
   TimeZone,
   ValidationResult,
 } from '@welltaut/core';
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 
+import { createWtNumericEditor } from '../../src/numeric-editor';
 import {
   WT_SCHEMA,
   WtEngineService,
@@ -628,6 +630,111 @@ describe('WtEngineService', () => {
     expect(derived()).toBe('25:false:Too high');
     expect(downstreamRuns).toBe(3);
     asyncValidation.destroy();
+  });
+
+  it('notifies only the edited field when rejected text changes with the same issue', () => {
+    service.compile({ amount: { value: 10 }, unrelated: { value: 0 } });
+    const validation = service.getValidation();
+    if (!validation) throw new Error('Expected a compiled validation');
+    const readSlice = vi.spyOn(validation, 'getFieldSlice');
+    const amount = service.selectFieldSlice('amount');
+    const unrelated = service.selectFieldSlice('unrelated');
+    const editor = createWtNumericEditor(service, () => 'amount');
+
+    editor.input('1e');
+    expect(amount().draft?.text).toBe('1e');
+    const other = unrelated();
+    const version = service.version();
+    readSlice.mockClear();
+
+    editor.input('1e-');
+    expect(amount().draft?.text).toBe('1e-');
+    expect(unrelated()).toBe(other);
+    expect(readSlice).not.toHaveBeenCalledWith('unrelated');
+    expect(service.version()).toBe(version);
+  });
+
+  it('resets valid focused text after same-value writes, undo, redo and import', () => {
+    service.compile({
+      amount: { precision: PrecisionMode.Decimal, value: '10' },
+      other: { value: 0 },
+    });
+    const engine = service.getEngine();
+    if (!engine) throw new Error('Expected a compiled engine');
+    const history = new EngineHistory(engine);
+    history.attach();
+    const editor = createWtNumericEditor(service, () => 'amount');
+
+    editor.input('10.00');
+    expect(editor.text()).toBe('10.00');
+    expect(history.canUndo()).toBe(false);
+    const version = service.version();
+    service.setValue('amount', '10');
+    expect(editor.text()).toBe('10');
+    expect(service.version()).toBe(version);
+
+    service.setValue('other', 2);
+    editor.input('10.00');
+    expect(history.undo()).toBe(true);
+    expect(editor.text()).toBe('10');
+    editor.input('10.00');
+    expect(history.redo()).toBe(true);
+    expect(editor.text()).toBe('10');
+    editor.input('10.00');
+    engine.importState(engine.exportState());
+    expect(editor.text()).toBe('10');
+  });
+
+  it('preserves the latest rejected text across editors and clears it when hidden', () => {
+    service.compile({
+      show: { value: true },
+      amount: {
+        precision: PrecisionMode.Decimal,
+        value: null,
+        visibility: { rule: 'show', onHide: HiddenValueBehavior.Omit },
+      },
+    });
+    const editor = createWtNumericEditor(service, () => 'amount');
+    editor.input('1e');
+    editor.input('1e-');
+    const restored = createWtNumericEditor(service, () => 'amount');
+    expect(restored.text()).toBe('1e-');
+    service.setValue('show', false);
+    service.setValue('show', true);
+    expect(restored.text()).toBe('');
+    expect(restored.draft()).toBeUndefined();
+  });
+
+  it('accepts a literal editor path and normalizes surrounding numeric whitespace', () => {
+    service.compile({ amount: { value: 0 } });
+    const editor = createWtNumericEditor(service, 'amount');
+    editor.input(' 42 ');
+    expect(service.getValue('amount')).toBe(42);
+    expect(editor.text()).toBe(' 42 ');
+    editor.blur();
+    expect(editor.text()).toBe('42');
+    editor.input('   ');
+    expect(service.getValue('amount')).toBeNull();
+    expect(editor.draft()).toBeUndefined();
+  });
+
+  it('keeps raw text and the caller issue when a parsed value is rejected by the commit', () => {
+    service.compile({ amount: { value: 10 } });
+    const editor = createWtNumericEditor(service, () => 'amount', {
+      issue: () => ({ code: 'invalidAmount', message: 'Invalid amount' }),
+      commit: () => {
+        throw new WtProtocolError(ErrorCode.InvalidCommand, 'Commit rejected');
+      },
+    });
+    editor.input('11.00');
+    expect(editor.text()).toBe('11.00');
+    expect(editor.draft()).toEqual({
+      text: '11.00',
+      code: 'invalidAmount',
+      message: 'Invalid amount',
+    });
+    expect(service.getValue('amount')).toBe(10);
+    expect(service.getValidationStatus()?.ready).toBe(false);
   });
 
   it('should forward EngineOptions via provideWtEngine(), provideWtEngineOptions(), and compile()', () => {

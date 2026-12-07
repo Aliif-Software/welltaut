@@ -348,7 +348,7 @@ describe('WtFieldComponent', () => {
     const engine = engineService.getEngine();
     if (!engine) throw new Error('Expected a compiled engine');
     engine.importState(engine.exportState());
-    expect(control.draft()).toBe('1');
+    expect(control.editor.text()).toBe('1');
     expect(formService.status()).toBe('VALID');
     await form.onSubmit();
     expect(submitted).toHaveBeenCalledOnce();
@@ -366,9 +366,9 @@ describe('WtFieldComponent', () => {
     );
     const status = harness.engineService.selectValidationStatus(['amount']);
     expect(status()?.ready).toBe(true);
-    harness.engineService.setDraftError('amount', 'Invalid draft');
+    harness.engineService.setDraft('amount', { text: '1e', message: 'Invalid draft' });
     expect(status()?.issues).toMatchObject([{ kind: 'invalid', path: 'amount' }]);
-    harness.engineService.setDraftError('amount', undefined);
+    harness.engineService.setDraft('amount', undefined);
     expect(status()?.ready).toBe(true);
     harness.destroy();
     expect(status()).toBeNull();

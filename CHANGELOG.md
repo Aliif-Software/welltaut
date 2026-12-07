@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- Replace error-only draft writes with `setDraft(path, draft)` and read rejected text and its issue
+  from `FieldSlice.draft`. Reset bookkeeping stays inside the adapters.
+- Angular and React numeric inputs now use text-backed editors with a numeric or decimal input mode.
+  Angular exports `createWtNumericEditor()` from `@welltaut/angular/runtime` for custom controls.
+
 ## [0.2.0-alpha.1] - 2026-12-07
 
 ### Breaking Changes

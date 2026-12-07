@@ -44,21 +44,19 @@ describe('InvoiceWorkspace integration', () => {
     });
   });
 
-  it('blocks submission and hides amounts while a native number draft is invalid', async () => {
+  it('blocks submission and hides amounts while a numeric draft is invalid', async () => {
     const { container } = render(<InvoiceWorkspace />);
     const quantity = container.querySelector<HTMLInputElement>(
-      'tbody tr:first-child input[type="number"]',
+      'tbody tr:first-child input[data-wt-input-path$=".quantity"]',
     );
     if (!quantity?.form) throw new Error('Missing quantity input or invoice form');
     const form = quantity.form;
-    Object.defineProperty(quantity, 'validity', { configurable: true, value: { badInput: true } });
-    fireEvent.input(quantity);
+    fireEvent.input(quantity, { target: { value: '1e' } });
     expect(screen.queryByText('$39,020.40')).toBeNull();
     fireEvent.submit(form);
     await waitFor(() => expect(document.activeElement).toBe(quantity));
     expect(screen.queryByText('Invoice finalized.')).toBeNull();
 
-    Object.defineProperty(quantity, 'validity', { configurable: true, value: { badInput: false } });
     fireEvent.change(quantity, { target: { value: '41' } });
     fireEvent.submit(form);
     await waitFor(() =>
@@ -110,7 +108,7 @@ describe('InvoiceWorkspace integration', () => {
   it('blocks finalization on a numeric overflow in a committed calculation', async () => {
     const { container } = render(<InvoiceWorkspace />);
     const quantity = container.querySelector<HTMLInputElement>(
-      'tbody tr:first-child input[type="number"]',
+      'tbody tr:first-child input[data-wt-input-path$=".quantity"]',
     );
     if (!quantity) throw new Error('Missing quantity input');
     fireEvent.change(quantity, { target: { value: '9007199254740992' } });
@@ -127,12 +125,12 @@ describe('InvoiceWorkspace integration', () => {
   it('keeps an invalid decimal draft visible and blocks invoice submission', async () => {
     const { container } = render(<InvoiceWorkspace />);
     const input = container.querySelector<HTMLInputElement>(
-      'tbody tr:first-child input[inputmode="decimal"]',
+      'tbody tr:first-child input[data-wt-input-path$=".unitPrice"]',
     );
-    if (!input) throw new Error('Missing amount input');
-    fireEvent.change(input, { target: { value: '1e50000' } });
+    if (!input) throw new Error('Missing unit price input');
+    fireEvent.change(input, { target: { value: '1e-37' } });
     fireEvent.blur(input);
-    expect(input?.value).toBe('1e50000');
+    expect(input?.value).toBe('1e-37');
     expect(input?.getAttribute('aria-invalid')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
     await waitFor(() => expect(input).toBe(document.activeElement));

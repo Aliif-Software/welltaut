@@ -73,6 +73,10 @@ this.engineService.clearCollection('items');
 
 - `selectValue(path)`, `selectNumber(path, fallback?)`, `selectString(path, fallback?)`, and `selectBoolean(path, fallback?)`: reactive selectors accepting a path string, a `Signal<string>`, or a lazy getter `() => string`.
 - `selectFieldSlice(path)`: returns a cached `FieldSlice` with `Object.is` equality so unrelated field edits or async validations trigger zero downstream recomputations.
+- `createWtNumericEditor(engineService, path, options)` is available from
+  `@welltaut/angular/runtime`. Bind `editor.text()`, pass raw input to `editor.input(text)`,
+  and call `editor.blur()` on blur. Custom controls can supply localization and an issue code.
+  `editor.draft()` reads the rejected text and issue from the field slice.
 - `getUiSchema()` and `resolveUiField(path)`: expose resolved `AuthoringSchema` UI metadata directly on `WtEngineService`.
 - `getValidationResults()` and `getValidationSummary()`: surface merged synchronous and resolved asynchronous validation results (or await pending async checks before submit).
 - `onStateChange(fn)` and `onCompile(fn)`: subscribe to lightweight imperative notifications and return an unsubscribe function.

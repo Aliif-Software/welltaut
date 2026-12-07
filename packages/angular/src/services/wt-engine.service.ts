@@ -5,6 +5,7 @@ import {
   OnDestroy,
   Provider,
   Signal,
+  WritableSignal,
   computed,
   signal,
 } from '@angular/core';
@@ -29,6 +30,8 @@ import {
   ErrorCode,
   ExportedEngineState,
   FieldExplanation,
+  FieldDraft,
+  FieldDraftChange,
   FieldSlice,
   FunctionArity,
   FunctionCallback,
@@ -88,6 +91,11 @@ function resolvePluginInput(entry: WtPluginInput): WtPlugin {
 
 /** A literal engine path, a path signal, or a lazy path getter. */
 export type WtPathSource = string | Signal<string> | (() => string);
+
+interface DraftSignals {
+  readonly textVersion: WritableSignal<number>;
+  readonly resetVersion: WritableSignal<number>;
+}
 
 const EMPTY_SCHEMA: Readonly<WtSchema> = Object.freeze({});
 const EMPTY_STATE: Readonly<Record<string, unknown>> = Object.freeze({});
@@ -149,6 +157,7 @@ export class WtEngineService implements OnDestroy {
   private readonly pendingPlugins: WtPluginInput[] = [];
   private readonly rowKeySignals = new Map<string, Signal<readonly string[]>>();
   private readonly emptyFieldSlices = new Map<string, FieldSlice>();
+  private readonly draftSignals = new Map<string, DraftSignals>();
   private readonly defaultEngineOptions = tryInjectOptional(WT_ENGINE_OPTIONS) ?? undefined;
   private readonly destroyRef = tryInjectOptional(DestroyRef);
   private destroyed = false;
@@ -287,6 +296,7 @@ export class WtEngineService implements OnDestroy {
         nextUiSchema = undefined;
         this.engine.compile(schema, options ? compileOptions : undefined);
       }
+      this.draftSignals.clear();
       this.rowKeySignals.clear();
       this.cachedSchema = null;
       this.cachedSchemaRevision = -1;
@@ -425,6 +435,7 @@ export class WtEngineService implements OnDestroy {
     const prevValidation = this.validation;
     const prevUnsubValidation = this.unsubValidation;
 
+    this.draftSignals.clear();
     this.rowKeySignals.clear();
     this.cachedSchema = null;
     this.cachedSchemaRevision = -1;
@@ -445,9 +456,13 @@ export class WtEngineService implements OnDestroy {
     const unsubStatus = candidateValidation.subscribeToValidationStatus(() => {
       this.validationStatusVersion.update((version) => version + 1);
     });
+    const unsubDrafts = candidateValidation.subscribeToDraftChanges((change) =>
+      this.publishDraftChange(change),
+    );
     this.unsubValidation = () => {
       unsubResults();
       unsubStatus();
+      unsubDrafts();
     };
 
     this.engine = candidateEngine;
@@ -546,6 +561,7 @@ export class WtEngineService implements OnDestroy {
         this.version();
         this.validationStatusVersion();
         const resolvedPath = this.readPath(path);
+        this.getDraftSignals(resolvedPath).textVersion();
         return (
           this.validation?.getFieldSlice(resolvedPath) ?? this.getEmptyFieldSlice(resolvedPath)
         );
@@ -701,13 +717,36 @@ export class WtEngineService implements OnDestroy {
     return this.validation?.getValidationStatus(paths) ?? null;
   }
 
-  public getDraftResetRevision(path: string): number {
-    this.validationStatusVersion();
-    return this.validation?.getDraftResetRevision(path) ?? 0;
+  public setDraft(path: string, draft: FieldDraft | undefined): void {
+    this.validation?.setDraft(path, draft);
   }
 
-  public setDraftError(path: string, message: string | undefined): void {
-    this.validation?.setDraftError(path, message);
+  /** @internal Used by the numeric editor to discard local formatting on committed resets. */
+  observeEditReset(path: string): void {
+    this.getDraftSignals(path).resetVersion();
+  }
+
+  private getDraftSignals(path: string): DraftSignals {
+    let events = this.draftSignals.get(path);
+    if (!events) {
+      events = { textVersion: signal(0), resetVersion: signal(0) };
+      this.draftSignals.set(path, events);
+    }
+    return events;
+  }
+
+  private publishDraftChange(change: FieldDraftChange): void {
+    if (change.kind === 'edit') {
+      this.draftSignals.get(change.path)?.textVersion.update((version) => version + 1);
+      return;
+    }
+    for (const path of change.paths ?? Array.from(this.draftSignals.keys())) {
+      const events = this.draftSignals.get(path);
+      if (!events) continue;
+      events.textVersion.update((version) => version + 1);
+      events.resetVersion.update((version) => version + 1);
+    }
+    for (const path of change.removedPaths ?? []) this.draftSignals.delete(path);
   }
 
   /** Await pending async validations and return the complete submit summary. */
@@ -838,6 +877,7 @@ export class WtEngineService implements OnDestroy {
     this.compileListeners.clear();
     this.rowKeySignals.clear();
     this.emptyFieldSlices.clear();
+    this.draftSignals.clear();
     this.pendingFunctions.clear();
     this.pendingValidators.clear();
     this.pendingPlugins.length = 0;

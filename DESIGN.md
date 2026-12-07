@@ -248,6 +248,11 @@ interface FieldVisibilityRule {
 - `getValidationStatus(paths?)` adds live pending paths and typed issues with collection row keys.
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
+- Rejected numeric edits are atomic `FieldDraft` records on `FieldSlice`. The issue in validation
+  results derives from the record. Draft-only text changes notify the affected path and never emit
+  a state ChangeSet or enter history. Same-value writes and resets discard the affected edit.
+  Successful import, undo, and redo discard all drafts and focused formatting. A draft follows
+  its sparse collection path, and committed removal or schema hide clears it.
 - Field slices include `evaluationError` when an active field evaluation fails or its visibility
   rule fails. Changesets carry visibility diagnostic changes even when the boolean stays false.
   Trace events receive copies of diagnostics. Post-commit callbacks share the dispatch queue.

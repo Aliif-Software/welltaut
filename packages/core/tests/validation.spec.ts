@@ -1,7 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { CommandOrigin, CommandType, ErrorCode, ValidationRuleName } from '../src/constants';
+import {
+  CommandOrigin,
+  CommandType,
+  ErrorCode,
+  InvalidNumericDraftMessage,
+  ValidationRuleName,
+} from '../src/constants';
 import { WtEngine } from '../src/core/engine';
+import { EngineHistory } from '../src/core/history';
 import { WtSchema, HiddenValueBehavior, PrecisionMode, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
 import { WtValidation, type ValidationResult } from '../src/validation/wt-validation';
@@ -1310,7 +1317,7 @@ describe('validation and hidden fields', () => {
     engine.destroy();
   });
 
-  it.each(['edit', 'import', 'compile', 'destroy'] as const)(
+  it.each(['edit', 'import', 'same-value import', 'compile', 'destroy'] as const)(
     'publishes one coherent readiness snapshot after async invalidation on %s',
     async (operation) => {
       const engine = new WtEngine();
@@ -1336,6 +1343,8 @@ describe('validation and hidden fields', () => {
       } else if (operation === 'import') {
         const state = engine.exportState();
         engine.importState({ ...state, values: { ...state.values, email: '' } });
+      } else if (operation === 'same-value import') {
+        engine.importState(engine.exportState());
       } else if (operation === 'compile') {
         engine.compile({ email: { ...schema.email, value: '' } });
       } else {
@@ -1343,12 +1352,12 @@ describe('validation and hidden fields', () => {
       }
 
       await request;
-      expect(snapshots).toEqual([{ ready: false, pending: [] }]);
+      expect(snapshots).toEqual([{ ready: operation === 'same-value import', pending: [] }]);
       engine.destroy();
     },
   );
 
-  it('clears a rejected edit on a same-value write or absent delete and preserves reset revisions on rollback', () => {
+  it('clears a rejected edit on a same-value write or absent delete and preserves drafts on rollback', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);
     engine.compile({
@@ -1356,27 +1365,30 @@ describe('validation and hidden fields', () => {
       missing: {},
       items: { collection: { itemSchema: { amount: { value: 1 } } } },
     });
-    validation.setDraftError('amount', 'Bad amount');
-    validation.setDraftError('missing', 'Bad missing');
-    const amountRevision = validation.getDraftResetRevision('amount');
-    const missingRevision = validation.getDraftResetRevision('missing');
+    validation.setDraft('amount', { text: '1e', message: 'Bad amount' });
+    validation.setDraft('missing', { text: '1e', message: 'Bad missing' });
+    const resetPaths: string[] = [];
+    validation.subscribeToDraftChanges((change) => {
+      if (change.kind === 'reset' && change.paths) resetPaths.push(...change.paths);
+    });
     engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 1 });
     engine.dispatch({ type: CommandType.Delete, path: 'missing' });
-    expect(validation.getDraftResetRevision('amount')).toBeGreaterThan(amountRevision);
-    expect(validation.getDraftResetRevision('missing')).toBeGreaterThan(missingRevision);
+    expect(resetPaths).toEqual(['amount', 'missing']);
     expect(validation.getValidationStatus().ready).toBe(true);
 
     engine.appendItem('items');
     const rowPath = 'items[0].amount';
     engine.dispatch({ type: CommandType.Reset, path: rowPath });
-    const rowRevision = validation.getDraftResetRevision(rowPath);
+    validation.setDraft(rowPath, { text: '1e-', message: 'Invalid row amount' });
+    resetPaths.length = 0;
     expect(() =>
       engine.batch((dispatch) => {
         dispatch({ type: CommandType.RemoveItem, path: 'items', index: 0 });
         throw new Error('abort');
       }),
     ).toThrow('abort');
-    expect(validation.getDraftResetRevision(rowPath)).toBe(rowRevision);
+    expect(validation.getFieldSlice(rowPath).draft?.text).toBe('1e-');
+    expect(resetPaths).toEqual([]);
   });
 
   it('publishes a clean terminal snapshot and ignores later draft writes', () => {
@@ -1387,7 +1399,7 @@ describe('validation and hidden fields', () => {
     const seen: Array<ReturnType<typeof validation.getValidationStatus>> = [];
     validation.subscribeToValidationStatus(() => seen.push(validation.getValidationStatus()));
     engine.destroy();
-    validation.setDraftError('input', 'Unexpected draft');
+    validation.setDraft('input', { text: '1e', message: 'Unexpected draft' });
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ ready: false, issues: [], evaluationErrors: {} });
     expect(validation.getFieldSlice('input').value).toBeUndefined();
@@ -1409,18 +1421,13 @@ describe('validation and hidden fields', () => {
     expect(observed).toEqual([]);
     validation.registerValidator('accepted', () => false);
     expect(observed).toEqual([false]);
-    validation.setDraftError('first', 'Invalid first draft');
-    validation.setDraftError('second', 'Invalid second draft');
+    validation.setDraft('first', { text: '1e', message: 'Invalid first draft' });
+    validation.setDraft('second', { text: '1e', message: 'Invalid second draft' });
     const snapshot = engine.exportState();
-    const firstRevision = validation.getDraftResetRevision('first');
-    const secondRevision = validation.getDraftResetRevision('second');
     engine.dispatch({ type: CommandType.Reset, path: 'first' });
-    expect(validation.getDraftResetRevision('first')).toBeGreaterThan(firstRevision);
-    expect(validation.getDraftResetRevision('second')).toBe(secondRevision);
     expect(validation.getFieldSlice('first').error).toBe('Not accepted');
     expect(validation.getFieldSlice('second').error).toBe('Invalid second draft');
     engine.importState(snapshot);
-    expect(validation.getDraftResetRevision('second')).toBeGreaterThan(secondRevision);
     expect(validation.getFieldSlice('second').error).toBeUndefined();
   });
 
@@ -1485,19 +1492,142 @@ describe('validation and hidden fields', () => {
     expect(validation.getFieldSlice('amount').evaluationError).toBeUndefined();
   });
 
+  it('publishes committed draft resets after sync and async validation are current', async () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      amount: { value: 0, validations: [{ rule: 'amount > 0', message: 'Must be positive' }] },
+    });
+    const asyncValidation = new AsyncValidationService(validation, { debounceMs: 0 });
+    asyncValidation.registerAsyncValidator('amount', async () => ({
+      path: 'amount',
+      valid: false,
+      message: 'Old async issue',
+    }));
+    await asyncValidation.validateAsync('amount', 0);
+    validation.setDraft('amount', { text: '1e', message: InvalidNumericDraftMessage });
+    const snapshots: unknown[] = [];
+    const capture = (source: string) => {
+      const { value, draft, error } = validation.getFieldSlice('amount');
+      snapshots.push({
+        source,
+        value,
+        draft,
+        error,
+        ready: validation.getValidationStatus().ready,
+      });
+    };
+    validation.subscribeToValidationStatus(() => capture('status'));
+    validation.subscribeToDraftChanges(() => capture('draft'));
+    validation.subscribeToEditReset('amount', () => capture('reset'));
+
+    engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 10 });
+
+    expect(snapshots).toEqual(
+      ['status', 'draft', 'reset'].map((source) => ({
+        source,
+        value: 10,
+        draft: undefined,
+        error: undefined,
+        ready: true,
+      })),
+    );
+    engine.destroy();
+  });
+
+  it('skips newly subscribed paths until the next full reset', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ amount: { value: 10 }, late: { value: 0 } });
+    const late = vi.fn();
+    validation.subscribeToEditReset('amount', () => validation.subscribeToEditReset('late', late));
+
+    engine.importState(engine.exportState());
+    expect(late).not.toHaveBeenCalled();
+    engine.importState(engine.exportState());
+    expect(late).toHaveBeenCalledOnce();
+    engine.destroy();
+  });
+
   it('keeps rejected draft text out of the blackboard and blocks calculation status and submission', async () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);
     engine.compile({ amount: { value: 50 }, separate: { value: 0 } });
-    validation.setDraftError('amount', 'Enter a valid number');
+    validation.setDraft('amount', { text: '1e', message: InvalidNumericDraftMessage });
     expect(validation.getValidationStatus(['separate']).ready).toBe(true);
     expect(validation.getFieldSlice('amount')).toMatchObject({ value: 50, isValid: false });
     expect((await validation.getValidationSummary()).results[0]?.errors).toEqual([
-      { rule: ValidationRuleName.Draft, message: 'Enter a valid number' },
+      { rule: ValidationRuleName.Draft, message: InvalidNumericDraftMessage },
     ]);
     expect(validation.getValidationStatus(['amount']).ready).toBe(false);
     engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 60 });
     expect(validation.getValidationStatus(['amount']).ready).toBe(true);
+  });
+
+  it('publishes text-only draft edits without changing status or committed state', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ amount: { value: 10 }, unrelated: { value: 0 } });
+    const history = new EngineHistory(engine);
+    history.attach();
+    const state = engine.exportState();
+    const unrelated = validation.getFieldSlice('unrelated');
+    const onChange = vi.fn();
+    const onStatus = vi.fn();
+    const onDraft = vi.fn();
+    engine.subscribe(onChange);
+    validation.subscribeToValidationStatus(onStatus);
+    validation.subscribeToDraftChanges(onDraft);
+
+    validation.setDraft('amount', { text: '1e', message: 'Invalid number', code: 'invalidNumber' });
+    const first = validation.getFieldSlice('amount');
+    validation.setDraft('amount', {
+      text: '1e-',
+      message: 'Invalid number',
+      code: 'invalidNumber',
+    });
+    const latest = validation.getFieldSlice('amount');
+
+    expect(latest).not.toBe(first);
+    expect(latest.draft).toEqual({ text: '1e-', message: 'Invalid number', code: 'invalidNumber' });
+    expect(Object.isFrozen(latest.draft)).toBe(true);
+    expect(latest.validation).toBe(first.validation);
+    expect(validation.getFieldSlice('unrelated')).toBe(unrelated);
+    expect(onDraft.mock.calls).toEqual([
+      [{ kind: 'edit', path: 'amount' }],
+      [{ kind: 'edit', path: 'amount' }],
+    ]);
+    expect(onStatus).toHaveBeenCalledOnce();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(history.canUndo()).toBe(false);
+    expect(engine.exportState()).toEqual(state);
+  });
+
+  it('keeps a draft on the surviving sparse collection row and clears it on removal', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ items: { collection: { itemSchema: { amount: { value: 0 } } } } });
+    engine.appendItem('items');
+    engine.appendItem('items');
+    const [first, second] = engine.getCollectionRows('items');
+    if (!first || !second) throw new Error('Expected two rows');
+    const path = engine.resolveCollectionPath('items', second.key, 'amount');
+    validation.setDraft(path, { text: '1e-', message: 'Invalid amount' });
+
+    const changed = vi.fn();
+    validation.subscribeToDraftChanges(changed);
+    engine.removeItemByKey('items', first.key);
+    expect(changed).toHaveBeenLastCalledWith({
+      kind: 'reset',
+      paths: new Set(['items[0].amount']),
+      removedPaths: ['items[0].amount'],
+    });
+    expect(engine.resolveCollectionPath('items', second.key, 'amount')).toBe(path);
+    expect(validation.getFieldSlice(path).draft?.text).toBe('1e-');
+    engine.removeItemByKey('items', second.key);
+    expect(validation.getFieldSlice(path).draft).toBeUndefined();
+    engine.appendItem('items');
+    expect(validation.getValidationStatus().ready).toBe(true);
   });
 
   it('reports ValidationSummary.ready as false before compile() and true once compiled validly', async () => {

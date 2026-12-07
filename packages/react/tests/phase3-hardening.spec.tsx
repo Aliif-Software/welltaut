@@ -10,10 +10,12 @@ import {
   FunctionRegistry,
   HiddenValueBehavior,
   InMemoryBlackboard,
+  InvalidNumericDraftMessage,
   PrecisionMode,
   ValidationRuleName,
   WtEngine,
   WtProtocolError,
+  WtValidation,
   type AuthoringSchema,
   type WtPlugin,
   type WtPluginFactory,
@@ -22,7 +24,7 @@ import { Activity, StrictMode, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { subscribeEngineField } from '../src/engine-version';
-import { WtCollection, WtField, WtForm } from '../src/ui';
+import { WtCollection, WtEngineContext, WtField, WtForm } from '../src/ui';
 import { WtInputField } from '../src/ui/wt-input-field';
 import { useWtCollection } from '../src/use-wt-collection';
 import {
@@ -44,11 +46,10 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('Phase 3 hardening (@welltaut/react)', () => {
-  it('guards WtInputField against Infinity, invalid drafts, whitespace, badInput, and blur reset', () => {
+  it('reports rejected numeric text atomically and commits null for an empty edit', () => {
     const onValueChange = vi.fn();
-    const onRawDraftChange = vi.fn();
-
-    const { rerender } = render(
+    const onDraftChange = vi.fn();
+    render(
       <WtInputField
         id="amount"
         errorId="amount-error"
@@ -59,75 +60,214 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
         value={10}
         onValueChange={onValueChange}
         rawDraft={null}
-        onRawDraftChange={onRawDraftChange}
+        onRawDraftChange={vi.fn()}
+        onDraftChange={onDraftChange}
         onInteract={vi.fn()}
         rest={{}}
       />,
     );
-
-    const input = document.getElementById('amount') as HTMLInputElement;
-    expect(input).toBeTruthy();
-
-    // Helper for jsdom: HTMLInputElement[type=number] sanitizes non-finite/partial values to ''
-    // on assignment without exposing Chrome's raw '1e309' string or setting validity.badInput.
-    const dispatchRawChange = (raw: string, badInput = false) => {
-      const valueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-      Object.defineProperty(input, 'value', { configurable: true, get: () => raw, set: () => {} });
-      Object.defineProperty(input, 'validity', { configurable: true, value: { badInput } });
-      try {
-        fireEvent.change(input);
-      } finally {
-        if (valueDesc) {
-          Object.defineProperty(input, 'value', valueDesc);
-        }
-      }
-    };
-
-    // Non-finite numeric string ("1e309" -> Infinity) stays in rawDraft and never dispatches
-    dispatchRawChange('1e309');
+    const input = screen.getByRole('textbox');
+    for (const text of ['1e309', '1e-']) {
+      fireEvent.input(input, { target: { value: text } });
+      expect(onDraftChange).toHaveBeenLastCalledWith({ text, message: InvalidNumericDraftMessage });
+    }
     expect(onValueChange).not.toHaveBeenCalled();
-    expect(onRawDraftChange).toHaveBeenLastCalledWith('1e309');
-
-    // Invalid/partial text never dispatches raw string
-    dispatchRawChange('-');
-    expect(onValueChange).not.toHaveBeenCalled();
-
-    // Whitespace-only clears to null instead of coercing to 0
-    onRawDraftChange.mockClear();
-    dispatchRawChange('   ');
+    fireEvent.input(input, { target: { value: '   ' } });
     expect(onValueChange).toHaveBeenCalledWith(null);
-    expect(onRawDraftChange).toHaveBeenLastCalledWith('');
+    expect(onDraftChange).toHaveBeenLastCalledWith(undefined);
+  });
 
-    // Native badInput (empty value while browser holds partial edit like "5e") keeps local draft
-    onValueChange.mockClear();
-    rerender(
-      <WtInputField
-        id="amount"
-        errorId="amount-error"
-        type="number"
-        required={false}
-        hasError={false}
-        error={undefined}
-        value={10}
-        onValueChange={onValueChange}
-        rawDraft="5e"
-        onRawDraftChange={onRawDraftChange}
-        onInteract={vi.fn()}
-        rest={{}}
-      />,
+  it('keeps touch-only errors visible after changing and blurring a nonnumeric field', () => {
+    const schema: AuthoringSchema = {
+      version: '1',
+      fields: {
+        email: {
+          type: 'email',
+          value: 'first@example.com',
+          validations: [{ rule: ValidationRuleName.Email, message: 'Invalid email' }],
+        },
+      },
+    };
+    render(
+      <WtForm schema={schema} onValidSubmit={vi.fn()}>
+        <WtField path="email" label="Email" showErrorsOnTouchOnly />
+      </WtForm>,
     );
-    dispatchRawChange('', true);
-    expect(onValueChange).not.toHaveBeenCalled();
+    const field = screen.getByLabelText('Email');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.change(field, { target: { value: 'invalid' } });
+    expect(screen.getByRole('alert').textContent).toBe('Invalid email');
+    fireEvent.blur(field);
+    fireEvent.change(field, { target: { value: 'still-invalid' } });
+    expect(screen.getByRole('alert').textContent).toBe('Invalid email');
+  });
 
-    // An invalid native edit stays visible and blocks submission even after blur.
-    onRawDraftChange.mockClear();
-    fireEvent.blur(input);
-    expect(onRawDraftChange).not.toHaveBeenCalled();
+  it.each(['import', 'scoped reset'] as const)(
+    'drops focused formatting after a %s while the editor is hidden in Activity',
+    (operation) => {
+      const schema: AuthoringSchema = {
+        version: '1',
+        fields: { amount: { type: 'number', precision: PrecisionMode.Decimal, value: '10' } },
+      };
+      function Harness({ hidden }: { hidden: boolean }) {
+        return (
+          <WtForm schema={schema} onValidSubmit={vi.fn()}>
+            {(api) => (
+              <>
+                <Activity mode={hidden ? 'hidden' : 'visible'}>
+                  <WtField path="amount" label="Amount" />
+                </Activity>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (operation === 'import') api.engine.importState(api.engine.exportState());
+                    else api.engine.dispatch({ type: CommandType.Reset, path: 'amount' });
+                  }}
+                >
+                  Reset
+                </button>
+              </>
+            )}
+          </WtForm>
+        );
+      }
 
-    dispatchRawChange('10');
-    onRawDraftChange.mockClear();
+      const view = render(<Harness hidden={false} />);
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+      fireEvent.change(input, { target: { value: '10.00' } });
+      expect(input.value).toBe('10.00');
+      view.rerender(<Harness hidden />);
+      fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+      view.rerender(<Harness hidden={false} />);
+      expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' }).value).toBe('10');
+    },
+  );
+
+  it('resets valid numeric formatting under a manually supplied validation provider', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ amount: { value: '10', precision: PrecisionMode.Decimal } });
+    const view = render(
+      <WtEngineContext.Provider value={{ engine, validation, resolveUiField: () => undefined }}>
+        <WtField path="amount" label="Amount" />
+      </WtEngineContext.Provider>,
+    );
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+    fireEvent.change(input, { target: { value: '10.00' } });
+    expect(input.value).toBe('10.00');
+    act(() => engine.importState(engine.exportState()));
+    expect(input.value).toBe('10');
+    view.unmount();
+    engine.destroy();
+  });
+
+  it('tracks focused formatting on a mounted collection field after removal and undo', () => {
+    const schema = {
+      items: { collection: { itemSchema: { amount: { value: 10 } } } },
+      other: { value: 0 },
+    };
+    const path = 'items[0].amount';
+    function Harness() {
+      const api = useWtEngine(schema);
+      const history = useWtHistory(api.engine);
+      return (
+        <>
+          <WtField engine={api} path={path} type="number" label="Amount" />
+          <button type="button" onClick={() => api.engine.appendItem('items')}>
+            Add row
+          </button>
+          <button type="button" onClick={() => api.engine.removeItem('items', 0)}>
+            Remove row
+          </button>
+          <button type="button" onClick={history.undo}>
+            Undo
+          </button>
+          <button type="button" onClick={() => api.setValue('other', 1)}>
+            Edit other
+          </button>
+          <button type="button" onClick={() => api.setValue(path, 10)}>
+            Write amount
+          </button>
+        </>
+      );
+    }
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove row' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(input.value).toBe('10');
+
+    fireEvent.change(input, { target: { value: '10.00' } });
+    expect(input.value).toBe('10.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit other' }));
+    expect(input.value).toBe('10.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Write amount' }));
+    expect(input.value).toBe('10');
+  });
+
+  it('displays the committed value when a plugin clamps a numeric edit', () => {
+    const clamp: WtPluginFactory = () => ({
+      name: 'clamp',
+      init: () => {},
+      onDestroy: () => {},
+      deriveCommands: (command) => {
+        if (
+          command.type !== CommandType.SetValue ||
+          command.path !== 'amount' ||
+          typeof command.payload !== 'number' ||
+          command.payload <= 10
+        )
+          return [];
+        return [
+          {
+            type: CommandType.SetValue,
+            path: 'amount',
+            payload: 10,
+            origin: CommandOrigin.System,
+          },
+        ];
+      },
+    });
+    render(
+      <WtForm
+        schema={{ version: '1', fields: { amount: { type: 'number', value: 10 } } }}
+        options={{ plugins: [clamp] }}
+        onValidSubmit={vi.fn()}
+      >
+        <WtField path="amount" label="Amount" />
+      </WtForm>,
+    );
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+    fireEvent.change(input, { target: { value: '20.00' } });
+    expect(input.value).toBe('10');
+  });
+
+  it('trims normalized numeric text and keeps whitespace-prefixed incomplete edits quiet until blur', () => {
+    render(
+      <WtForm
+        schema={{ version: '1', fields: { amount: { type: 'number', value: 10 } } }}
+        textResolver={{ numericInput: (text) => text }}
+        onValidSubmit={vi.fn()}
+      >
+        <WtField path="amount" label="Amount" />
+      </WtForm>,
+    );
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+    fireEvent.change(input, { target: { value: ' 42 ' } });
+    expect(input.value).toBe(' 42 ');
     fireEvent.blur(input);
-    expect(onRawDraftChange).toHaveBeenCalledWith(null);
+    expect(input.value).toBe('42');
+    fireEvent.change(input, { target: { value: ' -' } });
+    expect(input.value).toBe(' -');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.blur(input);
+    expect(screen.getByRole('alert').textContent).toBe(InvalidNumericDraftMessage);
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.blur(input);
+    expect(input.value).toBe('');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('clears numeric rawDraft on external undo/reset and resets state on path or visibility changes', () => {
@@ -168,18 +308,8 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     const input = screen.getByLabelText('First') as HTMLInputElement;
     expect(input.value).toBe('42');
 
-    const setRawNumericDraft = (el: HTMLInputElement, raw: string) => {
-      const valueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-      Object.defineProperty(el, 'value', { configurable: true, get: () => raw, set: () => {} });
-      Object.defineProperty(el, 'validity', { configurable: true, value: { badInput: false } });
-      try {
-        fireEvent.change(el);
-      } finally {
-        if (valueDesc) {
-          Object.defineProperty(el, 'value', valueDesc);
-        }
-      }
-    };
+    const setRawNumericDraft = (el: HTMLInputElement, raw: string) =>
+      fireEvent.input(el, { target: { value: raw } });
 
     // Type non-finite draft (stored locally, engine still holds 42)
     setRawNumericDraft(input, '1e309');

@@ -36,6 +36,7 @@ export interface UseWtFieldResult {
   visible: boolean;
   validation: FieldSlice['validation'];
   error: string | undefined;
+  draft?: FieldSlice['draft'];
   evaluationError?: FieldSlice['evaluationError'];
   getExplanation: () => ReturnType<UseWtEngineResult['explain']> | null;
   readonly explanation: ReturnType<UseWtEngineResult['explain']> | null;
@@ -85,6 +86,7 @@ export function useWtField(
     visible: slice.visible,
     validation: slice.validation,
     error: slice.error,
+    ...(slice.draft ? { draft: slice.draft } : {}),
     ...(slice.evaluationError ? { evaluationError: slice.evaluationError } : {}),
     getExplanation,
     get explanation() {

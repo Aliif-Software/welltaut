@@ -124,8 +124,7 @@ class WtValidation {
   getValidationStatus(paths?: readonly string[]): ValidationStatus
   subscribeToValidationStatus(listener: () => void): () => void
   getValidationStatusRevision(): number
-  setDraftError(path: string, message: string | undefined): void
-  getDraftResetRevision(path: string): number
+  setDraft(path: string, draft: FieldDraft | undefined): void
   getValidationSummary(): Promise<ValidationSummary>
   getValidationState(path: string): ValidationResult | undefined
   getFieldSlice(path: string): FieldSlice
@@ -138,10 +137,12 @@ class WtValidation {
 Use `validation.getValidationStatus(paths?)` to read live readiness without waiting for async
 validation. Pass the input and output paths for the calculation or omit them for the whole form.
 Missing requested paths are reported as unavailable. The returned issues carry field paths and
-collection row keys where available. Use `validation.setDraftError(path, message)` to report invalid
-edit text without committing it. A rejected draft blocks scoped readiness and form submission.
-A successful edit, state import, or removal clears the affected draft. Subscribe with
-`validation.subscribeToValidationStatus(listener)`. Angular provides
+collection row keys where available. Use `validation.setDraft(path, draft)` to report rejected edit
+text with its issue. `FieldDraft` contains readonly `text`, fallback `message`, and optional `code`.
+Read it from `validation.getFieldSlice(path).draft`. The blocking validation issue derives from the
+same record and includes the optional code. Pass `undefined` to clear a draft. See
+`createWtNumericEditor()` in `@welltaut/angular/runtime` for headless numeric editing. Subscribe
+to calculation readiness with `validation.subscribeToValidationStatus(listener)`. Angular provides
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
 A field slice can expose an `evaluationError` alongside its validation result.
 
@@ -468,7 +469,7 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 - `@welltaut/angular`: Schema transform types and `SchemaTransform` re-exports.
 - `@welltaut/angular/schema-transform`: Standalone `SchemaTransform` and authoring schema types entrypoint (free of `@angular/*` runtime imports).
-- `@welltaut/angular/runtime`: Services (`WtFormService`, `WtEngineService`, `WtHistoryService`, `WtFieldRegistryService`), components (`WtFormComponent`, `WtNodeComponent`, `WtFieldComponent`, `WtFieldShellComponent`, `WtCollectionComponent`, `WtControlBase`, typed controls), and `WtVisibilityDirective`.
+- `@welltaut/angular/runtime`: Services (`WtFormService`, `WtEngineService`, `WtHistoryService`, `WtFieldRegistryService`), components (`WtFormComponent`, `WtNodeComponent`, `WtFieldComponent`, `WtFieldShellComponent`, `WtCollectionComponent`, `WtControlBase`, typed controls), `WtVisibilityDirective`, and the headless `createWtNumericEditor()` helper.
 - `@welltaut/angular/runtime` DI tokens and providers: `WT_SCHEMA`, `WT_COMPILE_OPTIONS`, `WT_ENGINE_OPTIONS`, `WT_FUNCTIONS`, `WT_VALIDATORS`, `WT_PLUGINS`, `WT_TEXT_RESOLVER`, `provideWtForm()`, `provideWtEngine()`, `provideWtEngineOptions()`, `provideWtHistory()`, `provideWtFunctions()`, `provideWtValidators()`, `provideWtPlugins()`, `provideWtFieldRenderers()`, and `provideWtTextResolver()`.
 
 ### `WtEngineService` Selectors & Helpers
@@ -497,6 +498,7 @@ class WtEngineService {
   selectString(path: WtPathSource, fallback?: string): Signal<string>;
   selectBoolean(path: WtPathSource, fallback?: boolean): Signal<boolean>;
   selectFieldSlice(path: WtPathSource): Signal<FieldSlice>;
+  setDraft(path: string, draft: FieldDraft | undefined): void;
   getValidationResults(): readonly ValidationResult[];
   getValidationStatus(paths?: readonly string[]): ValidationStatus | null;
   selectValidationStatus(paths?: readonly string[] | (() => readonly string[])): Signal<ValidationStatus | null>;

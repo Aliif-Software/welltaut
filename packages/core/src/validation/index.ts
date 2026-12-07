@@ -2,6 +2,8 @@ export { WtValidation } from './wt-validation';
 export type {
   AsyncValidationSource,
   CustomValidatorFn,
+  FieldDraft,
+  FieldDraftChange,
   FieldSlice,
   ValidationMessage,
   ValidationResult,
