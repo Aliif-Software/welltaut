@@ -48,17 +48,19 @@ describe('InvoiceWorkspace integration', () => {
     const { container } = render(<InvoiceWorkspace />);
     const quantity = container.querySelector<HTMLInputElement>(
       'tbody tr:first-child input[type="number"]',
-    )!;
+    );
+    if (!quantity?.form) throw new Error('Missing quantity input or invoice form');
+    const form = quantity.form;
     Object.defineProperty(quantity, 'validity', { configurable: true, value: { badInput: true } });
     fireEvent.input(quantity);
     expect(screen.queryByText('$39,020.40')).toBeNull();
-    fireEvent.submit(quantity.form!);
+    fireEvent.submit(form);
     await waitFor(() => expect(document.activeElement).toBe(quantity));
     expect(screen.queryByText('Invoice finalized.')).toBeNull();
 
     Object.defineProperty(quantity, 'validity', { configurable: true, value: { badInput: false } });
     fireEvent.change(quantity, { target: { value: '41' } });
-    fireEvent.submit(quantity.form!);
+    fireEvent.submit(form);
     await waitFor(() =>
       expect(screen.getByText('Invoice finalized.', { exact: true })).toBeTruthy(),
     );

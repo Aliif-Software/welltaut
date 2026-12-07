@@ -33,7 +33,7 @@ import {
   type ValueNode,
 } from '@welltaut/core';
 
-import { WtFieldType } from '../constants';
+import { WtDraftErrorKind, WtFieldType } from '../constants';
 import {
   NgWtField,
   NgWtSchema,
@@ -382,7 +382,7 @@ export class WtFormService implements OnDestroy {
     const state = field();
     const draftErrors = state.touched() ? this.getDraftErrorsForPath(canonicalPath) : [];
     return [
-      ...draftErrors.map((message) => ({ kind: 'wtDraft', message, fieldTree: field })),
+      ...draftErrors.map((message) => ({ kind: WtDraftErrorKind, message, fieldTree: field })),
       ...state.errors(),
     ];
   }

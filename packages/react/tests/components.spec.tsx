@@ -10,6 +10,8 @@ import {
   EngineHistory,
   ErrorCode,
   HiddenValueBehavior,
+  InvalidNumericDraftMessage,
+  ValidationRuleName,
   type AuthoringSchema,
   type WtTextResolver,
 } from '@welltaut/core';
@@ -49,6 +51,38 @@ it('updates a bare React field when a visibility diagnostic changes', () => {
     engine.dispatch({ type: CommandType.SetValue, path: 'divisor', payload: -1 });
   });
   expect(screen.getByText('clear')).toBeTruthy();
+});
+
+it('shows the native draft error before a committed required error', () => {
+  const quantityRequired = 'Quantity is required';
+  render(
+    <WtForm
+      schema={{
+        version: '1',
+        fields: {
+          quantity: {
+            type: 'number',
+            value: null,
+            validations: [{ rule: ValidationRuleName.Required, message: quantityRequired }],
+          },
+        },
+      }}
+      onValidSubmit={vi.fn()}
+    >
+      <WtField path="quantity" label="Quantity" />
+    </WtForm>,
+  );
+  const input = screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Quantity' });
+  expect(screen.getByRole('alert').textContent).toBe(quantityRequired);
+  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
+  fireEvent.input(input);
+  expect(screen.getByRole('alert').textContent).toBe(InvalidNumericDraftMessage);
+  expect(document.getElementById(input.getAttribute('aria-describedby') ?? '')).toBe(
+    screen.getByRole('alert'),
+  );
+  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } });
+  fireEvent.input(input);
+  expect(screen.getByRole('alert').textContent).toBe(quantityRequired);
 });
 
 it('recovers a native badInput draft when an input event keeps the reported value empty', async () => {

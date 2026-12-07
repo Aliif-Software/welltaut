@@ -53,10 +53,14 @@ export function WtInputField({
 }: WtInputFieldProps) {
   const attachDraftControl = useCallback(
     (wrapper: HTMLDivElement | null) => {
-      const input = wrapper?.querySelector('input');
-      if (!input || !onDraftError) return;
+      if (!onDraftError) return;
+      if (!wrapper) {
+        onDraftError(undefined);
+        return;
+      }
+      const input = wrapper.querySelector('input');
+      if (!input) return;
       if (input.validity.badInput) onDraftError(draftErrorMessage);
-      return () => onDraftError(undefined);
     },
     [onDraftError, draftErrorMessage],
   );
@@ -74,6 +78,8 @@ export function WtInputField({
     onValueChange(empty ? null : number);
     onDraftError?.(undefined);
   };
+  const activeError = nativeDraftInvalid ? draftErrorMessage : error;
+  const invalid = nativeDraftInvalid || hasError;
   let displayValue: string;
   if (type === 'number' && rawDraft !== null) {
     if (rawDraft.trim() === '') {
@@ -136,13 +142,13 @@ export function WtInputField({
         }}
         required={required}
         aria-required={required}
-        aria-invalid={hasError}
-        aria-describedby={describedBy}
+        aria-invalid={invalid}
+        aria-describedby={invalid && activeError ? errorId : describedBy}
         {...otherRest}
         style={mergedStyle}
       />
-      {hasError && error ? (
-        <FieldError id={errorId} message={error} />
+      {invalid && activeError ? (
+        <FieldError id={errorId} message={activeError} />
       ) : hint && hintId ? (
         <FieldHint id={hintId} message={hint} />
       ) : null}

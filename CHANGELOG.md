@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clear draft errors on conditional unmount under React 18 and prioritize native draft feedback over committed required errors.
 - Let valid edits recover from native number drafts, clear rejected text on committed replacement, and keep unrelated text errors out of arithmetic readiness.
 - Block submit on invalid numeric drafts, discard draft text when restoring committed state, and hide unavailable invoice amounts.
 - Publish a single readiness update after async invalidation and committed validation are consistent. Preserve commit order for reentrant listeners.

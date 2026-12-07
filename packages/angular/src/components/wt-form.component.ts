@@ -16,6 +16,7 @@ import { FormRoot } from '@angular/forms/signals';
 import { type ValidationSummary, ValidationRuleName } from '@welltaut/core';
 import type { Subscription } from 'rxjs';
 
+import { WtDraftErrorKind } from '../constants';
 import { NgWtField, NgWtSchema } from '../schema-transform';
 import { WtEngineService } from '../services/wt-engine.service';
 import {
@@ -233,7 +234,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
             err.kind !== 'wtRange' &&
             err.kind !== 'wtAsync' &&
             err.kind !== 'wtEval' &&
-            err.kind !== 'wtDraft',
+            err.kind !== WtDraftErrorKind,
         );
       if (summary.ready && nativeParseErrors.length === 0) {
         this.submitted.emit(fieldTree().value());

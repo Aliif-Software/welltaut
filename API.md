@@ -326,7 +326,7 @@ interface ChangeSet {
   changes: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
   deletedPaths: string[];
-  visibilityChanges: Record<string, boolean>
+  visibilityChanges: Record<string, boolean>;
   visibilityErrorChanges?: Record<string, EvalError | null>;
 }
 

@@ -20,3 +20,5 @@ export enum WtValidationRule {
   RequiredTrue = 'requiredTrue',
   Email = 'email',
 }
+
+export const WtDraftErrorKind = 'wtDraft';
