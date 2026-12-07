@@ -1,9 +1,9 @@
 name: Release
 
-# Publishes @welltaut/* and welltaut packages when a version tag is pushed (e.g. v0.1.0 or v0.1.0-rc.8).
-# Prerelease versions are staged under their publishConfig.tag dist-tag (e.g. "rc"); stable versions under "latest".
+# Publishes @welltaut/* and welltaut packages and creates a GitHub Release when a version tag is pushed (e.g. v0.1.0 or v0.2.0-alpha.2).
+# Prerelease versions are staged under their publishConfig.tag dist-tag (e.g. "next") and marked as prereleases on GitHub; stable versions use "latest".
 # Publishing uses npm trusted publishing (OIDC); no stored npm token is required.
-# Releases are staged only: a maintainer must approve them on npmjs.com with 2FA.
+# npm releases are staged only: a maintainer must approve them on npmjs.com with 2FA.
 # Publishing waits for the CI workflow on the tagged commit to finish successfully.
 
 on:
@@ -47,6 +47,8 @@ jobs:
   publish:
     needs: verify-ci
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.npm_tag.outputs.version }}
     permissions:
       contents: read
       id-token: write
@@ -113,3 +115,40 @@ jobs:
             "$RUNNER_TEMP/wt-pack/welltaut-$PACKAGE_VERSION.tgz"; do
             npm stage publish "$tarball" --access public --tag "$NPM_DIST_TAG"
           done
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+          PACKAGE_VERSION: ${{ needs.publish.outputs.version }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const version = process.env.PACKAGE_VERSION;
+            const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
+            const header = `## [${version}]`;
+            const start = lines.findIndex((line) => line === header || line.startsWith(`${header} `));
+            if (start < 0) throw new Error(`Missing CHANGELOG.md section for ${version}`);
+            let end = lines.findIndex((line, index) => index > start && line.startsWith("## ["));
+            if (end < 0) end = lines.length;
+            const notes = lines.slice(start + 1, end).join("\n").trim();
+            if (!notes) throw new Error(`Empty CHANGELOG.md section for ${version}`);
+            fs.writeFileSync(process.env.NOTES_FILE, `${notes}\n`);
+          '
+          args=(--title "$TAG_NAME" --notes-file "$NOTES_FILE")
+          if [[ "$PACKAGE_VERSION" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" "${args[@]}"
+          else
+            gh release create "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag "${args[@]}"
+          fi
