@@ -5,10 +5,13 @@ import '@angular/compiler';
 import {
   CommandOrigin,
   CommandType,
+  migrateLegacyDecimalState,
   PrecisionMode,
+  SchemaTransform,
   type AuthoringSchema,
   type EngineOptions,
   type EngineValue,
+  type ExportedEngineState,
 } from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
@@ -63,6 +66,33 @@ function createSequentialIdGenerator(prefix: string): () => string {
 }
 
 describe('Cross-runtime invoice conformance (Angular WtEngineService + WtFormService)', () => {
+  it('rehydrates migrated decimal values and sparse row keys in the Angular form', async () => {
+    const { legacy, schema } = JSON.parse(
+      readFileSync(
+        resolve(__dirname, '../../../../apps/shared/legacy-invoice-state.fixture.json'),
+        'utf8',
+      ),
+    ) as { legacy: ExportedEngineState; schema: AuthoringSchema };
+    const engineOptions = { defaultPrecision: PrecisionMode.Decimal };
+    const { coreSchema, schemaVersion } = new SchemaTransform().transform(schema);
+    const state = migrateLegacyDecimalState(legacy, coreSchema, engineOptions);
+    const scope = createFormScope([{ provide: WT_ENGINE_OPTIONS, useValue: engineOptions }]);
+    try {
+      scope.formService.createForm(schema);
+      scope.engineService.importState({ ...state, schemaVersion });
+
+      expect(scope.engineService.exportState()?.rowKeys).toEqual(legacy.rowKeys);
+      expect(scope.formService.getField('items[2].adjustments[1].amount')?.().value()).toBe('10.5');
+      expect(scope.engineService.getValue('adjustmentsTotal')).toBe('12.5');
+      for (const key of CONFORMANCE_KEY_FIELDS) {
+        expect(scope.engineService.getValue(key)).toBe(String(legacy.values[key]));
+      }
+      expect((await scope.engineService.getValidationSummary())?.ready).toBe(true);
+    } finally {
+      scope.destroy();
+    }
+  });
+
   it('matches canonical conformance outputs across standard, overflow, and validation failure cases', async () => {
     const fixture = loadFixture();
     for (const testCase of fixture.cases) {

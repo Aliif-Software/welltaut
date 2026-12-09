@@ -3,8 +3,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { CommandOrigin, CommandType, ErrorCode, MigrationPolicyKind } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
-import { applyMigrations, ensureDefault, renamePath } from '../src/core/migration';
-import { HiddenValueBehavior } from '../src/core/model';
+import {
+  applyMigrations,
+  ensureDefault,
+  migrateLegacyDecimalState,
+  renamePath,
+} from '../src/core/migration';
+import { HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 import { existingCollectionIndices } from '../src/core/state-io';
 
 describe('EngineHistory', () => {
@@ -45,6 +50,92 @@ describe('EngineHistory', () => {
     history.redo();
     expect(engine.getBlackboard().get('a')).toMatchObject({ kind: 'value', value: 10 });
     expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: 12 });
+  });
+
+  it('records value-only commits without exporting, even when the oldest delta expires', () => {
+    const e = new WtEngine();
+    e.compile({
+      price: { precision: PrecisionMode.Decimal, value: '10' },
+      divisor: { value: 2 },
+      ratio: { rule: 'price / divisor' },
+      optionalNote: {},
+    });
+    const history = new EngineHistory(e, { maxDepth: 2 });
+    history.attach();
+    const exportState = vi.spyOn(e, 'exportState');
+    const setDivisor = (n: number) =>
+      e.dispatch({ type: CommandType.SetValue, path: 'divisor', payload: n });
+
+    setDivisor(5);
+    e.batch((dispatch) => {
+      dispatch({ type: CommandType.SetValue, path: 'optionalNote', payload: ['retained'] });
+      dispatch({ type: CommandType.SetValue, path: 'divisor', payload: 0 });
+    });
+    e.batch((dispatch) => {
+      dispatch({ type: CommandType.Delete, path: 'optionalNote' });
+      dispatch({ type: CommandType.SetValue, path: 'divisor', payload: 4 });
+    });
+    expect(exportState).not.toHaveBeenCalled();
+    expect(history.depth()).toEqual({ undo: 2, redo: 0 });
+
+    expect(history.undo()).toBe(true);
+    expect(e.getBlackboard().get('optionalNote')).toMatchObject({ value: ['retained'] });
+    expect(e.getBlackboard().get('ratio')).toMatchObject({
+      error: { code: ErrorCode.EvalDivisionByZero },
+    });
+    expect(history.undo()).toBe(true);
+    expect(e.getBlackboard().get('ratio')).toMatchObject({ value: '2' });
+    expect(history.undo()).toBe(false);
+    expect(history.redo()).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect(e.getBlackboard().get('optionalNote')).toBeUndefined();
+    expect(e.getBlackboard().get('ratio')).toMatchObject({ value: '2.5' });
+    history.detach();
+    e.destroy();
+  });
+
+  it('uses full checkpoints for a row-key-only import between compact edits', () => {
+    const e = new WtEngine();
+    e.compile({ items: { collection: { itemSchema: { value: { value: 1 } } } } });
+    e.appendItem('items');
+    const history = new EngineHistory(e);
+    history.attach();
+    const firstRow = e.getCollectionRows('items')[0];
+    const snapshot = e.exportState();
+    const exportState = vi.spyOn(e, 'exportState');
+    e.importState({ ...snapshot, rowKeys: { items: [{ key: 'restored-row', index: 0 }] } });
+    expect(exportState).toHaveBeenCalledTimes(1);
+    e.dispatch({ type: CommandType.SetValue, path: 'items[0].value', payload: 2 });
+    expect(exportState).toHaveBeenCalledTimes(1);
+    history.undo();
+    expect(e.getCollectionRows('items')).toEqual([{ key: 'restored-row', index: 0 }]);
+    history.undo();
+    expect(e.getCollectionRows('items')).toEqual([firstRow]);
+    history.redo();
+    history.redo();
+    expect(e.getCollectionRows('items')).toEqual([{ key: 'restored-row', index: 0 }]);
+    expect(e.getBlackboard().get('items[0].value')).toMatchObject({ value: 2 });
+    history.detach();
+    e.destroy();
+  });
+
+  it('keeps snapshots returned by a migration unchanged when rebasing later deltas', () => {
+    const e = new WtEngine();
+    e.compile({ a: { value: 1 } });
+    const h = new EngineHistory(e, { maxDepth: 1 });
+    h.attach();
+    const edit = (payload: number) =>
+      e.dispatch({ type: CommandType.SetValue, path: 'a', payload });
+    edit(2);
+    const migrate = vi.fn((snapshot: ReturnType<WtEngine['exportState']>) => snapshot);
+    h.migrate({ kind: MigrationPolicyKind.Transform, transform: migrate });
+    edit(3);
+    edit(4);
+    expect(migrate.mock.results.map(({ value }) => value.values['a'])).toEqual([1, 2]);
+    expect(h.undo()).toBe(true);
+    expect(e.getBlackboard().get('a')).toMatchObject({ value: 3 });
+    h.detach();
+    e.destroy();
   });
 
   it('undoes and redoes collection row additions and removals', () => {
@@ -190,6 +281,32 @@ describe('EngineHistory', () => {
     expect(history.getSnapshot().canUndo).toBe(true);
     unsubscribe();
   });
+});
+
+it('includes the concrete numeric path in a failing legacy migration', () => {
+  const path = 'items[2].adjustments[1].amount';
+  const state = { version: 1 as const, values: { [path]: 'invalid' }, errors: {} };
+  const schema = {
+    items: {
+      collection: {
+        itemSchema: {
+          adjustments: {
+            collection: {
+              itemSchema: { amount: { precision: PrecisionMode.Decimal } },
+            },
+          },
+        },
+      },
+    },
+  };
+  expect(() => migrateLegacyDecimalState(state, schema)).toThrow(
+    expect.objectContaining({
+      code: ErrorCode.MigrationError,
+      details: { path },
+      message: expect.stringContaining(path),
+    }),
+  );
+  expect(state.values[path]).toBe('invalid');
 });
 
 describe('applyMigrations', () => {

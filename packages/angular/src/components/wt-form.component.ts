@@ -201,62 +201,64 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
     const revisionBefore = engineBefore?.getSchemaRevision();
     try {
       fieldTree().markAsTouched();
-      const summary = await this.engineService.getValidationSummary();
-      if (
-        this.destroyed ||
-        this.readonly() ||
-        this.disabled() ||
-        this.formService.isReadonly() ||
-        this.formService.isDisabled() ||
-        !summary ||
-        this.engineService.getEngine() !== engineBefore ||
-        engineBefore?.getSchemaRevision() !== revisionBefore
-      ) {
-        return;
-      }
-      const invalidDraftPaths = new Set(
-        summary.results
-          .filter(({ errors }) => errors.some(({ rule }) => rule === ValidationRuleName.Draft))
-          .map(({ path }) => path),
-      );
-      for (const path of invalidDraftPaths) this.formService.getField(path)?.().markAsTouched();
-      if (invalidDraftPaths.size > 0 && form) {
-        const control = Array.from(
-          form.querySelectorAll<HTMLInputElement>('input[data-wt-field]'),
-        ).find((input) => invalidDraftPaths.has(input.dataset['wtField'] ?? '') && !input.disabled);
-        control?.focus();
-      }
-      const nativeParseErrors = fieldTree()
-        .errorSummary()
-        .filter(
-          (err) =>
-            err.kind !== 'wt' &&
-            err.kind !== 'wtRange' &&
-            err.kind !== 'wtAsync' &&
-            err.kind !== 'wtEval' &&
-            err.kind !== WtDraftErrorKind,
-        );
-      if (summary.ready && nativeParseErrors.length === 0) {
-        this.submitted.emit(fieldTree().value());
-        return;
-      }
-      if (summary.ready && nativeParseErrors.length > 0) {
-        const errorsByPath: Record<string, readonly string[]> = {};
-        for (const err of nativeParseErrors) {
-          const message = err.message || 'Invalid input';
-          errorsByPath['_form'] = Object.freeze([...(errorsByPath['_form'] ?? []), message]);
+      await this.engineService.withValidationSummary((summary) => {
+        if (
+          this.destroyed ||
+          this.readonly() ||
+          this.disabled() ||
+          this.formService.isReadonly() ||
+          this.formService.isDisabled() ||
+          this.engineService.getEngine() !== engineBefore ||
+          engineBefore?.getSchemaRevision() !== revisionBefore
+        ) {
+          return;
         }
-        this.invalidSubmit.emit(
-          Object.freeze({
-            ...summary,
-            valid: false,
-            ready: false,
-            errorsByPath: Object.freeze(errorsByPath),
-          }),
+        const invalidDraftPaths = new Set(
+          summary.results
+            .filter(({ errors }) => errors.some(({ rule }) => rule === ValidationRuleName.Draft))
+            .map(({ path }) => path),
         );
-        return;
-      }
-      this.invalidSubmit.emit(summary);
+        for (const path of invalidDraftPaths) this.formService.getField(path)?.().markAsTouched();
+        if (invalidDraftPaths.size > 0 && form) {
+          const control = Array.from(
+            form.querySelectorAll<HTMLInputElement>('input[data-wt-field]'),
+          ).find(
+            (input) => invalidDraftPaths.has(input.dataset['wtField'] ?? '') && !input.disabled,
+          );
+          control?.focus();
+        }
+        const nativeParseErrors = fieldTree()
+          .errorSummary()
+          .filter(
+            (err) =>
+              err.kind !== 'wt' &&
+              err.kind !== 'wtRange' &&
+              err.kind !== 'wtAsync' &&
+              err.kind !== 'wtEval' &&
+              err.kind !== WtDraftErrorKind,
+          );
+        if (summary.ready && nativeParseErrors.length === 0) {
+          this.submitted.emit(fieldTree().value());
+          return;
+        }
+        if (summary.ready && nativeParseErrors.length > 0) {
+          const errorsByPath: Record<string, readonly string[]> = {};
+          for (const err of nativeParseErrors) {
+            const message = err.message || 'Invalid input';
+            errorsByPath['_form'] = Object.freeze([...(errorsByPath['_form'] ?? []), message]);
+          }
+          this.invalidSubmit.emit(
+            Object.freeze({
+              ...summary,
+              valid: false,
+              ready: false,
+              errorsByPath: Object.freeze(errorsByPath),
+            }),
+          );
+          return;
+        }
+        this.invalidSubmit.emit(summary);
+      });
     } finally {
       this.submitting = false;
     }

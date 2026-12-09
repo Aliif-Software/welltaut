@@ -9,6 +9,19 @@ import { InvoiceWorkspace } from '../src/InvoiceWorkspace';
 afterEach(cleanup);
 
 describe('InvoiceWorkspace integration', () => {
+  it('loads the documentation route and returns to the invoice after navigation', async () => {
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Line Items (10)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Docs' }));
+    expect(await screen.findByRole('heading', { name: 'Overview', level: 1 })).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Demo' }));
+    expect(await screen.findByText('Line Items (10)')).toBeTruthy();
+  });
+
   it('seeds sample line items, adds and clears items, and updates decimal totals', () => {
     render(<InvoiceWorkspace />);
 
@@ -144,8 +157,8 @@ describe('InvoiceWorkspace integration', () => {
     await waitFor(() => expect(screen.getByText('Invoice finalized.')).toBeTruthy());
   });
 
-  it('advances the summary validation banner synchronously without polling getValidationSummary', async () => {
-    const summarySpy = vi.spyOn(WtValidation.prototype, 'getValidationSummary');
+  it('advances the summary validation banner synchronously without polling for a submit summary', async () => {
+    const summarySpy = vi.spyOn(WtValidation.prototype, 'withValidationSummary');
     try {
       render(<InvoiceWorkspace />);
 
@@ -182,13 +195,13 @@ describe('InvoiceWorkspace integration', () => {
     expect(screen.getByText('Discount (12.5%)')).toBeTruthy();
   });
 
-  it('redirects unknown routes back to the invoice workspace', () => {
+  it('redirects unknown routes back to the invoice workspace', async () => {
     render(
       <MemoryRouter initialEntries={['/nonexistent-page']}>
         <App />
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Line Items (10)')).toBeTruthy();
+    expect(await screen.findByText('Line Items (10)')).toBeTruthy();
   });
 });

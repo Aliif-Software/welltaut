@@ -1,9 +1,11 @@
 import { version as coreVersion } from '@welltaut/core/package.json';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom';
 
-import { DocsPanel } from './DocsPanel';
-import { InvoiceWorkspace } from './InvoiceWorkspace';
+const DocsPanel = lazy(async () => ({ default: (await import('./DocsPanel')).DocsPanel }));
+const InvoiceWorkspace = lazy(async () => ({
+  default: (await import('./InvoiceWorkspace')).InvoiceWorkspace,
+}));
 
 export function App() {
   const [isDark, setIsDark] = useState(() =>
@@ -110,12 +112,14 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 mx-auto w-full px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-8">
-        <Routes>
-          <Route path="/" element={<InvoiceWorkspace />} />
-          <Route path="/docs" element={<DocsPanel />} />
-          <Route path="/docs/:page" element={<DocsPanel />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <Suspense fallback={<p role="status">Loading page</p>}>
+          <Routes>
+            <Route path="/" element={<InvoiceWorkspace />} />
+            <Route path="/docs" element={<DocsPanel />} />
+            <Route path="/docs/:page" element={<DocsPanel />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
       </main>
 
       {/* Footer */}

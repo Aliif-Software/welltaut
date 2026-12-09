@@ -16,6 +16,7 @@ import {
   FunctionName,
   FunctionRegistry,
   InMemoryBlackboard,
+  InvalidNumericDraftMessage,
   PrecisionMode,
   ValidationRuleName,
   WtProtocolError,
@@ -253,27 +254,21 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
     const emitted: unknown[] = [];
     formComp.submitted.subscribe((v) => emitted.push(v));
 
-    const readySummary: ValidationSummary = {
-      valid: true,
-      ready: true,
-      results: [],
-      errorsByPath: {},
-      evaluationErrors: {},
-    };
-    let resolveSummary: ((summary: ValidationSummary) => void) | undefined;
-    vi.spyOn(scope.engineService, 'getValidationSummary').mockImplementation(
-      () =>
-        new Promise<ValidationSummary>((resolve) => {
-          resolveSummary = resolve;
+    let finishValidation: (() => void) | undefined;
+    scope.engineService.getValidation()?.setAsyncValidationSource({
+      waitForPending: () =>
+        new Promise((resolve) => {
+          finishValidation = () => resolve([]);
         }),
-    );
+      getResolvedResults: () => [],
+    });
 
     const event = { preventDefault: vi.fn() } as unknown as Event;
 
     // Case 1: becomes disabled while awaiting summary
     const p1 = formComp.onSubmit(event);
     disabledSig.set(true);
-    resolveSummary?.(readySummary);
+    finishValidation?.();
     await p1;
     expect(emitted).toHaveLength(0);
 
@@ -281,7 +276,7 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
     disabledSig.set(false);
     const p2 = formComp.onSubmit(event);
     readonlySig.set(true);
-    resolveSummary?.(readySummary);
+    finishValidation?.();
     await p2;
     expect(emitted).toHaveLength(0);
 
@@ -292,10 +287,55 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
       version: '2.0',
       fields: { name: { type: WtFieldType.Text, value: 'Grace' } },
     });
-    resolveSummary?.(readySummary);
+    finishValidation?.();
     await p3;
     expect(emitted).toHaveLength(0);
   });
+
+  it.each([false, true])(
+    'rejects a draft entered during submit (pending validator: %s)',
+    async (pending) => {
+      const scope = createFormScope();
+      const schema: NgWtSchema = {
+        version: '1',
+        fields: { amount: { type: WtFieldType.Number, value: 10 } },
+      };
+      const form = runInInjectionContext(scope.injector, () => new WtFormComponent());
+      bindInput(form, 'schema', signal(schema));
+      form.ngOnInit();
+      const onValid = vi.fn();
+      const onInvalid = vi.fn();
+      form.submitted.subscribe(onValid);
+      form.invalidSubmit.subscribe(onInvalid);
+
+      let finishCheck = () => {};
+      const check = new Promise<readonly []>((resolve) => {
+        finishCheck = () => resolve([]);
+      });
+      if (pending) {
+        scope.engineService.getValidation()?.setAsyncValidationSource({
+          waitForPending: () => check,
+          getResolvedResults: () => [],
+        });
+      }
+      const submit = form.onSubmit();
+      scope.engineService.setDraft('amount', { text: '1e-', message: InvalidNumericDraftMessage });
+      expect(onValid).not.toHaveBeenCalled();
+      expect(onInvalid).not.toHaveBeenCalled();
+      finishCheck();
+      await submit;
+
+      expect(onValid).not.toHaveBeenCalled();
+      expect(onInvalid).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ready: false,
+          errorsByPath: { amount: [InvalidNumericDraftMessage] },
+        }),
+      );
+      form.ngOnDestroy();
+      scope.destroy();
+    },
+  );
 
   it('skips redundant recompile in createForm when the exact schema is already compiled', () => {
     const scope = createFormScope();

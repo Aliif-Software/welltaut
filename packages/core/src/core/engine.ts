@@ -630,12 +630,14 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   private runTransaction(work: () => void): ChangeSet {
     const genAtStart = this.destroyGeneration;
+    const schemaRevisionAtStart = this.schemaRevision;
     const isOutermost = !this.transactionCoordinator.isActive();
     const frame = this.frameManager.pushFrame();
 
     let committedChangeSet: ChangeSet;
     let completedTrace: ActiveTransactionTrace | null = null;
     let hasChanges = false;
+    let valueOnly = false;
     let resetPaths: ReadonlySet<string> | undefined;
     let unchangedWrites: ReadonlySet<string> | undefined;
     try {
@@ -701,6 +703,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         this.rowRegistry.hasDeltasChanged(frame.collectionRowBaseline) ||
         (frame.initialCollectionRowsBackup !== null &&
           this.rowRegistry.hasSnapshotChanged(frame.initialCollectionRowsBackup));
+      valueOnly =
+        !frame.importedState &&
+        !collectionRowsChanged &&
+        schemaRevisionAtStart === this.schemaRevision;
       hasChanges =
         Object.keys(changeSet.changes).length > 0 ||
         changeSet.deletedPaths.length > 0 ||
@@ -754,7 +760,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         }
       }
       if (hasChanges) {
-        this.emit(committedChangeSet, resetPaths, unchangedWrites);
+        this.emit(committedChangeSet, resetPaths, unchangedWrites, valueOnly);
       } else {
         for (const observer of Array.from(this.lifecycleObservers)) {
           try {
@@ -1421,10 +1427,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     changeSet: ChangeSet,
     resetPaths?: ReadonlySet<string>,
     unchangedWrites?: ReadonlySet<string>,
+    valueOnly?: boolean,
   ): void {
     for (const observer of Array.from(this.lifecycleObservers)) {
       try {
-        observer.onBeforeEmit?.(changeSet, resetPaths, unchangedWrites);
+        observer.onBeforeEmit?.(changeSet, resetPaths, unchangedWrites, valueOnly);
       } catch (error) {
         safeLogError(this.logger, 'Lifecycle observer onBeforeEmit error:', error);
       }

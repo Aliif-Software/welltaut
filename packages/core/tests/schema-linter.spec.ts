@@ -266,6 +266,65 @@ describe('lintSchema', () => {
   });
 
   describe('precision safeguards', () => {
+    it('uses promoted precision for direct, transitive, and unmaterialized collection rules', () => {
+      const result = lintSchema({
+        price: { precision: PrecisionMode.Decimal, value: '10' },
+        direct: { rule: 'price / 3' },
+        transitive: { rule: 'direct / 2' },
+        rounded: { rule: 'ROUND(direct / 2, 2)' },
+        standard: { precision: PrecisionMode.Standard, rule: 'ROUND(TO_NUMBER(price), 2)' },
+        items: {
+          collection: {
+            itemSchema: {
+              cost: { precision: PrecisionMode.Decimal, value: '10' },
+              line: { rule: 'cost / 3' },
+            },
+          },
+        },
+        total: { rule: 'SUM(items[*].line) / 3' },
+      });
+
+      expect(
+        result.issues
+          .filter(({ code }) => code === SchemaLintCode.UnroundedDecimalDivision)
+          .map(({ path }) => path),
+      ).toEqual(['direct', 'transitive', 'items[*].line', 'total']);
+      expect(
+        result.issues
+          .filter(({ code }) => code === SchemaLintCode.NonDecimalRound)
+          .map(({ path }) => path),
+      ).toEqual(['standard']);
+    });
+
+    it('honors concrete row overrides and partially indexed wildcard scopes', () => {
+      const result = lintSchema({
+        groups: {
+          collection: {
+            itemSchema: {
+              items: {
+                collection: {
+                  itemSchema: {
+                    amount: { precision: PrecisionMode.Decimal, value: '5' },
+                  },
+                },
+              },
+            },
+          },
+        },
+        'groups[0].items[0].amount': { precision: PrecisionMode.Standard, value: 5 },
+        'groups[1].items[0].amount': { precision: PrecisionMode.Decimal, value: '5' },
+        first: { rule: 'SUM(groups[0].items[*].amount) / 3' },
+        second: { rule: 'SUM(groups[1].items[*].amount) / 3' },
+        combined: { rule: 'SUM(groups[*].items[*].amount) / 3' },
+      });
+
+      expect(
+        result.issues
+          .filter(({ code }) => code === SchemaLintCode.UnroundedDecimalDivision)
+          .map(({ path }) => path),
+      ).toEqual(['second', 'combined']);
+    });
+
     it('warns when ROUND is used on non-decimal rules and suppresses warning when decimal precision is configured', () => {
       const schema = {
         amount: { value: 1.005 },

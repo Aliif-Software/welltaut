@@ -175,11 +175,21 @@ export function migrateLegacyDecimalState(
       : resolveWildcardTemplateField(schema, path);
     if (!isDecimalInput(field, options?.defaultPrecision)) continue;
     const candidate = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
-    setOwnProperty(
-      next.values,
-      path,
-      normalizeDecimalInput(candidate, arithmetic, ErrorCode.MigrationError),
-    );
+    try {
+      setOwnProperty(
+        next.values,
+        path,
+        normalizeDecimalInput(candidate, arithmetic, ErrorCode.MigrationError),
+      );
+    } catch (error) {
+      if (!(error instanceof WtProtocolError) || error.code !== ErrorCode.MigrationError)
+        throw error;
+      throw new WtProtocolError(
+        error.code,
+        `Cannot migrate decimal field "${path}": ${error.message}`,
+        { path },
+      );
+    }
   }
   return next;
 }

@@ -126,6 +126,7 @@ class WtValidation {
   getValidationStatusRevision(): number
   setDraft(path: string, draft: FieldDraft | undefined): void
   getValidationSummary(): Promise<ValidationSummary>
+  withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T>
   getValidationState(path: string): ValidationResult | undefined
   getFieldSlice(path: string): FieldSlice
   subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void
@@ -165,6 +166,8 @@ Validation rule forms:
 - Expression validation resolves `value` to the validated field unless the schema defines a distinct literal root field named `value`.
 - `getValidationResults()` merges synchronous results with resolved async results (the same list returned by React `validations`).
 - `getValidationSummary()` awaits pending async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`.
+- Use `withValidationSummary(consume)` for submit handlers. It waits for pending validators, then calls
+  `consume` in the same turn it reads the summary so a queued edit cannot invalidate the submit decision.
 - `AsyncValidationSource` implements `waitForPending()`, `getResolvedResults()`, and an optional `destroy?(): void` teardown hook invoked by `WtValidation.destroy()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
@@ -209,7 +212,10 @@ function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintRe
 - Checks empty rules, syntax errors, undefined dependencies, value and visibility cycles (including wildcard cycles), and unused computed fields.
 - Emits `SchemaLintCode.ImpureFunctionCall` warnings for `TODAY()` or custom `pure: false` functions (deduplicated per function name in each expression AST).
 - Emits `SchemaLintCode.UnroundedDecimalDivision` when an exact rule can depend on the configured division scale.
-- Emits `SchemaLintCode.NonDecimalRound` warnings when `ROUND(...)` runs on non-decimal rules (`field.precision ?? options?.defaultPrecision !== PrecisionMode.Decimal`).
+  This includes rules promoted by direct, transitive, or wildcard dependencies. Collection templates
+  let the linter flag promotion before a matching row exists.
+- Emits `SchemaLintCode.NonDecimalRound` when `ROUND(...)` runs in Standard precision, including on
+  fields that explicitly opt out of Decimal promotion.
 - Emits `SchemaLintCode.RedundantFieldValue` warnings when a field defines both `value` and `rule`, and `SchemaLintCode.InvalidCollectionField` errors when a `collection` field defines `value` or `rule`.
 - When `options.registry` is omitted, resolves functions against `FunctionRegistry.createWithBuiltins()` and does not see custom engine functions.
 
@@ -243,6 +249,9 @@ interface IDependencyGraph {
 
 ### `EngineHistory` & Migrations
 
+Automatic history records only changed values and errors for value-only commits. Structural changes
+and manual checkpoints retain full snapshots. Undo and redo restore through `importState()`.
+
 ```typescript
 import {
   EngineHistory,
@@ -272,6 +281,28 @@ const migrated = applyMigrations(state, targetSchema, '2.0', [
 // applyMigrations(state, targetSchema, '1.0', '2.0', migrations);
 engine.importState(migrated.state);
 ```
+
+To upgrade a snapshot from the 0.1 Decimal format, apply the migration against the target schema
+and pass the same Decimal options to migration and compilation.
+
+```typescript
+import { WtEngine, applyMigrations, migrateLegacyDecimalState } from '@welltaut/core';
+
+const { state } = applyMigrations(legacyState, targetSchema, '3.0', [
+  {
+    from: '2.0',
+    to: '3.0',
+    migrate: (snapshot, schema) => migrateLegacyDecimalState(snapshot, schema, engineOptions),
+  },
+]);
+const upgraded = new WtEngine(engineOptions);
+upgraded.compile(targetSchema, { schemaVersion: '3.0' });
+upgraded.importState(state);
+```
+
+The [legacy invoice fixture](./apps/shared/legacy-invoice-state.fixture.json) contains a `v0.1.0`
+export and the target authoring schema. The Core and Edge conformance test migrates the snapshot,
+checks its sparse row keys, and evaluates the migrated invoice inputs through the Edge API.
 
 ---
 
@@ -454,7 +485,8 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - When upgrading 0.1 snapshots, use `migrateLegacyDecimalState(state, targetSchema)` within an
   explicit schema version migration and then import the migrated state. The helper converts
   only declared decimal inputs and retains row keys, sparse indices, and hidden values.
-  Legacy numbers are converted from their existing JavaScript representation.
+  Legacy numbers are converted from their existing JavaScript representation. Migration errors
+  include the concrete field path in `WtProtocolError.details.path`.
 - `CONTAINS(haystack, needle)` supports `(string, string)` substring checks and `(array, value)` membership. A string haystack with a non-string needle fails with `EVAL_TYPE_MISMATCH`.
 
 ---
@@ -503,6 +535,7 @@ class WtEngineService {
   getValidationStatus(paths?: readonly string[]): ValidationStatus | null;
   selectValidationStatus(paths?: readonly string[] | (() => readonly string[])): Signal<ValidationStatus | null>;
   getValidationSummary(): Promise<ValidationSummary> | null;
+  withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T> | null;
   getEngine(): WtEngine | null;
   getValidation(): WtValidation | null;
   collectionIndices(collectionPath: string): number[];

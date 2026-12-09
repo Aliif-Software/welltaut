@@ -1,0 +1,303 @@
+{
+  "legacy": {
+    "version": 1,
+    "values": {
+      "customerName": "Acme Corporation",
+      "customerEmail": "billing@acme.com",
+      "invoiceDate": "2026-03-15",
+      "discountRate": 0.075,
+      "taxRate": 0.08,
+      "itemCount": 2,
+      "subtotal": 1880.73,
+      "adjustmentsTotal": 12.5,
+      "discountAmount": 141.05,
+      "taxableAmount": 1739.68,
+      "taxAmount": 139.17,
+      "total": 1878.85,
+      "items[0].description": "Consultation",
+      "items[0].quantity": 2,
+      "items[0].unitPrice": 125.55,
+      "items[0].lineTotal": 251.1,
+      "items[0].adjustmentTotal": 2,
+      "items[2].description": "Implementation",
+      "items[2].quantity": 3,
+      "items[2].unitPrice": 543.21,
+      "items[2].lineTotal": 1629.63,
+      "items[2].adjustmentTotal": 10.5,
+      "items[0].adjustments[0].amount": 1.25,
+      "items[0].adjustments[2].amount": 0.75,
+      "items[2].adjustments[1].amount": 10.5
+    },
+    "errors": {},
+    "schemaVersion": "2.0",
+    "rowKeys": {
+      "items": [
+        {
+          "key": "items#1",
+          "index": 0
+        },
+        {
+          "key": "items#3",
+          "index": 2
+        }
+      ],
+      "items[0].adjustments": [
+        {
+          "key": "items[0].adjustments#4",
+          "index": 0
+        },
+        {
+          "key": "items[0].adjustments#6",
+          "index": 2
+        }
+      ],
+      "items[2].adjustments": [
+        {
+          "key": "items[2].adjustments#8",
+          "index": 1
+        }
+      ]
+    }
+  },
+  "schema": {
+    "version": "3.0",
+    "fields": {
+      "customerName": {
+        "type": "text",
+        "value": "Acme Corporation",
+        "validations": [
+          {
+            "rule": "required",
+            "message": "Customer name is required"
+          },
+          {
+            "rule": "LEN(TRIM(value)) > 0",
+            "message": "Customer name must be non-empty text"
+          }
+        ],
+        "ui": {
+          "label": "Customer Name",
+          "placeholder": "Enter customer name"
+        }
+      },
+      "customerEmail": {
+        "type": "email",
+        "value": "billing@acme.com",
+        "validations": [
+          {
+            "rule": "required",
+            "message": "Email is required"
+          },
+          {
+            "rule": "email",
+            "message": "Invalid email address"
+          }
+        ],
+        "ui": {
+          "label": "Email",
+          "placeholder": "customer@example.com"
+        }
+      },
+      "invoiceDate": {
+        "type": "date",
+        "value": "2026-03-15",
+        "validations": [
+          {
+            "rule": "DATE_DIFF(value, value) == 0",
+            "message": "Invoice date must be a valid YYYY-MM-DD date"
+          }
+        ],
+        "ui": {
+          "label": "Invoice Date"
+        }
+      },
+      "items": {
+        "type": "collection",
+        "collection": {
+          "itemSchema": {
+            "version": "3.0",
+            "fields": {
+              "description": {
+                "type": "text",
+                "value": "",
+                "validations": [
+                  {
+                    "rule": "required",
+                    "message": "Description is required"
+                  },
+                  {
+                    "rule": "LEN(TRIM(value)) > 0",
+                    "message": "Description must be non-empty text"
+                  }
+                ],
+                "ui": {
+                  "label": "Description",
+                  "placeholder": "Item description"
+                }
+              },
+              "quantity": {
+                "type": "number",
+                "value": 1,
+                "precision": "STANDARD",
+                "validations": [
+                  {
+                    "rule": "value > 0",
+                    "message": "Quantity must be greater than 0"
+                  }
+                ],
+                "ui": {
+                  "label": "Quantity"
+                }
+              },
+              "unitPrice": {
+                "type": "number",
+                "value": "0",
+                "precision": "DECIMAL",
+                "validations": [
+                  {
+                    "rule": "value >= 0",
+                    "message": "Price cannot be negative"
+                  }
+                ],
+                "ui": {
+                  "label": "Unit Price"
+                }
+              },
+              "lineTotal": {
+                "type": "computed",
+                "rule": "ROUND(quantity * unitPrice, 2)",
+                "precision": "DECIMAL",
+                "ui": {
+                  "label": "Line Total"
+                }
+              },
+              "adjustments": {
+                "type": "collection",
+                "collection": {
+                  "itemSchema": {
+                    "version": "3.0",
+                    "fields": {
+                      "amount": {
+                        "type": "number",
+                        "precision": "DECIMAL",
+                        "value": "0"
+                      }
+                    }
+                  }
+                }
+              },
+              "adjustmentTotal": {
+                "type": "computed",
+                "precision": "DECIMAL",
+                "rule": "SUM(adjustments[*].amount)"
+              }
+            }
+          }
+        },
+        "ui": {
+          "label": "Line Items"
+        }
+      },
+      "itemCount": {
+        "type": "computed",
+        "rule": "COUNT(items[*].description)",
+        "precision": "STANDARD",
+        "validations": [
+          {
+            "rule": "value >= 1",
+            "message": "At least one line item is required"
+          }
+        ],
+        "ui": {
+          "label": "Number of Items"
+        }
+      },
+      "subtotal": {
+        "type": "computed",
+        "rule": "SUM(items[*].lineTotal)",
+        "precision": "DECIMAL",
+        "ui": {
+          "label": "Subtotal"
+        }
+      },
+      "discountRate": {
+        "type": "number",
+        "value": "0",
+        "precision": "DECIMAL",
+        "visibility": {
+          "onHide": "preserve",
+          "rule": "subtotal > 1000"
+        },
+        "validations": [
+          {
+            "rule": "value >= 0",
+            "message": "Discount rate cannot be negative"
+          },
+          {
+            "rule": "value <= 0.5",
+            "message": "Maximum discount is 50%"
+          }
+        ],
+        "ui": {
+          "label": "Discount Rate",
+          "hint": "Only available for orders over $1000"
+        }
+      },
+      "discountAmount": {
+        "type": "computed",
+        "rule": "ROUND(IF(subtotal > 1000, subtotal * discountRate, 0), 2)",
+        "precision": "DECIMAL",
+        "ui": {
+          "label": "Discount Amount"
+        }
+      },
+      "taxableAmount": {
+        "type": "computed",
+        "rule": "subtotal - discountAmount",
+        "precision": "DECIMAL",
+        "ui": {
+          "label": "Taxable Amount"
+        }
+      },
+      "taxRate": {
+        "type": "number",
+        "value": "0.08",
+        "precision": "DECIMAL",
+        "validations": [
+          {
+            "rule": "value >= 0",
+            "message": "Tax rate cannot be negative"
+          },
+          {
+            "rule": "value <= 1",
+            "message": "Tax rate cannot exceed 100%"
+          }
+        ],
+        "ui": {
+          "label": "Tax Rate"
+        }
+      },
+      "taxAmount": {
+        "type": "computed",
+        "rule": "ROUND(taxableAmount * taxRate, 2)",
+        "precision": "DECIMAL",
+        "ui": {
+          "label": "Tax Amount"
+        }
+      },
+      "total": {
+        "type": "computed",
+        "rule": "taxableAmount + taxAmount",
+        "precision": "DECIMAL",
+        "ui": {
+          "label": "Total"
+        }
+      },
+      "adjustmentsTotal": {
+        "type": "computed",
+        "precision": "DECIMAL",
+        "rule": "SUM(items[*].adjustmentTotal)"
+      }
+    }
+  }
+}

@@ -525,8 +525,20 @@ export class WtValidation {
   }
 
   async getValidationSummary(): Promise<ValidationSummary> {
-    if (this.asyncValidationSource) await this.asyncValidationSource.waitForPending();
-    return this.buildValidationSummary();
+    return this.withValidationSummary((summary) => summary);
+  }
+
+  /** Deliver the current summary in the same turn it is read, after pending validation settles. */
+  async withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T> {
+    let source: AsyncValidationSource | null;
+    do {
+      source = this.asyncValidationSource;
+      await source?.waitForPending();
+    } while (
+      source !== this.asyncValidationSource ||
+      (source?.getPendingPaths?.().length ?? 0) > 0
+    );
+    return consume(this.buildValidationSummary());
   }
 
   /** Current committed validation state. An explicit scope lists its inputs and outputs. */

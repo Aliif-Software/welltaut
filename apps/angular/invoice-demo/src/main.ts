@@ -2,12 +2,13 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { provideRouter, withInMemoryScrolling } from '@angular/router';
 
 import { AppComponent } from './app/app.component';
-import { InvoiceDemoComponent } from './app/demo/invoice-demo.component';
 
+const loadInvoiceDemo = () =>
+  import('./app/demo/invoice-demo.component').then((m) => m.InvoiceDemoComponent);
 const loadDocsPanel = () => import('./app/docs-panel.component').then((m) => m.DocsPanelComponent);
 
 const routes = [
-  { path: '', component: InvoiceDemoComponent },
+  { path: '', loadComponent: loadInvoiceDemo },
   { path: 'docs', loadComponent: loadDocsPanel },
   { path: 'docs/:page', loadComponent: loadDocsPanel },
   { path: '**', redirectTo: '' },

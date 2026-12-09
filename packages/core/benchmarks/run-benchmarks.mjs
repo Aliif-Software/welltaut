@@ -8,6 +8,7 @@ import {
   WtEngine,
   EngineHistory,
   HiddenValueBehavior,
+  PrecisionMode,
 } from '../dist/index.mjs';
 
 const BENCHMARK_COMMAND = 'pnpm run benchmark:report';
@@ -148,16 +149,15 @@ function benchmarkDeepChain(depth, samples) {
   };
 }
 
-function benchmarkCollections(rowCount, editSamples, structuralSamples) {
-  maybeGc();
-  const heapBefore = process.memoryUsage().heapUsed;
+function createCollectionEngine(rowCount, precision = PrecisionMode.Standard) {
+  const decimal = precision === PrecisionMode.Decimal;
   const engine = new WtEngine();
   engine.compile({
     items: {
       collection: {
         itemSchema: {
           qty: { value: 1 },
-          price: { value: 10 },
+          price: decimal ? { precision, value: '10' } : { value: 10 },
           lineTotal: { rule: 'qty * price' },
         },
       },
@@ -170,10 +170,17 @@ function benchmarkCollections(rowCount, editSamples, structuralSamples) {
       dispatch({
         type: CommandType.AppendItem,
         path: 'items',
-        payload: { qty: 1, price: (i % 50) + 1 },
+        payload: { qty: 1, price: decimal ? String((i % 50) + 1) : (i % 50) + 1 },
       });
     }
   });
+  return engine;
+}
+
+function benchmarkCollections(rowCount, editSamples, structuralSamples) {
+  maybeGc();
+  const heapBefore = process.memoryUsage().heapUsed;
+  const engine = createCollectionEngine(rowCount);
   const heapAfter = process.memoryUsage().heapUsed;
 
   const targetRow = Math.floor(rowCount / 2);
@@ -233,6 +240,31 @@ function benchmarkCollections(rowCount, editSamples, structuralSamples) {
     append: summarize(appendTimings),
     removeByKey: summarize(removeTimings),
   };
+}
+
+function benchmarkDecimalCollectionHistory(rowCount, samples) {
+  const engine = createCollectionEngine(rowCount, PrecisionMode.Decimal);
+  const midpoint = Math.floor(rowCount / 2);
+  const edit = (qty) =>
+    engine.dispatch({ type: CommandType.SetValue, path: `items[${midpoint}].qty`, payload: qty });
+  const measure = (firstQuantity) => {
+    for (let i = 0; i < 20; i += 1) edit(firstQuantity + i);
+    maybeGc();
+    const timings = [];
+    for (let i = 0; i < samples; i += 1) {
+      const start = performance.now();
+      edit(firstQuantity + 20 + i);
+      timings.push(performance.now() - start);
+    }
+    return summarize(timings);
+  };
+  const withoutHistory = measure(100);
+  const history = new EngineHistory(engine);
+  history.attach();
+  const withHistory = measure(1000);
+  history.detach();
+  engine.destroy();
+  return { rowCount, withoutHistory, withHistory };
 }
 
 function benchmarkNestedCollections(groupCount, itemsPerGroup, samples) {
@@ -587,6 +619,7 @@ function main() {
   ];
 
   const historyResults = [benchmarkHistory(100, 100), benchmarkHistory(1_000, 100)];
+  const decimalHistory = benchmarkDecimalCollectionHistory(10_000, 50);
 
   const visibilityResults = [
     benchmarkVisibilityAndPreview(1_000, 100),
@@ -664,7 +697,19 @@ function main() {
       `| ${r.checkpointCount.toLocaleString()} | Undo | ${r.undo.samples} | ${fmtMs(r.undo.p50)} | ${fmtMs(r.undo.p95)} | ${fmtMs(r.undo.p99)} | n/a |`,
     ]),
     '',
-    '## 7. Incremental Visibility and Transactional `preview()`',
+    `## 7. Decimal Collection Edits (${decimalHistory.rowCount.toLocaleString()} rows)`,
+    '',
+    '| Checkpoint mode | Samples (n) | p50 | p95 | p99 |',
+    '| --- | --- | --- | --- | --- |',
+    ...[
+      ['No history', decimalHistory.withoutHistory],
+      ['Automatic checkpoints', decimalHistory.withHistory],
+    ].map(
+      ([label, timing]) =>
+        `| ${label} | ${timing.samples} | ${fmtMs(timing.p50)} | ${fmtMs(timing.p95)} | ${fmtMs(timing.p99)} |`,
+    ),
+    '',
+    '## 8. Incremental Visibility and Transactional `preview()`',
     '',
     '| Visibility Rules | Operation | Samples (n) | p50 | p95 | p99 | Visibility Flips | Setup Heap Delta |',
     '| --- | --- | --- | --- | --- | --- | --- | --- |',

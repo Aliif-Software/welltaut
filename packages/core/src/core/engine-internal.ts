@@ -33,6 +33,7 @@ export interface EngineLifecycleObserver {
     changeSet: ChangeSet,
     resetPaths?: ReadonlySet<string>,
     unchangedWrites?: ReadonlySet<string>,
+    valueOnly?: boolean,
   ): void;
   onAfterSilentCommit?(
     changeSet: ChangeSet,

@@ -18,15 +18,13 @@ Issues and pull requests are welcome.
 ## `0.2.0` Alpha
 
 - Decimal fields use canonical string values and bounded exact arithmetic. The alpha includes explicit migration for legacy snapshots.
+- `EngineHistory` uses compact deltas for value-only edits and full snapshots for structural changes.
 
 ## Post `0.1.0` Candidates
 
 - **Pre-resolved wildcard arrays:** Pass concrete collection arrays directly into wildcard aggregate
   evaluation to bring 10,000-row `SUM` latency below 1 ms while keeping exact full-recompute
   semantics.
-- **Hybrid delta-based `EngineHistory`:** Record compact value deltas for value-only commits while
-  falling back to full snapshots on structural changes, cutting memory and undo cost on very large
-  schemas.
 - **Community regression fixtures:** Expand real-world domain schemas (tax-tiered invoices, mortgage
   schedules, multi-step conditional forms) alongside `fast-check` property suites.
 

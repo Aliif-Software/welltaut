@@ -76,12 +76,23 @@ Measured from production builds (`pnpm run build`) via `node scripts/verify-rele
 
 | Checkpoints | Operation | Samples (n) | p50 | p95 | p99 | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100 | Record | 100 | 0.027 ms | 0.053 ms | 0.062 ms | 10.91 MB |
-| 100 | Undo | 100 | 0.159 ms | 0.176 ms | 0.187 ms | n/a |
-| 1,000 | Record | 1000 | 0.022 ms | 0.037 ms | 0.040 ms | 21.36 MB |
-| 1,000 | Undo | 100 | 0.130 ms | 0.151 ms | 0.182 ms | n/a |
+| 100 | Record | 100 | 4.83 us | 6.62 us | 0.027 ms | 1.05 MB |
+| 100 | Undo | 100 | 1.696 ms | 1.932 ms | 2.001 ms | n/a |
+| 1,000 | Record | 1000 | 3.63 us | 6.46 us | 0.019 ms | 10.08 MB |
+| 1,000 | Undo | 100 | 1.777 ms | 2.060 ms | 2.321 ms | n/a |
 
-## 7. Incremental Visibility and Transactional `preview()`
+## 7. Decimal Collection Edits (10,000 rows)
+
+| Checkpoint mode | Samples (n) | p50 | p95 | p99 |
+| --- | --- | --- | --- | --- |
+| No history | 50 | 6.379 ms | 8.660 ms | 10.089 ms |
+| Automatic checkpoints | 50 | 6.693 ms | 8.142 ms | 10.983 ms |
+
+In a separate run of just this scenario on the same machine, automatic history recorded a p95 of
+47.945 ms with full checkpoints and 10.405 ms with value deltas. Undo still restores the target
+through `importState()`.
+
+## 8. Incremental Visibility and Transactional `preview()`
 
 | Visibility Rules | Operation | Samples (n) | p50 | p95 | p99 | Visibility Flips | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |

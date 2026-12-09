@@ -1,4 +1,5 @@
 import { AstNodeType, SchemaLintCode, ValidationRuleName } from '../constants';
+import { normalizeWildcardPath, resolveFieldPrecision } from '../core/engine-evaluation';
 import {
   FunctionName,
   PrecisionMode,
@@ -16,6 +17,7 @@ import {
   DependencyGraph,
   extractCalledFunctions,
   extractDependencies,
+  wildcardPatternToRegex,
 } from '../graph/dependency-graph';
 import type { ASTNode } from '../parser/ast';
 import { Parser } from '../parser/parser';
@@ -39,6 +41,12 @@ export interface SchemaLintOptions {
   readonly defaultPrecision?: PrecisionMode;
 }
 
+interface PrecisionField {
+  readonly field: WtField;
+  readonly rule?: ASTNode;
+  readonly dependencies?: readonly string[];
+}
+
 /**
  * Static analysis for WellTaut schemas (no engine compile required for basic checks). Detects empty
  * rules, unparseable expressions, missing dependencies, dependency cycles, unused fields, and calls
@@ -52,6 +60,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
   const dependencyGraph = new DependencyGraph();
   const fieldPaths = new Set(Object.keys(schema));
   const referenced = new Set<string>();
+  const precisionFields = new Map<string, PrecisionField>();
 
   const visitedItemSchemas = new Set<object>();
   for (const [path, field] of Object.entries(schema)) {
@@ -65,9 +74,14 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
       referenced,
       issues,
       schema,
-      options?.defaultPrecision,
+      precisionFields,
       visitedItemSchemas,
     );
+  }
+
+  const decimalPaths = resolveDecimalLintPaths(precisionFields, options?.defaultPrecision);
+  for (const [path, { rule }] of precisionFields) {
+    if (rule) lintPrecisionRound(rule, path, decimalPaths.has(path), issues);
   }
 
   // Expand dynamic wildcard edges for concrete collection paths so wildcard cycles are caught.
@@ -208,15 +222,55 @@ function hasImplicitDecimalDivision(node: ASTNode, rounded = false): boolean {
   }
 }
 
+function resolveDecimalLintPaths(
+  fields: ReadonlyMap<string, PrecisionField>,
+  defaultPrecision: PrecisionMode | undefined,
+): ReadonlySet<string> {
+  const concreteColumns = new Map<string, string[]>();
+  const decimalPaths = new Set<string>();
+  for (const [path, { field }] of fields) {
+    if (resolveFieldPrecision(field, defaultPrecision) === PrecisionMode.Decimal) {
+      decimalPaths.add(path);
+    }
+    const wildcard = normalizeWildcardPath(path);
+    if (wildcard === path || path.includes('[*]')) continue;
+    const column = concreteColumns.get(wildcard) ?? [];
+    column.push(path);
+    concreteColumns.set(wildcard, column);
+  }
+
+  const reverseDependencies = new Map<string, Set<string>>();
+  for (const [path, { field, dependencies }] of fields) {
+    if (!dependencies || field.precision === PrecisionMode.Standard) continue;
+    for (const dependency of dependencies) {
+      const wildcard = normalizeWildcardPath(dependency);
+      const column = dependency.includes('[*]') ? concreteColumns.get(wildcard) : undefined;
+      const matcher = column && wildcard !== dependency ? wildcardPatternToRegex(dependency) : null;
+      const matches = matcher ? column?.filter((row) => matcher.test(row)) : column;
+      // A template may promote an aggregate as soon as its first matching row is added.
+      const sources = matches?.length ? matches : [fields.has(dependency) ? dependency : wildcard];
+      for (const source of sources) {
+        const dependents = reverseDependencies.get(source) ?? new Set<string>();
+        dependents.add(path);
+        reverseDependencies.set(source, dependents);
+      }
+    }
+  }
+
+  // Iterating the growing set visits each promoted field once, even when a schema has a cycle.
+  for (const path of decimalPaths) {
+    for (const dependent of reverseDependencies.get(path) ?? []) decimalPaths.add(dependent);
+  }
+  return decimalPaths;
+}
+
 function lintPrecisionRound(
   ast: ASTNode,
   path: string,
-  field: WtField,
-  defaultPrecision: PrecisionMode | undefined,
+  decimal: boolean,
   issues: SchemaLintIssue[],
 ): void {
-  const effectivePrecision = field.precision ?? defaultPrecision;
-  if (effectivePrecision === PrecisionMode.Decimal) {
+  if (decimal) {
     if (hasImplicitDecimalDivision(ast)) {
       issues.push({
         severity: 'warning',
@@ -303,10 +357,11 @@ function lintField(
   referenced: Set<string>,
   issues: SchemaLintIssue[],
   schema: WtSchema,
-  defaultPrecision: PrecisionMode | undefined,
+  precisionFields: Map<string, PrecisionField>,
   visitedItemSchemas: Set<object>,
 ): void {
   const allDeps: string[] = [];
+  precisionFields.set(path, { field });
   lintCollectionAndRedundantValue(path, field, issues);
 
   if (field.rule !== undefined) {
@@ -328,7 +383,6 @@ function lintField(
         });
       } else {
         lintImpureCalls(parseResult.node, path, 'Rule', registry, issues);
-        lintPrecisionRound(parseResult.node, path, field, defaultPrecision, issues);
         lintExpressionDependencies({
           path,
           expressionKind: 'Rule',
@@ -339,6 +393,7 @@ function lintField(
           allDeps,
           issues,
         });
+        precisionFields.set(path, { field, rule: parseResult.node, dependencies: [...allDeps] });
       }
     }
   }
@@ -426,7 +481,7 @@ function lintField(
       parser,
       registry,
       issues,
-      defaultPrecision,
+      precisionFields,
       visited: visitedItemSchemas,
     });
   }
@@ -479,7 +534,7 @@ function lintCollectionItemSchema(params: {
   readonly parser: Parser;
   readonly registry: IFunctionRegistryView;
   readonly issues: SchemaLintIssue[];
-  readonly defaultPrecision: PrecisionMode | undefined;
+  readonly precisionFields: Map<string, PrecisionField>;
   readonly visited: Set<object>;
 }): void {
   const {
@@ -493,7 +548,7 @@ function lintCollectionItemSchema(params: {
     parser,
     registry,
     issues,
-    defaultPrecision,
+    precisionFields,
     visited,
   } = params;
   if (visited.has(itemSchema)) return;
@@ -503,6 +558,7 @@ function lintCollectionItemSchema(params: {
     for (const [itemKey, itemField] of Object.entries(itemSchema)) {
       const itemPath = `${collectionPath}[*].${itemKey}`;
       const itemDeps: string[] = [];
+      precisionFields.set(itemPath, { field: itemField });
       lintCollectionAndRedundantValue(itemPath, itemField, issues);
 
       const recordItemExprDeps = (
@@ -553,8 +609,12 @@ function lintCollectionItemSchema(params: {
             });
           } else {
             lintImpureCalls(parseResult.node, itemPath, 'Rule', registry, issues);
-            lintPrecisionRound(parseResult.node, itemPath, itemField, defaultPrecision, issues);
             recordItemExprDeps(parseResult.node, 'Rule');
+            precisionFields.set(itemPath, {
+              field: itemField,
+              rule: parseResult.node,
+              dependencies: [...itemDeps],
+            });
           }
         }
       }
@@ -604,7 +664,7 @@ function lintCollectionItemSchema(params: {
           parser,
           registry,
           issues,
-          defaultPrecision,
+          precisionFields,
           visited,
         });
       }

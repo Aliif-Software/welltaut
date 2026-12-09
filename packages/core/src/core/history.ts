@@ -1,7 +1,61 @@
 import { EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
 import { ENGINE_INTERNAL_HOST, type EngineWithInternalHost, safeLogError } from './engine-internal';
 import { WtProtocolError } from './errors';
-import type { ChangeSet, CollectionRowEntry, ExportedEngineState, IWtEngine } from './model';
+import type { CollectionRowEntry, ExportedEngineState, IWtEngine, ValueNode } from './model';
+import { cloneNode, evalErrorsEqual, setOwnProperty, valuesEqual } from './transaction';
+
+type ValueDelta = readonly (readonly [path: string, node: ValueNode | undefined])[];
+type Checkpoint = { readonly state: ExportedEngineState } | { readonly delta: ValueDelta };
+
+function applyDelta(state: ExportedEngineState, delta: ValueDelta): void {
+  for (const [path, node] of delta) {
+    if (node?.kind === 'value') setOwnProperty(state.values, path, node.value);
+    else delete state.values[path];
+    if (node?.kind === 'error') setOwnProperty(state.errors, path, node.error);
+    else delete state.errors[path];
+  }
+}
+
+function copyStateRecords(state: ExportedEngineState): ExportedEngineState {
+  return { ...state, values: { ...state.values }, errors: { ...state.errors } };
+}
+
+function lastFullCheckpointIndex(stack: readonly Checkpoint[]): number {
+  for (let index = stack.length - 1; index >= 0; index -= 1) {
+    const checkpoint = stack[index];
+    if (checkpoint && 'state' in checkpoint) return index;
+  }
+  return -1;
+}
+
+function readCheckpoint(stack: readonly Checkpoint[]): ExportedEngineState | undefined {
+  const index = lastFullCheckpointIndex(stack);
+  const baseline = stack[index];
+  if (!baseline || !('state' in baseline)) return undefined;
+  if (index === stack.length - 1) return baseline.state;
+  const state = copyStateRecords(baseline.state);
+  for (const checkpoint of stack.slice(index + 1)) {
+    if ('delta' in checkpoint) applyDelta(state, checkpoint.delta);
+  }
+  return state;
+}
+
+function statesEqual(left: ExportedEngineState, right: ExportedEngineState): boolean {
+  return (
+    left.version === right.version &&
+    areRowKeysEqual(left.rowKeys, right.rowKeys) &&
+    Object.keys(left.values).length === Object.keys(right.values).length &&
+    Object.keys(left.errors).length === Object.keys(right.errors).length &&
+    Object.entries(left.values).every(
+      ([path, value]) =>
+        Object.hasOwn(right.values, path) && valuesEqual(value, right.values[path]),
+    ) &&
+    Object.entries(left.errors).every(
+      ([path, error]) =>
+        Object.hasOwn(right.errors, path) && evalErrorsEqual(error, right.errors[path]),
+    )
+  );
+}
 
 function areRowKeysEqual(
   a: Readonly<Record<string, readonly CollectionRowEntry[]>> | undefined,
@@ -41,21 +95,23 @@ export interface EngineHistoryOptions {
   /** Max undo steps retained (default 50). */
   maxDepth?: number;
   /**
-   * When true (default), snapshot after every subscribe emission. Disable and call `checkpoint()`
-   * manually for coarser history.
+   * When true (default), record each committed change. Disable and call `checkpoint()` manually for
+   * coarser history.
    */
   autoCheckpoint?: boolean;
 }
 
 /**
- * Snapshot-based undo/redo stack over `exportState()` and `importState()`. Attach after calling
- * `compile()`, and call `detach()` when disposing the form.
+ * Undo/redo stack with compact value deltas between full checkpoints. Restores through
+ * `importState()`. Attach after `compile()` and detach when disposing the form.
  */
 export class EngineHistory {
-  private undoStack: ExportedEngineState[] = [];
-  private redoStack: ExportedEngineState[] = [];
+  private undoStack: Checkpoint[] = [];
+  private redoStack: Checkpoint[] = [];
   private unsub: (() => void) | null = null;
   private unsubCompile: (() => void) | null = null;
+  private unsubLifecycle: (() => void) | null = null;
+  private pendingDelta: ValueDelta | undefined;
   private readonly listeners = new Set<() => void>();
   private snapshotVersion = 0;
   private snapshot: HistorySnapshot = Object.freeze({
@@ -97,6 +153,9 @@ export class EngineHistory {
     this.unsub = null;
     this.unsubCompile?.();
     this.unsubCompile = null;
+    this.unsubLifecycle?.();
+    this.unsubLifecycle = null;
+    this.pendingDelta = undefined;
     this.manuallyAttached = false;
   }
 
@@ -108,12 +167,12 @@ export class EngineHistory {
       this.ensureEngineSubscription();
       this.refresh();
     } else if (wasDetached && this.engine.isCompiled() && this.undoStack.length > 0) {
-      const latest = this.undoStack[this.undoStack.length - 1];
+      const latest = readCheckpoint(this.undoStack);
       const current = this.engine.exportState();
       if (latest && latest.schemaVersion !== current.schemaVersion) {
         this.resetBaseline();
-      } else if (latest && JSON.stringify(latest) !== JSON.stringify(current)) {
-        this.pushCheckpoint(current);
+      } else if (latest && !statesEqual(latest, current)) {
+        this.pushCheckpoint({ state: current });
       }
       this.ensureEngineSubscription();
       this.refresh();
@@ -132,7 +191,7 @@ export class EngineHistory {
   }
 
   private resetBaseline(): void {
-    this.undoStack = [this.engine.exportState()];
+    this.undoStack = [{ state: this.engine.exportState() }];
     this.redoStack = [];
   }
 
@@ -145,9 +204,43 @@ export class EngineHistory {
       });
     }
     if (!this.autoCheckpoint || this.unsub) return;
-    this.unsub = this.engine.subscribe((cs: ChangeSet) => {
+    const host =
+      ENGINE_INTERNAL_HOST in this.engine
+        ? (this.engine as IWtEngine & EngineWithInternalHost)[ENGINE_INTERNAL_HOST]
+        : undefined;
+    this.unsubLifecycle =
+      host?.attachLifecycleObserver({
+        onBeforeEmit: (changeSet, _resetPaths, _unchangedWrites, valueOnly) => {
+          // Capture from the committed blackboard before plugin and user observers receive ChangeSet.
+          this.pendingDelta = valueOnly
+            ? [
+                ...Object.keys(changeSet.changes),
+                ...Object.keys(changeSet.errors),
+                ...changeSet.deletedPaths,
+              ].map((path) => {
+                const node = host.getRawBlackboardNode(path);
+                return [path, node && cloneNode(node)] as const;
+              })
+            : undefined;
+        },
+      }) ?? null;
+    this.unsub = this.engine.subscribe((cs) => {
+      const delta = this.pendingDelta;
+      this.pendingDelta = undefined;
       if (this.suppressNextEmit) {
         this.suppressNextEmit = false;
+        return;
+      }
+      if (this.undoStack.length === 0 && this.engine.isCompiled()) {
+        this.resetBaseline();
+        this.refresh();
+        return;
+      }
+      if (delta) {
+        if (delta.length > 0) {
+          this.pushCheckpoint({ delta });
+          this.refresh();
+        }
         return;
       }
       const hasPayloadChanges =
@@ -156,16 +249,10 @@ export class EngineHistory {
         Object.keys(cs.errors).length > 0;
 
       if (!hasPayloadChanges) {
-        if (this.undoStack.length === 0 && this.engine.isCompiled()) {
-          this.resetBaseline();
-          this.refresh();
-          return;
-        }
-        const prev = this.undoStack[this.undoStack.length - 1];
-        if (!prev) return;
-
+        const previous = this.undoStack[lastFullCheckpointIndex(this.undoStack)];
+        const rowKeys = previous && 'state' in previous ? previous.state.rowKeys : undefined;
         if (this.engine.exportCollectionRows) {
-          if (areRowKeysEqual(this.engine.exportCollectionRows(), prev.rowKeys)) {
+          if (areRowKeysEqual(this.engine.exportCollectionRows(), rowKeys)) {
             return;
           }
           this.pushCheckpoint();
@@ -174,19 +261,14 @@ export class EngineHistory {
         }
 
         const nextState = this.engine.exportState();
-        if (areRowKeysEqual(nextState.rowKeys, prev.rowKeys)) {
+        if (areRowKeysEqual(nextState.rowKeys, rowKeys)) {
           return;
         }
-        this.pushCheckpoint(nextState);
+        this.pushCheckpoint({ state: nextState });
         this.refresh();
         return;
       }
 
-      if (this.undoStack.length === 0 && this.engine.isCompiled()) {
-        this.resetBaseline();
-        this.refresh();
-        return;
-      }
       this.pushCheckpoint();
       this.refresh();
     });
@@ -234,13 +316,14 @@ export class EngineHistory {
     this.assertNotEmitting('undo');
     if (!this.canUndo()) return false;
     const current = this.undoStack[this.undoStack.length - 1];
-    const previous = this.undoStack[this.undoStack.length - 2];
+    const nextUndo = this.undoStack.slice(0, -1);
+    const previous = readCheckpoint(nextUndo);
     if (!current || !previous) return false;
     this.assertVersion(previous);
 
     const priorUndo = this.undoStack;
     const priorRedo = this.redoStack;
-    this.undoStack = this.undoStack.slice(0, -1);
+    this.undoStack = nextUndo;
     this.redoStack = [...this.redoStack, current];
     try {
       this.apply(previous);
@@ -259,14 +342,17 @@ export class EngineHistory {
     if (!this.canRedo()) return false;
     const next = this.redoStack[this.redoStack.length - 1];
     if (!next) return false;
-    this.assertVersion(next);
+    const nextUndo = [...this.undoStack, next];
+    const state = readCheckpoint(nextUndo);
+    if (!state) return false;
+    this.assertVersion(state);
 
     const priorUndo = this.undoStack;
     const priorRedo = this.redoStack;
     this.redoStack = this.redoStack.slice(0, -1);
-    this.undoStack = [...this.undoStack, next];
+    this.undoStack = nextUndo;
     try {
-      this.apply(next);
+      this.apply(state);
     } catch (error) {
       this.undoStack = priorUndo;
       this.redoStack = priorRedo;
@@ -282,15 +368,28 @@ export class EngineHistory {
       return;
     }
     const transform = policy.transform;
-    const nextUndo = this.undoStack.map(transform);
-    const nextRedo = this.redoStack.map(transform);
+    let state: ExportedEngineState | undefined;
+    const materialize = (checkpoint: Checkpoint): ExportedEngineState => {
+      if ('state' in checkpoint) state = copyStateRecords(checkpoint.state);
+      else if (state) applyDelta(state, checkpoint.delta);
+      if (!state) throw new Error('History delta is missing a baseline checkpoint');
+      return structuredClone(state);
+    };
+    const nextUndo = this.undoStack.map((checkpoint) => ({
+      state: copyStateRecords(transform(materialize(checkpoint))),
+    }));
+    const nextRedo = [...this.redoStack]
+      .reverse()
+      .map(materialize)
+      .reverse()
+      .map((checkpoint) => ({ state: copyStateRecords(transform(checkpoint)) }));
     this.undoStack = nextUndo;
     this.redoStack = nextRedo;
     this.refresh();
   }
 
   clear(): void {
-    this.undoStack = this.engine.isCompiled() ? [this.engine.exportState()] : [];
+    this.undoStack = this.engine.isCompiled() ? [{ state: this.engine.exportState() }] : [];
     this.redoStack = [];
     this.refresh();
   }
@@ -302,10 +401,15 @@ export class EngineHistory {
     };
   }
 
-  private pushCheckpoint(snap: ExportedEngineState = this.engine.exportState()): void {
-    this.undoStack.push(snap);
+  private pushCheckpoint(checkpoint: Checkpoint = { state: this.engine.exportState() }): void {
+    this.undoStack.push(checkpoint);
     if (this.undoStack.length > this.maxDepth + 1) {
-      this.undoStack.shift();
+      const baseline = this.undoStack.shift();
+      const first = this.undoStack[0];
+      if (baseline && 'state' in baseline && first && 'delta' in first) {
+        applyDelta(baseline.state, first.delta);
+        this.undoStack[0] = baseline;
+      }
     }
     this.redoStack = [];
   }

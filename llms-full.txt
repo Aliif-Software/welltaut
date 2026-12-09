@@ -463,6 +463,8 @@ interface FieldVisibilityRule {
   results, while `validateField()`, `validateAll()`, and `getValidationResults()` keep full results
   current.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
+  The adapters use `withValidationSummary()` to read the summary and make the submit decision in
+  one turn after async checks settle.
   `<WtForm>` awaits that result and gates `onValidSubmit` on `summary.ready`.
 - `ValidationSummary` contains `readonly valid`, `readonly ready`, `readonly results: readonly ValidationResult[]`,
   `readonly errorsByPath: Readonly<Record<string, readonly string[]>>`, and
@@ -540,6 +542,9 @@ interface FieldVisibilityRule {
 
 ### 4.9 History and migrations
 
+- Automatic history records committed values, errors, and deletions as deltas when schema metadata
+  and collection row identities are unchanged. Structural edits, imports, and manual checkpoints
+  keep full snapshots. Eviction folds the next delta into the retained baseline.
 - `applyMigrations()` stays pure. `EngineHistory.migrate(policy)` takes one `MigrationPolicy`:
   `{ kind: MigrationPolicyKind.Clear }` or `{ kind: MigrationPolicyKind.Transform, transform }`.
   Adapters reuse the exported `MigrationPolicy` type instead of restating the union.
@@ -564,7 +569,9 @@ interface FieldVisibilityRule {
 - Wildcard precision resolution memoizes per schema revision (`effectiveDecimalCache`) and tracks concrete-row overrides (`overriddenWildcardPaths`, restored across rollback and `preview()`).
 - Unoverridden leaf or explicitly annotated columns take the O(1) template shortcut; unannotated rule or overridden columns scan matching concrete rows (order-independent, short-circuiting on the first decimal match) and fall back to the nearest concrete `itemSchema` before the root template.
 - `hasConcreteRowPrecisionOverride()` checks concrete rows against every matching ancestor collection template. `normalizeWildcardPath()` is defined once in `engine-evaluation.ts` and reused by `engine-compiler.ts`.
-- `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively, `ensureDecimalEvaluator()` instantiates `decimalEvaluator` lazily, and `lintSchema()` emits `SchemaLintCode.NonDecimalRound` for `ROUND(...)` on non-decimal rules.
+- `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively and
+  `ensureDecimalEvaluator()` instantiates `decimalEvaluator` lazily. Rounding diagnostics in
+  `lintSchema()` account for Decimal promotion through rule dependencies and collection templates.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
@@ -831,6 +838,7 @@ class WtValidation {
   getValidationStatusRevision(): number
   setDraft(path: string, draft: FieldDraft | undefined): void
   getValidationSummary(): Promise<ValidationSummary>
+  withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T>
   getValidationState(path: string): ValidationResult | undefined
   getFieldSlice(path: string): FieldSlice
   subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void
@@ -870,6 +878,8 @@ Validation rule forms:
 - Expression validation resolves `value` to the validated field unless the schema defines a distinct literal root field named `value`.
 - `getValidationResults()` merges synchronous results with resolved async results (the same list returned by React `validations`).
 - `getValidationSummary()` awaits pending async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`.
+- Use `withValidationSummary(consume)` for submit handlers. It waits for pending validators, then calls
+  `consume` in the same turn it reads the summary so a queued edit cannot invalidate the submit decision.
 - `AsyncValidationSource` implements `waitForPending()`, `getResolvedResults()`, and an optional `destroy?(): void` teardown hook invoked by `WtValidation.destroy()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
@@ -914,7 +924,10 @@ function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintRe
 - Checks empty rules, syntax errors, undefined dependencies, value and visibility cycles (including wildcard cycles), and unused computed fields.
 - Emits `SchemaLintCode.ImpureFunctionCall` warnings for `TODAY()` or custom `pure: false` functions (deduplicated per function name in each expression AST).
 - Emits `SchemaLintCode.UnroundedDecimalDivision` when an exact rule can depend on the configured division scale.
-- Emits `SchemaLintCode.NonDecimalRound` warnings when `ROUND(...)` runs on non-decimal rules (`field.precision ?? options?.defaultPrecision !== PrecisionMode.Decimal`).
+  This includes rules promoted by direct, transitive, or wildcard dependencies. Collection templates
+  let the linter flag promotion before a matching row exists.
+- Emits `SchemaLintCode.NonDecimalRound` when `ROUND(...)` runs in Standard precision, including on
+  fields that explicitly opt out of Decimal promotion.
 - Emits `SchemaLintCode.RedundantFieldValue` warnings when a field defines both `value` and `rule`, and `SchemaLintCode.InvalidCollectionField` errors when a `collection` field defines `value` or `rule`.
 - When `options.registry` is omitted, resolves functions against `FunctionRegistry.createWithBuiltins()` and does not see custom engine functions.
 
@@ -948,6 +961,9 @@ interface IDependencyGraph {
 
 ### `EngineHistory` & Migrations
 
+Automatic history records only changed values and errors for value-only commits. Structural changes
+and manual checkpoints retain full snapshots. Undo and redo restore through `importState()`.
+
 ```typescript
 import {
   EngineHistory,
@@ -977,6 +993,28 @@ const migrated = applyMigrations(state, targetSchema, '2.0', [
 // applyMigrations(state, targetSchema, '1.0', '2.0', migrations);
 engine.importState(migrated.state);
 ```
+
+To upgrade a snapshot from the 0.1 Decimal format, apply the migration against the target schema
+and pass the same Decimal options to migration and compilation.
+
+```typescript
+import { WtEngine, applyMigrations, migrateLegacyDecimalState } from '@welltaut/core';
+
+const { state } = applyMigrations(legacyState, targetSchema, '3.0', [
+  {
+    from: '2.0',
+    to: '3.0',
+    migrate: (snapshot, schema) => migrateLegacyDecimalState(snapshot, schema, engineOptions),
+  },
+]);
+const upgraded = new WtEngine(engineOptions);
+upgraded.compile(targetSchema, { schemaVersion: '3.0' });
+upgraded.importState(state);
+```
+
+The [legacy invoice fixture](./apps/shared/legacy-invoice-state.fixture.json) contains a `v0.1.0`
+export and the target authoring schema. The Core and Edge conformance test migrates the snapshot,
+checks its sparse row keys, and evaluates the migrated invoice inputs through the Edge API.
 
 ---
 
@@ -1159,7 +1197,8 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - When upgrading 0.1 snapshots, use `migrateLegacyDecimalState(state, targetSchema)` within an
   explicit schema version migration and then import the migrated state. The helper converts
   only declared decimal inputs and retains row keys, sparse indices, and hidden values.
-  Legacy numbers are converted from their existing JavaScript representation.
+  Legacy numbers are converted from their existing JavaScript representation. Migration errors
+  include the concrete field path in `WtProtocolError.details.path`.
 - `CONTAINS(haystack, needle)` supports `(string, string)` substring checks and `(array, value)` membership. A string haystack with a non-string needle fails with `EVAL_TYPE_MISMATCH`.
 
 ---
@@ -1208,6 +1247,7 @@ class WtEngineService {
   getValidationStatus(paths?: readonly string[]): ValidationStatus | null;
   selectValidationStatus(paths?: readonly string[] | (() => readonly string[])): Signal<ValidationStatus | null>;
   getValidationSummary(): Promise<ValidationSummary> | null;
+  withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T> | null;
   getEngine(): WtEngine | null;
   getValidation(): WtValidation | null;
   collectionIndices(collectionPath: string): number[];
@@ -1462,7 +1502,10 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 - **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
 - **Collection Rehydration:** `importState()` expands collection rows up to the highest snapshot index, prunes absent rows, and preserves sparse indices.
 - **Collection Bounds:** `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()` enforce `EngineLimit.MaxCollectionRows` (`100_000`), `MaxTotalCollectionRows` (`100_000`), and `MaxCollectionIndex` (`1_000_000`), throwing `ErrorCode.CollectionLimitExceeded` with rollback. Configure tighter `EngineOptions` bounds on untrusted endpoints.
-- **Snapshot Undo/Redo:** `EngineHistory` records snapshots produced by `exportState()` and restores them via `importState()`. It is designed for interactive form undo/redo rather than persistent event-sourcing audit logs. After a schema version change, call `history.migrate()` with an explicit policy. Undo and redo reject snapshots whose version differs from the compiled schema.
+- **Undo/Redo:** `EngineHistory` records compact deltas for value-only commits and keeps full
+  snapshots for structural edits and manual checkpoints. Undo and redo still use `importState()`
+  to restore the target state. After a schema version change, call `history.migrate()` with an
+  explicit policy. Undo and redo reject history whose version differs from the compiled schema.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 - **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
 
@@ -1523,15 +1566,13 @@ Issues and pull requests are welcome.
 ## `0.2.0` Alpha
 
 - Decimal fields use canonical string values and bounded exact arithmetic. The alpha includes explicit migration for legacy snapshots.
+- `EngineHistory` uses compact deltas for value-only edits and full snapshots for structural changes.
 
 ## Post `0.1.0` Candidates
 
 - **Pre-resolved wildcard arrays:** Pass concrete collection arrays directly into wildcard aggregate
   evaluation to bring 10,000-row `SUM` latency below 1 ms while keeping exact full-recompute
   semantics.
-- **Hybrid delta-based `EngineHistory`:** Record compact value deltas for value-only commits while
-  falling back to full snapshots on structural changes, cutting memory and undo cost on very large
-  schemas.
 - **Community regression fixtures:** Expand real-world domain schemas (tax-tiered invoices, mortgage
   schedules, multi-step conditional forms) alongside `fast-check` property suites.
 
@@ -1557,9 +1598,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- React and Angular submit handlers use the current validation result when an edit arrives during
+  submission.
+- The rounding linter follows Decimal precision through rule dependencies and collection templates.
+- Legacy decimal migration errors identify the concrete field that failed.
+- GitHub releases wait for tag-specific CI and publication of all four npm packages. Failed
+  staging jobs can resume independently.
+
 ### Changed
 
 - Organized release notes by version and added a release index.
+- Automatic history uses compact checkpoints for value-only edits. Structural changes and manual
+  checkpoints retain full snapshots.
+- Split demo routes to reduce the amount of JavaScript loaded by the app shell.
 
 ## [0.2.0-alpha.2] - 2026-12-07
 
@@ -2097,6 +2150,12 @@ pnpm run check
   `CHANGELOG.md`. Keep the `Unreleased` heading for the next changes.
 - Run `pnpm run docs:generate`. The package build and pack scripts assemble the full changelog,
   and the GitHub release workflow reads the notes for the tagged version.
+- The tag runs CI and stages the four npm packages in separate jobs. Approve Core on npm first,
+  then approve the packages that depend on it. The GitHub release waits for all four exact versions
+  to appear in the public registry.
+- If staging or the publication wait fails, rerun the failed jobs to reuse the prepared tarballs.
+  If npm accepted a package before its staging job failed, approve that package first so the retry
+  can verify its published tarball against the original build.
 
 ## Source: SECURITY.md
 

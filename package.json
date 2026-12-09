@@ -9,7 +9,7 @@
     "demo:angular": "pnpm --filter @welltaut/angular-invoice-demo run start",
     "demo:react": "pnpm --filter @welltaut/react-invoice-demo run start",
     "typecheck": "pnpm --filter @welltaut/core run build:types && pnpm -r run typecheck",
-    "test": "pnpm -r run test",
+    "test": "node --test scripts/release-registry.test.mjs && pnpm -r run test",
     "benchmark": "pnpm --filter @welltaut/core run benchmark && pnpm --filter @welltaut/react run benchmark",
     "benchmark:report": "pnpm --filter @welltaut/core run build && node --expose-gc packages/core/benchmarks/run-benchmarks.mjs",
     "build": "pnpm -r run build",

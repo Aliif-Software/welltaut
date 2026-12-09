@@ -754,6 +754,11 @@ export class WtEngineService implements OnDestroy {
     return this.validation?.getValidationSummary() ?? null;
   }
 
+  /** Deliver the submit summary after validation settles, in the same turn it is read. */
+  public withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T> | null {
+    return this.validation?.withValidationSummary(consume) ?? null;
+  }
+
   public explain(path: string): FieldExplanation | null {
     return this.engine?.explain(path) ?? null;
   }

@@ -55,6 +55,24 @@ const BUNDLE_SIZE_TARGETS = [
   },
   { label: '@welltaut/react (ESM)', relPath: 'packages/react/dist/index.mjs' },
 ];
+const REACT_DEMO_CHUNK_BUDGET_BYTES = 500_000;
+
+function verifyReactDemoChunkBudget() {
+  const directory = path.join(root, 'apps/react/invoice-demo/dist/assets');
+  const chunks = fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((filename) => filename.endsWith('.js'))
+    : [];
+  if (chunks.length === 0) {
+    errors.push('Build the React invoice demo before verifying its chunk budget');
+    return;
+  }
+  for (const chunk of chunks) {
+    const bytes = fs.statSync(path.join(directory, chunk)).size;
+    if (bytes > REACT_DEMO_CHUNK_BUDGET_BYTES) {
+      errors.push(`React invoice demo: ${chunk} is ${bytes} bytes and exceeds the ${REACT_DEMO_CHUNK_BUDGET_BYTES}-byte chunk budget`);
+    }
+  }
+}
 
 function formatBytesKb(bytes) {
   return `${(bytes / 1024).toFixed(2)} kB`;
@@ -497,6 +515,7 @@ for (const pkg of PACKAGES) {
 
 await verifyAngularPartialIvyArtifacts(path.join(root, 'packages', 'angular'));
 await verifyEdgeDecimalArtifact();
+verifyReactDemoChunkBudget();
 verifyDocumentVersions(TARGET_VERSION);
 
 // Strict zero-framework boundary check in packages/core/src

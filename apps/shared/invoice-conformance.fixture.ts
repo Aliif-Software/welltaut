@@ -1,18 +1,25 @@
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
+  applyMigrations,
+  migrateLegacyDecimalState,
   PrecisionMode,
+  SchemaTransform,
   TimeZone,
   type AuthoringSchema,
   type EngineOptions,
   type EngineValue,
   type EvalError,
+  type ExportedEngineState,
   type ValidationSummary,
 } from '@welltaut/core';
 
 export const CONFORMANCE_CLOCK_MS = Date.UTC(2026, 2, 15, 12, 0, 0);
 export const CONFORMANCE_TIME_ZONE = TimeZone.Utc;
 export const CONFORMANCE_ID_PREFIX = 'conformance-tx';
+const fixtureDirectory = dirname(fileURLToPath(import.meta.url));
 
 export function createSequentialIdGenerator(prefix: string = CONFORMANCE_ID_PREFIX): () => string {
   let sequence = 0;
@@ -61,7 +68,7 @@ export interface InvoiceConformanceFixtureData {
 }
 
 export function loadInvoiceConformanceFixture(): InvoiceConformanceFixtureData {
-  const raw = readFileSync(new URL('./invoice-conformance.fixture.json', import.meta.url), 'utf8');
+  const raw = readFileSync(join(fixtureDirectory, 'invoice-conformance.fixture.json'), 'utf8');
   return JSON.parse(raw) as InvoiceConformanceFixtureData;
 }
 
@@ -122,3 +129,27 @@ export function extractEvaluationErrorCodes(
 
 export const INVOICE_CONFORMANCE_CASES: readonly InvoiceConformanceCase[] =
   loadInvoiceConformanceFixture().cases;
+
+export function loadMigratedInvoiceFixture() {
+  // Exported by v0.1.0 after removing a line and two nested adjustments.
+  const source = readFileSync(join(fixtureDirectory, 'legacy-invoice-state.fixture.json'), 'utf8');
+  const { legacy, schema } = JSON.parse(source) as {
+    legacy: ExportedEngineState;
+    schema: AuthoringSchema;
+  };
+  const invoiceDate = legacy.values['invoiceDate'];
+  if (typeof invoiceDate !== 'string') throw new Error('The legacy invoice is missing its date');
+  const { coreSchema, schemaVersion } = new SchemaTransform().transform(schema);
+  const { state: migrated } = applyMigrations(legacy, coreSchema, schemaVersion, [
+    {
+      from: '2.0',
+      to: schemaVersion,
+      migrate: (state, target) =>
+        migrateLegacyDecimalState(state, target, createConformanceEngineOptions()),
+    },
+  ]);
+  const expectedTotals = Object.fromEntries(
+    INVOICE_CONFORMANCE_KEY_FIELDS.map((path) => [path, String(legacy.values[path])]),
+  );
+  return { legacy, schema, migrated, invoiceDate, expectedTotals };
+}

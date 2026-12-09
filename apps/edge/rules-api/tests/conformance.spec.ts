@@ -18,6 +18,7 @@ import {
   createConformanceEngineOptions,
   extractEvaluationErrorCodes,
   loadInvoiceConformanceFixture,
+  loadMigratedInvoiceFixture,
   normalizeConformanceResult,
   pickConformanceValues,
   type InvoiceConformanceCase,
@@ -73,6 +74,47 @@ async function evaluateWithCore(testCase: InvoiceConformanceCase) {
 }
 
 describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
+  it('evaluates monetary inputs from a migrated sparse v0.1.0 snapshot', async () => {
+    const { legacy, schema, migrated, invoiceDate, expectedTotals } = loadMigratedInvoiceFixture();
+    const engine = new WtEngine(createConformanceEngineOptions());
+    const validation = new WtValidation(engine);
+    try {
+      engine.compile(schema);
+      engine.importState(migrated);
+      const restored = engine.exportState();
+      expect(restored.rowKeys).toEqual(legacy.rowKeys);
+      expect(restored.values['items[2].adjustments[1].amount']).toBe('10.5');
+      expect(restored.values['adjustmentsTotal']).toBe('12.5');
+      expect(pickConformanceValues(restored.values)).toEqual(expectedTotals);
+      expect((await validation.getValidationSummary()).ready).toBe(true);
+
+      const items = engine.getCollectionRows('items').map(({ index }) => ({
+        description: restored.values[`items[${index}].description`],
+        quantity: restored.values[`items[${index}].quantity`],
+        unitPrice: restored.values[`items[${index}].unitPrice`],
+      }));
+      const response = await app.request('/evaluate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          invoiceDate,
+          items,
+          inputs: {
+            discountRate: restored.values['discountRate'],
+            taxRate: restored.values['taxRate'],
+          },
+          clock: CONFORMANCE_CLOCK_MS,
+        }),
+      });
+      expect(response.status).toBe(HttpStatus.Ok);
+      const body = (await response.json()) as { values: Record<string, EngineValue> };
+      expect(pickConformanceValues(body.values)).toEqual(expectedTotals);
+    } finally {
+      validation.destroy();
+      engine.destroy();
+    }
+  });
+
   it('keeps the JSON conformance fixture synchronized with createInvoiceSchema()', () => {
     const fixture = loadInvoiceConformanceFixture();
     expect(fixture.clockMs).toBe(CONFORMANCE_CLOCK_MS);

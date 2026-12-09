@@ -238,6 +238,8 @@ interface FieldVisibilityRule {
   results, while `validateField()`, `validateAll()`, and `getValidationResults()` keep full results
   current.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
+  The adapters use `withValidationSummary()` to read the summary and make the submit decision in
+  one turn after async checks settle.
   `<WtForm>` awaits that result and gates `onValidSubmit` on `summary.ready`.
 - `ValidationSummary` contains `readonly valid`, `readonly ready`, `readonly results: readonly ValidationResult[]`,
   `readonly errorsByPath: Readonly<Record<string, readonly string[]>>`, and
@@ -315,6 +317,9 @@ interface FieldVisibilityRule {
 
 ### 4.9 History and migrations
 
+- Automatic history records committed values, errors, and deletions as deltas when schema metadata
+  and collection row identities are unchanged. Structural edits, imports, and manual checkpoints
+  keep full snapshots. Eviction folds the next delta into the retained baseline.
 - `applyMigrations()` stays pure. `EngineHistory.migrate(policy)` takes one `MigrationPolicy`:
   `{ kind: MigrationPolicyKind.Clear }` or `{ kind: MigrationPolicyKind.Transform, transform }`.
   Adapters reuse the exported `MigrationPolicy` type instead of restating the union.
@@ -339,7 +344,9 @@ interface FieldVisibilityRule {
 - Wildcard precision resolution memoizes per schema revision (`effectiveDecimalCache`) and tracks concrete-row overrides (`overriddenWildcardPaths`, restored across rollback and `preview()`).
 - Unoverridden leaf or explicitly annotated columns take the O(1) template shortcut; unannotated rule or overridden columns scan matching concrete rows (order-independent, short-circuiting on the first decimal match) and fall back to the nearest concrete `itemSchema` before the root template.
 - `hasConcreteRowPrecisionOverride()` checks concrete rows against every matching ancestor collection template. `normalizeWildcardPath()` is defined once in `engine-evaluation.ts` and reused by `engine-compiler.ts`.
-- `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively, `ensureDecimalEvaluator()` instantiates `decimalEvaluator` lazily, and `lintSchema()` emits `SchemaLintCode.NonDecimalRound` for `ROUND(...)` on non-decimal rules.
+- `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively and
+  `ensureDecimalEvaluator()` instantiates `decimalEvaluator` lazily. Rounding diagnostics in
+  `lintSchema()` account for Decimal promotion through rule dependencies and collection templates.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.

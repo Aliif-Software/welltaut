@@ -46,3 +46,9 @@ pnpm run check
   `CHANGELOG.md`. Keep the `Unreleased` heading for the next changes.
 - Run `pnpm run docs:generate`. The package build and pack scripts assemble the full changelog,
   and the GitHub release workflow reads the notes for the tagged version.
+- The tag runs CI and stages the four npm packages in separate jobs. Approve Core on npm first,
+  then approve the packages that depend on it. The GitHub release waits for all four exact versions
+  to appear in the public registry.
+- If staging or the publication wait fails, rerun the failed jobs to reuse the prepared tarballs.
+  If npm accepted a package before its staging job failed, approve that package first so the retry
+  can verify its published tarball against the original build.

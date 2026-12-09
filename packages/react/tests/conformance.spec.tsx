@@ -6,10 +6,13 @@ import { cleanup, render } from '@testing-library/react';
 import {
   CommandOrigin,
   CommandType,
+  migrateLegacyDecimalState,
   PrecisionMode,
+  SchemaTransform,
   type AuthoringSchema,
   type EngineOptions,
   type EngineValue,
+  type ExportedEngineState,
   type ValidationSummary,
 } from '@welltaut/core';
 import { act } from 'react';
@@ -140,6 +143,38 @@ async function runReactConformanceCase(fixture: ConformanceFixture, testCase: Co
 }
 
 describe('Cross-runtime invoice conformance (React useWtEngine)', () => {
+  it('preserves migrated decimal values and sparse row keys in the React adapter', async () => {
+    const { legacy, schema } = JSON.parse(
+      readFileSync(
+        resolve(__dirname, '../../../apps/shared/legacy-invoice-state.fixture.json'),
+        'utf8',
+      ),
+    ) as { legacy: ExportedEngineState; schema: AuthoringSchema };
+    const engineOptions = { defaultPrecision: PrecisionMode.Decimal };
+    const { coreSchema, schemaVersion } = new SchemaTransform().transform(schema);
+    const migrated = migrateLegacyDecimalState(legacy, coreSchema, engineOptions);
+    const captured: { current?: UseWtEngineResult } = {};
+    function Harness() {
+      captured.current = useWtEngine(schema, { engineOptions });
+      return null;
+    }
+    render(<Harness />);
+    const api = captured.current;
+    if (!api) throw new Error('Expected the React engine');
+    act(() => {
+      api.importState({ ...migrated, schemaVersion });
+    });
+
+    const state = api.exportState();
+    expect(state.rowKeys).toEqual(legacy.rowKeys);
+    expect(state.values['items[2].adjustments[1].amount']).toBe('10.5');
+    expect(state.values['adjustmentsTotal']).toBe('12.5');
+    for (const key of CONFORMANCE_KEY_FIELDS) {
+      expect(state.values[key]).toBe(String(legacy.values[key]));
+    }
+    expect((await api.validation.getValidationSummary()).ready).toBe(true);
+  });
+
   it('matches canonical conformance outputs across standard, overflow, and validation failure cases', async () => {
     const fixture = loadFixture();
     for (const testCase of fixture.cases) {

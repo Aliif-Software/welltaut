@@ -4,54 +4,31 @@ name: Release
 # Prerelease versions are staged under their publishConfig.tag dist-tag (e.g. "next") and marked as prereleases on GitHub; stable versions use "latest".
 # Publishing uses npm trusted publishing (OIDC); no stored npm token is required.
 # npm releases are staged only: a maintainer must approve them on npmjs.com with 2FA.
-# Publishing waits for the CI workflow on the tagged commit to finish successfully.
+# The release runs CI on the tag and publishes GitHub notes after npm approval.
 
 on:
   push:
     tags:
       - 'v*'
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   verify-ci:
-    runs-on: ubuntu-latest
     permissions:
-      actions: read
       contents: read
-    steps:
-      - name: Wait for CI on the tagged commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT_SHA: ${{ github.sha }}
-        run: |
-          for attempt in $(seq 1 60); do
-            result=$(gh run list \
-              --repo "$GITHUB_REPOSITORY" \
-              --commit "$COMMIT_SHA" \
-              --workflow "CI" \
-              --json status,conclusion \
-              --jq 'if any(.[]; .status == "completed" and .conclusion == "success") then "success" elif length == 0 or any(.[]; .status != "completed") then "pending" else "failed" end' \
-              2>/dev/null || echo "pending")
-            echo "CI status (attempt $attempt): $result"
-            if [ "$result" = "success" ]; then
-              exit 0
-            fi
-            if [ "$result" = "failed" ]; then
-              echo "::error::CI failed for $COMMIT_SHA: refusing to publish"
-              exit 1
-            fi
-            sleep 30
-          done
-          echo "::error::CI did not complete within 30 minutes for $COMMIT_SHA"
-          exit 1
+    uses: ./.github/workflows/ci.yml
 
-  publish:
+  prepare:
     needs: verify-ci
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.npm_tag.outputs.version }}
+      dist-tag: ${{ steps.npm_tag.outputs.tag }}
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -64,9 +41,8 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @welltaut/core run build
-      # pnpm run check includes verify:pack, docs:check, and verify:release.
-      - run: pnpm run check
+      - run: pnpm run build
+      - run: pnpm run verify:release
       - name: Resolve npm dist-tag
         id: npm_tag
         run: |
@@ -96,38 +72,77 @@ jobs:
           ")
           echo "tag=$dist_tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Ensure npm CLI supports trusted publishing
-        run: npm install -g npm@latest
-      - name: Publish packages
-        env:
-          NPM_DIST_TAG: ${{ steps.npm_tag.outputs.tag }}
-          PACKAGE_VERSION: ${{ steps.npm_tag.outputs.version }}
+      - name: Pack packages
         run: |
           mkdir -p "$RUNNER_TEMP/wt-pack"
           for package in core angular react; do
             pnpm --filter "@welltaut/$package" pack --pack-destination "$RUNNER_TEMP/wt-pack" >/dev/null
           done
           pnpm --filter welltaut pack --pack-destination "$RUNNER_TEMP/wt-pack" >/dev/null
-          for tarball in \
-            "$RUNNER_TEMP/wt-pack/welltaut-core-$PACKAGE_VERSION.tgz" \
-            "$RUNNER_TEMP/wt-pack/welltaut-react-$PACKAGE_VERSION.tgz" \
-            "$RUNNER_TEMP/wt-pack/welltaut-angular-$PACKAGE_VERSION.tgz" \
-            "$RUNNER_TEMP/wt-pack/welltaut-$PACKAGE_VERSION.tgz"; do
-            npm stage publish "$tarball" --access public --tag "$NPM_DIST_TAG"
-          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-tarballs
+          path: ${{ runner.temp }}/wt-pack/*.tgz
+          if-no-files-found: error
+          overwrite: true
+
+  stage:
+    name: Stage ${{ matrix.package.name }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - { name: '@welltaut/core', tarball: welltaut-core }
+          - { name: '@welltaut/react', tarball: welltaut-react }
+          - { name: '@welltaut/angular', tarball: welltaut-angular }
+          - { name: welltaut, tarball: welltaut }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          check-latest: true
+          registry-url: 'https://registry.npmjs.org'
+      - run: npm install -g npm@11.19.1
+      - name: Stage package for npm approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_NAME: ${{ matrix.package.name }}
+          TARBALL_NAME: ${{ matrix.package.tarball }}
+          NPM_DIST_TAG: ${{ needs.prepare.outputs.dist-tag }}
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name release-tarballs --dir "$RUNNER_TEMP/wt-pack"
+          node scripts/release-registry.mjs stage "$PACKAGE_NAME" "$PACKAGE_VERSION" "$NPM_DIST_TAG" \
+            "$RUNNER_TEMP/wt-pack/$TARBALL_NAME-$PACKAGE_VERSION.tgz"
 
   github-release:
-    needs: publish
+    needs: [prepare, stage]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          check-latest: true
+      - name: Wait for npm approval and publication
+        env:
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release-registry.mjs wait "$PACKAGE_VERSION"
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
-          PACKAGE_VERSION: ${{ needs.publish.outputs.version }}
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
           NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
           node --input-type=module -e '

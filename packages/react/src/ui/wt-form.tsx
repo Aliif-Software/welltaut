@@ -118,17 +118,17 @@ export function WtForm({
   className,
 }: WtFormProps) {
   const api = useWtEngineLifecycle(schema, options);
-  const mountedRef = useRef(false);
+  const mountedEngineRef = useRef<WtEngine | null>(null);
   const compileGenerationRef = useRef(0);
   const subscribeFormLifecycle = useCallback(
     (onStoreChange: () => void) => {
-      mountedRef.current = true;
+      mountedEngineRef.current = api.engine;
       const unsubCompile = api.engine.subscribeToCompiles(() => {
         compileGenerationRef.current += 1;
         onStoreChange();
       });
       return () => {
-        mountedRef.current = false;
+        if (mountedEngineRef.current === api.engine) mountedEngineRef.current = null;
         unsubCompile();
       };
     },
@@ -159,28 +159,27 @@ export function WtForm({
     const generationAtStart = compileGenerationRef.current;
     setSubmittedState({ engine: activeEngine, generation: generationAtStart });
     try {
-      const summary = await api.validation.getValidationSummary();
-      if (
-        !mountedRef.current ||
-        !activeEngine.isCompiled() ||
-        compileGenerationRef.current !== generationAtStart
-      ) {
-        return;
-      }
-      const draftPath = summary.results.find((result) =>
-        result.errors.some((error) => error.rule === ValidationRuleName.Draft),
-      )?.path;
-      if (draftPath) {
-        const control = Array.from(
-          form?.querySelectorAll<HTMLInputElement>('[data-wt-input-path]') ?? [],
-        ).find((input) => input.dataset['wtInputPath'] === draftPath);
-        control?.focus();
-      }
-      if (summary.ready) {
-        await onValidSubmit(api);
-        return;
-      }
-      onInvalidSubmit?.(api, summary);
+      await api.validation.withValidationSummary((summary) => {
+        if (
+          mountedEngineRef.current !== activeEngine ||
+          !activeEngine.isCompiled() ||
+          compileGenerationRef.current !== generationAtStart
+        ) {
+          return;
+        }
+        if (summary.ready) return onValidSubmit(api);
+
+        const draftPath = summary.results.find((result) =>
+          result.errors.some((error) => error.rule === ValidationRuleName.Draft),
+        )?.path;
+        if (draftPath) {
+          const control = Array.from(
+            form.querySelectorAll<HTMLInputElement>('[data-wt-input-path]'),
+          ).find((input) => input.dataset['wtInputPath'] === draftPath);
+          control?.focus();
+        }
+        onInvalidSubmit?.(api, summary);
+      });
     } finally {
       submittingRef.current = false;
     }
