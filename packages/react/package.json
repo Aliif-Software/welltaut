@@ -1,6 +1,6 @@
 {
 	"name": "@welltaut/react",
-	"version": "0.2.0-alpha.2",
+	"version": "0.2.0-alpha.3",
 	"description": "React hooks, form context, and headless field primitives for @welltaut/core",
 	"sideEffects": [
 		"*.css"

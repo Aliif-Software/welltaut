@@ -1,6 +1,6 @@
 {
   "name": "welltaut",
-  "version": "0.2.0-alpha.2",
+  "version": "0.2.0-alpha.3",
   "description": "Deterministic calculation, validation, and visibility for schema-driven forms and APIs (re-exports @welltaut/core)",
   "type": "commonjs",
   "sideEffects": false,
