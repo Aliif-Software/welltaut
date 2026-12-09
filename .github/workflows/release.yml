@@ -130,19 +130,10 @@ jobs:
           PACKAGE_VERSION: ${{ needs.publish.outputs.version }}
           NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
-          node -e '
-            const fs = require("node:fs");
-            const version = process.env.PACKAGE_VERSION;
-            const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
-            const header = `## [${version}]`;
-            const start = lines.findIndex((line) => line === header || line.startsWith(`${header} `));
-            if (start < 0) throw new Error(`Missing CHANGELOG.md section for ${version}`);
-            let end = lines.findIndex((line, index) => index > start && line.startsWith("## ["));
-            if (end < 0) end = lines.length;
-            const notes = lines.slice(start + 1, end).join("\n").trim();
-            if (!notes) throw new Error(`Empty CHANGELOG.md section for ${version}`);
-            fs.writeFileSync(process.env.NOTES_FILE, `${notes}\n`);
-          '
+          node --input-type=module -e '
+            import { readReleaseNotes } from "./scripts/changelog.mjs";
+            process.stdout.write(readReleaseNotes(process.env.PACKAGE_VERSION));
+          ' > "$NOTES_FILE"
           args=(--title "$TAG_NAME" --notes-file "$NOTES_FILE")
           if [[ "$PACKAGE_VERSION" == *-* ]]; then
             args+=(--prerelease)

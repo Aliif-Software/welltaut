@@ -36,5 +36,13 @@ pnpm run check
 - Add a regression test that fails before the change and passes after it.
 - Use named constants instead of repeated strings and numbers.
 - Prefer discriminated unions over optional flags.
-- Record any breaking changes in `CHANGELOG.md`.
+- Record breaking changes under `Unreleased` in `CHANGELOG.md`. Describe what users need to update.
 - Update `API.md`, `README.md`, and relevant package READMEs when a public contract changes.
+
+## Release notes
+
+- Move the `Unreleased` entries into `docs/changelog/<version>.md` when preparing a release. Start
+  the file with `## [<version>] - YYYY-MM-DD` and add its link at the top of `Releases` in
+  `CHANGELOG.md`. Keep the `Unreleased` heading for the next changes.
+- Run `pnpm run docs:generate`. The package build and pack scripts assemble the full changelog,
+  and the GitHub release workflow reads the notes for the tagged version.

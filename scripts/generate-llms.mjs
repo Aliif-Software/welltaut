@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { renderChangelog } from './changelog.mjs';
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(root, 'llms-full.txt');
 
@@ -31,7 +33,8 @@ for (const source of allowedSources) {
   }
   parts.push(`## Source: ${source}`);
   parts.push('');
-  parts.push(fs.readFileSync(filePath, 'utf8').trimEnd());
+  const content = source === 'CHANGELOG.md' ? renderChangelog() : fs.readFileSync(filePath, 'utf8');
+  parts.push(content.trimEnd());
   parts.push('');
 }
 

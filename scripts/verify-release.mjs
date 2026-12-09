@@ -11,6 +11,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 
+import { renderChangelog } from './changelog.mjs';
+
 const EXPECTED_NODE_ENGINE = '^24.15.0 || ^26.0.0';
 const PACKAGES = ['core', 'angular', 'react', 'welltaut'];
 const FORBIDDEN_CORE_IMPORTS = ['@angular/', 'react', 'react-dom'];
@@ -103,6 +105,7 @@ function reportBundleSizes() {
 
 const root = process.cwd();
 const errors = [];
+const expectedChangelog = renderChangelog();
 
 function resolveExpectedPublishTag(version) {
   if (typeof version !== 'string' || version.trim().length === 0) {
@@ -218,6 +221,9 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
       const packedChangelog = execFileSync('tar', ['-xOf', tarballPath, 'package/CHANGELOG.md'], {
         encoding: 'utf8',
       });
+      if (packedChangelog !== expectedChangelog) {
+        errors.push(`${pkgName}: packed CHANGELOG.md does not match the full release history`);
+      }
       const headings = Array.from(packedChangelog.matchAll(/^## \[([^\]]+)\]/gm), (m) => m[1]);
       const unreleasedIdx = headings.indexOf('Unreleased');
       const firstReleaseHeading = unreleasedIdx >= 0 ? headings[unreleasedIdx + 1] : headings[0];

@@ -30,8 +30,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "node -e \"const fs=require('node:fs');fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md');fs.copyFileSync('../../LICENSE','LICENSE')\"",
-    "prepack": "node -e \"const fs=require('node:fs');fs.copyFileSync('../../CHANGELOG.md','CHANGELOG.md');fs.copyFileSync('../../LICENSE','LICENSE')\""
+    "build": "node ../../scripts/prepare-package-docs.mjs",
+    "prepack": "node ../../scripts/prepare-package-docs.mjs"
   },
   "dependencies": {
     "@welltaut/core": "workspace:^"
