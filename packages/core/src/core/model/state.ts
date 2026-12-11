@@ -37,6 +37,8 @@ export type WtPluginInput = WtPlugin | WtPluginFactory;
 export interface CompileOptions {
   /** Explicit schema version stamped onto ExportedEngineState. */
   schemaVersion?: string;
+  /** Allow rules with unresolved identifiers to report evaluation errors at runtime. */
+  allowUnresolvedDependencies?: boolean;
 }
 
 export interface IExecutionEngine {
@@ -58,9 +60,11 @@ export interface ExportedEngineState {
   rowKeys?: Record<string, readonly CollectionRowEntry[]>;
 }
 
-/** Options controlling exported state restoration compatibility checks. */
+/** Options for restoring exported engine state. */
 export interface ImportStateOptions {
   readonly allowSchemaVersionMismatch?: boolean;
+  /** Use schema defaults for missing input paths (defaults to true). */
+  readonly applyDefaults?: boolean;
 }
 
 /** Diagnostic snapshot for a single field path. */

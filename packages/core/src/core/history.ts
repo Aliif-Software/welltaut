@@ -1,8 +1,16 @@
 import { EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
 import { ENGINE_INTERNAL_HOST, type EngineWithInternalHost, safeLogError } from './engine-internal';
+import { isRestorableInput, resolveImportedCollectionRows } from './engine-state-io';
 import { WtProtocolError } from './errors';
-import type { CollectionRowEntry, ExportedEngineState, IWtEngine, ValueNode } from './model';
-import { cloneNode, evalErrorsEqual, setOwnProperty, valuesEqual } from './transaction';
+import type {
+  CollectionRowEntry,
+  ExportedEngineState,
+  IWtEngine,
+  ValueNode,
+  WtSchema,
+} from './model';
+import { collectAllPresentCollectionIndices } from './state-io';
+import { cloneNode, setOwnProperty, valuesEqual } from './transaction';
 
 type ValueDelta = readonly (readonly [path: string, node: ValueNode | undefined])[];
 type Checkpoint = { readonly state: ExportedEngineState } | { readonly delta: ValueDelta };
@@ -40,23 +48,6 @@ function readCheckpoint(stack: readonly Checkpoint[]): ExportedEngineState | und
   return state;
 }
 
-function statesEqual(left: ExportedEngineState, right: ExportedEngineState): boolean {
-  return (
-    left.version === right.version &&
-    areRowKeysEqual(left.rowKeys, right.rowKeys) &&
-    Object.keys(left.values).length === Object.keys(right.values).length &&
-    Object.keys(left.errors).length === Object.keys(right.errors).length &&
-    Object.entries(left.values).every(
-      ([path, value]) =>
-        Object.hasOwn(right.values, path) && valuesEqual(value, right.values[path]),
-    ) &&
-    Object.entries(left.errors).every(
-      ([path, error]) =>
-        Object.hasOwn(right.errors, path) && evalErrorsEqual(error, right.errors[path]),
-    )
-  );
-}
-
 function areRowKeysEqual(
   a: Readonly<Record<string, readonly CollectionRowEntry[]>> | undefined,
   b: Readonly<Record<string, readonly CollectionRowEntry[]>> | undefined,
@@ -68,8 +59,56 @@ function areRowKeysEqual(
     const entriesA = a && Object.hasOwn(a, collectionPath) ? a[collectionPath] : undefined;
     const entriesB = b && Object.hasOwn(b, collectionPath) ? b[collectionPath] : undefined;
     if (!entriesA || !entriesB || entriesA.length !== entriesB.length) return false;
-    for (let i = 0; i < entriesA.length; i++) {
-      if (entriesA[i]?.key !== entriesB[i]?.key || entriesA[i]?.index !== entriesB[i]?.index) {
+    const indicesByKey = new Map(entriesB.map(({ key, index }) => [key, index]));
+    if (entriesA.some(({ key, index }) => indicesByKey.get(key) !== index)) return false;
+  }
+  return true;
+}
+
+function rowsByCollection(
+  state: ExportedEngineState,
+  schema: Readonly<WtSchema>,
+): Map<string, Map<number, string | undefined>> {
+  const result = new Map<string, Map<number, string | undefined>>();
+  const collections = resolveImportedCollectionRows(
+    schema,
+    collectAllPresentCollectionIndices(state),
+  );
+  for (const [path, { indices, emptyTemplate }] of collections) {
+    const rows = new Map<number, string | undefined>();
+    const keys =
+      state.rowKeys && Object.hasOwn(state.rowKeys, path) ? state.rowKeys[path] : undefined;
+    for (const { key, index } of keys ?? []) {
+      if (indices.has(index) && !rows.has(index)) rows.set(index, key);
+    }
+    // Empty templates need explicit keys, even when a value path contains the row index.
+    if (!emptyTemplate) {
+      for (const index of indices) {
+        if (!rows.has(index)) rows.set(index, undefined);
+      }
+    }
+    if (rows.size > 0) result.set(path, rows);
+  }
+  return result;
+}
+
+function restorableRowsEqual(
+  checkpoint: ExportedEngineState,
+  live: ExportedEngineState,
+  schema: Readonly<WtSchema>,
+): boolean {
+  const expected = rowsByCollection(checkpoint, schema);
+  const actual = rowsByCollection(live, schema);
+  if (expected.size !== actual.size) return false;
+  for (const [path, rows] of expected) {
+    const liveRows = actual.get(path);
+    if (!liveRows || rows.size !== liveRows.size) return false;
+    for (const [index, key] of rows) {
+      // Legacy imports without a rowKeys record reuse the live key at an existing index.
+      if (
+        !liveRows.has(index) ||
+        (checkpoint.rowKeys !== undefined && liveRows.get(index) !== key)
+      ) {
         return false;
       }
     }
@@ -122,6 +161,8 @@ export class EngineHistory {
   });
   private suppressNextEmit = false;
   private manuallyAttached = false;
+  private baselineCompileRevision: number | undefined;
+  private readonly host: EngineWithInternalHost[typeof ENGINE_INTERNAL_HOST] | undefined;
   private readonly maxDepth: number;
   private readonly autoCheckpoint: boolean;
 
@@ -129,6 +170,7 @@ export class EngineHistory {
     private readonly engine: IWtEngine,
     options: EngineHistoryOptions = {},
   ) {
+    this.host = (engine as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST];
     this.maxDepth = options.maxDepth ?? EngineLimit.MaxEngineHistoryDepth;
     this.autoCheckpoint = options.autoCheckpoint !== false;
   }
@@ -169,9 +211,9 @@ export class EngineHistory {
     } else if (wasDetached && this.engine.isCompiled() && this.undoStack.length > 0) {
       const latest = readCheckpoint(this.undoStack);
       const current = this.engine.exportState();
-      if (latest && latest.schemaVersion !== current.schemaVersion) {
-        this.resetBaseline();
-      } else if (latest && !statesEqual(latest, current)) {
+      if (!this.isCurrentCompile() || latest?.schemaVersion !== current.schemaVersion) {
+        this.resetBaseline(current);
+      } else if (latest && !this.restorableStatesEqual(latest, current)) {
         this.pushCheckpoint({ state: current });
       }
       this.ensureEngineSubscription();
@@ -190,8 +232,34 @@ export class EngineHistory {
     return this.snapshot;
   }
 
-  private resetBaseline(): void {
-    this.undoStack = [{ state: this.engine.exportState() }];
+  private isCurrentCompile(): boolean {
+    return (
+      this.engine.isCompiled() && this.baselineCompileRevision === this.host?.getCompileRevision()
+    );
+  }
+
+  private restorableStatesEqual(left: ExportedEngineState, right: ExportedEngineState): boolean {
+    if (left.version !== right.version) return false;
+    // An import restores inputs and row identities. Calculations regenerate their values and errors.
+    const schema = this.host?.getReadonlySchema() ?? this.engine.getSchema();
+    if (!restorableRowsEqual(left, right, schema)) return false;
+    for (const [path, field] of Object.entries(schema)) {
+      if (!isRestorableInput(field)) continue;
+      const hasLeft = Object.hasOwn(left.values, path);
+      const hasRight = Object.hasOwn(right.values, path);
+      if (
+        hasLeft !== hasRight ||
+        (hasLeft && !valuesEqual(left.values[path], right.values[path]))
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private resetBaseline(state = this.engine.exportState()): void {
+    this.baselineCompileRevision = this.host?.getCompileRevision();
+    this.undoStack = [{ state }];
     this.redoStack = [];
   }
 
@@ -204,10 +272,7 @@ export class EngineHistory {
       });
     }
     if (!this.autoCheckpoint || this.unsub) return;
-    const host =
-      ENGINE_INTERNAL_HOST in this.engine
-        ? (this.engine as IWtEngine & EngineWithInternalHost)[ENGINE_INTERNAL_HOST]
-        : undefined;
+    const host = this.host;
     this.unsubLifecycle =
       host?.attachLifecycleObserver({
         onBeforeEmit: (changeSet, _resetPaths, _unchangedWrites, valueOnly) => {
@@ -282,11 +347,7 @@ export class EngineHistory {
       canRedo: this.canRedo(),
       depth: Object.freeze(this.depth()),
     });
-    const host =
-      ENGINE_INTERNAL_HOST in this.engine
-        ? (this.engine as IWtEngine & EngineWithInternalHost)[ENGINE_INTERNAL_HOST]
-        : undefined;
-    const logger = host?.getLogger() ?? console;
+    const logger = this.host?.getLogger() ?? console;
     for (const listener of Array.from(this.listeners)) {
       try {
         listener();
@@ -299,16 +360,17 @@ export class EngineHistory {
   /** Manual checkpoint (useful when autoCheckpoint is false). */
   checkpoint(): void {
     if (!this.engine.isCompiled()) return;
-    this.pushCheckpoint();
+    if (this.undoStack.length === 0 || !this.isCurrentCompile()) this.resetBaseline();
+    else this.pushCheckpoint();
     this.refresh();
   }
 
   canUndo(): boolean {
-    return this.undoStack.length > 1;
+    return this.isCurrentCompile() && this.undoStack.length > 1;
   }
 
   canRedo(): boolean {
-    return this.redoStack.length > 0;
+    return this.isCurrentCompile() && this.redoStack.length > 0;
   }
 
   undo(): boolean {
@@ -383,18 +445,33 @@ export class EngineHistory {
       .map(materialize)
       .reverse()
       .map((checkpoint) => ({ state: copyStateRecords(transform(checkpoint)) }));
+    const tip = nextUndo.at(-1)?.state;
+    const live =
+      tip &&
+      this.engine.isCompiled() &&
+      !this.isCurrentCompile() &&
+      tip.schemaVersion === this.engine.getSchemaVersion()
+        ? this.engine.exportState()
+        : undefined;
     this.undoStack = nextUndo;
     this.redoStack = nextRedo;
+    this.baselineCompileRevision = this.host?.getCompileRevision();
+    // A detached recompile can leave a live value beyond the migrated checkpoint.
+    if (live && tip && !this.restorableStatesEqual(tip, live)) this.pushCheckpoint({ state: live });
     this.refresh();
   }
 
   clear(): void {
-    this.undoStack = this.engine.isCompiled() ? [{ state: this.engine.exportState() }] : [];
-    this.redoStack = [];
+    if (this.engine.isCompiled()) this.resetBaseline();
+    else {
+      this.undoStack = [];
+      this.redoStack = [];
+    }
     this.refresh();
   }
 
   depth(): { undo: number; redo: number } {
+    if (!this.isCurrentCompile()) return { undo: 0, redo: 0 };
     return {
       undo: Math.max(0, this.undoStack.length - 1),
       redo: this.redoStack.length,
@@ -446,7 +523,7 @@ export class EngineHistory {
     this.assertVersion(state);
     this.suppressNextEmit = true;
     try {
-      this.engine.importState(state);
+      this.engine.importState(state, { applyDefaults: false });
     } finally {
       this.suppressNextEmit = false;
     }

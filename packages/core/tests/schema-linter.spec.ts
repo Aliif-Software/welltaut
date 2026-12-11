@@ -1,11 +1,109 @@
 import { describe, it, expect } from 'vitest';
 
-import { SchemaLintCode } from '../src/constants';
+import { CommandType, ErrorCode, SchemaLintCode } from '../src/constants';
+import { WtEngine } from '../src/core/engine';
 import { ArityKind, FunctionName, HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { lintSchema } from '../src/validation/schema-linter';
+import { WtValidation } from '../src/validation/wt-validation';
 
 describe('lintSchema', () => {
+  it('resolves $parent0 to the current item template instead of the root', () => {
+    const schema = {
+      nums: { value: [-1] },
+      rows: {
+        collection: {
+          itemSchema: {
+            nums: { value: [1] },
+            first: { rule: '$parent0.nums[0]' },
+          },
+        },
+      },
+    };
+    const engine = new WtEngine();
+    engine.compile(schema);
+    engine.appendItem('rows');
+    expect(engine.getBlackboard().get('rows[0].first')).toEqual({ kind: 'value', value: 1 });
+    expect(lintSchema({ rows: schema.rows }).ok).toBe(true);
+    const cycle = lintSchema({
+      nums: schema.nums,
+      rows: {
+        collection: {
+          itemSchema: {
+            nums: { rule: 'IF(first > 0, base, base)' },
+            base: { value: [1] },
+            first: schema.rows.collection.itemSchema.first,
+          },
+        },
+      },
+    });
+    expect(cycle.issues).toContainEqual(
+      expect.objectContaining({ code: SchemaLintCode.CycleDetected }),
+    );
+  });
+
+  it('counts a root array read through $parent in a top-level row validation', () => {
+    const schema = {
+      input: { value: [-1] },
+      nums: { rule: 'input' },
+      rows: {
+        collection: {
+          itemSchema: {
+            nums: { value: [99] },
+            check: {
+              value: true,
+              validations: [{ rule: '$parent.nums[0] > 0', message: 'Must be positive' }],
+            },
+          },
+        },
+      },
+    };
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile(schema);
+    engine.appendItem('rows');
+    expect(validation.getValidationStatus().ready).toBe(false);
+    engine.dispatch({ type: CommandType.SetValue, path: 'input', payload: [1] });
+    expect(validation.getValidationStatus().ready).toBe(true);
+
+    const result = lintSchema(schema);
+    expect(result.ok).toBe(true);
+    expect(result.issues).not.toContainEqual(
+      expect.objectContaining({ code: SchemaLintCode.UnusedComputed, path: 'nums' }),
+    );
+  });
+
+  it.each([false, true])(
+    'counts indexed reads in validation rules as array references (collection=%s)',
+    (collection) => {
+      const check = {
+        value: true,
+        validations: [{ rule: 'nums[0] > 0', message: 'Must be positive' }],
+      };
+      const result = lintSchema({
+        fallback: { value: [-1] },
+        nums: { rule: 'fallback' },
+        ...(collection ? { rows: { collection: { itemSchema: { check } } } } : { check }),
+      });
+      expect(result.ok).toBe(true);
+      expect(result.issues).not.toContainEqual(
+        expect.objectContaining({ code: SchemaLintCode.UnusedComputed, path: 'nums' }),
+      );
+    },
+  );
+
+  it('detects the same indexed-array cycle as the compiler', () => {
+    const schema = {
+      fallback: { value: [1] },
+      nums: { rule: 'IF(first > 0, fallback, fallback)' },
+      first: { rule: 'nums[0]' },
+    };
+    expect(lintSchema(schema).issues).toContainEqual(
+      expect.objectContaining({ code: SchemaLintCode.CycleDetected }),
+    );
+    expect(() => new WtEngine().compile(schema)).toThrow(ErrorCode.CompileCycleDetected);
+  });
+
   it('accepts a valid schema', () => {
     const result = lintSchema({
       a: { value: 1 },

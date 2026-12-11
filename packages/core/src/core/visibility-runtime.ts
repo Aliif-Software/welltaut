@@ -9,7 +9,7 @@ import {
   type EvalError,
   type ValueNode,
 } from './model';
-import { canonicalizeSingleDependency } from './schema-validator';
+import { canonicalizeSingleDependency, indexedArrayBase } from './schema-validator';
 import { cloneEvalError, evalErrorsEqual, setOwnProperty } from './transaction';
 
 export interface CompiledField {
@@ -128,12 +128,9 @@ export function buildScopedEvaluationContextForPath(params: {
       continue;
     }
 
-    const bracketIdx = rawDep.indexOf('[');
-    if (bracketIdx > 0) {
-      const arrayBaseKey = rawDep.slice(0, bracketIdx);
-      const resolvedBase = hasBrackets
-        ? canonicalizeSingleDependency(path, arrayBaseKey, indices, itemPrefix, schema)
-        : arrayBaseKey;
+    const arrayBaseKey = indexedArrayBase(rawDep);
+    if (arrayBaseKey !== undefined) {
+      const resolvedBase = concretePath.slice(0, -(rawDep.length - arrayBaseKey.length));
       const baseNode = readNode(resolvedBase);
       if (baseNode !== undefined) {
         context[arrayBaseKey] = baseNode;

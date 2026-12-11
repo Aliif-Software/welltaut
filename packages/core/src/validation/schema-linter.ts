@@ -10,6 +10,8 @@ import {
 import { FunctionRegistry } from '../core/registry';
 import {
   canonicalizeSingleDependency,
+  indexedArrayBase,
+  indexedDependencySource,
   isRuntimeScopedBinding,
   resolveDependencyInSchema,
 } from '../core/schema-validator';
@@ -309,9 +311,9 @@ function lintExpressionDependencies(params: {
   for (const dep of deps) {
     if (isRuntimeScopedBinding(dep)) continue;
     const resolvedDep = canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema);
-    allDeps.push(resolvedDep);
-    referenced.add(resolvedDep);
-    referenced.add(resolvedDep.replace(/\[\d+\]/g, '[*]'));
+    recordDependency(allDeps, referenced, resolvedDep);
+    const source = indexedDependencySource(resolvedDep, schema);
+    if (source !== undefined) recordDependency(allDeps, referenced, source);
     if (!resolvesDependency(resolvedDep, schema, fieldPaths)) {
       issues.push({
         severity: 'error',
@@ -321,6 +323,24 @@ function lintExpressionDependencies(params: {
       });
     }
   }
+}
+
+function recordDependency(deps: string[], referenced: Set<string>, path: string): void {
+  deps.push(path);
+  markReferenced(referenced, path);
+}
+
+function markReferenced(referenced: Set<string>, path: string): void {
+  referenced.add(path);
+  referenced.add(normalizeWildcardPath(path));
+}
+
+function indexedLintSource(dep: string, resolved: string, schema: WtSchema): string | undefined {
+  // Item templates use wildcard row paths even for relative array references.
+  return (
+    indexedDependencySource(resolved, schema) ??
+    (resolved.includes('[*]') && !dep.includes('[*]') ? indexedArrayBase(resolved) : undefined)
+  );
 }
 
 function lintCollectionAndRedundantValue(
@@ -502,10 +522,13 @@ function resolveItemSchemaDep(params: {
   const parentMatch = dep.match(/^\$parent(\d*)\.(.+)$/);
   if (parentMatch?.[2]) {
     const level = parentMatch[1] ? Number(parentMatch[1]) : 1;
-    const ancestor = ancestorSchemas[ancestorSchemas.length - level];
-    if (!ancestor) return null;
+    const ancestor =
+      level === 0
+        ? { prefix: `${collectionPath}[*]`, fields: itemSchema }
+        : ancestorSchemas[ancestorSchemas.length - level];
     const tail = parentMatch[2];
-    if (Object.hasOwn(ancestor.fields, tail) || resolveDependencyInSchema(tail, ancestor.fields)) {
+    if (!ancestor) return resolvesDependency(tail, rootSchema, fieldPaths) ? tail : null;
+    if (resolveDependencyInSchema(tail, ancestor.fields)) {
       return `${ancestor.prefix}.${tail}`;
     }
     return null;
@@ -554,6 +577,16 @@ function lintCollectionItemSchema(params: {
   if (visited.has(itemSchema)) return;
   visited.add(itemSchema);
 
+  const resolveDep = (dep: string): string | null =>
+    resolveItemSchemaDep({
+      dep,
+      collectionPath,
+      itemSchema,
+      ancestorSchemas,
+      rootSchema,
+      fieldPaths,
+    });
+
   try {
     for (const [itemKey, itemField] of Object.entries(itemSchema)) {
       const itemPath = `${collectionPath}[*].${itemKey}`;
@@ -567,14 +600,7 @@ function lintCollectionItemSchema(params: {
       ): void => {
         for (const dep of extractDependencies(ast)) {
           if (isRuntimeScopedBinding(dep)) continue;
-          const resolved = resolveItemSchemaDep({
-            dep,
-            collectionPath,
-            itemSchema,
-            ancestorSchemas,
-            rootSchema,
-            fieldPaths,
-          });
+          const resolved = resolveDep(dep);
           if (resolved === null) {
             issues.push({
               severity: 'error',
@@ -584,9 +610,9 @@ function lintCollectionItemSchema(params: {
             });
             continue;
           }
-          itemDeps.push(resolved);
-          referenced.add(resolved);
-          referenced.add(resolved.replace(/\[\d+\]/g, '[*]'));
+          recordDependency(itemDeps, referenced, resolved);
+          const source = indexedLintSource(dep, resolved, rootSchema);
+          if (source !== undefined) recordDependency(itemDeps, referenced, source);
         }
       };
 
@@ -647,7 +673,16 @@ function lintCollectionItemSchema(params: {
         dependencyGraph.register(itemPath, itemDeps);
       }
 
-      lintValidations(itemPath, itemField, parser, registry, issues, referenced, rootSchema);
+      lintValidations(
+        itemPath,
+        itemField,
+        parser,
+        registry,
+        issues,
+        referenced,
+        rootSchema,
+        resolveDep,
+      );
 
       if (itemField.collection?.itemSchema) {
         lintCollectionItemSchema({
@@ -682,6 +717,7 @@ function lintValidations(
   issues: SchemaLintIssue[],
   referenced: Set<string>,
   schema: WtSchema,
+  resolveScopedDep?: (dep: string) => string | null,
 ): void {
   if (!field.validations) return;
   const indices = [...path.matchAll(/\[(\d+)\]/g)];
@@ -719,11 +755,13 @@ function lintValidations(
       for (const dep of extractDependencies(parseResult.node)) {
         if (isRuntimeScopedBinding(dep)) continue;
         if (dep === 'value' && !Object.hasOwn(schema, 'value')) continue;
-        const resolved = itemPrefix
-          ? canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema)
-          : dep;
-        referenced.add(resolved);
-        referenced.add(resolved.replace(/\[\d+\]/g, '[*]'));
+        const resolved = resolveScopedDep
+          ? resolveScopedDep(dep)
+          : canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema);
+        if (resolved === null) continue;
+        markReferenced(referenced, resolved);
+        const source = indexedLintSource(dep, resolved, schema);
+        if (source !== undefined) markReferenced(referenced, source);
       }
     }
   }

@@ -114,7 +114,7 @@ export function applyMigrations(
   return { from: fromVersion, to: toVersion, steps, state: currentState };
 }
 
-/** Rename a field path in exported values, errors, and collection rowKeys. */
+/** Rename a field or collection path, including its descendants, in exported state. */
 export function renamePath(
   state: ExportedEngineState,
   fromPath: string,
@@ -124,28 +124,31 @@ export function renamePath(
   if (fromPath === toPath) {
     return next;
   }
-  if (Object.hasOwn(next.values, fromPath)) {
-    const val = next.values[fromPath];
-    if (val !== undefined) {
-      setOwnProperty(next.values, toPath, val);
-    }
-    delete next.values[fromPath];
-  }
-  if (Object.hasOwn(next.errors, fromPath)) {
-    const err = next.errors[fromPath];
-    if (err !== undefined) {
-      setOwnProperty(next.errors, toPath, err);
-    }
-    delete next.errors[fromPath];
-  }
-  if (next.rowKeys && Object.hasOwn(next.rowKeys, fromPath)) {
-    const entries = next.rowKeys[fromPath];
-    if (entries !== undefined) {
-      setOwnProperty(next.rowKeys, toPath, entries);
-    }
-    delete next.rowKeys[fromPath];
+  const rename = (path: string): string =>
+    path === fromPath || path.startsWith(`${fromPath}[`) || path.startsWith(`${fromPath}.`)
+      ? toPath + path.slice(fromPath.length)
+      : path;
+  renameEntries(next.values, rename);
+  renameEntries(next.errors, rename);
+  if (next.rowKeys) renameEntries(next.rowKeys, rename);
+  for (const error of Object.values(next.errors)) {
+    if (error.path !== undefined) error.path = rename(error.path);
+    if (error.dependencyPath !== undefined) error.dependencyPath = rename(error.dependencyPath);
+    if (error.dependencyChain !== undefined)
+      error.dependencyChain = error.dependencyChain.map(rename);
   }
   return next;
+}
+
+function renameEntries<T>(record: Record<string, T>, rename: (path: string) => string): void {
+  const moved: Array<[string, T]> = [];
+  for (const [path, value] of Object.entries(record)) {
+    const renamed = rename(path);
+    if (renamed === path) continue;
+    moved.push([renamed, value]);
+    delete record[path];
+  }
+  for (const [path, value] of moved) setOwnProperty(record, path, value);
 }
 
 /** Inject a default when a path is missing. */

@@ -1,7 +1,8 @@
-import type { AuthoringSchema, WtSchema } from '@welltaut/core';
+import type { AuthoringSchema, EngineOptions, WtSchema } from '@welltaut/core';
 import {
   CommandOrigin,
   CommandType,
+  ErrorCode,
   HiddenValueBehavior,
   PrecisionMode,
   TimeZone,
@@ -732,6 +733,27 @@ describe('@welltaut/react hooks & UI components', () => {
     harness.unmount();
   });
 
+  it.each([false, true])(
+    'forwards allowUnresolvedDependencies with an imperative compile=%s',
+    (imperative) => {
+      const schema: AuthoringSchema = {
+        version: '1',
+        fields: { total: { type: 'number', rule: 'missing + 1' } },
+      };
+      const options = { allowUnresolvedDependencies: true };
+      const harness = mountHook(() => (imperative ? useWtEngine() : useWtEngine(schema, options)));
+      if (imperative) harness.result.compile(schema, options);
+      harness.rerender();
+
+      expect(harness.result.compiled).toBe(true);
+      expect(harness.result.explain('total').error).toMatchObject({
+        code: ErrorCode.EvalUndefinedRuntimeValue,
+        dependencyPath: 'missing',
+      });
+      harness.unmount();
+    },
+  );
+
   it('useWtHistory undoes edits through a first-class hook', () => {
     const harness = mountHook(() => {
       const wt = useWtEngine({ a: { value: 1 } });
@@ -786,6 +808,59 @@ describe('@welltaut/react hooks & UI components', () => {
     expect(traces).toContain('react-tx-1');
     expect(harness.result.getValue('sum')).toBe('0.4');
 
+    harness.unmount();
+  });
+
+  it('uses replacement runtime callbacks while preserving the engine and its edits', () => {
+    const schema = {
+      trigger: { value: 0 },
+      asOf: { rule: 'IF(trigger > 0, TODAY(), TODAY())' },
+      edited: { value: 'default' },
+    };
+    const oldTrace = vi.fn();
+    const nextTrace = vi.fn();
+    let engineOptions: EngineOptions = {
+      clock: () => Date.UTC(2025, 0, 1),
+      idGenerator: () => 'old-transaction',
+      onTrace: oldTrace,
+    };
+    const harness = mountHook(() => useWtEngine(schema, { engineOptions }));
+    const engine = harness.result.engine;
+    expect(harness.result.getValue('asOf')).toBe('2025-01-01');
+    harness.result.setValue('edited', 'saved');
+
+    engineOptions = {
+      clock: () => Date.UTC(2026, 0, 1),
+      idGenerator: () => 'new-transaction',
+      onTrace: nextTrace,
+    };
+    harness.rerender();
+    const change = harness.result.dispatch({
+      type: CommandType.SetValue,
+      path: 'trigger',
+      payload: 1,
+    });
+
+    expect(harness.result.engine).toBe(engine);
+    expect(harness.result.getValue('edited')).toBe('saved');
+    expect(harness.result.getValue('asOf')).toBe('2026-01-01');
+    expect(change.transactionId).toBe('new-transaction');
+    expect(oldTrace).toHaveBeenCalledOnce();
+    expect(nextTrace).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        transactionId: 'new-transaction',
+      }),
+    );
+
+    engineOptions = {};
+    harness.rerender();
+    const fallback = harness.result.dispatch({
+      type: CommandType.SetValue,
+      path: 'trigger',
+      payload: 2,
+    });
+    expect(fallback.transactionId).toMatch(/^txn-/);
+    expect(nextTrace).toHaveBeenCalledOnce();
     harness.unmount();
   });
 });

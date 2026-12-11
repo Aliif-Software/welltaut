@@ -25,6 +25,7 @@ export const ENGINE_INTERNAL_HOST: typeof ENGINE_INTERNAL_HOST_BRAND = Symbol.fo
 export interface EngineLifecycleObserver {
   onCompile?(schema: Readonly<WtSchema>): void;
   onFieldCompiled?(path: string, field: WtField): void;
+  onFieldDeclared?(path: string, rowPrefix: string | undefined): void;
   onFieldRemoved?(path: string): void;
   onSchemaRestored?(schema: Readonly<WtSchema>): void;
   onRollback?(): void;
@@ -56,6 +57,7 @@ export interface EngineInternalHost {
   getVisibilityError(path: string): EvalError | undefined;
   getVisibilityErrors(): Iterable<readonly [string, EvalError]>;
   getReadonlySchema(): Readonly<WtSchema>;
+  getCompileRevision(): number;
   getLogger(): EngineLogger;
 }
 

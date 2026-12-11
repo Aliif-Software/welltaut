@@ -92,10 +92,28 @@ export function canonicalizeItemDependencies(
 
 const COLLECTION_SEGMENT_SPLIT_REGEX = /\[(?:\*|\d+)\]\./;
 const TRAILING_COLLECTION_INDEX_REGEX = /^(.+)\[(?:\*|\d+)\]$/;
+const TRAILING_ARRAY_INDICES_REGEX = /(?:\[\d+\])+$/;
+
+/** The field that holds an indexed array value, with collection row indices intact. */
+export function indexedArrayBase(path: string): string | undefined {
+  const base = path.replace(TRAILING_ARRAY_INDICES_REGEX, '');
+  return base === path ? undefined : base;
+}
+
+/** Find the field or collection that can invalidate an indexed path without its own schema entry. */
+export function indexedDependencySource(
+  path: string,
+  schema: Readonly<WtSchema>,
+): string | undefined {
+  const bracket = path.indexOf('[');
+  if (bracket < 0 || path.includes('[*]') || Object.hasOwn(schema, path)) return undefined;
+  return indexedArrayBase(path) ?? path.slice(0, bracket);
+}
 
 /** Check whether a dependency identifier resolves in a schema or nested collection itemSchema. */
-export function resolveDependencyInSchema(dep: string, schema: WtSchema): boolean {
+export function resolveDependencyInSchema(dep: string, schema: Readonly<WtSchema>): boolean {
   if (Object.hasOwn(schema, dep)) return true;
+  if (resolvesArrayElement(dep, schema)) return true;
 
   const segments = dep.split(COLLECTION_SEGMENT_SPLIT_REGEX);
   if (segments.some((segment) => segment.length === 0)) {
@@ -116,6 +134,7 @@ export function resolveDependencyInSchema(dep: string, schema: WtSchema): boolea
       continue;
     }
 
+    if (!dep.includes('[*]') && resolvesArrayElement(segment, fields)) return true;
     const trailingCollection = segment.match(TRAILING_COLLECTION_INDEX_REGEX);
     if (trailingCollection?.[1]) {
       const baseName = trailingCollection[1];
@@ -127,6 +146,13 @@ export function resolveDependencyInSchema(dep: string, schema: WtSchema): boolea
   }
 
   return false;
+}
+
+function resolvesArrayElement(path: string, fields: Readonly<WtSchema>): boolean {
+  if (path.includes('[*]')) return false;
+  const base = indexedArrayBase(path);
+  const field = base !== undefined && Object.hasOwn(fields, base) ? fields[base] : undefined;
+  return field !== undefined && !field.collection && !field.group;
 }
 
 const FORBIDDEN_PROTO_KEY = '__proto__';
@@ -212,7 +238,7 @@ function validateFieldStructure(path: string, field: WtField, parser: Parser): v
 export function validateSchemaDefinition(
   schema: WtSchema,
   parser: Parser,
-  resolveDep: (dep: string, s: WtSchema) => boolean = resolveDependencyInSchema,
+  allowUnresolvedDependencies = false,
 ): void {
   const fieldPaths = new Set(Object.keys(schema));
 
@@ -232,6 +258,7 @@ export function validateSchemaDefinition(
           `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`,
         );
       }
+      if (allowUnresolvedDependencies) continue;
       const indices = [...path.matchAll(/\[(\d+)\]/g)];
       const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
       const itemPrefix = itemMatch?.[1];
@@ -243,7 +270,7 @@ export function validateSchemaDefinition(
         if (
           !fieldPaths.has(resolvedDep) &&
           !fieldPaths.has(normalizedDep) &&
-          !resolveDep(resolvedDep, schema)
+          !resolveDependencyInSchema(resolvedDep, schema)
         ) {
           throw new WtProtocolError(
             ErrorCode.CompileUndefinedIdentifier,

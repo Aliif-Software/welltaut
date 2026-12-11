@@ -174,7 +174,7 @@ describe('EngineHistory', () => {
     uncompiled.destroy();
   });
 
-  it('undoes newly-set optional scalar field and deleted default scalar field', () => {
+  it('undoes newly-set optional fields and redoes deletion of a field with a default', () => {
     const e = new WtEngine();
     e.compile({
       a: { value: 5 },
@@ -200,8 +200,31 @@ describe('EngineHistory', () => {
     h.undo();
     expect(e.getBlackboard().get('a')).toEqual({ kind: 'value', value: 5 });
 
+    expect(h.redo()).toBe(true);
+    expect(e.getBlackboard().get('a')).toBeUndefined();
+
     h.detach();
     e.destroy();
+  });
+
+  it('clears undo and redo when resubscribing after an unversioned compile', () => {
+    const detached = new EngineHistory(engine);
+    const unsubscribe = detached.subscribe(() => {});
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 10 });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 20 });
+    expect(detached.undo()).toBe(true);
+    unsubscribe();
+
+    engine.compile({ a: { value: 99 } });
+    const stop = detached.subscribe(() => {});
+    expect(detached.getSnapshot()).toMatchObject({ canUndo: false, canRedo: false });
+    expect(detached.undo()).toBe(false);
+    expect(engine.getBlackboard().get('a')).toMatchObject({ kind: 'value', value: 99 });
+
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 100 });
+    expect(detached.undo()).toBe(true);
+    expect(engine.getBlackboard().get('a')).toMatchObject({ kind: 'value', value: 99 });
+    stop();
   });
 
   it('clears history atomically on recompile under the beta.4 schema history policy', () => {
@@ -221,6 +244,215 @@ describe('EngineHistory', () => {
     history.migrate({ kind: MigrationPolicyKind.Clear });
     expect(history.canUndo()).toBe(false);
   });
+
+  it('replays explicitly migrated checkpoints across a detached schema compile', () => {
+    engine.compile({ a: { value: 1 } }, { schemaVersion: '1' });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 3 });
+    expect(history.undo()).toBe(true);
+    history.detach();
+    engine.compile({ b: { value: 2 } }, { schemaVersion: '2' });
+    history.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...renamePath(state, 'a', 'b'), schemaVersion: '2' }),
+    });
+
+    expect(history.undo()).toBe(true);
+    expect(engine.getBlackboard().get('b')).toEqual({ kind: 'value', value: 1 });
+    const unsubscribe = history.subscribe(() => {});
+    expect(history.redo()).toBe(true);
+    expect(engine.getBlackboard().get('b')).toEqual({ kind: 'value', value: 2 });
+    expect(history.redo()).toBe(true);
+    expect(engine.getBlackboard().get('b')).toEqual({ kind: 'value', value: 3 });
+    unsubscribe();
+  });
+
+  it('preserves migrated redo when only computed values or evaluation errors change', () => {
+    engine.compile(
+      { a: { value: 1 }, removed: { value: 'old' }, broken: { rule: 'a / 0' } },
+      { schemaVersion: '1' },
+    );
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 3 });
+    expect(history.undo()).toBe(true);
+    history.detach();
+    engine.compile({ b: { value: 2 }, total: { rule: 'b * 2' } }, { schemaVersion: '2' });
+    history.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...renamePath(state, 'a', 'b'), schemaVersion: '2' }),
+    });
+
+    const unsubscribe = history.subscribe(() => {});
+    expect.soft(history.depth()).toEqual({ undo: 1, redo: 1 });
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values).toEqual({ b: 1, total: 2 });
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values).toEqual({ b: 2, total: 4 });
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values).toEqual({ b: 3, total: 6 });
+    unsubscribe();
+  });
+
+  it('captures a live row identity change even when migrated editable values match', () => {
+    const schema = {
+      items: { collection: { itemSchema: { name: { value: 'Row' } } } },
+      'items[0].name': { value: 'Row' },
+    };
+    engine.compile(schema, { schemaVersion: '1' });
+    const oldKey = engine.getCollectionRowKey('items', 0);
+    history.detach();
+    engine.compile(schema, { schemaVersion: '2' });
+    engine.importState({
+      ...engine.exportState(),
+      rowKeys: { items: [{ key: 'new-row', index: 0 }] },
+    });
+    history.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...state, schemaVersion: '2' }),
+    });
+
+    expect(history.undo()).toBe(true);
+    expect(engine.getCollectionRowKey('items', 0)).toBe(oldKey);
+    expect(history.redo()).toBe(true);
+    expect(engine.getCollectionRowKey('items', 0)).toBe('new-row');
+  });
+
+  it.each(['a removed collection', 'reordered row keys', 'inferred rows at the same indices'])(
+    'preserves migrated redo with %s',
+    (change) => {
+      const items = { collection: { itemSchema: { name: { value: 'Row' } } } };
+      const rows = {
+        items,
+        'items[0].name': { value: 'First' },
+        'items[3].name': { value: 'Last' },
+      };
+      engine.compile({ a: { value: 1 }, ...rows }, { schemaVersion: '1' });
+      engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+      engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 3 });
+      expect(history.undo()).toBe(true);
+      history.detach();
+      engine.compile(
+        { a: { value: 2 }, ...(change === 'a removed collection' ? {} : rows) },
+        { schemaVersion: '2' },
+      );
+      const liveRows = engine.getCollectionRows('items');
+      history.migrate({
+        kind: MigrationPolicyKind.Transform,
+        transform: (state) => {
+          if (change === 'reordered row keys')
+            state.rowKeys = { items: [...(state.rowKeys?.['items'] ?? [])].reverse() };
+          if (change === 'inferred rows at the same indices') delete state.rowKeys;
+          return { ...state, schemaVersion: '2' };
+        },
+      });
+
+      const unsubscribe = history.subscribe(() => {});
+      expect(history.redo()).toBe(true);
+      expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 3 });
+      expect(engine.getCollectionRows('items')).toEqual(liveRows);
+      unsubscribe();
+    },
+  );
+
+  it('undoes to a row inferred from a migrated legacy checkpoint and redoes to the live empty collection', () => {
+    const items = { collection: { itemSchema: { name: { value: 'Default' } } } };
+    engine.compile(
+      { items, 'items[0].name': { value: 'Saved' }, a: { value: 1 } },
+      { schemaVersion: '1' },
+    );
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+    history.detach();
+    engine.compile({ items, a: { value: 2 } }, { schemaVersion: '2' });
+    history.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => {
+        delete state.rowKeys;
+        return { ...state, schemaVersion: '2' };
+      },
+    });
+
+    expect(history.undo()).toBe(true);
+    expect.soft(engine.getCollectionRows('items').map((row) => row.index)).toEqual([0]);
+    expect.soft(engine.exportState().values).toEqual({ 'items[0].name': 'Saved', a: 2 });
+    expect(history.redo()).toBe(true);
+    expect(engine.getCollectionRows('items')).toEqual([]);
+    expect(engine.exportState().values).toEqual({ a: 2 });
+  });
+
+  it('preserves migrated redo when a concrete nested template removes a collection', () => {
+    const kids = {
+      collection: {
+        itemSchema: {
+          name: { value: 'Kid' },
+          logs: { collection: { itemSchema: { message: { value: 'Log' } } } },
+        },
+      },
+    };
+    engine.compile(
+      { a: { value: 1 }, groups: { collection: { itemSchema: { kids } } } },
+      {
+        schemaVersion: '1',
+      },
+    );
+    for (const index of [0, 1]) {
+      engine.appendItem('groups');
+      engine.appendItem(`groups[${index}].kids`);
+      engine.appendItem(`groups[${index}].kids[0].logs`);
+    }
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 3 });
+    expect(history.undo()).toBe(true);
+    const removedLogs = 'groups[0].kids[0].logs';
+    const retainedLogs = 'groups[1].kids[0].logs';
+    const migrated = { ...engine.exportState(), schemaVersion: '2' };
+    const schema = engine.getSchema();
+    schema['groups[0].kids'] = { collection: { itemSchema: { name: { value: 'Kid' } } } };
+    delete schema[removedLogs];
+    delete schema[`${removedLogs}[0].message`];
+    for (const path of Object.keys(schema)) {
+      if (path.startsWith('groups[1].')) delete schema[path];
+    }
+
+    history.detach();
+    engine.compile(schema, { schemaVersion: '2' });
+    engine.importState(migrated);
+    const live = engine.exportState();
+    engine.importState(migrated);
+    expect(engine.exportState()).toEqual(live);
+    expect(engine.getCollectionRows(removedLogs)).toEqual([]);
+    expect(engine.getCollectionRows(retainedLogs)).toEqual(migrated.rowKeys?.[retainedLogs]);
+    expect(live.values[`${retainedLogs}[0].message`]).toBe('Log');
+
+    history.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...state, schemaVersion: '2' }),
+    });
+    const unsubscribe = history.subscribe(() => {});
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState()).toEqual({ ...live, values: { ...live.values, a: 3 } });
+    unsubscribe();
+  });
+
+  it.each([false, true])(
+    'preserves the live value after a detached migration with subscriber=%s',
+    (subscribe) => {
+      engine.compile({ a: { value: 1 } }, { schemaVersion: '1' });
+      engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+      history.detach();
+      engine.compile({ b: { value: 9 } }, { schemaVersion: '2' });
+      history.migrate({
+        kind: MigrationPolicyKind.Transform,
+        transform: (state) => ({ ...renamePath(state, 'a', 'b'), schemaVersion: '2' }),
+      });
+      const unsubscribe = subscribe ? history.subscribe(() => {}) : undefined;
+
+      expect(history.undo()).toBe(true);
+      expect.soft(engine.getBlackboard().get('b')).toEqual({ kind: 'value', value: 2 });
+      expect(history.redo()).toBe(true);
+      expect(engine.getBlackboard().get('b')).toEqual({ kind: 'value', value: 9 });
+      unsubscribe?.();
+    },
+  );
 
   it('keeps a manual attach alive after a temporary subscriber unmounts', () => {
     const unsubscribe = history.subscribe(vi.fn());
@@ -489,24 +721,88 @@ describe('applyMigrations', () => {
     v2Engine.destroy();
   });
 
-  it('moves the collection rowKeys bucket when renamePath() renames a collection root', () => {
+  it('preserves nested row data and identity when renamePath() renames a collection root', () => {
     const initial = {
       version: 1 as const,
       schemaVersion: '1.0',
-      values: { 'oldItems[0].name': 'Alpha', 'other[0].name': 'Beta' },
-      errors: {},
+      values: {
+        'oldItems[0].name': 'Alpha',
+        'oldItems[0].notes[3].text': 'Submitted',
+        'oldItemsBackup[0].name': 'Beta',
+      },
+      errors: {
+        'oldItems[0].calculated': {
+          code: ErrorCode.EvalDivisionByZero,
+          message: 'Invalid',
+          path: 'oldItems[0].calculated',
+          dependencyPath: 'oldItems[0].notes[3].text',
+          dependencyChain: [
+            'oldItems[0].notes[3].text',
+            'oldItemsBackup[0].name',
+            'oldItems[0].calculated',
+          ],
+        },
+        total: {
+          code: ErrorCode.EvalDivisionByZero,
+          message: 'Invalid',
+          dependencyPath: 'oldItems[0].calculated',
+        },
+      },
       rowKeys: {
         oldItems: [{ key: 'oldItems#0', index: 0 }],
-        other: [{ key: 'other#0', index: 0 }],
+        'oldItems[0].notes': [{ key: 'notes#1', index: 3 }],
+        oldItemsBackup: [{ key: 'oldItemsBackup#2', index: 0 }],
       },
     };
 
     const renamed = renamePath(initial, 'oldItems', 'newItems');
     expect(renamed.rowKeys?.['oldItems']).toBeUndefined();
     expect(renamed.rowKeys?.['newItems']).toEqual([{ key: 'oldItems#0', index: 0 }]);
-    expect(renamed.rowKeys?.['other']).toEqual([{ key: 'other#0', index: 0 }]);
-    // Input snapshot remains untouched
-    expect(initial.rowKeys.oldItems).toEqual([{ key: 'oldItems#0', index: 0 }]);
+    expect(renamed.rowKeys?.['newItems[0].notes']).toEqual([{ key: 'notes#1', index: 3 }]);
+    expect(renamed.rowKeys?.['oldItemsBackup']).toEqual(initial.rowKeys.oldItemsBackup);
+    expect(renamed.errors).toEqual({
+      'newItems[0].calculated': {
+        ...initial.errors['oldItems[0].calculated'],
+        path: 'newItems[0].calculated',
+        dependencyPath: 'newItems[0].notes[3].text',
+        dependencyChain: [
+          'newItems[0].notes[3].text',
+          'oldItemsBackup[0].name',
+          'newItems[0].calculated',
+        ],
+      },
+      total: { ...initial.errors.total, dependencyPath: 'newItems[0].calculated' },
+    });
+    expect(initial.errors.total.dependencyPath).toBe('oldItems[0].calculated');
+    expect(renamed.values).toEqual({
+      'newItems[0].name': 'Alpha',
+      'newItems[0].notes[3].text': 'Submitted',
+      'oldItemsBackup[0].name': 'Beta',
+    });
+    expect(initial.values['oldItems[0].name']).toBe('Alpha');
+
+    const engine = new WtEngine();
+    engine.compile({
+      newItems: {
+        collection: {
+          itemSchema: {
+            name: { value: 'Untitled' },
+            notes: { collection: { itemSchema: { text: { value: '' } } } },
+          },
+        },
+      },
+    });
+    engine.importState(renamed);
+    expect(engine.getBlackboard().get('newItems[0].name')).toEqual({
+      kind: 'value',
+      value: 'Alpha',
+    });
+    expect(engine.getBlackboard().get('newItems[0].notes[3].text')).toEqual({
+      kind: 'value',
+      value: 'Submitted',
+    });
+    expect(engine.getCollectionRowKey('newItems[0].notes', 3)).toBe('notes#1');
+    engine.destroy();
   });
 
   it('invokes WtPlugin onCompile, deriveCommands, and afterTransaction hooks', () => {

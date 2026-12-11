@@ -21,7 +21,7 @@ import {
   PrecisionMode,
   type ValueNode,
 } from './model';
-import { canonicalizeItemDependencies } from './schema-validator';
+import { canonicalizeItemDependencies, indexedArrayBase } from './schema-validator';
 import {
   type TransactionCoordinator,
   type TransactionFrameManager,
@@ -118,6 +118,7 @@ function findWildcardTemplateField(
   schema: Readonly<WtSchema>,
   path: string,
   predicate: (templateField: WtField) => boolean,
+  stopAtNearestAncestor = false,
 ): WtField | undefined {
   if (!path.includes('[')) return undefined;
   const separatorMatches = Array.from(path.matchAll(INDEX_SEGMENT_SEPARATOR));
@@ -135,6 +136,7 @@ function findWildcardTemplateField(
     if (templateField !== undefined && predicate(templateField)) {
       return templateField;
     }
+    if (stopAtNearestAncestor) return undefined;
   }
   return undefined;
 }
@@ -142,8 +144,9 @@ function findWildcardTemplateField(
 export function resolveWildcardTemplateField(
   schema: Readonly<WtSchema>,
   path: string,
+  options?: { readonly stopAtNearestAncestor?: boolean },
 ): WtField | undefined {
-  return findWildcardTemplateField(schema, path, () => true);
+  return findWildcardTemplateField(schema, path, () => true, options?.stopAtNearestAncestor);
 }
 
 export function normalizeWildcardPath(path: string): string {
@@ -246,6 +249,10 @@ function evaluateEffectiveDecimalPath(
 
     const compiled = rt.getCompiledFields().get(path);
     if (!compiled) {
+      const base = indexedArrayBase(path);
+      if (base !== undefined && rt.getCompiledFields().has(base)) {
+        return evaluateEffectiveDecimalPath(rt, base, visiting);
+      }
       rt.effectiveDecimalCache.set(path, false);
       return { value: false, complete: true };
     }
@@ -543,8 +550,9 @@ export function recomputeDependents(
   rt: EngineEvaluationRuntime,
   changedPath: string,
   resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
+  reboundPaths: readonly string[] = [],
 ): void {
-  const plan = rt.getDependencyGraph().getExecutionPlan([changedPath]);
+  const plan = rt.getDependencyGraph().getExecutionPlan([changedPath, ...reboundPaths]);
   runRecomputePlan(rt, plan, resolveVisibilityEvaluator, changedPath);
 }
 

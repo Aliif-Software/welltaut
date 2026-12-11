@@ -28,7 +28,12 @@ import {
   type RemoveItemCommand,
   type ValueNode,
 } from './model';
-import { canonicalizeItemDependencies, cloneCompiledField, cloneField } from './schema-validator';
+import {
+  canonicalizeItemDependencies,
+  cloneCompiledField,
+  cloneField,
+  indexedDependencySource,
+} from './schema-validator';
 import {
   type RemovedFieldSnapshot,
   type StructuralUndoOp,
@@ -127,20 +132,21 @@ function parseAndCollectDependencies(
     );
   }
   const rawDeps = extractDependencies(parseResult.node);
-  const schema = rt.getSchema();
+  addDependencies(path, rawDeps, rt.getSchema(), dependencies);
+  return { parseResult, rawDeps };
+}
+
+function addDependencies(
+  path: string,
+  rawDeps: string[],
+  schema: Readonly<WtSchema>,
+  dependencies: Set<string>,
+): void {
   for (const dep of canonicalizeItemDependencies(path, rawDeps, schema)) {
     dependencies.add(dep);
-    if (!dep.includes('[*]') && dep.includes('[') && !Object.hasOwn(schema, dep)) {
-      const bracketIdx = dep.indexOf('[');
-      if (bracketIdx > 0) {
-        const basePath = dep.slice(0, bracketIdx);
-        if (Object.hasOwn(schema, basePath)) {
-          dependencies.add(basePath);
-        }
-      }
-    }
+    const source = indexedDependencySource(dep, schema);
+    if (source !== undefined) dependencies.add(source);
   }
-  return { parseResult, rawDeps };
 }
 
 export function compileField(
@@ -247,6 +253,37 @@ export function recompileField(rt: EngineCompilerRuntime, path: string, field: W
   if (field.rule && rt.getCompiledFields().get(path)?.ruleAST?.ok) {
     rt.recomputeField(path);
   }
+}
+
+/** Rebind expressions whose relative names can now resolve to the new schema entry. */
+export function rebindAfterFieldDeclaration(
+  rt: EngineCompilerRuntime,
+  declaredPath: string,
+): string[] {
+  const rowPrefix = declaredPath.match(/^.*?\[\d+\]\./)?.[0];
+  const schema = rt.getSchema();
+  const graph = rt.getDependencyGraph();
+  const wildcards = rt.getWildcardConcretePaths();
+  const changed: string[] = [];
+  for (const [path, field] of rt.getCompiledFields()) {
+    if (path === declaredPath || (rowPrefix !== undefined && !path.startsWith(rowPrefix))) continue;
+    if (field.dependencies.length === 0) continue;
+    const deps = new Set<string>();
+    addDependencies(path, field.rawRuleDependencies ?? [], schema, deps);
+    addDependencies(path, field.rawVisibilityDependencies ?? [], schema, deps);
+    if (
+      deps.size === field.dependencies.length &&
+      field.dependencies.every((dep) => deps.has(dep))
+    ) {
+      continue;
+    }
+    field.dependencies = [...deps];
+    graph.register(path, field.dependencies);
+    graph.wireWildcardEdgesForTarget(path, wildcards);
+    changed.push(path);
+  }
+  notifyLifecycleObservers(rt, (observer) => observer.onFieldDeclared?.(declaredPath, rowPrefix));
+  return changed;
 }
 
 export function initializeComputedValues(rt: EngineCompilerRuntime): void {

@@ -1,12 +1,14 @@
 import { CommandOrigin, CommandType, EngineLimit, ErrorCode } from '../constants';
 import type { DependencyGraph } from '../graph/dependency-graph';
 import type { CollectionRowRegistry } from './collection-runtime';
+import { resolveWildcardTemplateField } from './engine-evaluation';
 import { WtProtocolError } from './errors';
 import type {
   ActionCommand,
   ChangeSet,
   CollectionRowEntry,
   WtSchema,
+  WtField,
   ExportedEngineState,
   ImportStateOptions,
   ReadonlyBlackboard,
@@ -15,6 +17,7 @@ import { cloneCompiledField, cloneSchema, isPlainRecord } from './schema-validat
 import {
   buildExportedState,
   collectAllPresentCollectionIndices,
+  collectBracketedIndices,
   existingCollectionIndices,
 } from './state-io';
 import type { CompiledField, VisibilityStateStore } from './visibility-runtime';
@@ -103,7 +106,6 @@ export function restoreEngineStateBackup(
 export interface EngineStateIoHost {
   getSchemaVersion(): string | undefined;
   getBlackboard(): ReadonlyBlackboard;
-  getSchema(): WtSchema;
   isCompiled(): boolean;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
   getCollectionLimits?(): {
@@ -115,6 +117,7 @@ export interface EngineStateIoHost {
 }
 
 export interface EngineStateIoHooks {
+  getReadonlySchema(): Readonly<WtSchema>;
   materializeItem(collectionPath: string, index: number): readonly string[] | void;
   recomputeCollectionDependents(collectionPath: string, touchedPaths?: readonly string[]): void;
   restoreCollectionRows?(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void;
@@ -244,16 +247,19 @@ export function importEngineState(
     );
   }
 
-  validateImportedCollectionLimits(host, state);
+  const present = collectAllPresentCollectionIndices(state);
+  validateImportedCollectionLimits(host, hooks.getReadonlySchema(), present);
 
   return host.batch((dispatch) => {
-    pruneCollections(host, state, dispatch);
-    ensureCollectionStructure(host, hooks, state);
-    const currentSchema = host.getSchema();
+    pruneCollections(host, hooks.getReadonlySchema(), present, dispatch);
+    const targetRows = resolveImportedCollectionRows(hooks.getReadonlySchema(), present);
+    ensureCollectionStructure(host, hooks, targetRows);
+    // Derived commands can change schema entries while values are restored.
+    const currentSchema = { ...hooks.getReadonlySchema() };
 
     for (const [path, value] of Object.entries(state.values)) {
       const field = Object.hasOwn(currentSchema, path) ? currentSchema[path] : undefined;
-      if (field && !field.rule && !field.collection && !field.group) {
+      if (field && isRestorableInput(field)) {
         dispatch({
           type: CommandType.SetValue,
           path,
@@ -264,21 +270,18 @@ export function importEngineState(
     }
 
     for (const [path, field] of Object.entries(currentSchema)) {
-      if (field.rule || field.collection || field.group) continue;
-      const hasValue = hooks.hasCurrentValue
-        ? hooks.hasCurrentValue(path)
-        : host.getBlackboard().get(path) !== undefined;
-      if (!Object.hasOwn(state.values, path) && hasValue) {
-        if (field.value !== undefined) {
-          dispatch({
-            type: CommandType.SetValue,
-            path,
-            payload: field.value,
-            origin: CommandOrigin.System,
-          });
-        } else {
-          dispatch({ type: CommandType.Delete, path, origin: CommandOrigin.System });
-        }
+      if (!isRestorableInput(field) || Object.hasOwn(state.values, path)) {
+        continue;
+      }
+      if (options?.applyDefaults !== false && field.value !== undefined) {
+        dispatch({
+          type: CommandType.SetValue,
+          path,
+          payload: field.value,
+          origin: CommandOrigin.System,
+        });
+      } else if (hooks.hasCurrentValue?.(path) ?? host.getBlackboard().get(path) !== undefined) {
+        dispatch({ type: CommandType.Delete, path, origin: CommandOrigin.System });
       }
     }
 
@@ -287,41 +290,59 @@ export function importEngineState(
   });
 }
 
-function isDeclaredCollection(schema: WtSchema, collectionPath: string): boolean {
-  if (Object.hasOwn(schema, collectionPath) && schema[collectionPath]?.collection) {
-    return true;
-  }
-  const segments = collectionPath.split(/\[[^\]]*\]\./);
-  if (segments.length <= 1 || segments.some((segment) => segment.length === 0)) {
-    return false;
-  }
-  let current = Object.hasOwn(schema, segments[0] ?? '') ? schema[segments[0] ?? ''] : undefined;
-  for (let i = 1; i < segments.length; i += 1) {
-    const segment = segments[i];
-    const itemSchema = current?.collection?.itemSchema;
-    if (!segment || !itemSchema || !Object.hasOwn(itemSchema, segment)) {
-      return false;
+export function isRestorableInput(field: WtField): boolean {
+  return !field.rule && !field.collection && !field.group;
+}
+
+function resolveCollection(schema: Readonly<WtSchema>, path: string): WtField['collection'] {
+  const field = Object.hasOwn(schema, path)
+    ? schema[path]
+    : // Row materialization uses the concrete ancestor template, including any omitted fields.
+      resolveWildcardTemplateField(schema, path, { stopAtNearestAncestor: true });
+  return field?.collection;
+}
+
+interface ImportedCollectionRows {
+  readonly indices: ReadonlySet<number>;
+  readonly emptyTemplate: boolean;
+}
+
+/** Select snapshot rows that have a collection and a surviving parent in the target schema. */
+export function resolveImportedCollectionRows(
+  schema: Readonly<WtSchema>,
+  present: ReadonlyMap<string, ReadonlySet<number>>,
+): Map<string, ImportedCollectionRows> {
+  const result = new Map<string, ImportedCollectionRows>();
+  for (const [path, indices] of Array.from(present).sort(([a], [b]) => a.length - b.length)) {
+    const collection = resolveCollection(schema, path);
+    if (!collection) continue;
+    const parents = collectBracketedIndices(path);
+    const missingParent = parents.some(
+      ({ collectionPath, rawToken }) =>
+        resolveCollection(schema, collectionPath) !== undefined &&
+        !result.get(collectionPath)?.indices.has(Number(rawToken)),
+    );
+    if (!missingParent) {
+      result.set(path, { indices, emptyTemplate: Object.keys(collection.itemSchema).length === 0 });
     }
-    current = itemSchema[segment];
   }
-  return Boolean(current?.collection);
+  return result;
 }
 
 function validateImportedCollectionLimits(
   host: EngineStateIoHost,
-  state: ExportedEngineState,
+  schema: Readonly<WtSchema>,
+  targetPresent: ReadonlyMap<string, ReadonlySet<number>>,
 ): void {
   const limits = host.getCollectionLimits?.() ?? {
     maxCollectionRows: EngineLimit.MaxCollectionRows,
     maxTotalCollectionRows: EngineLimit.MaxTotalCollectionRows,
     maxCollectionIndex: EngineLimit.MaxCollectionIndex,
   };
-  const schema = host.getSchema();
-  const targetPresent = collectAllPresentCollectionIndices(state);
   let totalTargetRows = 0;
 
   for (const [collectionPath, indices] of targetPresent.entries()) {
-    if (!isDeclaredCollection(schema, collectionPath)) continue;
+    if (!resolveCollection(schema, collectionPath)) continue;
     for (const index of indices) {
       if (!Number.isSafeInteger(index) || index < 0 || index > limits.maxCollectionIndex) {
         throw new WtProtocolError(
@@ -349,14 +370,11 @@ function validateImportedCollectionLimits(
 function ensureCollectionStructure(
   host: EngineStateIoHost,
   hooks: EngineStateIoHooks,
-  state: ExportedEngineState,
+  targetRows: ReadonlyMap<string, ImportedCollectionRows>,
 ): void {
-  const entries = Array.from(collectAllPresentCollectionIndices(state).entries()).sort(
-    ([a], [b]) => a.length - b.length,
-  );
   const exportedRows = host.exportCollectionRows?.() ?? {};
-  for (const [collectionPath, indices] of entries) {
-    const schema = host.getSchema();
+  for (const [collectionPath, { indices }] of targetRows) {
+    const schema = hooks.getReadonlySchema();
     if (!Object.hasOwn(schema, collectionPath) || !schema[collectionPath]?.collection) continue;
     const existing = new Set(existingCollectionIndices(schema, collectionPath));
     if (Object.hasOwn(exportedRows, collectionPath)) {
@@ -386,21 +404,15 @@ function ensureCollectionStructure(
 
 function pruneCollections(
   host: EngineStateIoHost,
-  state: ExportedEngineState,
+  schema: Readonly<WtSchema>,
+  present: ReadonlyMap<string, ReadonlySet<number>>,
   dispatch: (cmd: ActionCommand) => void,
 ): void {
-  const present = collectAllPresentCollectionIndices(state);
   const exportedRows = host.exportCollectionRows?.() ?? {};
-  for (const [path, field] of Object.entries(host.getSchema())) {
-    const currentSchema = host.getSchema();
-    if (
-      !field.collection ||
-      !Object.hasOwn(currentSchema, path) ||
-      !currentSchema[path]?.collection
-    )
-      continue;
-    const keep = present.get(path) ?? new Set<number>();
-    const existingSet = new Set<number>(existingCollectionIndices(currentSchema, path));
+  for (const [path, field] of Object.entries(schema)) {
+    if (!field.collection || !Object.hasOwn(schema, path) || !schema[path]?.collection) continue;
+    const keep = present.get(path);
+    const existingSet = new Set<number>(existingCollectionIndices(schema, path));
     if (Object.hasOwn(exportedRows, path)) {
       for (const entry of exportedRows[path] ?? []) {
         existingSet.add(entry.index);
@@ -408,7 +420,7 @@ function pruneCollections(
     }
     const unique = Array.from(existingSet).sort((a, b) => b - a);
     for (const index of unique) {
-      if (!keep.has(index)) {
+      if (!keep?.has(index)) {
         dispatch({ type: CommandType.RemoveItem, path, index, origin: CommandOrigin.System });
       }
     }

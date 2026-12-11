@@ -25,6 +25,7 @@ import {
   handleRemoveItem,
   initializeComputedValues,
   initializePrecision,
+  rebindAfterFieldDeclaration,
   recompileField,
 } from './engine-compiler';
 import {
@@ -100,7 +101,6 @@ import {
   cloneSchema,
   cloneValueNode,
   createReadOnlyBlackboardView,
-  resolveDependencyInSchema,
   validateCommand,
   validateSchemaDefinition,
 } from './schema-validator';
@@ -174,6 +174,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private emitting = false;
   private inPreview = false;
   private schemaRevision = 0;
+  private compileRevision = 0;
   private destroyGeneration = 0;
   private readonly queuedCommands: ActionCommand[] = [];
   private drainingQueue = false;
@@ -188,9 +189,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private txDerivedCommandCount = 0;
   private readonly defaultPrecision: PrecisionMode | undefined;
   private readonly decimalArithmetic: DecimalArithmetic;
-  private readonly clockFn: () => number;
-  private readonly idGeneratorFn: (() => string) | undefined;
-  private readonly onTraceFn: ((event: EvaluationTraceEvent) => void) | undefined;
+  private clock: EngineOptions['clock'];
+  private readonly clockFn = () => this.clock?.() ?? Date.now();
+  private idGeneratorFn: EngineOptions['idGenerator'];
+  private onTraceFn: EngineOptions['onTrace'];
   private readonly logger: EngineLogger;
   private activeTrace: ActiveTransactionTrace | null = null;
   private readonly evalRuntime: EvalRuntimeContext;
@@ -249,7 +251,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     this.maxDerivedCommands = maxDerivedCommands;
     this.defaultPrecision = options.defaultPrecision;
     this.decimalArithmetic = new DecimalArithmetic(options.decimal);
-    this.clockFn = options.clock ?? (() => Date.now());
+    this.clock = options.clock;
     this.idGeneratorFn = options.idGenerator;
     this.onTraceFn = options.onTrace;
     this.logger = options.logger ?? console;
@@ -356,6 +358,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       getVisibilityError: (path) => this.visibilityStore.getError(path),
       getVisibilityErrors: () => this.visibilityStore.getErrors(),
       getReadonlySchema: () => this.schema,
+      getCompileRevision: () => this.compileRevision,
       getLogger: () => this.logger,
     };
   }
@@ -399,7 +402,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       schema = schemaInput;
       nextSchemaVersion = options?.schemaVersion;
     }
-    validateSchemaDefinition(schema, this.parser, resolveDependencyInSchema);
+    validateSchemaDefinition(schema, this.parser, options?.allowUnresolvedDependencies === true);
     const nextSchema = cloneSchema(schema);
     normalizeDecimalDefaults(nextSchema, this.defaultPrecision, this.decimalArithmetic);
 
@@ -485,6 +488,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.compiling = false;
     }
 
+    this.compileRevision += 1;
     for (const observer of Array.from(this.lifecycleObservers)) {
       try {
         observer.onCompile?.(this.schema);
@@ -1059,10 +1063,8 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     this.ensureStructuralBackup();
     this.enforceAndTrackPatchedCollectionPath(command.path);
     this.markAffectedVisibility(command.path);
-    const existingField = Object.hasOwn(this.schema, command.path)
-      ? cloneField(this.schema[command.path] ?? {})
-      : {};
-    const newField: WtField = { ...existingField };
+    const fieldExists = Object.hasOwn(this.schema, command.path);
+    const newField = fieldExists ? cloneField(this.schema[command.path] ?? {}) : {};
     for (const [key, entry] of Object.entries(command.payload)) {
       if (entry === undefined) {
         delete (newField as Record<string, unknown>)[key];
@@ -1104,6 +1106,9 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
     this.bumpSchemaRevision();
     recompileField(this.compilerRuntime, command.path, clonedField);
+    const reboundPaths = fieldExists
+      ? []
+      : rebindAfterFieldDeclaration(this.compilerRuntime, command.path);
 
     const cycles = this.dependencyGraph.detectCycles();
     if (cycles.length > 0) {
@@ -1124,7 +1129,12 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       });
     }
     this.transactionCoordinator.applyCommand(command);
-    this.recomputeDependents(command.path);
+    recomputeDependents(
+      this.evaluationRuntime,
+      command.path,
+      this.resolveVisibilityEvaluator,
+      reboundPaths,
+    );
     return command;
   }
 
@@ -1164,21 +1174,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         }
       }
       const rowPrefix = `${collectionPath}[${index}].`;
-      const tail = path.slice(rowPrefix.length);
-      if (tail.length > 0) {
-        const bracketIdx = tail.indexOf('[');
-        const nestedName = bracketIdx > 0 ? tail.slice(0, bracketIdx) : undefined;
-        const isDeclaredNestedCollection =
-          nestedName !== undefined &&
-          Object.hasOwn(collectionField.collection.itemSchema, nestedName) &&
-          collectionField.collection.itemSchema[nestedName]?.collection !== undefined;
-        if (
-          !isDeclaredNestedCollection &&
-          !Object.hasOwn(collectionField.collection.itemSchema, tail)
-        ) {
-          this.rowRegistry.markAdHocRowPrefix(rowPrefix);
-        }
-      }
+      this.rowRegistry.trackAdHocRowField(path, rowPrefix, collectionField.collection.itemSchema);
     }
   }
 
@@ -1383,6 +1379,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     return importEngineState(
       this,
       {
+        getReadonlySchema: () => this.schema,
         materializeItem: (collectionPath, index) =>
           handleAppendItem(
             this.compilerRuntime,
@@ -1586,8 +1583,20 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     return this.schemaRevision;
   }
 
+  /** Check whether the current schema defines a calculation at this path. */
+  isComputedField(path: string): boolean {
+    return this.compiled && this.compiledFields.get(path)?.field.rule !== undefined;
+  }
+
   getSchemaVersion(): string | undefined {
     return this.schemaVersion;
+  }
+
+  /** Replace runtime callbacks while keeping the compiled schema and values. */
+  updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace'>): void {
+    this.clock = options?.clock;
+    this.idGeneratorFn = options?.idGenerator;
+    this.onTraceFn = options?.onTrace;
   }
 
   getFunctionRegistry(): IFunctionRegistryView {

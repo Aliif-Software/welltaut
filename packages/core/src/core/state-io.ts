@@ -64,7 +64,7 @@ export function neededCollectionMaxIndex(state: ExportedEngineState): Map<string
   return needed;
 }
 
-function collectBracketedIndices(path: string): Array<{
+export function collectBracketedIndices(path: string): Array<{
   readonly collectionPath: string;
   readonly rawToken: string;
 }> {

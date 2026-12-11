@@ -7,7 +7,11 @@ import {
 } from '../core/engine-internal';
 import { WtProtocolError } from '../core/errors';
 import type { ChangeSet, WtField, WtSchema, EngineValue, EvalError } from '../core/model';
-import { canonicalizeItemDependencies, isRuntimeScopedBinding } from '../core/schema-validator';
+import {
+  canonicalizeItemDependencies,
+  indexedDependencySource,
+  isRuntimeScopedBinding,
+} from '../core/schema-validator';
 import {
   cloneEvalError,
   cloneValue,
@@ -44,7 +48,7 @@ export interface FieldDraft {
   readonly code?: string;
 }
 
-/** @internal Draft notifications routed by the framework adapters. */
+/** @internal Editor notifications, including resets for fields recompiled by metadata patches. */
 export type FieldDraftChange =
   | { readonly kind: 'edit'; readonly path: string }
   | {
@@ -230,10 +234,7 @@ export class WtValidation {
     string,
     Map<string, Map<string, RegExp | null>>
   >();
-  private readonly validationDepsByTarget = new Map<
-    string,
-    { readonly exact: Set<string>; readonly wildcard: Set<string> }
-  >();
+  private readonly validationDepsByTarget = new Map<string, ReadonlySet<string>>();
   private readonly pendingDirtyPaths = new Set<string>();
   private readonly pendingCandidatePaths = new Set<string>();
   private hasPendingValidationChange = false;
@@ -276,6 +277,17 @@ export class WtValidation {
         }
         if (hadRules || hasRules) {
           this.hasPendingValidationChange = true;
+        }
+      },
+      onFieldDeclared: (declaredPath, rowPrefix) => {
+        const schema = this.host.getReadonlySchema();
+        for (const [path, rules] of this.validationRules) {
+          if (path === declaredPath || (rowPrefix !== undefined && !path.startsWith(rowPrefix)))
+            continue;
+          const field = schema[path];
+          if (field && this.updateValidationDependenciesForField(path, field, schema, rules)) {
+            this.pendingDirtyPaths.add(path);
+          }
         }
       },
       onFieldRemoved: (path) => {
@@ -722,6 +734,11 @@ export class WtValidation {
     }
   }
 
+  /** Snapshot rejected edits for adapters that temporarily tear down validation. */
+  getDrafts(): ReadonlyMap<string, FieldDraft> {
+    return new Map(this.drafts);
+  }
+
   /** @internal Subscribe to editor updates and committed edit resets. */
   subscribeToDraftChanges(listener: (change: FieldDraftChange) => void): () => void {
     this.draftListeners.add(listener);
@@ -958,10 +975,10 @@ export class WtValidation {
     field: WtField,
     schema: Readonly<WtSchema>,
   ): void {
-    this.unregisterValidationDependencies(path);
     this.impureValidationPaths.delete(path);
     if (!field.validations || field.validations.length === 0) {
       this.validationRules.delete(path);
+      this.unregisterValidationDependencies(path);
       return;
     }
 
@@ -996,15 +1013,15 @@ export class WtValidation {
       this.impureValidationPaths.add(path);
     }
     this.validationRules.set(path, rules);
-    this.registerValidationDependenciesForField(path, field, schema, rules);
+    this.updateValidationDependenciesForField(path, field, schema, rules);
   }
 
-  private registerValidationDependenciesForField(
+  private updateValidationDependenciesForField(
     path: string,
     field: WtField,
     schema: Readonly<WtSchema>,
     rules: readonly ValidationRule[],
-  ): void {
+  ): boolean {
     const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
     const siblingValuePath = itemMatch?.[1] !== undefined ? `${itemMatch[1]}.value` : undefined;
     const hasSiblingValue =
@@ -1030,28 +1047,28 @@ export class WtValidation {
       }
     }
 
-    this.addValidationReverseDep(path, path);
+    const dependencies = new Set([path]);
     for (const resolved of canonicalizeItemDependencies(path, rawDeps, schema)) {
-      this.addValidationReverseDep(path, resolved);
-      if (!resolved.includes('[*]') && resolved.includes('[') && !Object.hasOwn(schema, resolved)) {
-        const bracketIdx = resolved.indexOf('[');
-        if (bracketIdx > 0) {
-          this.addValidationReverseDep(path, resolved.slice(0, bracketIdx));
-        }
-      }
+      dependencies.add(resolved);
+      const source = indexedDependencySource(resolved, schema);
+      if (source !== undefined) dependencies.add(source);
     }
+    const previous = this.validationDepsByTarget.get(path);
+    if (
+      previous?.size === dependencies.size &&
+      [...previous].every((dep) => dependencies.has(dep))
+    ) {
+      return false;
+    }
+    this.unregisterValidationDependencies(path);
+    this.validationDepsByTarget.set(path, dependencies);
+    for (const dep of dependencies) this.addValidationReverseDep(path, dep);
+    return true;
   }
 
   private addValidationReverseDep(targetPath: string, dep: string): void {
-    let tracked = this.validationDepsByTarget.get(targetPath);
-    if (!tracked) {
-      tracked = { exact: new Set(), wildcard: new Set() };
-      this.validationDepsByTarget.set(targetPath, tracked);
-    }
-
     if (dep.includes('[*]')) {
       const normalized = dep.replace(/\[\d+\]/g, '[*]');
-      tracked.wildcard.add(normalized);
       let targets = this.validationWildcardReverseDeps.get(normalized);
       if (!targets) {
         targets = new Map();
@@ -1066,7 +1083,6 @@ export class WtValidation {
       return;
     }
 
-    tracked.exact.add(dep);
     let targets = this.validationReverseDeps.get(dep);
     if (!targets) {
       targets = new Set();
@@ -1079,21 +1095,12 @@ export class WtValidation {
     const tracked = this.validationDepsByTarget.get(targetPath);
     if (!tracked) return;
 
-    for (const exactDep of tracked.exact) {
-      const targets = this.validationReverseDeps.get(exactDep);
-      if (!targets) continue;
-      targets.delete(targetPath);
-      if (targets.size === 0) {
-        this.validationReverseDeps.delete(exactDep);
-      }
-    }
-    for (const wildcardKey of tracked.wildcard) {
-      const targets = this.validationWildcardReverseDeps.get(wildcardKey);
-      if (!targets) continue;
-      targets.delete(targetPath);
-      if (targets.size === 0) {
-        this.validationWildcardReverseDeps.delete(wildcardKey);
-      }
+    for (const dependency of tracked) {
+      const wildcard = dependency.includes('[*]');
+      const index = wildcard ? this.validationWildcardReverseDeps : this.validationReverseDeps;
+      const key = wildcard ? dependency.replace(/\[\d+\]/g, '[*]') : dependency;
+      const targets = index.get(key);
+      if (targets?.delete(targetPath) && targets.size === 0) index.delete(key);
     }
     this.validationDepsByTarget.delete(targetPath);
   }

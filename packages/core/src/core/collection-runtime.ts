@@ -359,8 +359,16 @@ export class CollectionRowRegistry {
     this.rowKeySeq = 0;
   }
 
-  markAdHocRowPrefix(rowPrefix: string): void {
-    this.adHocRowPrefixes.add(rowPrefix);
+  trackAdHocRowField(path: string, rowPrefix: string, itemSchema: Readonly<WtSchema>): void {
+    const relative = path.slice(rowPrefix.length);
+    if (!relative || Object.hasOwn(itemSchema, relative)) return;
+    const bracket = relative.indexOf('[');
+    const nestedName = bracket > 0 ? relative.slice(0, bracket) : undefined;
+    const declaredNestedCollection =
+      nestedName !== undefined &&
+      Object.hasOwn(itemSchema, nestedName) &&
+      itemSchema[nestedName]?.collection !== undefined;
+    if (!declaredNestedCollection) this.adHocRowPrefixes.add(rowPrefix);
   }
 
   hasAdHocPatchedPaths(rowPrefix: string): boolean {
@@ -674,6 +682,23 @@ export class CollectionRowRegistry {
 
   reconcileAll(schema: WtSchema): void {
     const roots = this.collectSchemaCollectionRoots(schema);
+    // Compiled snapshots contain concrete fields that were added outside their item template.
+    this.adHocRowPrefixes.clear();
+    if (roots.size > 0) {
+      for (const path of Object.keys(schema)) {
+        for (const match of path.matchAll(/\[\d+\]\./g)) {
+          if (match.index === undefined) continue;
+          const collectionPath = path.slice(0, match.index);
+          const itemSchema = Object.hasOwn(schema, collectionPath)
+            ? schema[collectionPath]?.collection?.itemSchema
+            : undefined;
+          if (itemSchema) {
+            const rowPrefix = path.slice(0, match.index + match[0].length);
+            this.trackAdHocRowField(path, rowPrefix, itemSchema);
+          }
+        }
+      }
+    }
     for (const trackedPath of Array.from(this.rows.keys())) {
       if (!roots.has(trackedPath)) {
         this.rows.delete(trackedPath);

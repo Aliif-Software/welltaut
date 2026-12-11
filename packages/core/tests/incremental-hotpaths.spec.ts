@@ -1,11 +1,191 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { CommandOrigin, CommandType, ValidationRuleName } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
-import { HiddenValueBehavior, type WtSchema } from '../src/core/model';
+import { HiddenValueBehavior, type PatchMetadataCommand, type WtSchema } from '../src/core/model';
 import { WtValidation } from '../src/validation/wt-validation';
 
 describe('Incremental hot paths and two-tier savepoints', () => {
+  it('keeps 400 independent validators cached when a root metadata patch declares an unrelated field', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const check = vi.fn((value) => value === true);
+    validation.registerValidator('check', check);
+    const field = { value: true, validations: [{ rule: 'check', message: 'Must be checked' }] };
+    engine.compile(Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`field${i}`, field])));
+    expect(check).toHaveBeenCalledTimes(400);
+    check.mockClear();
+
+    engine.dispatch({ type: CommandType.PatchMetadata, path: 'unrelated', payload: { value: 1 } });
+
+    expect(validation.getValidationStatus().ready).toBe(true);
+    expect(check.mock.calls.length).toBe(0);
+  });
+
+  it('imports an 800-field scalar snapshot without cloning the schema', () => {
+    const engine = new WtEngine();
+    engine.compile(
+      Object.fromEntries(Array.from({ length: 800 }, (_, i) => [`field${i}`, { value: i }])),
+    );
+    const snapshot = engine.exportState();
+    snapshot.values['field799'] = 900;
+    const getSchema = vi.spyOn(engine, 'getSchema');
+
+    engine.importState(snapshot);
+
+    expect(engine.getBlackboard().get('field799')).toEqual({ kind: 'value', value: 900 });
+    expect(getSchema.mock.calls.length).toBe(0);
+  });
+
+  it('updates calculations and validation when an array in a collection row changes', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      rows: {
+        collection: {
+          itemSchema: {
+            nums: { value: [2, 4] },
+            first: { rule: 'nums[0]' },
+            check: {
+              value: true,
+              validations: [{ rule: 'nums[0] > 0', message: 'Must be positive' }],
+            },
+          },
+        },
+      },
+    });
+    engine.appendItem('rows');
+    expect(engine.getBlackboard().get('rows[0].first')).toEqual({ kind: 'value', value: 2 });
+    expect(validation.getValidationStatus()).toMatchObject({ valid: true, ready: true });
+
+    engine.dispatch({ type: CommandType.SetValue, path: 'rows[0].nums', payload: [-5, 4] });
+
+    expect.soft(engine.getBlackboard().get('rows[0].first')).toEqual({ kind: 'value', value: -5 });
+    expect(validation.getValidationStatus()).toMatchObject({
+      valid: false,
+      ready: false,
+      errorsByPath: { 'rows[0].check': ['Must be positive'] },
+    });
+  });
+
+  it('compiles and refreshes indexed formulas for root and explicitly addressed row arrays', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      nums: { value: [2, 4] },
+      first: { rule: 'nums[0]' },
+      rows: { collection: { itemSchema: { matrix: { value: [[1, 3]] } } } },
+      cell: { rule: 'rows[0].matrix[0][1]' },
+    });
+    engine.appendItem('rows');
+    expect(engine.getBlackboard().get('first')).toEqual({ kind: 'value', value: 2 });
+    expect(engine.getBlackboard().get('cell')).toEqual({ kind: 'value', value: 3 });
+
+    engine.dispatch({ type: CommandType.SetValue, path: 'nums', payload: [5, 4] });
+    expect(engine.getBlackboard().get('first')).toEqual({ kind: 'value', value: 5 });
+    engine.dispatch({ type: CommandType.SetValue, path: 'rows[0].matrix', payload: [[1, 6]] });
+    expect(engine.getBlackboard().get('cell')).toEqual({ kind: 'value', value: 6 });
+    engine.removeItem('rows', 0);
+    expect(engine.getBlackboard().get('cell')).toMatchObject({ kind: 'error' });
+  });
+
+  it('refreshes indexed validation and visibility when metadata adds the array field', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      check: { value: true, validations: [{ rule: 'nums[0] > 0', message: 'Must be positive' }] },
+      visible: {
+        value: true,
+        visibility: { rule: 'nums[0] > 0', onHide: HiddenValueBehavior.Preserve },
+      },
+    });
+    expect(validation.getValidationStatus().ready).toBe(false);
+    expect(engine.isFieldVisible('visible')).toBe(false);
+
+    engine.dispatch({ type: CommandType.PatchMetadata, path: 'nums', payload: { value: [2] } });
+
+    expect(validation.getValidationStatus().ready).toBe(true);
+    expect(engine.isFieldVisible('visible')).toBe(true);
+  });
+
+  it('rebinds row formulas, visibility, and validation when a patch shadows a root array', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      nums: { value: [1] },
+      rows: {
+        collection: {
+          itemSchema: {
+            first: { rule: 'nums[0]' },
+            shown: {
+              value: true,
+              visibility: { rule: 'nums[0] > 0', onHide: HiddenValueBehavior.Preserve },
+            },
+            check: {
+              value: true,
+              validations: [{ rule: 'nums[0] > 0', message: 'Must be positive' }],
+            },
+          },
+        },
+      },
+    });
+    engine.appendItem('rows');
+    engine.appendItem('rows');
+    const patch: PatchMetadataCommand = {
+      type: CommandType.PatchMetadata,
+      path: 'rows[0].nums',
+      payload: { value: [-1] },
+    };
+
+    expect(validation.getValidationStatus().ready).toBe(true);
+    expect.soft(engine.preview([patch]).changes['rows[0].first']).toBe(-1);
+    expect(engine.getBlackboard().get('rows[0].first')).toEqual({ kind: 'value', value: 1 });
+    engine.dispatch(patch);
+
+    expect.soft(engine.getBlackboard().get('rows[0].first')).toEqual({ kind: 'value', value: -1 });
+    expect.soft(engine.isFieldVisible('rows[0].shown')).toBe(false);
+    expect(validation.getValidationStatus()).toMatchObject({
+      ready: false,
+      errorsByPath: { 'rows[0].check': ['Must be positive'] },
+    });
+
+    engine.dispatch({ type: CommandType.SetValue, path: 'nums', payload: [2] });
+    expect(engine.getBlackboard().get('rows[0].first')).toEqual({ kind: 'value', value: -1 });
+    expect(engine.getBlackboard().get('rows[1].first')).toEqual({ kind: 'value', value: 2 });
+    engine.dispatch({ type: CommandType.SetValue, path: 'rows[0].nums', payload: [3] });
+    expect(engine.getBlackboard().get('rows[0].first')).toEqual({ kind: 'value', value: 3 });
+    expect(engine.isFieldVisible('rows[0].shown')).toBe(true);
+    expect(validation.getValidationStatus().ready).toBe(true);
+  });
+
+  it('compiles an exported schema that reads a row-specific array added by a patch', () => {
+    const engine = new WtEngine();
+    engine.compile({ rows: { collection: { itemSchema: { first: { rule: 'nums[0]' } } } } });
+    engine.appendItem('rows');
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'rows[0].nums',
+      payload: { value: [-1] },
+    });
+    const restored = new WtEngine();
+    restored.compile(engine.getSchema());
+    expect(restored.getBlackboard().get('rows[0].first')).toEqual({ kind: 'value', value: -1 });
+  });
+
+  it('restores missing defaults independently of the prior state when importing a snapshot', () => {
+    const engine = new WtEngine();
+    engine.compile({ a: { value: 1 }, result: { rule: 'a + 1' } });
+    const empty = { version: 1 as const, values: {}, errors: {} };
+    engine.importState(empty, { applyDefaults: true });
+    const fresh = engine.exportState();
+
+    engine.dispatch({ type: CommandType.Delete, path: 'a' });
+    engine.importState(empty, { applyDefaults: true });
+    expect(engine.exportState()).toEqual(fresh);
+
+    engine.importState(empty, { applyDefaults: false });
+    expect(engine.getBlackboard().get('a')).toBeUndefined();
+  });
+
   it('reverts outer value delta and inner structural append when outer batch throws after inner commit', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);

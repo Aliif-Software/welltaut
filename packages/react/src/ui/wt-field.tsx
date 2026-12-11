@@ -11,6 +11,7 @@ import {
 
 import {
   getNumericEditResetRevision,
+  subscribeEngineField,
   subscribeNumericEditReset,
   trackNumericEditReset,
 } from '../engine-version';
@@ -67,26 +68,6 @@ function WtCustomFieldBridge({ CustomRenderer, ...props }: WtCustomFieldBridgePr
   );
 }
 
-const cachedRulePaths = new WeakMap<
-  WtEngine,
-  { readonly rev: number; readonly paths: Set<string> }
->();
-
-function enginePathHasRule(engine: WtEngine, path: string): boolean {
-  if (!engine.isCompiled()) return false;
-  const rev = engine.getSchemaRevision();
-  let entry = cachedRulePaths.get(engine);
-  if (!entry || entry.rev !== rev) {
-    const paths = new Set<string>();
-    for (const [key, field] of Object.entries(engine.getSchema())) {
-      if (field.rule !== undefined) paths.add(key);
-    }
-    entry = { rev, paths };
-    cachedRulePaths.set(engine, entry);
-  }
-  return entry.paths.has(path);
-}
-
 function normalizeUiOptions(
   options: Array<{ label: string; value: string | number | boolean }> | undefined,
 ): WtSelectOption[] | undefined {
@@ -130,12 +111,19 @@ export function WtField({
   }
 
   const uiField = resolveUiField(path);
-  const hasRule =
-    uiField !== undefined ? Boolean(uiField.rule) : enginePathHasRule(rawEngine, path);
-  const decimalInput = rawEngine.isDecimalInput(path);
+  const subscribeToField = useCallback(
+    (listener: () => void) => subscribeEngineField(rawEngine, path, listener, validation),
+    [rawEngine, path, validation],
+  );
+  const getFieldKind = useCallback(() => {
+    if (rawEngine.isComputedField(path)) return 'computed';
+    return rawEngine.isDecimalInput(path) ? 'decimal' : 'input';
+  }, [rawEngine, path]);
+  const fieldKind = useSyncExternalStore(subscribeToField, getFieldKind, getFieldKind);
+  const decimalInput = fieldKind === 'decimal';
   const resolvedType =
     typeProp ?? (uiField?.type as WtFieldType | undefined) ?? (decimalInput ? 'number' : 'text');
-  const type: WtFieldType | (string & {}) = hasRule ? 'computed' : resolvedType;
+  const type: WtFieldType | (string & {}) = fieldKind === 'computed' ? 'computed' : resolvedType;
   const label =
     labelProp ??
     (uiField && textResolver?.label ? textResolver.label(path, uiField) : undefined) ??
