@@ -35,10 +35,12 @@ class WtEngine implements IWtEngine, IExecutionEngine {
   getSchema(): WtSchema
   getSchemaRevision(): number
   getSchemaVersion(): string | undefined
+  updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace'>): void
   getFunctionRegistry(): IFunctionRegistryView
   isCompiled(): boolean
   isInTransaction(): boolean
   isEmitting(): boolean
+  isComputedField(path: string): boolean
   evaluateVisibility(): Record<string, boolean>
   isFieldVisible(path: string): boolean
   appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet
@@ -90,6 +92,7 @@ interface FunctionRegistrationOptions {
 - Wildcard precision promotion scans all matching concrete rows (independent of declaration order) and falls back to the nearest concrete collection `itemSchema` before the normalized root template when no rows match.
 - `WtEngine.getSchemaRevision()` returns a counter incremented on every schema entry change for zero-clone adapter caching. `WtEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
 - `EngineOptions.clock` defaults to `() => Date.now()`, and `EngineOptions.idGenerator` overrides transaction ID generation.
+- `updateRuntimeCallbacks()` replaces the clock, transaction ID generator, and trace callback on the current engine. Omitted callbacks return to their defaults. Clock-dependent rules use the new clock when they next evaluate.
 - `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `WtProtocolError` with `ErrorCode.InvalidTimeZone`).
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, `idGenerator`, and deterministic custom functions, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `WtFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. The engine trusts this static-analysis declaration and does not alter runtime scheduling or caching based on it.
@@ -98,8 +101,9 @@ interface FunctionRegistrationOptions {
 - `preview(commands)` runs commands inside an isolated transaction frame (including plugin `deriveCommands`, recomputation, `HiddenValueBehavior.Reset` cascades, and `visibilityChanges`), returns the `ChangeSet`, and rolls back completely.
 - `preview()` never writes to the blackboard, mutates `visibilityCache` or `rowKeySeq`, consumes `idGenerator`, notifies subscribers or `EngineHistory`, calls `afterTransaction` or `onTrace`, or cancels async validations. It throws `ErrorCode.ReentrantTransaction` during `emit()` and `ErrorCode.TransactionAlreadyActive` inside an active transaction.
 - `compile(schema, options?)` validates authoring transforms and schema metadata before mutating engine state and restores the prior compiled state, values, visibility snapshot, and `schemaVersion` if recompilation throws.
+- `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, and cycles.
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
-- `importState()` ensures missing collection rows exist, prunes excess rows (including empty-`itemSchema` rows), restores editable values from `state.values`, resets or deletes absent non-rule fields using schema defaults, recomputes dependents, and restores collection `rowKeys`.
+- `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
 
 ### `WtValidation`
 
@@ -125,6 +129,7 @@ class WtValidation {
   subscribeToValidationStatus(listener: () => void): () => void
   getValidationStatusRevision(): number
   setDraft(path: string, draft: FieldDraft | undefined): void
+  getDrafts(): ReadonlyMap<string, FieldDraft>
   getValidationSummary(): Promise<ValidationSummary>
   withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T>
   getValidationState(path: string): ValidationResult | undefined
@@ -141,7 +146,8 @@ Missing requested paths are reported as unavailable. The returned issues carry f
 collection row keys where available. Use `validation.setDraft(path, draft)` to report rejected edit
 text with its issue. `FieldDraft` contains readonly `text`, fallback `message`, and optional `code`.
 Read it from `validation.getFieldSlice(path).draft`. The blocking validation issue derives from the
-same record and includes the optional code. Pass `undefined` to clear a draft. See
+same record and includes the optional code. Pass `undefined` to clear a draft. Use `getDrafts()`
+to snapshot rejected edits by path. See
 `createWtNumericEditor()` in `@welltaut/angular/runtime` for headless numeric editing. Subscribe
 to calculation readiness with `validation.subscribeToValidationStatus(listener)`. Angular provides
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
@@ -266,7 +272,9 @@ history.attach();
 history.undo();
 history.redo();
 
-// After a schema version change, handle recorded snapshots explicitly.
+// Detach before compiling the next schema when retaining checkpoints across versions.
+history.detach();
+engine.compile(nextSchema, { schemaVersion: '2.0' });
 history.migrate({
   kind: MigrationPolicyKind.Transform,
   transform: (state) => applyMigrationToState(state),
@@ -667,11 +675,12 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - `useWtEngine(schema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose `engine`, `validation`, `registerFunction()`, `registerValidator()`, and `registerPlugin()`.
 - `useWtEngine()` records successful adapter-managed registrations (`UseWtEngineOptions`, `registerFunction()`, `registerValidator()`, `registerPlugin()`, and imperative `compile(schema, options)`) in a single owner-level extension registry, replaying them automatically across atomic `engineOptions` replacements and React 19 `<Activity mode="hidden">` restorations.
 - Registered functions and plugins are persistent for the hook owner lifetime. Omitting `functions` or `plugins` on later renders does not unregister them or bypass the `WtPluginFactory` guard on `engineOptions` replacement or `<Activity>` restoration.
-- `useWtEngine()` persists the last successful compilation configuration (`schemaVersion` and `schemaRegistry`) separately from `engineOptions` and extensions across initial props, imperative `api.compile()`, atomic `engineOptions` replacement, and React 19 `<Activity mode="hidden">` restoration. Explicit declarative prop changes override the active value, explicit prop removal restores defaults (`schema.version` or `undefined`), and failed compilations leave the prior schema and compilation configuration untouched.
+- `useWtEngine()` applies `schemaVersion`, `schemaRegistry`, and `allowUnresolvedDependencies` from initial props and imperative `api.compile()`. Explicit declarative prop changes override the active value. Removing a prop restores its default. Failed compilations leave the prior schema and compilation configuration intact.
+- React Activity preserves the compiled schema, including runtime metadata patches, along with committed values, row identities, and rejected drafts. Replacing `engineOptions.clock`, `idGenerator`, or `onTrace` applies the new callback in place.
 - Prop-driven `options.validators` updates and imperative `api.registerValidator()` apply in place by normalized trimmed name without recompiling or losing user edits, undo history, collection row keys, or runtime `PATCH_METADATA` rules. Omitting a validator key does not unregister it. Validation subscribers are notified only when observable `ValidationResult` entries change. Memoize prop validator callbacks when mixing them with imperative `registerValidator()` on the same key. On `engineOptions` replacement, changed prop validators are staged on the candidate engine until compilation succeeds.
 - Direct registrations on raw `wt.engine` or `wt.validation` bypass the adapter extension registry and are not replayed across engine replacement or `<Activity>` restoration.
 - `useWtEngine()` initializes its owned `WtEngine` and `WtValidation` synchronously on first render and SSR, manages store subscriptions and microtask-deferred unmount teardown via `useSyncExternalStore`, and synchronizes subsequent `schema`, `options`, and `engineOptions` prop updates and superseded-engine disposal in a commit-phase `useEffect` (keeping render pure across `<StrictMode>` and React 19 `<Activity mode="hidden">`).
-- `useWtEngine()` handles structural `schema` prop swaps and `options` changes (`schemaVersion`, `schemaRegistry`, `engineOptions`) while preserving user edits across structurally identical inline object literals. Declarative `schema` prop changes are diffed against the last observed prop rather than the active schema, so unchanged or structurally equivalent `schema` props do not override an imperatively compiled schema (including across `engineOptions` replacement), while a genuinely changed declarative `schema` prop replaces it.
+- `useWtEngine()` handles structural `schema` prop swaps and changes to compilation or engine options while preserving user edits across structurally identical inline object literals. Declarative `schema` prop changes are diffed against the last observed prop rather than the active schema, so unchanged or structurally equivalent `schema` props do not override an imperatively compiled schema (including across `engineOptions` replacement), while a genuinely changed declarative `schema` prop replaces it.
 - `<WtField>` supports `text`, `number`, `email`, `date`, `checkbox`, `select`, `radio`, `textarea`, and `computed` controls, and renders rule-bearing fields as read-only `<output>` elements.
 - `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`).
 - `useWtCollection(engineOrApi, path)` returns `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys.

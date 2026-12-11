@@ -1,6 +1,6 @@
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.2.0-alpha.3` packages.
+This document outlines the technical scope and runtime constraints of the `0.2.0-beta.1` packages.
 
 ## Expression Language
 
