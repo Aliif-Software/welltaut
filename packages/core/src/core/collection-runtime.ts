@@ -154,6 +154,8 @@ export function executeAppendCollectionItem(
   const newFields: Array<{ path: string; field: WtField }> = [];
   for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
     const itemPath = `${command.path}[${nextIndex}].${fieldName}`;
+    // An explicit sparse index can already contain a patched container or scalar.
+    if (explicitIndex !== undefined && Object.hasOwn(schema, itemPath)) continue;
     // Keep field.value as the schema default so Reset and importState() do not treat creation overrides as schema defaults.
     const newField: WtField = { ...fieldDef };
 

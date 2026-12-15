@@ -137,7 +137,7 @@ type FunctionDefinition =
   Reject `$parent0`, `$parent1` and padded numbers in rules, visibility and validation.
   Runtime index bindings never contribute schema dependencies or Decimal precision.
 - Standard zero results use positive zero in the evaluator and numeric built-ins.
-- `MATCH` tracks nullable branches and the first and last reachable unbounded repeats.
+- `MATCH` tracks nullable branches and the first and last reachable variable repeats.
   Two adjacent repeats must have provably disjoint character sets. Compare isolated atoms
   using flagless JavaScript regular expression semantics over UTF-16 code units.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
@@ -357,6 +357,9 @@ interface FieldVisibilityRule {
   `MigrationPolicyKind.Clear` or `MigrationPolicyKind.Transform`. During the synchronous
   callback history suspends recording and the normal compile reset. Angular rebinds the
   preserved history if compilation replaces its engine. Subscriptions resume on failure.
+  If a transform fails after recompilation, capture the new baseline immediately. Save the
+  previous stacks for retry until a checkpoint is recorded, history is cleared or a new schema
+  replaces it. A no-op commit keeps both stacks. The first new edit can undo to the new baseline.
   A same-compilation transform never appends an untransformed live state. Manual recording
   never creates a checkpoint when subscribers reconnect.
 - `undo()` and `redo()` reject calls inside an active batch (`WT_UNDO_INSIDE_BATCH`,
@@ -372,6 +375,12 @@ interface FieldVisibilityRule {
 
 ### 4.10 Collections and precision
 
+- A sparse patch to a declared scalar materializes missing fields at each enclosing index.
+  Existing fields keep their metadata and current values. New fields receive their template
+  defaults, rules and validators in the patch transaction.
+- Legacy Decimal migration removes paths containing wildcard or noncanonical row indices from
+  the copied values, errors and nested row keys. It preserves explicit empty `rowKeys` records.
+  Direct import validates indices and limits as usual.
 - `PrecisionMode` supports `PrecisionMode.Standard` (`STANDARD`) and `PrecisionMode.Decimal` (`DECIMAL`). Dead `PrecisionMode.Scientific` and `PrecisionEvaluator` have been removed.
 - Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections, plus ad-hoc patched row fields).
 - Structural rollback restores `RemoveItem` in three passes: restore all schema entries, rewire dynamic wildcard edges in both directions, then fire `onFieldCompiled`.

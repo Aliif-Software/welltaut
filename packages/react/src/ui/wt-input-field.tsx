@@ -65,7 +65,9 @@ export function WtInputField({
     readonly path: string | undefined;
     readonly text: string;
   } | null>(null);
-  if (blurredDraft && (draft === undefined || blurredDraft.path !== draftPath)) {
+  const activeBlurredDraft =
+    blurredDraft && draft !== undefined && blurredDraft.path === draftPath ? blurredDraft : null;
+  if (blurredDraft && !activeBlurredDraft) {
     setBlurredDraft(null);
   }
   const numeric = type === 'number';
@@ -74,7 +76,7 @@ export function WtInputField({
     draft &&
     parsed?.kind === 'incomplete' &&
     !showIncompleteDraftError &&
-    blurredDraft?.text !== draft.text;
+    activeBlurredDraft?.text !== draft.text;
   const activeError = hideIncomplete ? undefined : (error ?? draft?.message);
   const invalid = !hideIncomplete && (draft !== undefined || hasError);
   const displayValue = draft?.text ?? rawDraft ?? String(value ?? '');

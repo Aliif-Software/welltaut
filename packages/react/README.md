@@ -109,7 +109,9 @@ error immediately.
 
 Use `history.migrate(policy, () => wt.compile(nextSchema))` with `useWtHistory(wt.engine)`
 for a synchronous schema upgrade that preserves undo and redo. A plain `wt.compile()` clears
-the shared history. `migrate(policy)` also works without a callback.
+the shared history. If the transform fails after compilation, retry with
+`history.migrate(correctedPolicy)` before the first new edit. That edit starts fresh history
+and can be undone.
 
 A batch of changed validator props publishes one results update before status listeners run.
 When a numeric field changes path or its draft clears, a new incomplete draft stays quiet

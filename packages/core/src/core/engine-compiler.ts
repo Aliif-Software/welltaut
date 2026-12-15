@@ -476,7 +476,11 @@ export function handleAppendItem(
   return result.paths;
 }
 
-export function handleRemoveItem(rt: EngineCompilerRuntime, command: RemoveItemCommand): string[] {
+export function handleRemoveItem(
+  rt: EngineCompilerRuntime,
+  command: RemoveItemCommand,
+  onBeforeRemove?: (rowPaths: readonly string[]) => void,
+): string[] {
   const schema = rt.getSchema();
   const compiledFields = rt.getCompiledFields();
   const dependencyGraph = rt.getDependencyGraph();
@@ -485,6 +489,7 @@ export function handleRemoveItem(rt: EngineCompilerRuntime, command: RemoveItemC
   const rowPaths = collectionField?.collection?.itemSchema
     ? collectCollectionRowPaths(schema, command.path, command.index, rt.rowRegistry)
     : [];
+  onBeforeRemove?.(rowPaths);
   const removedEntries: RemovedFieldSnapshot[] = [];
   for (const itemPath of rowPaths) {
     const existingField = Object.hasOwn(schema, itemPath) ? schema[itemPath] : undefined;

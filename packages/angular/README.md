@@ -123,6 +123,8 @@ even when the field value stays the same. Undo and redo restore those settings. 
 schema upgrade. For example, call `history.migrate(policy, () => service.compile(nextSchema))`.
 The history follows a replacement engine when the compile options include `engineOptions`.
 A plain compile clears history. A failed compile leaves the previous history active.
+If the transform fails after compilation, retry with `history.migrate(correctedPolicy)` before
+the first new edit. That edit starts fresh history and can be undone.
 
 Checkboxes display the required indicator for `requiredTrue`. The `required` rule accepts
 `false`. A validator replacement updates `validations()` and `validations$` before status

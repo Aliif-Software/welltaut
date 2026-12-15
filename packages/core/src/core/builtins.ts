@@ -578,10 +578,10 @@ export const trimDefinition: FunctionDefinition = {
 
 const MAX_MATCH_PATTERN_LENGTH = 200;
 const MAX_MATCH_QUANTIFIER_BOUND = 100;
-const MAX_MATCH_UNBOUNDED_PER_BRANCH = 3;
+const MAX_MATCH_VARIABLE_REPEATS_PER_BRANCH = 3;
 
 interface RegexGroupFrame {
-  unbounded: number;
+  variableRepeats: number;
   peak: number;
   readonly firstRepeats: Set<string>;
   readonly lastRepeats: Set<string>;
@@ -600,7 +600,7 @@ function regexGroup(isLookaround = false): RegexGroupFrame {
     priorNullable: false,
     hasQuantifier: false,
     hasAlternation: false,
-    unbounded: 0,
+    variableRepeats: 0,
     peak: 0,
     firstRepeats: new Set(),
     lastRepeats: new Set(),
@@ -637,8 +637,11 @@ function overlapsRepeat(left: ReadonlySet<string>, right: string): boolean {
 
 function recordRepeat(frame: RegexGroupFrame, atom: string, nullable: boolean): boolean {
   if (frame.nullable) frame.firstRepeats.add(atom);
-  frame.unbounded += 1;
-  if (frame.unbounded > MAX_MATCH_UNBOUNDED_PER_BRANCH || overlapsRepeat(frame.lastRepeats, atom)) {
+  frame.variableRepeats += 1;
+  if (
+    frame.variableRepeats > MAX_MATCH_VARIABLE_REPEATS_PER_BRANCH ||
+    overlapsRepeat(frame.lastRepeats, atom)
+  ) {
     return false;
   }
   if (!nullable) frame.lastRepeats.clear();
@@ -707,7 +710,7 @@ function consumeQuantifierAfter(
   index: number,
 ): {
   readonly nextIndex: number;
-  readonly unbounded: boolean;
+  readonly variableRepeat: boolean;
   readonly nullable: boolean;
   readonly repeating: boolean;
   readonly variable: boolean;
@@ -718,7 +721,7 @@ function consumeQuantifierAfter(
     const lazy = pattern[index + 1] === '?' ? 1 : 0;
     return {
       nextIndex: index + 1 + lazy,
-      unbounded: true,
+      variableRepeat: true,
       nullable: ch === '*',
       repeating: true,
       variable: true,
@@ -729,7 +732,7 @@ function consumeQuantifierAfter(
     const lazy = pattern[index + 1] === '?' ? 1 : 0;
     return {
       nextIndex: index + 1 + lazy,
-      unbounded: false,
+      variableRepeat: false,
       nullable: true,
       repeating: false,
       variable: true,
@@ -742,7 +745,7 @@ function consumeQuantifierAfter(
     const lazy = pattern[brace.end + 1] === '?' ? 1 : 0;
     return {
       nextIndex: brace.end + 1 + lazy,
-      unbounded: !Number.isFinite(brace.max),
+      variableRepeat: brace.repeating && brace.variable,
       nullable: brace.nullable,
       repeating: brace.repeating,
       variable: brace.variable,
@@ -790,8 +793,8 @@ function isSafeRegexPattern(pattern: string): boolean {
     }
     if (ch === '|') {
       frame.hasAlternation = true;
-      frame.peak = Math.max(frame.peak, frame.unbounded);
-      frame.unbounded = 0;
+      frame.peak = Math.max(frame.peak, frame.variableRepeats);
+      frame.variableRepeats = 0;
       frame.priorNullable ||= frame.nullable;
       frame.nullable = true;
       for (const last of frame.lastRepeats) frame.priorBranchEnds.add(last);
@@ -805,13 +808,13 @@ function isSafeRegexPattern(pattern: string): boolean {
       const quant = consumeQuantifierAfter(pattern, i + 1);
       if (quant?.tooLarge || (quant && closed.isLookaround)) return false;
       if (quant?.repeating && (closed.hasQuantifier || closed.hasAlternation)) return false;
-      parent.unbounded += Math.max(closed.peak, closed.unbounded);
-      if (parent.unbounded > MAX_MATCH_UNBOUNDED_PER_BRANCH) return false;
+      parent.variableRepeats += Math.max(closed.peak, closed.variableRepeats);
+      if (parent.variableRepeats > MAX_MATCH_VARIABLE_REPEATS_PER_BRANCH) return false;
       parent.hasQuantifier ||= closed.hasQuantifier || Boolean(quant?.repeating || quant?.variable);
       parent.hasAlternation ||= closed.hasAlternation;
       const nullable =
         closed.isLookaround || closed.nullable || closed.priorNullable || Boolean(quant?.nullable);
-      if (quant?.unbounded) {
+      if (quant?.variableRepeat) {
         // A repeated group can contain multiple characters. Conservatively assume overlap.
         if (!recordRepeat(parent, '.', nullable)) return false;
       } else {
@@ -854,7 +857,7 @@ function isSafeRegexPattern(pattern: string): boolean {
 
     const quant = consumeQuantifierAfter(pattern, i + 1);
     if (quant?.tooLarge) return false;
-    if (quant?.unbounded) {
+    if (quant?.variableRepeat) {
       if (!recordRepeat(frame, pattern.slice(start, i + 1), quant.nullable)) return false;
     } else if (!quant?.nullable) {
       frame.lastRepeats.clear();

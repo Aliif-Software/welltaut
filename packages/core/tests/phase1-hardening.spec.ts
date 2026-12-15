@@ -119,6 +119,7 @@ describe('Phase 1 hardening: graph & transaction integrity', () => {
     ['abc12', '^[^0-9]+[0-9]+$'],
     ['abc  ', String.raw`^\S+\s+$`],
     ['2026-12-15', String.raw`^\d{4}-\d{2}-\d{2}$`],
+    ['12-345-6', String.raw`^\d{1,3}-\d{1,3}-\d{1,3}$`],
     [
       'a42b177e-85c2-49fb-b747-bfdc62c7d74b',
       '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$',
@@ -168,6 +169,12 @@ describe('Phase 1 hardening: graph & transaction integrity', () => {
     '(?:a+|x).*!',
     'a+(?:x|(?:.*))!',
     '(?:(?:.*)|x)a+!',
+    'a+a{1,100}a+a{1,100}a+$',
+    'a{1,100}a{1,100}$',
+    `${'a{1,100}'.repeat(10)}$`,
+    `${'a{0,100}'.repeat(10)}$`,
+    'a{1,100}.a{1,100}.a{1,100}.a{1,100}$',
+    '(ab){1,10}(ab){1,10}$',
   ])('rejects overlapping wildcard repeats in %s', (pattern) => {
     const engine = new WtEngine();
     engine.compile({

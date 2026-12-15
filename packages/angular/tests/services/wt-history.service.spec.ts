@@ -1,6 +1,12 @@
 import '@angular/compiler';
-import { MigrationPolicyKind, renamePath } from '@welltaut/core';
-import { describe, expect, it } from 'vitest';
+import {
+  ErrorCode,
+  MigrationPolicyKind,
+  WtEngine,
+  WtProtocolError,
+  renamePath,
+} from '@welltaut/core';
+import { describe, expect, it, vi } from 'vitest';
 
 import { WtEngineService } from '../../src/services/wt-engine.service';
 import { WtHistoryService } from '../../src/services/wt-history.service';
@@ -50,6 +56,103 @@ describe('WtHistoryService', () => {
       }
     },
   );
+
+  it.each([false, true])(
+    'refreshes signals and preserves retryability when transform fails (replace: %s)',
+    (replace) => {
+      const service = new WtEngineService();
+      const history = new WtHistoryService(service);
+      try {
+        service.compile({ a: { value: 1 } }, { schemaVersion: '1' });
+        service.setValue('a', 2);
+        expect(history.canUndo()).toBe(true);
+
+        expect(() =>
+          history.migrate(
+            {
+              kind: MigrationPolicyKind.Transform,
+              transform: () => {
+                throw new Error('Bad transform');
+              },
+            },
+            () =>
+              service.compile(
+                { b: { value: 2 } },
+                {
+                  schemaVersion: '2',
+                  ...(replace ? { engineOptions: { logger: {} } } : {}),
+                },
+              ),
+          ),
+        ).toThrow('Bad transform');
+
+        expect(history.canUndo()).toBe(false);
+        expect(history.depth()).toEqual({ undo: 0, redo: 0 });
+
+        service.setValue('b', 2);
+        expect(history.canUndo()).toBe(false);
+        history.migrate({
+          kind: MigrationPolicyKind.Transform,
+          transform: (state) => ({ ...renamePath(state, 'a', 'b'), schemaVersion: '2' }),
+        });
+        expect(history.canUndo()).toBe(true);
+        expect(history.undo()).toBe(true);
+        expect(service.getValue('b')).toBe(1);
+      } finally {
+        history.ngOnDestroy();
+        service.ngOnDestroy();
+      }
+    },
+  );
+
+  it('throws EngineNotCompiled without desyncing when recompile yields an uncompiled engine', () => {
+    const service = new WtEngineService();
+    const history = new WtHistoryService(service);
+    const uncompiled = new WtEngine();
+    try {
+      service.compile({ a: { value: 1 } }, { schemaVersion: '1' });
+      service.setValue('a', 2);
+      expect(history.canUndo()).toBe(true);
+
+      let getEngine: ReturnType<typeof vi.spyOn> | undefined;
+      let thrown: unknown;
+      try {
+        history.migrate({ kind: MigrationPolicyKind.Clear }, () => {
+          getEngine = vi.spyOn(service, 'getEngine').mockReturnValueOnce(uncompiled);
+        });
+      } catch (error) {
+        thrown = error;
+      } finally {
+        getEngine?.mockRestore();
+      }
+
+      expect(thrown).toBeInstanceOf(WtProtocolError);
+      expect((thrown as WtProtocolError).code).toBe(ErrorCode.EngineNotCompiled);
+      expect(history.canUndo()).toBe(true);
+      expect(history.undo()).toBe(true);
+      expect(service.getValue('a')).toBe(1);
+
+      service.setValue('a', 3);
+      expect(history.canUndo()).toBe(true);
+      let destroyedError: unknown;
+      try {
+        history.migrate({ kind: MigrationPolicyKind.Clear }, () => {
+          service.getEngine()?.destroy();
+        });
+      } catch (error) {
+        destroyedError = error;
+      }
+
+      expect(destroyedError).toBeInstanceOf(WtProtocolError);
+      expect((destroyedError as WtProtocolError).code).toBe(ErrorCode.EngineNotCompiled);
+      expect(history.canUndo()).toBe(false);
+      expect(history.depth()).toEqual({ undo: 0, redo: 0 });
+    } finally {
+      uncompiled.destroy();
+      history.ngOnDestroy();
+      service.ngOnDestroy();
+    }
+  });
 
   it('preserves exact collection row keys and sparse indices across undo and redo', () => {
     const engineService = new WtEngineService();

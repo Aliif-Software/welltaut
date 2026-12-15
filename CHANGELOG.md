@@ -10,16 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `migrate(policy, recompile?)` preserves history through a schema upgrade in Core, Angular
-  and React. Reconnecting manual history and transforming rows keep redo available.
+  and React. Reconnecting manual history and transforming rows keep redo available. Diverged
+  live state clears redo, failed transforms refresh history snapshots and signals, and Angular
+  rejects uncompiled engines with `ErrorCode.EngineNotCompiled` before rebinding.
+- After a failed transform, no-op writes keep the previous stacks available for retry. Undo
+  restores the recompiled state after the first new edit.
+- Sparse scalar patches inherit precision, validation rules and defaults. They materialize
+  missing siblings and ancestors so calculations include the patched row immediately.
 - Rollback discards staged validation results. Validators follow precision changes through
-  unchanged calculations, indexed arrays and missing rows. Changed results reach adapters
-  before status listeners run.
-- `MATCH` rejects overlapping repetitions across nullable groups, alternatives, optional
-  separators and lookarounds. Standard arithmetic normalizes negative zero.
+  unchanged calculations, indexed arrays, missing rows and removed patched rows. Changed results
+  reach adapters before status listeners run.
+- `MATCH` rejects overlapping and excessive variable repetitions across bounded ranges, nullable
+  groups, alternatives, optional separators and lookarounds. Standard arithmetic normalizes
+  negative zero.
 - Nested container patches preserve their templates. Wildcard order handles padded indices.
-  Legacy migration skips invalid row tokens. Undefined metadata no longer creates checkpoints.
-- Angular checkbox indicators follow `requiredTrue`. React clears blur state when a draft resets
-  or a field changes path. The linter recognizes padded built-in validator names.
+  Legacy Decimal migration drops paths with invalid row tokens from values, errors and nested
+  row keys before import. Undefined metadata no longer creates checkpoints.
+- Angular checkbox indicators follow `requiredTrue`. React clears blur state immediately when a
+  draft resets or a field changes path. The linter recognizes padded built-in validator names.
 - Undo and redo restore added fields and patched calculations, validations, visibility, precision
   and defaults. Imported and restored diagnostics keep the saved innermost row key.
 - Replacing a row within a batch clears the old row's inputs, visibility errors and async checks.
@@ -49,9 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   canonical strings. Use `null` for an empty input. See the [migration example](API.md#enginehistory--migrations).
 - State exports remain at version 1. Compile dynamic declarations before importing into a fresh
   engine. History migration uses the new compiled schema.
-- Review `MATCH` patterns with adjacent unbounded repeats, including those separated only by
-  grouping parentheses or found in alternative branches. Rejected patterns and branches with
-  more than three unbounded repetitions produce `EVAL_INVALID_ARGUMENT`.
+- Review `MATCH` patterns with adjacent variable repeats, including bounded ranges such as
+  `{1,100}` and repeats separated only by grouping parentheses or found in alternative branches.
+  Rejected patterns and branches with more than three variable repetitions produce
+  `EVAL_INVALID_ARGUMENT`.
 
 ## Releases
 

@@ -115,7 +115,7 @@ import {
   validateCommand,
   validateSchemaDefinition,
 } from './schema-validator';
-import { buildFieldExplanation } from './state-io';
+import { buildFieldExplanation, isCanonicalRowIndexToken } from './state-io';
 import {
   TransactionCoordinator,
   TransactionFrameManager,
@@ -1107,20 +1107,22 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       Object.hasOwn(command.payload, FieldMetadataKey.Precision)
         ? captureIndexedPrecision(this.evaluationRuntime, this.lifecycleObservers)
         : undefined;
-    this.enforceAndTrackPatchedCollectionPath(command.path);
-    this.markAffectedVisibility(command.path);
     const template =
       !fieldExists && command.path.includes('[')
         ? resolveWildcardTemplateField(this.schema, command.path, { stopAtNearestAncestor: true })
         : undefined;
-    const container = template?.collection || template?.group ? template : undefined;
-    if (container && (command.payload.value !== undefined || command.payload.rule !== undefined)) {
+    if (
+      (template?.collection || template?.group) &&
+      (command.payload.value !== undefined || command.payload.rule !== undefined)
+    ) {
       throw new WtProtocolError(
         ErrorCode.InvalidCommand,
         `Cannot define a value or rule on container "${command.path}".`,
       );
     }
-    const newField = cloneField((fieldExists ? this.schema[command.path] : container) ?? {});
+    const addedPaths = this.enforceAndTrackPatchedCollectionPath(command.path, template);
+    this.markAffectedVisibility(command.path);
+    const newField = cloneField((fieldExists ? this.schema[command.path] : template) ?? {});
     for (const [key, entry] of Object.entries(command.payload)) {
       if (entry === undefined) {
         delete (newField as Record<string, unknown>)[key];
@@ -1174,6 +1176,9 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     const reboundPaths = fieldExists
       ? []
       : rebindAfterFieldDeclaration(this.compilerRuntime, command.path);
+    for (const added of addedPaths) {
+      if (added !== command.path) reboundPaths.push(added);
+    }
 
     const cycles = this.dependencyGraph.detectCycles();
     if (cycles.length > 0) {
@@ -1205,8 +1210,9 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     return command;
   }
 
-  private enforceAndTrackPatchedCollectionPath(path: string): void {
-    if (!path.includes('[')) return;
+  private enforceAndTrackPatchedCollectionPath(path: string, template?: WtField): string[] {
+    const addedPaths: string[] = [];
+    if (!path.includes('[')) return addedPaths;
     for (const match of path.matchAll(/\[([^[\]]*)\](?=\.)/g)) {
       if (match.index === undefined || match[1] === undefined) continue;
       const collectionPath = path.slice(0, match.index);
@@ -1228,12 +1234,22 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       }
       if (!collectionField?.collection?.itemSchema) continue;
       const rawToken = match[1];
-      const index = /^(?:0|[1-9]\d*)$/.test(rawToken) ? Number(rawToken) : Number.NaN;
+      const index = isCanonicalRowIndexToken(rawToken) ? Number(rawToken) : Number.NaN;
       if (!Number.isSafeInteger(index) || index < 0 || index > this.maxCollectionIndex) {
         throw new WtProtocolError(
           ErrorCode.CollectionLimitExceeded,
           `Collection "${collectionPath}" index ${rawToken} exceeds allowed range [0, ${this.maxCollectionIndex}]`,
         );
+      }
+      if (template && !template.collection && !template.group) {
+        // A declared scalar needs the same sibling and ancestor inputs as an appended row.
+        const added = handleAppendItem(
+          this.compilerRuntime,
+          { type: CommandType.AppendItem, path: collectionPath },
+          index,
+        );
+        for (const item of added) addedPaths.push(item);
+        continue;
       }
       if (this.rowRegistry.getRowKey(collectionPath, index) === undefined) {
         if (this.rowRegistry.getRowCount(collectionPath) + 1 > this.maxCollectionRows) {
@@ -1256,9 +1272,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       const rowPrefix = `${collectionPath}[${index}].`;
       this.rowRegistry.trackAdHocRowField(path, rowPrefix, collectionField.collection.itemSchema);
     }
+    return addedPaths;
   }
 
-  private captureCollectionPrecision(): ReadonlyMap<string, boolean> | undefined {
+  private captureCollectionPrecision(): Map<string, boolean> | undefined {
     return this.decimalEvaluator
       ? captureIndexedPrecision(this.evaluationRuntime, this.lifecycleObservers)
       : undefined;
@@ -1304,7 +1321,19 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private applyRemoveItemCommand(command: RemoveItemCommand): void {
     const hadRowKey = this.getCollectionRowKey(command.path, command.index) !== undefined;
     const previous = this.captureCollectionPrecision();
-    const removedPaths = handleRemoveItem(this.compilerRuntime, command);
+    const removedPaths = handleRemoveItem(
+      this.compilerRuntime,
+      command,
+      previous
+        ? (rowPaths) => {
+            for (const path of rowPaths) {
+              if (!previous.has(path)) {
+                previous.set(path, isEffectiveDecimalPath(this.evaluationRuntime, path));
+              }
+            }
+          }
+        : undefined,
+    );
     if (removedPaths.length > 0 || hadRowKey) {
       if (this.activeTrace !== null) {
         this.activeTrace.triggeredPaths.add(command.path);
@@ -1716,7 +1745,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
           continue;
         }
         const rawToken = match[1];
-        const parsed = /^(?:0|[1-9]\d*)$/.test(rawToken) ? Number(rawToken) : Number.NaN;
+        const parsed = isCanonicalRowIndexToken(rawToken) ? Number(rawToken) : Number.NaN;
         if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > this.maxCollectionIndex) {
           throw new WtProtocolError(
             ErrorCode.CollectionLimitExceeded,

@@ -11,7 +11,7 @@ import {
   type ExportedEngineState,
 } from './model';
 import { cloneSchema } from './schema-validator';
-import { collectBracketedIndices } from './state-io';
+import { collectBracketedIndices, isCanonicalRowIndexToken } from './state-io';
 import { cloneEvalError, setOwnProperty } from './transaction';
 
 export interface SchemaMigration {
@@ -174,9 +174,21 @@ export function migrateLegacyDecimalState(
 ): ExportedEngineState {
   const next = cloneState(state);
   const arithmetic = new DecimalArithmetic(options?.decimal);
+  // Import discovers rows from errors and keys as well as values. A legacy wildcard
+  // or noncanonical index cannot identify a concrete row.
+  const invalidIndex = ({ rawToken }: { rawToken: string }) => !isCanonicalRowIndexToken(rawToken);
+  for (const record of [next.errors, next.rowKeys]) {
+    if (!record) continue;
+    for (const path of Object.keys(record)) {
+      if (collectBracketedIndices(path).some(invalidIndex)) delete record[path];
+    }
+  }
   for (const [path, value] of Object.entries(next.values)) {
     const segments = collectBracketedIndices(path);
-    if (segments.some(({ rawToken }) => !/^(?:0|[1-9]\d*)$/.test(rawToken))) continue;
+    if (segments.some(invalidIndex)) {
+      delete next.values[path];
+      continue;
+    }
     const declared = Object.hasOwn(schema, path);
     const field = declared
       ? schema[path]
@@ -225,7 +237,7 @@ function cloneState(state: ExportedEngineState): ExportedEngineState {
   if (state.schemaVersion !== undefined) {
     cloned.schemaVersion = state.schemaVersion;
   }
-  if (state.rowKeys && Object.keys(state.rowKeys).length > 0) {
+  if (state.rowKeys) {
     const clonedRowKeys: NonNullable<ExportedEngineState['rowKeys']> = {};
     for (const [collectionPath, entries] of Object.entries(state.rowKeys)) {
       setOwnProperty(

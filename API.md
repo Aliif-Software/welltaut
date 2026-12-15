@@ -283,6 +283,11 @@ Without the callback, `migrate(policy)` transforms existing checkpoints. On the 
 it leaves live values alone, even when a transform removes rows. With `autoCheckpoint: false`,
 subscribing never records uncheckpointed edits.
 
+If compilation succeeds but a transform throws, the new schema stays active. Undo and redo
+are unavailable until you retry with `history.migrate(correctedPolicy)` or make a new edit.
+Writing the same value leaves both old stacks available for retry. The first recorded edit
+starts fresh history and can be undone to the state just after recompilation.
+
 `exportState()` still returns `ExportedEngineState` version 1. It omits runtime declarations.
 A snapshot with standalone indexed fields and no collection rows includes `rowKeys: {}`.
 This preserves the absence of row identities. Older snapshots that omit `rowKeys` still
@@ -320,7 +325,10 @@ engine.importState(migrated.state);
 ```
 
 To upgrade a snapshot from the 0.1 Decimal format, apply the migration against the target schema
-and pass the same Decimal options to migration and compilation.
+and pass the same Decimal options to migration and compilation. The helper omits paths with
+wildcard or noncanonical row indices such as `items[*].price` and `items[01].price` from the
+copied values, errors and collection key records. It leaves the source snapshot unchanged.
+Direct imports still check collection indices and row limits.
 
 ```typescript
 import { WtEngine, applyMigrations, migrateLegacyDecimalState } from '@welltaut/core';
@@ -379,6 +387,12 @@ type ActionCommand =
 - `WtProtocolError` with `ErrorCode.InvalidCommand` is thrown for unknown command types, blank paths, invalid origins, non-finite numbers, sparse arrays, non-`EngineValue` payloads, invalid `RESET` or `REMOVE_ITEM` arguments, undeclared paths or collection roots targeted by `SET_VALUE`/`DELETE`/path `RESET`, or `PATCH_METADATA` adding `value` or `rule` to a collection root.
 - Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a rule-bearing computed field throw `ErrorCode.ReadOnlyComputedField`.
 - Update computed fields through their inputs, reset an enclosing subtree with `ResetScope.Subtree`, or update/clear the rule with `PATCH_METADATA`.
+
+When `PATCH_METADATA` first declares a scalar at a sparse index, Core fills in the missing
+fields of that row and its ancestor rows from their templates. For example, a patch to
+`items[3].price` inherits its Decimal precision and validators and updates sibling calculations
+without creating rows 0 through 2. Existing declarations and edits are preserved. A field
+absent from the template still uses the supplied metadata.
 
 ### `ChangeSet`, `EvalError`, and `EvaluationTraceEvent`
 
@@ -501,8 +515,8 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 - `MATCH` returns `EVAL_INVALID_ARGUMENT` for patterns over 200 characters, brace bounds over 100,
   backreferences, quantified lookarounds and repeated groups containing quantifiers or alternatives.
-  Each branch allows up to three unbounded repetitions (`+`, `*`, `{n,}`). The guard rejects
-  repetitions with overlapping character sets if they can meet across empty branches,
+  Each branch allows up to three variable repetitions (`+`, `*`, `{n,}`, `{m,n}`). The guard
+  rejects repetitions with overlapping character sets if they can meet across empty branches,
   optional atoms, groups or assertions. For example, `a+b?a+` is rejected and `[a-z]+[0-9]+`
   is allowed. See [the matching limits](SECURITY.md).
 - Standard arithmetic and numeric functions return positive zero for zero results. JSON

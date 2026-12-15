@@ -123,6 +123,8 @@ const result = validation.validateField('qty');
 3. To retain undo and redo across a schema change, call
    `history.migrate({ kind: MigrationPolicyKind.Transform, transform }, () => engine.compile(nextSchema, options))`.
    Stamp transformed checkpoints with the target `schemaVersion`. A normal compile clears attached history.
+   If the transform fails after compilation, retry with `history.migrate(correctedPolicy)`.
+   The first new edit starts fresh history and can be undone to the recompiled state.
 
 Pass `{ applyDefaults: false }` to `importState()` when missing input values should stay absent.
 

@@ -7,7 +7,13 @@ import {
   computed,
   signal,
 } from '@angular/core';
-import { EngineHistory, type WtEngine, type MigrationPolicy } from '@welltaut/core';
+import {
+  EngineHistory,
+  ErrorCode,
+  WtProtocolError,
+  type MigrationPolicy,
+  type WtEngine,
+} from '@welltaut/core';
 
 import { tryInjectOptional } from '../try-inject';
 import { WtEngineService } from './wt-engine.service';
@@ -102,7 +108,12 @@ export class WtHistoryService implements OnDestroy {
       history.migrateToEngine(policy, () => {
         recompile();
         const next = this.engineService.getEngine();
-        if (!next) throw new Error('Migration requires a compiled engine.');
+        if (!next || !next.isCompiled()) {
+          throw new WtProtocolError(
+            ErrorCode.EngineNotCompiled,
+            'Migration requires a compiled engine.',
+          );
+        }
         this.engine = next;
         return next;
       });

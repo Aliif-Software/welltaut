@@ -18,6 +18,10 @@ type FullCheckpoint = {
   readonly runtimeSchema?: Readonly<WtSchema>;
 };
 type Checkpoint = FullCheckpoint | { readonly delta: ValueDelta };
+type MigrationRetry = {
+  readonly undo: readonly Checkpoint[];
+  readonly redo: readonly Checkpoint[];
+};
 
 function applyDelta(state: ExportedEngineState, delta: ValueDelta): void {
   for (const [path, node] of delta) {
@@ -156,6 +160,7 @@ export interface EngineHistoryOptions {
 export class EngineHistory {
   private undoStack: Checkpoint[] = [];
   private redoStack: Checkpoint[] = [];
+  private migrationRetry: MigrationRetry | undefined;
   private unsub: (() => void) | null = null;
   private unsubCompile: (() => void) | null = null;
   private unsubLifecycle: (() => void) | null = null;
@@ -277,6 +282,7 @@ export class EngineHistory {
   }
 
   private resetBaseline(state = this.engine.exportState()): void {
+    this.migrationRetry = undefined;
     this.baselineCompileRevision = this.host?.getCompileRevision();
     this.undoStack = [this.fullCheckpoint(state)];
     this.redoStack = [];
@@ -297,6 +303,11 @@ export class EngineHistory {
         onAfterSilentCommit: (_cs, _resets, _writes, schemaChanged) => {
           if (this.suppressNextEmit) {
             this.suppressNextEmit = false;
+            return;
+          }
+          if (!this.isCurrentCompile() && this.engine.isCompiled()) {
+            this.resetBaseline();
+            this.refresh();
             return;
           }
           if (schemaChanged && this.runtimeSchemaChanged()) {
@@ -325,7 +336,7 @@ export class EngineHistory {
         this.suppressNextEmit = false;
         return;
       }
-      if (this.undoStack.length === 0 && this.engine.isCompiled()) {
+      if ((this.undoStack.length === 0 || !this.isCurrentCompile()) && this.engine.isCompiled()) {
         this.resetBaseline();
         this.refresh();
         return;
@@ -467,8 +478,25 @@ export class EngineHistory {
   /** @internal A framework may replace its owned engine during a synchronous recompile. */
   migrateToEngine(policy: MigrationPolicy, recompile: () => IWtEngine): void {
     const previous = this.engine;
+    const wasCompiled = this.engine.isCompiled();
+    const previousRevision = this.host?.getCompileRevision();
     const subscribed = this.unsubCompile !== null;
     const manual = this.manuallyAttached;
+    const refreshIfChanged = () => {
+      if (
+        this.engine !== previous ||
+        this.engine.isCompiled() !== wasCompiled ||
+        this.host?.getCompileRevision() !== previousRevision
+      ) {
+        if (this.engine.isCompiled() && this.undoStack.length > 0) {
+          // Keep the old stacks available for retry. Record the new schema before its first edit.
+          const retry = this.migrationRetry ?? { undo: this.undoStack, redo: this.redoStack };
+          this.resetBaseline();
+          this.migrationRetry = retry;
+        }
+        this.refresh();
+      }
+    };
     this.detach();
     try {
       const next = recompile();
@@ -482,18 +510,30 @@ export class EngineHistory {
       if (next !== previous) this.baselineCompileRevision = undefined;
       this.engine = next;
       this.host = (next as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST];
-    } finally {
+    } catch (error) {
       this.manuallyAttached = manual;
       if (subscribed) this.ensureEngineSubscription();
+      refreshIfChanged();
+      throw error;
     }
-    this.migrateCheckpoints(policy, previous === this.engine && this.isCurrentCompile());
+    this.manuallyAttached = manual;
+    if (subscribed) this.ensureEngineSubscription();
+    try {
+      this.migrateCheckpoints(policy, previous === this.engine && this.isCurrentCompile());
+    } catch (error) {
+      refreshIfChanged();
+      throw error;
+    }
   }
 
-  private migrateCheckpoints(policy: MigrationPolicy, sameCompile: boolean): void {
+  private migrateCheckpoints(policy: MigrationPolicy, currentCompile: boolean): void {
     if (policy.kind === MigrationPolicyKind.Clear) {
       this.clear();
       return;
     }
+    const sameCompile = currentCompile && !this.migrationRetry;
+    const undo = this.migrationRetry?.undo ?? this.undoStack;
+    const redo = this.migrationRetry?.redo ?? this.redoStack;
     let state: ExportedEngineState | undefined;
     let schema: Readonly<WtSchema> | undefined;
     const materialize = (checkpoint: Checkpoint): FullCheckpoint => {
@@ -518,8 +558,8 @@ export class EngineHistory {
       }
       return { state: transformed };
     };
-    const nextUndo = this.undoStack.map((checkpoint) => migrate(materialize(checkpoint)));
-    const nextRedo = [...this.redoStack].reverse().map(materialize).reverse().map(migrate);
+    const nextUndo = undo.map((checkpoint) => migrate(materialize(checkpoint)));
+    const nextRedo = [...redo].reverse().map(materialize).reverse().map(migrate);
     const tip = nextUndo.at(-1)?.state;
     const live =
       tip &&
@@ -528,7 +568,9 @@ export class EngineHistory {
       tip.schemaVersion === this.engine.getSchemaVersion()
         ? this.engine.exportState()
         : undefined;
+    this.migrationRetry = undefined;
     this.undoStack = nextUndo;
+    this.redoStack = nextRedo;
     this.baselineCompileRevision = this.host?.getCompileRevision();
     // A detached recompile can leave a live value beyond the migrated checkpoint.
     if (live && tip) {
@@ -536,13 +578,13 @@ export class EngineHistory {
         this.pushCheckpoint(this.fullCheckpoint(live));
       } else this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(tip);
     }
-    this.redoStack = nextRedo;
     this.refresh();
   }
 
   clear(): void {
     if (this.engine.isCompiled()) this.resetBaseline();
     else {
+      this.migrationRetry = undefined;
       this.undoStack = [];
       this.redoStack = [];
     }
@@ -558,6 +600,7 @@ export class EngineHistory {
   }
 
   private pushCheckpoint(checkpoint: Checkpoint = this.fullCheckpoint()): void {
+    this.migrationRetry = undefined;
     this.undoStack.push(checkpoint);
     if (this.undoStack.length > this.maxDepth + 1) {
       const baseline = this.undoStack.shift();

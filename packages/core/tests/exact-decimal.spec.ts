@@ -128,17 +128,128 @@ describe('exact decimal engine', () => {
     engine.destroy();
   });
 
-  it('skips wildcard and noncanonical index tokens in legacy values', () => {
+  it('keeps the Decimal contract and validators on a sparse input patch through replay and import', () => {
+    const schema = {
+      items: {
+        collection: {
+          itemSchema: {
+            price: {
+              precision,
+              value: '0',
+              validations: [{ rule: 'price <= 100', message: 'Too expensive' }],
+            },
+            qty: { value: 2 },
+            line: { rule: 'price * qty' },
+          },
+        },
+      },
+      total: { rule: 'SUM(items[*].line) + 0.1 + 0.2' },
+    };
+    const path = 'items[3].price';
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile(schema);
+    const history = new EngineHistory(engine);
+    history.attach();
+    const patch = (value: string | number) =>
+      engine.dispatch({ type: CommandType.PatchMetadata, path, payload: { value } });
+    expect(() => patch(150)).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+    expect(engine.getCollectionRows('items')).toEqual([]);
+    expect(history.canUndo()).toBe(false);
+    patch('150.00');
+    const state = engine.exportState();
+    expect(state.values).toEqual({
+      [path]: '150',
+      'items[3].qty': 2,
+      'items[3].line': '300',
+      total: '300.3',
+    });
+    expect(validation.getValidationStatus().ready).toBe(false);
+    expect(history.undo()).toBe(true);
+    expect(validation.getValidationStatus().ready).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState()).toEqual(state);
+    expect(validation.getValidationStatus().ready).toBe(false);
+    const copy = new WtEngine();
+    const copiedValidation = new WtValidation(copy);
+    copy.compile(schema);
+    copy.importState(state);
+    expect(copy.exportState()).toEqual(state);
+    expect(copiedValidation.getValidationStatus().ready).toBe(false);
+    history.detach();
+    copy.destroy();
+    engine.destroy();
+  });
+
+  it('inherits nested scalar defaults and computed rules on metadata-only patches', () => {
+    const engine = new WtEngine();
+    const itemSchema = {
+      price: { precision, value: '2.50' },
+      line: { rule: 'price * $parent.qty' },
+    };
+    engine.compile({
+      groups: {
+        collection: { itemSchema: { qty: { value: 2 }, items: { collection: { itemSchema } } } },
+      },
+      total: { rule: 'SUM(groups[*].items[*].line) + 0.1 + 0.2' },
+    });
+    const row = 'groups[2].items[4]';
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: `${row}.line`,
+      payload: { validations: [{ rule: 'true', message: 'Valid' }] },
+    });
+    expect(engine.exportState().values).toEqual({
+      'groups[2].qty': 2,
+      [`${row}.price`]: '2.5',
+      [`${row}.line`]: '5',
+      total: '5.3',
+    });
+    const key = engine.getCollectionRowKey('groups', 2);
+    engine.dispatch({ type: CommandType.SetValue, path: 'groups[2].qty', payload: 4 });
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'groups[2].items[7].price',
+      payload: { value: '1.50' },
+    });
+    expect(engine.getCollectionRowKey('groups', 2)).toBe(key);
+    expect(engine.exportState().values.total).toBe('16.3');
+    engine.destroy();
+  });
+
+  it('drops wildcard and noncanonical legacy row tokens before import without mutating the source', () => {
     const schema = { items: { collection: { itemSchema: { amount: { precision } } } } };
     const values = {
       'items[*].amount': 'ignore',
       'items[01].amount': 'skip',
       'items[1].amount': 2,
     };
-    expect(migrateLegacyDecimalState({ version: 1, values, errors: {} }, schema).values).toEqual({
-      ...values,
-      'items[1].amount': '2',
-    });
+    const legacy: ExportedEngineState = {
+      version: 1,
+      values,
+      errors: {
+        'items[*].total': { code: ErrorCode.EvalTypeMismatch, message: 'Legacy error' },
+        'items[02].total': { code: ErrorCode.EvalTypeMismatch, message: 'Legacy error' },
+      },
+      rowKeys: {
+        items: [{ key: 'saved', index: 1 }],
+        'items[*].charges': [{ key: 'invalid', index: 0 }],
+      },
+    };
+    const before = structuredClone(legacy);
+    const migrated = migrateLegacyDecimalState(legacy, schema);
+    expect(legacy).toEqual(before);
+    expect(migrated.values).toEqual({ 'items[1].amount': '2' });
+    expect(migrated.errors).toEqual({});
+    expect(migrated.rowKeys).toEqual({ items: [{ key: 'saved', index: 1 }] });
+    const engine = new WtEngine();
+    engine.compile(schema);
+    expect(() => engine.importState(legacy)).toThrow(
+      expect.objectContaining({ code: ErrorCode.CollectionLimitExceeded }),
+    );
+    engine.importState(migrated);
+    expect(engine.exportState()).toEqual(migrated);
+    engine.destroy();
   });
 
   it('promotes empty aggregates through the computed column and its sibling dependencies', () => {
@@ -289,6 +400,64 @@ describe('exact decimal engine', () => {
     engine.dispatch({ type: CommandType.PatchMetadata, path: 'rate', payload: { precision } });
     expect(validation.getValidationStatusRevision()).toBeGreaterThan(before);
     expect(validation.validateField('check').valid).toBe(true);
+    engine.destroy();
+  });
+
+  it('refreshes validation when removing a patched concrete row referenced directly', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      items: { collection: { itemSchema: { rate: {} } } },
+      groups: {
+        collection: {
+          itemSchema: { items: { collection: { itemSchema: { rate: {} } } } },
+        },
+      },
+      alwaysNull: { rule: 'IF(false, items[0].rate, null)' },
+      nestedNull: { rule: 'IF(false, groups[0].items[0].rate, null)' },
+      check: {
+        value: 0,
+        validations: [{ rule: 'COALESCE(alwaysNull, 0) + 0.1 + 0.2 == 0.3', message: 'Inexact' }],
+      },
+      directCheck: {
+        value: 0,
+        validations: [
+          { rule: 'IF(false, items[0].rate, 0) + 0.1 + 0.2 == 0.3', message: 'Inexact' },
+        ],
+      },
+      nestedCheck: {
+        value: 0,
+        validations: [{ rule: 'COALESCE(nestedNull, 0) + 0.1 + 0.2 == 0.3', message: 'Inexact' }],
+      },
+    });
+
+    engine.appendItem('items');
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'items[0].rate',
+      payload: { precision },
+    });
+    engine.appendItem('groups');
+    engine.appendItem('groups[0].items');
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'groups[0].items[0].rate',
+      payload: { precision },
+    });
+    expect(validation.validateField('check').valid).toBe(true);
+    expect(validation.validateField('directCheck').valid).toBe(true);
+    expect(validation.validateField('nestedCheck').valid).toBe(true);
+
+    const revBeforeItemRemove = validation.getValidationStatusRevision();
+    engine.removeItem('items', 0);
+    expect(validation.getValidationStatusRevision()).toBeGreaterThan(revBeforeItemRemove);
+    expect(validation.validateField('check').valid).toBe(false);
+    expect(validation.validateField('directCheck').valid).toBe(false);
+
+    const revBeforeGroupRemove = validation.getValidationStatusRevision();
+    engine.removeItem('groups', 0);
+    expect(validation.getValidationStatusRevision()).toBeGreaterThan(revBeforeGroupRemove);
+    expect(validation.validateField('nestedCheck').valid).toBe(false);
     engine.destroy();
   });
 
@@ -468,11 +637,18 @@ describe('exact decimal engine', () => {
 
   it('migrates explicitly declared indexed inputs even without a collection template', () => {
     const schema = { 'items[1].price': { precision } };
-    const legacy = { version: 1 as const, values: { 'items[1].price': 7.25 }, errors: {} };
+    const legacy = {
+      version: 1 as const,
+      values: { 'items[1].price': 7.25 },
+      errors: {},
+      rowKeys: {},
+    };
     const engine = new WtEngine();
     engine.compile(schema);
     engine.importState(migrateLegacyDecimalState(legacy, schema));
     expect(engine.exportState().values).toEqual({ 'items[1].price': '7.25' });
+    expect(engine.getCollectionRows('items')).toEqual([]);
+    engine.destroy();
   });
 
   it('keeps terminating quotients exact beyond the configured division scale', () => {

@@ -27,7 +27,7 @@ runtime guards enabled:
   (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
 - `MATCH` limits patterns to 200 characters, brace bounds to 100 and each branch to three
-  unbounded repetitions. It rejects backreferences, quantified lookarounds and repeating
+  variable repetitions. It rejects backreferences, quantified lookarounds and repeating
   groups that contain quantifiers or alternatives. Optional separators, empty alternatives
   and assertions can leave two repeats adjacent. The guard requires disjoint character sets
   at those boundaries, including literals, classes, negated classes and shorthands such as

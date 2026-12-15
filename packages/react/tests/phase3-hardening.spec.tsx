@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import {
   ArityKind,
   AsyncValidationService,
@@ -92,6 +100,40 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     expect(screen.getByRole('status').textContent).toBe('15 2/0');
     fireEvent.click(screen.getByText('Clear'));
     expect(screen.getByRole('status').textContent).toBe('0 0/0');
+  });
+
+  it('undoes the first edit on the new schema after a migration transform fails', () => {
+    const schema = { a: { value: 1 } };
+    const { result } = renderHook(() => {
+      const wt = useWtEngine(schema, { schemaVersion: '1' });
+      return { wt, history: useWtHistory(wt.engine) };
+    });
+    act(() => {
+      result.current.wt.setValue('a', 2);
+    });
+    act(() => {
+      const { wt, history } = result.current;
+      expect(() =>
+        history.migrate(
+          {
+            kind: MigrationPolicyKind.Transform,
+            transform: () => {
+              throw new Error('Bad transform');
+            },
+          },
+          () => wt.compile({ b: { value: 10 } }, { schemaVersion: '2' }),
+        ),
+      ).toThrow('Bad transform');
+    });
+    expect(result.current.history.canUndo).toBe(false);
+    act(() => {
+      result.current.wt.setValue('b', 11);
+    });
+    expect(result.current.history.canUndo).toBe(true);
+    act(() => {
+      result.current.history.undo();
+    });
+    expect(result.current.wt.getValue('b')).toBe(10);
   });
 
   it('delivers live React validation results before status and batches prop replacements', () => {

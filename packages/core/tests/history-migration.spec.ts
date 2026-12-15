@@ -809,6 +809,119 @@ describe('EngineHistory', () => {
     unsubscribe();
   });
 
+  it('clears migrated redo when the recompiled live state diverges from the migrated tip', () => {
+    engine.compile({ a: { value: 1 } }, { schemaVersion: '1' });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 3 });
+    expect(history.undo()).toBe(true);
+    history.migrate(
+      {
+        kind: MigrationPolicyKind.Transform,
+        transform: (state) => ({ ...renamePath(state, 'a', 'b'), schemaVersion: '2' }),
+      },
+      () => engine.compile({ b: { value: 99 } }, { schemaVersion: '2' }),
+    );
+
+    expect(history.canRedo()).toBe(false);
+    expect(history.depth()).toEqual({ undo: 2, redo: 0 });
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.b).toBe(2);
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.b).toBe(1);
+    expect(history.redo()).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values.b).toBe(99);
+    expect(history.redo()).toBe(false);
+  });
+
+  it('refreshes snapshot on transform failure and supports retry or fresh edits', () => {
+    engine.compile({ a: { value: 1 } }, { schemaVersion: '1' });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 3 });
+    expect(history.undo()).toBe(true);
+    const listener = vi.fn();
+    const stop = history.subscribe(listener);
+    expect(() =>
+      history.migrate(
+        {
+          kind: MigrationPolicyKind.Transform,
+          transform: () => {
+            throw new Error('Bad transform');
+          },
+        },
+        () => engine.compile({ b: { value: 2 } }, { schemaVersion: '2' }),
+      ),
+    ).toThrow('Bad transform');
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(history.getSnapshot()).toMatchObject({
+      canUndo: false,
+      canRedo: false,
+      depth: { undo: 0, redo: 0 },
+    });
+
+    engine.dispatch({ type: CommandType.SetValue, path: 'b', payload: 2 });
+    engine.dispatch({ type: CommandType.PatchMetadata, path: 'b', payload: { rule: undefined } });
+    engine.importState(engine.exportState());
+    expect(listener).toHaveBeenCalledTimes(1);
+    history.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...renamePath(state, 'a', 'b'), schemaVersion: '2' }),
+    });
+    expect(history.depth()).toEqual({ undo: 1, redo: 1 });
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.b).toBe(1);
+
+    expect(() =>
+      history.migrate(
+        {
+          kind: MigrationPolicyKind.Transform,
+          transform: () => {
+            throw new Error('Second bad transform');
+          },
+        },
+        () => engine.compile({ c: { value: 10 } }, { schemaVersion: '3' }),
+      ),
+    ).toThrow('Second bad transform');
+    expect(history.getSnapshot()).toMatchObject({ canUndo: false, canRedo: false });
+    engine.dispatch({ type: CommandType.SetValue, path: 'c', payload: 11 });
+    expect(history.canUndo()).toBe(true);
+    engine.dispatch({ type: CommandType.SetValue, path: 'c', payload: 12 });
+    expect(history.canUndo()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.c).toBe(11);
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.c).toBe(10);
+    expect(history.undo()).toBe(false);
+    stop();
+  });
+
+  it('starts a new history on a metadata-only edit after a failed migration', () => {
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 4 });
+    expect(() =>
+      history.migrate(
+        {
+          kind: MigrationPolicyKind.Transform,
+          transform: () => {
+            throw new Error('Bad transform');
+          },
+        },
+        () => engine.compile({ next: { value: 10 } }, { schemaVersion: '2' }),
+      ),
+    ).toThrow('Bad transform');
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'next',
+      payload: { validations: [{ rule: 'false', message: 'Invalid' }] },
+    });
+    history.migrate({ kind: MigrationPolicyKind.Transform, transform: (state) => state });
+    expect(history.undo()).toBe(true);
+    expect(engine.getSchema().next?.validations).toBeUndefined();
+    expect(engine.exportState().values).toEqual({ next: 10 });
+    expect(history.redo()).toBe(true);
+    expect(engine.getSchema().next?.validations).toHaveLength(1);
+  });
+
   it('captures a live row identity change even when migrated editable values match', () => {
     const schema = {
       items: { collection: { itemSchema: { name: { value: 'Row' } } } },

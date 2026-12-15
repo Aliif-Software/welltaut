@@ -64,6 +64,10 @@ export function neededCollectionMaxIndex(state: ExportedEngineState): Map<string
   return needed;
 }
 
+export function isCanonicalRowIndexToken(rawToken: string): boolean {
+  return /^(?:0|[1-9]\d*)$/.test(rawToken);
+}
+
 export function collectBracketedIndices(path: string): Array<{
   readonly collectionPath: string;
   readonly rawToken: string;
@@ -86,7 +90,7 @@ export function collectAllPresentCollectionIndices(
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
   for (const path of allPaths) {
     for (const { collectionPath, rawToken } of collectBracketedIndices(path)) {
-      const index = /^(?:0|[1-9]\d*)$/.test(rawToken) ? Number(rawToken) : Number.NaN;
+      const index = isCanonicalRowIndexToken(rawToken) ? Number(rawToken) : Number.NaN;
       let bucket = present.get(collectionPath);
       if (!bucket) {
         bucket = new Set();
