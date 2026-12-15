@@ -22,10 +22,10 @@ Measured from production builds (`pnpm run build`) via `node scripts/verify-rele
 
 | Package Entrypoint | Minified | Gzipped |
 | --- | --- | --- |
-| `@welltaut/core` (ESM, `dist/index.mjs`) | 222.98 kB | 56.68 kB |
-| `@welltaut/core` (CJS, `dist/index.js`) | 223.25 kB | 56.84 kB |
-| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 145.04 kB | 26.10 kB |
-| `@welltaut/react` (ESM, `dist/index.mjs`) | 34.24 kB | 10.39 kB |
+| `@welltaut/core` (ESM, `dist/index.mjs`) | 224.16 kB | 56.99 kB |
+| `@welltaut/core` (CJS, `dist/index.js`) | 224.43 kB | 57.15 kB |
+| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 145.10 kB | 26.11 kB |
+| `@welltaut/react` (ESM, `dist/index.mjs`) | 34.26 kB | 10.40 kB |
 
 ## 1. Flat Dependency Graph (Single-Field Update vs Compile)
 
