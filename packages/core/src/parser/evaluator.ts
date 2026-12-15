@@ -41,6 +41,26 @@ export interface IEvaluator {
   evaluate(ast: ASTNode, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
 }
 
+// Paths matching one wildcard differ only in their indices. A rollback or row replacement
+// can change insertion order, which must not reorder arrays or choose a different first error.
+function compareWildcardPaths(left: string, right: string): number {
+  let leftOffset = 0;
+  let rightOffset = 0;
+  while (leftOffset < left.length && rightOffset < right.length) {
+    const leftStart = left.indexOf('[', leftOffset);
+    const rightStart = right.indexOf('[', rightOffset);
+    if (leftStart < 0 || rightStart < 0) break;
+    const leftEnd = left.indexOf(']', leftStart);
+    const rightEnd = right.indexOf(']', rightStart);
+    const a = Number(left.slice(leftStart + 1, leftEnd));
+    const b = Number(right.slice(rightStart + 1, rightEnd));
+    if (a !== b) return a - b;
+    leftOffset = leftEnd + 1;
+    rightOffset = rightEnd + 1;
+  }
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 type EvalContext = Readonly<Record<string, ValueNode>>;
 type EvaluationResult = EvalResult<EngineValue> & { readonly decimal?: DecimalShape };
 type NumericBinaryHandler = (left: number, right: number) => EvalResult<RuntimeValue>;
@@ -142,7 +162,7 @@ export class Evaluator implements IEvaluator {
         },
       };
     }
-    return result;
+    return result.ok && Object.is(result.value, -0) ? { ok: true, value: 0 } : result;
   }
 
   private readonly nodeEvaluators: NodeEvaluatorMap = {
@@ -598,8 +618,11 @@ export class Evaluator implements IEvaluator {
     const regex = wildcardPatternToRegex(wildcardPath);
 
     const values: RuntimeValue[] = [];
-    for (const [path, valueNode] of Object.entries(context)) {
-      if (!regex.test(path)) continue;
+    const paths = Object.keys(context).filter((path) => regex.test(path));
+    paths.sort(compareWildcardPaths);
+    for (const path of paths) {
+      const valueNode = context[path];
+      if (!valueNode) continue;
       if (valueNode.kind === 'error') {
         return this.propagateNodeError(valueNode, path);
       }

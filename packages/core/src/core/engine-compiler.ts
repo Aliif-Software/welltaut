@@ -447,7 +447,6 @@ export function handleAppendItem(
     schema,
     compiledFields,
     dependencyGraph,
-    rt.blackboard,
     rt.transactionCoordinator,
     (p, f, initialOverride) => compileField(rt, p, f, true, initialOverride),
     (p) => rt.recomputeField(p),
@@ -491,6 +490,8 @@ export function handleRemoveItem(rt: EngineCompilerRuntime, command: RemoveItemC
     const existingField = Object.hasOwn(schema, itemPath) ? schema[itemPath] : undefined;
     if (!existingField) continue;
     const existingCompiled = compiledFields.get(itemPath);
+    // Replacing a row at the same index can remove its visibility rule without deleting the path.
+    if (existingCompiled?.visibilityAST?.ok) rt.frameManager.markAffectedVisibility(itemPath);
     removedEntries.push({
       path: itemPath,
       field: cloneField(existingField),

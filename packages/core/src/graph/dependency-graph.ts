@@ -23,6 +23,9 @@ export function wildcardPatternToRegex(wildcardPath: string): RegExp {
   return new RegExp(`^${escaped}$`);
 }
 
+// Internal access for structural precision checks. Keep the graph's public entry point unchanged.
+export const INDEXED_DEPENDENCIES = Symbol('indexedDependencies');
+
 export class DependencyGraph implements IDependencyGraph {
   // Static dependencies (known at compile time): target -> static deps
   private staticEdges = new Map<string, Set<string>>();
@@ -36,8 +39,8 @@ export class DependencyGraph implements IDependencyGraph {
   // Incremental reverse index for dynamic edges: concreteDep -> (target -> refCount across buckets)
   private dynamicReverseEdges = new Map<string, Map<string, number>>();
 
-  // Track which targets have wildcard dependencies
-  private wildcardPaths = new Set<string>();
+  // Includes explicit references to rows that have not been materialized yet.
+  private readonly indexedDependencies = new Set<string>();
 
   // Map fully-normalized wildcard keys (e.g. `groups[*].items[*].total`) to registered partially-concrete keys (e.g. `groups[0].items[*].total`)
   private partialWildcardKeys = new Map<string, Set<string>>();
@@ -48,17 +51,7 @@ export class DependencyGraph implements IDependencyGraph {
     const depSet = new Set(dependencies);
     this.staticEdges.set(target, depSet);
 
-    let hasWildcard = false;
-    for (const dep of depSet) {
-      this.addStaticReverseEdge(dep, target);
-      if (dep.includes('[*]')) {
-        hasWildcard = true;
-      }
-    }
-
-    if (hasWildcard) {
-      this.wildcardPaths.add(target);
-    }
+    for (const dep of depSet) this.addStaticReverseEdge(dep, target);
   }
 
   unregister(target: string): void {
@@ -71,7 +64,6 @@ export class DependencyGraph implements IDependencyGraph {
     }
 
     this.clearDynamicForTarget(target);
-    this.wildcardPaths.delete(target);
   }
 
   getExecutionPlan(changedPaths: string[]): string[] {
@@ -161,9 +153,7 @@ export class DependencyGraph implements IDependencyGraph {
       copy.dynamicReverseEdges.set(dep, new Map(targetCounts));
     }
 
-    for (const wildcardTarget of this.wildcardPaths) {
-      copy.wildcardPaths.add(wildcardTarget);
-    }
+    for (const dep of this.indexedDependencies) copy.indexedDependencies.add(dep);
 
     for (const [normalized, partials] of this.partialWildcardKeys) {
       copy.partialWildcardKeys.set(normalized, new Set(partials));
@@ -229,6 +219,10 @@ export class DependencyGraph implements IDependencyGraph {
     }
 
     return Array.from(dependents);
+  }
+
+  [INDEXED_DEPENDENCIES](): Iterable<string> {
+    return this.indexedDependencies;
   }
 
   // Dynamic expansion for wildcards: replace full concrete bucket for all subscribers.
@@ -485,6 +479,7 @@ export class DependencyGraph implements IDependencyGraph {
     if (!targets) {
       targets = new Set<string>();
       this.staticReverseEdges.set(dep, targets);
+      if (dep.includes('[')) this.indexedDependencies.add(dep);
       if (dep.includes('[*]')) {
         const normalized = dep.replace(/\[\d+\]/g, '[*]');
         if (normalized !== dep) {
@@ -506,6 +501,7 @@ export class DependencyGraph implements IDependencyGraph {
     targets.delete(target);
     if (targets.size === 0) {
       this.staticReverseEdges.delete(dep);
+      this.indexedDependencies.delete(dep);
       if (dep.includes('[*]')) {
         const normalized = dep.replace(/\[\d+\]/g, '[*]');
         if (normalized !== dep) {

@@ -1,4 +1,4 @@
-import { HiddenValueBehavior } from '@welltaut/core';
+import { HiddenValueBehavior, PrecisionMode } from '@welltaut/core';
 import { describe, it, expect } from 'vitest';
 
 import {
@@ -52,7 +52,7 @@ describe('SchemaTransform', () => {
       });
 
       // UI schema should be preserved
-      expect(result.uiSchema.fields.Price!.ui).toBeDefined();
+      expect(result.uiSchema.fields.Price?.ui).toBeDefined();
     });
 
     it('should transform multiple fields', () => {
@@ -68,7 +68,7 @@ describe('SchemaTransform', () => {
       const result = transform.transform(authoring);
 
       expect(Object.keys(result.coreSchema)).toHaveLength(3);
-      expect(result.coreSchema.Total!.rule).toBe('Price * Tax');
+      expect(result.coreSchema.Total?.rule).toBe('Price * Tax');
     });
 
     it('should preserve precision in core schema', () => {
@@ -81,7 +81,7 @@ describe('SchemaTransform', () => {
 
       const result = transform.transform(authoring);
 
-      expect(result.coreSchema.Price!.precision).toBe('DECIMAL');
+      expect(result.coreSchema.Price?.precision).toBe(PrecisionMode.Decimal);
     });
   });
 

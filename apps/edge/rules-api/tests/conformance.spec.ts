@@ -7,6 +7,7 @@ import {
   type AuthoringSchema,
   type EngineValue,
   type EvalError,
+  type ExportedEngineState,
 } from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
@@ -75,17 +76,20 @@ async function evaluateWithCore(testCase: InvoiceConformanceCase) {
 
 describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
   it('evaluates monetary inputs from a migrated sparse v0.1.0 snapshot', async () => {
-    const { legacy, schema, migrated, invoiceDate, expectedTotals } = loadMigratedInvoiceFixture();
+    const { legacy, schema, migrated, invoiceDate, expectedValues } = loadMigratedInvoiceFixture();
     const engine = new WtEngine(createConformanceEngineOptions());
     const validation = new WtValidation(engine);
     try {
       engine.compile(schema);
       engine.importState(migrated);
       const restored = engine.exportState();
-      expect(restored.rowKeys).toEqual(legacy.rowKeys);
+      expect(restored).toEqual({
+        ...legacy,
+        schemaVersion: schema.version,
+        values: expectedValues,
+      });
       expect(restored.values['items[2].adjustments[1].amount']).toBe('10.5');
       expect(restored.values['adjustmentsTotal']).toBe('12.5');
-      expect(pickConformanceValues(restored.values)).toEqual(expectedTotals);
       expect((await validation.getValidationSummary()).ready).toBe(true);
 
       const items = engine.getCollectionRows('items').map(({ index }) => ({
@@ -107,8 +111,24 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
         }),
       });
       expect(response.status).toBe(HttpStatus.Ok);
-      const body = (await response.json()) as { values: Record<string, EngineValue> };
-      expect(pickConformanceValues(body.values)).toEqual(expectedTotals);
+      const body = (await response.json()) as {
+        values: Record<string, EngineValue>;
+        state: ExportedEngineState;
+      };
+      expect(body.state.values).toEqual(body.values);
+      expect(body.state.errors).toEqual({});
+      expect(pickConformanceValues(body.values)).toEqual(pickConformanceValues(expectedValues));
+      // The stateless endpoint allocates dense rows in request order.
+      const rows = engine.getCollectionRows('items');
+      expect(body.state.rowKeys?.items).toHaveLength(rows.length);
+      for (const [position, row] of rows.entries()) {
+        expect(body.state.rowKeys?.items?.[position]?.index).toBe(position);
+        for (const field of ['quantity', 'unitPrice', 'lineTotal']) {
+          expect(body.values[`items[${position}].${field}`]).toBe(
+            expectedValues[`items[${row.index}].${field}`],
+          );
+        }
+      }
     } finally {
       validation.destroy();
       engine.destroy();

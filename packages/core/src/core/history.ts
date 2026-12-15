@@ -13,7 +13,11 @@ import { collectAllPresentCollectionIndices } from './state-io';
 import { cloneNode, setOwnProperty, valuesEqual } from './transaction';
 
 type ValueDelta = readonly (readonly [path: string, node: ValueNode | undefined])[];
-type Checkpoint = { readonly state: ExportedEngineState } | { readonly delta: ValueDelta };
+type FullCheckpoint = {
+  readonly state: ExportedEngineState;
+  readonly runtimeSchema?: Readonly<WtSchema>;
+};
+type Checkpoint = FullCheckpoint | { readonly delta: ValueDelta };
 
 function applyDelta(state: ExportedEngineState, delta: ValueDelta): void {
   for (const [path, node] of delta) {
@@ -34,6 +38,11 @@ function lastFullCheckpointIndex(stack: readonly Checkpoint[]): number {
     if (checkpoint && 'state' in checkpoint) return index;
   }
   return -1;
+}
+
+function checkpointSchema(stack: readonly Checkpoint[]): Readonly<WtSchema> | undefined {
+  const baseline = stack[lastFullCheckpointIndex(stack)];
+  return baseline && 'state' in baseline ? baseline.runtimeSchema : undefined;
 }
 
 function readCheckpoint(stack: readonly Checkpoint[]): ExportedEngineState | undefined {
@@ -141,8 +150,8 @@ export interface EngineHistoryOptions {
 }
 
 /**
- * Undo/redo stack with compact value deltas between full checkpoints. Restores through
- * `importState()`. Attach after `compile()` and detach when disposing the form.
+ * Undo/redo stack with compact value deltas between full runtime checkpoints. Attach after
+ * `compile()` and detach when disposing the form.
  */
 export class EngineHistory {
   private undoStack: Checkpoint[] = [];
@@ -162,12 +171,12 @@ export class EngineHistory {
   private suppressNextEmit = false;
   private manuallyAttached = false;
   private baselineCompileRevision: number | undefined;
-  private readonly host: EngineWithInternalHost[typeof ENGINE_INTERNAL_HOST] | undefined;
+  private host: EngineWithInternalHost[typeof ENGINE_INTERNAL_HOST] | undefined;
   private readonly maxDepth: number;
   private readonly autoCheckpoint: boolean;
 
   constructor(
-    private readonly engine: IWtEngine,
+    private engine: IWtEngine,
     options: EngineHistoryOptions = {},
   ) {
     this.host = (engine as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST];
@@ -213,8 +222,8 @@ export class EngineHistory {
       const current = this.engine.exportState();
       if (!this.isCurrentCompile() || latest?.schemaVersion !== current.schemaVersion) {
         this.resetBaseline(current);
-      } else if (latest && !this.restorableStatesEqual(latest, current)) {
-        this.pushCheckpoint({ state: current });
+      } else if (this.autoCheckpoint && latest && !this.restorableStatesEqual(latest, current)) {
+        this.pushCheckpoint(this.fullCheckpoint(current));
       }
       this.ensureEngineSubscription();
       this.refresh();
@@ -238,8 +247,18 @@ export class EngineHistory {
     );
   }
 
+  private fullCheckpoint(state = this.engine.exportState()): FullCheckpoint {
+    const runtimeSchema = this.host?.captureRuntimeSchema?.();
+    return runtimeSchema ? { state, runtimeSchema } : { state };
+  }
+
+  private runtimeSchemaChanged(): boolean {
+    const previous = checkpointSchema(this.undoStack);
+    return previous !== undefined && !valuesEqual(previous, this.host?.getReadonlySchema());
+  }
+
   private restorableStatesEqual(left: ExportedEngineState, right: ExportedEngineState): boolean {
-    if (left.version !== right.version) return false;
+    if (left.version !== right.version || this.runtimeSchemaChanged()) return false;
     // An import restores inputs and row identities. Calculations regenerate their values and errors.
     const schema = this.host?.getReadonlySchema() ?? this.engine.getSchema();
     if (!restorableRowsEqual(left, right, schema)) return false;
@@ -259,7 +278,7 @@ export class EngineHistory {
 
   private resetBaseline(state = this.engine.exportState()): void {
     this.baselineCompileRevision = this.host?.getCompileRevision();
-    this.undoStack = [{ state }];
+    this.undoStack = [this.fullCheckpoint(state)];
     this.redoStack = [];
   }
 
@@ -275,6 +294,16 @@ export class EngineHistory {
     const host = this.host;
     this.unsubLifecycle =
       host?.attachLifecycleObserver({
+        onAfterSilentCommit: (_cs, _resets, _writes, schemaChanged) => {
+          if (this.suppressNextEmit) {
+            this.suppressNextEmit = false;
+            return;
+          }
+          if (schemaChanged && this.runtimeSchemaChanged()) {
+            this.pushCheckpoint();
+            this.refresh();
+          }
+        },
         onBeforeEmit: (changeSet, _resetPaths, _unchangedWrites, valueOnly) => {
           // Capture from the committed blackboard before plugin and user observers receive ChangeSet.
           this.pendingDelta = valueOnly
@@ -313,7 +342,7 @@ export class EngineHistory {
         cs.deletedPaths.length > 0 ||
         Object.keys(cs.errors).length > 0;
 
-      if (!hasPayloadChanges) {
+      if (!hasPayloadChanges && !this.runtimeSchemaChanged()) {
         const previous = this.undoStack[lastFullCheckpointIndex(this.undoStack)];
         const rowKeys = previous && 'state' in previous ? previous.state.rowKeys : undefined;
         if (this.engine.exportCollectionRows) {
@@ -329,7 +358,7 @@ export class EngineHistory {
         if (areRowKeysEqual(nextState.rowKeys, rowKeys)) {
           return;
         }
-        this.pushCheckpoint({ state: nextState });
+        this.pushCheckpoint(this.fullCheckpoint(nextState));
         this.refresh();
         return;
       }
@@ -424,40 +453,90 @@ export class EngineHistory {
     return true;
   }
 
-  migrate(policy: MigrationPolicy): void {
+  migrate(policy: MigrationPolicy, recompile?: () => void): void {
+    if (!recompile) {
+      this.migrateCheckpoints(policy, this.isCurrentCompile());
+      return;
+    }
+    this.migrateToEngine(policy, () => {
+      recompile();
+      return this.engine;
+    });
+  }
+
+  /** @internal A framework may replace its owned engine during a synchronous recompile. */
+  migrateToEngine(policy: MigrationPolicy, recompile: () => IWtEngine): void {
+    const previous = this.engine;
+    const subscribed = this.unsubCompile !== null;
+    const manual = this.manuallyAttached;
+    this.detach();
+    try {
+      const next = recompile();
+      if (!next.isCompiled()) {
+        throw new WtProtocolError(
+          ErrorCode.EngineNotCompiled,
+          'Migration requires a compiled engine.',
+        );
+      }
+      // Distinct engines can have the same numeric compile revision.
+      if (next !== previous) this.baselineCompileRevision = undefined;
+      this.engine = next;
+      this.host = (next as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST];
+    } finally {
+      this.manuallyAttached = manual;
+      if (subscribed) this.ensureEngineSubscription();
+    }
+    this.migrateCheckpoints(policy, previous === this.engine && this.isCurrentCompile());
+  }
+
+  private migrateCheckpoints(policy: MigrationPolicy, sameCompile: boolean): void {
     if (policy.kind === MigrationPolicyKind.Clear) {
       this.clear();
       return;
     }
-    const transform = policy.transform;
     let state: ExportedEngineState | undefined;
-    const materialize = (checkpoint: Checkpoint): ExportedEngineState => {
-      if ('state' in checkpoint) state = copyStateRecords(checkpoint.state);
-      else if (state) applyDelta(state, checkpoint.delta);
+    let schema: Readonly<WtSchema> | undefined;
+    const materialize = (checkpoint: Checkpoint): FullCheckpoint => {
+      if ('state' in checkpoint) {
+        state = copyStateRecords(checkpoint.state);
+        schema = sameCompile ? checkpoint.runtimeSchema : undefined;
+      } else if (state) applyDelta(state, checkpoint.delta);
       if (!state) throw new Error('History delta is missing a baseline checkpoint');
-      return structuredClone(state);
+      const snapshot = copyStateRecords(state);
+      return schema ? { state: snapshot, runtimeSchema: schema } : { state: snapshot };
     };
-    const nextUndo = this.undoStack.map((checkpoint) => ({
-      state: copyStateRecords(transform(materialize(checkpoint))),
-    }));
-    const nextRedo = [...this.redoStack]
-      .reverse()
-      .map(materialize)
-      .reverse()
-      .map((checkpoint) => ({ state: copyStateRecords(transform(checkpoint)) }));
+    const migrate = (checkpoint: FullCheckpoint): FullCheckpoint => {
+      const { state: original, runtimeSchema } = checkpoint;
+      const transformed = copyStateRecords(policy.transform(structuredClone(original)));
+      // A value-only transform on the same compilation keeps the declarations at each step.
+      if (
+        runtimeSchema &&
+        original.schemaVersion === transformed.schemaVersion &&
+        restorableRowsEqual(original, transformed, runtimeSchema)
+      ) {
+        return { state: transformed, runtimeSchema };
+      }
+      return { state: transformed };
+    };
+    const nextUndo = this.undoStack.map((checkpoint) => migrate(materialize(checkpoint)));
+    const nextRedo = [...this.redoStack].reverse().map(materialize).reverse().map(migrate);
     const tip = nextUndo.at(-1)?.state;
     const live =
       tip &&
       this.engine.isCompiled() &&
-      !this.isCurrentCompile() &&
+      !sameCompile &&
       tip.schemaVersion === this.engine.getSchemaVersion()
         ? this.engine.exportState()
         : undefined;
     this.undoStack = nextUndo;
-    this.redoStack = nextRedo;
     this.baselineCompileRevision = this.host?.getCompileRevision();
     // A detached recompile can leave a live value beyond the migrated checkpoint.
-    if (live && tip && !this.restorableStatesEqual(tip, live)) this.pushCheckpoint({ state: live });
+    if (live && tip) {
+      if (!this.restorableStatesEqual(tip, live)) {
+        this.pushCheckpoint(this.fullCheckpoint(live));
+      } else this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(tip);
+    }
+    this.redoStack = nextRedo;
     this.refresh();
   }
 
@@ -478,7 +557,7 @@ export class EngineHistory {
     };
   }
 
-  private pushCheckpoint(checkpoint: Checkpoint = { state: this.engine.exportState() }): void {
+  private pushCheckpoint(checkpoint: Checkpoint = this.fullCheckpoint()): void {
     this.undoStack.push(checkpoint);
     if (this.undoStack.length > this.maxDepth + 1) {
       const baseline = this.undoStack.shift();
@@ -523,7 +602,18 @@ export class EngineHistory {
     this.assertVersion(state);
     this.suppressNextEmit = true;
     try {
-      this.engine.importState(state, { applyDefaults: false });
+      const options = { applyDefaults: false };
+      if (this.host?.restoreHistoryCheckpoint) {
+        const schema = checkpointSchema(this.undoStack);
+        const tip = this.undoStack.at(-1);
+        this.host.restoreHistoryCheckpoint(state, schema, options);
+        // A migrated state acquires the new declarations only once its rows have been materialized.
+        if (!schema && tip && 'state' in tip && this.undoStack.at(-1) === tip) {
+          this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(state);
+        }
+      } else {
+        this.engine.importState(state, options);
+      }
     } finally {
       this.suppressNextEmit = false;
     }

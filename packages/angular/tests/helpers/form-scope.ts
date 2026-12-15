@@ -57,6 +57,11 @@ export function createFormScope(extraProviders: StaticProvider[] = []) {
     injector,
     engineService,
     formService,
+    requireField(path: string) {
+      const field = formService.getField(path);
+      if (!field) throw new Error(`Expected a form field at ${path}`);
+      return field;
+    },
     destroyRef,
     destroy: () => {
       destroyRefCallbacks();

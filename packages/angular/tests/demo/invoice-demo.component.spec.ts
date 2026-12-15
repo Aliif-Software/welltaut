@@ -114,7 +114,7 @@ describe('Invoice workflow & WtFieldRegistryService integration', () => {
     const scope = createInvoiceFormScope();
 
     expect(scope.engineService.isFieldVisible('discountRate')).toBe(false);
-    expect(scope.formService.getField('discountRate')!().hidden()).toBe(true);
+    expect(scope.requireField('discountRate')().hidden()).toBe(true);
 
     scope.engineService.appendItem('items', {
       description: 'Consulting',
@@ -123,12 +123,12 @@ describe('Invoice workflow & WtFieldRegistryService integration', () => {
     });
     expect(scope.engineService.getValue('subtotal')).toBe(1000);
     expect(scope.engineService.isFieldVisible('discountRate')).toBe(false);
-    expect(scope.formService.getField('discountRate')!().hidden()).toBe(true);
+    expect(scope.requireField('discountRate')().hidden()).toBe(true);
 
-    scope.formService.getField('items[0].quantity')!().value.set(11);
+    scope.requireField('items[0].quantity')().value.set(11);
     expect(scope.engineService.getValue('subtotal')).toBe(1100);
     expect(scope.engineService.isFieldVisible('discountRate')).toBe(true);
-    expect(scope.formService.getField('discountRate')!().hidden()).toBe(false);
+    expect(scope.requireField('discountRate')().hidden()).toBe(false);
 
     scope.destroy();
   });
@@ -150,7 +150,7 @@ describe('Invoice workflow & WtFieldRegistryService integration', () => {
     expect(scope.engineService.getValue('itemCount')).toBe(2);
     expect(scope.engineService.getValue('subtotal')).toBe(2000);
 
-    scope.formService.getField('discountRate')!().value.set(0.1);
+    scope.requireField('discountRate')().value.set(0.1);
     expect(scope.engineService.getValue('discountAmount')).toBe(200);
     expect(scope.engineService.getValue('taxableAmount')).toBe(1800);
     expect(scope.engineService.getValue('taxAmount')).toBe(144);

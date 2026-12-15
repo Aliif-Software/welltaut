@@ -722,12 +722,15 @@ describe('WtEngine', () => {
         Price: { value: 100, validations: [{ rule: 'value >= 0', message: 'Must be positive' }] },
       });
 
-      const schema = engine.getSchema();
-      schema['Price']!.value = 999;
-      schema['Price']!.validations![0]!.message = 'Mutated externally';
+      const price = engine.getSchema().Price;
+      const validation = price?.validations?.[0];
+      if (!price || !validation) throw new Error('Expected a validated Price field');
+      price.value = 999;
+      validation.message = 'Mutated externally';
 
-      expect(engine.getSchema()['Price']!.value).toBe(100);
-      expect(engine.getSchema()['Price']!.validations![0]!.message).toBe('Must be positive');
+      const original = engine.getSchema().Price;
+      expect(original?.value).toBe(100);
+      expect(original?.validations?.[0]?.message).toBe('Must be positive');
       expect(engine.getBlackboard().get('Price')).toEqual({ kind: 'value', value: 100 });
     });
 

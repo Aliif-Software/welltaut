@@ -15,7 +15,7 @@ export interface UseWtHistoryResult {
   undo(): boolean;
   redo(): boolean;
   clear(): void;
-  migrate(policy: MigrationPolicy): void;
+  migrate(policy: MigrationPolicy, recompile?: () => void): void;
 }
 
 const EMPTY_HISTORY_SNAPSHOT: HistorySnapshot = Object.freeze({
@@ -60,6 +60,9 @@ export function useWtHistory(engine?: WtEngine): UseWtHistoryResult {
     undo: useCallback(() => history.undo(), [history]),
     redo: useCallback(() => history.redo(), [history]),
     clear: useCallback(() => history.clear(), [history]),
-    migrate: useCallback((policy: MigrationPolicy) => history.migrate(policy), [history]),
+    migrate: useCallback(
+      (policy: MigrationPolicy, recompile?: () => void) => history.migrate(policy, recompile),
+      [history],
+    ),
   };
 }

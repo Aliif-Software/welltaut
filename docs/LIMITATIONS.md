@@ -19,12 +19,13 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 ## State Export, Import, and History
 
 - **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
-- **Collection Rehydration:** `importState()` expands collection rows up to the highest snapshot index, prunes absent rows, and preserves sparse indices.
+- **Collection Rehydration:** `importState()` materializes the saved rows, prunes absent rows and preserves sparse indices. Row diagnostics use the saved key of the innermost collection.
 - **Collection Bounds:** `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()` enforce `EngineLimit.MaxCollectionRows` (`100_000`), `MaxTotalCollectionRows` (`100_000`), and `MaxCollectionIndex` (`1_000_000`), throwing `ErrorCode.CollectionLimitExceeded` with rollback. Configure tighter `EngineOptions` bounds on untrusted endpoints.
 - **Undo/Redo:** `EngineHistory` records compact deltas for value-only commits and keeps full
-  snapshots for structural edits and manual checkpoints. Undo and redo still use `importState()`
-  to restore the target state. After a schema version change, call `history.migrate()` with an
-  explicit policy. Undo and redo reject history whose version differs from the compiled schema.
+  snapshots for structural edits and manual checkpoints. Runtime declarations are private to
+  history. Compile the equivalent schema before loading a version 1 state export into a fresh
+  engine. To preserve subscribed history, pass a synchronous compile callback to
+  `history.migrate(policy, recompile)`. Undo and redo reject history whose version differs from the compiled schema.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 - **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
 

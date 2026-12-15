@@ -13,6 +13,8 @@ import {
   indexedArrayBase,
   indexedDependencySource,
   isRuntimeScopedBinding,
+  invalidParentAlias,
+  PARENT_DEPENDENCY,
   resolveDependencyInSchema,
 } from '../core/schema-validator';
 import {
@@ -314,7 +316,7 @@ function lintExpressionDependencies(params: {
     recordDependency(allDeps, referenced, resolvedDep);
     const source = indexedDependencySource(resolvedDep, schema);
     if (source !== undefined) recordDependency(allDeps, referenced, source);
-    if (!resolvesDependency(resolvedDep, schema, fieldPaths)) {
+    if (invalidParentAlias(dep) || !resolvesDependency(resolvedDep, schema, fieldPaths)) {
       issues.push({
         severity: 'error',
         code: SchemaLintCode.UndefinedDependency,
@@ -519,13 +521,11 @@ function resolveItemSchemaDep(params: {
   readonly fieldPaths: Set<string>;
 }): string | null {
   const { dep, collectionPath, itemSchema, ancestorSchemas, rootSchema, fieldPaths } = params;
-  const parentMatch = dep.match(/^\$parent(\d*)\.(.+)$/);
+  if (invalidParentAlias(dep)) return null;
+  const parentMatch = dep.match(PARENT_DEPENDENCY);
   if (parentMatch?.[2]) {
     const level = parentMatch[1] ? Number(parentMatch[1]) : 1;
-    const ancestor =
-      level === 0
-        ? { prefix: `${collectionPath}[*]`, fields: itemSchema }
-        : ancestorSchemas[ancestorSchemas.length - level];
+    const ancestor = ancestorSchemas[ancestorSchemas.length - level];
     const tail = parentMatch[2];
     if (!ancestor) return resolvesDependency(tail, rootSchema, fieldPaths) ? tail : null;
     if (resolveDependencyInSchema(tail, ancestor.fields)) {
@@ -726,14 +726,15 @@ function lintValidations(
   for (let index = 0; index < field.validations.length; index += 1) {
     const v = field.validations[index];
     if (!v) continue;
+    const trimmed = v.rule.trim();
     if (
-      v.rule === ValidationRuleName.Required ||
-      v.rule === ValidationRuleName.RequiredTrue ||
-      v.rule === ValidationRuleName.Email
+      trimmed === ValidationRuleName.Required ||
+      trimmed === ValidationRuleName.RequiredTrue ||
+      trimmed === ValidationRuleName.Email
     ) {
       continue;
     }
-    if (v.rule.trim() === '') {
+    if (trimmed === '') {
       issues.push({
         severity: 'error',
         code: SchemaLintCode.EmptyValidation,
@@ -754,6 +755,15 @@ function lintValidations(
       lintImpureCalls(parseResult.node, path, `Validation rule #${index + 1}`, registry, issues);
       for (const dep of extractDependencies(parseResult.node)) {
         if (isRuntimeScopedBinding(dep)) continue;
+        if (invalidParentAlias(dep)) {
+          issues.push({
+            severity: 'error',
+            code: SchemaLintCode.UndefinedDependency,
+            path,
+            message: `Invalid parent alias "${dep}" in validation at "${path}"`,
+          });
+          continue;
+        }
         if (dep === 'value' && !Object.hasOwn(schema, 'value')) continue;
         const resolved = resolveScopedDep
           ? resolveScopedDep(dep)

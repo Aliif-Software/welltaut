@@ -104,7 +104,7 @@ export function WtField({
   const rawEngine = engineProp ? engineProp.engine : engineCtx?.engine;
   const validation = engineProp ? engineProp.validation : engineCtx?.validation;
   const resolveUiField = engineProp ? engineProp.resolveUiField : engineCtx?.resolveUiField;
-  if (!rawEngine || !resolveUiField) {
+  if (!rawEngine || !resolveUiField || !validation) {
     throw new Error(
       `WtField at "${path}" requires either an engine prop or an enclosing <WtForm>.`,
     );
@@ -138,16 +138,13 @@ export function WtField({
     ...option,
     label: textResolver?.option?.(option.value, option.label, path) ?? option.label,
   }));
-  const isRequired =
-    uiField?.validations?.some((v) => {
-      const ruleName = v.rule.trim();
-      if (type === 'checkbox') {
-        return ruleName === ValidationRuleName.RequiredTrue;
-      }
-      return (
-        ruleName === ValidationRuleName.Required || ruleName === ValidationRuleName.RequiredTrue
-      );
-    }) ?? false;
+  const getRequired = useCallback(
+    () =>
+      validation.hasValidationRule(path, ValidationRuleName.RequiredTrue) ||
+      (type !== 'checkbox' && validation.hasValidationRule(path, ValidationRuleName.Required)),
+    [validation, path, type],
+  );
+  const isRequired = useSyncExternalStore(subscribeToField, getRequired, getRequired);
 
   const field = useWtField(rawEngine, path, validation);
   const onDraftChange = useCallback(

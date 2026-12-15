@@ -18,7 +18,7 @@ import {
   TimeZone,
   ValidationResult,
 } from '@welltaut/core';
-import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
+import { assert, describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 
 import { createWtNumericEditor } from '../../src/numeric-editor';
 import {
@@ -215,11 +215,11 @@ describe('WtEngineService', () => {
     expect(explanation?.rule).toBe('a + b');
 
     const exported = service.exportState();
-    expect(exported).not.toBeNull();
+    assert.isOk(exported);
 
     const restored = new WtEngineService();
     restored.compile(schema);
-    restored.importState(exported!);
+    restored.importState(exported);
 
     expect(restored.getValue('a')).toBe(30);
     expect(restored.getValue('sum')).toBe(50);
@@ -317,7 +317,8 @@ describe('WtEngineService', () => {
     expect(service.rowKeyAt('items', 2)).toBe(third);
     expect(service.fieldPathForRowKey('items', third as string, 'name')).toBe('items[2].name');
 
-    const exported = service.exportState()!;
+    const exported = service.exportState();
+    assert.isOk(exported);
     service.appendItem('items', { name: 'fourth' });
     service.importState(exported);
     expect(service.collectionRowKeys('items')()).toEqual([third]);
@@ -326,7 +327,8 @@ describe('WtEngineService', () => {
 
   it('should update validations signal when async validation settles without emitting changes$', async () => {
     service.compile({ username: { value: 'taken' } });
-    const validation = service.getValidation()!;
+    const validation = service.getValidation();
+    assert.isOk(validation);
     const asyncValidation = new AsyncValidationService(validation, { debounceMs: 1 });
     asyncValidation.registerAsyncValidator('username', async () => ({
       path: 'username',
@@ -460,7 +462,8 @@ describe('WtEngineService', () => {
     expect(service.collectionIndices('items')).toEqual([1]);
 
     // Importing identical values with different rowKeys still updates cached signal
-    const snapshot = service.exportState()!;
+    const snapshot = service.exportState();
+    assert.isOk(snapshot);
     service.importState({
       ...snapshot,
       rowKeys: { items: [{ key: 'items#42', index: 1 }] },
@@ -620,7 +623,9 @@ describe('WtEngineService', () => {
     expect(downstreamRuns).toBe(2);
 
     // Async validation settlement on target updates selectFieldSlice reactively
-    const asyncValidation = new AsyncValidationService(service.getValidation()!, { debounceMs: 1 });
+    const validation = service.getValidation();
+    assert.isOk(validation);
+    const asyncValidation = new AsyncValidationService(validation, { debounceMs: 1 });
     asyncValidation.registerAsyncValidator('target', async () => ({
       path: 'target',
       valid: false,

@@ -1,7 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { CommandOrigin, CommandType, ErrorCode, MigrationPolicyKind } from '../src/constants';
+import {
+  CommandOrigin,
+  CommandType,
+  ErrorCode,
+  FieldMetadataKey,
+  MigrationPolicyKind,
+} from '../src/constants';
 import { WtEngine } from '../src/core/engine';
+import { getEngineInternalHost } from '../src/core/engine-internal';
 import { EngineHistory } from '../src/core/history';
 import {
   applyMigrations,
@@ -11,6 +18,7 @@ import {
 } from '../src/core/migration';
 import { HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 import { existingCollectionIndices } from '../src/core/state-io';
+import { WtValidation } from '../src/validation/wt-validation';
 
 describe('EngineHistory', () => {
   let engine: WtEngine;
@@ -30,6 +38,376 @@ describe('EngineHistory', () => {
   afterEach(() => {
     history.detach();
     engine.destroy();
+  });
+
+  it('keeps nested wildcard arrays and the first failing row in numeric order through replacement and replay', () => {
+    engine.compile({
+      groups: {
+        collection: {
+          itemSchema: {
+            items: { collection: { itemSchema: { price: {}, line: { rule: '1 / price' } } } },
+          },
+        },
+      },
+      prices: { rule: 'groups[*].items[*].price' },
+      total: { rule: 'SUM(groups[*].items[*].line)' },
+    });
+    engine.appendItem('groups');
+    engine.appendItem('groups');
+    const first = 'groups[0].items';
+    const second = 'groups[1].items';
+    engine.appendItem(first, { price: 1 });
+    engine.appendItem(second, { price: 2 });
+    const before = engine.exportState();
+    const replace = (price: number) =>
+      engine.batch(() => {
+        engine.removeItem(first, 0);
+        engine.appendItem(first, { price });
+      });
+    replace(3);
+    expect(engine.exportState().values.prices).toEqual([3, 2]);
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState()).toEqual(before);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values.prices).toEqual([3, 2]);
+
+    engine.dispatch({ type: CommandType.SetValue, path: 'groups[1].items[0].price', payload: 0 });
+    replace(0);
+    const bothFailed = engine.exportState();
+    expect(bothFailed.errors.total?.dependencyPath).toBe('groups[0].items[0].line');
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().errors.total?.dependencyPath).toBe('groups[1].items[0].line');
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState()).toEqual(bothFailed);
+  });
+
+  it('does not reuse deleted inputs or diagnostics when a batch replaces a row at its old index', () => {
+    const validation = new WtValidation(engine);
+    const price = 'rows[0].price';
+    const note = 'rows[0].note';
+    const extra = 'rows[0].extra';
+    engine.compile({
+      rows: {
+        collection: {
+          itemSchema: {
+            price: {
+              precision: PrecisionMode.Decimal,
+              validations: [{ rule: 'value > 0', message: 'Missing price' }],
+            },
+            note: { value: 'new' },
+            extra: {},
+            line: { rule: 'price * 2' },
+          },
+        },
+      },
+      total: { rule: 'SUM(rows[*].line)' },
+    });
+    engine.appendItem('rows', { price: '7.25', note: 'old' });
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: note,
+      payload: { visibility: { rule: '1 / 0 == 1', onHide: HiddenValueBehavior.Preserve } },
+    });
+    engine.dispatch({ type: CommandType.PatchMetadata, path: extra, payload: { rule: '1 / 0' } });
+    const original = engine.exportState();
+    const commands = [
+      { type: CommandType.RemoveItem, path: 'rows', index: 0 },
+      { type: CommandType.AppendItem, path: 'rows' },
+    ] as const;
+    const preview = engine.preview([...commands]);
+    expect(engine.exportState()).toEqual(original);
+    const change = engine.execute([...commands]);
+    const replacement = engine.exportState();
+    const key = engine.getCollectionRowKey('rows', 0);
+    expect(key).not.toBe(original.rowKeys?.rows?.[0]?.key);
+    for (const result of [preview, change]) {
+      expect(result.deletedPaths).toEqual(expect.arrayContaining([price, extra]));
+      expect(result.changes).toEqual({ [note]: 'new' });
+      expect(result.visibilityErrorChanges?.[note]).toBeNull();
+      expect(result.errors['rows[0].line']?.rowKey).toBe(key);
+    }
+    expect(engine.getVisibilityError(note)).toBeUndefined();
+    expect(validation.validateField(price).valid).toBe(false);
+    expect(replacement.values).toEqual({ [note]: 'new' });
+    expect(replacement.errors[extra]).toBeUndefined();
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState()).toEqual(original);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState()).toEqual(replacement);
+    const restored = new WtEngine();
+    restored.compile(engine.getSchema());
+    restored.importState(replacement, { applyDefaults: false });
+    expect(restored.exportState()).toEqual(replacement);
+    restored.destroy();
+  });
+
+  it('restores patched row calculations and validators together on undo', async () => {
+    const validation = new WtValidation(engine);
+    engine.compile({
+      rows: {
+        collection: {
+          itemSchema: {
+            price: { value: '5', precision: PrecisionMode.Decimal },
+            line: { rule: 'price * 2' },
+          },
+        },
+      },
+      total: { rule: 'SUM(rows[*].line)' },
+    });
+    engine.appendItem('rows');
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'rows[0].price',
+      payload: { validations: [{ rule: 'value < 4', message: 'Over the limit' }] },
+    });
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'rows[0].line',
+      payload: { rule: 'price * 3' },
+    });
+    const before = engine.exportState();
+    expect(before.values.total).toBe('15');
+    engine.removeItem('rows', 0);
+    expect(validation.getValidationStatus().ready).toBe(true);
+    const listener = vi.fn();
+    engine.subscribe(listener);
+    expect(history.undo()).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(engine.exportState()).toEqual(before);
+    expect(await validation.getValidationSummary()).toMatchObject({
+      ready: false,
+      errorsByPath: { 'rows[0].price': ['Over the limit'] },
+    });
+    expect(history.redo()).toBe(true);
+    expect(engine.getCollectionRows('rows')).toEqual([]);
+    expect(history.undo()).toBe(true);
+    engine.dispatch({ type: CommandType.SetValue, path: 'rows[0].price', payload: '3' });
+    expect(engine.exportState().values.total).toBe('9');
+    expect(validation.getValidationStatus().ready).toBe(true);
+  });
+
+  it('retains added fields and their Decimal defaults across delta eviction and row removal', () => {
+    history.detach();
+    engine.compile({ rows: { collection: { itemSchema: { name: { value: 'row' } } } } });
+    engine.appendItem('rows');
+    history = new EngineHistory(engine, { maxDepth: 2 });
+    history.attach();
+    const path = 'rows[0].fee';
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path,
+      payload: { precision: PrecisionMode.Decimal, value: '0' },
+    });
+    for (const payload of ['2', '7.25'])
+      engine.dispatch({ type: CommandType.SetValue, path, payload });
+    engine.removeItem('rows', 0);
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values[path]).toBe('7.25');
+    expect(engine.getSchema()[path]).toEqual({ precision: PrecisionMode.Decimal, value: '0' });
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values[path]).toBe('2');
+    expect(history.redo()).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect(engine.explain(path).exists).toBe(false);
+    expect(history.undo()).toBe(true);
+    engine.removeItem('rows', 0);
+    expect(engine.explain(path).exists).toBe(false);
+  });
+
+  it('owns nested fields patched before either row exists and replays their exact keys', () => {
+    engine.compile({
+      groups: {
+        collection: { itemSchema: { items: { collection: { itemSchema: { name: {} } } } } },
+      },
+    });
+    const path = 'groups[3].items[5].fee';
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path,
+      payload: { precision: PrecisionMode.Decimal, value: '7.25' },
+    });
+    const saved = engine.exportState();
+    expect(engine.getCollectionRowKey('groups[3].items', 5)).toBeDefined();
+    engine.removeItem('groups', 3);
+    expect(engine.getSchema()[path]).toBeUndefined();
+    expect(engine.getBlackboard().get(path)).toBeUndefined();
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState()).toEqual(saved);
+    expect(history.redo()).toBe(true);
+    expect(engine.getCollectionRows('groups[3].items')).toEqual([]);
+    expect(engine.getBlackboard().get(path)).toBeUndefined();
+  });
+
+  it('rolls back a sparse patch when its nested row exceeds the total row limit', () => {
+    const limited = new WtEngine({ maxTotalCollectionRows: 1 });
+    limited.compile({
+      groups: { collection: { itemSchema: { items: { collection: { itemSchema: {} } } } } },
+    });
+    const before = limited.getSchema();
+    expect(() =>
+      limited.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'groups[3].items[5].fee',
+        payload: { value: 1 },
+      }),
+    ).toThrow(expect.objectContaining({ code: ErrorCode.CollectionLimitExceeded }));
+    expect(limited.getSchema()).toEqual(before);
+    expect(limited.getCollectionRows('groups')).toEqual([]);
+    expect(limited.getCollectionRows('groups[3].items')).toEqual([]);
+    limited.destroy();
+  });
+
+  it('does not invent nested collection keys for ad-hoc bracketed fields on undo', () => {
+    engine.compile({ groups: { collection: { itemSchema: { name: {} } } } });
+    engine.appendItem('groups');
+    const path = 'groups[0].extra[0].fee';
+    engine.dispatch({ type: CommandType.PatchMetadata, path, payload: { value: '7.25' } });
+    const before = engine.exportState();
+    engine.removeItem('groups', 0);
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState()).toEqual(before);
+    expect(engine.getCollectionRows('groups[0].extra')).toEqual([]);
+  });
+
+  it('tracks silent and detached metadata changes without duplicate checkpoints', () => {
+    const validation = new WtValidation(engine);
+    const payload = { validations: [{ rule: 'value > 10', message: 'Too low' }] };
+    const patch = { type: CommandType.PatchMetadata, path: 'a', payload } as const;
+    engine.dispatch(patch);
+    engine.dispatch(patch);
+    expect(history.depth().undo).toBe(1);
+    expect(history.undo()).toBe(true);
+    expect(validation.getValidationStatus().ready).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect(validation.getValidationStatus().ready).toBe(false);
+    history.detach();
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'a',
+      payload: { validations: undefined },
+    });
+    const stop = history.subscribe(() => {});
+    expect(history.undo()).toBe(true);
+    expect(validation.getValidationStatus().ready).toBe(false);
+    stop();
+  });
+
+  it('snapshots observers for each field removed during history replay', () => {
+    engine.execute([
+      { type: CommandType.PatchMetadata, path: 'first', payload: { value: 1 } },
+      { type: CommandType.PatchMetadata, path: 'second', payload: { value: 2 } },
+    ]);
+    const host = getEngineInternalHost(engine);
+    const removed = vi.fn();
+    const added = vi.fn();
+    const stop = host.attachLifecycleObserver({
+      onFieldRemoved: () => {
+        stop();
+        detach();
+        host.attachLifecycleObserver({ onFieldRemoved: added });
+      },
+    });
+    const detach = host.attachLifecycleObserver({ onFieldRemoved: removed });
+    expect(history.undo()).toBe(true);
+    expect(removed).toHaveBeenCalledExactlyOnceWith('first');
+    expect(added).toHaveBeenCalledExactlyOnceWith('second');
+  });
+
+  it('rolls back schema, row bindings and validation when checkpoint replay throws', () => {
+    const e = new WtEngine();
+    const validation = new WtValidation(e);
+    let reject = false;
+    e.registerPlugin({
+      name: 'reject-import',
+      init: () => {},
+      onDestroy: () => {},
+      deriveCommands: () => {
+        if (reject) throw new Error('Rejected import');
+        return [];
+      },
+    });
+    e.compile({
+      rows: { collection: { itemSchema: { amount: { value: 1 } } } },
+      total: { rule: 'SUM(rows[*].amount)' },
+    });
+    const h = new EngineHistory(e);
+    h.attach();
+    e.appendItem('rows');
+    e.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'rows[0].extra',
+      payload: { value: 0, validations: [{ rule: 'value > 0', message: 'Invalid' }] },
+    });
+    e.removeItem('rows', 0);
+    const before = e.exportState();
+    const depth = h.depth();
+    reject = true;
+    expect(() => h.undo()).toThrow('Rejected import');
+    expect(h.depth()).toEqual(depth);
+    expect(e.exportState()).toEqual(before);
+    expect(e.explain('rows[0].extra').exists).toBe(false);
+    expect(validation.getValidationStatus().ready).toBe(true);
+    reject = false;
+    expect(h.undo()).toBe(true);
+    expect(validation.getValidationStatus().ready).toBe(false);
+    e.destroy();
+  });
+
+  it('binds nested calculation errors to restored keys before import and undo notifications', () => {
+    const validation = new WtValidation(engine);
+    engine.compile({
+      groups: {
+        collection: {
+          itemSchema: {
+            items: {
+              collection: {
+                itemSchema: {
+                  divisor: { value: 1 },
+                  result: { rule: '10 / divisor' },
+                  constant: { rule: '1 / 0' },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    const collection = 'groups[0].items';
+    engine.appendItem('groups');
+    engine.appendItem(collection, { divisor: 0 });
+    const saved = engine.exportState();
+    const key = engine.getCollectionRowKey(collection, 0);
+    expect(key).toBeDefined();
+    const checkErrors = (changes: ReturnType<WtEngine['importState']>) => {
+      expect(engine.getCollectionRowKey(collection, 0)).toBe(key);
+      for (const path of ['groups[0].items[0].result', 'groups[0].items[0].constant']) {
+        expect(engine.getBlackboard().get(path)).toMatchObject({
+          kind: 'error',
+          error: { rowKey: key },
+        });
+        expect(changes.errors[path]?.rowKey).toBe(key);
+        expect(
+          validation.getValidationStatus().issues.find((issue) => issue.path === path),
+        ).toMatchObject({
+          rowKey: key,
+          error: { rowKey: key },
+        });
+      }
+    };
+    engine.removeItem('groups', 0);
+    engine.appendItem('groups');
+    engine.appendItem(collection);
+    checkErrors(engine.importState(saved));
+    engine.removeItem('groups', 0);
+    checkErrors(engine.importState(saved));
+    engine.removeItem('groups', 0);
+    const commits: ReturnType<WtEngine['importState']>[] = [];
+    engine.subscribe((cs) => commits.push(cs));
+    expect(history.undo()).toBe(true);
+    expect(commits).toHaveLength(1);
+    const restored = commits[0];
+    if (!restored) throw new Error('Expected one history commit');
+    checkErrors(restored);
   });
 
   it('undoes and redoes value edits', () => {
@@ -117,6 +495,30 @@ describe('EngineHistory', () => {
     expect(e.getBlackboard().get('items[0].value')).toMatchObject({ value: 2 });
     history.detach();
     e.destroy();
+  });
+
+  it('preserves declarations and keeps tracking silent patches across a same-schema transform', () => {
+    const validation = new WtValidation(engine);
+    engine.dispatch({ type: CommandType.PatchMetadata, path: 'sum', payload: { rule: 'a * b' } });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 3 });
+    expect(history.undo()).toBe(true);
+    history.migrate({ kind: MigrationPolicyKind.Transform, transform: (state) => state });
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values.sum).toBe(6);
+    expect(history.undo()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.sum).toBe(3);
+    expect(history.redo()).toBe(true);
+    history.migrate({ kind: MigrationPolicyKind.Transform, transform: (state) => state });
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'a',
+      payload: { validations: [{ rule: 'value > 4', message: 'Too small' }] },
+    });
+    expect(validation.getValidationStatus().ready).toBe(false);
+    expect(history.undo()).toBe(true);
+    expect(validation.getValidationStatus().ready).toBe(true);
+    expect(engine.getSchema().sum?.rule).toBe('a * b');
   });
 
   it('keeps snapshots returned by a migration unchanged when rebasing later deltas', () => {
@@ -265,6 +667,120 @@ describe('EngineHistory', () => {
     expect(history.redo()).toBe(true);
     expect(engine.getBlackboard().get('b')).toEqual({ kind: 'value', value: 3 });
     unsubscribe();
+  });
+
+  it('uses the new schema for migrated checkpoints and subsequent metadata edits', () => {
+    engine.compile({ a: { value: 1 }, total: { rule: 'a * 2' } }, { schemaVersion: '1' });
+    engine.dispatch({ type: CommandType.PatchMetadata, path: 'total', payload: { rule: 'a * 3' } });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+    history.detach();
+    engine.compile({ a: { value: 2 }, total: { rule: 'a * 4' } }, { schemaVersion: '2' });
+    history.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...state, schemaVersion: '2' }),
+    });
+    const stop = history.subscribe(() => {});
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.total).toBe(4);
+    engine.dispatch({ type: CommandType.PatchMetadata, path: 'total', payload: { rule: 'a * 5' } });
+    expect(history.undo()).toBe(true);
+    expect(engine.getSchema().total?.rule).toBe('a * 4');
+    expect(engine.exportState().values.total).toBe(4);
+    stop();
+  });
+
+  it('keeps uncheckpointed edits and redo out of manual subscription resync', () => {
+    history.detach();
+    history = new EngineHistory(engine, { autoCheckpoint: false });
+    history.checkpoint();
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+    history.checkpoint();
+    expect(history.undo()).toBe(true);
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 3 });
+    const stop = history.subscribe(() => {});
+    expect(history.depth()).toEqual({ undo: 0, redo: 1 });
+    expect(engine.exportState().values.a).toBe(3);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values.a).toBe(2);
+    stop();
+  });
+
+  it('keeps both stacks and restores subscriptions after a failed migration compile', () => {
+    for (const payload of [2, 3])
+      engine.dispatch({ type: CommandType.SetValue, path: 'a', payload });
+    history.undo();
+    const before = history.getSnapshot();
+    expect(() =>
+      history.migrate({ kind: MigrationPolicyKind.Clear }, () => {
+        engine.compile({ bad: { rule: 'missing + 1' } });
+      }),
+    ).toThrow(ErrorCode.CompileUndefinedIdentifier);
+    expect(history.getSnapshot()).toBe(before);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values.a).toBe(3);
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 4 });
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.a).toBe(3);
+    engine.compile({ a: { value: 8 } });
+    expect(history.depth()).toEqual({ undo: 0, redo: 0 });
+  });
+
+  it('does not append untransformed live rows during a same-compilation migration', () => {
+    engine.compile({
+      items: { collection: { itemSchema: { price: { value: 1 } } } },
+      a: { value: 0 },
+    });
+    engine.appendItem('items');
+    for (const payload of [1, 2])
+      engine.dispatch({ type: CommandType.SetValue, path: 'a', payload });
+    history.undo();
+    const before = history.depth();
+    history.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => {
+        delete state.values['items[0].price'];
+        delete state.rowKeys;
+        return state;
+      },
+    });
+    expect(history.depth()).toEqual(before);
+    expect(history.redo()).toBe(true);
+    expect(engine.getCollectionRows('items')).toEqual([]);
+    expect(engine.exportState().values.a).toBe(2);
+    expect(history.undo()).toBe(true);
+    expect(engine.getCollectionRows('items')).toEqual([]);
+    expect(engine.exportState().values.a).toBe(1);
+  });
+
+  it('normalizes absent metadata before comparing history declarations', () => {
+    const field = { value: 1 };
+    Object.defineProperty(field, FieldMetadataKey.Rule, { value: undefined, enumerable: true });
+    engine.compile({ a: field });
+    expect(Object.hasOwn(engine.getSchema().a ?? {}, FieldMetadataKey.Rule)).toBe(false);
+    engine.dispatch({ type: CommandType.PatchMetadata, path: 'a', payload: { rule: undefined } });
+    expect(history.canUndo()).toBe(false);
+  });
+
+  it('restores root declarations from manual checkpoints', () => {
+    history.detach();
+    history = new EngineHistory(engine, { autoCheckpoint: false });
+    history.attach();
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'fee',
+      payload: { value: '7.25', precision: PrecisionMode.Decimal },
+    });
+    history.checkpoint();
+    engine.dispatch({ type: CommandType.PatchMetadata, path: 'fee', payload: { rule: 'a + b' } });
+    history.checkpoint();
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.fee).toBe('7.25');
+    expect(history.undo()).toBe(true);
+    expect(engine.explain('fee').exists).toBe(false);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values.fee).toBe('7.25');
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values.fee).toBe('3');
   });
 
   it('preserves migrated redo when only computed values or evaluation errors change', () => {
@@ -1023,7 +1539,7 @@ describe('applyMigrations', () => {
     e.destroy();
   });
 
-  it('notifies afterTransaction without recording duplicate EngineHistory checkpoints on metadata-only visibility flips', () => {
+  it('records one reversible checkpoint for a visibility-only metadata change', () => {
     const e = new WtEngine();
     const afterTransactionSpy = vi.fn();
     e.registerPlugin({
@@ -1053,9 +1569,12 @@ describe('applyMigrations', () => {
     });
     expect(cs.visibilityChanges).toEqual({ note: false });
     expect(afterTransactionSpy).toHaveBeenCalledTimes(1);
-    expect(exportStateSpy).not.toHaveBeenCalled();
-    expect(h.canUndo()).toBe(false);
-    expect(h.depth()).toEqual({ undo: 0, redo: 0 });
+    expect(exportStateSpy).toHaveBeenCalledTimes(1);
+    expect(h.depth()).toEqual({ undo: 1, redo: 0 });
+    expect(h.undo()).toBe(true);
+    expect(e.isFieldVisible('note')).toBe(true);
+    expect(h.redo()).toBe(true);
+    expect(e.isFieldVisible('note')).toBe(false);
 
     h.detach();
     e.destroy();

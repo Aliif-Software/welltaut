@@ -53,6 +53,8 @@ export type FieldDraftChange =
   | { readonly kind: 'edit'; readonly path: string }
   | {
       readonly kind: 'reset';
+      /** The compiled schema changed without a corresponding state emission. */
+      readonly schemaOnly?: true;
       readonly paths?: ReadonlySet<string>;
       readonly removedPaths?: readonly string[];
     };
@@ -222,7 +224,7 @@ export class WtValidation {
   private readonly editResetListeners = new Map<string, Set<() => void>>();
   private readonly statusListeners = new Set<() => void>();
   private statusRevision = 0;
-  private suppressStatusNotifications = false;
+  private suppressValidationNotifications = false;
   private disposed = false;
   private importedDraftReset = false;
   private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
@@ -258,7 +260,7 @@ export class WtValidation {
 
     this.detachObserver = this.host.attachLifecycleObserver({
       onCompile: (schema) => {
-        this.withoutStatusNotifications(() => this.asyncValidationSource?.cancelAllPending?.());
+        this.withoutValidationNotifications(() => this.asyncValidationSource?.cancelAllPending?.());
         this.fieldSliceCache.clear();
         this.hasPendingValidationChange = false;
         this.initializeValidationRules(schema);
@@ -280,6 +282,8 @@ export class WtValidation {
         }
       },
       onFieldDeclared: (declaredPath, rowPrefix) => {
+        // A scoped status can now resolve this field, even without a value or validators.
+        this.hasPendingValidationChange = true;
         const schema = this.host.getReadonlySchema();
         for (const [path, rules] of this.validationRules) {
           if (path === declaredPath || (rowPrefix !== undefined && !path.startsWith(rowPrefix)))
@@ -287,6 +291,33 @@ export class WtValidation {
           const field = schema[path];
           if (field && this.updateValidationDependenciesForField(path, field, schema, rules)) {
             this.pendingDirtyPaths.add(path);
+          }
+        }
+      },
+      getValidationIndexedDependencies: () => this.validationIndexedDependencies(),
+      captureNestedRollback: () => {
+        // Restoring the inner schema rebuilds the indexes. Keep the outer batch's queued work.
+        const changed = this.hasPendingValidationChange;
+        const dirty = [...this.pendingDirtyPaths];
+        const candidates = [...this.pendingCandidatePaths];
+        return () => {
+          this.hasPendingValidationChange = changed;
+          this.pendingDirtyPaths.clear();
+          this.pendingCandidatePaths.clear();
+          for (const path of dirty) this.pendingDirtyPaths.add(path);
+          for (const path of candidates) this.pendingCandidatePaths.add(path);
+        };
+      },
+      onPrecisionChanged: (paths) => {
+        for (const path of paths) {
+          if (!path.includes('[*]')) {
+            this.collectAffectedValidationPaths(path, this.pendingDirtyPaths);
+            continue;
+          }
+          const targets = this.validationWildcardReverseDeps.get(path.replace(/\[\d+\]/g, '[*]'));
+          if (!targets) continue;
+          for (const [target, patterns] of targets) {
+            if (patterns.has(path)) this.pendingDirtyPaths.add(target);
           }
         }
       },
@@ -313,6 +344,7 @@ export class WtValidation {
         }
       },
       onRollback: () => {
+        this.syncResultCache.clear();
         this.pendingDirtyPaths.clear();
         this.pendingCandidatePaths.clear();
         this.hasPendingValidationChange = false;
@@ -325,12 +357,12 @@ export class WtValidation {
         this.drafts.clear();
         this.importedDraftReset = true;
         this.hasPendingValidationChange ||= hadDrafts || hadResolvedResults || hadPending;
-        this.withoutStatusNotifications(() => source?.cancelAllPending?.());
+        this.withoutValidationNotifications(() => source?.cancelAllPending?.());
       },
       onBeforeEmit: (changeSet, resetPaths, unchangedWrites) => {
         this.hasPendingValidationChange = false;
         const { reset } = this.clearCommittedDrafts(changeSet, resetPaths, unchangedWrites);
-        this.withoutStatusNotifications(() =>
+        this.withoutValidationNotifications(() =>
           this.asyncValidationSource?.invalidateForChangeSet?.(changeSet),
         );
         this.refreshDirtyValidations(changeSet);
@@ -338,7 +370,8 @@ export class WtValidation {
         this.notifyValidationStatusListeners();
         if (reset) this.publishDraftChange(reset);
       },
-      onAfterSilentCommit: (changeSet, resetPaths, unchangedWrites) => {
+      onAfterSilentCommit: (changeSet, resetPaths, unchangedWrites, schemaChanged) => {
+        const restoredSchema = schemaChanged && this.importedDraftReset;
         const { reset, removedDraft } = this.clearCommittedDrafts(
           changeSet,
           resetPaths,
@@ -349,7 +382,8 @@ export class WtValidation {
           this.hasPendingValidationChange || removedDraft || refreshedCount > 0;
         this.hasPendingValidationChange = false;
         if (resultsChanged) this.notifyValidationListeners();
-        if (reset) this.publishDraftChange(reset);
+        else if (restoredSchema) this.notifyValidationStatusListeners();
+        if (reset) this.publishDraftChange(schemaChanged ? { ...reset, schemaOnly: true } : reset);
       },
       onDestroy: () => {
         this.disposeInternal();
@@ -363,33 +397,50 @@ export class WtValidation {
 
   /** Register a named pluggable validator (e.g. 'phone', 'iban', 'uuid'). */
   registerValidator(name: string, validate: CustomValidatorFn): void {
-    const key = name.trim();
-    if (!key) {
-      throw new WtProtocolError(ErrorCode.InvalidValidatorName, 'Validator name cannot be empty');
-    }
-    this.customValidators.set(key, validate);
-    if (this.engine.isCompiled() && !this.disposed) {
-      const schema = this.host.getReadonlySchema();
-      let affected = false;
-      for (const [path, field] of Object.entries(schema)) {
-        if (!field.validations?.some((v) => v.rule.trim() === key)) continue;
-        affected = true;
-        this.updateValidationRulesForPath(path, field, schema);
-        this.syncResultCache.delete(path);
-        const rules = this.validationRules.get(path);
-        if (rules && rules.length > 0 && !this.impureValidationPaths.has(path)) {
-          const result = this.computeSyncValidation(path, rules);
-          if (!this.impureValidationPaths.has(path)) {
-            this.syncResultCache.set(path, result);
-          }
-        }
+    this.registerValidators([[name, validate]]);
+  }
+
+  /** @internal Apply an adapter's validator replacements as one observable update. */
+  registerValidators(entries: readonly (readonly [string, CustomValidatorFn])[]): void {
+    if (entries.length === 0) return;
+    const replacements = new Map<string, CustomValidatorFn>();
+    for (const [name, validate] of entries) {
+      const key = name.trim();
+      if (!key) {
+        throw new WtProtocolError(ErrorCode.InvalidValidatorName, 'Validator name cannot be empty');
       }
-      if (affected) this.notifyValidationStatusListeners();
+      replacements.set(key, validate);
     }
+    if (!this.engine.isCompiled() || this.disposed) {
+      for (const [key, validate] of replacements) this.customValidators.set(key, validate);
+      return;
+    }
+    const schema = this.host.getReadonlySchema();
+    const previous = new Map<string, ValidationResult>();
+    for (const [path, field] of Object.entries(schema)) {
+      if (field.validations?.some((rule) => replacements.has(rule.rule.trim()))) {
+        previous.set(path, this.validateField(path));
+      }
+    }
+    for (const [key, validate] of replacements) this.customValidators.set(key, validate);
+    let changed = false;
+    for (const [path, before] of previous) {
+      const field = schema[path];
+      if (!field) continue;
+      this.updateValidationRulesForPath(path, field, schema);
+      this.syncResultCache.delete(path);
+      if (!validationResultEqual(before, this.validateField(path))) changed = true;
+    }
+    if (changed) this.notifyValidationListeners();
   }
 
   hasValidator(name: string): boolean {
     return this.customValidators.has(name.trim());
+  }
+
+  /** @internal Read live rule membership without cloning the schema or evaluating the field. */
+  hasValidationRule(path: string, name: string): boolean {
+    return this.validationRules.get(path)?.some((rule) => rule.rule.trim() === name) ?? false;
   }
 
   validateField(path: string): ValidationResult {
@@ -696,13 +747,13 @@ export class WtValidation {
     };
   }
 
-  private withoutStatusNotifications<T>(action: () => T): T {
-    const previous = this.suppressStatusNotifications;
-    this.suppressStatusNotifications = true;
+  private withoutValidationNotifications<T>(action: () => T): T {
+    const previous = this.suppressValidationNotifications;
+    this.suppressValidationNotifications = true;
     try {
       return action();
     } finally {
-      this.suppressStatusNotifications = previous;
+      this.suppressValidationNotifications = previous;
     }
   }
 
@@ -801,7 +852,7 @@ export class WtValidation {
 
   /** @internal Notifies status consumers without emitting a state ChangeSet. */
   notifyValidationStatusListeners(): void {
-    if (this.suppressStatusNotifications) return;
+    if (this.suppressValidationNotifications) return;
     this.statusRevision += 1;
     for (const listener of Array.from(this.statusListeners)) {
       try {
@@ -868,6 +919,8 @@ export class WtValidation {
 
   /** Pushes merged validation results to subscribers without emitting a state ChangeSet (I5). */
   notifyValidationListeners(notifyStatus = true): void {
+    // Engine commits publish one merged snapshot after async invalidation and sync refresh.
+    if (this.suppressValidationNotifications) return;
     this.runValidations();
     if (notifyStatus) this.notifyValidationStatusListeners();
   }
@@ -884,7 +937,7 @@ export class WtValidation {
     const asyncSource = this.asyncValidationSource;
     this.asyncValidationSource = null;
     try {
-      this.withoutStatusNotifications(() => {
+      this.withoutValidationNotifications(() => {
         if (asyncSource?.destroy) asyncSource.destroy();
         else asyncSource?.cancelAllPending?.();
       });
@@ -950,7 +1003,7 @@ export class WtValidation {
     for (const [path, field] of Object.entries(schema)) {
       this.updateValidationRulesForPath(path, field, schema);
     }
-    if (this.engine.isCompiled()) {
+    if (this.engine.isCompiled() && !this.engine.isInTransaction()) {
       for (const [path, rules] of this.validationRules) {
         if (this.impureValidationPaths.has(path)) continue;
         const result = this.computeSyncValidation(path, rules);
@@ -1064,6 +1117,15 @@ export class WtValidation {
     this.validationDepsByTarget.set(path, dependencies);
     for (const dep of dependencies) this.addValidationReverseDep(path, dep);
     return true;
+  }
+
+  private *validationIndexedDependencies(): Iterable<string> {
+    for (const dep of this.validationReverseDeps.keys()) {
+      if (dep.includes('[')) yield dep;
+    }
+    for (const targets of this.validationWildcardReverseDeps.values()) {
+      for (const patterns of targets.values()) yield* patterns.keys();
+    }
   }
 
   private addValidationReverseDep(targetPath: string, dep: string): void {

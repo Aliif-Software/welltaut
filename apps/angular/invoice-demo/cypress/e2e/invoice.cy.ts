@@ -40,6 +40,15 @@ describe('Invoice Demo', () => {
       cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".lineTotal"]').should('contain', '200');
     });
 
+    it('preserves cents beyond the safe integer range in the summary', () => {
+      cy.get('[data-wt-action="add-item"]').click();
+      cy.get('[data-wt-field$=".description"]').clear().type('Consulting');
+      cy.get('[data-wt-field$=".quantity"]').clear().type('1');
+      cy.get('[data-wt-field$=".unitPrice"]').clear().type('9007199254740993.005').blur();
+      cy.get('[data-wt-field$=".unitPrice"]').should('have.value', '9007199254740993.005');
+      cy.contains('Subtotal').siblings().should('contain', '9,007,199,254,740,993.01');
+    });
+
     it('updates the order summary subtotal', () => {
       cy.get('[data-wt-action="add-item"]').click();
       cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".description"]').clear().type('Consulting');

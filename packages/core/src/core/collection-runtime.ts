@@ -121,7 +121,6 @@ export function executeAppendCollectionItem(
   schema: WtSchema,
   compiledFields: Map<string, CompiledField>,
   dependencyGraph: DependencyGraph,
-  blackboard: IBlackboard,
   transactionCoordinator: TransactionCoordinator,
   compileField: (path: string, field: WtField, initialValueOverride?: EngineValue) => void,
   recomputeField: (path: string) => void,
@@ -200,7 +199,8 @@ export function executeAppendCollectionItem(
   }
 
   for (const path of newPaths) {
-    const node = transactionCoordinator.getPendingNode(path) ?? blackboard.get(path);
+    // The committed path may still belong to a row removed earlier in this batch.
+    const node = transactionCoordinator.getPendingNode(path);
     if (node) {
       transactionCoordinator.stageNode(path, node, true);
     }
@@ -329,7 +329,7 @@ export function executeRemoveCollectionItem(
   }
 
   for (const path of removedPaths) {
-    transactionCoordinator.stageDeletion(path);
+    transactionCoordinator.stageDeletion(path, true);
   }
   return removedPaths;
 }
@@ -677,11 +677,14 @@ export class CollectionRowRegistry {
       this.rows.set(collectionPath, rowMap);
     }
     this.rowKeySeq = Math.max(this.rowKeySeq, maxSeq);
-    this.reconcileAll(schema);
+    this.reconcileAll(schema, rows);
   }
 
-  reconcileAll(schema: WtSchema): void {
-    const roots = this.collectSchemaCollectionRoots(schema);
+  reconcileAll(
+    schema: WtSchema,
+    savedRows?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
+  ): void {
+    const roots = this.collectSchemaCollectionRoots(schema, savedRows);
     // Compiled snapshots contain concrete fields that were added outside their item template.
     this.adHocRowPrefixes.clear();
     if (roots.size > 0) {
@@ -784,12 +787,17 @@ export class CollectionRowRegistry {
     return `${collectionPath}#${this.rowKeySeq}`;
   }
 
-  private collectSchemaCollectionRoots(schema: WtSchema): Set<string> {
+  private collectSchemaCollectionRoots(
+    schema: WtSchema,
+    savedRows?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
+  ): Set<string> {
     const roots = new Set<string>();
     for (const [path, field] of Object.entries(schema)) {
       if (field.collection) roots.add(path);
       const match = path.match(/^(.+)\[(\d+)\]\./);
-      if (match?.[1]) roots.add(match[1]);
+      // Keep inferred rows when compiling a flat schema or reading legacy snapshots.
+      // A keyed snapshot can distinguish an ad-hoc bracketed field from a real row.
+      if (match?.[1] && (!savedRows || Object.hasOwn(savedRows, match[1]))) roots.add(match[1]);
     }
     return roots;
   }

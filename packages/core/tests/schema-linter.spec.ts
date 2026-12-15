@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { CommandType, ErrorCode, SchemaLintCode } from '../src/constants';
+import { CommandType, ErrorCode, SchemaLintCode, ValidationRuleName } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
 import { ArityKind, FunctionName, HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
@@ -8,14 +8,14 @@ import { lintSchema } from '../src/validation/schema-linter';
 import { WtValidation } from '../src/validation/wt-validation';
 
 describe('lintSchema', () => {
-  it('resolves $parent0 to the current item template instead of the root', () => {
+  it('resolves indexed sibling arrays in the current item template before the root', () => {
     const schema = {
       nums: { value: [-1] },
       rows: {
         collection: {
           itemSchema: {
             nums: { value: [1] },
-            first: { rule: '$parent0.nums[0]' },
+            first: { rule: 'nums[0]' },
           },
         },
       },
@@ -103,6 +103,37 @@ describe('lintSchema', () => {
     );
     expect(() => new WtEngine().compile(schema)).toThrow(ErrorCode.CompileCycleDetected);
   });
+
+  it.each([
+    '$parent0.index',
+    '$parent1.index',
+    '$parent0.price',
+    '$parent1.price',
+    '$parent02.price',
+  ])('rejects noncanonical ancestor reference %s in rules and validations', (rule) => {
+    for (const field of [{ rule }, { validations: [{ rule, message: 'Invalid alias' }] }]) {
+      const result = lintSchema({
+        price: { value: 1 },
+        rows: { collection: { itemSchema: { price: { value: 2 }, check: field } } },
+      });
+      expect(result.issues).toContainEqual(
+        expect.objectContaining({ code: SchemaLintCode.UndefinedDependency }),
+      );
+    }
+  });
+
+  it.each([ValidationRuleName.Required, ValidationRuleName.RequiredTrue, ValidationRuleName.Email])(
+    'does not mark %s as used by a padded built-in validation name',
+    (name) => {
+      const result = lintSchema({
+        [name]: { rule: '2 + 3' },
+        check: { value: true, validations: [{ rule: `  ${name}  `, message: 'Required' }] },
+      });
+      expect(result.issues).toContainEqual(
+        expect.objectContaining({ code: SchemaLintCode.UnusedComputed, path: name }),
+      );
+    },
+  );
 
   it('accepts a valid schema', () => {
     const result = lintSchema({

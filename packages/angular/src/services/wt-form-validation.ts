@@ -30,22 +30,24 @@ export interface WtValidationDeps {
   getAsyncErrors?(path: string): readonly string[];
 }
 
-/** Translates authoring-schema validation rules into `@angular/forms/signals` errors. */
+/** Translates compiled validation rules into `@angular/forms/signals` errors. */
 export class WtFormValidation {
   constructor(private readonly deps: WtValidationDeps) {}
 
   isFieldRequired(path: string): boolean {
-    return this.getValidationsForPath(path).some(
-      (v) =>
-        v.rule.trim() === ValidationRuleName.Required ||
-        v.rule.trim() === ValidationRuleName.RequiredTrue,
-    );
+    const checkbox = this.deps.resolveField(path)?.type === WtFieldType.Checkbox;
+    return this.getValidationsForPath(path).some(({ rule }) => {
+      const name = rule.trim();
+      return (
+        name === ValidationRuleName.RequiredTrue ||
+        (!checkbox && name === ValidationRuleName.Required)
+      );
+    });
   }
 
   getValidationsForPath(path: string): ValidationRuleSpec[] {
-    return (
-      this.deps.resolveField(path)?.validations ?? this.deps.getCoreField(path)?.validations ?? []
-    );
+    const field = this.deps.getCoreField(path) ?? this.deps.resolveField(path);
+    return field?.validations ?? [];
   }
 
   evaluateFieldErrors(

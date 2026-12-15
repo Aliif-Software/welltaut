@@ -133,7 +133,8 @@ export const INVOICE_CONFORMANCE_CASES: readonly InvoiceConformanceCase[] =
 export function loadMigratedInvoiceFixture() {
   // Exported by v0.1.0 after removing a line and two nested adjustments.
   const source = readFileSync(join(fixtureDirectory, 'legacy-invoice-state.fixture.json'), 'utf8');
-  const { legacy, schema } = JSON.parse(source) as {
+  const { legacy, schema, expectedValues } = JSON.parse(source) as {
+    expectedValues: ExportedEngineState['values'];
     legacy: ExportedEngineState;
     schema: AuthoringSchema;
   };
@@ -148,8 +149,5 @@ export function loadMigratedInvoiceFixture() {
         migrateLegacyDecimalState(state, target, createConformanceEngineOptions()),
     },
   ]);
-  const expectedTotals = Object.fromEntries(
-    INVOICE_CONFORMANCE_KEY_FIELDS.map((path) => [path, String(legacy.values[path])]),
-  );
-  return { legacy, schema, migrated, invoiceDate, expectedTotals };
+  return { legacy, schema, migrated, invoiceDate, expectedValues };
 }

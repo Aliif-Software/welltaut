@@ -10,6 +10,8 @@ export interface DecimalOptions {
   readonly roundingMode?: RoundingMode;
 }
 
+const MAX_DECIMAL_SOURCE_LENGTH = EngineLimit.MaxDecimalPrecisionDigits * 4;
+
 const decimalOptionKeys = new Set([
   'maxInputDigits',
   'maxScale',
@@ -166,9 +168,8 @@ export class DecimalArithmetic {
   }
 
   parse(text: string, inputLimit = this.maxInputDigits): BigDecimal {
-    // Bound the source while allowing leading fractional zeros in canonical values.
-    const maxTextLength = inputLimit + this.maxScale + String(this.maxExponent).length + 4;
-    if (text.length > maxTextLength) overflow();
+    // Bound parser work independently of the normalized coefficient and scale limits.
+    if (text.length > MAX_DECIMAL_SOURCE_LENGTH) overflow();
     const lexeme = parseDecimalLexeme(text);
     if (!lexeme) throw new DecimalError(ErrorCode.EvalTypeMismatch, 'Expected a decimal string');
     if (Math.abs(lexeme.exponent) > this.maxExponent) overflow();

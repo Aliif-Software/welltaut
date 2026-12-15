@@ -1,6 +1,8 @@
 import type { ASTNode, ParseResult } from '../parser/ast';
 import type {
   ChangeSet,
+  ExportedEngineState,
+  ImportStateOptions,
   WtField,
   WtSchema,
   EngineLogger,
@@ -27,6 +29,9 @@ export interface EngineLifecycleObserver {
   onFieldCompiled?(path: string, field: WtField): void;
   onFieldDeclared?(path: string, rowPrefix: string | undefined): void;
   onFieldRemoved?(path: string): void;
+  getValidationIndexedDependencies?(): Iterable<string>;
+  captureNestedRollback?(): () => void;
+  onPrecisionChanged?(paths: readonly string[]): void;
   onSchemaRestored?(schema: Readonly<WtSchema>): void;
   onRollback?(): void;
   onAfterImportCommit?(): void;
@@ -40,6 +45,7 @@ export interface EngineLifecycleObserver {
     changeSet: ChangeSet,
     resetPaths?: ReadonlySet<string>,
     unchangedWrites?: ReadonlySet<string>,
+    schemaChanged?: boolean,
   ): void;
   onDestroy?(): void;
 }
@@ -57,6 +63,12 @@ export interface EngineInternalHost {
   getVisibilityError(path: string): EvalError | undefined;
   getVisibilityErrors(): Iterable<readonly [string, EvalError]>;
   getReadonlySchema(): Readonly<WtSchema>;
+  captureRuntimeSchema?(): Readonly<WtSchema>;
+  restoreHistoryCheckpoint?(
+    state: ExportedEngineState,
+    runtimeSchema: Readonly<WtSchema> | undefined,
+    options?: ImportStateOptions,
+  ): ChangeSet;
   getCompileRevision(): number;
   getLogger(): EngineLogger;
 }

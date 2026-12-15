@@ -67,7 +67,7 @@ export function mountHook<R, P = undefined>(
   initialProps?: P,
 ): MountedHarness<P, R> {
   let currentProps = initialProps as P;
-  let latestResult!: R;
+  let latestResult: R;
   let isFlushingEffects = false;
 
   const ctx: HarnessContext = {

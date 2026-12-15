@@ -22,6 +22,7 @@ export class WtHistoryService implements OnDestroy {
   private unsubCompile: (() => void) | null = null;
   private unsubState: (() => void) | null = null;
   private destroyed = false;
+  private migrating = false;
 
   private readonly historyState = signal({
     canUndo: false,
@@ -51,10 +52,13 @@ export class WtHistoryService implements OnDestroy {
       this.ensure();
     }
     this.unsubCompile = this.engineService.onCompile(() => {
+      if (this.migrating) return;
       this.ensure();
       this.refresh();
     });
-    this.unsubState = this.engineService.onStateChange(() => this.refresh());
+    this.unsubState = this.engineService.onStateChange(() => {
+      if (!this.migrating) this.refresh();
+    });
     this.destroyRef?.onDestroy(() => this.ngOnDestroy());
   }
 
@@ -83,9 +87,28 @@ export class WtHistoryService implements OnDestroy {
     this.refresh();
   }
 
-  migrate(policy: MigrationPolicy): void {
-    this.ensure()?.migrate(policy);
-    this.refresh();
+  migrate(policy: MigrationPolicy, recompile?: () => void): void {
+    const history = this.ensure();
+    if (!history) {
+      if (!this.destroyed) recompile?.();
+      return;
+    }
+    if (!recompile) {
+      history.migrate(policy);
+      return;
+    }
+    this.migrating = true;
+    try {
+      history.migrateToEngine(policy, () => {
+        recompile();
+        const next = this.engineService.getEngine();
+        if (!next) throw new Error('Migration requires a compiled engine.');
+        this.engine = next;
+        return next;
+      });
+    } finally {
+      this.migrating = false;
+    }
   }
 
   ngOnDestroy(): void {
@@ -104,6 +127,7 @@ export class WtHistoryService implements OnDestroy {
 
   private ensure(): EngineHistory | null {
     if (this.destroyed) return null;
+    if (this.migrating) return this.history;
     const engine = this.engineService.getEngine();
     if (!engine) return null;
     if (this.engine !== engine) {

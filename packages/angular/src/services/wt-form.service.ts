@@ -158,7 +158,10 @@ export class WtFormService implements OnDestroy {
     isCompiled: () => this.engineService.isCompiled(),
     resolveField: (path) => this.resolveField(path),
     isDecimalInput: (path) => this.engineService.getEngine()?.isDecimalInput(path) ?? false,
-    getCoreField: (path) => this.engineService.getCachedSchema()[path],
+    getCoreField: (path) => {
+      const schema = this.engineService.getCachedSchema();
+      return Object.hasOwn(schema, path) ? schema[path] : undefined;
+    },
     validateFieldValue: (path, value) => this.engineService.validateFieldValue(path, value),
     toNumberOrNull,
     getAsyncErrors: (path) => this.getAsyncErrorsForPath(path),
@@ -523,6 +526,7 @@ export class WtFormService implements OnDestroy {
             },
           });
           metadata(fieldPath, REQUIRED, (ctx) => {
+            this.engineService.version();
             this.schemaVersionSignal();
             return this.validation.isFieldRequired(ctx.key());
           });

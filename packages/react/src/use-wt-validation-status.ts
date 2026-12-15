@@ -21,5 +21,6 @@ export function useWtValidationStatus(
   );
   const getRevision = useCallback(() => validation.getValidationStatusRevision(), [validation]);
   const revision = useSyncExternalStore(subscribe, getRevision, getRevision);
-  return useMemo(() => validation.getValidationStatus(paths), [validation, paths, revision]);
+  const scopeKey = paths === undefined ? null : JSON.stringify(paths);
+  return useMemo(() => validation.getValidationStatus(paths), [validation, scopeKey, revision]);
 }

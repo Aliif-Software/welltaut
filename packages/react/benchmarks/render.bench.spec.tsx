@@ -139,8 +139,8 @@ function measureHookStoreScale(fieldCount: number) {
 describe('React subscription scalability benchmarks', () => {
   it('handles 1,000 WtField instances under static WtForm with zero shell or unrelated re-renders', () => {
     const result = measureReactFormScale(1000);
-    console.info(
-      `[react-bench] 1,000 WtFields: mount=${result.mountMs.toFixed(1)}ms, edit=${result.editMs.toFixed(1)}ms, formShellRenders=${result.formShellRenders}, unrelatedFieldShellDelta=${result.fieldShellDelta}`,
+    process.stdout.write(
+      `[react-bench] 1,000 WtFields: mount=${result.mountMs.toFixed(1)}ms, edit=${result.editMs.toFixed(1)}ms, formShellRenders=${result.formShellRenders}, unrelatedFieldShellDelta=${result.fieldShellDelta}\n`,
     );
     expect(result.formShellRenders).toBe(1);
     expect(result.fieldShellDelta).toBe(0);
@@ -150,8 +150,8 @@ describe('React subscription scalability benchmarks', () => {
 
   it('handles 10,000 useWtField subscriptions with O(affected) renders and low edit latency', () => {
     const result = measureHookStoreScale(10_000);
-    console.info(
-      `[react-bench] 10,000 fields (useWtField): mount=${result.mountMs.toFixed(1)}ms, edit=${result.editMs.toFixed(1)}ms, deltaTotal=${result.deltaTotalRenders} (f0=${result.f0Delta}, f1=${result.f1Delta}, untouched=${result.untouchedDelta})`,
+    process.stdout.write(
+      `[react-bench] 10,000 fields (useWtField): mount=${result.mountMs.toFixed(1)}ms, edit=${result.editMs.toFixed(1)}ms, deltaTotal=${result.deltaTotalRenders} (f0=${result.f0Delta}, f1=${result.f1Delta}, untouched=${result.untouchedDelta})\n`,
     );
     expect(result.f0Delta).toBe(1);
     expect(result.f1Delta).toBe(1);
@@ -162,8 +162,8 @@ describe('React subscription scalability benchmarks', () => {
 
   it('handles 50,000 useWtField subscriptions with O(affected) renders', () => {
     const result = measureHookStoreScale(50_000);
-    console.info(
-      `[react-bench] 50,000 fields (useWtField): mount=${result.mountMs.toFixed(1)}ms, edit=${result.editMs.toFixed(1)}ms, deltaTotal=${result.deltaTotalRenders} (f0=${result.f0Delta}, f1=${result.f1Delta}, untouched=${result.untouchedDelta})`,
+    process.stdout.write(
+      `[react-bench] 50,000 fields (useWtField): mount=${result.mountMs.toFixed(1)}ms, edit=${result.editMs.toFixed(1)}ms, deltaTotal=${result.deltaTotalRenders} (f0=${result.f0Delta}, f1=${result.f1Delta}, untouched=${result.untouchedDelta})\n`,
     );
     expect(result.f0Delta).toBe(1);
     expect(result.f1Delta).toBe(1);

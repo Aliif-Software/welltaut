@@ -38,6 +38,23 @@ describe('InvoiceWorkspace integration', () => {
     expect(screen.queryByText(/Discount \(/)).toBeNull();
   });
 
+  it('keeps cents beyond the safe integer range through editing and finalization', async () => {
+    const { container } = render(<InvoiceWorkspace />);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
+    const price = container.querySelector<HTMLInputElement>(
+      'input[data-wt-input-path$=".unitPrice"]',
+    );
+    if (!price) throw new Error('Missing unit price input');
+    fireEvent.change(price, { target: { value: '9007199254740993.005' } });
+    fireEvent.blur(price);
+    expect(price.value).toBe('9007199254740993.005');
+    expect(screen.getAllByText('$9,007,199,254,740,993.01').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
+    expect(await screen.findByText('Invoice finalized.')).toBeTruthy();
+    expect(screen.getAllByText('$9,007,199,254,740,993.01').length).toBeGreaterThan(0);
+  });
+
   it('blocks invalid finalize submission and clears the banner once fixed', async () => {
     render(<InvoiceWorkspace />);
 

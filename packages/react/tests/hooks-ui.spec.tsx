@@ -11,13 +11,23 @@ import {
   ErrorCode,
 } from '@welltaut/core';
 import { StrictMode, act, memo, useEffect, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 
 import { useWtCollection, useWtEngine, useWtField, useWtHistory, useEngineVersion } from '../src';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(cleanup);
+
+function requireCollection(collection: ReturnType<typeof useWtCollection> | null) {
+  assert.isOk(collection);
+  return collection;
+}
+
+function requireEngine(engine: ReturnType<typeof useWtEngine> | null) {
+  assert.isOk(engine);
+  return engine;
+}
 
 const schema = {
   a: { value: 0 },
@@ -138,8 +148,11 @@ describe('React hook isolation and core-backed row identity', () => {
     });
     const initialPairs = keysText().split(',');
     expect(initialPairs).toHaveLength(2);
-    const firstKey = latestCollection!.rows[0]!.key;
-    const secondKey = latestCollection!.rows[1]!.key;
+    const [first, second] = requireCollection(latestCollection).rows;
+    assert.isDefined(first);
+    assert.isDefined(second);
+    const firstKey = first.key;
+    const secondKey = second.key;
     expect(initialPairs).toEqual([`${firstKey}@0`, `${secondKey}@1`]);
 
     // Remove index 0 while index 1 stays intact (sparse index!)
@@ -147,23 +160,31 @@ describe('React hook isolation and core-backed row identity', () => {
       view.getByText('remove-0').click();
     });
     expect(keysText()).toBe(`${secondKey}@1`);
-    expect(latestCollection!.resolveFieldPath(firstKey, 'name')).toBe('');
-    expect(latestCollection!.resolveFieldPath(secondKey, 'name')).toBe('items[1].name');
+    expect(requireCollection(latestCollection).resolveFieldPath(firstKey, 'name')).toBe('');
+    expect(requireCollection(latestCollection).resolveFieldPath(secondKey, 'name')).toBe(
+      'items[1].name',
+    );
 
     // Undo restores both exact keys at concrete indices 0 and 1
     act(() => {
       view.getByText('undo').click();
     });
     expect(keysText()).toBe(`${firstKey}@0,${secondKey}@1`);
-    expect(latestCollection!.resolveFieldPath(firstKey, 'name')).toBe('items[0].name');
-    expect(latestCollection!.resolveFieldPath(secondKey, 'name')).toBe('items[1].name');
+    expect(requireCollection(latestCollection).resolveFieldPath(firstKey, 'name')).toBe(
+      'items[0].name',
+    );
+    expect(requireCollection(latestCollection).resolveFieldPath(secondKey, 'name')).toBe(
+      'items[1].name',
+    );
 
     // Redo restores sparse row at index 1 with exact secondKey
     act(() => {
       view.getByText('redo').click();
     });
     expect(keysText()).toBe(`${secondKey}@1`);
-    expect(latestCollection!.resolveFieldPath(secondKey, 'name')).toBe('items[1].name');
+    expect(requireCollection(latestCollection).resolveFieldPath(secondKey, 'name')).toBe(
+      'items[1].name',
+    );
   });
 
   it('surfaces async validation updates in useWtField without firing ChangeSet or mutating history', async () => {
@@ -298,20 +319,23 @@ describe('React hook isolation and core-backed row identity', () => {
     act(() => {
       view.getByText('seed').click();
     });
-    const [first, second] = latestCollection!.rows;
-    expect(first && second).toBeTruthy();
+    const [first, second] = requireCollection(latestCollection).rows;
+    assert.isDefined(first);
+    assert.isDefined(second);
 
     act(() => {
-      latestCollection!.removeByKey(first!.key);
+      requireCollection(latestCollection).removeByKey(first.key);
     });
-    expect(view.getByTestId('rows').textContent).toBe(`${second!.key}@1`);
-    expect(latestCollection!.resolveFieldPath(second!.key, 'name')).toBe('items[1].name');
+    expect(view.getByTestId('rows').textContent).toBe(`${second.key}@1`);
+    expect(requireCollection(latestCollection).resolveFieldPath(second.key, 'name')).toBe(
+      'items[1].name',
+    );
 
     // Deleting an already-removed key is a clean no-op
     act(() => {
-      latestCollection!.removeByKey(first!.key);
+      requireCollection(latestCollection).removeByKey(first.key);
     });
-    expect(view.getByTestId('rows').textContent).toBe(`${second!.key}@1`);
+    expect(view.getByTestId('rows').textContent).toBe(`${second.key}@1`);
   });
 
   it('registers custom functions, validators, and plugins via useWtEngine options before compile', () => {
@@ -376,7 +400,7 @@ describe('React hook isolation and core-backed row identity', () => {
     expect(view.getByTestId('out').textContent).toBe('5:0:true');
 
     act(() => {
-      latestWt!.setValue('amount', 401);
+      requireEngine(latestWt).setValue('amount', 401);
     });
     expect(view.getByTestId('out').textContent).toBe('10.025:1:false');
   });
@@ -392,18 +416,18 @@ describe('React hook isolation and core-backed row identity', () => {
 
     const view = render(<ImperativeFnProbe />);
     act(() => {
-      latestWt!.registerFunction(
+      requireEngine(latestWt).registerFunction(
         'DOUBLE_VAL',
         { kind: ArityKind.Exact, count: 1 },
         ([v]) => Number(v) * 2,
       );
-      latestWt!.compile({ x: { value: 7 }, doubled: { rule: 'DOUBLE_VAL(x)' } });
+      requireEngine(latestWt).compile({ x: { value: 7 }, doubled: { rule: 'DOUBLE_VAL(x)' } });
     });
     expect(view.getByTestId('val').textContent).toBe('14');
 
     let caught: unknown;
     try {
-      latestWt!.registerFunction(
+      requireEngine(latestWt).registerFunction(
         'TOO_LATE',
         { kind: ArityKind.Exact, count: 1 },
         ([v]) => v ?? null,

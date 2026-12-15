@@ -133,6 +133,13 @@ type FunctionDefinition =
   `parseConditional`, and `parseUnary`. Exceeding the limit fails with `PARSE_MAX_DEPTH_EXCEEDED`.
 - `parseNumberLiteral()` supports scientific notation literals (`1e6`, `1E-3`, `2.5e+4`) and rejects malformed exponents (`1e`, `1e+`, `1e2.5`).
 - `validateSchemaDefinition()` and `lintSchema()` share `isRuntimeScopedBinding()` to skip runtime-only bindings (`$index`, `$item`, `$item.*`, `$parent*.index`) while canonicalizing and validating `$parent*.field` and item sibling dependencies against the schema.
+- Ancestor aliases use `$parent` for level one, then `$parent2`, `$parent3` and higher.
+  Reject `$parent0`, `$parent1` and padded numbers in rules, visibility and validation.
+  Runtime index bindings never contribute schema dependencies or Decimal precision.
+- Standard zero results use positive zero in the evaluator and numeric built-ins.
+- `MATCH` tracks nullable branches and the first and last reachable unbounded repeats.
+  Two adjacent repeats must have provably disjoint character sets. Compare isolated atoms
+  using flagless JavaScript regular expression semantics over UTF-16 code units.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
 - Schema lint rejects visibility and value feedback cycles in addition to `field.rule` cycles.
 
@@ -159,7 +166,9 @@ interface WtPlugin {
 - `deriveCommands` is the only mutation channel for a plugin. Plugins run in registration order
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
-- `EngineHistory` checks `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty so value-less collection edits checkpoint without recording duplicate snapshots on metadata-only visibility flips.
+- When a commit has no value, deletion or error delta, `EngineHistory` checks row identities
+  and changed schema declarations. A visibility or validation edit can be reversible even when
+  the blackboard stays unchanged. Repeating the same declaration creates no checkpoint.
 - `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, `adHocRowPrefixes`, and `schemaVersion` if compilation throws.
 - `WtEngine.registerPlugin()` invokes `plugin.init()` before recording the plugin, and `WtEngine.destroy()` snapshots and clears observers and plugins before invoking teardown callbacks (preventing reentrant recursion) while aborting active transactions and isolating each `plugin.onDestroy()` call with non-throwing logger helpers (`safeLogError` / `safeLogWarn`).
 - Adapters accept `WtPluginInput` (`WtPlugin | WtPluginFactory`). Replacing `engineOptions` on a live engine or restoring after React 19 `<Activity mode="hidden">` teardown requires plugin factories (`() => WtPlugin`) so candidate engines compile losslessly before disposing the prior engine without sharing or reusing destroyed plugin state; raw `WtPlugin` instances fail fast with `ErrorCode.InvalidCommand`. Reusing the exact same custom `engineOptions.blackboard` or `engineOptions.registry` instance across a live `engineOptions` replacement also fails fast with `ErrorCode.InvalidCommand`.
@@ -250,6 +259,16 @@ interface FieldVisibilityRule {
 - `getValidationStatus(paths?)` adds live pending paths and typed issues with collection row keys.
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
+- Schema restoration inside a transaction rebuilds validation indexes without populating the
+  result cache. Rollback clears cached results. A validator batch publishes merged results once,
+  followed by status notifications, only if the affected results changed.
+- Replacing a named validator compares the previous and current results for every affected path.
+  Only a change in the observable result advances the validation status revision. Angular publishes
+  changed results immediately to its signal and observable. React keys a status scope by its ordered
+  path contents so recreating the array alone preserves the snapshot.
+- Both adapters read required rules from the live schema. A schema edit with no value or
+  visibility changes updates Angular's editable controls through the field reset notification.
+  It does not create a state `ChangeSet`. Only Core applies declared defaults.
 - Rejected numeric edits are atomic `FieldDraft` records on `FieldSlice`. The issue in validation
   results derives from the record. Draft-only text changes notify the affected path and never emit
   a state ChangeSet or enter history. Same-value writes and resets discard the affected edit.
@@ -262,6 +281,8 @@ interface FieldVisibilityRule {
   Hidden-value resets require a successful visibility rule that returns false.
 - `getValidationResults()` merges synchronous and resolved async results. React `validations` reads
   that list, so async failures reach field components without a separate summary call.
+- Cancelling or retrying a settled async check publishes the cleared result immediately.
+  During a commit, the normal validation notification includes that change.
 
 ### 4.7 DAG cleanup and incremental reverse edges
 
@@ -319,13 +340,28 @@ interface FieldVisibilityRule {
 
 - Automatic history records committed values, errors, and deletions as deltas when schema metadata
   and collection row identities are unchanged. Structural edits, imports, and manual checkpoints
-  keep full snapshots. Eviction folds the next delta into the retained baseline.
-- `applyMigrations()` stays pure. `EngineHistory.migrate(policy)` takes one `MigrationPolicy`:
-  `{ kind: MigrationPolicyKind.Clear }` or `{ kind: MigrationPolicyKind.Transform, transform }`.
-  Adapters reuse the exported `MigrationPolicy` type instead of restating the union.
+  keep full snapshots. Eviction folds the next delta into the retained baseline and preserves
+  its runtime schema.
+- Full `WtEngine` checkpoints privately clone the live declarations, including added fields
+  and patched row metadata. Replay uses the last full checkpoint before or at the target.
+  Schema restoration rebuilds field, dependency, wildcard, visibility and validation indexes
+  inside the import transaction. Saved keys bind before input writes. Errors produced while
+  materializing rows receive the restored innermost key before observers run.
+- Reusing an index within a transaction creates a new row. It cannot inherit pending deletions,
+  values, visibility diagnostics or async checks from the prior row. Wildcard arrays and error
+  selection follow numeric indices at each nesting level, independent of insertion order.
+- `ExportedEngineState` version 1 contains no runtime schema. A schema change drops old
+  declarations during migration. Migrated checkpoints acquire the new declarations as their
+  rows are restored. Value-only transforms within one compilation preserve each step's schema.
+- `applyMigrations()` stays pure. `EngineHistory.migrate(policy, recompile?)` accepts
+  `MigrationPolicyKind.Clear` or `MigrationPolicyKind.Transform`. During the synchronous
+  callback history suspends recording and the normal compile reset. Angular rebinds the
+  preserved history if compilation replaces its engine. Subscriptions resume on failure.
+  A same-compilation transform never appends an untransformed live state. Manual recording
+  never creates a checkpoint when subscribers reconnect.
 - `undo()` and `redo()` reject calls inside an active batch (`WT_UNDO_INSIDE_BATCH`,
   `WT_REDO_INSIDE_BATCH`) or during `emit()` (`REENTRANT_TRANSACTION`). They update stacks before
-  `importState()` and restore prior stacks if `importState()` throws.
+  replay and restore prior stacks if the transaction throws.
 - `importState()` marks `TransactionFrameSavepoint.importedState` inside `batch()` and propagates it
   through nested frame merges; `runTransaction()` fires `EngineLifecycleObserver.onAfterImportCommit()`
   only after an outermost transaction commits cleanly so rejected or rolled-back imports never
@@ -343,6 +379,12 @@ interface FieldVisibilityRule {
 - `recomputeField()` promotes unannotated rule fields (`field.precision === undefined`) to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal`, while honoring explicit `PrecisionMode.Standard` opt-outs.
 - Wildcard precision resolution memoizes per schema revision (`effectiveDecimalCache`) and tracks concrete-row overrides (`overriddenWildcardPaths`, restored across rollback and `preview()`).
 - Unoverridden leaf or explicitly annotated columns take the O(1) template shortcut; unannotated rule or overridden columns scan matching concrete rows (order-independent, short-circuiting on the first decimal match) and fall back to the nearest concrete `itemSchema` before the root template.
+- Empty and partially matched wildcards follow the template rule through sibling, nested,
+  ancestor and root dependencies. A cycle stops that branch without caching an incomplete result.
+  A template can depend on a different collection before its first row exists. Metadata edits,
+  row additions, removals and imports check wildcards and concrete paths without materialized
+  rows. Indexed array reads inherit precision from the array field. Downstream validators
+  refresh along the execution plan even when an intermediate result remains `null`.
 - `hasConcreteRowPrecisionOverride()` checks concrete rows against every matching ancestor collection template. `normalizeWildcardPath()` is defined once in `engine-evaluation.ts` and reused by `engine-compiler.ts`.
 - `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively and
   `ensureDecimalEvaluator()` instantiates `decimalEvaluator` lazily. Rounding diagnostics in
@@ -398,7 +440,7 @@ interface FieldVisibilityRule {
 - When an inner frame commits into an outer frame, its undo entries merge into the outer frame
   without overwriting the outer frame's pre-outer value baselines. Inner rollbacks restore only the
   inner frame, and an outer failure still rolls back value and structural changes committed by inner
-  frames.
+  frames. Nested rollback also restores pending validation work from the enclosing batch.
 - `WtEngine.preview(commands)` runs commands in an isolated transaction frame (including `deriveCommands`, recomputation, hidden resets, and `visibilityChanges`), builds the `ChangeSet`, and rolls back completely in `finally`.
 - `preview()` does not write to `blackboard`, consume `idGenerator`, leak `rowKeySeq`, mutate `visibilityCache`, emit to subscribers or `EngineHistory`, invoke `afterTransaction` or `onTrace`, or cancel async validations.
 - Calling `preview()` during `emit()` throws `REENTRANT_TRANSACTION`; calling it inside an active transaction throws `WT_TRANSACTION_ALREADY_ACTIVE`.

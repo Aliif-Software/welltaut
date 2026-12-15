@@ -118,6 +118,7 @@ export interface EngineStateIoHost {
 
 export interface EngineStateIoHooks {
   getReadonlySchema(): Readonly<WtSchema>;
+  restoreRuntimeSchema?(schema: Readonly<WtSchema>): void;
   materializeItem(collectionPath: string, index: number): readonly string[] | void;
   recomputeCollectionDependents(collectionPath: string, touchedPaths?: readonly string[]): void;
   restoreCollectionRows?(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void;
@@ -226,6 +227,7 @@ export function importEngineState(
   hooks: EngineStateIoHooks,
   state: ExportedEngineState,
   options?: ImportStateOptions,
+  runtimeSchema?: Readonly<WtSchema>,
 ): ChangeSet {
   if (!host.isCompiled()) {
     throw new WtProtocolError(
@@ -248,12 +250,28 @@ export function importEngineState(
   }
 
   const present = collectAllPresentCollectionIndices(state);
-  validateImportedCollectionLimits(host, hooks.getReadonlySchema(), present);
+  validateImportedCollectionLimits(host, runtimeSchema ?? hooks.getReadonlySchema(), present);
 
   return host.batch((dispatch) => {
-    pruneCollections(host, hooks.getReadonlySchema(), present, dispatch);
-    const targetRows = resolveImportedCollectionRows(hooks.getReadonlySchema(), present);
-    ensureCollectionStructure(host, hooks, targetRows);
+    if (runtimeSchema && hooks.restoreRuntimeSchema) {
+      // History has the exact materialized fields, including per-row declarations.
+      hooks.restoreRuntimeSchema(runtimeSchema);
+      hooks.restoreCollectionRows?.(state.rowKeys ?? {});
+    } else {
+      pruneCollections(host, hooks.getReadonlySchema(), present, dispatch);
+      const targetRows = resolveImportedCollectionRows(hooks.getReadonlySchema(), present);
+      ensureCollectionStructure(host, hooks, targetRows);
+      // An empty itemSchema can restore rows from keys alone. Exclude orphaned descendants.
+      const schema = hooks.getReadonlySchema();
+      const keys =
+        state.rowKeys &&
+        Object.fromEntries(
+          Object.entries(state.rowKeys).filter(
+            ([path]) => targetRows.has(path) || !resolveCollection(schema, path),
+          ),
+        );
+      hooks.restoreCollectionRows?.(keys);
+    }
     // Derived commands can change schema entries while values are restored.
     const currentSchema = { ...hooks.getReadonlySchema() };
 
@@ -285,7 +303,6 @@ export function importEngineState(
       }
     }
 
-    hooks.restoreCollectionRows?.(state.rowKeys);
     hooks.markStateImported?.();
   });
 }
@@ -294,7 +311,7 @@ export function isRestorableInput(field: WtField): boolean {
   return !field.rule && !field.collection && !field.group;
 }
 
-function resolveCollection(schema: Readonly<WtSchema>, path: string): WtField['collection'] {
+export function resolveCollection(schema: Readonly<WtSchema>, path: string): WtField['collection'] {
   const field = Object.hasOwn(schema, path)
     ? schema[path]
     : // Row materialization uses the concrete ancestor template, including any omitted fields.
@@ -318,9 +335,7 @@ export function resolveImportedCollectionRows(
     if (!collection) continue;
     const parents = collectBracketedIndices(path);
     const missingParent = parents.some(
-      ({ collectionPath, rawToken }) =>
-        resolveCollection(schema, collectionPath) !== undefined &&
-        !result.get(collectionPath)?.indices.has(Number(rawToken)),
+      ({ collectionPath, rawToken }) => !result.get(collectionPath)?.indices.has(Number(rawToken)),
     );
     if (!missingParent) {
       result.set(path, { indices, emptyTemplate: Object.keys(collection.itemSchema).length === 0 });

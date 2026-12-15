@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CommandOrigin, CommandType } from '../src/constants';
+import { CommandOrigin, CommandType, ErrorCode } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
 import { HiddenValueBehavior } from '../src/core/model';
 import type { DependencyGraph } from '../src/graph/dependency-graph';
@@ -14,6 +14,68 @@ function getDependencyGraph(engine: WtEngine): DependencyGraph {
 }
 
 describe('nested collections', () => {
+  it.each([
+    '$parent0.index',
+    '$parent1.index',
+    '$parent0.price',
+    '$parent1.price',
+    '$parent01.price',
+  ])('rejects %s during compilation and runtime patching', (rule) => {
+    const engine = new WtEngine();
+    const price = { value: 1 };
+    expect(() =>
+      engine.compile({ rows: { collection: { itemSchema: { price, bad: { rule } } } } }),
+    ).toThrow(ErrorCode.CompileUndefinedIdentifier);
+    engine.compile({ rows: { collection: { itemSchema: { price } } } });
+    engine.appendItem('rows');
+    for (const payload of [
+      { rule },
+      { visibility: { rule, onHide: HiddenValueBehavior.Preserve } },
+      { validations: [{ rule, message: 'Invalid alias' }] },
+    ]) {
+      expect(() =>
+        engine.dispatch({ type: CommandType.PatchMetadata, path: 'rows[0].price', payload }),
+      ).toThrow(ErrorCode.CompileUndefinedIdentifier);
+    }
+    expect(engine.exportState().values['rows[0].price']).toBe(1);
+    engine.destroy();
+  });
+
+  it('keeps unmaterialized collection and group declarations when patching their metadata', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      groups: {
+        collection: {
+          itemSchema: {
+            items: { collection: { itemSchema: { name: { value: 'New' } } } },
+            info: { group: true },
+          },
+        },
+      },
+    });
+    const items = 'groups[0].items';
+    const group = 'groups[0].info';
+    for (const path of [items, group]) {
+      for (const payload of [{ value: 1 }, { rule: '2 + 2' }]) {
+        expect(() => engine.dispatch({ type: CommandType.PatchMetadata, path, payload })).toThrow(
+          expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+        );
+      }
+      expect(engine.getCollectionRows('groups')).toEqual(
+        path === items ? [] : [expect.objectContaining({ index: 0 })],
+      );
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path,
+        payload: { visibility: { rule: 'true', onHide: HiddenValueBehavior.Preserve } },
+      });
+    }
+    expect(engine.getSchema()[group]?.group).toBe(true);
+    engine.appendItem(items);
+    expect(engine.exportState().values['groups[0].items[0].name']).toBe('New');
+    engine.destroy();
+  });
+
   it('recomputes aggregates after nested item mutations', () => {
     const engine = new WtEngine();
     engine.compile({

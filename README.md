@@ -58,24 +58,26 @@ Custom functions must be registered before calling `compile()`.
 
 ## Money and Decimal Precision
 
-JavaScript numbers use IEEE-754 binary floating-point by default (`0.1 + 0.2 === 0.30000000000000004`). For financial, tax, or currency schemas, opt into fixed-point decimal arithmetic:
+JavaScript numbers use IEEE-754 binary floating-point by default (`0.1 + 0.2 === 0.30000000000000004`).
+For money and tax calculations, declare Decimal inputs and supply their digits as strings.
 
 ```typescript
 import { WtEngine, PrecisionMode } from '@welltaut/core';
 
-// Apply fixed-point decimal math to every field by default (fields can still override per path)
-const engine = new WtEngine({
-  defaultPrecision: PrecisionMode.Decimal,
-});
+const engine = new WtEngine();
 engine.compile({
-  a: { value: 0.1 },
-  b: { value: 0.2 },
-  total: { rule: 'a + b' }, // 0.3 (exact)
+  a: { precision: PrecisionMode.Decimal, value: '0.1' },
+  b: { precision: PrecisionMode.Decimal, value: '0.2' },
+  total: { rule: 'a + b' },
 });
+engine.exportState().values.total; // '0.3'
 ```
 
-- Set `EngineOptions.defaultPrecision: PrecisionMode.Decimal` for whole-schema decimal evaluation, or set `precision: PrecisionMode.Decimal` on individual fields.
-- Unannotated rule fields promote automatically to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal` (set `precision: PrecisionMode.Standard` to opt out). Wildcard aggregates evaluate matching rows independent of declaration order, and empty collections fall back to the nearest concrete collection's `itemSchema` before the normalized root template.
+- Use `EngineOptions.defaultPrecision` to set the default for calculations. In a raw `WtSchema`,
+  declare Decimal inputs explicitly. The authoring transform identifies numeric fields for you.
+- Rules inherit Decimal precision through direct, transitive and wildcard dependencies. When no
+  rows match, Core follows the rules in the collection's `itemSchema`. An empty invoice and one
+  with a zero-priced line use the same precision. Set `precision: PrecisionMode.Standard` to opt out.
 - `lintSchema(schema, { defaultPrecision })` emits a `SchemaLintCode.NonDecimalRound` warning when `ROUND(...)` is called on a non-decimal rule.
 - Decimal fields use canonical strings for input and output. Intermediate arithmetic uses
   bounded integers and decimal scales. Formula literals keep their original digits.

@@ -272,6 +272,40 @@
       }
     },
     {
+      "id": "fractional-quantity-beyond-safe-integer",
+      "invoiceDate": "2026-03-15",
+      "items": [
+        {
+          "description": "Large exact price",
+          "quantity": 1.5,
+          "unitPrice": "9007199254740993.005"
+        },
+        {
+          "description": "Half-cent tie",
+          "quantity": 1,
+          "unitPrice": "0.005"
+        }
+      ],
+      "inputs": {
+        "discountRate": "0.125",
+        "taxRate": "0.0825"
+      },
+      "expected": {
+        "valid": true,
+        "ready": true,
+        "discountRateVisible": true,
+        "values": {
+          "subtotal": "13510798882111489.52",
+          "discountAmount": "1688849860263936.19",
+          "taxableAmount": "11821949021847553.33",
+          "taxAmount": "975310794302423.15",
+          "total": "12797259816149976.48"
+        },
+        "evaluationErrorCodes": {},
+        "errorsByPath": {}
+      }
+    },
+    {
       "id": "decimal-overflow",
       "invoiceDate": "2026-03-15",
       "items": [

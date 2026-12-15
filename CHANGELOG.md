@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `migrate(policy, recompile?)` preserves history through a schema upgrade in Core, Angular
+  and React. Reconnecting manual history and transforming rows keep redo available.
+- Rollback discards staged validation results. Validators follow precision changes through
+  unchanged calculations, indexed arrays and missing rows. Changed results reach adapters
+  before status listeners run.
+- `MATCH` rejects overlapping repetitions across nullable groups, alternatives, optional
+  separators and lookarounds. Standard arithmetic normalizes negative zero.
+- Nested container patches preserve their templates. Wildcard order handles padded indices.
+  Legacy migration skips invalid row tokens. Undefined metadata no longer creates checkpoints.
+- Angular checkbox indicators follow `requiredTrue`. React clears blur state when a draft resets
+  or a field changes path. The linter recognizes padded built-in validator names.
+- Undo and redo restore added fields and patched calculations, validations, visibility, precision
+  and defaults. Imported and restored diagnostics keep the saved innermost row key.
+- Replacing a row within a batch clears the old row's inputs, visibility errors and async checks.
+  Wildcard results and the first failing row follow numeric indices across replacement and undo.
+  Standalone indexed fields round-trip without acquiring a row key.
+- Empty collection aggregates inherit Decimal precision through calculated columns and react
+  to precision changes in parents, root fields and other collections before the first row is added.
+  Removing a failing rule clears its error and restores the declared default when present.
+- Decimal parsing accepts zero-padded inputs within the normalized digit limits and distinguishes
+  invalid syntax from overflow. Legacy migration skips fields omitted from nested target schemas.
+- Replacing a validator updates Angular forms immediately. Equivalent validator results leave
+  validation status unchanged. React preserves status identity for equal inline path arrays.
+- Angular keeps cleared inputs empty after import and updates editable controls and validation
+  after metadata changes. Both adapters refresh required fields and clear stale async errors
+  when a check is cancelled or retried.
+- Scoped validation status updates when history restores a field without a value. Rolling back
+  a nested edit preserves pending validation notifications from the outer batch.
+- Destroying an engine during notification stops further delivery and queued dispatches. Angular
+  rejects extension registration after its service is destroyed.
+
+### Upgrade notes
+
+- Use bare sibling names for the current row and `$parent` for the nearest ancestor.
+  `$parent2` and higher identify more distant ancestors. `$parent0` and `$parent1` are rejected.
+- For 0.1 snapshots, declare Decimal inputs with string defaults and run
+  `migrateLegacyDecimalState()` against the target schema before import. Decimal values use
+  canonical strings. Use `null` for an empty input. See the [migration example](API.md#enginehistory--migrations).
+- State exports remain at version 1. Compile dynamic declarations before importing into a fresh
+  engine. History migration uses the new compiled schema.
+- Review `MATCH` patterns with adjacent unbounded repeats, including those separated only by
+  grouping parentheses or found in alternative branches. Rejected patterns and branches with
+  more than three unbounded repetitions produce `EVAL_INVALID_ARGUMENT`.
+
 ## Releases
 
 - [0.2.0-beta.1](docs/changelog/0.2.0-beta.1.md) (2026-12-11). Snapshot migration, undo and redo, indexed rules, and React form restoration.

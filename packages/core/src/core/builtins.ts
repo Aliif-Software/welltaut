@@ -27,7 +27,7 @@ function nodeAt(args: readonly ASTNode[], index: number): ASTNode {
 }
 
 function numericResult(value: EngineValue): EvalResult<EngineValue> {
-  return { ok: true, value };
+  return { ok: true, value: value === 0 ? 0 : value };
 }
 
 function typeMismatch(
@@ -74,7 +74,7 @@ export const toNumberDefinition: FunctionDefinition = {
   mode: FunctionMode.Eager,
   evaluate: (args) => {
     const value = valueAt(args, 0);
-    if (typeof value === 'number') return numericResult(value === 0 ? 0 : value);
+    if (typeof value === 'number') return numericResult(value);
     if (
       typeof value !== 'string' ||
       value === '-0' ||
@@ -83,7 +83,7 @@ export const toNumberDefinition: FunctionDefinition = {
       return typeMismatch(FunctionName.ToNumber, value, 'canonical decimal string or number');
     }
     const number = Number(value);
-    return numericResult(number === 0 ? 0 : number);
+    return numericResult(number);
   },
 };
 
@@ -578,11 +578,73 @@ export const trimDefinition: FunctionDefinition = {
 
 const MAX_MATCH_PATTERN_LENGTH = 200;
 const MAX_MATCH_QUANTIFIER_BOUND = 100;
+const MAX_MATCH_UNBOUNDED_PER_BRANCH = 3;
 
 interface RegexGroupFrame {
+  unbounded: number;
+  peak: number;
+  readonly firstRepeats: Set<string>;
+  readonly lastRepeats: Set<string>;
+  readonly priorBranchEnds: Set<string>;
+  nullable: boolean;
+  priorNullable: boolean;
   hasQuantifier: boolean;
   hasAlternation: boolean;
-  isLookaround: boolean;
+  readonly isLookaround: boolean;
+}
+
+function regexGroup(isLookaround = false): RegexGroupFrame {
+  return {
+    isLookaround,
+    nullable: true,
+    priorNullable: false,
+    hasQuantifier: false,
+    hasAlternation: false,
+    unbounded: 0,
+    peak: 0,
+    firstRepeats: new Set(),
+    lastRepeats: new Set(),
+    priorBranchEnds: new Set(),
+  };
+}
+
+// Flagless MATCH consumes UTF-16 code units. Test only isolated, unquantified atoms over
+// this fixed alphabet so escape, range and negated-class semantics agree with RegExp.
+const UTF16_ALPHABET_SIZE = 0x10000;
+let matchAlphabet: string | undefined;
+
+function overlapsRepeat(left: ReadonlySet<string>, right: string): boolean {
+  for (const atom of left) {
+    if (atom === right || atom === '.' || right === '.') return true;
+    if (atom.length === 1 && right.length === 1) continue;
+    try {
+      if (atom.length === 1) {
+        if (new RegExp(right).test(atom)) return true;
+      } else if (right.length === 1) {
+        if (new RegExp(atom).test(right)) return true;
+      } else {
+        matchAlphabet ??= Array.from({ length: UTF16_ALPHABET_SIZE }, (_, i) =>
+          String.fromCharCode(i),
+        ).join('');
+        if (new RegExp(`(?=${atom})${right}`).test(matchAlphabet)) return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function recordRepeat(frame: RegexGroupFrame, atom: string, nullable: boolean): boolean {
+  if (frame.nullable) frame.firstRepeats.add(atom);
+  frame.unbounded += 1;
+  if (frame.unbounded > MAX_MATCH_UNBOUNDED_PER_BRANCH || overlapsRepeat(frame.lastRepeats, atom)) {
+    return false;
+  }
+  if (!nullable) frame.lastRepeats.clear();
+  frame.lastRepeats.add(atom);
+  frame.nullable &&= nullable;
+  return true;
 }
 
 function readBraceQuantifier(
@@ -591,6 +653,7 @@ function readBraceQuantifier(
 ): {
   readonly end: number;
   readonly max: number;
+  readonly nullable: boolean;
   readonly repeating: boolean;
   readonly variable: boolean;
   readonly tooLarge: boolean;
@@ -623,6 +686,7 @@ function readBraceQuantifier(
     return {
       end: cursor,
       max: Number.POSITIVE_INFINITY,
+      nullable: minVal === 0,
       repeating: true,
       variable: true,
       tooLarge: true,
@@ -631,6 +695,7 @@ function readBraceQuantifier(
   return {
     end: cursor,
     max: maxVal,
+    nullable: minVal === 0,
     repeating: maxVal > 1,
     variable: minVal !== maxVal,
     tooLarge: false,
@@ -642,6 +707,8 @@ function consumeQuantifierAfter(
   index: number,
 ): {
   readonly nextIndex: number;
+  readonly unbounded: boolean;
+  readonly nullable: boolean;
   readonly repeating: boolean;
   readonly variable: boolean;
   readonly tooLarge: boolean;
@@ -649,11 +716,25 @@ function consumeQuantifierAfter(
   const ch = pattern[index];
   if (ch === '+' || ch === '*') {
     const lazy = pattern[index + 1] === '?' ? 1 : 0;
-    return { nextIndex: index + 1 + lazy, repeating: true, variable: true, tooLarge: false };
+    return {
+      nextIndex: index + 1 + lazy,
+      unbounded: true,
+      nullable: ch === '*',
+      repeating: true,
+      variable: true,
+      tooLarge: false,
+    };
   }
   if (ch === '?') {
     const lazy = pattern[index + 1] === '?' ? 1 : 0;
-    return { nextIndex: index + 1 + lazy, repeating: false, variable: true, tooLarge: false };
+    return {
+      nextIndex: index + 1 + lazy,
+      unbounded: false,
+      nullable: true,
+      repeating: false,
+      variable: true,
+      tooLarge: false,
+    };
   }
   if (ch === '{') {
     const brace = readBraceQuantifier(pattern, index);
@@ -661,6 +742,8 @@ function consumeQuantifierAfter(
     const lazy = pattern[brace.end + 1] === '?' ? 1 : 0;
     return {
       nextIndex: brace.end + 1 + lazy,
+      unbounded: !Number.isFinite(brace.max),
+      nullable: brace.nullable,
       repeating: brace.repeating,
       variable: brace.variable,
       tooLarge: brace.tooLarge,
@@ -672,40 +755,15 @@ function consumeQuantifierAfter(
 /**
  * Reject regex constructs known to trigger superlinear backtracking in JS RegExp engines: patterns
  * longer than 200 chars, nested/repeated groups containing quantifiers or alternations,
- * backreferences, quantified lookarounds, and brace bounds over 100.
+ * backreferences, quantified lookarounds, overlapping repeats and excessive branch counts.
  */
 function isSafeRegexPattern(pattern: string): boolean {
   if (pattern.length > MAX_MATCH_PATTERN_LENGTH) return false;
-  const stack: RegexGroupFrame[] = [
-    { hasQuantifier: false, hasAlternation: false, isLookaround: false },
-  ];
-  let inCharClass = false;
-  let lastWasQuantified = false;
-
+  const stack = [regexGroup()];
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i];
-    if (ch === '\\') {
-      const next = pattern[i + 1];
-      if (next === undefined) return false;
-      if (!inCharClass && ((next >= '1' && next <= '9') || next === 'k')) {
-        return false;
-      }
-      i += 1;
-      lastWasQuantified = false;
-      continue;
-    }
-    if (inCharClass) {
-      if (ch === ']') {
-        inCharClass = false;
-        lastWasQuantified = false;
-      }
-      continue;
-    }
-    if (ch === '[') {
-      inCharClass = true;
-      lastWasQuantified = false;
-      continue;
-    }
+    const frame = stack.at(-1);
+    if (!frame) return false;
     if (ch === '(') {
       let isLookaround = false;
       if (pattern[i + 1] === '?') {
@@ -720,68 +778,94 @@ function isSafeRegexPattern(pattern: string): boolean {
         } else if (mod === ':') {
           i += 2;
         } else if (mod === '<') {
-          const closeName = pattern.indexOf('>', i + 3);
-          i = closeName !== -1 ? closeName : i + 2;
+          const end = pattern.indexOf('>', i + 3);
+          if (end < 0) return false;
+          i = end;
         } else {
-          // Skip header `?` (for example inline modifier groups) so it is not read as a quantifier.
-          i += 1;
-        }
-      }
-      stack.push({ hasQuantifier: false, hasAlternation: false, isLookaround });
-      lastWasQuantified = false;
-      continue;
-    }
-    if (ch === ')') {
-      if (stack.length <= 1) return false;
-      const closed = stack.pop();
-      const parent = stack[stack.length - 1];
-      if (!closed || !parent) return false;
-      const quant = consumeQuantifierAfter(pattern, i + 1);
-      if (quant) {
-        if (quant.tooLarge) return false;
-        if (closed.isLookaround) return false;
-        if (quant.repeating && (closed.hasQuantifier || closed.hasAlternation)) {
           return false;
         }
-        if (closed.hasQuantifier || quant.repeating || quant.variable) {
-          parent.hasQuantifier = true;
-        }
-        if (closed.hasAlternation) {
-          parent.hasAlternation = true;
-        }
-        i = quant.nextIndex - 1;
-        lastWasQuantified = true;
-      } else {
-        if (closed.hasQuantifier) {
-          parent.hasQuantifier = true;
-        }
-        if (closed.hasAlternation) {
-          parent.hasAlternation = true;
-        }
-        lastWasQuantified = false;
       }
+      stack.push(regexGroup(isLookaround));
       continue;
     }
     if (ch === '|') {
-      const top = stack[stack.length - 1];
-      if (top) top.hasAlternation = true;
-      lastWasQuantified = false;
+      frame.hasAlternation = true;
+      frame.peak = Math.max(frame.peak, frame.unbounded);
+      frame.unbounded = 0;
+      frame.priorNullable ||= frame.nullable;
+      frame.nullable = true;
+      for (const last of frame.lastRepeats) frame.priorBranchEnds.add(last);
+      frame.lastRepeats.clear();
       continue;
     }
-    const quant = consumeQuantifierAfter(pattern, i);
-    if (quant) {
-      if (quant.tooLarge || lastWasQuantified) return false;
-      if (quant.repeating || quant.variable) {
-        const top = stack[stack.length - 1];
-        if (top) top.hasQuantifier = true;
+    if (ch === ')') {
+      const closed = stack.pop();
+      const parent = stack.at(-1);
+      if (!closed || !parent) return false;
+      const quant = consumeQuantifierAfter(pattern, i + 1);
+      if (quant?.tooLarge || (quant && closed.isLookaround)) return false;
+      if (quant?.repeating && (closed.hasQuantifier || closed.hasAlternation)) return false;
+      parent.unbounded += Math.max(closed.peak, closed.unbounded);
+      if (parent.unbounded > MAX_MATCH_UNBOUNDED_PER_BRANCH) return false;
+      parent.hasQuantifier ||= closed.hasQuantifier || Boolean(quant?.repeating || quant?.variable);
+      parent.hasAlternation ||= closed.hasAlternation;
+      const nullable =
+        closed.isLookaround || closed.nullable || closed.priorNullable || Boolean(quant?.nullable);
+      if (quant?.unbounded) {
+        // A repeated group can contain multiple characters. Conservatively assume overlap.
+        if (!recordRepeat(parent, '.', nullable)) return false;
+      } else {
+        for (const first of closed.firstRepeats) {
+          if (overlapsRepeat(parent.lastRepeats, first)) return false;
+          if (parent.nullable) parent.firstRepeats.add(first);
+        }
+        if (!nullable) parent.lastRepeats.clear();
+        for (const last of closed.priorBranchEnds) parent.lastRepeats.add(last);
+        for (const last of closed.lastRepeats) parent.lastRepeats.add(last);
+        parent.nullable &&= nullable;
       }
-      i = quant.nextIndex - 1;
-      lastWasQuantified = true;
+      if (quant) i = quant.nextIndex - 1;
       continue;
     }
-    lastWasQuantified = false;
+
+    // Consume one complete atom before looking for its quantifier. Optional atoms and
+    // zero-width assertions leave the preceding repeats reachable.
+    if (ch === '^' || ch === '$') continue;
+    const start = i;
+    if (ch === '\\') {
+      const next = pattern[++i];
+      if (!next || (next >= '1' && next <= '9') || next === 'k') return false;
+      if (next === 'b' || next === 'B') continue;
+      if (next === 'x' || next === 'u') {
+        const digits = next === 'x' ? 2 : 4;
+        const hex = pattern.slice(i + 1, i + 1 + digits);
+        if (hex.length !== digits || !/^[a-fA-F0-9]+$/.test(hex)) return false;
+        i += digits;
+      } else if (next === 'c') {
+        if (!/^[a-zA-Z]$/.test(pattern[++i] ?? '')) return false;
+      } else if (next === '0' && /\d/.test(pattern[i + 1] ?? '')) return false;
+    } else if (ch === '[') {
+      i += 1;
+      while (i < pattern.length && pattern[i] !== ']') {
+        i += pattern[i] === '\\' ? 2 : 1;
+      }
+      if (i >= pattern.length) return false;
+    } else if (consumeQuantifierAfter(pattern, i)) return false;
+
+    const quant = consumeQuantifierAfter(pattern, i + 1);
+    if (quant?.tooLarge) return false;
+    if (quant?.unbounded) {
+      if (!recordRepeat(frame, pattern.slice(start, i + 1), quant.nullable)) return false;
+    } else if (!quant?.nullable) {
+      frame.lastRepeats.clear();
+      frame.nullable = false;
+    }
+    if (quant) {
+      frame.hasQuantifier ||= quant.repeating || quant.variable;
+      i = quant.nextIndex - 1;
+    }
   }
-  return !inCharClass && stack.length === 1;
+  return stack.length === 1;
 }
 
 export const matchDefinition: FunctionDefinition = {

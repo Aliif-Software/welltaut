@@ -26,6 +26,13 @@ runtime guards enabled:
 - **Bounded loops and re-entrancy:** `WtEngine` caps plugin derivation passes
   (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
-- **Regular expressions (`MATCH`):** Rejects patterns longer than `200` characters, brace quantifier bounds above `100`, backreferences (`\1` through `\9`, `\k`), quantified lookarounds, and nested or repeated groups containing quantifiers or alternations (`EVAL_INVALID_ARGUMENT`). Still audit untrusted patterns at your application boundary.
+- `MATCH` limits patterns to 200 characters, brace bounds to 100 and each branch to three
+  unbounded repetitions. It rejects backreferences, quantified lookarounds and repeating
+  groups that contain quantifiers or alternatives. Optional separators, empty alternatives
+  and assertions can leave two repeats adjacent. The guard requires disjoint character sets
+  at those boundaries, including literals, classes, negated classes and shorthands such as
+  `\d` and `\w`. It treats repeated groups conservatively. A rejected pattern returns
+  `EVAL_INVALID_ARGUMENT`. These checks provide no general runtime bound for JavaScript
+  regular expressions. Review patterns from untrusted sources and limit input length.
 
 General bugs that are not security issues belong in the public issue tracker.

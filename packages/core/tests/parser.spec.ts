@@ -447,7 +447,7 @@ describe('Parser', () => {
       if (result.ok) {
         const node = result.node as CallExpressionNode;
         expect(node.callee).toBe(FunctionName.Abs);
-        expect(node.args[0]!.type).toBe('CallExpression');
+        expect(node.args[0]?.type).toBe(AstNodeType.CallExpression);
       }
     });
   });

@@ -109,6 +109,25 @@ Register custom functions, validators, plugins, history, and an optional initial
 - **Reactive i18n:** `provideWtTextResolver()` binds `WT_TEXT_RESOLVER` to a plain object (`useValue`) or an injectable signal-backed service (`useExisting`) so built-in `<wt-field-shell>`, `<wt-field>`, `<wt-select-control>`, `<wt-radio-control>`, and `<wt-checkbox-control>` components resolve labels, hints, validation messages, and option labels reactively when locale signals change.
 - **Visibility and validation rules:** every visibility rule requires an explicit `onHide` policy (`omit`, `preserve`, or `reset`). Hidden paths are skipped by validation in both Core and the Signal Forms adapter. Use `requiredTrue` for consent checkboxes because `required` accepts `false`.
 
+You can call `WtEngineService.registerValidator(name, validate)` after compilation. A changed
+result updates `validations()`, `validations$`, `WtFormService.valid()` and rendered fields
+immediately. The current values, history and row keys stay intact. An equivalent result causes
+no extra validation emission. After destruction, registering a function, validator or plugin
+throws `WtProtocolError` with `ErrorCode.InvalidCommand`.
+
+A `PATCH_METADATA` edit updates the editable controls, required indicators and validation rules
+even when the field value stays the same. Undo and redo restore those settings. Importing with
+`applyDefaults: false` leaves missing inputs empty until the user edits them.
+
+`WtHistoryService.migrate(policy, recompile?)` keeps undo and redo during a synchronous
+schema upgrade. For example, call `history.migrate(policy, () => service.compile(nextSchema))`.
+The history follows a replacement engine when the compile options include `engineOptions`.
+A plain compile clears history. A failed compile leaves the previous history active.
+
+Checkboxes display the required indicator for `requiredTrue`. The `required` rule accepts
+`false`. A validator replacement updates `validations()` and `validations$` before status
+listeners run.
+
 ## Custom Field Renderers
 
 - `WtFieldRegistryService` comes pre-seeded with typed Signal Form controls (`text`, `email`, `date`, `number`, `textarea`, `select`, `checkbox`, `radio`, `computed`).

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { AstNodeType, ErrorCode } from '../src/constants';
+import { WtEngine } from '../src/core/engine';
 import type { EngineValue, ValueNode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { BinaryExpressionNode } from '../src/parser/ast';
@@ -27,6 +28,39 @@ describe('Evaluator', () => {
     }
     return context;
   };
+
+  it.each(['CEIL(-0.5)', 'FLOOR(-0)', 'MOD(-2, 2)', '-0', '-1 * 0', '0 / -1'])(
+    'normalizes Standard %s to positive zero before persistence',
+    (rule) => {
+      const parsed = parser.parse(rule);
+      if (!parsed.ok) throw new Error(parsed.error.message);
+      const result = evaluator.evaluate(parsed.node, {});
+      expect(result.ok && Object.is(result.value, 0)).toBe(true);
+      const engine = new WtEngine();
+      engine.compile({ output: { rule } });
+      const state = engine.exportState();
+      expect(Object.is(state.values.output, 0)).toBe(true);
+      expect(JSON.parse(JSON.stringify(state))).toEqual(state);
+      engine.destroy();
+    },
+  );
+
+  it('orders nested padded wildcard indices numerically with a lexical tie break', () => {
+    const parsed = parser.parse('groups[*].rows[*].amount');
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const values = {
+      'groups[1].rows[10].amount': 10,
+      'groups[001].rows[3].amount': 3,
+      'groups[1].rows[2].amount': 2,
+      'groups[01].rows[02].amount': 1,
+    };
+    for (const entries of [Object.entries(values), Object.entries(values).reverse()]) {
+      expect(evaluator.evaluate(parsed.node, createContext(Object.fromEntries(entries)))).toEqual({
+        ok: true,
+        value: [1, 2, 3, 10],
+      });
+    }
+  });
 
   describe('literals', () => {
     it('should evaluate number literal', () => {

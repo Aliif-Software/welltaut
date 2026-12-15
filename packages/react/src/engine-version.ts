@@ -290,22 +290,6 @@ function indexValidationResults(
   return map;
 }
 
-/** Order-independent structural equality check for merged validation result snapshots. */
-export function validationResultListsEqual(
-  left: readonly ValidationResult[],
-  right: readonly ValidationResult[],
-): boolean {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-  const leftByPath = indexValidationResults(left);
-  for (const rightItem of right) {
-    if (!validationResultsEqual(leftByPath.get(rightItem.path), rightItem)) {
-      return false;
-    }
-  }
-  return true;
-}
-
 function notifyPathListeners(hub: FieldSubscriptionHub, path: string): void {
   const listeners = hub.byPath.get(path);
   if (!listeners || listeners.size === 0) return;

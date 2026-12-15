@@ -11,6 +11,8 @@ import {
   HiddenValueBehavior,
   InMemoryBlackboard,
   InvalidNumericDraftMessage,
+  MigrationPolicyKind,
+  renamePath,
   PrecisionMode,
   ValidationRuleName,
   WtEngine,
@@ -35,6 +37,7 @@ import {
 } from '../src/use-wt-engine';
 import { useWtField } from '../src/use-wt-field';
 import { useWtHistory } from '../src/use-wt-history';
+import { useWtValidationStatus } from '../src/use-wt-validation-status';
 
 afterEach(cleanup);
 
@@ -46,6 +49,218 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('Phase 3 hardening (@welltaut/react)', () => {
+  it('keeps mounted history across a migration and clears it on the next ordinary compile', () => {
+    const schema = { a: { value: 1 } };
+    function Probe() {
+      const wt = useWtEngine(schema, { schemaVersion: '1' });
+      const history = useWtHistory(wt.engine);
+      return (
+        <>
+          <output>
+            {String(wt.getValue('total'))} {history.depth.undo}/{history.depth.redo}
+          </output>
+          <button onClick={() => wt.setValue('a', 2)}>Second</button>
+          <button onClick={() => wt.setValue('a', 3)}>Third</button>
+          <button onClick={history.undo}>Undo</button>
+          <button onClick={history.redo}>Redo</button>
+          <button
+            onClick={() =>
+              history.migrate(
+                {
+                  kind: MigrationPolicyKind.Transform,
+                  transform: (state) => ({ ...renamePath(state, 'a', 'b'), schemaVersion: '2' }),
+                },
+                () =>
+                  wt.compile({ b: { value: 2 }, total: { rule: 'b * 5' } }, { schemaVersion: '2' }),
+              )
+            }
+          >
+            Migrate
+          </button>
+          <button onClick={() => wt.compile({ total: { value: 0 } })}>Clear</button>
+        </>
+      );
+    }
+    render(<Probe />);
+    for (const label of ['Second', 'Third', 'Undo', 'Migrate'])
+      fireEvent.click(screen.getByText(label));
+    expect(screen.getByRole('status').textContent).toBe('10 1/1');
+    fireEvent.click(screen.getByText('Undo'));
+    expect(screen.getByRole('status').textContent).toBe('5 0/2');
+    fireEvent.click(screen.getByText('Redo'));
+    fireEvent.click(screen.getByText('Redo'));
+    expect(screen.getByRole('status').textContent).toBe('15 2/0');
+    fireEvent.click(screen.getByText('Clear'));
+    expect(screen.getByRole('status').textContent).toBe('0 0/0');
+  });
+
+  it('delivers live React validation results before status and batches prop replacements', () => {
+    const schema = {
+      code: {
+        value: 'A',
+        validations: [
+          { rule: 'first', message: 'First' },
+          { rule: 'second', message: 'Second' },
+        ],
+      },
+    };
+    const ref: { current?: UseWtEngineResult } = {};
+    const accepting = { first: () => true, second: () => true };
+    const rejecting = { first: () => false, second: () => false };
+    function Probe({ allow }: { allow: boolean }) {
+      const wt = useWtEngine(schema, { validators: allow ? accepting : rejecting });
+      ref.current = wt;
+      const field = useWtField(wt, 'code');
+      return <output>{field.error ?? 'valid'}</output>;
+    }
+    const view = render(<Probe allow />);
+    const api = ref.current;
+    if (!api) throw new Error('Missing engine');
+    const events: string[] = [];
+    const stopResults = api.validation.subscribeToValidations((results) =>
+      events.push(`results ${results[0]?.errors.length}`),
+    );
+    const stopStatus = api.validation.subscribeToValidationStatus(() =>
+      events.push(`status ${api.validations[0]?.errors.length}`),
+    );
+    events.length = 0;
+    view.rerender(<Probe allow={false} />);
+    expect(events).toEqual(['results 2', 'status 2']);
+    expect(view.container.textContent).toBe('First');
+    events.length = 0;
+    act(() => api.validation.registerValidator('first', () => true));
+    expect(events).toEqual(['results 1', 'status 1']);
+    expect(view.container.textContent).toBe('Second');
+    stopResults();
+    stopStatus();
+  });
+
+  it('forgets a blurred draft on path changes and after a reset with the same text', () => {
+    const schema = { a: { value: 1 }, b: { value: 2 } };
+    const draft = { text: '1e-', message: InvalidNumericDraftMessage };
+    function Probe({ path }: { path: string }) {
+      const wt = useWtEngine(schema);
+      return (
+        <>
+          <WtField engine={wt} path={path} type="number" />
+          <button onClick={() => wt.validation.setDraft('b', draft)}>Draft</button>
+          <button onClick={() => wt.validation.setDraft('b', undefined)}>Reset</button>
+        </>
+      );
+    }
+    const view = render(<Probe path="a" />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: draft.text } });
+    fireEvent.blur(input);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByText('Draft'));
+    view.rerender(<Probe path="b" />);
+    expect(input.getAttribute('aria-invalid')).toBe('false');
+    fireEvent.blur(input);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByText('Reset'));
+    fireEvent.click(screen.getByText('Draft'));
+    expect(input.getAttribute('aria-invalid')).toBe('false');
+  });
+
+  it('settles inline validators and refreshes live status only when their result changes', () => {
+    const schema = {
+      code: { value: 'A', validations: [{ rule: 'allowed', message: 'Rejected' }] },
+    };
+    const renders = vi.fn();
+    function Probe({ accept }: { accept: string }) {
+      const wt = useWtEngine(schema, { validators: { allowed: (value) => value === accept } });
+      const status = useWtValidationStatus(wt);
+      renders(status.ready);
+      if (renders.mock.calls.length > 12) throw new Error('Validator caused a render loop');
+      return <output>{String(status.ready)}</output>;
+    }
+    const view = render(<Probe accept="A" />);
+    expect(view.container.textContent).toBe('true');
+    view.rerender(<Probe accept="B" />);
+    expect(view.container.textContent).toBe('false');
+    view.rerender(<Probe accept="A" />);
+    expect(view.container.textContent).toBe('true');
+  });
+
+  it('retains a status object for equal inline paths across parent renders', () => {
+    const schema = { a: { value: 1 }, b: { value: 2 } };
+    const snapshots: ReturnType<typeof useWtValidationStatus>[] = [];
+    function Probe({ extra }: { extra: boolean }) {
+      const wt = useWtEngine(schema);
+      const status = useWtValidationStatus(wt, extra ? ['a', 'missing'] : ['a', 'b']);
+      snapshots.push(status);
+      return null;
+    }
+    const view = render(<Probe extra={false} />);
+    const before = snapshots.at(-1);
+    expect(before?.ready).toBe(true);
+    view.rerender(<Probe extra={false} />);
+    expect(snapshots.at(-1)).toBe(before);
+    view.rerender(<Probe extra />);
+    expect(snapshots.at(-1)?.ready).toBe(false);
+  });
+
+  it('updates a scoped status when an uninitialized field is declared, undone and redone', () => {
+    const engine = new WtEngine();
+    engine.compile({ existing: { value: 1 } });
+    const validation = new WtValidation(engine);
+    const history = new EngineHistory(engine);
+    history.attach();
+    function Probe() {
+      const status = useWtValidationStatus(validation, ['extra']);
+      return <output>{String(status.ready)}</output>;
+    }
+    const view = render(<Probe />);
+    expect(view.container.textContent).toBe('false');
+    act(() => {
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'extra',
+        payload: { precision: PrecisionMode.Decimal },
+      });
+    });
+    expect(view.container.textContent).toBe('true');
+    act(() => {
+      history.undo();
+    });
+    expect(view.container.textContent).toBe('false');
+    act(() => {
+      history.redo();
+    });
+    expect(view.container.textContent).toBe('true');
+    view.unmount();
+    engine.destroy();
+  });
+
+  it('removes a settled async error from a subscribed field when checking again', async () => {
+    const engine = new WtEngine();
+    engine.compile({ code: { value: 'A' } });
+    const validation = new WtValidation(engine);
+    const checks = new AsyncValidationService(validation, { debounceMs: 0 });
+    checks.registerAsyncValidator('code', async ({ path }) => ({
+      path,
+      valid: false,
+      message: 'Taken',
+    }));
+    function Probe() {
+      const field = useWtField(validation, 'code');
+      return <output>{field.error ?? 'Clear'}</output>;
+    }
+    const view = render(<Probe />);
+    await act(async () => {
+      await checks.validateAsync('code', 'A');
+    });
+    expect(view.container.textContent).toBe('Taken');
+    act(() => {
+      void checks.validateAsync('code', 'A');
+      checks.cancelPendingValidation('code');
+    });
+    expect(view.container.textContent).toBe('Clear');
+    view.unmount();
+    engine.destroy();
+  });
+
   it('reports rejected numeric text atomically and commits null for an empty edit', () => {
     const onValueChange = vi.fn();
     const onDraftChange = vi.fn();
@@ -159,6 +374,52 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     expect(input.value).toBe('10');
     view.unmount();
     engine.destroy();
+  });
+
+  it('updates the required attribute when a valid field gains or loses a runtime rule', () => {
+    const schema: AuthoringSchema = {
+      version: '1',
+      fields: { code: { type: 'text', value: 'present' } },
+    };
+    function Harness() {
+      const api = useWtEngine(schema);
+      const history = useWtHistory(api.engine);
+      return (
+        <>
+          <WtField engine={api} path="code" />
+          <button
+            type="button"
+            onClick={() =>
+              api.dispatch({
+                type: CommandType.PatchMetadata,
+                path: 'code',
+                payload: {
+                  validations: [{ rule: ValidationRuleName.Required, message: 'Required' }],
+                },
+              })
+            }
+          >
+            Require
+          </button>
+          <button type="button" onClick={history.undo}>
+            Undo
+          </button>
+          <button type="button" onClick={history.redo}>
+            Redo
+          </button>
+        </>
+      );
+    }
+    render(<Harness />);
+    const input = screen.getByRole('textbox');
+    expect(input.hasAttribute('required')).toBe(false);
+    fireEvent.click(screen.getByText('Require'));
+    expect(input.getAttribute('aria-required')).toBe('true');
+    expect(input.hasAttribute('required')).toBe(true);
+    fireEvent.click(screen.getByText('Undo'));
+    expect(input.hasAttribute('required')).toBe(false);
+    fireEvent.click(screen.getByText('Redo'));
+    expect(input.hasAttribute('required')).toBe(true);
   });
 
   it('tracks focused formatting on a mounted collection field after removal and undo', () => {

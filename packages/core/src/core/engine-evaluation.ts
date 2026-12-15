@@ -1,15 +1,17 @@
 import { EvalPhase } from '../constants';
 import {
   type DependencyGraph,
+  INDEXED_DEPENDENCIES,
   extractDependencies,
   wildcardPatternToRegex,
 } from '../graph/dependency-graph';
-import type { ASTNode } from '../parser/ast';
+import type { ASTNode, ParseResult } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
 import type { PrecisionPolicy } from '../precision';
 import { DecimalError, type DecimalArithmetic } from '../precision/big-decimal';
 import { isDecimalInput } from '../precision/decimal-input';
 import { collectCollectionWildcardKeys } from './collection-runtime';
+import type { EngineLifecycleObserver } from './engine-internal';
 import {
   type WtField,
   type WtSchema,
@@ -21,7 +23,12 @@ import {
   PrecisionMode,
   type ValueNode,
 } from './model';
-import { canonicalizeItemDependencies, indexedArrayBase } from './schema-validator';
+import {
+  canonicalizeItemDependencies,
+  canonicalizeSingleDependency,
+  indexedArrayBase,
+  isRuntimeScopedBinding,
+} from './schema-validator';
 import {
   type TransactionCoordinator,
   type TransactionFrameManager,
@@ -63,6 +70,7 @@ export interface EngineEvaluationRuntime {
   readonly effectiveDecimalCache: Map<string, boolean>;
   readonly hasWildcardPrecisionOverride: (normalizedWildcardPath: string) => boolean;
   readonly evaluator: Evaluator;
+  readonly parseExpression: (expression: string) => ParseResult;
   readonly getDecimalEvaluator: () => Evaluator | null;
   readonly decimalArithmetic: DecimalArithmetic;
   readonly precisionContext: EnginePrecisionState;
@@ -168,20 +176,57 @@ export function hasConcreteRowPrecisionOverride(
   );
 }
 
+type DecimalResolution = { readonly value: boolean; readonly complete: boolean };
+
 function resolveEmptyWildcardDecimal(
+  rt: EngineEvaluationRuntime,
+  path: string,
   templateField: WtField | undefined,
-  defaultPrecision: PrecisionMode | undefined,
-): boolean {
-  if (templateField === undefined) return false;
-  if (templateField.precision === PrecisionMode.Standard) return false;
-  return resolveFieldPrecision(templateField, defaultPrecision) === PrecisionMode.Decimal;
+  visiting: Set<string>,
+): DecimalResolution {
+  const standard = { value: false, complete: true };
+  if (!templateField || templateField.precision === PrecisionMode.Standard) return standard;
+  if (resolveFieldPrecision(templateField, rt.defaultPrecision) === PrecisionMode.Decimal) {
+    return { value: true, complete: true };
+  }
+  if (!rt.precisionContext.policy.promotionEnabled || !templateField.rule) return standard;
+  const parsed = rt.parseExpression(templateField.rule);
+  if (!parsed.ok) return standard;
+
+  // A missing row has no compiled field. Bind its dependencies in the template's row scope.
+  const indices = Array.from(path.matchAll(/\[(?:\*|\d+)\](?=\.)/g));
+  const row = indices.at(-1);
+  if (row?.index === undefined) return standard;
+  const prefix = path.slice(0, row.index + row[0].length);
+  const schema = rt.getSchema();
+  let complete = true;
+  for (const dep of extractDependencies(parsed.node)) {
+    if (isRuntimeScopedBinding(dep)) continue;
+    const base = dep.split('[', 1)[0];
+    const local = resolveWildcardTemplateField(schema, `${prefix}.${base}`, {
+      stopAtNearestAncestor: true,
+    });
+    const resolved = dep.startsWith('$')
+      ? canonicalizeSingleDependency(path, dep, indices, undefined, schema)
+      : local
+        ? `${prefix}.${dep}`
+        : dep;
+    const outcome = evaluateEffectiveDecimalPath(
+      rt,
+      indexedArrayBase(resolved) ?? resolved,
+      visiting,
+    );
+    if (outcome.value) return outcome;
+    if (!outcome.complete) complete = false;
+  }
+  return { value: false, complete };
 }
 
 function resolveWildcardEffectiveDecimal(
   rt: EngineEvaluationRuntime,
   path: string,
   visiting: Set<string>,
-): { readonly value: boolean; readonly complete: boolean } {
+): DecimalResolution {
   const normalizedKey = normalizeWildcardPath(path);
   const templateField = resolveWildcardTemplateField(rt.getSchema(), path);
 
@@ -201,10 +246,7 @@ function resolveWildcardEffectiveDecimal(
 
   const concretePaths = rt.getWildcardConcretePaths().get(normalizedKey);
   if (!concretePaths || concretePaths.size === 0) {
-    return {
-      value: resolveEmptyWildcardDecimal(templateField, rt.defaultPrecision),
-      complete: true,
-    };
+    return resolveEmptyWildcardDecimal(rt, path, templateField, visiting);
   }
   const matcher = path === normalizedKey ? null : wildcardPatternToRegex(path);
   let matchedAny = false;
@@ -217,10 +259,7 @@ function resolveWildcardEffectiveDecimal(
     if (!outcome.complete) complete = false;
   }
   if (!matchedAny) {
-    return {
-      value: resolveEmptyWildcardDecimal(templateField, rt.defaultPrecision),
-      complete: true,
-    };
+    return resolveEmptyWildcardDecimal(rt, path, templateField, visiting);
   }
   return { value: false, complete };
 }
@@ -229,7 +268,7 @@ function evaluateEffectiveDecimalPath(
   rt: EngineEvaluationRuntime,
   path: string,
   visiting: Set<string>,
-): { readonly value: boolean; readonly complete: boolean } {
+): DecimalResolution {
   const cached = rt.effectiveDecimalCache.get(path);
   if (cached !== undefined) {
     return { value: cached, complete: true };
@@ -250,11 +289,16 @@ function evaluateEffectiveDecimalPath(
     const compiled = rt.getCompiledFields().get(path);
     if (!compiled) {
       const base = indexedArrayBase(path);
-      if (base !== undefined && rt.getCompiledFields().has(base)) {
+      if (base !== undefined) {
         return evaluateEffectiveDecimalPath(rt, base, visiting);
       }
-      rt.effectiveDecimalCache.set(path, false);
-      return { value: false, complete: true };
+      // A partial wildcard can reference an ancestor row before it is materialized.
+      const template = resolveWildcardTemplateField(rt.getSchema(), path, {
+        stopAtNearestAncestor: true,
+      });
+      const outcome = resolveEmptyWildcardDecimal(rt, path, template, visiting);
+      if (outcome.complete) rt.effectiveDecimalCache.set(path, outcome.value);
+      return outcome;
     }
     if (compiled.field.precision === PrecisionMode.Standard) {
       rt.effectiveDecimalCache.set(path, false);
@@ -292,10 +336,34 @@ function evaluateEffectiveDecimalPath(
   }
 }
 
-function isEffectiveDecimalPath(rt: EngineEvaluationRuntime, path: string): boolean {
+export function isEffectiveDecimalPath(rt: EngineEvaluationRuntime, path: string): boolean {
   const cached = rt.effectiveDecimalCache.get(path);
   if (cached !== undefined) return cached;
   return evaluateEffectiveDecimalPath(rt, path, new Set<string>()).value;
+}
+
+/**
+ * Wildcards and missing concrete rows have no graph edges from a template's dependencies. A
+ * metadata edit or a row change in another collection can still change their precision.
+ */
+export function captureIndexedPrecision(
+  rt: EngineEvaluationRuntime,
+  observers: ReadonlySet<EngineLifecycleObserver>,
+): Map<string, boolean> {
+  const precisions = new Map<string, boolean>();
+  const compiled = rt.getCompiledFields();
+  const capture = (dependencies: Iterable<string>) => {
+    for (const dependency of dependencies) {
+      if (compiled.has(dependency) || precisions.has(dependency)) continue;
+      precisions.set(dependency, isEffectiveDecimalPath(rt, dependency));
+    }
+  };
+  capture(rt.getDependencyGraph()[INDEXED_DEPENDENCIES]());
+  for (const observer of Array.from(observers)) {
+    if (observer.getValidationIndexedDependencies)
+      capture(observer.getValidationIndexedDependencies());
+  }
+  return precisions;
 }
 
 function hasDecimalDependency(
@@ -551,9 +619,10 @@ export function recomputeDependents(
   changedPath: string,
   resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
   reboundPaths: readonly string[] = [],
-): void {
+): readonly string[] {
   const plan = rt.getDependencyGraph().getExecutionPlan([changedPath, ...reboundPaths]);
   runRecomputePlan(rt, plan, resolveVisibilityEvaluator, changedPath);
+  return plan;
 }
 
 export function recomputeCollectionDependents(

@@ -59,6 +59,33 @@
       ]
     }
   },
+  "expectedValues": {
+    "customerName": "Acme Corporation",
+    "customerEmail": "billing@acme.com",
+    "invoiceDate": "2026-03-15",
+    "discountRate": "0.075",
+    "taxRate": "0.08",
+    "itemCount": 2,
+    "subtotal": "1880.73",
+    "adjustmentsTotal": "12.5",
+    "discountAmount": "141.05",
+    "taxableAmount": "1739.68",
+    "taxAmount": "139.17",
+    "total": "1878.85",
+    "items[0].description": "Consultation",
+    "items[0].quantity": 2,
+    "items[0].unitPrice": "125.55",
+    "items[0].lineTotal": "251.1",
+    "items[0].adjustmentTotal": "2",
+    "items[2].description": "Implementation",
+    "items[2].quantity": 3,
+    "items[2].unitPrice": "543.21",
+    "items[2].lineTotal": "1629.63",
+    "items[2].adjustmentTotal": "10.5",
+    "items[0].adjustments[0].amount": "1.25",
+    "items[0].adjustments[2].amount": "0.75",
+    "items[2].adjustments[1].amount": "10.5"
+  },
   "schema": {
     "version": "3.0",
     "fields": {

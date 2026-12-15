@@ -418,7 +418,7 @@ describe('decimal-precision', () => {
             },
           },
         },
-        // groups[0] has no rows while groups[1] has decimal rows; adding 0.1 + 0.2 checks evaluator selection.
+        // Even without items, group 0 inherits Decimal from its own parent rate.
         group0Total: { rule: 'SUM(groups[0].items[*].amount) + 0.1 + 0.2' },
         group1Total: { rule: 'SUM(groups[1].items[*].amount)' },
       });
@@ -428,9 +428,9 @@ describe('decimal-precision', () => {
       emptyGroupEngine.appendItem('groups[1].items', { qty: 0.1 });
       emptyGroupEngine.appendItem('groups[1].items', { qty: 0.2 });
 
-      expect(emptyGroupEngine.getBlackboard().get('group0Total')).toEqual({
+      expect(emptyGroupEngine.getBlackboard().get('group0Total')).toMatchObject({
         kind: 'value',
-        value: 0.1 + 0.2,
+        value: '0.3',
       });
       expect(emptyGroupEngine.getBlackboard().get('group1Total')).toMatchObject({
         kind: 'value',

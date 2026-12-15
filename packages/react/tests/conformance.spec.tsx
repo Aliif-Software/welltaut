@@ -144,12 +144,16 @@ async function runReactConformanceCase(fixture: ConformanceFixture, testCase: Co
 
 describe('Cross-runtime invoice conformance (React useWtEngine)', () => {
   it('preserves migrated decimal values and sparse row keys in the React adapter', async () => {
-    const { legacy, schema } = JSON.parse(
+    const { legacy, schema, expectedValues } = JSON.parse(
       readFileSync(
         resolve(__dirname, '../../../apps/shared/legacy-invoice-state.fixture.json'),
         'utf8',
       ),
-    ) as { legacy: ExportedEngineState; schema: AuthoringSchema };
+    ) as {
+      legacy: ExportedEngineState;
+      schema: AuthoringSchema;
+      expectedValues: ExportedEngineState['values'];
+    };
     const engineOptions = { defaultPrecision: PrecisionMode.Decimal };
     const { coreSchema, schemaVersion } = new SchemaTransform().transform(schema);
     const migrated = migrateLegacyDecimalState(legacy, coreSchema, engineOptions);
@@ -166,7 +170,7 @@ describe('Cross-runtime invoice conformance (React useWtEngine)', () => {
     });
 
     const state = api.exportState();
-    expect(state.rowKeys).toEqual(legacy.rowKeys);
+    expect(state).toEqual({ ...legacy, schemaVersion, values: expectedValues });
     expect(state.values['items[2].adjustments[1].amount']).toBe('10.5');
     expect(state.values['adjustmentsTotal']).toBe('12.5');
     for (const key of CONFORMANCE_KEY_FIELDS) {

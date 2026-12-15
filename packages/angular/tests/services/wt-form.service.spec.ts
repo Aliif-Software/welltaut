@@ -42,11 +42,11 @@ describe('WtFormService (Angular Signal Forms)', () => {
     expect(scope.formService.hasField('address.postalCode')).toBe(true);
     expect(scope.formService.hasField('computedLabel')).toBe(false);
 
-    expect(scope.formService.getField('customerName')!().value()).toBe('Acme');
-    expect(scope.formService.getField('optionalNotes')!().value()).toBe('');
-    expect(scope.formService.getField('optionalCount')!().value()).toBeNull();
-    expect(scope.formService.getField('address.city')!().value()).toBe('NYC');
-    expect(scope.formService.getField('address.postalCode')!().value()).toBe('');
+    expect(scope.requireField('customerName')().value()).toBe('Acme');
+    expect(scope.requireField('optionalNotes')().value()).toBe('');
+    expect(scope.requireField('optionalCount')().value()).toBeNull();
+    expect(scope.requireField('address.city')().value()).toBe('NYC');
+    expect(scope.requireField('address.postalCode')().value()).toBe('');
     expect(scope.formService.getControlName('items[0].quantity')).toBe('items_0___quantity');
 
     scope.destroy();
@@ -90,7 +90,7 @@ describe('WtFormService (Angular Signal Forms)', () => {
       });
     });
 
-    scope.formService.getField('price')!().value.set(25);
+    scope.requireField('price')().value.set(25);
     expect(scope.formService.getFieldValue('price')).toBe(25);
     expect(scope.formService.getFieldValue('total')).toBe(75);
     expect(dispatchedPaths).toEqual(['price']);
@@ -99,8 +99,8 @@ describe('WtFormService (Angular Signal Forms)', () => {
     scope.engineService.appendItem('items', { name: 'Item 1', cost: 40 });
     expect(scope.formService.hasField('items[0].name')).toBe(true);
     expect(scope.formService.hasField('items[0].cost')).toBe(true);
-    expect(scope.formService.getField('items[0].name')!().value()).toBe('Item 1');
-    expect(scope.formService.getField('items[0].cost')!().value()).toBe(40);
+    expect(scope.requireField('items[0].name')().value()).toBe('Item 1');
+    expect(scope.requireField('items[0].cost')().value()).toBe(40);
 
     scope.engineService.removeItem('items', 0);
     expect(scope.formService.hasField('items[0].name')).toBe(false);
@@ -123,7 +123,7 @@ describe('WtFormService (Angular Signal Forms)', () => {
     };
 
     scope.formService.createForm(schema);
-    const field = scope.formService.getField('quantity')!;
+    const field = scope.requireField('quantity');
 
     expect(field().valid()).toBe(true);
 
@@ -175,7 +175,7 @@ describe('WtFormService (Angular Signal Forms)', () => {
     };
 
     scope.formService.createForm(schema);
-    const field = scope.formService.getField('discount')!;
+    const field = scope.requireField('discount');
     expect(field().valid()).toBe(true);
     expect(field().errors()).toEqual([]);
 
@@ -222,8 +222,8 @@ describe('WtFormService (Angular Signal Forms)', () => {
 
     scope.engineService.appendItem('items', { description: '', qty: 0 });
 
-    const descField = scope.formService.getField('items[0].description')!;
-    const qtyField = scope.formService.getField('items[0].qty')!;
+    const descField = scope.requireField('items[0].description');
+    const qtyField = scope.requireField('items[0].qty');
     expect(descField).not.toBeNull();
     expect(qtyField).not.toBeNull();
     expect(descField().invalid()).toBe(true);
@@ -258,16 +258,16 @@ describe('WtFormService (Angular Signal Forms)', () => {
     scope.formService.createForm(schemaA);
     expect(scope.formService.hasField('firstField')).toBe(true);
     expect(scope.formService.hasField('secondField')).toBe(false);
-    expect(scope.formService.getField('sharedPrice')!().value()).toBe(10);
-    expect(scope.formService.getField('sharedPrice')!().valid()).toBe(true);
+    expect(scope.requireField('sharedPrice')().value()).toBe(10);
+    expect(scope.requireField('sharedPrice')().valid()).toBe(true);
 
     scope.formService.createForm(schemaB);
     expect(scope.formService.hasField('firstField')).toBe(false);
     expect(scope.formService.hasField('secondField')).toBe(true);
     expect(scope.formService.getFieldValue('secondField')).toBe(42);
-    expect(scope.formService.getField('sharedPrice')!().value()).toBe(99);
-    expect(scope.formService.getField('sharedPrice')!().invalid()).toBe(true);
-    expect(scope.formService.getField('sharedPrice')!().errors()[0]?.message).toBe('Min 100 in v2');
+    expect(scope.requireField('sharedPrice')().value()).toBe(99);
+    expect(scope.requireField('sharedPrice')().invalid()).toBe(true);
+    expect(scope.requireField('sharedPrice')().errors()[0]?.message).toBe('Min 100 in v2');
 
     scope.destroy();
   });
@@ -287,8 +287,8 @@ describe('WtFormService (Angular Signal Forms)', () => {
     };
 
     scope.formService.createForm(schema);
-    const priceField = scope.formService.getField('price')!;
-    const discountField = scope.formService.getField('discount')!;
+    const priceField = scope.requireField('price');
+    const discountField = scope.requireField('discount');
 
     expect(discountField().valid()).toBe(true);
 
@@ -313,7 +313,7 @@ describe('WtFormService (Angular Signal Forms)', () => {
       },
     };
     scope.formService.createForm(schema);
-    const field = scope.formService.getField('customerName')!;
+    const field = scope.requireField('customerName');
 
     expect(scope.formService.isReadonly()).toBe(false);
     expect(field().readonly()).toBe(false);
@@ -348,11 +348,11 @@ describe('WtFormService (Angular Signal Forms)', () => {
     scopeA.formService.createForm(schema);
     scopeB.formService.createForm(schema);
 
-    scopeA.formService.getField('customerName')!().value.set('Customer A');
+    scopeA.requireField('customerName')().value.set('Customer A');
 
     expect(scopeA.formService.getFieldValue('customerName')).toBe('Customer A');
     expect(scopeB.formService.getFieldValue('customerName')).toBe('Initial');
-    expect(scopeB.formService.getField('customerName')!().value()).toBe('Initial');
+    expect(scopeB.requireField('customerName')().value()).toBe('Initial');
 
     scopeA.destroy();
     scopeB.destroy();

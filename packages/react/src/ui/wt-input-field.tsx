@@ -61,14 +61,20 @@ export function WtInputField({
   onBlur,
   rest,
 }: WtInputFieldProps) {
-  const [blurredDraft, setBlurredDraft] = useState<string | null>(null);
+  const [blurredDraft, setBlurredDraft] = useState<{
+    readonly path: string | undefined;
+    readonly text: string;
+  } | null>(null);
+  if (blurredDraft && (draft === undefined || blurredDraft.path !== draftPath)) {
+    setBlurredDraft(null);
+  }
   const numeric = type === 'number';
   const parsed = draft ? parseNumericDraft(draft.text, draftOptions) : null;
   const hideIncomplete =
     draft &&
     parsed?.kind === 'incomplete' &&
     !showIncompleteDraftError &&
-    blurredDraft !== draft.text;
+    blurredDraft?.text !== draft.text;
   const activeError = hideIncomplete ? undefined : (error ?? draft?.message);
   const invalid = !hideIncomplete && (draft !== undefined || hasError);
   const displayValue = draft?.text ?? rawDraft ?? String(value ?? '');
@@ -93,7 +99,7 @@ export function WtInputField({
         value={displayValue}
         onBlur={(event) => {
           onInteract();
-          setBlurredDraft(draft?.text ?? null);
+          setBlurredDraft(draft ? { path: draftPath, text: draft.text } : null);
           if (numeric) onRawDraftChange(null);
           onBlur?.(event);
         }}

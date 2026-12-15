@@ -1,12 +1,15 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 
 import { CommandOrigin, CommandType, ErrorCode, ValidationRuleName } from '../src/constants';
 import { listCollectionIndices } from '../src/core/collection-runtime';
 import { WtEngine } from '../src/core/engine';
 import { WtProtocolError } from '../src/core/errors';
 import { EngineHistory } from '../src/core/history';
-import { type ActionCommand, HiddenValueBehavior } from '../src/core/model';
+import { type ActionCommand, HiddenValueBehavior, PrecisionMode } from '../src/core/model';
+import { canonicalDecimal } from '../src/precision/decimal-input';
 import {
   AsyncValidationService,
   type AsyncValidationResponse,
@@ -229,7 +232,8 @@ describe('real WellTaut engine protocol invariants (fast-check)', () => {
             } else if (op.kind === 'remove') {
               const rows = h.engine.getCollectionRows('items');
               if (rows.length > 0) {
-                const chosen = rows[op.index % rows.length]!;
+                const chosen = rows[op.index % rows.length];
+                assert.isDefined(chosen);
                 h.engine.removeItem('items', chosen.index);
                 expect(h.engine.resolveCollectionPath('items', chosen.key, 'name')).toBe('');
               }
@@ -478,11 +482,13 @@ describe('real WellTaut engine protocol invariants (fast-check)', () => {
     const rows = h.engine.getCollectionRows('items');
     expect(rows.map((r) => r.index)).toEqual([0, 1]);
     const [first, second] = rows;
+    assert.isDefined(first);
+    assert.isDefined(second);
 
     h.engine.removeItem('items', 0);
     expect(h.engine.getCollectionRows('items')).toEqual([second]);
-    expect(h.engine.resolveCollectionPath('items', first!.key, 'name')).toBe('');
-    expect(h.engine.resolveCollectionPath('items', second!.key, 'name')).toBe('items[1].name');
+    expect(h.engine.resolveCollectionPath('items', first.key, 'name')).toBe('');
+    expect(h.engine.resolveCollectionPath('items', second.key, 'name')).toBe('items[1].name');
 
     // Failed batch appending a row must roll back row keys and rowKeySeq cleanly
     expect(() => {
@@ -497,16 +503,16 @@ describe('real WellTaut engine protocol invariants (fast-check)', () => {
       });
     }).toThrow('abort batch');
     expect(h.engine.getCollectionRows('items')).toEqual([second]);
-    expect(h.engine.resolveCollectionPath('items', second!.key, 'name')).toBe('items[1].name');
+    expect(h.engine.resolveCollectionPath('items', second.key, 'name')).toBe('items[1].name');
 
     h.history.undo();
     expect(h.engine.getCollectionRows('items')).toEqual([first, second]);
-    expect(h.engine.resolveCollectionPath('items', first!.key, 'name')).toBe('items[0].name');
-    expect(h.engine.resolveCollectionPath('items', second!.key, 'name')).toBe('items[1].name');
+    expect(h.engine.resolveCollectionPath('items', first.key, 'name')).toBe('items[0].name');
+    expect(h.engine.resolveCollectionPath('items', second.key, 'name')).toBe('items[1].name');
 
     h.history.redo();
     expect(h.engine.getCollectionRows('items')).toEqual([second]);
-    expect(h.engine.resolveCollectionPath('items', second!.key, 'name')).toBe('items[1].name');
+    expect(h.engine.resolveCollectionPath('items', second.key, 'name')).toBe('items[1].name');
 
     // Importing identical field values with different rowKeys still emits so adapters stay in sync
     const exported = h.engine.exportState();
@@ -988,6 +994,170 @@ describe('real WellTaut engine protocol invariants (fast-check)', () => {
         engine.destroy();
       }),
       { numRuns: 35 },
+    );
+  });
+});
+
+const HistoryEdit = {
+  Append: CommandType.AppendItem,
+  Replace: 'replace',
+  Remove: CommandType.RemoveItem,
+  Edit: CommandType.SetValue,
+  PatchRule: 'patchRule',
+  PatchValidator: 'patchValidator',
+  AddField: 'addField',
+  Undo: 'undo',
+  Redo: 'redo',
+  RoundTrip: 'roundTrip',
+} as const;
+
+describe('Decimal history and portable snapshots', () => {
+  it('replays mixed runtime edits, row identities and diagnostics exactly', () => {
+    const precision = PrecisionMode.Decimal;
+    const schema = {
+      items: {
+        collection: {
+          itemSchema: {
+            price: { precision, value: '0' },
+            line: { rule: 'price * 2' },
+            ratio: { rule: '1 / price' },
+          },
+        },
+      },
+      total: { rule: 'SUM(items[*].line) + 0.1 + 0.2' },
+    };
+    const operation = fc.record({
+      kind: fc.constantFrom(...Object.values(HistoryEdit)),
+      slot: fc.nat(5),
+      cents: fc.oneof(fc.constant(0), fc.integer({ min: -10000, max: 10000 })),
+    });
+    fc.assert(
+      fc.property(fc.array(operation, { minLength: 8, maxLength: 24 }), (steps) => {
+        const engine = new WtEngine();
+        const validation = new WtValidation(engine);
+        engine.compile(schema);
+        const history = new EngineHistory(engine);
+        history.attach();
+        const capture = () => ({
+          schema: engine.getSchema(),
+          state: engine.exportState(),
+          errors: validation.getValidationStatus().errorsByPath,
+        });
+        const past: ReturnType<typeof capture>[] = [];
+        const future: ReturnType<typeof capture>[] = [];
+        const check = () => {
+          const snapshot = capture();
+          const { state } = snapshot;
+          // Sum in integer cents independently of the engine's expression evaluator.
+          let totalCents = 30n;
+          for (const { key, index } of engine.getCollectionRows('items')) {
+            const prefix = `items[${index}]`;
+            const price = state.values[`${prefix}.price`];
+            if (typeof price !== 'string') throw new Error(`Expected a Decimal price at ${prefix}`);
+            const [whole, fraction = ''] = price.split('.');
+            const cents = BigInt(`${whole}${fraction.padEnd(2, '0')}`);
+            const factor = snapshot.schema[`${prefix}.line`]?.rule === 'price * 3' ? 3n : 2n;
+            totalCents += cents * factor;
+            if (cents === 0n) {
+              const path = `${prefix}.ratio`;
+              expect(state.errors[path]?.rowKey).toBe(key);
+              expect(validation.getValidationStatus([path]).issues).toContainEqual(
+                expect.objectContaining({
+                  path,
+                  rowKey: key,
+                  error: expect.objectContaining({ rowKey: key }),
+                }),
+              );
+            }
+          }
+          expect(state.values.total).toBe(canonicalDecimal(`${totalCents}e-2`));
+          const fresh = new WtEngine();
+          const freshValidation = new WtValidation(fresh);
+          try {
+            // Version 1 carries state only. Recreate runtime declarations from the live schema.
+            fresh.compile(snapshot.schema);
+            fresh.importState(JSON.parse(JSON.stringify(state)), { applyDefaults: false });
+            expect(fresh.exportState()).toEqual(state);
+            expect(fresh.getBlackboard().snapshot()).toEqual(engine.getBlackboard().snapshot());
+            expect(freshValidation.getValidationStatus().errorsByPath).toEqual(snapshot.errors);
+          } finally {
+            fresh.destroy();
+          }
+        };
+        try {
+          check();
+          for (const { kind, slot, cents } of steps) {
+            const before = capture();
+            const rows = engine.getCollectionRows('items');
+            const row = rows[slot % Math.max(1, rows.length)];
+            const price = canonicalDecimal(`${cents}e-2`);
+            if (kind === HistoryEdit.Undo || kind === HistoryEdit.Redo) {
+              const undo = kind === HistoryEdit.Undo;
+              const target = (undo ? past : future).pop();
+              expect(undo ? history.undo() : history.redo()).toBe(target !== undefined);
+              if (target) (undo ? future : past).push(before);
+              expect(capture()).toEqual(target ?? before);
+            } else {
+              if (kind === HistoryEdit.RoundTrip) {
+                engine.importState(before.state, { applyDefaults: false });
+                expect(capture()).toEqual(before);
+              } else if (!row || kind === HistoryEdit.Append) {
+                engine.appendItem('items', { price });
+              } else {
+                const prefix = `items[${row.index}]`;
+                if (kind === HistoryEdit.Remove) engine.removeItemByKey('items', row.key);
+                if (kind === HistoryEdit.Replace) {
+                  engine.batch(() => {
+                    engine.removeItemByKey('items', row.key);
+                    engine.appendItem('items', { price });
+                  });
+                }
+                if (kind === HistoryEdit.Edit)
+                  engine.dispatch({
+                    type: CommandType.SetValue,
+                    path: `${prefix}.price`,
+                    payload: price,
+                  });
+                if (kind === HistoryEdit.PatchRule)
+                  engine.dispatch({
+                    type: CommandType.PatchMetadata,
+                    path: `${prefix}.line`,
+                    payload: { rule: 'price * 3' },
+                  });
+                if (kind === HistoryEdit.PatchValidator)
+                  engine.dispatch({
+                    type: CommandType.PatchMetadata,
+                    path: `${prefix}.price`,
+                    payload: {
+                      validations: [{ rule: 'value > 0', message: 'Expected a positive price' }],
+                    },
+                  });
+                if (kind === HistoryEdit.AddField)
+                  engine.dispatch({
+                    type: CommandType.PatchMetadata,
+                    path: `${prefix}.fee`,
+                    payload: { precision, value: price },
+                  });
+              }
+              const after = capture();
+              if (!isDeepStrictEqual(before, after)) {
+                past.push(before);
+                future.length = 0;
+              }
+            }
+            expect(history.depth()).toEqual({ undo: past.length, redo: future.length });
+            check();
+          }
+          while (past.length) {
+            expect(history.undo()).toBe(true);
+            expect(capture()).toEqual(past.pop());
+          }
+        } finally {
+          history.detach();
+          engine.destroy();
+        }
+      }),
+      { numRuns: 40 },
     );
   });
 });

@@ -9,7 +9,11 @@ import {
   type EvalError,
   type ValueNode,
 } from './model';
-import { canonicalizeSingleDependency, indexedArrayBase } from './schema-validator';
+import {
+  canonicalizeSingleDependency,
+  indexedArrayBase,
+  isRuntimeScopedBinding,
+} from './schema-validator';
 import { cloneEvalError, evalErrorsEqual, setOwnProperty } from './transaction';
 
 export interface CompiledField {
@@ -68,12 +72,7 @@ export function buildScopedEvaluationContextForPath(params: {
   const itemPrefix = hasBrackets ? path.match(/^(.*\[\d+\])\.(.+)$/)?.[1] : undefined;
 
   for (const rawDep of rawDeps) {
-    if (rawDep === '$index' || rawDep === '$item' || rawDep.startsWith('$item.')) {
-      continue;
-    }
-    if (/^\$parent\d*\.index$/.test(rawDep)) {
-      continue;
-    }
+    if (isRuntimeScopedBinding(rawDep)) continue;
     if (rawDep.includes('[*]')) {
       const resolvedWildcard = hasBrackets
         ? canonicalizeSingleDependency(path, rawDep, indices, itemPrefix, schema)

@@ -70,10 +70,10 @@ export class WtFieldComponent {
     this.formService.schemaVersion();
     this.engineService.version();
     const field = this.resolvedField();
-    if (field?.type === WtFieldType.Computed || Boolean(field?.rule)) return true;
+    if (field?.type === WtFieldType.Computed) return true;
     const schema = this.engineService.getCachedSchema();
     const name = this.fieldName();
-    return Boolean(Object.hasOwn(schema, name) && schema[name]?.rule);
+    return Boolean(Object.hasOwn(schema, name) ? schema[name]?.rule : field?.rule);
   });
 
   readonly controlName = computed(() => this.formService.getControlName(this.fieldName()));
@@ -193,10 +193,19 @@ export class WtFieldComponent {
   }
 
   isRequired(): boolean {
+    const tree = this.fieldTree();
+    if (tree) return tree().required();
+    const schema = this.engineService.getCachedSchema();
+    const path = this.fieldName();
+    const field = Object.hasOwn(schema, path) ? schema[path] : this.resolvedField();
+    const checkbox = this.resolvedField()?.type === WtFieldType.Checkbox;
     return (
-      this.resolvedField()?.validations?.some((v) => {
+      field?.validations?.some((v) => {
         const rule = v.rule.trim();
-        return rule === WtValidationRule.Required || rule === WtValidationRule.RequiredTrue;
+        return (
+          rule === WtValidationRule.RequiredTrue ||
+          (!checkbox && rule === WtValidationRule.Required)
+        );
       }) ?? false
     );
   }

@@ -4,7 +4,6 @@ import {
   ErrorCode,
   WtProtocolError,
   type DecimalOptions,
-  type WtField,
   type WtSchema,
 } from '@welltaut/core';
 
@@ -91,7 +90,7 @@ export function decodeOptionDomValue(
   return String(value ?? '');
 }
 
-/** Builds and normalizes the flat Signal Form model from engine values and schema defaults. */
+/** Builds and normalizes the flat Signal Form model from committed engine values. */
 export class WtFormModelBuilder {
   constructor(private readonly deps: WtModelDeps) {}
 
@@ -99,17 +98,15 @@ export class WtFormModelBuilder {
     const model: WtFormModel = {};
     for (const [path, field] of Object.entries(this.deps.getSchema())) {
       if (field.rule || field.collection || field.group) continue;
-      model[path] = this.getEffectiveValue(path, field);
+      model[path] = this.getEffectiveValue(path);
     }
     return model;
   }
 
-  getEffectiveValue(path: string, coreField?: WtField): WtFormValue {
+  getEffectiveValue(path: string): WtFormValue {
+    // Core applies defaults at compile/import time. A missing value can be an explicit deletion.
     const raw = this.deps.getValue(path);
-    if (raw !== undefined) return this.normalizeValue(path, raw);
-    const field = coreField ?? this.deps.getSchema()[path];
-    if (field?.value !== undefined) return this.normalizeValue(path, field.value);
-    return this.getDefaultValue(path);
+    return raw === undefined ? this.getDefaultValue(path) : this.normalizeValue(path, raw);
   }
 
   normalizeModelValue(path: string, value: unknown): WtFormValue {

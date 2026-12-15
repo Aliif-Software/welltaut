@@ -120,9 +120,16 @@ const result = validation.validateField('qty');
 
 1. Persist your schema version alongside `engine.exportState()`.
 2. On load, compile the target schema, run `applyMigrations(savedState, targetSchema, targetVersion, steps)` (or the 5-argument overload `applyMigrations(savedState, targetSchema, fromVersion, targetVersion, steps)`) if the saved state came from an older schema version, and call `engine.importState(migrated.state)`.
-3. To retain history across a schema change, detach it before compiling the new schema, transform the checkpoints with `history.migrate({ kind: MigrationPolicyKind.Transform, transform })`, then subscribe again. Stamp transformed checkpoints with the target `schemaVersion`. Recompiling with history attached clears its checkpoints.
+3. To retain undo and redo across a schema change, call
+   `history.migrate({ kind: MigrationPolicyKind.Transform, transform }, () => engine.compile(nextSchema, options))`.
+   Stamp transformed checkpoints with the target `schemaVersion`. A normal compile clears attached history.
 
 Pass `{ applyDefaults: false }` to `importState()` when missing input values should stay absent.
+
+`EngineHistory` restores runtime `PATCH_METADATA` changes, including added fields and the rules
+and validators on a deleted row. These declarations live in memory. Version 1 exports contain
+only state, so compile the same field definitions when loading a snapshot in a fresh engine.
+Transforming history across schema versions discards the old definitions.
 
 ## License
 

@@ -2,6 +2,7 @@ import { ErrorCode } from '../constants';
 import { DecimalArithmetic, type DecimalOptions } from '../precision/big-decimal';
 import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
 import { resolveWildcardTemplateField } from './engine-evaluation';
+import { resolveCollection } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import {
   type PrecisionMode,
@@ -10,6 +11,7 @@ import {
   type ExportedEngineState,
 } from './model';
 import { cloneSchema } from './schema-validator';
+import { collectBracketedIndices } from './state-io';
 import { cloneEvalError, setOwnProperty } from './transaction';
 
 export interface SchemaMigration {
@@ -173,10 +175,19 @@ export function migrateLegacyDecimalState(
   const next = cloneState(state);
   const arithmetic = new DecimalArithmetic(options?.decimal);
   for (const [path, value] of Object.entries(next.values)) {
-    const field = Object.hasOwn(schema, path)
+    const segments = collectBracketedIndices(path);
+    if (segments.some(({ rawToken }) => !/^(?:0|[1-9]\d*)$/.test(rawToken))) continue;
+    const declared = Object.hasOwn(schema, path);
+    const field = declared
       ? schema[path]
-      : resolveWildcardTemplateField(schema, path);
+      : resolveWildcardTemplateField(schema, path, { stopAtNearestAncestor: true });
     if (!isDecimalInput(field, options?.defaultPrecision)) continue;
+    // Explicit indexed inputs can be declared without a collection. Inferred fields require every parent.
+    if (
+      !declared &&
+      segments.some(({ collectionPath }) => !resolveCollection(schema, collectionPath))
+    )
+      continue;
     const candidate = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
     try {
       setOwnProperty(

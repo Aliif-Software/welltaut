@@ -4,6 +4,7 @@ import {
   CommandOrigin,
   CommandType,
   ErrorCode,
+  FieldMetadataKey,
   InvalidNumericDraftMessage,
   ValidationRuleName,
 } from '../src/constants';
@@ -25,6 +26,200 @@ describe('WtValidation', () => {
   afterEach(() => {
     validation.destroy();
     engine.destroy();
+  });
+
+  it.each([
+    { kind: FieldMetadataKey.Value, abort: true },
+    { kind: FieldMetadataKey.Visibility, abort: true },
+    { kind: FieldMetadataKey.Value, abort: false },
+    { kind: FieldMetadataKey.Visibility, abort: false },
+  ])(
+    'discards staged $kind after an inner structural rollback (outer abort $abort)',
+    ({ kind, abort }) => {
+      engine.compile({
+        show: { value: true },
+        code: { value: '' },
+        check: {
+          value: 1,
+          visibility: { rule: 'show', onHide: HiddenValueBehavior.Preserve },
+          validations: [{ rule: 'LEN(code) > 0', message: 'Missing' }],
+        },
+        other: { value: 1 },
+      });
+      expect(validation.validateField('check').valid).toBe(false);
+      const transact = () =>
+        engine.batch((send) => {
+          send(
+            kind === FieldMetadataKey.Value
+              ? { type: CommandType.SetValue, path: 'code', payload: 'staged' }
+              : { type: CommandType.SetValue, path: 'show', payload: false },
+          );
+          expect(() =>
+            engine.batch((inner) => {
+              inner({ type: CommandType.PatchMetadata, path: 'other', payload: { rule: '2 + 3' } });
+              throw new Error('inner abort');
+            }),
+          ).toThrow('inner abort');
+          expect(validation.validateField('check').valid).toBe(true);
+          if (abort) throw new Error('outer abort');
+          send(
+            kind === FieldMetadataKey.Value
+              ? { type: CommandType.SetValue, path: 'code', payload: '' }
+              : { type: CommandType.SetValue, path: 'show', payload: true },
+          );
+          expect(validation.validateField('check').valid).toBe(false);
+        });
+      if (abort) expect(transact).toThrow('outer abort');
+      else transact();
+      expect(engine.isFieldVisible('check')).toBe(true);
+      expect(engine.exportState().values.code).toBe('');
+      expect(validation.validateField('check').valid).toBe(false);
+      expect(validation.getValidationStatus().ready).toBe(false);
+    },
+  );
+
+  it('invalidates validators through an unchanged null when input precision changes', () => {
+    engine.compile({
+      rate: { value: null },
+      derived: { rule: 'rate' },
+      again: { rule: 'derived' },
+      check: {
+        value: true,
+        validations: [{ rule: 'IS_NULL(again) && 0.1 + 0.2 == 0.3', message: 'Inexact' }],
+      },
+    });
+    expect(validation.validateField('check').valid).toBe(false);
+    for (const precision of [PrecisionMode.Decimal, PrecisionMode.Standard]) {
+      engine.dispatch({ type: CommandType.PatchMetadata, path: 'rate', payload: { precision } });
+      expect(engine.exportState().values.again).toBeNull();
+      expect(validation.validateField('check').valid).toBe(precision === PrecisionMode.Decimal);
+    }
+  });
+
+  it('publishes changed named validators to result subscribers before status subscribers', () => {
+    validation.registerValidator('accept', () => true);
+    engine.compile({
+      code: { value: 'A', validations: [{ rule: 'accept', message: 'Rejected' }] },
+    });
+    const events: string[] = [];
+    validation.subscribeToValidations((results) => events.push(`result ${results[0]?.valid}`));
+    validation.subscribeToValidationStatus(() =>
+      events.push(`status ${validation.getValidationStatus().ready}`),
+    );
+    events.length = 0;
+    validation.registerValidator('accept', () => false);
+    validation.registerValidator(' accept ', () => false);
+    expect(events).toEqual(['result false', 'status false']);
+  });
+
+  it('clears stale calculation failures when a patch removes the rule', async () => {
+    engine.compile({
+      missing: { rule: '1 / 0' },
+      fallback: { rule: '1 / 0', value: 4 },
+      explicit: { rule: '1 / 0' },
+    });
+    expect(validation.getValidationStatus().ready).toBe(false);
+    for (const path of ['missing', 'fallback', 'explicit']) {
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path,
+        payload: { rule: undefined, ...(path === 'explicit' ? { value: 2 } : {}) },
+      });
+    }
+    expect(engine.getBlackboard().get('missing')).toBeUndefined();
+    expect(engine.exportState().values).toEqual({ fallback: 4, explicit: 2 });
+    expect((await validation.getValidationSummary()).ready).toBe(true);
+  });
+
+  it('invalidates settled and pending async checks on same-value ad-hoc row replacement', async () => {
+    engine.compile({ rows: { collection: { itemSchema: {} } } });
+    const service = new AsyncValidationService(validation, { debounceMs: 0 });
+    const path = 'rows[0].code';
+    const field = { type: CommandType.PatchMetadata, path, payload: { value: 'A' } } as const;
+    const replace = () =>
+      engine.execute([{ type: CommandType.RemoveItem, path: 'rows', index: 0 }, field]);
+    engine.dispatch(field);
+    service.registerAsyncValidator(path, async () => ({ path, valid: false }));
+    await service.validateAsync(path, 'A');
+    expect(validation.getValidationStatus().ready).toBe(false);
+    const key = engine.getCollectionRowKey('rows', 0);
+    replace();
+    expect(engine.getCollectionRowKey('rows', 0)).not.toBe(key);
+    expect(validation.getValidationStatus().issues).toEqual([]);
+    const pending = service.validateAsync(path, 'A');
+    replace();
+    expect(service.getPendingPaths()).toEqual([]);
+    await pending;
+    expect(validation.getValidationStatus().ready).toBe(true);
+  });
+
+  it('publishes cleared async results once on retry, explicit cancellation and committed edits', async () => {
+    engine.compile({ name: { value: 'Ada' } });
+    const service = new AsyncValidationService(validation, { debounceMs: 0 });
+    service.registerAsyncValidator('name', async ({ path }) => ({ path, valid: false }));
+    const request = () => service.validateAsync('name', 'Ada');
+    const seen: boolean[][] = [];
+    validation.subscribeToValidations((results) =>
+      seen.push(results.map((result) => result.valid)),
+    );
+    await request();
+    service.cancelPendingValidation('name');
+    expect(seen).toEqual([[false], []]);
+    await request();
+    service.cancelAllPending();
+    expect(seen).toEqual([[false], [], [false], []]);
+    await request();
+    const retry = request();
+    expect(seen.at(-1)).toEqual([]);
+    await retry;
+    expect(seen.at(-1)).toEqual([false]);
+    seen.length = 0;
+    engine.dispatch({ type: CommandType.SetValue, path: 'name', payload: 'Grace' });
+    expect(seen).toEqual([[]]);
+  });
+
+  it('retains an outer validation change when a nested metadata edit rolls back', () => {
+    engine.compile({ outer: { value: 1 }, inner: { value: 2 } });
+    const history = new EngineHistory(engine);
+    history.attach();
+    const statuses: boolean[] = [];
+    validation.subscribeToValidationStatus(() =>
+      statuses.push(validation.getValidationStatus().ready),
+    );
+    engine.batch((dispatch) => {
+      dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'outer',
+        payload: { validations: [{ rule: 'value > 2', message: 'Too small' }] },
+      });
+      expect(() =>
+        engine.dispatch({
+          type: CommandType.PatchMetadata,
+          path: 'inner',
+          payload: { rule: 'inner' },
+        }),
+      ).toThrow(expect.objectContaining({ code: ErrorCode.CompileCycleDetected }));
+    });
+    expect(validation.validateField('outer').valid).toBe(false);
+    expect(engine.getSchema().inner).toEqual({ value: 2 });
+    expect(statuses).toEqual([false]);
+    expect(history.undo()).toBe(true);
+    expect(statuses).toEqual([false, true]);
+    history.detach();
+  });
+
+  it('only publishes status when a named validator changes an observable result', () => {
+    const key = 'allowed';
+    validation.registerValidator(key, () => true);
+    engine.compile({ value: { value: 1, validations: [{ rule: key, message: 'Rejected' }] } });
+    const notify = vi.fn();
+    validation.subscribeToValidationStatus(notify);
+    validation.registerValidator(key, () => true);
+    expect(notify).not.toHaveBeenCalled();
+    validation.registerValidator(key, () => false);
+    validation.registerValidator(key, () => false);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(validation.getValidationStatus().ready).toBe(false);
   });
 
   describe('validation rules', () => {
@@ -154,7 +349,7 @@ describe('WtValidation', () => {
 
       expect(result.valid).toBe(false);
       expect(result.errors).toHaveLength(1);
-      expect(result.errors[0]!.message).toBe('Price must be positive');
+      expect(result.errors[0]?.message).toBe('Price must be positive');
     });
 
     it('should support multiple validation rules', () => {
@@ -181,7 +376,7 @@ describe('WtValidation', () => {
 
       expect(result.valid).toBe(false);
       expect(result.errors).toHaveLength(1);
-      expect(result.errors[0]!.message).toBe('Price must be under 100');
+      expect(result.errors[0]?.message).toBe('Price must be under 100');
     });
 
     it('should support warning severity', () => {
@@ -203,7 +398,7 @@ describe('WtValidation', () => {
 
       expect(result.valid).toBe(true);
       expect(result.warnings).toHaveLength(1);
-      expect(result.warnings[0]!.message).toBe('Price is high');
+      expect(result.warnings[0]?.message).toBe('Price is high');
     });
 
     it('should emit validation results on dispatch', () => {
@@ -234,7 +429,7 @@ describe('WtValidation', () => {
       expect(validationListener).toHaveBeenCalled();
       const firstCall = validationListener.mock.calls[0];
       expect(firstCall).toBeDefined();
-      const results = firstCall![0];
+      const results = firstCall?.[0];
       expect(results).toBeInstanceOf(Array);
     });
   });
@@ -280,7 +475,7 @@ describe('WtValidation', () => {
       const result = validation.validateField('Discount');
 
       expect(result.valid).toBe(false);
-      expect(result.errors[0]!.message).toBe('Discount must be less than price');
+      expect(result.errors[0]?.message).toBe('Discount must be less than price');
     });
 
     it('should update validation rules after PATCH_METADATA', () => {
@@ -316,7 +511,7 @@ describe('WtValidation', () => {
 
       const result = validation.validateField('Price');
       expect(result.valid).toBe(false);
-      expect(result.errors[0]!.message).toBe('Price must be under 5');
+      expect(result.errors[0]?.message).toBe('Price must be under 5');
     });
 
     it('should rollback validation rules on failed batch', () => {
@@ -687,7 +882,7 @@ describe('AsyncValidationService', () => {
 
       const result2 = await asyncService.validateAsync('Username', 'existing1');
       expect(result2.valid).toBe(false);
-      expect(result2.errors[0]!.message).toBe('Value must be unique');
+      expect(result2.errors[0]?.message).toBe('Value must be unique');
     });
   });
 

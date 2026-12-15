@@ -656,12 +656,15 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     if (structural) frame.structuralPaths.add(path);
   }
 
-  stageDeletion(path: string): void {
+  stageDeletion(path: string, structural = false): void {
     if (!this.isActive()) {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
-    this.deletedPaths().add(path);
-    this.pendingChanges().delete(path);
+    const frame = this.requireFrame();
+    frame.deletedPaths.add(path);
+    frame.pendingChanges.delete(path);
+    // A replacement row owns a new key even if it reuses the same input value.
+    if (structural) frame.structuralPaths.add(path);
   }
 
   getPendingNode(path: string): ValueNode | undefined {

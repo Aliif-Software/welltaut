@@ -26,7 +26,34 @@ import {
 import { cloneEvalError, cloneValue } from './transaction';
 import type { CompiledField } from './visibility-runtime';
 
-const PARENT_INDEX_BINDING_PATTERN = /^\$parent\d*\.index$/;
+/** The nearest ancestor is $parent. Numbered aliases begin at $parent2. */
+export const PARENT_DEPENDENCY = /^\$parent([2-9]|[1-9]\d+)?\.(.+)$/;
+
+export function invalidParentAlias(dep: string): boolean {
+  return /^\$parent(?:0\d*|1)\./.test(dep);
+}
+
+function validateParentAliases(
+  path: string,
+  field: PatchMetadataCommand['payload'],
+  parser: Parser,
+): void {
+  const check = (expression: string | undefined) => {
+    if (typeof expression !== 'string' || !expression.includes('$parent')) return;
+    const parsed = parser.parse(expression);
+    if (!parsed.ok) return;
+    const invalid = extractDependencies(parsed.node).find(invalidParentAlias);
+    if (invalid) {
+      throw new WtProtocolError(
+        ErrorCode.CompileUndefinedIdentifier,
+        `COMPILE_UNDEFINED_IDENTIFIER: Invalid parent alias "${invalid}" at "${path}". Use $parent, $parent2 or higher.`,
+      );
+    }
+  };
+  check(field.rule);
+  check(field.visibility?.rule);
+  for (const validation of field.validations ?? []) check(validation.rule);
+}
 
 /** True when `dep` is a runtime-only scoped binding rather than a schema field path. */
 export function isRuntimeScopedBinding(dep: string): boolean {
@@ -34,7 +61,7 @@ export function isRuntimeScopedBinding(dep: string): boolean {
     dep === '$index' ||
     dep === '$item' ||
     dep.startsWith('$item.') ||
-    PARENT_INDEX_BINDING_PATTERN.test(dep)
+    (dep.startsWith('$parent') && PARENT_DEPENDENCY.exec(dep)?.[2] === 'index')
   );
 }
 
@@ -46,7 +73,7 @@ export function canonicalizeSingleDependency(
   itemPrefix: string | undefined,
   schema?: Readonly<WtSchema>,
 ): string {
-  const parentMatch = dep.match(/^\$parent(\d*)\.(.+)$/);
+  const parentMatch = dep.match(PARENT_DEPENDENCY);
   if (parentMatch) {
     const level = parentMatch[1] ? Number(parentMatch[1]) : 1;
     const remainder = parentMatch[2] ?? '';
@@ -85,9 +112,9 @@ export function canonicalizeItemDependencies(
   const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
   const itemPrefix = itemMatch?.[1];
 
-  return dependencies.map((dep) =>
-    canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema),
-  );
+  return dependencies
+    .filter((dep) => !isRuntimeScopedBinding(dep))
+    .map((dep) => canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema));
 }
 
 const COLLECTION_SEGMENT_SPLIT_REGEX = /\[(?:\*|\d+)\]\./;
@@ -207,6 +234,7 @@ function validateFieldExpressionsSyntax(path: string, field: WtField, parser: Pa
 }
 
 function validateFieldStructure(path: string, field: WtField, parser: Parser): void {
+  validateParentAliases(path, field, parser);
   if (hasForbiddenProtoSegment(path)) {
     throw new WtProtocolError(
       ErrorCode.CompileInvalidMetadata,
@@ -535,6 +563,7 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
           `Invalid ${CommandType.PatchMetadata}: ${validationError.message}`,
         );
       }
+      validateParentAliases(path, typedCommand.payload, parser);
       return;
     }
     case CommandType.AppendItem: {
@@ -673,9 +702,10 @@ export function validatePatchMetadataCommand(
 }
 
 export function cloneField(field: WtField): WtField {
-  const clone: WtField = {
-    ...field,
-  };
+  const clone: WtField = { ...field };
+  for (const key of Object.keys(clone) as (keyof WtField)[]) {
+    if (clone[key] === undefined) delete clone[key];
+  }
   if (field.value !== undefined) {
     clone.value = cloneValue(field.value);
   }

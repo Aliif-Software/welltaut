@@ -36,6 +36,188 @@ import {
 } from '../src';
 
 describe('Phase 1 hardening: graph & transaction integrity', () => {
+  it('stops notifying observers and discards queued commands if a subscriber destroys the engine', () => {
+    const engine = new WtEngine();
+    engine.compile({ a: { value: 1 } });
+    const second = vi.fn();
+    engine.subscribe(() => {
+      engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 3 });
+      engine.destroy();
+    });
+    engine.subscribe(second);
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+    expect(second).not.toHaveBeenCalled();
+    expect(engine.isCompiled()).toBe(false);
+  });
+
+  it('stops plugin and subscriber delivery during a queued transaction that destroys the engine', () => {
+    const engine = new WtEngine();
+    const plugin = vi.fn();
+    const listener = vi.fn();
+    engine.registerPlugin({
+      name: 'stop',
+      init: () => {},
+      onDestroy: () => {},
+      afterTransaction: (changes) => {
+        if (changes.changes.a === 2) engine.destroy();
+      },
+    });
+    engine.registerPlugin({
+      name: 'observe',
+      init: () => {},
+      onDestroy: () => {},
+      afterTransaction: plugin,
+    });
+    engine.compile({ a: { value: 0 } });
+    engine.subscribe((changes) => {
+      listener(changes);
+      if (changes.changes.a === 1) {
+        for (const payload of [2, 3])
+          engine.dispatch({ type: CommandType.SetValue, path: 'a', payload });
+      }
+    });
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 1 });
+    expect(engine.isCompiled()).toBe(false);
+    expect(plugin).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['plugin', 'listener'])(
+    'stops compile notifications when a %s destroys the engine',
+    (phase) => {
+      const engine = new WtEngine();
+      const later = vi.fn();
+      if (phase === 'plugin') {
+        engine.registerPlugin({
+          name: 'stop',
+          init: () => {},
+          onDestroy: () => {},
+          onCompile: () => engine.destroy(),
+        });
+        engine.registerPlugin({
+          name: 'later',
+          init: () => {},
+          onDestroy: () => {},
+          onCompile: later,
+        });
+      } else {
+        engine.subscribeToCompiles(() => engine.destroy());
+      }
+      engine.subscribeToCompiles(later);
+      engine.compile({ a: { value: 1 } });
+      expect(later).not.toHaveBeenCalled();
+      expect(engine.isCompiled()).toBe(false);
+    },
+  );
+
+  it.each([
+    ['DE89370400440532013000', String.raw`^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$`],
+    ['name@example.org', String.raw`^\w+@\w+\.\w+$`],
+    ['abc-12', '^[a-z]+-[0-9]+$'],
+    ['abc12', '^[a-z]+[0-9]+$'],
+    ['abc12', String.raw`^\D+\d+$`],
+    ['abc12', '^[^0-9]+[0-9]+$'],
+    ['abc  ', String.raw`^\S+\s+$`],
+    ['2026-12-15', String.raw`^\d{4}-\d{2}-\d{2}$`],
+    [
+      'a42b177e-85c2-49fb-b747-bfdc62c7d74b',
+      '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$',
+    ],
+  ])('allows disjoint or bounded repeats for %s', (input, pattern) => {
+    const engine = new WtEngine();
+    engine.compile({
+      input: { value: input },
+      pattern: { value: pattern },
+      matched: { rule: 'MATCH(input, pattern)' },
+    });
+    expect(engine.exportState().values.matched).toBe(true);
+    engine.destroy();
+  });
+
+  it.each([
+    'a+(a+){1}(a+){1}$',
+    'a+(a+)?(a+)?$',
+    '(a+)?a+b',
+    'a+(?:)a+(?:)a+$',
+    'a+b?a+b?a+$',
+    'a+(?:(?=a)a+)(?:(?=a)a+)$',
+    '[a-z]+[a-z0-9]+[a-z0-9_]+$',
+    'a+(b|)a+$',
+    'a+(?:b|a+){0,1}$',
+    'a+b{0,3}a+$',
+    'a+b*a+$',
+    'a+(?:b?a+)$',
+    'a+(?!b)a+$',
+    'a+(?<=a)a+$',
+    'a+(?<!b)a+$',
+    String.raw`\d+\w+!`,
+    String.raw`\w+[^0-9]+!`,
+    String.raw`\W+\s+!`,
+    String.raw`\S+\D+!`,
+    String.raw`a+\x61+!`,
+    '.*a+!',
+    'a+.*!',
+    '.*(a+)!',
+    'a+(.*)!',
+    '(.*)a+!',
+    '.*(?:a+)!',
+    '.*((a+))!',
+    '.*(a+b)!',
+    'a+(?:.*b)!',
+    '.*(?:x|a+)!',
+    '(?:a+|x).*!',
+    'a+(?:x|(?:.*))!',
+    '(?:(?:.*)|x)a+!',
+  ])('rejects overlapping wildcard repeats in %s', (pattern) => {
+    const engine = new WtEngine();
+    engine.compile({
+      input: { value: 'aaa!' },
+      pattern: { value: pattern },
+      matched: { rule: 'MATCH(input, pattern)' },
+    });
+    expect(engine.exportState().errors.matched?.code).toBe(ErrorCode.EvalInvalidArgument);
+    engine.destroy();
+  });
+
+  it('rejects chains of repeating MATCH tokens while retaining bounded formats', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      input: { value: '2026-12-15' },
+      pattern: { value: 'a+a+a+a+a+b' },
+      matched: { rule: 'MATCH(input, pattern)' },
+    });
+    const setPattern = (payload: string) =>
+      engine.dispatch({ type: CommandType.SetValue, path: 'pattern', payload });
+    for (const pattern of [
+      'a+a+a+a+a+b',
+      '.*.*.*.*!',
+      String.raw`\w+\w+\w+!`,
+      '(a{1,})(a+)(a*)!',
+      'a+b+c+d+!',
+    ]) {
+      setPattern(pattern);
+      expect(engine.exportState().errors.matched?.code).toBe(ErrorCode.EvalInvalidArgument);
+    }
+    for (const pattern of [
+      String.raw`^\d{4}-\d{2}-\d{2}$`,
+      String.raw`^\d+-\d+-\d+$`,
+      String.raw`^\d+(-\d+)(-\d+)$`,
+      String.raw`^.*(-\d+)$`,
+      String.raw`^(\d+)(-\d+)(-\d+)$`,
+      String.raw`^(?:\d+-\d+|\d+-\d+-\d+)$`,
+    ]) {
+      setPattern(pattern);
+      expect(engine.exportState().values.matched).toBe(true);
+    }
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'input',
+      payload: '9cfc25fe-9be9-4c7e-9b4f-878d544d581d',
+    });
+    setPattern('^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$');
+    expect(engine.exportState().values.matched).toBe(true);
+  });
+
   it('rewires dynamic wildcard edges when PATCH_METADATA updates a rule', () => {
     const engine = new WtEngine();
     engine.compile({

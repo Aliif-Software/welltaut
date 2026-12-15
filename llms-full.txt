@@ -64,24 +64,26 @@ Custom functions must be registered before calling `compile()`.
 
 ## Money and Decimal Precision
 
-JavaScript numbers use IEEE-754 binary floating-point by default (`0.1 + 0.2 === 0.30000000000000004`). For financial, tax, or currency schemas, opt into fixed-point decimal arithmetic:
+JavaScript numbers use IEEE-754 binary floating-point by default (`0.1 + 0.2 === 0.30000000000000004`).
+For money and tax calculations, declare Decimal inputs and supply their digits as strings.
 
 ```typescript
 import { WtEngine, PrecisionMode } from '@welltaut/core';
 
-// Apply fixed-point decimal math to every field by default (fields can still override per path)
-const engine = new WtEngine({
-  defaultPrecision: PrecisionMode.Decimal,
-});
+const engine = new WtEngine();
 engine.compile({
-  a: { value: 0.1 },
-  b: { value: 0.2 },
-  total: { rule: 'a + b' }, // 0.3 (exact)
+  a: { precision: PrecisionMode.Decimal, value: '0.1' },
+  b: { precision: PrecisionMode.Decimal, value: '0.2' },
+  total: { rule: 'a + b' },
 });
+engine.exportState().values.total; // '0.3'
 ```
 
-- Set `EngineOptions.defaultPrecision: PrecisionMode.Decimal` for whole-schema decimal evaluation, or set `precision: PrecisionMode.Decimal` on individual fields.
-- Unannotated rule fields promote automatically to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal` (set `precision: PrecisionMode.Standard` to opt out). Wildcard aggregates evaluate matching rows independent of declaration order, and empty collections fall back to the nearest concrete collection's `itemSchema` before the normalized root template.
+- Use `EngineOptions.defaultPrecision` to set the default for calculations. In a raw `WtSchema`,
+  declare Decimal inputs explicitly. The authoring transform identifies numeric fields for you.
+- Rules inherit Decimal precision through direct, transitive and wildcard dependencies. When no
+  rows match, Core follows the rules in the collection's `itemSchema`. An empty invoice and one
+  with a zero-priced line use the same precision. Set `precision: PrecisionMode.Standard` to opt out.
 - `lintSchema(schema, { defaultPrecision })` emits a `SchemaLintCode.NonDecimalRound` warning when `ROUND(...)` is called on a non-decimal rule.
 - Decimal fields use canonical strings for input and output. Intermediate arithmetic uses
   bounded integers and decimal scales. Formula literals keep their original digits.
@@ -358,6 +360,13 @@ type FunctionDefinition =
   `parseConditional`, and `parseUnary`. Exceeding the limit fails with `PARSE_MAX_DEPTH_EXCEEDED`.
 - `parseNumberLiteral()` supports scientific notation literals (`1e6`, `1E-3`, `2.5e+4`) and rejects malformed exponents (`1e`, `1e+`, `1e2.5`).
 - `validateSchemaDefinition()` and `lintSchema()` share `isRuntimeScopedBinding()` to skip runtime-only bindings (`$index`, `$item`, `$item.*`, `$parent*.index`) while canonicalizing and validating `$parent*.field` and item sibling dependencies against the schema.
+- Ancestor aliases use `$parent` for level one, then `$parent2`, `$parent3` and higher.
+  Reject `$parent0`, `$parent1` and padded numbers in rules, visibility and validation.
+  Runtime index bindings never contribute schema dependencies or Decimal precision.
+- Standard zero results use positive zero in the evaluator and numeric built-ins.
+- `MATCH` tracks nullable branches and the first and last reachable unbounded repeats.
+  Two adjacent repeats must have provably disjoint character sets. Compare isolated atoms
+  using flagless JavaScript regular expression semantics over UTF-16 code units.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
 - Schema lint rejects visibility and value feedback cycles in addition to `field.rule` cycles.
 
@@ -384,7 +393,9 @@ interface WtPlugin {
 - `deriveCommands` is the only mutation channel for a plugin. Plugins run in registration order
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
-- `EngineHistory` checks `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty so value-less collection edits checkpoint without recording duplicate snapshots on metadata-only visibility flips.
+- When a commit has no value, deletion or error delta, `EngineHistory` checks row identities
+  and changed schema declarations. A visibility or validation edit can be reversible even when
+  the blackboard stays unchanged. Repeating the same declaration creates no checkpoint.
 - `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, `adHocRowPrefixes`, and `schemaVersion` if compilation throws.
 - `WtEngine.registerPlugin()` invokes `plugin.init()` before recording the plugin, and `WtEngine.destroy()` snapshots and clears observers and plugins before invoking teardown callbacks (preventing reentrant recursion) while aborting active transactions and isolating each `plugin.onDestroy()` call with non-throwing logger helpers (`safeLogError` / `safeLogWarn`).
 - Adapters accept `WtPluginInput` (`WtPlugin | WtPluginFactory`). Replacing `engineOptions` on a live engine or restoring after React 19 `<Activity mode="hidden">` teardown requires plugin factories (`() => WtPlugin`) so candidate engines compile losslessly before disposing the prior engine without sharing or reusing destroyed plugin state; raw `WtPlugin` instances fail fast with `ErrorCode.InvalidCommand`. Reusing the exact same custom `engineOptions.blackboard` or `engineOptions.registry` instance across a live `engineOptions` replacement also fails fast with `ErrorCode.InvalidCommand`.
@@ -475,6 +486,16 @@ interface FieldVisibilityRule {
 - `getValidationStatus(paths?)` adds live pending paths and typed issues with collection row keys.
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
+- Schema restoration inside a transaction rebuilds validation indexes without populating the
+  result cache. Rollback clears cached results. A validator batch publishes merged results once,
+  followed by status notifications, only if the affected results changed.
+- Replacing a named validator compares the previous and current results for every affected path.
+  Only a change in the observable result advances the validation status revision. Angular publishes
+  changed results immediately to its signal and observable. React keys a status scope by its ordered
+  path contents so recreating the array alone preserves the snapshot.
+- Both adapters read required rules from the live schema. A schema edit with no value or
+  visibility changes updates Angular's editable controls through the field reset notification.
+  It does not create a state `ChangeSet`. Only Core applies declared defaults.
 - Rejected numeric edits are atomic `FieldDraft` records on `FieldSlice`. The issue in validation
   results derives from the record. Draft-only text changes notify the affected path and never emit
   a state ChangeSet or enter history. Same-value writes and resets discard the affected edit.
@@ -487,6 +508,8 @@ interface FieldVisibilityRule {
   Hidden-value resets require a successful visibility rule that returns false.
 - `getValidationResults()` merges synchronous and resolved async results. React `validations` reads
   that list, so async failures reach field components without a separate summary call.
+- Cancelling or retrying a settled async check publishes the cleared result immediately.
+  During a commit, the normal validation notification includes that change.
 
 ### 4.7 DAG cleanup and incremental reverse edges
 
@@ -544,13 +567,28 @@ interface FieldVisibilityRule {
 
 - Automatic history records committed values, errors, and deletions as deltas when schema metadata
   and collection row identities are unchanged. Structural edits, imports, and manual checkpoints
-  keep full snapshots. Eviction folds the next delta into the retained baseline.
-- `applyMigrations()` stays pure. `EngineHistory.migrate(policy)` takes one `MigrationPolicy`:
-  `{ kind: MigrationPolicyKind.Clear }` or `{ kind: MigrationPolicyKind.Transform, transform }`.
-  Adapters reuse the exported `MigrationPolicy` type instead of restating the union.
+  keep full snapshots. Eviction folds the next delta into the retained baseline and preserves
+  its runtime schema.
+- Full `WtEngine` checkpoints privately clone the live declarations, including added fields
+  and patched row metadata. Replay uses the last full checkpoint before or at the target.
+  Schema restoration rebuilds field, dependency, wildcard, visibility and validation indexes
+  inside the import transaction. Saved keys bind before input writes. Errors produced while
+  materializing rows receive the restored innermost key before observers run.
+- Reusing an index within a transaction creates a new row. It cannot inherit pending deletions,
+  values, visibility diagnostics or async checks from the prior row. Wildcard arrays and error
+  selection follow numeric indices at each nesting level, independent of insertion order.
+- `ExportedEngineState` version 1 contains no runtime schema. A schema change drops old
+  declarations during migration. Migrated checkpoints acquire the new declarations as their
+  rows are restored. Value-only transforms within one compilation preserve each step's schema.
+- `applyMigrations()` stays pure. `EngineHistory.migrate(policy, recompile?)` accepts
+  `MigrationPolicyKind.Clear` or `MigrationPolicyKind.Transform`. During the synchronous
+  callback history suspends recording and the normal compile reset. Angular rebinds the
+  preserved history if compilation replaces its engine. Subscriptions resume on failure.
+  A same-compilation transform never appends an untransformed live state. Manual recording
+  never creates a checkpoint when subscribers reconnect.
 - `undo()` and `redo()` reject calls inside an active batch (`WT_UNDO_INSIDE_BATCH`,
   `WT_REDO_INSIDE_BATCH`) or during `emit()` (`REENTRANT_TRANSACTION`). They update stacks before
-  `importState()` and restore prior stacks if `importState()` throws.
+  replay and restore prior stacks if the transaction throws.
 - `importState()` marks `TransactionFrameSavepoint.importedState` inside `batch()` and propagates it
   through nested frame merges; `runTransaction()` fires `EngineLifecycleObserver.onAfterImportCommit()`
   only after an outermost transaction commits cleanly so rejected or rolled-back imports never
@@ -568,6 +606,12 @@ interface FieldVisibilityRule {
 - `recomputeField()` promotes unannotated rule fields (`field.precision === undefined`) to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal`, while honoring explicit `PrecisionMode.Standard` opt-outs.
 - Wildcard precision resolution memoizes per schema revision (`effectiveDecimalCache`) and tracks concrete-row overrides (`overriddenWildcardPaths`, restored across rollback and `preview()`).
 - Unoverridden leaf or explicitly annotated columns take the O(1) template shortcut; unannotated rule or overridden columns scan matching concrete rows (order-independent, short-circuiting on the first decimal match) and fall back to the nearest concrete `itemSchema` before the root template.
+- Empty and partially matched wildcards follow the template rule through sibling, nested,
+  ancestor and root dependencies. A cycle stops that branch without caching an incomplete result.
+  A template can depend on a different collection before its first row exists. Metadata edits,
+  row additions, removals and imports check wildcards and concrete paths without materialized
+  rows. Indexed array reads inherit precision from the array field. Downstream validators
+  refresh along the execution plan even when an intermediate result remains `null`.
 - `hasConcreteRowPrecisionOverride()` checks concrete rows against every matching ancestor collection template. `normalizeWildcardPath()` is defined once in `engine-evaluation.ts` and reused by `engine-compiler.ts`.
 - `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively and
   `ensureDecimalEvaluator()` instantiates `decimalEvaluator` lazily. Rounding diagnostics in
@@ -623,7 +667,7 @@ interface FieldVisibilityRule {
 - When an inner frame commits into an outer frame, its undo entries merge into the outer frame
   without overwriting the outer frame's pre-outer value baselines. Inner rollbacks restore only the
   inner frame, and an outer failure still rolls back value and structural changes committed by inner
-  frames.
+  frames. Nested rollback also restores pending validation work from the enclosing batch.
 - `WtEngine.preview(commands)` runs commands in an isolated transaction frame (including `deriveCommands`, recomputation, hidden resets, and `visibilityChanges`), builds the `ChangeSet`, and rolls back completely in `finally`.
 - `preview()` does not write to `blackboard`, consume `idGenerator`, leak `rowKeySeq`, mutate `visibilityCache`, emit to subscribers or `EngineHistory`, invoke `afterTransaction` or `onTrace`, or cancel async validations.
 - Calling `preview()` during `emit()` throws `REENTRANT_TRANSACTION`; calling it inside an active transaction throws `WT_TRANSACTION_ALREADY_ACTIVE`.
@@ -801,7 +845,10 @@ interface FunctionRegistrationOptions {
 - Use the exported `ArityKind`, `FunctionMode`, `FunctionName`, `TimeZone`, `DateConstant`, `EvalPhase`, and `SchemaLintCode` constants instead of raw strings.
 - `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` (`PrecisionMode.Standard` or `PrecisionMode.Decimal`) for fields without an explicit `field.precision`. Individual fields can override with explicit `field.precision`.
 - Unannotated rule fields (`field.precision === undefined`) automatically promote to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal`, while honoring explicit `PrecisionMode.Standard` opt-outs.
-- Wildcard precision promotion scans all matching concrete rows (independent of declaration order) and falls back to the nearest concrete collection `itemSchema` before the normalized root template when no rows match.
+- Wildcard arrays follow numeric row indices, from the outermost collection inward. For example,
+  `items[2]` precedes `items[10]` even when row 10 was created first. If several rows fail, the
+  first error in that order propagates to the calculation.
+- Wildcard precision promotion scans matching rows independently of declaration order. If no rows match, Core follows rule dependencies in the nearest applicable `itemSchema`, including siblings, nested collections, `$parent` references and root fields.
 - `WtEngine.getSchemaRevision()` returns a counter incremented on every schema entry change for zero-clone adapter caching. `WtEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
 - `EngineOptions.clock` defaults to `() => Date.now()`, and `EngineOptions.idGenerator` overrides transaction ID generation.
 - `updateRuntimeCallbacks()` replaces the clock, transaction ID generator, and trace callback on the current engine. Omitted callbacks return to their defaults. Clock-dependent rules use the new clock when they next evaluate.
@@ -876,6 +923,9 @@ Validation rule forms:
 | Expression | Any valid WellTaut expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
 - `validateField()` and `validateAll()` skip hidden paths.
+- Replacing a named validator publishes changed validation results before status notifications.
+  Equivalent results produce no notification. Validation follows precision changes even through
+  calculations whose value stays `null`.
 - Expression validation rules and custom named validators require strict boolean `=== true` outcomes. Truthy non-boolean values (`"false"`, `[false]`, `1`) fail validation.
 - Visibility rules require a strict boolean result (`typeof value === 'boolean'`). Non-boolean values fail closed (`false`) and report `EVAL_TYPE_MISMATCH` to trace and error hooks.
 - Synchronous validation outcomes are cached per field and deeply frozen (`ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()`).
@@ -903,8 +953,12 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 - Removing a parent collection row recursively deletes all materialized descendant fields and nested row keys with atomic rollback.
 - Errored collection items propagate `EvalError` (with `dependencyPath` and `dependencyChain`) through wildcard aggregates such as `SUM(items[*].lineTotal)`.
 - Nested object fields inside collection item schemas flatten into dotted paths, and collections can nest inside collection item schemas with normalized wildcards.
-- Rules in nested rows can read ancestor values through `$parent.field` and `$index`; `$parent.field` canonicalizes to the enclosing concrete row path so parent edits recompute child rules.
-- Both `validateSchemaDefinition()` and `lintSchema()` accept `$parent`, `$index`, and `$item` runtime bindings, including pre-materialized items in flat schemas.
+- Use `$index` or `$item.index` for the current row and a bare field name for a sibling.
+  `$parent.price` and `$parent.index` read the enclosing row. Use `$parent2`, `$parent3` and
+  higher levels for more distant ancestors. `$parent0`, `$parent1` and padded levels are invalid.
+  An ancestor index is always a Standard number, even if the row has a Decimal field named `index`.
+- Patching a nested collection or group before its parent row exists preserves its template.
+  A container cannot accept a value or calculation.
 - Regression coverage lives in `packages/core/tests/schema-transform.spec.ts`, `packages/core/tests/nested-collections.spec.ts`, and `packages/core/tests/visibility-runtime.spec.ts`.
 
 ### `AsyncValidationService`
@@ -967,8 +1021,29 @@ interface IDependencyGraph {
 
 ### `EngineHistory` & Migrations
 
-Automatic history records only changed values and errors for value-only commits. Structural changes
-and manual checkpoints retain full snapshots. Undo and redo restore through `importState()`.
+Automatic history records value edits as compact deltas. Full checkpoints include a private copy
+of the live schema. A `PATCH_METADATA` change can create a checkpoint even when values stay equal.
+For example, undoing a row deletion restores its patched calculation, validations, visibility,
+precision, defaults and added fields. Redo removes those fields along with the row. Manual
+`checkpoint()` calls capture the same information.
+
+Undo and redo restore the declarations, row keys and inputs in one transaction. They recompute
+outputs and visibility and clear drafts and pending validation on success. A failed restore leaves
+the engine and both stacks intact. A migration to a new schema uses its compiled declarations.
+A value-only transform on the same compilation keeps each checkpoint's runtime declarations.
+
+Use `history.migrate(policy, recompile?)` to keep undo and redo across a schema upgrade.
+The optional callback must compile the new schema synchronously. A failed compile leaves the
+prior checkpoints and subscriptions intact. A plain compile clears subscribed history.
+Without the callback, `migrate(policy)` transforms existing checkpoints. On the same compilation
+it leaves live values alone, even when a transform removes rows. With `autoCheckpoint: false`,
+subscribing never records uncheckpointed edits.
+
+`exportState()` still returns `ExportedEngineState` version 1. It omits runtime declarations.
+A snapshot with standalone indexed fields and no collection rows includes `rowKeys: {}`.
+This preserves the absence of row identities. Older snapshots that omit `rowKeys` still
+allow Core to infer rows from a flat schema.
+To restore dynamic fields on a fresh engine, compile the same declarations before importing.
 
 ```typescript
 import {
@@ -984,15 +1059,13 @@ history.attach();
 history.undo();
 history.redo();
 
-// Detach before compiling the next schema when retaining checkpoints across versions.
-history.detach();
-engine.compile(nextSchema, { schemaVersion: '2.0' });
-history.migrate({
-  kind: MigrationPolicyKind.Transform,
-  transform: (state) => applyMigrationToState(state),
-});
-
-const unsubscribe = history.subscribe(() => console.log(history.getSnapshot()));
+history.migrate(
+  {
+    kind: MigrationPolicyKind.Transform,
+    transform: (state) => ({ ...renamePath(state, 'oldPrice', 'price'), schemaVersion: '2.0' }),
+  },
+  () => engine.compile(nextSchema, { schemaVersion: '2.0' }),
+);
 
 const migrated = applyMigrations(state, targetSchema, '2.0', [
   { from: '1.0', to: '2.0', migrate: (s) => renamePath(s, 'oldPrice', 'price') },
@@ -1021,8 +1094,10 @@ upgraded.importState(state);
 ```
 
 The [legacy invoice fixture](./apps/shared/legacy-invoice-state.fixture.json) contains a `v0.1.0`
-export and the target authoring schema. The Core and Edge conformance test migrates the snapshot,
-checks its sparse row keys, and evaluates the migrated invoice inputs through the Edge API.
+export and the target authoring schema. Core, Angular, React and Edge tests check the same
+upgraded values, including the total `'1878.85'`, and all sparse item and adjustment keys.
+The stateless Edge `/evaluate` endpoint accepts invoice inputs and assigns fresh indices in
+request order. Its totals are checked against the same fixture.
 
 ---
 
@@ -1175,11 +1250,19 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 | `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
 | `SUM_IF` / `COUNT_IF` / `ANY` / `ALL` | 2 or 3 | Lazy filtered aggregates that bind `$item` from an array |
 | `TEXT` / `UPPER` / `LOWER` | 1 | Converts a finite `number`, `boolean`, or `string` to `string` (`TEXT`, rejecting `null` and arrays with `EVAL_TYPE_MISMATCH`), and uppercases or lowercases a `string` |
-| `LEN` / `TRIM` / `MATCH` | 1, 1, 2 | String length, trimming, and regular expression match (`MATCH` rejects patterns over `200` chars, brace bounds over `100`, backreferences, quantified lookarounds, and nested/repeated quantified or alternating groups with `EVAL_INVALID_ARGUMENT`) |
+| `LEN` / `TRIM` / `MATCH` | 1, 1, 2 | String length, trimming, and regular expression match. See the pattern limits below. |
 | `DATE_DIFF` / `DATE_ADD` / `TODAY` | 2, 2, 0 | Day difference between UTC ISO dates, adding integer days to a UTC ISO `YYYY-MM-DD` date (`DATE_ADD`), and today as `YYYY-MM-DD` formatted from `EngineOptions.clock` in `EngineOptions.timeZone` (default `TimeZone.Utc`, `UTC`). `TODAY` is marked `pure: false` and reads the configured clock whenever an expression containing it is evaluated without subscribing to wall-clock changes |
 | `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
 | `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
 
+- `MATCH` returns `EVAL_INVALID_ARGUMENT` for patterns over 200 characters, brace bounds over 100,
+  backreferences, quantified lookarounds and repeated groups containing quantifiers or alternatives.
+  Each branch allows up to three unbounded repetitions (`+`, `*`, `{n,}`). The guard rejects
+  repetitions with overlapping character sets if they can meet across empty branches,
+  optional atoms, groups or assertions. For example, `a+b?a+` is rejected and `[a-z]+[0-9]+`
+  is allowed. See [the matching limits](SECURITY.md).
+- Standard arithmetic and numeric functions return positive zero for zero results. JSON
+  round trips preserve that sign.
 - Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`.
 - Equality (`==`, `!=`) accepts `null` against any value and rejects non-null cross-type comparisons with `EVAL_TYPE_MISMATCH`.
 - Logical `&&` and `||` verify the left operand is boolean and short-circuit lazily (`false && rhs` returns `false`, `true || rhs` returns `true` without evaluating `rhs`; both sides stay in dependency tracking).
@@ -1204,7 +1287,8 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   outside the engine. Angular and React support `WtTextResolver.numericInput` for locale input.
 - When upgrading 0.1 snapshots, use `migrateLegacyDecimalState(state, targetSchema)` within an
   explicit schema version migration and then import the migrated state. The helper converts
-  only declared decimal inputs and retains row keys, sparse indices, and hidden values.
+  only declared Decimal inputs and retains row keys, sparse indices, and hidden values.
+  It skips fields and parent collections omitted from a concrete target template.
   Legacy numbers are converted from their existing JavaScript representation. Migration errors
   include the concrete field path in `WtProtocolError.details.path`.
 - `CONTAINS(haystack, needle)` supports `(string, string)` substring checks and `(array, value)` membership. A string haystack with a non-string needle fails with `EVAL_TYPE_MISMATCH`.
@@ -1225,6 +1309,12 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - `@welltaut/angular/runtime` DI tokens and providers: `WT_SCHEMA`, `WT_COMPILE_OPTIONS`, `WT_ENGINE_OPTIONS`, `WT_FUNCTIONS`, `WT_VALIDATORS`, `WT_PLUGINS`, `WT_TEXT_RESOLVER`, `provideWtForm()`, `provideWtEngine()`, `provideWtEngineOptions()`, `provideWtHistory()`, `provideWtFunctions()`, `provideWtValidators()`, `provideWtPlugins()`, `provideWtFieldRenderers()`, and `provideWtTextResolver()`.
 
 ### `WtEngineService` Selectors & Helpers
+
+Calling `registerValidator()` after compilation immediately revalidates affected fields.
+When results change, `validations()`, `validations$`, `WtFormService.valid()` and `<wt-field>`
+update without a value edit. Replacing a callback with an equivalent one leaves subscribers quiet.
+After service destruction, `registerFunction()`, `registerValidator()` and `registerPlugin()`
+throw `WtProtocolError` with `ErrorCode.InvalidCommand`.
 
 ```typescript
 type WtPathSource = string | Signal<string> | (() => string);
@@ -1382,7 +1472,9 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - `<WtNode path="..." labels={{ add, remove }} />` renders objects, collections, and leaf fields recursively (`labels` defaults to `Add` and `Remove`).
 - `useWtValidationStatus(source?, paths?)` subscribes to current readiness. Pass a `WtValidation`, a
   `useWtEngine()` result, or omit the source inside a `WtForm`. Specify the inputs and outputs
-  that participate in a calculation to scope the status.
+  that participate in a calculation to scope the status. An inline array such as
+  `['subtotal', 'total']` preserves the status object across renders when its contents, order,
+  validation source and revision are unchanged.
 
 - `useWtEngine(schema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose `engine`, `validation`, `registerFunction()`, `registerValidator()`, and `registerPlugin()`.
 - `useWtEngine()` records successful adapter-managed registrations (`UseWtEngineOptions`, `registerFunction()`, `registerValidator()`, `registerPlugin()`, and imperative `compile(schema, options)`) in a single owner-level extension registry, replaying them automatically across atomic `engineOptions` replacements and React 19 `<Activity mode="hidden">` restorations.
@@ -1509,12 +1601,13 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 ## State Export, Import, and History
 
 - **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
-- **Collection Rehydration:** `importState()` expands collection rows up to the highest snapshot index, prunes absent rows, and preserves sparse indices.
+- **Collection Rehydration:** `importState()` materializes the saved rows, prunes absent rows and preserves sparse indices. Row diagnostics use the saved key of the innermost collection.
 - **Collection Bounds:** `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()` enforce `EngineLimit.MaxCollectionRows` (`100_000`), `MaxTotalCollectionRows` (`100_000`), and `MaxCollectionIndex` (`1_000_000`), throwing `ErrorCode.CollectionLimitExceeded` with rollback. Configure tighter `EngineOptions` bounds on untrusted endpoints.
 - **Undo/Redo:** `EngineHistory` records compact deltas for value-only commits and keeps full
-  snapshots for structural edits and manual checkpoints. Undo and redo still use `importState()`
-  to restore the target state. After a schema version change, call `history.migrate()` with an
-  explicit policy. Undo and redo reject history whose version differs from the compiled schema.
+  snapshots for structural edits and manual checkpoints. Runtime declarations are private to
+  history. Compile the equivalent schema before loading a version 1 state export into a fresh
+  engine. To preserve subscribed history, pass a synchronous compile callback to
+  `history.migrate(policy, recompile)`. Undo and redo reject history whose version differs from the compiled schema.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 - **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
 
@@ -1566,7 +1659,7 @@ Issues and pull requests are welcome.
   modular core runtimes) re-exported under both `@welltaut/core` and `welltaut`.
 - Locked stable core API tier (`compile`, `dispatch`, `batch`, `execute`, `preview`, `ChangeSet`,
   `exportState`, `importState`, collection row identity, and `ErrorCode`).
-- Strict boolean validation and visibility semantics, prototype-pollution guards, linear-time
+- Strict boolean validation and visibility semantics, prototype-pollution guards,
   `MATCH` and `email` validation guards, bounded fixed-point decimal math (`PrecisionMode.Decimal`),
   and dual-package CJS and ESM verification.
 - Headless `@welltaut/react` and partial-Ivy `@welltaut/angular` Signal Forms adapters, shared
@@ -1575,7 +1668,7 @@ Issues and pull requests are welcome.
 ## `0.2.0` Beta
 
 - Decimal fields use canonical string values and bounded exact arithmetic. The release includes explicit migration for legacy snapshots.
-- `EngineHistory` uses compact deltas for value-only edits and full snapshots for structural changes.
+- `EngineHistory` uses compact deltas for value-only edits and restores runtime declarations from full checkpoints.
 
 ## Post `0.1.0` Candidates
 
@@ -1606,6 +1699,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Fixed
+
+- `migrate(policy, recompile?)` preserves history through a schema upgrade in Core, Angular
+  and React. Reconnecting manual history and transforming rows keep redo available.
+- Rollback discards staged validation results. Validators follow precision changes through
+  unchanged calculations, indexed arrays and missing rows. Changed results reach adapters
+  before status listeners run.
+- `MATCH` rejects overlapping repetitions across nullable groups, alternatives, optional
+  separators and lookarounds. Standard arithmetic normalizes negative zero.
+- Nested container patches preserve their templates. Wildcard order handles padded indices.
+  Legacy migration skips invalid row tokens. Undefined metadata no longer creates checkpoints.
+- Angular checkbox indicators follow `requiredTrue`. React clears blur state when a draft resets
+  or a field changes path. The linter recognizes padded built-in validator names.
+- Undo and redo restore added fields and patched calculations, validations, visibility, precision
+  and defaults. Imported and restored diagnostics keep the saved innermost row key.
+- Replacing a row within a batch clears the old row's inputs, visibility errors and async checks.
+  Wildcard results and the first failing row follow numeric indices across replacement and undo.
+  Standalone indexed fields round-trip without acquiring a row key.
+- Empty collection aggregates inherit Decimal precision through calculated columns and react
+  to precision changes in parents, root fields and other collections before the first row is added.
+  Removing a failing rule clears its error and restores the declared default when present.
+- Decimal parsing accepts zero-padded inputs within the normalized digit limits and distinguishes
+  invalid syntax from overflow. Legacy migration skips fields omitted from nested target schemas.
+- Replacing a validator updates Angular forms immediately. Equivalent validator results leave
+  validation status unchanged. React preserves status identity for equal inline path arrays.
+- Angular keeps cleared inputs empty after import and updates editable controls and validation
+  after metadata changes. Both adapters refresh required fields and clear stale async errors
+  when a check is cancelled or retried.
+- Scoped validation status updates when history restores a field without a value. Rolling back
+  a nested edit preserves pending validation notifications from the outer batch.
+- Destroying an engine during notification stops further delivery and queued dispatches. Angular
+  rejects extension registration after its service is destroyed.
+
+### Upgrade notes
+
+- Use bare sibling names for the current row and `$parent` for the nearest ancestor.
+  `$parent2` and higher identify more distant ancestors. `$parent0` and `$parent1` are rejected.
+- For 0.1 snapshots, declare Decimal inputs with string defaults and run
+  `migrateLegacyDecimalState()` against the target schema before import. Decimal values use
+  canonical strings. Use `null` for an empty input. See the [migration example](API.md#enginehistory--migrations).
+- State exports remain at version 1. Compile dynamic declarations before importing into a fresh
+  engine. History migration uses the new compiled schema.
+- Review `MATCH` patterns with adjacent unbounded repeats, including those separated only by
+  grouping parentheses or found in alternative branches. Rejected patterns and branches with
+  more than three unbounded repetitions produce `EVAL_INVALID_ARGUMENT`.
 
 ## [0.2.0-beta.1] - 2026-12-11
 
@@ -2230,7 +2369,14 @@ runtime guards enabled:
 - **Bounded loops and re-entrancy:** `WtEngine` caps plugin derivation passes
   (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
-- **Regular expressions (`MATCH`):** Rejects patterns longer than `200` characters, brace quantifier bounds above `100`, backreferences (`\1` through `\9`, `\k`), quantified lookarounds, and nested or repeated groups containing quantifiers or alternations (`EVAL_INVALID_ARGUMENT`). Still audit untrusted patterns at your application boundary.
+- `MATCH` limits patterns to 200 characters, brace bounds to 100 and each branch to three
+  unbounded repetitions. It rejects backreferences, quantified lookarounds and repeating
+  groups that contain quantifiers or alternatives. Optional separators, empty alternatives
+  and assertions can leave two repeats adjacent. The guard requires disjoint character sets
+  at those boundaries, including literals, classes, negated classes and shorthands such as
+  `\d` and `\w`. It treats repeated groups conservatively. A rejected pattern returns
+  `EVAL_INVALID_ARGUMENT`. These checks provide no general runtime bound for JavaScript
+  regular expressions. Review patterns from untrusted sources and limit input length.
 
 General bugs that are not security issues belong in the public issue tracker.
 

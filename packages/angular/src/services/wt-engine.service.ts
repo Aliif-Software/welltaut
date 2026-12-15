@@ -201,6 +201,15 @@ export class WtEngineService implements OnDestroy {
     this.destroyRef?.onDestroy(() => this.ngOnDestroy());
   }
 
+  private assertRegistrationAllowed(extension: 'function' | 'validator' | 'plugin'): void {
+    if (this.destroyed) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        `Cannot register ${extension} on a destroyed WtEngineService.`,
+      );
+    }
+  }
+
   private stagePendingFunction(fn: WtFunctionRegistration): void {
     const hasCustomRegistry = this.defaultEngineOptions?.registry !== undefined;
     if (
@@ -230,6 +239,7 @@ export class WtEngineService implements OnDestroy {
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
   ): void {
+    this.assertRegistrationAllowed('function');
     if (this.engine) {
       this.engine.registerFunction(name, arity, evaluate, options);
       this.pendingFunctions.set(name, {
@@ -250,6 +260,7 @@ export class WtEngineService implements OnDestroy {
 
   /** Register a named custom validator (can be called before or after compile). */
   public registerValidator(name: string, validate: CustomValidatorFn): void {
+    this.assertRegistrationAllowed('validator');
     const key = normalizeValidatorName(name);
     this.validation?.registerValidator(key, validate);
     this.pendingValidators.set(key, validate);
@@ -260,6 +271,7 @@ export class WtEngineService implements OnDestroy {
    * factory when replacing `engineOptions` on a live service so each engine owns fresh state.
    */
   public registerPlugin(plugin: WtPluginInput): void {
+    this.assertRegistrationAllowed('plugin');
     if (this.engine) {
       this.engine.registerPlugin(resolvePluginInput(plugin));
     }
@@ -747,6 +759,10 @@ export class WtEngineService implements OnDestroy {
       events.resetVersion.update((version) => version + 1);
     }
     for (const path of change.removedPaths ?? []) this.draftSignals.delete(path);
+    if (change.schemaOnly) {
+      this.version.update((version) => version + 1);
+      this.notifyListeners(this.stateListeners, 'State listener error:');
+    }
   }
 
   /** Await pending async validations and return the complete submit summary. */

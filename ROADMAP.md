@@ -9,7 +9,7 @@ Issues and pull requests are welcome.
   modular core runtimes) re-exported under both `@welltaut/core` and `welltaut`.
 - Locked stable core API tier (`compile`, `dispatch`, `batch`, `execute`, `preview`, `ChangeSet`,
   `exportState`, `importState`, collection row identity, and `ErrorCode`).
-- Strict boolean validation and visibility semantics, prototype-pollution guards, linear-time
+- Strict boolean validation and visibility semantics, prototype-pollution guards,
   `MATCH` and `email` validation guards, bounded fixed-point decimal math (`PrecisionMode.Decimal`),
   and dual-package CJS and ESM verification.
 - Headless `@welltaut/react` and partial-Ivy `@welltaut/angular` Signal Forms adapters, shared
@@ -18,7 +18,7 @@ Issues and pull requests are welcome.
 ## `0.2.0` Beta
 
 - Decimal fields use canonical string values and bounded exact arithmetic. The release includes explicit migration for legacy snapshots.
-- `EngineHistory` uses compact deltas for value-only edits and full snapshots for structural changes.
+- `EngineHistory` uses compact deltas for value-only edits and restores runtime declarations from full checkpoints.
 
 ## Post `0.1.0` Candidates
 

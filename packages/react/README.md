@@ -99,6 +99,22 @@ export function App() {
 
 Use `useWtValidationStatus(wt.validation, paths?)` for reactive readiness and pending work. Field hooks expose `evaluationError` for calculation and visibility failures. Decimal inputs are text-backed. Write strings or `null` and use `WtTextResolver.numericInput` to normalize locale-specific input.
 
+An inline scope such as `useWtValidationStatus(wt, ['subtotal', 'total'])` keeps the same status
+object when the validation source, revision and ordered paths stay the same. Recreating an inline
+validator advances the status revision only when its result changes.
+
+`WtField` reads the current required rules after `PATCH_METADATA`, undo and redo. An explicit
+`required` prop still takes precedence. Cancelling or retrying an async check clears its previous
+error immediately.
+
+Use `history.migrate(policy, () => wt.compile(nextSchema))` with `useWtHistory(wt.engine)`
+for a synchronous schema upgrade that preserves undo and redo. A plain `wt.compile()` clears
+the shared history. `migrate(policy)` also works without a callback.
+
+A batch of changed validator props publishes one results update before status listeners run.
+When a numeric field changes path or its draft clears, a new incomplete draft stays quiet
+until blur, even if the previous field used the same text.
+
 ## License
 
 MIT

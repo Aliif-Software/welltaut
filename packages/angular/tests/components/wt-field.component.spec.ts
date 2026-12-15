@@ -9,6 +9,8 @@ import {
 } from '@angular/core';
 import {
   AsyncValidationService,
+  CommandType,
+  EngineHistory,
   HiddenValueBehavior,
   PrecisionMode,
   ValidationRuleName,
@@ -85,7 +87,7 @@ function createFieldTestHarness(schema: NgWtSchema, initialFieldName: string) {
 }
 
 describe('WtFieldComponent', () => {
-  const sampleSchema: NgWtSchema = {
+  const sampleSchema = {
     version: '1.0',
     fields: {
       customerName: {
@@ -117,7 +119,7 @@ describe('WtFieldComponent', () => {
         rule: 'IF(quantity > 10, "Enterprise", "Standard")',
       },
     },
-  };
+  } satisfies NgWtSchema;
 
   it('should derive controlName, form-scoped inputId, errorId, hintId, and isRequired from field inputs', () => {
     const harness = createFieldTestHarness(sampleSchema, 'customerName');
@@ -149,15 +151,15 @@ describe('WtFieldComponent', () => {
     expect(harness.component.inputType()).toBe('text');
 
     harness.fieldNameSignal.set('customerEmail');
-    harness.fieldSignal.set(sampleSchema.fields['customerEmail']!);
+    harness.fieldSignal.set(sampleSchema.fields['customerEmail']);
     expect(harness.component.inputType()).toBe('email');
 
     harness.fieldNameSignal.set('quantity');
-    harness.fieldSignal.set(sampleSchema.fields['quantity']!);
+    harness.fieldSignal.set(sampleSchema.fields['quantity']);
     expect(harness.component.inputType()).toBe('number');
 
     harness.fieldNameSignal.set('invoiceDate');
-    harness.fieldSignal.set(sampleSchema.fields['invoiceDate']!);
+    harness.fieldSignal.set(sampleSchema.fields['invoiceDate']);
     expect(harness.component.inputType()).toBe('date');
 
     harness.destroy();
@@ -165,14 +167,14 @@ describe('WtFieldComponent', () => {
 
   it('should distinguish numeric vs non-numeric computed fields via isNumericComputed()', () => {
     const harness = createFieldTestHarness(sampleSchema, 'lineTotal');
-    harness.fieldSignal.set(sampleSchema.fields['lineTotal']!);
+    harness.fieldSignal.set(sampleSchema.fields['lineTotal']);
 
     expect(harness.component.computedValue()).toBe(100);
     expect(harness.component.isNumericComputed()).toBe(true);
 
     // Non-numeric string computed field must not be treated as numeric
     harness.fieldNameSignal.set('tierLabel');
-    harness.fieldSignal.set(sampleSchema.fields['tierLabel']!);
+    harness.fieldSignal.set(sampleSchema.fields['tierLabel']);
 
     expect(harness.component.computedValue()).toBe('Standard');
     expect(harness.component.isNumericComputed()).toBe(false);
@@ -235,7 +237,7 @@ describe('WtFieldComponent', () => {
   });
 
   it('should resolve strongly-typed built-in control renderers from WtFieldRegistryService and dispatch WtNodeComponent by level and type', () => {
-    const nestedSchema: NgWtSchema = {
+    const nestedSchema = {
       version: '1.0',
       fields: {
         customer: {
@@ -254,18 +256,18 @@ describe('WtFieldComponent', () => {
           visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'qty > 10' },
         },
       },
-    };
+    } satisfies NgWtSchema;
 
     const harness = createFieldTestHarness(nestedSchema, 'qty');
     expect(harness.component.activeRenderer()).toBe(WtNumberControlComponent);
 
     harness.fieldNameSignal.set('total');
-    harness.fieldSignal.set(nestedSchema.fields['total']!);
+    harness.fieldSignal.set(nestedSchema.fields['total']);
     expect(harness.component.activeRenderer()).toBe(WtComputedControlComponent);
 
     // Visibility rule automatically hides secretCode when qty <= 10
     harness.fieldNameSignal.set('secretCode');
-    harness.fieldSignal.set(nestedSchema.fields['secretCode']!);
+    harness.fieldSignal.set(nestedSchema.fields['secretCode']);
     expect(harness.component.isVisible()).toBe(false);
     harness.engineService.setValue('qty', 15);
     expect(harness.component.isVisible()).toBe(true);
@@ -286,7 +288,7 @@ describe('WtFieldComponent', () => {
     const shell = runInInjectionContext(harness.childInjector, () => new WtFieldShellComponent());
     Object.assign(shell, {
       fieldName: signal('customer.active'),
-      field: signal(nestedSchema.fields['customer']!.fields!['active']!),
+      field: signal(nestedSchema.fields['customer'].fields['active']),
       inputId: signal('id-1'),
       errorId: signal('id-1-err'),
       hintId: signal('id-1-hint'),
@@ -372,6 +374,88 @@ describe('WtFieldComponent', () => {
     expect(status()?.ready).toBe(true);
     harness.destroy();
     expect(status()).toBeNull();
+  });
+
+  it('marks checkboxes required only for requiredTrue and ignores inherited schema members', () => {
+    const harness = createFieldTestHarness(
+      {
+        version: '1',
+        fields: {
+          consent: {
+            type: WtFieldType.Checkbox,
+            value: false,
+            validations: [{ rule: ValidationRuleName.Required, message: 'Provide consent' }],
+          },
+        },
+      },
+      'consent',
+    );
+    try {
+      const { component, engineService } = harness;
+      expect(component.isRequired()).toBe(false);
+      expect(component.fieldTree()?.().required()).toBe(false);
+      engineService.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'consent',
+        payload: {
+          validations: [{ rule: ValidationRuleName.RequiredTrue, message: 'Accept' }],
+        },
+      });
+      expect(component.isRequired()).toBe(true);
+      expect(component.fieldTree()?.().required()).toBe(true);
+      const inherited = {
+        validations: [{ rule: ValidationRuleName.RequiredTrue, message: 'Inherited' }],
+      };
+      vi.spyOn(engineService, 'getCachedSchema').mockReturnValue(
+        Object.create({ unknown: inherited }),
+      );
+      harness.fieldSignal.set(undefined);
+      harness.fieldNameSignal.set('unknown');
+      expect(component.isRequired()).toBe(false);
+    } finally {
+      harness.destroy();
+    }
+  });
+
+  it('reads required state and errors from live rules through patch, undo and redo', () => {
+    const harness = createFieldTestHarness(sampleSchema, 'customerName');
+    const { engineService, formService, component } = harness;
+    const engine = engineService.getEngine();
+    if (!engine) throw new Error('Missing compiled engine');
+    const history = new EngineHistory(engine);
+    history.attach();
+    try {
+      expect(component.isRequired()).toBe(true);
+      expect(component.fieldTree()?.().required()).toBe(true);
+      expect(formService.valid()).toBe(true);
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'customerName',
+        payload: { validations: [{ rule: 'LEN(value) > 5', message: 'Too short' }] },
+      });
+      expect(engineService.getValidation()?.getValidationStatus().ready).toBe(false);
+      expect(formService.valid()).toBe(false);
+      expect(formService.getErrors('customerName').map((error) => error.message)).toEqual([
+        'Too short',
+      ]);
+      expect(component.isRequired()).toBe(false);
+      expect(component.fieldTree()?.().required()).toBe(false);
+      history.undo();
+      expect(component.isRequired()).toBe(true);
+      expect(formService.valid()).toBe(true);
+      history.redo();
+      expect(formService.valid()).toBe(false);
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'customerName',
+        payload: { validations: undefined },
+      });
+      expect(component.isRequired()).toBe(false);
+      expect(formService.valid()).toBe(true);
+    } finally {
+      history.detach();
+      harness.destroy();
+    }
   });
 
   it('should gate WtFormComponent.onSubmit() on ValidationSummary.ready and emit valueChange and statusChange', async () => {
@@ -610,7 +694,7 @@ describe('WtFieldComponent', () => {
       }
     }
 
-    const i18nSchema: NgWtSchema = {
+    const i18nSchema = {
       version: '1.0',
       fields: {
         madhhab: {
@@ -629,7 +713,7 @@ describe('WtFieldComponent', () => {
           ui: { label: 'Agreed' },
         },
       },
-    };
+    } satisfies NgWtSchema;
 
     const i18n = new TestI18nResolver();
     expect(provideWtTextResolver(TestI18nResolver)).toEqual({
@@ -661,7 +745,7 @@ describe('WtFieldComponent', () => {
     const shellComp = runInInjectionContext(childInjector, () => new WtFieldShellComponent());
     Object.assign(shellComp, {
       fieldName: signal('madhhab'),
-      field: signal(i18nSchema.fields['madhhab']!),
+      field: signal(i18nSchema.fields['madhhab']),
       inputId: signal('id-madhhab'),
       errorId: signal('id-madhhab-err'),
       hintId: signal('id-madhhab-hint'),
@@ -675,13 +759,13 @@ describe('WtFieldComponent', () => {
     const selectComp = runInInjectionContext(childInjector, () => new WtSelectControlComponent());
     Object.assign(selectComp, {
       fieldName: signal('madhhab'),
-      field: signal(i18nSchema.fields['madhhab']!),
+      field: signal(i18nSchema.fields['madhhab']),
     });
 
     const radioComp = runInInjectionContext(childInjector, () => new WtRadioControlComponent());
     Object.assign(radioComp, {
       fieldName: signal('madhhab'),
-      field: signal(i18nSchema.fields['madhhab']!),
+      field: signal(i18nSchema.fields['madhhab']),
     });
 
     const checkboxComp = runInInjectionContext(
@@ -690,10 +774,10 @@ describe('WtFieldComponent', () => {
     );
     Object.assign(checkboxComp, {
       fieldName: signal('agreed'),
-      field: signal(i18nSchema.fields['agreed']!),
+      field: signal(i18nSchema.fields['agreed']),
     });
 
-    const signalField = scope.formService.getField('madhhab')!;
+    const signalField = scope.requireField('madhhab');
     signalField().markAsTouched();
 
     expect(shellComp.resolvedLabel()).toBe('School');
