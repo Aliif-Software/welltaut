@@ -1,5 +1,14 @@
 import { NgComponentOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Type, computed, inject, input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  type Signal,
+  Type,
+  computed,
+  inject,
+  input,
+} from '@angular/core';
+import type { EngineValue } from '@welltaut/core';
 
 import { WtFieldType, WtValidationRule } from '../constants';
 import { NgWtField } from '../schema-transform';
@@ -177,7 +186,9 @@ export class WtFieldComponent {
     return 'text';
   });
 
-  readonly computedValue = this.engineService.selectValue(() => this.fieldName());
+  readonly computedValue: Signal<EngineValue | undefined> = this.engineService.selectValue(() =>
+    this.fieldName(),
+  );
   readonly isNumericComputed = computed(() => typeof this.computedValue() === 'number');
   readonly numericComputedValue = computed<number | null>(() => {
     const value = this.computedValue();

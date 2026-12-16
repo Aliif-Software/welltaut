@@ -25,6 +25,11 @@ import {
 import { InMemoryBlackboard } from './blackboard';
 import { CollectionRowRegistry } from './collection-runtime';
 import {
+  hasLiteralFieldPrefix,
+  normalizeWildcardPath,
+  ROW_FIELD_PATTERN,
+} from './collection-template';
+import {
   type EngineCompilerRuntime,
   applyStructuralUndoOp,
   compileField,
@@ -33,6 +38,7 @@ import {
   initializeComputedValues,
   initializePrecision,
   rebindAfterFieldDeclaration,
+  rebindFieldDependencies,
   recompileField,
 } from './engine-compiler';
 import {
@@ -47,13 +53,13 @@ import {
   resolveFieldVisibilityLive,
   invalidateTxVisibilityCacheFor,
   isEffectiveDecimalPath,
-  normalizeWildcardPath,
   readRawNode,
   recomputeCollectionDependents,
   recomputeDependents,
   recomputeField,
   resolveFieldPrecision,
   resolveWildcardTemplateField,
+  runRecomputePlan,
 } from './engine-evaluation';
 import {
   ENGINE_INTERNAL_HOST,
@@ -215,9 +221,9 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     ownerPath: undefined as string | undefined,
     getPrecision: (path: string) => {
       const owner = this.precisionContext.ownerPath;
-      const itemMatch = owner?.match(/^(.*\[\d+\])\./);
+      const itemMatch = owner?.match(ROW_FIELD_PATTERN);
       if (itemMatch) {
-        const local = this.compiledFields.get(`${itemMatch[1]}.${path}`);
+        const local = this.compiledFields.get(`${itemMatch[0]}${path}`);
         if (local) return this.resolveFieldPrecision(local.field);
       }
       const direct = this.compiledFields.get(path);
@@ -523,6 +529,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.dependencyGraph.replaceWildcardEdges(wildcardPath, Array.from(concretePaths));
     }
 
+    this.assertAcyclic();
+    initializePrecision(this.compilerRuntime);
+  }
+
+  private assertAcyclic(): void {
     const cycles = this.dependencyGraph.detectCycles();
     if (cycles.length > 0) {
       throw new WtProtocolError(
@@ -530,8 +541,6 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map((c) => c.join(' -> ')).join(', ')}`,
       );
     }
-
-    initializePrecision(this.compilerRuntime);
   }
 
   isEmitting(): boolean {
@@ -760,6 +769,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         }
         this.frameManager.popFrame();
         this.rollbackFrameSavepoint(frame, isOutermost);
+        if (this.schemaRevision !== schemaRevisionAtStart) {
+          this.schemaRevision = schemaRevisionAtStart;
+          this.effectiveDecimalCache.clear();
+        }
         for (const restore of restoreObservers ?? []) restore();
         if (isOutermost) {
           this.txDerivedCommandCount = 0;
@@ -1014,7 +1027,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     );
   }
 
-  /** Options for parsing drafts that will be written to this engine. */
+  /** Whether the current committed value at this path is a canonical Decimal result. */
   isDecimalResult(path: string): boolean {
     const node = this.blackboard.get(path);
     return node?.kind === 'value' && node.decimal === true;
@@ -1183,13 +1196,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       if (added !== command.path) reboundPaths.push(added);
     }
 
-    const cycles = this.dependencyGraph.detectCycles();
-    if (cycles.length > 0) {
-      throw new WtProtocolError(
-        ErrorCode.CompileCycleDetected,
-        `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map((c) => c.join(' -> ')).join(', ')}`,
-      );
-    }
+    this.assertAcyclic();
 
     if (
       Object.hasOwn(command.payload, FieldMetadataKey.Value) &&
@@ -1238,7 +1245,8 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       if (!collectionField?.collection?.itemSchema) continue;
       const rawToken = match[1];
       const canonical = isCanonicalRowIndexToken(rawToken);
-      if (!canonical && Object.hasOwn(this.schema, path)) continue;
+      if (!canonical && hasLiteralFieldPrefix(this.schema, path, match.index + match[0].length))
+        continue;
       const index = Number(rawToken);
       if (!canonical || !Number.isSafeInteger(index) || index > this.maxCollectionIndex) {
         throw new WtProtocolError(
@@ -1535,6 +1543,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     this.assertNotEmitting('importState');
     const rebuild = runtimeSchema !== undefined && !valuesEqual(runtimeSchema, this.schema);
     let previous: ReadonlyMap<string, boolean> | undefined;
+    const partialRows = new Set<string>();
     return importEngineState(
       this,
       {
@@ -1542,7 +1551,12 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         restoreRuntimeSchema: (schema) => {
           if (rebuild) this.restoreRuntimeSchema(schema);
         },
-        materializeItem: (collectionPath, index) => {
+        materializeItem: (collectionPath, index, existingRow) => {
+          if (existingRow) {
+            // Rollback must restore the original dependency and validation indexes too.
+            if (partialRows.size === 0) this.ensureStructuralBackup();
+            partialRows.add(`${collectionPath}[${index}].`);
+          }
           previous ??= this.captureCollectionPrecision();
           return handleAppendItem(
             this.compilerRuntime,
@@ -1554,7 +1568,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
           this.recomputeCollectionDependents(collectionPath, touchedPaths, previous);
           previous = undefined;
         },
-        restoreCollectionRows: (rows) => this.restoreCollectionRows(rows),
+        restoreCollectionRows: (rows) => {
+          this.restoreCollectionRows(rows);
+          if (partialRows.size > 0) this.rebindRestoredRows(partialRows);
+        },
         markStateImported: () => {
           if (rebuild) {
             this.visibilityStore.clearTxCache();
@@ -1569,6 +1586,21 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       options,
       runtimeSchema,
     );
+  }
+
+  /** A restored sibling can shadow a root input. Rebind once after all rows have their keys. */
+  private rebindRestoredRows(prefixes: ReadonlySet<string>): void {
+    const changed = rebindFieldDependencies(this.compilerRuntime, (path) => {
+      const prefix = ROW_FIELD_PATTERN.exec(path)?.[0];
+      return prefix !== undefined && prefixes.has(prefix);
+    });
+    if (changed.length === 0) return;
+    this.assertAcyclic();
+    this.effectiveDecimalCache.clear();
+    this.visibilityStore.clearTxCache();
+    const plan = this.dependencyGraph.getExecutionPlan(changed);
+    runRecomputePlan(this.evaluationRuntime, plan, this.resolveVisibilityEvaluator);
+    this.notifyPrecisionChanged(plan);
   }
 
   /** Rebuild derived indexes inside the import frame without firing compile or resetting history. */

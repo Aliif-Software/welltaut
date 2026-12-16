@@ -21,12 +21,26 @@ const decimalOptionKeys = new Set([
   'roundingMode',
 ]);
 
+const DECIMAL_ERROR_BRAND = Symbol.for('welltaut.error.decimal.v1');
+
 export class DecimalError extends Error {
   constructor(
     readonly code: ErrorCode,
     message: string,
   ) {
     super(message);
+    this.name = 'DecimalError';
+    Object.defineProperty(this, DECIMAL_ERROR_BRAND, { value: true });
+  }
+
+  static [Symbol.hasInstance](value: unknown): boolean {
+    if (this !== DecimalError) {
+      return Function.prototype[Symbol.hasInstance].call(this, value);
+    }
+    return (
+      Function.prototype[Symbol.hasInstance].call(this, value) ||
+      (typeof value === 'object' && value !== null && DECIMAL_ERROR_BRAND in value)
+    );
   }
 }
 
@@ -473,7 +487,42 @@ export class DecimalArithmetic {
     if (abs(integer) > BigInt(this.maxExponent)) overflow();
     let count = abs(integer);
     const one = new BigDecimal(1n, 0);
-    let factor = integer < 0n ? this.divide(one, base) : base;
+    if (integer < 0n) {
+      const frac = this.toFraction(base);
+      if (frac.numerator === 0n) {
+        throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');
+      }
+      let baseNum = frac.numerator < 0n ? -frac.denominator : frac.denominator;
+      let baseDen = frac.numerator < 0n ? -frac.numerator : frac.numerator;
+      if (baseDen === 1n) {
+        let factor: ExactNumeric = new BigDecimal(baseNum, 0);
+        let total: ExactNumeric = one;
+        while (count > 0n) {
+          if (count % 2n !== 0n) total = this.multiply(total, factor);
+          count /= 2n;
+          if (count > 0n) factor = this.multiply(factor, factor);
+        }
+        return total;
+      }
+      const limit = this.fractionLimit;
+      let resNum = 1n;
+      let resDen = 1n;
+      while (count > 0n) {
+        if (count % 2n !== 0n) {
+          resNum *= baseNum;
+          resDen *= baseDen;
+          if (digits(resNum) > limit || digits(resDen) > limit) overflow();
+        }
+        count /= 2n;
+        if (count > 0n) {
+          baseNum *= baseNum;
+          baseDen *= baseDen;
+          if (digits(baseNum) > limit || digits(baseDen) > limit) overflow();
+        }
+      }
+      return this.normalizeFraction(resNum, resDen);
+    }
+    let factor = base;
     let total: ExactNumeric = one;
     while (count > 0n) {
       if (count % 2n !== 0n) total = this.multiply(total, factor);

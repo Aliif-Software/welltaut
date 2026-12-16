@@ -10,22 +10,43 @@
 	"types": "./dist/index.d.ts",
 	"exports": {
 		".": {
-			"types": "./dist/index.d.ts",
-			"import": "./dist/index.mjs",
-			"require": "./dist/index.js"
+			"import": {
+				"types": "./dist/index.d.mts",
+				"default": "./dist/index.mjs"
+			},
+			"require": {
+				"types": "./dist/index.d.ts",
+				"default": "./dist/index.js"
+			}
 		},
 		"./runtime": {
-			"types": "./dist/runtime.d.ts",
-			"import": "./dist/runtime.mjs",
-			"require": "./dist/runtime.js"
+			"import": {
+				"types": "./dist/runtime.d.mts",
+				"default": "./dist/runtime.mjs"
+			},
+			"require": {
+				"types": "./dist/runtime.d.ts",
+				"default": "./dist/runtime.js"
+			}
 		},
 		"./schema-transform": {
-			"types": "./dist/schema-transform.d.ts",
-			"import": "./dist/schema-transform.mjs",
-			"require": "./dist/schema-transform.js"
+			"import": {
+				"types": "./dist/schema-transform.d.mts",
+				"default": "./dist/schema-transform.mjs"
+			},
+			"require": {
+				"types": "./dist/schema-transform.d.ts",
+				"default": "./dist/schema-transform.js"
+			}
 		},
 		"./styles.css": "./styles.css",
 		"./package.json": "./package.json"
+	},
+	"typesVersions": {
+		"*": {
+			"runtime": ["dist/runtime.d.ts"],
+			"schema-transform": ["dist/schema-transform.d.ts"]
+		}
 	},
 	"files": [
 		"dist",
@@ -35,8 +56,8 @@
 		"LICENSE"
 	],
 	"scripts": {
-		"build": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && rolldown -c rolldown.config.cjs && node -e \"const fs=require('node:fs');fs.rmSync('.ngc-out',{recursive:true,force:true})\" && node ../../scripts/prepare-package-docs.mjs",
-		"build:types": "node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\"",
+		"build": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && node ../../scripts/emit-esm-types.mjs index runtime schema-transform && rolldown -c rolldown.config.cjs && node -e \"const fs=require('node:fs');fs.rmSync('.ngc-out',{recursive:true,force:true})\" && node ../../scripts/prepare-package-docs.mjs",
+		"build:types": "node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && node ../../scripts/emit-esm-types.mjs index runtime schema-transform && node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\"",
 		"test": "vitest run --config vitest.config.mts",
 		"test:watch": "vitest --config vitest.config.mts",
 		"typecheck": "tsc -p tsconfig.json --noEmit",

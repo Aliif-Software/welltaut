@@ -10,11 +10,8 @@ import {
   executeAppendCollectionItem,
   executeRemoveCollectionItem,
 } from './collection-runtime';
-import {
-  hasConcreteRowPrecisionOverride,
-  normalizeWildcardPath,
-  resolveFieldPrecision,
-} from './engine-evaluation';
+import { normalizeWildcardPath } from './collection-template';
+import { hasConcreteRowPrecisionOverride, resolveFieldPrecision } from './engine-evaluation';
 import type { EngineLifecycleObserver } from './engine-internal';
 import type { EngineStateBackup } from './engine-state-io';
 import { WtProtocolError } from './errors';
@@ -255,19 +252,29 @@ export function recompileField(rt: EngineCompilerRuntime, path: string, field: W
   }
 }
 
-/** Rebind expressions whose relative names can now resolve to the new schema entry. */
+/** A single patch can also materialize the ancestor rows of a nested field. */
 export function rebindAfterFieldDeclaration(
   rt: EngineCompilerRuntime,
   declaredPath: string,
 ): string[] {
-  const rowPrefix = declaredPath.match(/^.*?\[\d+\]\./)?.[0];
+  const rowPrefix = declaredPath.match(/^.*?\[(?:0|[1-9]\d*)\]\./)?.[0];
+  return rebindFieldDependencies(
+    rt,
+    (path) => path !== declaredPath && (rowPrefix === undefined || path.startsWith(rowPrefix)),
+  );
+}
+
+/** Rebind calculations, visibility and validation against the same set of declarations. */
+export function rebindFieldDependencies(
+  rt: EngineCompilerRuntime,
+  affected: (path: string) => boolean,
+): string[] {
   const schema = rt.getSchema();
   const graph = rt.getDependencyGraph();
   const wildcards = rt.getWildcardConcretePaths();
   const changed: string[] = [];
   for (const [path, field] of rt.getCompiledFields()) {
-    if (path === declaredPath || (rowPrefix !== undefined && !path.startsWith(rowPrefix))) continue;
-    if (field.dependencies.length === 0) continue;
+    if (field.dependencies.length === 0 || !affected(path)) continue;
     const deps = new Set<string>();
     addDependencies(path, field.rawRuleDependencies ?? [], schema, deps);
     addDependencies(path, field.rawVisibilityDependencies ?? [], schema, deps);
@@ -282,7 +289,7 @@ export function rebindAfterFieldDeclaration(
     graph.wireWildcardEdgesForTarget(path, wildcards);
     changed.push(path);
   }
-  notifyLifecycleObservers(rt, (observer) => observer.onFieldDeclared?.(declaredPath, rowPrefix));
+  notifyLifecycleObservers(rt, (observer) => observer.onFieldsDeclared?.(affected));
   return changed;
 }
 
@@ -341,7 +348,7 @@ export function applyStructuralUndoOp(rt: EngineCompilerRuntime, op: StructuralU
   if (op.kind === 'append') {
     for (const path of op.addedPaths) {
       dependencyGraph.unregister(path);
-      const wildcardPath = path.replace(/\[\d+\]/g, '[*]');
+      const wildcardPath = normalizeWildcardPath(path);
       dependencyGraph.removeWildcardEdge(wildcardPath, path);
       compiledFields.delete(path);
       delete schema[path];
@@ -378,7 +385,7 @@ export function applyStructuralUndoOp(rt: EngineCompilerRuntime, op: StructuralU
     registerWildcardConcretePath(wildcardConcretePaths, entry.path);
   }
   for (const entry of op.removedEntries) {
-    const wildcardPath = entry.path.replace(/\[\d+\]/g, '[*]');
+    const wildcardPath = normalizeWildcardPath(entry.path);
     dependencyGraph.addWildcardEdge(wildcardPath, entry.path);
     dependencyGraph.wireWildcardEdgesForTarget(entry.path, wildcardConcretePaths);
   }

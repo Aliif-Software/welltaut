@@ -3,9 +3,11 @@ import path from 'node:path';
 
 import '@angular/compiler';
 import { DestroyRef, WritableSignal, runInInjectionContext, signal } from '@angular/core';
+import { PrecisionMode } from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
 import { WtCollectionComponent } from '../../src/components/wt-collection.component';
+import { WtFieldType } from '../../src/constants';
 import { NgWtField, NgWtSchema, SchemaTransformOptions } from '../../src/schema-transform';
 import { WtEngineService } from '../../src/services/wt-engine.service';
 import { WtFormService } from '../../src/services/wt-form.service';
@@ -53,6 +55,49 @@ function createCollectionTestHarness(
 }
 
 describe('WtCollectionComponent', () => {
+  it('leaves missing inputs unset and applies only declared defaults when adding a row', () => {
+    const harness = createCollectionTestHarness(
+      {
+        version: '1',
+        fields: {
+          items: {
+            type: WtFieldType.Collection,
+            collection: {
+              itemSchema: {
+                version: '1',
+                fields: {
+                  note: { type: WtFieldType.Text },
+                  count: { type: WtFieldType.Number },
+                  checked: { type: WtFieldType.Checkbox },
+                  rate: { type: WtFieldType.Select, precision: PrecisionMode.Decimal },
+                  fee: { type: WtFieldType.Radio, precision: PrecisionMode.Decimal },
+                  amount: { type: WtFieldType.Text, precision: PrecisionMode.Decimal },
+                  price: {
+                    type: WtFieldType.Number,
+                    precision: PrecisionMode.Decimal,
+                    value: '1.20',
+                  },
+                  accepted: { type: WtFieldType.Checkbox, value: false },
+                },
+              },
+            },
+          },
+        },
+      },
+      'items',
+    );
+    try {
+      harness.component.addItem();
+      expect(harness.engineService.exportState()?.values).toEqual({
+        'items[0].price': '1.2',
+        'items[0].accepted': false,
+      });
+      expect(harness.formService.hasField('items[0].amount')).toBe(true);
+    } finally {
+      harness.destroy();
+    }
+  });
+
   const inlineSchema: NgWtSchema = {
     version: '2.0',
     fields: {

@@ -86,7 +86,7 @@ function rowsByCollection(
   const result = new Map<string, Map<number, string | undefined>>();
   const collections = resolveImportedCollectionRows(
     schema,
-    collectAllPresentCollectionIndices(state),
+    collectAllPresentCollectionIndices(state, schema),
   );
   for (const [path, { indices, emptyTemplate }] of collections) {
     const rows = new Map<number, string | undefined>();
@@ -494,6 +494,7 @@ export class EngineHistory {
   [REBIND_HISTORY](next: IWtEngine, mode: 'restore' | 'replace'): void {
     if (this.recompiling) {
       // The active migration owns the detached stacks and will apply the caller's policy.
+      if (this.engine !== next) this.baselineCompileRevision = undefined;
       this.bindEngine(next);
       return;
     }
@@ -613,7 +614,10 @@ export class EngineHistory {
     if (live && tip) {
       if (!this.restorableStatesEqual(tip, live)) {
         this.pushCheckpoint(this.fullCheckpoint(live));
-      } else this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(tip);
+      } else {
+        // The live export includes the keys that were inferred for an unkeyed migration.
+        this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(live);
+      }
     }
     this.refresh();
   }
@@ -689,7 +693,9 @@ export class EngineHistory {
         this.host.restoreHistoryCheckpoint(state, schema, options);
         // A migrated state acquires the new declarations only once its rows have been materialized.
         if (!schema && tip && 'state' in tip && this.undoStack.at(-1) === tip) {
-          this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(state);
+          this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(
+            state.rowKeys === undefined ? this.engine.exportState() : state,
+          );
         }
       } else {
         this.engine.importState(state, options);

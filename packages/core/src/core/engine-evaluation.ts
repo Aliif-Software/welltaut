@@ -11,6 +11,12 @@ import type { PrecisionPolicy } from '../precision';
 import { DecimalError, type DecimalArithmetic } from '../precision/big-decimal';
 import { isDecimalInput } from '../precision/decimal-input';
 import { collectCollectionWildcardKeys } from './collection-runtime';
+import {
+  findWildcardTemplateField,
+  normalizeWildcardPath,
+  ROW_FIELD_PATTERN,
+  TEMPLATE_INDEX_PATTERN,
+} from './collection-template';
 import type { EngineLifecycleObserver } from './engine-internal';
 import {
   type WtField,
@@ -24,6 +30,7 @@ import {
   type ValueNode,
 } from './model';
 import {
+  bindsValidationValue,
   canonicalizeItemDependencies,
   canonicalizeSingleDependency,
   indexedArrayBase,
@@ -103,51 +110,7 @@ export function readRawNode(rt: EngineEvaluationRuntime, path: string): ValueNod
   return rt.frameManager.readPendingNode(path) ?? rt.blackboard.get(path);
 }
 
-const CONCRETE_INDEX_PATTERN = /\[\d+\]/g;
-const INDEX_SEGMENT_SEPARATOR = /\[(?:\*|\d+)\]\./g;
 const WILDCARD_INDEX_TOKEN = '[*]';
-
-function walkItemSchemaField(
-  collectionField: WtField | undefined,
-  tailSegments: readonly string[],
-): WtField | undefined {
-  let current = collectionField;
-  for (const segment of tailSegments) {
-    const itemSchema: WtSchema | undefined = current?.collection?.itemSchema;
-    if (!segment || !itemSchema || !Object.hasOwn(itemSchema, segment)) {
-      return undefined;
-    }
-    current = itemSchema[segment];
-  }
-  return current;
-}
-
-function findWildcardTemplateField(
-  schema: Readonly<WtSchema>,
-  path: string,
-  predicate: (templateField: WtField) => boolean,
-  stopAtNearestAncestor = false,
-): WtField | undefined {
-  if (!path.includes('[')) return undefined;
-  const separatorMatches = Array.from(path.matchAll(INDEX_SEGMENT_SEPARATOR));
-  for (let i = separatorMatches.length - 1; i >= 0; i -= 1) {
-    const match = separatorMatches[i];
-    if (!match || match.index === undefined) continue;
-    const collectionKey = path.slice(0, match.index);
-    if (!collectionKey || collectionKey.includes(WILDCARD_INDEX_TOKEN)) continue;
-    if (!Object.hasOwn(schema, collectionKey)) continue;
-    const tail = path.slice(match.index + match[0].length);
-    const templateField = walkItemSchemaField(
-      schema[collectionKey],
-      tail.split(INDEX_SEGMENT_SEPARATOR),
-    );
-    if (templateField !== undefined && predicate(templateField)) {
-      return templateField;
-    }
-    if (stopAtNearestAncestor) return undefined;
-  }
-  return undefined;
-}
 
 export function resolveWildcardTemplateField(
   schema: Readonly<WtSchema>,
@@ -155,10 +118,6 @@ export function resolveWildcardTemplateField(
   options?: { readonly stopAtNearestAncestor?: boolean },
 ): WtField | undefined {
   return findWildcardTemplateField(schema, path, () => true, options?.stopAtNearestAncestor);
-}
-
-export function normalizeWildcardPath(path: string): string {
-  return path.replace(CONCRETE_INDEX_PATTERN, WILDCARD_INDEX_TOKEN);
 }
 
 export function hasConcreteRowPrecisionOverride(
@@ -194,7 +153,7 @@ function resolveEmptyWildcardDecimal(
   if (!parsed.ok) return standard;
 
   // A missing row has no compiled field. Bind its dependencies in the template's row scope.
-  const indices = Array.from(path.matchAll(/\[(?:\*|\d+)\](?=\.)/g));
+  const indices = Array.from(path.matchAll(TEMPLATE_INDEX_PATTERN));
   const row = indices.at(-1);
   if (row?.index === undefined) return standard;
   const prefix = path.slice(0, row.index + row[0].length);
@@ -487,6 +446,7 @@ export function buildScopedEvaluationContext(
   rawDeps: readonly string[],
   resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
   useEffectiveValues: boolean = true,
+  ownerOverride?: ValueNode,
 ): Record<string, ValueNode> {
   return buildScopedEvaluationContextForPath({
     path,
@@ -494,13 +454,15 @@ export function buildScopedEvaluationContext(
     schema: rt.getSchema(),
     wildcardConcretePaths: rt.getWildcardConcretePaths(),
     readNode: (concretePath) =>
-      readNodeForEvaluation(rt, concretePath, useEffectiveValues, resolveVisibilityEvaluator),
+      ownerOverride && concretePath === path
+        ? ownerOverride
+        : readNodeForEvaluation(rt, concretePath, useEffectiveValues, resolveVisibilityEvaluator),
   });
 }
 
 function resolveRowKeyForPath(rt: EngineEvaluationRuntime, path: string): string | undefined {
   if (!path.includes('[')) return undefined;
-  const match = path.match(/^(.+)\[(\d+)\]\./);
+  const match = ROW_FIELD_PATTERN.exec(path);
   if (!match?.[1] || !match[2]) return undefined;
   return rt.getRowKey(match[1], Number(match[2]));
 }
@@ -589,7 +551,7 @@ export function recomputeField(
   }
 }
 
-function runRecomputePlan(
+export function runRecomputePlan(
   rt: EngineEvaluationRuntime,
   plan: readonly string[],
   resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
@@ -641,7 +603,7 @@ export function recomputeCollectionDependents(
     }
   }
 
-  const normalizedRoot = collectionPath.replace(/\[\d+\]/g, '[*]');
+  const normalizedRoot = normalizeWildcardPath(collectionPath);
   const wildcardKeys = collectCollectionWildcardKeys(
     rt.getSchema(),
     collectionPath,
@@ -748,15 +710,8 @@ export function evaluateFieldExpression(
   resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
   valueOverride?: EngineValue,
 ): EvalResult<EngineValue> {
-  const deps = rawDependencies.includes(path) ? [...rawDependencies] : [...rawDependencies, path];
-  const context = buildScopedEvaluationContext(rt, path, deps, resolveVisibilityEvaluator, true);
   const schema = rt.getSchema();
-  const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-  const siblingValuePath = itemMatch?.[1] !== undefined ? `${itemMatch[1]}.value` : undefined;
-  const hasSiblingValue = siblingValuePath !== undefined && Object.hasOwn(schema, siblingValuePath);
-  const bindValueAlias = hasSiblingValue
-    ? path === siblingValuePath
-    : !Object.hasOwn(schema, 'value') || path === 'value';
+  let ownerOverride: ValueNode | undefined;
   if (valueOverride !== undefined) {
     const field = schema[path];
     const existing = readRawNode(rt, path);
@@ -771,23 +726,28 @@ export function evaluateFieldExpression(
               ? rt.decimalArithmetic
               : undefined,
           );
-    const valueNode: ValueNode = {
+    ownerOverride = {
       kind: 'value',
       value: valueOverride,
       ...(decimal ? { decimal } : {}),
     };
-    context[path] = valueNode;
-    if (bindValueAlias) {
-      context['value'] = valueNode;
-    }
-    if (itemMatch?.[2]) {
-      context[itemMatch[2]] = valueNode;
-    }
-  } else if (bindValueAlias) {
-    const existing = context[path];
-    if (existing?.kind === 'value') {
-      context['value'] = existing;
-    }
+  }
+  // The owning path is already absolute. Resolve only the names in the expression.
+  const context = buildScopedEvaluationContext(
+    rt,
+    path,
+    rawDependencies,
+    resolveVisibilityEvaluator,
+    true,
+    ownerOverride,
+  );
+  if (
+    bindsValidationValue(path, schema) &&
+    rawDependencies.some((dep) => dep === 'value' || indexedArrayBase(dep) === 'value')
+  ) {
+    const value =
+      ownerOverride ?? readNodeForEvaluation(rt, path, true, resolveVisibilityEvaluator);
+    if (value?.kind === 'value') context['value'] = value;
   }
   const compiledField = rt.getCompiledFields().get(path)?.field;
   const selectedEvaluator = resolveEvaluatorForDependencies(

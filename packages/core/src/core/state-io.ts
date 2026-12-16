@@ -1,3 +1,4 @@
+import { normalizeWildcardPath, resolveSnapshotField } from './collection-template';
 import type {
   CollectionRowEntry,
   WtField,
@@ -68,30 +69,55 @@ export function isCanonicalRowIndexToken(rawToken: string): boolean {
   return /^(?:0|[1-9]\d*)$/.test(rawToken);
 }
 
-export function collectBracketedIndices(path: string): Array<{
+interface SnapshotRowSegment {
   readonly collectionPath: string;
-  readonly rawToken: string;
-}> {
-  const segments: Array<{ readonly collectionPath: string; readonly rawToken: string }> = [];
-  for (const match of path.matchAll(/\[([^[\]]*)\](?=\.)/g)) {
-    if (match.index === undefined || match[1] === undefined) continue;
-    const collectionPath = path.slice(0, match.index);
-    if (collectionPath.length > 0) {
-      segments.push({ collectionPath, rawToken: match[1] });
+  readonly index: number;
+}
+
+/** Validate the whole path before letting a valid prefix contribute a parent row. */
+export function snapshotRowSegments(
+  schema: Readonly<WtSchema>,
+  path: string,
+): SnapshotRowSegment[] | undefined {
+  if (
+    (path.startsWith('.') || path.endsWith('.') || path.includes('..')) &&
+    !Object.hasOwn(schema, path)
+  )
+    return undefined;
+  const rows: SnapshotRowSegment[] = [];
+  let literalOwner: string | undefined;
+  // Match complete row separators first. Stray brackets (including a truncated
+  // index or a trailing wildcard) require a literal declaration in the schema.
+  for (const match of path.matchAll(/\[(0|[1-9]\d*)\]\.(?=.)|[[\]]/g)) {
+    if (match[1] === undefined) {
+      literalOwner = path;
+      continue;
     }
+    const collectionPath = path.slice(0, match.index);
+    if (!collectionPath || collectionPath.endsWith('.')) {
+      literalOwner = path;
+      continue;
+    }
+    if (literalOwner === path) literalOwner = collectionPath;
+    rows.push({ collectionPath, index: Number(match[1]) });
   }
-  return segments;
+  if (literalOwner !== undefined && !Object.hasOwn(schema, path)) {
+    const owner = resolveSnapshotField(schema, literalOwner);
+    if (!owner || (literalOwner !== path && !owner.collection)) return undefined;
+  }
+  return rows;
 }
 
 export function collectAllPresentCollectionIndices(
   state: ExportedEngineState,
+  schema: Readonly<WtSchema>,
 ): Map<string, Set<number>> {
   const present = new Map<string, Set<number>>();
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
   for (const path of allPaths) {
-    for (const { collectionPath, rawToken } of collectBracketedIndices(path)) {
-      if (!isCanonicalRowIndexToken(rawToken)) continue;
-      const index = Number(rawToken);
+    const rows = snapshotRowSegments(schema, path);
+    if (!rows) continue;
+    for (const { collectionPath, index } of rows) {
       let bucket = present.get(collectionPath);
       if (!bucket) {
         bucket = new Set();
@@ -102,7 +128,7 @@ export function collectAllPresentCollectionIndices(
   }
   if (state.rowKeys) {
     for (const [collectionPath, entries] of Object.entries(state.rowKeys)) {
-      if (entries.length === 0) continue;
+      if (entries.length === 0 || !snapshotRowSegments(schema, collectionPath)) continue;
       let bucket = present.get(collectionPath);
       if (!bucket) {
         bucket = new Set();
@@ -201,7 +227,7 @@ export function findDependents(
   path: string,
   compiled: Iterable<{ path: string; dependencies: string[] }>,
 ): string[] {
-  const normalized = path.replace(/\[\d+\]/g, '[*]');
+  const normalized = normalizeWildcardPath(path);
   const dependents: string[] = [];
   for (const c of compiled) {
     if (c.dependencies.includes(path) || c.dependencies.includes(normalized)) {

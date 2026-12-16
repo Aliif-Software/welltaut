@@ -162,7 +162,7 @@ export class WtFormService implements OnDestroy {
       const schema = this.engineService.getCachedSchema();
       return Object.hasOwn(schema, path) ? schema[path] : undefined;
     },
-    validateFieldValue: (path, value) => this.engineService.validateFieldValue(path, value),
+    validateField: (path) => this.engineService.validateField(path),
     toNumberOrNull,
     getAsyncErrors: (path) => this.getAsyncErrorsForPath(path),
   });
@@ -221,8 +221,9 @@ export class WtFormService implements OnDestroy {
 
   /** Computed signal of the aggregate Signal Form validation status. */
   public readonly status = computed<WtFormStatus>(() => {
+    this.engineService.version();
     const f = this.formSignal();
-    if (!f) return 'DISABLED';
+    if (!f || !this.engineService.isCompiled()) return 'DISABLED';
     const state = f();
     if (state.disabled()) return 'DISABLED';
     if (state.pending() || this.coreValidationStatus()?.pendingPaths.length) return 'PENDING';
@@ -232,8 +233,9 @@ export class WtFormService implements OnDestroy {
 
   /** Computed signal indicating whether the entire Signal Form is valid. */
   public readonly valid = computed<boolean>(() => {
+    this.engineService.version();
     const f = this.formSignal();
-    if (!f) return false;
+    if (!f || !this.engineService.isCompiled()) return false;
     return (
       f().valid() &&
       !this.coreValidationStatus()?.pendingPaths.length &&
@@ -243,8 +245,9 @@ export class WtFormService implements OnDestroy {
 
   /** Computed signal indicating whether the Signal Form has any validation errors. */
   public readonly invalid = computed<boolean>(() => {
+    this.engineService.version();
     const f = this.formSignal();
-    if (!f) return false;
+    if (!f || !this.engineService.isCompiled()) return false;
     const state = f();
     if (state.disabled()) return false;
     return state.invalid() || this.hasNonModelValidationOrEvalError();
@@ -283,7 +286,9 @@ export class WtFormService implements OnDestroy {
   }
 
   public setReadonly(isReadonly: boolean): void {
+    if (isReadonly === this.readonlySignal()) return;
     this.readonlySignal.set(isReadonly);
+    this.notifyModelSync();
   }
 
   public isReadonly(): boolean {
@@ -291,7 +296,9 @@ export class WtFormService implements OnDestroy {
   }
 
   public setDisabled(isDisabled: boolean): void {
+    if (isDisabled === this.disabledSignal()) return;
     this.disabledSignal.set(isDisabled);
+    this.notifyModelSync();
   }
 
   public isDisabled(): boolean {
@@ -361,12 +368,12 @@ export class WtFormService implements OnDestroy {
   }
 
   public setFieldValue(canonicalPath: string, value: WtFormValue): void {
-    const field = this.getField(canonicalPath);
-    if (field) {
-      field().value.set(value);
-      return;
-    }
-    this.engineService.setValue(canonicalPath, value);
+    // Signal Forms skips same-value writes, including an explicit false or null
+    // that matches a missing input's display placeholder.
+    const payload = this.hasField(canonicalPath)
+      ? this.validation.coerceEngineValue(canonicalPath, value)
+      : value;
+    this.engineService.setValue(canonicalPath, payload);
   }
 
   public hasError(canonicalPath: string): boolean {
@@ -382,13 +389,12 @@ export class WtFormService implements OnDestroy {
     return state.touched() || state.dirty();
   }
 
-  public getErrors(canonicalPath: string): readonly ValidationError.WithFieldTree[] {
+  /** Computed and other non-model fields have no Signal Forms field tree. */
+  public getErrors(
+    canonicalPath: string,
+  ): readonly (ValidationError.WithFieldTree | ValidationError.WithoutFieldTree)[] {
     const field = this.getField(canonicalPath);
-    if (!field) {
-      return this.getNonModelFieldErrors(
-        canonicalPath,
-      ) as unknown as readonly ValidationError.WithFieldTree[];
-    }
+    if (!field) return this.getNonModelFieldErrors(canonicalPath);
     const visibilityError = this.getVisibilityErrorForPath(canonicalPath);
     if (visibilityError) return [{ ...visibilityError, fieldTree: field }];
     const state = field();
@@ -551,7 +557,7 @@ export class WtFormService implements OnDestroy {
             this.engineService.version();
             this.engineService.validations();
             this.schemaVersionSignal();
-            return this.validation.evaluateFieldErrors(ctx.key(), ctx.value());
+            return this.validation.evaluateFieldErrors(ctx.key());
           });
         });
       },
@@ -589,15 +595,14 @@ export class WtFormService implements OnDestroy {
     try {
       this.engineService.batch((dispatch) => {
         for (const [path, value] of Object.entries(values)) {
-          const currentEffective = this.model.getEffectiveValue(path);
-          if (Object.is(currentEffective, value)) continue;
-          const nextEffective = this.model.normalizeModelValue(path, value);
-          if (Object.is(currentEffective, nextEffective)) continue;
+          if (Object.is(this.model.getDisplayValue(path), value)) continue;
+          const payload = this.validation.coerceEngineValue(path, value);
+          if (Object.is(this.engineService.getValue(path), payload)) continue;
 
           dispatch({
             type: CommandType.SetValue,
             path,
-            payload: this.validation.coerceEngineValue(path, value),
+            payload,
           });
         }
       });

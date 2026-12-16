@@ -7,7 +7,6 @@ import {
   input,
   signal,
 } from '@angular/core';
-import type { EngineValue } from '@welltaut/core';
 
 import { WtFieldType } from '../constants';
 import { NgWtField, NgWtSchema } from '../schema-transform';
@@ -250,40 +249,7 @@ export class WtCollectionComponent {
   }
 
   addItem(): void {
-    const schema = this.resolveItemSchema();
-    const defaults: Record<string, EngineValue> = {};
-    if (schema) {
-      this.collectDefaultItemValues(schema.fields, '', defaults);
-    }
-    this.engineService.appendItem(this.collectionPath(), defaults);
-  }
-
-  private collectDefaultItemValues(
-    fields: Record<string, NgWtField>,
-    prefix: string,
-    defaults: Record<string, EngineValue>,
-  ): void {
-    for (const [key, field] of Object.entries(fields)) {
-      const fullKey = prefix ? `${prefix}.${key}` : key;
-      if (field.rule || field.type === WtFieldType.Collection || field.collection) continue;
-      if (field.fields) {
-        this.collectDefaultItemValues(field.fields, fullKey, defaults);
-        continue;
-      }
-      if (field.type === WtFieldType.Object) continue;
-      const defaultValue = this.defaultItemValue(field);
-      if (defaultValue !== undefined) {
-        defaults[fullKey] = defaultValue;
-      }
-    }
-  }
-
-  private defaultItemValue(field: NgWtField): EngineValue | undefined {
-    if (field.type === WtFieldType.Collection || field.collection) return undefined;
-    if (field.value !== undefined) return field.value as EngineValue;
-    if (field.type === WtFieldType.Number) return null;
-    if (field.type === WtFieldType.Checkbox) return false;
-    return '';
+    this.engineService.appendItem(this.collectionPath());
   }
 
   removeItem(index: number): void {

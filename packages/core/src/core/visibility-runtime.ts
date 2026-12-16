@@ -3,6 +3,12 @@ import { wildcardPatternToRegex } from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
 import {
+  itemPrefixForPath,
+  normalizeWildcardPath,
+  rowIndices,
+  ROW_FIELD_PATTERN,
+} from './collection-template';
+import {
   HiddenValueBehavior,
   type WtField,
   type WtSchema,
@@ -33,7 +39,7 @@ export function bindRowIndexAliases(
   path: string,
   context: Record<string, ValueNode>,
 ): RegExpMatchArray[] {
-  const indexMatches = [...path.matchAll(/\[(\d+)\]/g)];
+  const indexMatches = rowIndices(path);
   if (indexMatches.length === 0) return indexMatches;
 
   for (let level = indexMatches.length - 2; level >= 0; level--) {
@@ -67,17 +73,18 @@ export function buildScopedEvaluationContextForPath(params: {
 }): Record<string, ValueNode> {
   const { path, rawDeps, schema, wildcardConcretePaths, readNode } = params;
   const context: Record<string, ValueNode> = Object.create(null) as Record<string, ValueNode>;
-  const hasBrackets = path.includes('[');
-  const indices = hasBrackets ? bindRowIndexAliases(path, context) : [];
-  const itemPrefix = hasBrackets ? path.match(/^(.*\[\d+\])\.(.+)$/)?.[1] : undefined;
+  const indices = bindRowIndexAliases(path, context);
+  const itemPrefix = itemPrefixForPath(path, indices);
 
   for (const rawDep of rawDeps) {
     if (isRuntimeScopedBinding(rawDep)) continue;
-    if (rawDep.includes('[*]')) {
-      const resolvedWildcard = hasBrackets
+    const resolved =
+      itemPrefix !== undefined || rawDep.startsWith('$parent')
         ? canonicalizeSingleDependency(path, rawDep, indices, itemPrefix, schema)
         : rawDep;
-      const normalizedWildcard = resolvedWildcard.replace(/\[\d+\]/g, '[*]');
+    if (rawDep.includes('[*]')) {
+      const resolvedWildcard = resolved;
+      const normalizedWildcard = normalizeWildcardPath(resolvedWildcard);
       const concretePaths = wildcardConcretePaths.get(normalizedWildcard);
       if (concretePaths) {
         const matcher =
@@ -105,9 +112,10 @@ export function buildScopedEvaluationContextForPath(params: {
           if (matcher !== null && !matcher.test(concretePath)) continue;
           const node = readNode(concretePath);
           if (node !== undefined) {
-            context[concretePath] = node;
             if (aliasPrefix !== null && concretePath.startsWith(stripPrefix)) {
               context[`${aliasPrefix}${concretePath.slice(stripPrefix.length)}`] = node;
+            } else {
+              context[concretePath] = node;
             }
           }
         }
@@ -115,27 +123,19 @@ export function buildScopedEvaluationContextForPath(params: {
       continue;
     }
 
-    const concretePath = hasBrackets
-      ? canonicalizeSingleDependency(path, rawDep, indices, itemPrefix, schema)
-      : rawDep;
-    const node = readNode(concretePath);
+    // The same concrete name can denote a different child when read as a relative path.
+    const node = readNode(resolved);
     if (node !== undefined) {
       context[rawDep] = node;
-      if (concretePath !== rawDep) {
-        context[concretePath] = node;
-      }
       continue;
     }
 
     const arrayBaseKey = indexedArrayBase(rawDep);
     if (arrayBaseKey !== undefined) {
-      const resolvedBase = concretePath.slice(0, -(rawDep.length - arrayBaseKey.length));
+      const resolvedBase = resolved.slice(0, -(rawDep.length - arrayBaseKey.length));
       const baseNode = readNode(resolvedBase);
       if (baseNode !== undefined) {
         context[arrayBaseKey] = baseNode;
-        if (resolvedBase !== arrayBaseKey) {
-          context[resolvedBase] = baseNode;
-        }
         continue;
       }
     }
@@ -143,15 +143,13 @@ export function buildScopedEvaluationContextForPath(params: {
     const sepIdx = rawDep.search(/[.[]/);
     if (sepIdx > 0) {
       const rootKey = rawDep.slice(0, sepIdx);
-      const resolvedRoot = hasBrackets
-        ? canonicalizeSingleDependency(path, rootKey, indices, itemPrefix, schema)
-        : rootKey;
+      const resolvedRoot =
+        itemPrefix !== undefined
+          ? canonicalizeSingleDependency(path, rootKey, indices, itemPrefix, schema)
+          : rootKey;
       const rootNode = readNode(resolvedRoot);
       if (rootNode !== undefined) {
         context[rootKey] = rootNode;
-        if (resolvedRoot !== rootKey) {
-          context[resolvedRoot] = rootNode;
-        }
       }
     }
   }
@@ -182,8 +180,7 @@ export function buildEvaluationContextForPath(
 
   const indexMatches = bindRowIndexAliases(path, context);
   if (indexMatches.length > 0) {
-    const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-    const itemPrefix = itemMatch?.[1];
+    const itemPrefix = itemPrefixForPath(path, indexMatches);
     if (itemPrefix) {
       const siblingPrefix = `${itemPrefix}.`;
       for (const [fullPath, node] of Object.entries(context)) {
@@ -263,7 +260,10 @@ export function evaluateAllVisibility(
       continue;
     }
 
-    const context = /\[\d+\]\./.test(path) ? buildContextForPath(path) : baseContext;
+    const context =
+      ROW_FIELD_PATTERN.test(path) || field.visibility?.rule.includes('$parent')
+        ? buildContextForPath(path)
+        : baseContext;
     result[path] = evaluateFieldVisibility(
       field,
       compiled,

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+import { hasValidationRule } from '../src/adapter';
 import {
   CommandOrigin,
   CommandType,
@@ -96,6 +97,15 @@ describe('WtEngine', () => {
       };
 
       expect(() => engine.compile(schema)).toThrow(ErrorCode.CompileInvalidSyntax);
+    });
+
+    it.each(['', '   '])('rejects blank visibility rules at every level (%j)', (rule) => {
+      const field = { visibility: { rule, onHide: HiddenValueBehavior.Preserve } };
+      const itemSchema = { price: field };
+      expect(() => engine.compile(itemSchema)).toThrow(ErrorCode.CompileInvalidSyntax);
+      expect(() => engine.compile({ items: { collection: { itemSchema } } })).toThrow(
+        ErrorCode.CompileInvalidSyntax,
+      );
     });
 
     it('should freeze registry on compile', () => {
@@ -1473,6 +1483,38 @@ describe('WtEngine', () => {
       origin: CommandOrigin.User,
     });
     expect(freshEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 75 });
+    freshEngine.destroy();
+  });
+
+  it('restores schemaRevision on rollback and trims rule names in hasValidationRule', () => {
+    const freshEngine = new WtEngine();
+    const validation = new WtValidation(freshEngine);
+    freshEngine.compile({
+      a: {
+        value: 1,
+        validations: [{ rule: ' value > 0 ', message: 'Positive' }],
+      },
+    });
+    expect(hasValidationRule(validation, 'a', ' value > 0 ')).toBe(true);
+    expect(hasValidationRule(validation, 'a', 'value > 0')).toBe(true);
+
+    const revisionBefore = freshEngine.getSchemaRevision();
+    expect(() =>
+      freshEngine.batch((dispatch) => {
+        dispatch({
+          type: CommandType.PatchMetadata,
+          path: 'tempField',
+          payload: { value: 42 },
+          origin: CommandOrigin.User,
+        });
+        expect(freshEngine.getSchemaRevision()).toBeGreaterThan(revisionBefore);
+        throw new Error('abort batch');
+      }),
+    ).toThrow('abort batch');
+
+    expect(freshEngine.getSchemaRevision()).toBe(revisionBefore);
+    expect(freshEngine.getSchema()['tempField']).toBeUndefined();
+    validation.destroy();
     freshEngine.destroy();
   });
 });

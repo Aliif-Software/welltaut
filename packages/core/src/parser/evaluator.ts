@@ -1,9 +1,10 @@
 import { AstNodeType, ErrorCode, RoundingMode } from '../constants';
-import { allBuiltins, createElementIterationScope, sqrtDefinition } from '../core/builtins';
+import { createElementIterationScope, isBuiltinEvaluator } from '../core/builtins';
 import {
   ArityKind,
   FunctionMode,
   FunctionName,
+  PrecisionMode,
   type EvalResult,
   type EvalRuntimeContext,
   type EngineValue,
@@ -11,7 +12,6 @@ import {
   type IFunctionRegistryView,
   type ValueNode,
 } from '../core/model';
-import type { PrecisionMode } from '../core/model';
 import { createEvalRuntimeContext } from '../core/runtime-clock';
 import { cloneValue } from '../core/transaction';
 import { wildcardPatternToRegex } from '../graph/dependency-graph';
@@ -24,7 +24,7 @@ import {
   type ExactNumeric,
 } from '../precision/big-decimal';
 import { decodeValue, encodeValue, type RuntimeValue } from '../precision/decimal-value';
-import type { IPrecisionPolicy } from '../precision/precision-policy';
+import { PrecisionPolicy, type IPrecisionPolicy } from '../precision/precision-policy';
 import type {
   ASTNode,
   LiteralNode,
@@ -77,10 +77,7 @@ type NodeEvaluatorMap = {
   [K in AstNodeType]: TypedNodeEvaluator<Extract<ASTNode, { type: K }>>;
 };
 
-const BUILTIN_DEFINITIONS = new Map(
-  allBuiltins.map((definition) => [definition.name, definition.evaluate]),
-);
-const EXACT_ITERATORS = new Set<string>([
+const ITERATORS = new Set<string>([
   FunctionName.SumIf,
   FunctionName.CountIf,
   FunctionName.Any,
@@ -105,6 +102,33 @@ const EXACT_FUNCTIONS = new Set<string>([
   FunctionName.Floor,
 ]);
 
+type ArrayCheckResult =
+  | { readonly kind: 'clean' }
+  | { readonly kind: 'normalized'; readonly value: RuntimeValue[] }
+  | { readonly kind: 'overflow' };
+
+function checkRuntimeArray(items: readonly RuntimeValue[]): ArrayCheckResult {
+  let copy: RuntimeValue[] | null = null;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (typeof item === 'number') {
+      if (!Number.isFinite(item)) return { kind: 'overflow' };
+      if (Object.is(item, -0)) {
+        copy ??= items.slice();
+        copy[i] = 0;
+      }
+    } else if (Array.isArray(item)) {
+      const nested = checkRuntimeArray(item);
+      if (nested.kind === 'overflow') return nested;
+      if (nested.kind === 'normalized') {
+        copy ??= items.slice();
+        copy[i] = nested.value;
+      }
+    }
+  }
+  return copy === null ? { kind: 'clean' } : { kind: 'normalized', value: copy };
+}
+
 function argumentAt(args: readonly ASTNode[], index: number): ASTNode {
   const node = args[index];
   if (!node) {
@@ -122,12 +146,13 @@ export class Evaluator implements IEvaluator {
   private readonly runtime: EvalRuntimeContext;
   private readonly decimal?: DecimalArithmetic;
   private expressionPrecisions: Map<ASTNode, ExpressionPrecision> | undefined;
+  private itemPrecisions?: WeakMap<EvalContext, ExpressionPrecision>;
 
   constructor(
     private functionRegistry: IFunctionRegistryView,
     private precisionContext?: NumericPrecisionContext,
     runtime?: EvalRuntimeContext,
-    decimal?: DecimalArithmetic | DecimalOptions,
+    decimal?: DecimalOptions,
   ) {
     this.runtime = runtime ?? createEvalRuntimeContext();
     if (decimal !== undefined) {
@@ -160,16 +185,35 @@ export class Evaluator implements IEvaluator {
 
   private evaluateChecked(node: ASTNode, context: EvalContext): EvalResult<RuntimeValue> {
     const result = this.evaluateNodeUnchecked(node, context);
-    if (result.ok && typeof result.value === 'number' && !Number.isFinite(result.value)) {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalNumericOverflow,
-          message: 'Expression produced a non-finite number',
-        },
-      };
+    if (!result.ok) return result;
+    if (typeof result.value === 'number') {
+      if (!Number.isFinite(result.value)) {
+        return {
+          ok: false,
+          error: {
+            code: ErrorCode.EvalNumericOverflow,
+            message: 'Expression produced a non-finite number',
+          },
+        };
+      }
+      return Object.is(result.value, -0) ? { ok: true, value: 0 } : result;
     }
-    return result.ok && Object.is(result.value, -0) ? { ok: true, value: 0 } : result;
+    if (Array.isArray(result.value)) {
+      const checked = checkRuntimeArray(result.value);
+      if (checked.kind === 'overflow') {
+        return {
+          ok: false,
+          error: {
+            code: ErrorCode.EvalNumericOverflow,
+            message: 'Expression produced a non-finite number',
+          },
+        };
+      }
+      if (checked.kind === 'normalized') {
+        return { ok: true, value: checked.value };
+      }
+    }
+    return result;
   }
 
   private readonly nodeEvaluators: NodeEvaluatorMap = {
@@ -356,7 +400,7 @@ export class Evaluator implements IEvaluator {
       ? this.numericOperators[node.operator]
       : undefined;
     if (numericHandler !== undefined) {
-      const precisionError = this.checkNumericPrecision(node);
+      const precisionError = this.checkNumericPrecision(node, context);
       if (precisionError) return precisionError;
       if (this.decimal && left !== null && right !== null) {
         return { ok: true, value: this.exactBinary(node.operator, left, right, this.decimal) };
@@ -366,12 +410,24 @@ export class Evaluator implements IEvaluator {
 
     switch (node.operator) {
       case '==':
-        return this.exactEquality(left, right) ?? this.evaluateEquality(left, right);
-      case '!=':
+      case '!=': {
+        if (
+          left !== null &&
+          right !== null &&
+          (typeof left === 'number' || isExactNumeric(left)) &&
+          (typeof right === 'number' || isExactNumeric(right))
+        ) {
+          const precisionError = this.checkNumericPrecision(node, context);
+          if (precisionError) return precisionError;
+        }
+        if (node.operator === '==') {
+          return this.exactEquality(left, right) ?? this.evaluateEquality(left, right);
+        }
         const equality = this.exactEquality(left, right);
         return equality?.ok
           ? { ok: true, value: !equality.value }
           : this.evaluateInequality(left, right);
+      }
       default:
         return {
           ok: false,
@@ -431,7 +487,10 @@ export class Evaluator implements IEvaluator {
     }
   }
 
-  private resolveExpressionPrecision(node: ASTNode): ExpressionPrecision {
+  private resolveExpressionPrecision(
+    node: ASTNode,
+    itemPrecision?: ExpressionPrecision,
+  ): ExpressionPrecision {
     if (!this.precisionContext) return undefined;
     switch (node.type) {
       case AstNodeType.Identifier:
@@ -439,15 +498,72 @@ export class Evaluator implements IEvaluator {
       case AstNodeType.IndexExpression:
       case AstNodeType.WildcardExpression: {
         const path = this.getPathFromNode(node);
+        if (path === '$item' && itemPrecision !== undefined) return itemPrecision;
         return path ? this.precisionContext.getPrecision(path) : undefined;
       }
       case AstNodeType.UnaryExpression:
-        return node.operator === '-' ? this.resolveExpressionPrecision(node.argument) : undefined;
+        return node.operator === '-'
+          ? this.resolveExpressionPrecision(node.argument, itemPrecision)
+          : undefined;
       case AstNodeType.BinaryExpression:
         if (!this.isArithmetic(node.operator)) return undefined;
-        return this.combineExpressionPrecision(node, node.left, node.right);
+        return this.combineExpressionPrecision(node, node.left, node.right, itemPrecision);
       case AstNodeType.ConditionalExpression:
-        return this.combineExpressionPrecision(node, node.consequent, node.alternate);
+        return this.combineExpressionPrecision(
+          node,
+          node.consequent,
+          node.alternate,
+          itemPrecision,
+        );
+      case AstNodeType.CallExpression:
+        return this.resolveCallPrecision(node, itemPrecision);
+      default:
+        return undefined;
+    }
+  }
+
+  private resolveCallPrecision(
+    node: CallExpressionNode,
+    itemPrecision: ExpressionPrecision,
+  ): ExpressionPrecision {
+    const { callee, args } = node;
+    if (!isBuiltinEvaluator(callee, this.functionRegistry.get(callee)?.evaluate)) return undefined;
+    switch (callee) {
+      case FunctionName.Decimal:
+        return PrecisionMode.Decimal;
+      case FunctionName.ToNumber:
+        return PrecisionMode.Standard;
+      case FunctionName.Abs:
+      case FunctionName.Round:
+      case FunctionName.Floor:
+      case FunctionName.Ceil:
+      case FunctionName.Sqrt:
+        return args[0] && this.resolveExpressionPrecision(args[0], itemPrecision);
+      case FunctionName.SumIf: {
+        const source = args[0] && this.resolveExpressionPrecision(args[0], itemPrecision);
+        if (source === null) return null;
+        return args[2] ? this.resolveExpressionPrecision(args[2], source) : source;
+      }
+      case FunctionName.If:
+      case FunctionName.Coalesce:
+      case FunctionName.Min:
+      case FunctionName.Max:
+      case FunctionName.Sum:
+      case FunctionName.Avg:
+      case FunctionName.Mod:
+      case FunctionName.Power: {
+        let result: ExpressionPrecision;
+        for (let i = callee === FunctionName.If ? 1 : 0; i < args.length; i++) {
+          const arg = args[i];
+          if (arg)
+            result = this.combinePrecision(
+              result,
+              this.resolveExpressionPrecision(arg, itemPrecision),
+            );
+          if (result === null) break;
+        }
+        return result;
+      }
       default:
         return undefined;
     }
@@ -461,14 +577,16 @@ export class Evaluator implements IEvaluator {
     node: BinaryExpressionNode | ConditionalExpressionNode,
     first: ASTNode,
     second: ASTNode,
+    itemPrecision: ExpressionPrecision,
   ): ExpressionPrecision {
-    // Reuse nested results so long arithmetic chains take linear work.
-    const cache = (this.expressionPrecisions ??= new Map());
-    if (cache.has(node)) return cache.get(node);
-    const left = this.resolveExpressionPrecision(first);
-    const right = this.resolveExpressionPrecision(second);
+    // SUM_IF projections bind $item to the source precision independently of the outer scope.
+    const cache =
+      itemPrecision === undefined ? (this.expressionPrecisions ??= new Map()) : undefined;
+    if (cache?.has(node)) return cache.get(node);
+    const left = this.resolveExpressionPrecision(first, itemPrecision);
+    const right = this.resolveExpressionPrecision(second, itemPrecision);
     const result = this.combinePrecision(left, right);
-    cache.set(node, result);
+    cache?.set(node, result);
     return result;
   }
 
@@ -482,10 +600,54 @@ export class Evaluator implements IEvaluator {
     return this.precisionContext?.policy.getResultPrecision(left, right);
   }
 
-  private checkNumericPrecision(node: BinaryExpressionNode): EvalResult<RuntimeValue> | null {
-    if (!this.precisionContext) return null;
-    const left = this.resolveExpressionPrecision(node.left);
-    const right = this.resolveExpressionPrecision(node.right);
+  private shouldCheckPrecision(): boolean {
+    if (!this.precisionContext) return false;
+    const { policy } = this.precisionContext;
+    return !(
+      policy instanceof PrecisionPolicy &&
+      policy.promotionEnabled &&
+      policy.getResultPrecision === PrecisionPolicy.prototype.getResultPrecision
+    );
+  }
+
+  private bindIteratorPrecision(
+    node: CallExpressionNode,
+    context: EvalContext,
+    scope: EvalContext,
+  ): void {
+    // Each iterator reuses one scope. Nested iterators shadow $item only in their own scope.
+    const bindings = (this.itemPrecisions ??= new WeakMap());
+    if (bindings.has(scope)) return;
+    const source = argumentAt(node.args, 0);
+    bindings.set(scope, this.resolveExpressionPrecision(source, bindings.get(context)));
+  }
+
+  private checkResultPrecision(
+    node: CallExpressionNode | ConditionalExpressionNode,
+    context: EvalContext,
+  ): EvalResult<RuntimeValue> | null {
+    if (!this.shouldCheckPrecision()) return null;
+    if (this.resolveExpressionPrecision(node, this.itemPrecisions?.get(context)) !== null)
+      return null;
+    const name =
+      node.type === AstNodeType.CallExpression ? node.callee : 'a conditional expression';
+    return {
+      ok: false,
+      error: {
+        code: ErrorCode.EvalTypeMismatch,
+        message: `Cannot mix precision modes in ${name}`,
+      },
+    };
+  }
+
+  private checkNumericPrecision(
+    node: BinaryExpressionNode,
+    context: EvalContext,
+  ): EvalResult<RuntimeValue> | null {
+    if (!this.shouldCheckPrecision()) return null;
+    const itemPrecision = this.itemPrecisions?.get(context);
+    const left = this.resolveExpressionPrecision(node.left, itemPrecision);
+    const right = this.resolveExpressionPrecision(node.right, itemPrecision);
     if (this.combinePrecision(left, right) !== null) return null;
     return {
       ok: false,
@@ -493,7 +655,7 @@ export class Evaluator implements IEvaluator {
         code: ErrorCode.EvalTypeMismatch,
         message:
           left === null || right === null
-            ? 'Cannot mix precision modes in a conditional expression'
+            ? 'Cannot mix precision modes in a nested expression'
             : `Cannot mix precision modes ${left} and ${right}`,
       },
     };
@@ -737,8 +899,19 @@ export class Evaluator implements IEvaluator {
     node: WildcardExpressionNode,
     context: EvalContext,
   ): EvalResult<RuntimeValue> {
-    const wildcardPath = this.getPathFromNode(node);
-    return this.evaluateWildcardPath(wildcardPath, context);
+    const wildcardPath = this.getWildcardPath(node);
+    if (wildcardPath !== null) {
+      return this.evaluateWildcardPath(wildcardPath, context);
+    }
+    const objectResult = this.evaluateChecked(node.object, context);
+    if (!objectResult.ok) return objectResult;
+    return {
+      ok: false,
+      error: {
+        code: ErrorCode.EvalTypeMismatch,
+        message: 'Wildcard [*] requires a collection path',
+      },
+    };
   }
 
   private getWildcardPath(node: ASTNode): string | null {
@@ -838,7 +1011,11 @@ export class Evaluator implements IEvaluator {
       };
     }
 
-    const builtin = func.evaluate === BUILTIN_DEFINITIONS.get(node.callee);
+    const builtin = isBuiltinEvaluator(node.callee, func.evaluate);
+    if (builtin) {
+      const precisionError = this.checkResultPrecision(node, context);
+      if (precisionError) return precisionError;
+    }
     if (this.decimal && builtin) {
       const result = this.evaluateExactCall(node, context, this.decimal);
       if (result !== null) return result;
@@ -846,11 +1023,15 @@ export class Evaluator implements IEvaluator {
 
     let result: EvalResult<EngineValue>;
     if (func.mode === FunctionMode.Lazy) {
+      const bindItem = builtin && this.shouldCheckPrecision() && ITERATORS.has(node.callee);
       result = func.evaluate(node.args, {
         scope: context,
         runtime: this.runtime,
         evaluate: (arg) => this.evaluate(arg, context),
-        evaluateIn: (arg, scope) => this.evaluate(arg, scope),
+        evaluateIn: (arg, scope) => {
+          if (bindItem) this.bindIteratorPrecision(node, context, scope);
+          return this.evaluate(arg, scope);
+        },
       });
     } else {
       const argsResult = this.evaluateArgumentList(node.args, context);
@@ -929,7 +1110,7 @@ export class Evaluator implements IEvaluator {
       return { ok: true, value: null };
     }
 
-    if (EXACT_ITERATORS.has(name)) return this.evaluateExactIterator(node, context, arithmetic);
+    if (ITERATORS.has(name)) return this.evaluateExactIterator(node, context, arithmetic);
 
     if (!EXACT_FUNCTIONS.has(name)) return null;
     if (name === FunctionName.Round || name === FunctionName.Floor || name === FunctionName.Ceil) {
@@ -1032,7 +1213,7 @@ export class Evaluator implements IEvaluator {
       amount.type === AstNodeType.CallExpression &&
       amount.callee === FunctionName.Sqrt &&
       amount.args.length === 1 &&
-      this.functionRegistry.get(FunctionName.Sqrt)?.evaluate === sqrtDefinition.evaluate;
+      isBuiltinEvaluator(FunctionName.Sqrt, this.functionRegistry.get(FunctionName.Sqrt)?.evaluate);
     const operand = this.evaluateChecked(squareRoot ? argumentAt(amount.args, 0) : amount, context);
     if (!operand.ok) return operand;
     const value = this.exactNumber(operand.value);
@@ -1075,6 +1256,7 @@ export class Evaluator implements IEvaluator {
     const selectedValues: ExactNumeric[] = [];
     let count = 0n;
     const scope = createElementIterationScope(context);
+    if (this.shouldCheckPrecision()) this.bindIteratorPrecision(node, context, scope);
     for (const item of source.value) {
       scope['$item'] = encodeValue(item, arithmetic);
       const predicate = this.evaluateChecked(argumentAt(node.args, 1), scope);
@@ -1150,6 +1332,8 @@ export class Evaluator implements IEvaluator {
       };
     }
 
+    const precisionError = this.checkResultPrecision(node, context);
+    if (precisionError) return precisionError;
     const branch = testResult.value ? node.consequent : node.alternate;
     return this.evaluateChecked(branch, context);
   }

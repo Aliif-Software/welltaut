@@ -41,8 +41,12 @@ class WtEngine implements IWtEngine, IExecutionEngine {
   isInTransaction(): boolean
   isEmitting(): boolean
   isComputedField(path: string): boolean
+  isDecimalInput(path: string): boolean
+  isDecimalResult(path: string): boolean
+  getDecimalOptions(): DecimalOptions
   evaluateVisibility(): Record<string, boolean>
   isFieldVisible(path: string): boolean
+  getVisibilityError(path: string): Readonly<EvalError> | undefined
   appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet
   removeItem(collectionPath: string, index: number): ChangeSet
   removeItemByKey(collectionPath: string, rowKey: string): ChangeSet
@@ -109,6 +113,7 @@ interface FunctionRegistrationOptions {
 - `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, row-index scope and cycles.
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
 - `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
+- An existing row key can identify a partially declared row. Import fills missing template fields and keeps existing metadata patches. Calculations, visibility and validation use the restored siblings before falling back to root fields. A new dependency cycle rolls back the import.
 
 ### `Evaluator` and `PrecisionPolicy`
 
@@ -140,7 +145,13 @@ With `new PrecisionPolicy(false)`, a Standard expression such as `(a + b)`, `-a`
 `(flag ? a : b)` combined with a Decimal field produces `EVAL_TYPE_MISMATCH`.
 Arithmetic combines the precisions of its operands. A literal leaves the other operand's
 precision intact. Conditional metadata includes both branches, while only the selected
-branch executes. Enabling promotion permits mixed operands. For a standalone evaluator,
+branch executes. The same rule applies to `IF`. Strict checks follow the value arguments
+of `COALESCE`, `ABS`, `ROUND`, `FLOOR`, `CEIL`, `MIN`, `MAX`, `SUM`, `AVG`, `MOD`,
+`POWER` and `SQRT`. Predicates and rounding options do not set result precision.
+Inside iterator predicates and projections, `$item` takes the precision of the innermost
+source. `SUM_IF` uses the source precision or the projection's precision when provided.
+`TO_NUMBER` produces Standard precision and `DECIMAL` produces Decimal precision.
+Enabling promotion permits mixed operands. For a standalone evaluator,
 the fourth argument selects the arithmetic. `WtEngine` enables promotion and selects
 the evaluator from the schema and its dependencies.
 
@@ -218,6 +229,7 @@ Validation rule forms:
   including when a derivation throws.
 - Validation follows precision changes even through calculations whose value stays `null`.
 - Expression validation rules and custom named validators require strict boolean `=== true` outcomes. Truthy non-boolean values (`"false"`, `[false]`, `1`) fail validation.
+- Blank visibility rules fail compilation with `COMPILE_INVALID_SYNTAX`, including in collection templates.
 - Visibility rules require a strict boolean result (`typeof value === 'boolean'`). Non-boolean values fail closed (`false`) and report `EVAL_TYPE_MISMATCH` to trace and error hooks.
 - Synchronous validation outcomes are cached per field and deeply frozen (`ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()`).
 - Cached entries invalidate incrementally on dependency, visibility, and wildcard edits.
@@ -378,10 +390,13 @@ engine.importState(migrated.state);
 To upgrade a snapshot from the 0.1 Decimal format, apply the migration against the target schema
 and pass the same Decimal options to migration and compilation. Exact declarations take priority.
 For example, the helper converts a declared Decimal `rates[USD].amount` and preserves a text
-field named `meta[v1].note`. It omits undeclared paths with
+field named `meta[v1].note`. If `rates[USD].items` is a collection, the template also
+applies to `rates[USD].items[0].price`. It omits undeclared paths with
 wildcard or noncanonical row indices such as `items[*].price` and `items[01].price` from the
 copied values, errors and collection key records. It leaves the source snapshot unchanged.
-Direct imports infer rows only from canonical indices such as `items[0].price`. A declared
+Direct imports infer rows only from canonical indices such as `items[0].price`. A malformed
+path such as `groups[0].items[*].price` cannot create `groups[0]`. Import and migration
+skip undeclared paths with empty segments such as `groups[0]..items[1].price`. A declared
 field like `rates[USD].amount` can coexist with the `rates` collection. Numeric indices in
 `rowKeys` must be nonnegative safe integers. Collection index and row limits still apply.
 
@@ -482,6 +497,9 @@ fields of that row and its ancestor rows from their templates. For example, a pa
 `items[3].price` inherits its Decimal precision and validators and updates sibling calculations
 without creating rows 0 through 2. Existing declarations and edits are preserved. A field
 absent from the template still uses the supplied metadata.
+When both `rates` and `rates[USD].items` are declared collections, a patch to
+`rates[USD].items[0].price` belongs to row zero of the latter collection.
+The literal `[USD]` remains part of its name.
 
 ### `ChangeSet`, `EvalError`, and `EvaluationTraceEvent`
 
@@ -521,6 +539,7 @@ interface EvaluationTraceEvent {
 - `EvalError.dependencyPath` records failing identifier, property, index, or callee references.
 - `EvalPhase` defines `compile`, `visibility`, `evaluate`, and `derive`.
 - For collection row fields, `EvalError.rowKey` holds the innermost row key and `dependencyChain` traces upstream propagation.
+- Evaluation and validation issues use a row key only for a canonical index followed by a dot and field name. Standalone `items[0]` and padded `items[01].price` do not acquire a key from `items`.
 - Visibility errors stay non-throwing (`false`) and appear on `EvaluationTraceEvent.visibilityErrors` when `onTrace` is active.
 
 ### `FieldExplanation` & `ExportedEngineState`
@@ -733,7 +752,7 @@ class WtFormService {
   getBooleanField(canonicalPath: string): Field<boolean, string> | null;
   hasField(canonicalPath: string): boolean;
   hasError(canonicalPath: string): boolean;
-  getErrors(canonicalPath: string): readonly ValidationError.WithFieldTree[];
+  getErrors(canonicalPath: string): readonly (ValidationError.WithFieldTree | ValidationError.WithoutFieldTree)[];
   resolveField(canonicalPath: string): Readonly<NgWtField> | undefined;
   markAllTouched(): void;
   setReadonly(isReadonly: boolean): void;
@@ -767,18 +786,15 @@ evaluation clears the diagnostic even when the result is `false`.
 ```typescript
 @Component({
   providers: [
-    ...provideWtEngine(domainSchema, {
-      schemaVersion: '1.2.0',
-      engineOptions: { defaultPrecision: PrecisionMode.Decimal },
-    }),
-    provideWtHistory(),
+    ...provideWtForm(),
+    provideWtEngineOptions({ defaultPrecision: PrecisionMode.Decimal }),
     provideWtFunctions(domainFunctions),
     provideWtValidators(domainValidators),
     provideWtPlugins(domainPlugins),
     provideWtTextResolver(AppI18nService),
     ...provideWtFieldRenderers({ currency: CurrencyFieldComponent }),
   ],
-  template: `<wt-form [schema]="schema" />`,
+  template: `<wt-form [schema]="domainSchema" />`,
 })
 ```
 
@@ -836,7 +852,10 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - Registered functions and plugins are persistent for the hook owner lifetime. Omitting `functions` or `plugins` on later renders does not unregister them or bypass the `WtPluginFactory` guard on `engineOptions` replacement or `<Activity>` restoration.
 - `useWtEngine()` applies `schemaVersion`, `schemaRegistry`, and `allowUnresolvedDependencies` from initial props and imperative `api.compile()`. Explicit declarative prop changes override the active value. Removing a prop restores its default. Failed compilations leave the prior schema and compilation configuration intact.
 - React 19 Activity preserves the compiled schema, runtime patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Changing `engineOptions.clock`, `idGenerator` or `onTrace` updates the current engine. Options that replace the engine start a fresh history baseline unless a synchronous migration controls the swap.
+- `<WtForm>` submit callbacks see the current `snapshot` and `visibility` after undo or redo even when every field is unmounted.
+- Render props and custom field renderers read the current values, visibility and validation results on remount, including edits made through undo and redo.
 - On an adapter-owned engine, `useWtEngine()` and `useEngineVersion()` also observe schema-only commits. Changing an input to a calculation with the same result updates both hooks without a value `ChangeSet`.
+- Each successful `compile()` advances `useEngineVersion()` once on the same engine, regardless of the number of mounted fields and subscribers.
 - Prop-driven `options.validators` updates and imperative `api.registerValidator()` apply in place by normalized trimmed name without recompiling or losing user edits, undo history, collection row keys, or runtime `PATCH_METADATA` rules. Omitting a validator key does not unregister it. Validation subscribers are notified only when observable `ValidationResult` entries change. Memoize prop validator callbacks when mixing them with imperative `registerValidator()` on the same key. On `engineOptions` replacement, changed prop validators are staged on the candidate engine until compilation succeeds.
 - Direct registrations on raw `wt.engine` or `wt.validation` bypass the adapter extension registry and are not replayed across engine replacement or `<Activity>` restoration.
 - `useWtEngine()` initializes its owned `WtEngine` and `WtValidation` synchronously on first render and SSR, manages store subscriptions and microtask-deferred unmount teardown via `useSyncExternalStore`, and synchronizes subsequent `schema`, `options`, and `engineOptions` prop updates and superseded-engine disposal in a commit-phase `useEffect` (keeping render pure across `<StrictMode>` and React 19 `<Activity mode="hidden">`).

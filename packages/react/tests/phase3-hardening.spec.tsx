@@ -34,7 +34,7 @@ import { Activity, StrictMode, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { subscribeEngineField } from '../src/engine-version';
-import { WtCollection, WtEngineContext, WtField, WtForm } from '../src/ui';
+import { WtCollection, WtEngineContext, WtField, WtForm, useWtFormContext } from '../src/ui';
 import { WtInputField } from '../src/ui/wt-input-field';
 import { useWtCollection } from '../src/use-wt-collection';
 import {
@@ -57,6 +57,232 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('Phase 3 hardening (@welltaut/react)', () => {
+  it('defers whole-store validation reads while only history controls are mounted', () => {
+    const schema = {
+      amount: { value: 1, validations: [{ rule: 'value > 2', message: 'Too low' }] },
+    };
+    const ref: { current?: UseWtEngineResult } = {};
+    function Controls() {
+      const form = useWtFormContext();
+      if (!form) throw new Error('Expected a form');
+      ref.current = form.engine;
+      const history = useWtHistory();
+      return (
+        <button type="button" onClick={history.undo}>
+          Undo
+        </button>
+      );
+    }
+    const review = vi.fn();
+    const form = (editing: boolean) => (
+      <WtForm schema={schema} onValidSubmit={() => {}}>
+        {editing ? (
+          <Controls />
+        ) : (
+          (api) => {
+            review(api.snapshot.amount, api.changeSet?.changes.amount, api.validations[0]?.valid);
+            return null;
+          }
+        )}
+      </WtForm>
+    );
+    const view = render(form(true));
+    const api = ref.current;
+    if (!api) throw new Error('Missing engine');
+    const scans = vi.spyOn(api.validation, 'getValidationResults');
+    act(() => api.setValue('amount', 5));
+    act(() => {
+      api.engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 8 });
+    });
+    fireEvent.click(screen.getByText('Undo'));
+    expect(scans).not.toHaveBeenCalled();
+    view.rerender(form(false));
+    expect(review).toHaveBeenLastCalledWith({ kind: 'value', value: 5 }, 5, true);
+    expect(scans).toHaveBeenCalledTimes(1);
+
+    view.rerender(form(true));
+    act(() => api.validation.setDraft('amount', { text: '-', message: 'Incomplete' }));
+    view.rerender(form(false));
+    expect(review).toHaveBeenLastCalledWith({ kind: 'value', value: 5 }, 5, false);
+
+    view.rerender(form(true));
+    scans.mockClear();
+    act(() => api.engine.compile(schema));
+    expect(scans).not.toHaveBeenCalled();
+    view.rerender(form(false));
+    expect(review).toHaveBeenLastCalledWith({ kind: 'value', value: 1 }, undefined, false);
+  });
+
+  it.each(['custom renderer', 'render prop'])(
+    'shows current totals and visibility when a %s remounts after undo or redo',
+    (consumer) => {
+      const schema = {
+        amount: { value: 1, validations: [{ rule: 'value > 2', message: 'Too low' }] },
+        total: { rule: 'amount * 2' },
+        extra: {
+          value: 'note',
+          visibility: { rule: 'amount > 2', onHide: HiddenValueBehavior.Preserve },
+        },
+      };
+      function Editor() {
+        const history = useWtHistory();
+        return (
+          <>
+            <WtField path="amount" type="number" label="Amount" />
+            <button type="button" onClick={history.undo}>
+              Undo
+            </button>
+            <button type="button" onClick={history.redo}>
+              Redo
+            </button>
+          </>
+        );
+      }
+      const review = vi.fn();
+      function showReview(api: UseWtEngineResult) {
+        review(api.snapshot.total, api.visibility.extra, api.validations[0]?.valid);
+        return null;
+      }
+      const summary =
+        consumer === 'render prop' ? (
+          showReview
+        ) : (
+          <WtField path="total" renderer={({ engine }) => showReview(engine)} />
+        );
+      const form = (editing: boolean) => (
+        <WtForm schema={schema} onValidSubmit={() => {}}>
+          {editing ? <Editor /> : summary}
+        </WtForm>
+      );
+      const view = render(form(true));
+      fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '5' } });
+      view.rerender(form(false));
+      expect(review).toHaveBeenLastCalledWith({ kind: 'value', value: 10 }, true, true);
+
+      view.rerender(form(true));
+      fireEvent.click(screen.getByText('Undo'));
+      view.rerender(form(false));
+      expect(review).toHaveBeenLastCalledWith({ kind: 'value', value: 2 }, false, false);
+
+      view.rerender(form(true));
+      fireEvent.click(screen.getByText('Redo'));
+      view.rerender(form(false));
+      expect(review).toHaveBeenLastCalledWith({ kind: 'value', value: 10 }, true, true);
+    },
+  );
+
+  it('submits current visibility after a silent field declaration and undo with no mounted fields', async () => {
+    const submitted: Readonly<Record<string, boolean>>[] = [];
+    const ref: { current?: UseWtEngineResult } = {};
+    function Controls() {
+      const form = useWtFormContext();
+      const history = useWtHistory();
+      const [show, setShow] = useState(true);
+      if (!form) throw new Error('Expected a form');
+      ref.current = form.engine;
+      return (
+        <>
+          {show && <WtField path="amount" />}
+          <button type="button" onClick={() => setShow(false)}>
+            Hide
+          </button>
+          <button type="button" onClick={history.undo}>
+            Undo
+          </button>
+          <button type="submit">Submit</button>
+        </>
+      );
+    }
+    render(
+      <WtForm
+        schema={{ amount: { value: 1 } }}
+        onValidSubmit={(api) => {
+          submitted.push(api.visibility);
+        }}
+      >
+        <Controls />
+      </WtForm>,
+    );
+    fireEvent.click(screen.getByText('Hide'));
+    const api = ref.current;
+    if (!api) throw new Error('Missing engine');
+    const changes = vi.fn();
+    const stop = api.engine.subscribe(changes);
+    expect(api.visibility).toEqual({ amount: true });
+    act(() => {
+      api.dispatch({ type: CommandType.PatchMetadata, path: 'note', payload: {} });
+    });
+    stop();
+    expect(changes).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Submit'));
+    await flushMicrotasks();
+    fireEvent.click(screen.getByText('Undo'));
+    fireEvent.click(screen.getByText('Submit'));
+    await flushMicrotasks();
+    expect(submitted).toEqual([{ amount: true, note: true }, { amount: true }]);
+  });
+
+  it('submits current snapshots and visibility after undo and redo with all fields unmounted', async () => {
+    const schema = {
+      amount: { value: 1 },
+      total: { rule: 'amount * 2' },
+      extra: {
+        value: 'note',
+        visibility: { rule: 'amount > 2', onHide: HiddenValueBehavior.Preserve },
+      },
+    };
+    const submitted: unknown[] = [];
+    function Controls() {
+      const form = useWtFormContext();
+      const history = useWtHistory();
+      const [show, setShow] = useState(true);
+      return (
+        <>
+          {show && <WtField path="amount" />}
+          <button type="button" onClick={() => form?.engine.setValue('amount', 5)}>
+            Edit
+          </button>
+          <button type="button" onClick={() => setShow(false)}>
+            Hide
+          </button>
+          <button type="button" onClick={history.undo}>
+            Undo
+          </button>
+          <button type="button" onClick={history.redo}>
+            Redo
+          </button>
+          <button type="submit">Submit</button>
+        </>
+      );
+    }
+    render(
+      <WtForm
+        schema={schema}
+        onValidSubmit={(api) => {
+          submitted.push([api.snapshot.total, api.visibility.extra, api.getValue('total')]);
+        }}
+      >
+        <Controls />
+      </WtForm>,
+    );
+    const click = (name: string) => fireEvent.click(screen.getByText(name));
+    click('Edit');
+    click('Submit');
+    await flushMicrotasks();
+    click('Hide');
+    click('Undo');
+    click('Submit');
+    await flushMicrotasks();
+    click('Redo');
+    click('Submit');
+    await flushMicrotasks();
+    expect(submitted).toEqual([
+      [{ kind: 'value', value: 10 }, true, 10],
+      [{ kind: 'value', value: 2 }, false, 2],
+      [{ kind: 'value', value: 10 }, true, 10],
+    ]);
+  });
+
   it('keeps both stacks and runtime metadata across Activity teardown and reveal', async () => {
     const schema = { a: { value: 5 }, total: { value: 10 } };
     function useProbe() {
@@ -147,6 +373,38 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       expect(result.current.history.redo()).toBe(true);
     });
     expect(result.current.wt.getValue('a')).toBe(3);
+  });
+
+  it('counts the first compile of a bare engine from its uncompiled version', () => {
+    const engine = new WtEngine();
+    const version = renderHook(() => useEngineVersion(engine));
+    expect(version.result.current).toBe(0);
+    act(() => engine.compile({ a: { value: 1 } }));
+    expect(version.result.current).toBe(1);
+    act(() => engine.compile({ a: { value: 2 } }));
+    expect(version.result.current).toBe(2);
+    version.unmount();
+    engine.destroy();
+  });
+
+  it('increments the engine version once per compile across field and store subscriptions', () => {
+    const schema = { a: { value: 1 } };
+    const owner = renderHook(() => useWtEngine(schema));
+    const { engine } = owner.result.current;
+    const first = renderHook(() => useEngineVersion(engine));
+    const second = renderHook(() => useEngineVersion(engine));
+    const stop = subscribeEngineField(engine, 'a', vi.fn());
+    const initial = first.result.current;
+    for (const [offset, value] of [20, 30].entries()) {
+      act(() => owner.result.current.compile({ a: { value } }));
+      expect(first.result.current).toBe(initial + offset + 1);
+      expect(second.result.current).toBe(first.result.current);
+      expect(owner.result.current.snapshot.a).toMatchObject({ value });
+    }
+    act(() => engine.compile(schema));
+    expect(first.result.current).toBe(initial + 3);
+    expect(second.result.current).toBe(first.result.current);
+    stop();
   });
 
   it('updates independent engine and version consumers on silent metadata edits and undo', () => {
@@ -3422,5 +3680,33 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
 
     view.unmount();
     await flushMicrotasks();
+  });
+
+  it('does not hide programmatic incomplete-looking drafts on non-numeric text fields', () => {
+    const apiRef: { current?: UseWtEngineResult } = {};
+    function Capture() {
+      const form = useWtFormContext();
+      if (form) apiRef.current = form.engine;
+      return null;
+    }
+
+    render(
+      <WtForm schema={{ code: { value: 'ABC' } }} onValidSubmit={() => {}}>
+        <Capture />
+        <WtField path="code" type="text" label="Code" />
+      </WtForm>,
+    );
+
+    const api = apiRef.current;
+    if (!api) throw new Error('Expected form engine');
+
+    act(() => {
+      api.validation.setDraft('code', { text: '-', message: 'Code cannot be a dash' });
+    });
+
+    const input = screen.getByLabelText('Code') as HTMLInputElement;
+    expect(input.value).toBe('-');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toBe('Code cannot be a dash');
   });
 });

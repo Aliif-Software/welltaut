@@ -29,6 +29,34 @@ const consumerPeerPackages = [
 ];
 
 const adapterSmokeScript = `
+function checkDecimalRegistry(core, other) {
+  const registry = other.FunctionRegistry.createWithBuiltins();
+  const engine = new core.WtEngine({
+    registry, defaultPrecision: core.PrecisionMode.Decimal, decimal: { maxScale: 3, divisionScale: 2 },
+  });
+  engine.compile({
+    total: { rule: 'SUM(0.1, 0.2)' },
+    root: { rule: 'ROUND(SQRT(1.552), 1)' },
+    choice: { rule: 'IF(true, AVG(0.2, 0.4), 1 / 0)' },
+  });
+  const { values, errors } = engine.exportState();
+  if (values.total !== '0.3' || values.root !== '1.2' || values.choice !== '0.3' || Object.keys(errors).length) {
+    throw new Error('Decimal registry interop failed: ' + JSON.stringify({ values, errors }));
+  }
+  engine.destroy();
+}
+
+function checkErrorBranding(core, other) {
+  const protocolError = new other.WtProtocolError(other.ErrorCode.InvalidCommand, 'bad command');
+  if (!(protocolError instanceof core.WtProtocolError)) {
+    throw new Error('Cross-format WtProtocolError instanceof check failed');
+  }
+  const decimalError = new other.DecimalError(other.ErrorCode.EvalNumericOverflow, 'overflow');
+  if (decimalError.name !== 'DecimalError' || !(decimalError instanceof core.DecimalError)) {
+    throw new Error('Cross-format DecimalError instanceof check failed');
+  }
+}
+
 function checkAdapter(core, adapter) {
   const schema = { amount: { value: 1, validations: [{ rule: 'positive', message: 'Positive' }] } };
   const engine = new core.WtEngine();
@@ -90,6 +118,10 @@ const consumerEsmSmokeScript = [
   'checkAdapter(coreEsm, adapterEsm);',
   "checkAdapter(coreEsm, require('@welltaut/core/adapter'));",
   "checkAdapter(require('@welltaut/core'), adapterEsm);",
+  "checkDecimalRegistry(coreEsm, require('@welltaut/core'));",
+  "checkDecimalRegistry(require('@welltaut/core'), coreEsm);",
+  "checkErrorBranding(coreEsm, require('@welltaut/core'));",
+  "checkErrorBranding(require('@welltaut/core'), coreEsm);",
   'const realCwd = fs.realpathSync(process.cwd());',
   "for (const id of ['@welltaut/core/package.json', 'welltaut/package.json', '@welltaut/react/package.json', '@welltaut/angular/package.json', '@welltaut/angular/runtime']) {",
   '  const resolved = fs.realpathSync(require.resolve(id));',
@@ -305,7 +337,7 @@ const consumerTsSource = [
   'type ClassKeys = keyof WtValidation | keyof EngineHistory | keyof WtEngineService;',
   'const hidden: Extract<ClassKeys, HiddenNames> extends never ? true : never = true;',
   'const decimal: DecimalOptions = { maxScale: 6 };',
-  'new Evaluator(FunctionRegistry.createWithBuiltins(), undefined, undefined, decimal);',
+  'export const evaluator = new Evaluator(FunctionRegistry.createWithBuiltins(), undefined, undefined, decimal);',
   "const canonical: string = canonicalDecimal('1.00', decimal);",
   'const migrate: typeof migrateLegacyDecimalState = migrateLegacyDecimalState;',
   'void canonical; void migrate;',
@@ -403,7 +435,7 @@ function checkIsolatedConsumerInstall() {
             moduleResolution: 'bundler',
             jsx: 'react-jsx',
             strict: true,
-            skipLibCheck: true,
+            skipLibCheck: false,
             noEmit: true,
           },
           include: ['consumer-check.ts'],
@@ -415,6 +447,38 @@ function checkIsolatedConsumerInstall() {
     );
     const tscBin = path.join(tempDir, 'node_modules', 'typescript', 'bin', 'tsc');
     execFileSync('node', [tscBin, '-p', consumerTsConfigPath, '--noEmit'], {
+      cwd: tempDir,
+      stdio: 'pipe',
+      env: cleanEnv,
+    });
+
+    // Also type-check under strict NodeNext ESM with declaration emit to catch FalseCJS and TS2883.
+    const nodeNextEntryPath = path.join(tempDir, 'consumer-nodenext.mts');
+    const nodeNextTsConfigPath = path.join(tempDir, 'tsconfig.nodenext.json');
+    fs.writeFileSync(nodeNextEntryPath, consumerTsSource, 'utf8');
+    fs.writeFileSync(
+      nodeNextTsConfigPath,
+      JSON.stringify(
+        {
+          compilerOptions: {
+            target: 'ES2022',
+            module: 'NodeNext',
+            moduleResolution: 'NodeNext',
+            jsx: 'react-jsx',
+            strict: true,
+            declaration: true,
+            emitDeclarationOnly: true,
+            outDir: 'nodenext-types',
+            skipLibCheck: false,
+          },
+          include: ['consumer-nodenext.mts'],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    execFileSync('node', [tscBin, '-p', nodeNextTsConfigPath], {
       cwd: tempDir,
       stdio: 'pipe',
       env: cleanEnv,
@@ -666,6 +730,22 @@ async function main() {
     }
     validation.destroy();
     engine.destroy();
+  }
+
+  for (const [label, Left, Right] of [
+    ['core ESM vs CJS', coreEsmInterop, coreCjsInterop],
+    ['core CJS vs ESM', coreCjsInterop, coreEsmInterop],
+    ['welltaut ESM vs CJS', wtEsmInterop, wtCjsInterop],
+    ['welltaut CJS vs ESM', wtCjsInterop, wtEsmInterop],
+  ]) {
+    const proto = new Right.WtProtocolError(Right.ErrorCode.InvalidCommand, 'bad');
+    const dec = new Right.DecimalError(Right.ErrorCode.EvalNumericOverflow, 'overflow');
+    if (!(proto instanceof Left.WtProtocolError)) {
+      throw new Error(`[verify-pack] Cross-format WtProtocolError instanceof failed for ${label}`);
+    }
+    if (dec.name !== 'DecimalError' || !(dec instanceof Left.DecimalError)) {
+      throw new Error(`[verify-pack] Cross-format DecimalError instanceof failed for ${label}`);
+    }
   }
 
   checkIsolatedConsumerInstall();

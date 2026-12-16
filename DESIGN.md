@@ -58,7 +58,7 @@ an entry here, update this table first.
 | React number draft | `WtInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/wt-input-field.tsx` (`rawDraft`) |
 | Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys (no `0..length-1` holes) and propagates the first errored item node (`EvalError`), matching direct identifier lookups. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
 | UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/wt-collection.component.ts`, `packages/react/src/use-wt-collection.ts` |
-| React version bump | `bumpEngineVersion()` uses a WeakMap. | `packages/react/src/engine-version.ts` (`bumpEngineVersion`) |
+| React version bump | Per-engine WeakMaps deduplicate value commits by `ChangeSet` identity and compile notifications by schema revision. | `packages/react/src/engine-version.ts` (`bumpEngineVersion`) |
 
 ## 4. Settled contracts
 
@@ -356,6 +356,10 @@ active migration owns the checkpoints. The migration callback returns the compil
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
   A schema-only draft reset publishes a single new store version across whole-engine and
   version subscriptions, including when undo changes only field metadata.
+  While whole-store subscribers are absent, the owner tracks the version and last
+  change set. Validation status changes invalidate the cached snapshot. The next
+  reader refreshes it on demand. Compile listeners and the imperative wrapper share
+  a version for the same schema revision.
 - After React 19 Activity teardown, the owner restores the saved schema and inputs before
   rebinding shared history. Both stacks keep their compact deltas and per-checkpoint schemas.
   Ordinary engine replacements reset the baseline. A synchronous migration owns its policy
@@ -415,17 +419,33 @@ active migration owns the checkpoints. The migration callback returns the compil
   It removes undeclared paths containing wildcard or noncanonical row indices from the copied
   values, errors and nested row keys. It preserves explicit empty `rowKeys` records.
   Compilation and import infer rows from complete canonical index segments such as `[0].`.
-  A declared field may share a collection prefix, as in `rates[USD].amount`. Import checks
-  numeric row keys and enforces collection limits before modifying the live schema.
+  A declared field or collection can contain literal brackets. Import and history check
+  the entire path against declarations and concrete templates before inferring parent rows.
+  Undeclared paths with empty dot segments contribute no rows. Metadata patches check
+  declared prefixes before interpreting a bracket token as a row index. Reconciliation
+  tracks ad-hoc fields only under canonical row prefixes.
+  Import enforces numeric row key and collection limits before modifying the live schema.
+  For partially registered rows, explicit materialization fills gaps in the template while
+  preserving existing declarations and keys. Import rebinds calculations, visibility
+  and validation in those rows before restoring inputs. A cycle rolls back the import
+  and restores the previous dependencies.
+- Decimal evaluation recognizes built-in callbacks by a shared symbol and function name
+  across ESM and CommonJS. Replacing the callback in a copied definition retains custom
+  function semantics.
 - `new Evaluator(registry, precisionContext?, runtime?, decimal?)` performs Standard arithmetic
   with IEEE-754 operators. Passing `DecimalOptions` constructs the exact arithmetic runtime.
   The engine can pass its existing arithmetic instance. Removing the 0.1 `NumericAdapter`
   exports and fixed-scale aggregate implementation keeps one exact evaluation path.
 - Precision metadata flows through arithmetic, unary negation and both branches of a
-  conditional used as an operand. A literal contributes no field precision. A conflict under
+  conditional, including a top-level conditional. A literal contributes no field precision. A conflict under
   `PrecisionPolicy(false)` produces `EVAL_TYPE_MISMATCH`. The evaluator caches intermediate
   precisions for one evaluation because the same AST can run in another row scope.
-  Resolving metadata never evaluates the unselected branch. The engine enables promotion.
+  Resolving metadata never evaluates the unselected branch. Built-in calls propagate
+  value arguments and ignore control arguments. Iterator predicates and projections
+  bind `$item` to the nearest source precision. Explicit conversions set the result
+  precision directly.
+  The built-in promoting policy skips the precision walk and cache allocation. Custom
+  policies and callbacks retain their own semantics.
 - Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections, plus ad-hoc patched row fields).
 - Structural rollback restores `RemoveItem` in three passes: restore all schema entries, rewire dynamic wildcard edges in both directions, then fire `onFieldCompiled`.
 - `EngineOptions.defaultPrecision?: PrecisionMode` sets an opt-in engine-wide default for fields without an explicit `field.precision`.
@@ -504,6 +524,8 @@ active migration owns the checkpoints. The migration callback returns the compil
 ### 4.13 Structured evaluation diagnostics and trace hook
 
 - `EvalPhase` defines `compile`, `visibility`, `evaluate`, and `derive`.
+- Validation issues and evaluation diagnostics share the same row-field pattern.
+  A terminal index or a padded index cannot attach the key of an unrelated row.
 - `EvalError.path` consistently holds the owning field path matching `ChangeSet.errors[path]`.
   Failing identifier, property, index, or callee references produced by `Evaluator` are placed on
   `EvalError.dependencyPath`.

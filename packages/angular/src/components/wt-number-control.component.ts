@@ -32,12 +32,16 @@ import { WtControlBase } from './wt-control-base';
 })
 export class WtNumberControlComponent extends WtControlBase {
   readonly integer = computed(() => this.field().ui?.integer === true);
-  readonly editor = createWtNumericEditor(this.engineService, () => this.fieldName(), {
-    integer: this.integer,
-    normalize: (raw) =>
-      this.textResolver?.numericInput?.(raw, this.fieldName(), this.field()) ?? raw,
-    commit: (value) => this.formService.setFieldValue(this.fieldName(), value),
-  });
+  readonly editor: ReturnType<typeof createWtNumericEditor> = createWtNumericEditor(
+    this.engineService,
+    () => this.fieldName(),
+    {
+      integer: this.integer,
+      normalize: (raw) =>
+        this.textResolver?.numericInput?.(raw, this.fieldName(), this.field()) ?? raw,
+      commit: (value) => this.formService.setFieldValue(this.fieldName(), value),
+    },
+  );
 
   onDraft(event: Event): void {
     const input = event.target as HTMLInputElement;

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, expectTypeOf, beforeEach, vi } from 'vitest';
 
 import { AstNodeType, ErrorCode } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
@@ -7,6 +7,7 @@ import { FunctionRegistry } from '../src/core/registry';
 import { BinaryExpressionNode } from '../src/parser/ast';
 import { Evaluator } from '../src/parser/evaluator';
 import { Parser } from '../src/parser/parser';
+import type { DecimalOptions } from '../src/precision';
 
 describe('Evaluator', () => {
   let registry: FunctionRegistry;
@@ -27,6 +28,12 @@ describe('Evaluator', () => {
     }
     return context;
   };
+
+  it('exposes only public decimal options in the constructor signature', () => {
+    expectTypeOf<ConstructorParameters<typeof Evaluator>[3]>().toEqualTypeOf<
+      DecimalOptions | undefined
+    >();
+  });
 
   it.each(['CEIL(-0.5)', 'FLOOR(-0)', 'MOD(-2, 2)', '-0', '-1 * 0', '0 / -1'])(
     'normalizes Standard %s to positive zero before persistence',
@@ -55,7 +62,44 @@ describe('Evaluator', () => {
     expect(Object.is(output[0], -0)).toBe(true);
   });
 
-  it('orders nested padded wildcard indices numerically with a lexical tie break', () => {
+  it.each<[string, EngineValue[]]>([
+    ['MIN(VALUES())', [1, Infinity]],
+    ['MAX(VALUES())', [1, -Infinity]],
+    ['VALUES()', [1, [Number.NaN]]],
+    ['LEN(VALUES())', [[Infinity]]],
+  ])('rejects non-finite callback results before evaluating %s', (expression, values) => {
+    const functions = FunctionRegistry.createWithBuiltins();
+    functions.registerFunction('VALUES', { kind: ArityKind.Exact, count: 0 }, () => values);
+    const parsed = parser.parse(expression);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    for (const options of [undefined, {}]) {
+      const subject = new Evaluator(functions, undefined, undefined, options);
+      expect(subject.evaluate(parsed.node, {})).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalNumericOverflow },
+      });
+    }
+  });
+
+  it.each([
+    ['5[*]', ErrorCode.EvalTypeMismatch],
+    ['null[*]', ErrorCode.EvalTypeMismatch],
+    ['(1 / 0)[*]', ErrorCode.EvalDivisionByZero],
+    ['SUM((1 / 0)[*].amount)', ErrorCode.EvalDivisionByZero],
+  ] as const)('reports the operand error for a non-path wildcard in %s', (rule, code) => {
+    const engine = new WtEngine();
+    engine.compile({
+      items: { collection: { itemSchema: { amount: {} } } },
+      empty: { rule: 'items[*].amount' },
+      invalid: { rule },
+    });
+    const state = engine.exportState();
+    expect(state.values).toEqual({ empty: [] });
+    expect(state.errors.invalid?.code).toBe(code);
+    engine.destroy();
+  });
+
+  it('orders nested canonical wildcard indices numerically and excludes padded names', () => {
     const parsed = parser.parse('groups[*].rows[*].amount');
     if (!parsed.ok) throw new Error(parsed.error.message);
     const values = {
@@ -67,7 +111,7 @@ describe('Evaluator', () => {
     for (const entries of [Object.entries(values), Object.entries(values).reverse()]) {
       expect(evaluator.evaluate(parsed.node, createContext(Object.fromEntries(entries)))).toEqual({
         ok: true,
-        value: [1, 2, 3, 10],
+        value: [2, 10],
       });
     }
   });

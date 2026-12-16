@@ -972,7 +972,7 @@ export function useWtEngineSubscription(lifecycle: UseWtEngineResult): UseWtEngi
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       const unsubNotifier = registerEngineNotifier(engine, onStoreChange);
-      const unsubSchema = subscribeSchemaChanges(engine, validation, onStoreChange);
+      const unsubSchema = subscribeSchemaChanges(validation, onStoreChange);
       const unsubState = engine.subscribe((changeSet) => {
         publishEngineStoreSnapshot(engine, changeSet, validation);
         onStoreChange();

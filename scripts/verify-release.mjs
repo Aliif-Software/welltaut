@@ -31,6 +31,7 @@ const ANGULAR_LIGHT_ENTRYPOINTS = [
 ];
 const VERSIONED_DOC_FILES = [
   { relPath: 'README.md', label: 'README.md' },
+  { relPath: 'ROADMAP.md', label: 'ROADMAP.md' },
   { relPath: 'SECURITY.md', label: 'SECURITY.md' },
   { relPath: 'CITATION.cff', label: 'CITATION.cff' },
   { relPath: 'docs/LIMITATIONS.md', label: 'docs/LIMITATIONS.md' },
@@ -226,6 +227,12 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
       if (!packedEntries.includes(requiredEntry)) {
         errors.push(`${pkgName}: packed tarball is missing "${requiredEntry}"`);
       }
+    }
+    const declarationMaps = packedEntries.filter((entry) => entry.endsWith('.d.ts.map'));
+    if (declarationMaps.length > 0) {
+      errors.push(
+        `${pkgName}: packed tarball shipped broken declaration map(s) referencing excluded src files: ${declarationMaps.slice(0, 3).join(', ')}`,
+      );
     }
     if (pkgName === 'welltaut') {
       for (const entry of [

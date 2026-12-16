@@ -172,7 +172,8 @@ Use `engineService.selectValidationStatus(paths?)` for reactive readiness and `g
 When a visibility rule fails, `formService.hasError(path)` returns `true` and
 `formService.getErrors(path)` reports `wtEval`. This applies to computed fields and editable
 inputs, even before the user touches an input. For editable inputs, the error includes the
-input's `fieldTree`. A rule that evaluates successfully to `false` hides the field without
+input's `fieldTree`. Computed fields have no field tree, so guard `error.fieldTree`
+before using it. A rule that evaluates successfully to `false` hides the field without
 reporting an error.
 
 ## License

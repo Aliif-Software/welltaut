@@ -458,6 +458,56 @@ describe('WtFieldComponent', () => {
     }
   });
 
+  it('emits pending, settled and disabled states once across engine replacements', async () => {
+    const scope = createFormScope();
+    const component = runInInjectionContext(scope.injector, () => new WtFormComponent());
+    const schema: NgWtSchema = {
+      version: '1',
+      fields: { code: { type: WtFieldType.Text, value: 'A' } },
+    };
+    Object.assign(component, { schema: signal(schema) });
+    const statuses: string[] = [];
+    const values = vi.fn();
+    component.statusChange.subscribe((status) => statuses.push(status));
+    component.valueChange.subscribe(values);
+    try {
+      component.ngOnInit();
+      const form = component.formServiceRef;
+      const validation = component.engine.getValidation();
+      if (!validation) throw new Error('Expected validation');
+      const checks = new AsyncValidationService(validation, { debounceMs: 0 });
+      checks.registerAsyncValidator('code', async () => ({ path: 'code', valid: true }));
+      const result = checks.validateAsync('code', 'A');
+      expect(statuses).toEqual(['PENDING']);
+      await result;
+      form.setDisabled(true);
+      form.setDisabled(true);
+      form.setDisabled(false);
+      expect(statuses).toEqual(['PENDING', 'VALID', 'DISABLED', 'VALID']);
+      expect(values).not.toHaveBeenCalled();
+
+      component.engine.compile(schema, { engineOptions: { logger: {} } });
+      const next = component.engine.getValidation();
+      if (!next || next === validation) throw new Error('Expected replacement validation');
+      const nextChecks = new AsyncValidationService(next, { debounceMs: 0 });
+      nextChecks.registerAsyncValidator('code', async () => ({
+        path: 'code',
+        valid: false,
+        message: 'Rejected',
+      }));
+      await nextChecks.validateAsync('code', 'A');
+      expect(statuses).toEqual(['PENDING', 'VALID', 'DISABLED', 'VALID', 'PENDING', 'INVALID']);
+      component.ngOnDestroy();
+      form.setDisabled(true);
+      form.setDisabled(false);
+      await nextChecks.validateAsync('code', 'A');
+      expect(statuses).toHaveLength(6);
+    } finally {
+      component.ngOnDestroy();
+      scope.destroy();
+    }
+  });
+
   it('should gate WtFormComponent.onSubmit() on ValidationSummary.ready and emit valueChange and statusChange', async () => {
     const scope = createFormScope();
     const formComp = runInInjectionContext(scope.injector, () => new WtFormComponent());

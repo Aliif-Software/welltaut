@@ -5,6 +5,7 @@
   "compilerOptions": {
     "rootDir": "src",
     "declaration": true,
+    "declarationMap": false,
     "emitDeclarationOnly": false,
     "outDir": "dist"
   }

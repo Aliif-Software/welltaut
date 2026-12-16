@@ -32,6 +32,61 @@ import { roundDefinition } from '../src/core/builtins';
 const precision = PrecisionMode.Decimal;
 
 describe('exact decimal engine', () => {
+  it('migrates values under a literal bracketed collection name from a 0.1.0 export', () => {
+    const collection = 'rates[USD].items';
+    const legacy: ExportedEngineState = {
+      version: 1,
+      values: { 'rates[USD].items[0].price': 12.5, 'rates[USD].items[0].note': 'saved' },
+      errors: {},
+      rowKeys: { [collection]: [{ key: 'rates[USD].items#1', index: 0 }] },
+    };
+    const schema = {
+      [collection]: {
+        collection: { itemSchema: { price: { precision, value: '0' }, note: { value: '' } } },
+      },
+    };
+    const migrated = migrateLegacyDecimalState(legacy, schema);
+    const engine = new WtEngine();
+    engine.compile(schema);
+    engine.importState(migrated);
+    expect(engine.exportState()).toEqual({
+      ...legacy,
+      values: { ...legacy.values, 'rates[USD].items[0].price': '12.5' },
+    });
+    expect(legacy.values['rates[USD].items[0].price']).toBe(12.5);
+    engine.destroy();
+  });
+
+  it('preserves bracketed template names, nested keys and error records during migration', () => {
+    const schema = {
+      groups: {
+        collection: {
+          itemSchema: {
+            'rates[USD].items': { collection: { itemSchema: { 'tax[v1].price': { precision } } } },
+          },
+        },
+      },
+    };
+    const collection = 'groups[3].rates[USD].items';
+    const path = collection + '[2].tax[v1].price';
+    const legacy: ExportedEngineState = {
+      version: 1,
+      values: { [path]: 37.25 },
+      errors: { [path]: { code: ErrorCode.EvalTypeMismatch, message: 'old' } },
+      rowKeys: {
+        groups: [{ key: 'parent', index: 3 }],
+        [collection]: [{ key: 'saved', index: 2 }],
+      },
+    };
+    const migrated = migrateLegacyDecimalState(legacy, schema);
+    expect(migrated).toEqual({ ...legacy, values: { [path]: '37.25' } });
+    const engine = new WtEngine();
+    engine.compile(schema);
+    engine.importState(migrated);
+    expect(engine.exportState()).toEqual({ ...migrated, errors: {} });
+    engine.destroy();
+  });
+
   it('refreshes validation downstream of an empty AVG even though its value stays null', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);
@@ -250,6 +305,12 @@ describe('exact decimal engine', () => {
   it('drops wildcard and noncanonical legacy row tokens before import without mutating the source', () => {
     const schema = { items: { collection: { itemSchema: { amount: { precision } } } } };
     const values = {
+      '[0].price': 4,
+      'groups[0].[1].price': 5,
+      'groups[0]..items[1].price': 6,
+      'groups[0].items[1]..price': 7,
+      'groups[0].items[1].price.': 8,
+      '.groups[0].items[1].price': 9,
       'items[*].amount': 'ignore',
       'items[01].amount': 'skip',
       'items[1].amount': 2,

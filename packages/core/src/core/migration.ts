@@ -1,7 +1,7 @@
 import { ErrorCode } from '../constants';
 import { DecimalArithmetic, type DecimalOptions } from '../precision/big-decimal';
 import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
-import { resolveWildcardTemplateField } from './engine-evaluation';
+import { resolveSnapshotField } from './collection-template';
 import { resolveCollection } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import {
@@ -11,7 +11,7 @@ import {
   type ExportedEngineState,
 } from './model';
 import { cloneSchema } from './schema-validator';
-import { collectBracketedIndices, isCanonicalRowIndexToken } from './state-io';
+import { snapshotRowSegments } from './state-io';
 import { cloneEvalError, setOwnProperty } from './transaction';
 
 export interface SchemaMigration {
@@ -176,24 +176,20 @@ export function migrateLegacyDecimalState(
   const arithmetic = new DecimalArithmetic(options?.decimal);
   // Import discovers rows from errors and keys as well as values. A legacy wildcard
   // or noncanonical index cannot identify a concrete row.
-  const invalidIndex = ({ rawToken }: { rawToken: string }) => !isCanonicalRowIndexToken(rawToken);
   for (const record of [next.errors, next.rowKeys]) {
     if (!record) continue;
     for (const path of Object.keys(record)) {
-      if (!Object.hasOwn(schema, path) && collectBracketedIndices(path).some(invalidIndex))
-        delete record[path];
+      if (!snapshotRowSegments(schema, path)) delete record[path];
     }
   }
   for (const [path, value] of Object.entries(next.values)) {
     const declared = Object.hasOwn(schema, path);
-    const segments = declared ? [] : collectBracketedIndices(path);
-    if (segments.some(invalidIndex)) {
+    const segments = declared ? [] : snapshotRowSegments(schema, path);
+    if (!segments) {
       delete next.values[path];
       continue;
     }
-    const field = declared
-      ? schema[path]
-      : resolveWildcardTemplateField(schema, path, { stopAtNearestAncestor: true });
+    const field = resolveSnapshotField(schema, path);
     if (!isDecimalInput(field, options?.defaultPrecision)) continue;
     // Explicit indexed inputs can be declared without a collection. Inferred fields require every parent.
     if (segments.some(({ collectionPath }) => !resolveCollection(schema, collectionPath))) continue;

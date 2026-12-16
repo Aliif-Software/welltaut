@@ -85,6 +85,7 @@ export function App() {
 
 - `<WtForm>` accepts either a flat `WtSchema` or a versioned `AuthoringSchema` (`{ version, fields }`).
 - `<WtForm>` requires `onValidSubmit`. Use optional `onInvalidSubmit` to inspect `{ valid, ready, results, errorsByPath, evaluationErrors }` after a failed submit.
+- Both submit callbacks read the latest `snapshot` and `visibility` after history replay, even when a multi-step form has unmounted all its fields.
 - `<WtField>` and `<WtCollection>` automatically consume the nearest `<WtForm>` context (or an explicit `engine` prop).
 - `<WtField>` supports `text`, `number`, `email`, `date`, `checkbox`, `select`, `radio`, `textarea`, and `computed` controls, and renders rule-bearing fields as read-only `<output>` elements automatically.
 - Pass `renderers={{ number: MyNumberInput }}` to `<WtForm>` to override built-in field inputs with your own design-system components.

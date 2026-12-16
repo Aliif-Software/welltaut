@@ -1,7 +1,7 @@
 import '@angular/compiler';
 import { DestroyRef, computed } from '@angular/core';
-import { HiddenValueBehavior } from '@welltaut/core';
-import { describe, expect, it, vi } from 'vitest';
+import { HiddenValueBehavior, PrecisionMode, ValidationRuleName } from '@welltaut/core';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { WtFieldType } from '../../src/constants';
 import { NgWtSchema } from '../../src/schema-transform';
@@ -11,6 +11,65 @@ import { createFormScope } from '../helpers/form-scope';
 import { createTestInjector } from '../helpers/test-injector';
 
 describe('WtFormService (Angular Signal Forms)', () => {
+  it('validates missing inputs as undefined and commits explicit writes matching the display', () => {
+    const scope = createFormScope();
+    const { engineService, formService } = scope;
+    try {
+      engineService.registerValidator('wasCleared', (value) => value === null);
+      engineService.registerValidator('wasEdited', (value) => value !== undefined);
+      formService.createForm({
+        version: '1',
+        fields: {
+          consent: {
+            type: WtFieldType.Checkbox,
+            validations: [{ rule: ValidationRuleName.Required, message: 'Missing choice' }],
+          },
+          price: {
+            type: WtFieldType.Number,
+            precision: PrecisionMode.Decimal,
+            validations: [{ rule: 'wasCleared', message: 'Not cleared' }],
+          },
+          note: {
+            type: WtFieldType.Text,
+            validations: [{ rule: 'wasEdited', message: 'Not edited' }],
+          },
+          untouched: { type: WtFieldType.Number },
+        },
+      });
+      expect(formService.value()).toEqual({
+        consent: false,
+        price: null,
+        note: '',
+        untouched: null,
+      });
+      for (const path of ['consent', 'price', 'note']) {
+        expect(scope.requireField(path)().invalid()).toBe(true);
+      }
+      expect(formService.valid()).toBe(false);
+      expect(engineService.getValidationStatus()?.ready).toBe(false);
+      formService.setFieldValue('consent', false);
+      formService.setFieldValue('price', null);
+      formService.setFieldValue('note', '');
+      expect(engineService.exportState()?.values).toEqual({
+        consent: false,
+        price: null,
+        note: '',
+      });
+      expect(formService.valid()).toBe(true);
+      expect(engineService.getValidationStatus()?.ready).toBe(true);
+      engineService.importState(
+        { version: 1, schemaVersion: '1', values: {}, errors: {} },
+        { applyDefaults: false },
+      );
+      expect(formService.valid()).toBe(false);
+      expect(scope.requireField('consent')().invalid()).toBe(true);
+      scope.requireField('note')().value.set('changed');
+      expect(engineService.exportState()?.values).toEqual({ note: 'changed' });
+    } finally {
+      scope.destroy();
+    }
+  });
+
   it('reactively reports a visibility failure on an untouched editable field even while it stays hidden', () => {
     const scope = createFormScope();
     const { formService, engineService } = scope;
@@ -73,6 +132,8 @@ describe('WtFormService (Angular Signal Forms)', () => {
     expect(formService.valid()).toBe(false);
     expect(formService.status()).toBe('INVALID');
     expect(formService.hasError('total')).toBe(true);
+    type FormError = ReturnType<WtFormService['getErrors']>[number];
+    expectTypeOf<{ kind: string }>().toMatchTypeOf<FormError>();
     expect(formService.getErrors('total')).toEqual([{ kind: 'wtEval', message: error?.message }]);
 
     for (const divisor of [-1, 1]) {
@@ -550,5 +611,27 @@ describe('WtFormService (Angular Signal Forms)', () => {
     expect(getSchemaSpy).toHaveBeenCalledTimes(1);
     expect(scope.formService.value()['items[0].qty']).toBe(3);
     expect(getSchemaSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps form status disabled and invalid after engine destruction', () => {
+    const scope = createFormScope();
+    scope.formService.createForm({
+      version: '1.0',
+      fields: {
+        email: {
+          type: WtFieldType.Text,
+          value: '',
+          validations: [{ rule: ValidationRuleName.Required, message: 'Email required' }],
+        },
+      },
+    });
+    expect(scope.formService.status()).toBe('INVALID');
+    expect(scope.formService.valid()).toBe(false);
+
+    scope.engineService.ngOnDestroy();
+
+    expect(scope.formService.status()).toBe('DISABLED');
+    expect(scope.formService.valid()).toBe(false);
+    expect(scope.formService.invalid()).toBe(false);
   });
 });

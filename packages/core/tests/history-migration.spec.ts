@@ -1059,6 +1059,34 @@ describe('EngineHistory', () => {
     },
   );
 
+  it.each([true, false])(
+    'preserves inferred row identity on repeated migration replay (declared collection %s)',
+    (declared) => {
+      const schema = {
+        ...(declared ? { items: { collection: { itemSchema: { name: {} } } } } : {}),
+        'items[3].name': { value: 'Saved' },
+      };
+      engine.compile({ ...schema, a: { value: 1 } }, { schemaVersion: '1' });
+      engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+      history.detach();
+      engine.compile({ ...schema, a: { value: 2 } }, { schemaVersion: '2' });
+      const rows = { items: [{ index: 3, key: 'retained' }] };
+      engine.importState({ ...engine.exportState(), rowKeys: rows });
+      history.migrate({
+        kind: MigrationPolicyKind.Transform,
+        transform: (state) => {
+          delete state.rowKeys;
+          return { ...state, schemaVersion: '2' };
+        },
+      });
+      for (const value of [1, 2, 1, 2]) {
+        expect(value === 1 ? history.undo() : history.redo()).toBe(true);
+        expect(engine.exportState().values.a).toBe(value);
+        expect(engine.exportCollectionRows()).toEqual(rows);
+      }
+    },
+  );
+
   it('undoes to a row inferred from a migrated legacy checkpoint and redoes to the live empty collection', () => {
     const items = { collection: { itemSchema: { name: { value: 'Default' } } } };
     engine.compile(
@@ -1767,5 +1795,39 @@ describe('applyMigrations', () => {
 
     h.detach();
     e.destroy();
+  });
+
+  it('clears the baseline compile revision when a failing migration swaps to an uncompiled engine', () => {
+    const first = new WtEngine();
+    first.compile({ a: { value: 1 } });
+    const h = new EngineHistory(first);
+    h.attach();
+    first.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 2,
+      origin: CommandOrigin.User,
+    });
+    expect(h.depth()).toEqual({ undo: 1, redo: 0 });
+
+    const replacement = new WtEngine();
+    expect(() =>
+      migrateHistoryToEngine(h, { kind: MigrationPolicyKind.Clear }, () => {
+        rebindOwnedHistory(h, replacement, 'replace');
+        throw new Error('Compile failed after swap');
+      }),
+    ).toThrow('Compile failed after swap');
+
+    // Compiling the uncompiled replacement later produces compileRevision 1, matching first.
+    // Stale checkpoints from first must not be treated as valid for replacement.
+    replacement.compile({ a: { value: 100 } });
+    expect(h.depth()).toEqual({ undo: 0, redo: 0 });
+    expect(h.canUndo()).toBe(false);
+    expect(h.undo()).toBe(false);
+    expect(replacement.getBlackboard().get('a')).toEqual({ kind: 'value', value: 100 });
+
+    h.detach();
+    first.destroy();
+    replacement.destroy();
   });
 });

@@ -27,7 +27,7 @@ export const ENGINE_INTERNAL_HOST: typeof ENGINE_INTERNAL_HOST_BRAND = Symbol.fo
 export interface EngineLifecycleObserver {
   onCompile?(schema: Readonly<WtSchema>): void;
   onFieldCompiled?(path: string, field: WtField): void;
-  onFieldDeclared?(path: string, rowPrefix: string | undefined): void;
+  onFieldsDeclared?(affected: (path: string) => boolean): void;
   onFieldRemoved?(path: string): void;
   getValidationIndexedDependencies?(): Iterable<string>;
   captureNestedRollback?(): () => void;

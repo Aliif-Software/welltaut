@@ -71,8 +71,9 @@ export function WtInputField({
     setBlurredDraft(null);
   }
   const numeric = type === 'number';
-  const parsed = draft ? parseNumericDraft(draft.text, draftOptions) : null;
+  const parsed = numeric && draft ? parseNumericDraft(draft.text, draftOptions) : null;
   const hideIncomplete =
+    numeric &&
     draft &&
     parsed?.kind === 'incomplete' &&
     !showIncompleteDraftError &&

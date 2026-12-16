@@ -1,5 +1,10 @@
 import { HAS_RULE, SUBSCRIBE_DRAFTS, SUBSCRIBE_RESET } from '../adapter-internal';
 import { ErrorCode, ValidationRuleName } from '../constants';
+import {
+  normalizeWildcardPath,
+  ROW_FIELD_PATTERN,
+  ROW_INDEX_PATTERN,
+} from '../core/collection-template';
 import type { WtEngine } from '../core/engine';
 import {
   type EngineInternalHost,
@@ -9,7 +14,9 @@ import {
 import { WtProtocolError } from '../core/errors';
 import type { ChangeSet, WtField, WtSchema, EngineValue, EvalError } from '../core/model';
 import {
+  bindsValidationValue,
   canonicalizeItemDependencies,
+  indexedArrayBase,
   indexedDependencySource,
   isRuntimeScopedBinding,
 } from '../core/schema-validator';
@@ -285,13 +292,12 @@ export class WtValidation {
           this.hasPendingValidationChange = true;
         }
       },
-      onFieldDeclared: (declaredPath, rowPrefix) => {
+      onFieldsDeclared: (affected) => {
         // A scoped status can now resolve this field, even without a value or validators.
         this.hasPendingValidationChange = true;
         const schema = this.host.getReadonlySchema();
         for (const [path, rules] of this.validationRules) {
-          if (path === declaredPath || (rowPrefix !== undefined && !path.startsWith(rowPrefix)))
-            continue;
+          if (!affected(path)) continue;
           const field = schema[path];
           if (field && this.updateValidationDependenciesForField(path, field, schema, rules)) {
             this.pendingDirtyPaths.add(path);
@@ -318,7 +324,7 @@ export class WtValidation {
             this.collectAffectedValidationPaths(path, this.pendingDirtyPaths);
             continue;
           }
-          const targets = this.validationWildcardReverseDeps.get(path.replace(/\[\d+\]/g, '[*]'));
+          const targets = this.validationWildcardReverseDeps.get(normalizeWildcardPath(path));
           if (!targets) continue;
           for (const [target, patterns] of targets) {
             if (patterns.has(path)) this.pendingDirtyPaths.add(target);
@@ -486,7 +492,8 @@ export class WtValidation {
 
   /** Read live rule membership without cloning the schema or evaluating the field. */
   [HAS_RULE](path: string, name: string): boolean {
-    return this.validationRules.get(path)?.some((rule) => rule.rule.trim() === name) ?? false;
+    const key = name.trim();
+    return this.validationRules.get(path)?.some((rule) => rule.rule.trim() === key) ?? false;
   }
 
   validateField(path: string): ValidationResult {
@@ -698,7 +705,7 @@ export class WtValidation {
   }
 
   private issueLocation(path: string): ValidationIssueLocation {
-    const match = /^(.*)\[(0|[1-9]\d*)\](?:\.|$)/.exec(path);
+    const match = ROW_FIELD_PATTERN.exec(path);
     const rowKey =
       match?.[1] && match[2] !== undefined
         ? this.engine.getCollectionRowKey(match[1], Number(match[2]))
@@ -1127,18 +1134,17 @@ export class WtValidation {
     schema: Readonly<WtSchema>,
     rules: readonly ValidationRule[],
   ): boolean {
-    const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-    const siblingValuePath = itemMatch?.[1] !== undefined ? `${itemMatch[1]}.value` : undefined;
-    const hasSiblingValue =
-      siblingValuePath !== undefined && Object.hasOwn(schema, siblingValuePath);
-    const hasLiteralValueField = hasSiblingValue
-      ? path !== siblingValuePath
-      : Object.hasOwn(schema, 'value') && path !== 'value';
+    const bindValueAlias = bindsValidationValue(path, schema);
     const rawDeps: string[] = [];
     for (const rule of rules) {
       if (!rule.rawDependencies) continue;
       for (const dep of rule.rawDependencies) {
-        if ((dep === 'value' && !hasLiteralValueField) || isRuntimeScopedBinding(dep)) continue;
+        if (
+          ((dep === 'value' || indexedArrayBase(dep) === 'value') && bindValueAlias) ||
+          isRuntimeScopedBinding(dep)
+        ) {
+          continue;
+        }
         rawDeps.push(dep);
       }
     }
@@ -1182,7 +1188,7 @@ export class WtValidation {
 
   private addValidationReverseDep(targetPath: string, dep: string): void {
     if (dep.includes('[*]')) {
-      const normalized = dep.replace(/\[\d+\]/g, '[*]');
+      const normalized = normalizeWildcardPath(dep);
       let targets = this.validationWildcardReverseDeps.get(normalized);
       if (!targets) {
         targets = new Map();
@@ -1212,7 +1218,7 @@ export class WtValidation {
     for (const dependency of tracked) {
       const wildcard = dependency.includes('[*]');
       const index = wildcard ? this.validationWildcardReverseDeps : this.validationReverseDeps;
-      const key = wildcard ? dependency.replace(/\[\d+\]/g, '[*]') : dependency;
+      const key = wildcard ? normalizeWildcardPath(dependency) : dependency;
       const targets = index.get(key);
       if (targets?.delete(targetPath) && targets.size === 0) index.delete(key);
     }
@@ -1245,12 +1251,15 @@ export class WtValidation {
       }
     };
 
-    matchWildcardBucket(candidatePath.replace(/\[\d+\]/g, '[*]'), candidatePath);
+    matchWildcardBucket(normalizeWildcardPath(candidatePath), candidatePath);
 
-    for (const match of candidatePath.matchAll(/\[\d+\]/g)) {
+    for (const match of candidatePath.matchAll(ROW_INDEX_PATTERN)) {
       if (match.index === undefined) continue;
       const rawPrefix = candidatePath.slice(0, match.index + match[0].length);
-      matchWildcardBucket(rawPrefix.replace(/\[\d+\]/g, '[*]'), rawPrefix);
+      matchWildcardBucket(
+        normalizeWildcardPath(candidatePath.slice(0, match.index)) + '[*]',
+        rawPrefix,
+      );
     }
   }
 

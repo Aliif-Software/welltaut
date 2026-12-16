@@ -114,6 +114,10 @@ describe('Phase 1 hardening: graph & transaction integrity', () => {
     ['DE89370400440532013000', String.raw`^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$`],
     ['name@example.org', String.raw`^\w+@\w+\.\w+$`],
     ['abc-12', '^[a-z]+-[0-9]+$'],
+    ['A-1', '^([A-Z]){1,2}-([0-9]){1,2}$'],
+    ['AA-AB', '^[A-Z]+-[A-Z]+$'],
+    ['AA-AB', '^[A-Z]+(?:-|/)[A-Z]+$'],
+    ['ABC123', String.raw`^(?:[A-Z])+(\d)+$`],
     ['abc12', '^[a-z]+[0-9]+$'],
     ['AB1234', String.raw`^[A-Z]{1,3}\d{1,4}$`],
     ['-12.34', String.raw`^[+-]?\d+(\.\d+)?$`],
@@ -193,6 +197,10 @@ describe('Phase 1 hardening: graph & transaction integrity', () => {
     '(a+)?a+b',
     'a+(?:)a+(?:)a+$',
     'a+b?a+b?a+$',
+    'a+aa+$',
+    '[A-Z]+AB[A-Z]+$',
+    '[A-Z]+(?:A)[A-Z]+$',
+    '[A-Z]+(?:-|A)[A-Z]+$',
     'a+(?:(?=a)a+)(?:(?=a)a+)$',
     '[a-z]+[a-z0-9]+[a-z0-9_]+$',
     'a+(b|)a+$',
@@ -227,6 +235,7 @@ describe('Phase 1 hardening: graph & transaction integrity', () => {
     `${'a{0,100}'.repeat(10)}$`,
     'a{1,100}.a{1,100}.a{1,100}.a{1,100}$',
     '(ab){1,10}(ab){1,10}$',
+    '^([A-Z])+([A-F])+$',
   ])('rejects overlapping wildcard repeats in %s', (pattern) => {
     const engine = new WtEngine();
     engine.compile({

@@ -1,4 +1,5 @@
 import { AstNodeType, ErrorCode } from '../constants';
+import { normalizeWildcardPath } from '../core/collection-template';
 import { WtProtocolError } from '../core/errors';
 import { ASTNode } from '../parser/ast';
 
@@ -19,7 +20,7 @@ export interface IDependencyGraph {
 export function wildcardPatternToRegex(wildcardPath: string): RegExp {
   const escaped = wildcardPath
     .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\\\[\\\*\\\]/g, '\\[\\d+\\]');
+    .replace(/\\\[\\\*\\\]/g, '\\[(?:0|[1-9]\\d*)\\]');
   return new RegExp(`^${escaped}$`);
 }
 
@@ -116,7 +117,7 @@ export class DependencyGraph implements IDependencyGraph {
       for (const [wildcardPath, concretePaths] of buckets) {
         if (
           wildcardPath.startsWith(prefix) ||
-          wildcardPath.replace(/\[\d+\]/g, '[*]').startsWith(prefix)
+          normalizeWildcardPath(wildcardPath).startsWith(prefix)
         ) {
           for (const concretePath of concretePaths) {
             this.removeDynamicReverseEdge(concretePath, target);
@@ -197,7 +198,7 @@ export class DependencyGraph implements IDependencyGraph {
     }
 
     if (path.includes('[')) {
-      const normalized = path.replace(/\[\d+\]/g, '[*]');
+      const normalized = normalizeWildcardPath(path);
       if (normalized !== path) {
         const wildcardTargets = this.staticReverseEdges.get(normalized);
         if (wildcardTargets) {
@@ -312,7 +313,7 @@ export class DependencyGraph implements IDependencyGraph {
 
     for (const dep of staticDeps) {
       if (!dep.includes('[*]')) continue;
-      const normalized = dep.replace(/\[\d+\]/g, '[*]');
+      const normalized = normalizeWildcardPath(dep);
       const concretePaths = wildcardConcretePaths.get(normalized);
       if (!concretePaths || concretePaths.size === 0) continue;
       const matcher = normalized === dep ? null : wildcardPatternToRegex(dep);
@@ -481,7 +482,7 @@ export class DependencyGraph implements IDependencyGraph {
       this.staticReverseEdges.set(dep, targets);
       if (dep.includes('[')) this.indexedDependencies.add(dep);
       if (dep.includes('[*]')) {
-        const normalized = dep.replace(/\[\d+\]/g, '[*]');
+        const normalized = normalizeWildcardPath(dep);
         if (normalized !== dep) {
           let partials = this.partialWildcardKeys.get(normalized);
           if (!partials) {
@@ -503,7 +504,7 @@ export class DependencyGraph implements IDependencyGraph {
       this.staticReverseEdges.delete(dep);
       this.indexedDependencies.delete(dep);
       if (dep.includes('[*]')) {
-        const normalized = dep.replace(/\[\d+\]/g, '[*]');
+        const normalized = normalizeWildcardPath(dep);
         if (normalized !== dep) {
           const partials = this.partialWildcardKeys.get(normalized);
           if (partials) {

@@ -9,6 +9,14 @@ import {
 } from '../constants';
 import { extractDependencies } from '../graph/dependency-graph';
 import type { Parser } from '../parser/parser';
+import {
+  INDEX_SEGMENT_SEPARATOR,
+  ROW_FIELD_PATTERN,
+  TEMPLATE_INDEX_PATTERN,
+  itemPrefixForPath,
+  normalizeWildcardPath,
+  rowIndices,
+} from './collection-template';
 import { WtProtocolError } from './errors';
 import {
   type ActionCommand,
@@ -37,7 +45,7 @@ export function invalidRowIndexBinding(dep: string, path: string): boolean {
   const parent = PARENT_DEPENDENCY.exec(dep);
   if (dep !== '$index' && dep !== '$item.index' && parent?.[2] !== 'index') return false;
   const level = parent ? Number(parent[1] ?? 1) : 0;
-  const depth = path.match(/\[(?:\*|\d+)\](?=\.)/g)?.length ?? 0;
+  const depth = path.match(TEMPLATE_INDEX_PATTERN)?.length ?? 0;
   return depth <= level;
 }
 
@@ -79,6 +87,16 @@ export function isRuntimeScopedBinding(dep: string): boolean {
     dep.startsWith('$item.') ||
     (dep.startsWith('$parent') && PARENT_DEPENDENCY.exec(dep)?.[2] === 'index')
   );
+}
+
+/** An explicit sibling or root field named value takes precedence over the validation alias. */
+export function bindsValidationValue(path: string, schema: Readonly<WtSchema>): boolean {
+  const row = path.includes('[') ? ROW_FIELD_PATTERN.exec(path) : null;
+  if (row) {
+    const sibling = `${row[0]}value`;
+    if (Object.hasOwn(schema, sibling)) return path === sibling;
+  }
+  return path === 'value' || !Object.hasOwn(schema, 'value');
 }
 
 /** Resolve a single raw AST dependency relative to an owning concrete path. */
@@ -124,17 +142,15 @@ export function canonicalizeItemDependencies(
   dependencies: string[],
   schema?: Readonly<WtSchema>,
 ): string[] {
-  const indices = [...path.matchAll(/\[(\d+)\]/g)];
-  const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-  const itemPrefix = itemMatch?.[1];
+  const indices = rowIndices(path);
+  const itemPrefix = itemPrefixForPath(path, indices);
 
   return dependencies
     .filter((dep) => !isRuntimeScopedBinding(dep))
     .map((dep) => canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema));
 }
 
-const COLLECTION_SEGMENT_SPLIT_REGEX = /\[(?:\*|\d+)\]\./;
-const TRAILING_COLLECTION_INDEX_REGEX = /^(.+)\[(?:\*|\d+)\]$/;
+const TRAILING_COLLECTION_INDEX_REGEX = /^(.+)\[(?:\*|0|[1-9]\d*)\]$/;
 const TRAILING_ARRAY_INDICES_REGEX = /(?:\[\d+\])+$/;
 
 /** The field that holds an indexed array value, with collection row indices intact. */
@@ -158,7 +174,7 @@ export function resolveDependencyInSchema(dep: string, schema: Readonly<WtSchema
   if (Object.hasOwn(schema, dep)) return true;
   if (resolvesArrayElement(dep, schema)) return true;
 
-  const segments = dep.split(COLLECTION_SEGMENT_SPLIT_REGEX);
+  const segments = dep.split(INDEX_SEGMENT_SEPARATOR);
   if (segments.some((segment) => segment.length === 0)) {
     return false;
   }
@@ -225,7 +241,7 @@ function validateFieldExpressionsSyntax(path: string, field: WtField, parser: Pa
       );
     }
   }
-  if (field.visibility?.rule !== undefined && field.visibility.rule.trim() !== '') {
+  if (field.visibility?.rule !== undefined) {
     const parsed = parser.parse(field.visibility.rule);
     if (!parsed.ok) {
       throw new WtProtocolError(
@@ -251,6 +267,15 @@ function validateFieldExpressionsSyntax(path: string, field: WtField, parser: Pa
 
 function validateFieldStructure(path: string, field: WtField, parser: Parser): void {
   validateScopedBindings(path, field, parser);
+  if (
+    field.visibility &&
+    (typeof field.visibility.rule !== 'string' || field.visibility.rule.trim() === '')
+  ) {
+    throw new WtProtocolError(
+      ErrorCode.CompileInvalidSyntax,
+      `COMPILE_INVALID_SYNTAX: Empty visibility rule at path "${path}"`,
+    );
+  }
   if (hasForbiddenProtoSegment(path)) {
     throw new WtProtocolError(
       ErrorCode.CompileInvalidMetadata,
@@ -303,14 +328,13 @@ export function validateSchemaDefinition(
         );
       }
       if (allowUnresolvedDependencies) continue;
-      const indices = [...path.matchAll(/\[(\d+)\]/g)];
-      const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-      const itemPrefix = itemMatch?.[1];
+      const indices = rowIndices(path);
+      const itemPrefix = itemPrefixForPath(path, indices);
       const deps = extractDependencies(parseResult.node);
       for (const dep of deps) {
         if (isRuntimeScopedBinding(dep)) continue;
         const resolvedDep = canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema);
-        const normalizedDep = resolvedDep.replace(/\[\d+\]/g, '[*]');
+        const normalizedDep = normalizeWildcardPath(resolvedDep);
         if (
           !fieldPaths.has(resolvedDep) &&
           !fieldPaths.has(normalizedDep) &&

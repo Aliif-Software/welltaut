@@ -13,8 +13,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormRoot } from '@angular/forms/signals';
-import { type ValidationSummary, ValidationRuleName } from '@welltaut/core';
-import type { Subscription } from 'rxjs';
+import { type ValidationSummary, ValidationRuleName, type WtValidation } from '@welltaut/core';
 
 import { WtDraftErrorKind } from '../constants';
 import { NgWtField, NgWtSchema } from '../schema-transform';
@@ -86,7 +85,8 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
   private lastEmittedValue: WtFormModel | undefined;
   private lastEmittedStatus: WtFormStatus | undefined;
   private unsubModelSync: (() => void) | null = null;
-  private validationSub: Subscription | null = null;
+  private observedValidation: WtValidation | null = null;
+  private unsubStatus: (() => void) | null = null;
   private submitting = false;
   private destroyed = false;
 
@@ -123,22 +123,34 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
     this.destroyed = true;
     this.unsubModelSync?.();
     this.unsubModelSync = null;
-    this.validationSub?.unsubscribe();
-    this.validationSub = null;
+    this.unsubStatus?.();
+    this.unsubStatus = null;
+    this.observedValidation = null;
   }
 
   private ensureSubscriptions(): void {
     if (!this.unsubModelSync) {
       this.unsubModelSync = this.formService.onModelSync(() => {
+        this.observeValidationStatus();
         this.emitFormChanges();
       });
     }
-    if (!this.validationSub) {
-      this.validationSub = this.engineService.validations$.subscribe(() => {
-        if (this.formService.isSyncingModel()) return;
+    this.observeValidationStatus();
+  }
+
+  private observeValidationStatus(): void {
+    const validation = this.engineService.getValidation();
+    if (validation === this.observedValidation) return;
+    this.unsubStatus?.();
+    this.observedValidation = validation;
+    this.unsubStatus =
+      validation?.subscribeToValidationStatus(() => {
+        // A pending check can start without changing validation results. Ignore
+        // teardown of an old engine and let in-progress model sync emit at the end.
+        if (validation !== this.engineService.getValidation() || this.formService.isSyncingModel())
+          return;
         this.emitFormChanges();
-      });
-    }
+      }) ?? null;
   }
 
   private syncSchema(): void {

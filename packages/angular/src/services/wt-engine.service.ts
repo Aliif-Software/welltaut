@@ -298,23 +298,38 @@ export class WtEngineService implements OnDestroy {
     // their lifecycle intact (atomic compile rollback on failure, no inverted onDestroy()).
     if (this.engine && this.validation && callEngineOptions === undefined) {
       let nextUiSchema: Readonly<AuthoringSchema> | undefined;
+      let coreSchema: WtSchema;
+      let nextOptions: CompileOptions | undefined;
       if (isAuthoringSchema(schema)) {
         const result = new SchemaTransform(compileOptions).transform(schema);
         nextUiSchema = freezeSchemaSnapshot(result.uiSchema);
-        this.engine.compile(result.coreSchema, {
+        coreSchema = result.coreSchema;
+        nextOptions = {
           ...compileOptions,
           schemaVersion: compileOptions.schemaVersion ?? result.schemaVersion,
-        });
+        };
       } else {
         nextUiSchema = undefined;
-        this.engine.compile(schema, options ? compileOptions : undefined);
+        coreSchema = schema;
+        nextOptions = options ? compileOptions : undefined;
       }
-      this.draftSignals.clear();
-      this.rowKeySignals.clear();
+      const prevUiSchema = this.uiSchema;
+      const prevCompiledSourceSchema = this.compiledSourceSchema;
       this.cachedSchema = null;
       this.cachedSchemaRevision = -1;
       this.uiSchema = nextUiSchema;
       this.compiledSourceSchema = schema;
+      try {
+        this.engine.compile(coreSchema, nextOptions);
+      } catch (error) {
+        this.uiSchema = prevUiSchema;
+        this.compiledSourceSchema = prevCompiledSourceSchema;
+        this.cachedSchema = null;
+        this.cachedSchemaRevision = -1;
+        throw error;
+      }
+      this.draftSignals.clear();
+      this.rowKeySignals.clear();
       this.publishCompiledState(this.validation);
       return;
     }

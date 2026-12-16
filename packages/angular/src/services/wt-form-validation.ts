@@ -9,7 +9,6 @@ import {
 import { WtFieldType } from '../constants';
 import type { NgWtField } from '../schema-transform';
 import { decimalModelValue, decodeOptionDomValue } from './wt-form-model';
-import type { WtFormValue } from './wt-form.types';
 
 interface ValidationRuleSpec {
   rule: string;
@@ -25,7 +24,7 @@ export interface WtValidationDeps {
   resolveField(path: string): NgWtField | undefined;
   getCoreField(path: string): Readonly<WtField> | undefined;
   isDecimalInput?(path: string): boolean;
-  validateFieldValue(path: string, value: EngineValue): ValidationResult;
+  validateField(path: string): ValidationResult | undefined;
   toNumberOrNull(value: unknown): number | null;
   getAsyncErrors?(path: string): readonly string[];
 }
@@ -50,26 +49,19 @@ export class WtFormValidation {
     return field?.validations ?? [];
   }
 
-  evaluateFieldErrors(
-    path: string,
-    rawValue: WtFormValue,
-  ): ValidationError.WithoutFieldTree[] | undefined {
+  evaluateFieldErrors(path: string): ValidationError.WithoutFieldTree[] | undefined {
     if (!this.deps.isCompiled()) return undefined;
     const validations = this.getValidationsForPath(path);
     const asyncMessages = this.deps.getAsyncErrors?.(path) ?? [];
     if (validations.length === 0 && asyncMessages.length === 0) return undefined;
 
     const errors: ValidationError.WithoutFieldTree[] = [];
-    let coreResult: ValidationResult | undefined;
-    const getCoreResult = (): ValidationResult => {
-      if (coreResult === undefined) {
-        coreResult = this.deps.validateFieldValue(path, this.coerceEngineValue(path, rawValue));
+    // A missing value and an explicitly cleared input can look identical in a control.
+    const result = validations.length ? this.deps.validateField(path) : undefined;
+    if (result) {
+      for (const issue of result.errors) {
+        errors.push(...this.toSignalFormErrors(issue));
       }
-      return coreResult;
-    };
-
-    for (const validation of validations) {
-      errors.push(...this.evaluateSingleRule(validation, getCoreResult));
     }
     for (const message of asyncMessages) {
       errors.push({ kind: 'wtAsync', message });
@@ -78,15 +70,15 @@ export class WtFormValidation {
   }
 
   coerceEngineValue(path: string, value: unknown): EngineValue {
+    if (value === null || value === undefined) return null;
     const field = this.deps.resolveField(path);
     if (this.deps.isDecimalInput?.(path)) {
       if (field?.type === WtFieldType.Select || field?.type === WtFieldType.Radio) {
-        if (value === '' || value == null) return null;
+        if (value === '') return null;
         return decimalModelValue(decodeOptionDomValue(value, field.ui?.options));
       }
       return decimalModelValue(value);
     }
-    if (value === undefined) return null;
     if (Array.isArray(value)) return value as EngineValue;
     if (field?.type === WtFieldType.Number) {
       return this.deps.toNumberOrNull(value);
@@ -97,40 +89,27 @@ export class WtFormValidation {
     if (field?.type === WtFieldType.Select || field?.type === WtFieldType.Radio) {
       return decodeOptionDomValue(value, field.ui?.options);
     }
-    if (
-      value === null ||
-      typeof value === 'string' ||
-      typeof value === 'number' ||
-      typeof value === 'boolean'
-    ) {
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
       return value;
     }
     return String(value);
   }
 
-  private evaluateSingleRule(
-    validation: ValidationRuleSpec,
-    getCoreResult: () => ValidationResult,
-  ): ValidationError.WithoutFieldTree[] {
-    if ((validation.severity ?? 'error') === 'warning') return [];
-
-    const rule = validation.rule.trim();
-    const result = getCoreResult();
-    const isViolated = result.errors.some((e) => e.rule.trim() === rule);
-    if (!isViolated) return [];
-
+  private toSignalFormErrors(issue: {
+    readonly rule: string;
+    readonly message: string;
+  }): ValidationError.WithoutFieldTree[] {
+    const rule = issue.rule.trim();
     if (rule === ValidationRuleName.Required || rule === ValidationRuleName.RequiredTrue) {
-      return [requiredError({ message: validation.message })];
+      return [requiredError({ message: issue.message })];
     }
     if (rule === ValidationRuleName.Email) {
-      return [emailError({ message: validation.message })];
+      return [emailError({ message: issue.message })];
     }
 
-    const errors: ValidationError.WithoutFieldTree[] = [
-      { kind: 'wt', message: validation.message },
-    ];
+    const errors: ValidationError.WithoutFieldTree[] = [{ kind: 'wt', message: issue.message }];
     if (STRICT_RANGE_PATTERN.test(rule)) {
-      errors.push({ kind: 'wtRange', message: validation.message });
+      errors.push({ kind: 'wtRange', message: issue.message });
     }
     return errors;
   }

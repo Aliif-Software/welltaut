@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { CommandType, ErrorCode } from '../src/constants';
+import { CollectionRowRegistry } from '../src/core/collection-runtime';
 import { WtEngine } from '../src/core/engine';
 import { HiddenValueBehavior } from '../src/core/model';
 import {
@@ -14,6 +15,289 @@ import {
 import { WtValidation } from '../src/validation/wt-validation';
 
 describe('state-io helpers', () => {
+  it('patches template and ad-hoc fields under a literal collection sharing its prefix', () => {
+    const engine = new WtEngine();
+    const collection = 'rates[USD].items';
+    const price = `${collection}[0].price`;
+    const note = `${collection}[0].note`;
+    engine.compile({
+      rates: { collection: { itemSchema: { amount: {} } } },
+      [collection]: { collection: { itemSchema: { price: { value: 3 }, units: { value: 2 } } } },
+    });
+    engine.dispatch({ type: CommandType.PatchMetadata, path: price, payload: { value: 12 } });
+    const key = engine.getCollectionRowKey(collection, 0);
+    expect(key).toBeDefined();
+    engine.dispatch({ type: CommandType.PatchMetadata, path: note, payload: { value: 'saved' } });
+    expect(engine.exportState().values).toEqual({
+      [price]: 12,
+      [note]: 'saved',
+      [`${collection}[0].units`]: 2,
+    });
+    expect(engine.getCollectionRows(collection)).toEqual([{ index: 0, key }]);
+    expect(engine.getCollectionRows('rates')).toEqual([]);
+    for (const path of ['rates[EUR].items[0].price', 'rates[USD].items[01].note']) {
+      expect(() =>
+        engine.dispatch({ type: CommandType.PatchMetadata, path, payload: { value: 1 } }),
+      ).toThrow(expect.objectContaining({ code: ErrorCode.CollectionLimitExceeded }));
+    }
+    engine.removeItem(collection, 0);
+    expect(engine.exportState().values).toEqual({});
+    engine.destroy();
+  });
+
+  it.each([false, true])(
+    'keeps standalone indexed status independent of row keys (declared %s)',
+    (declared) => {
+      const engine = new WtEngine();
+      const validation = new WtValidation(engine);
+      const path = 'items[0]';
+      engine.compile({
+        items: { collection: { itemSchema: { price: { value: 1 } } } },
+        ...(declared ? { [path]: { rule: '1 / 0' } } : {}),
+      });
+      engine.appendItem('items');
+      expect(engine.getCollectionRowKey('items', 0)).toBeDefined();
+      const { issues } = validation.getValidationStatus([path]);
+      expect(issues).toHaveLength(1);
+      expect(issues[0]).toMatchObject({ path, kind: declared ? 'evaluation' : 'unavailable' });
+      expect(issues[0]).not.toHaveProperty('rowKey');
+      engine.destroy();
+    },
+  );
+
+  it.each([false, true])(
+    'removes ad-hoc terminal indices with their parent row (import %s)',
+    (restore) => {
+      const engine = new WtEngine();
+      const items = { collection: { itemSchema: { price: { value: 1 } } } };
+      engine.compile({ orders: { collection: { itemSchema: { items } } } });
+      engine.appendItem('orders');
+      engine.appendItem('orders[0].items');
+      const path = 'orders[0].items[0]';
+      engine.dispatch({ type: CommandType.PatchMetadata, path, payload: { value: 'note' } });
+      if (restore) engine.importState(engine.exportState());
+      expect(engine.exportState().values[path]).toBe('note');
+      engine.removeItem('orders[0].items', 0);
+      expect(engine.exportState().values[path]).toBe('note');
+      expect(engine.removeItem('orders', 0).deletedPaths).toContain(path);
+      expect(engine.getSchema()[path]).toBeUndefined();
+      expect(engine.getBlackboard().get(path)).toBeUndefined();
+      engine.destroy();
+    },
+  );
+
+  it('reconciles ad-hoc fields only under canonical row prefixes', () => {
+    const rows = new CollectionRowRegistry();
+    rows.reconcileAll({
+      items: { collection: { itemSchema: { price: {} } } },
+      'items[01].note': { value: 'literal' },
+      'items[1].note': { value: 'row' },
+    });
+    expect(rows.hasAdHocPatchedPaths('items[01].')).toBe(false);
+    expect(rows.hasAdHocPatchedPaths('items[1].')).toBe(true);
+  });
+
+  it('ignores an entire malformed nested path before inferring rows from values or errors', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      groups: {
+        collection: {
+          itemSchema: {
+            rate: { value: 100 },
+            items: { collection: { itemSchema: { price: {} } } },
+          },
+        },
+      },
+      total: { rule: 'SUM(groups[*].rate)' },
+    });
+    const before = engine.exportState();
+    engine.importState({
+      version: 1,
+      values: { '[0].price': 4, 'groups[0].[1].price': 5 },
+      errors: {},
+    });
+    expect(engine.getCollectionRows('groups')).toEqual([]);
+    expect(engine.exportState()).toEqual(before);
+    engine.importState({
+      version: 1,
+      values: {
+        'groups[0].items[*].price': 5,
+        'groups[1].items[01].price': 6,
+        'groups[2].items[-1].price': 7,
+        'groups[4].items[*]': 8,
+        'groups[5].items[01]': 9,
+        'groups[6].items[1x': 10,
+        'groups[7].items[0].': 11,
+        'groups[8]..items[1].price': 12,
+        'groups[9].items[1]..price': 13,
+        'groups[10].items[1].price.': 14,
+        '.groups[11].items[1].price': 15,
+      },
+      errors: {
+        'groups[3].items[bad].price': { code: ErrorCode.EvalTypeMismatch, message: 'old' },
+      },
+    });
+    expect(engine.exportState()).toEqual(before);
+    expect(engine.getCollectionRows('groups')).toEqual([]);
+    engine.importState({ version: 1, values: { 'groups[4].items[3].price': 9 }, errors: {} });
+    expect(engine.exportState().values).toEqual({
+      'groups[4].rate': 100,
+      'groups[4].items[3].price': 9,
+      total: 100,
+    });
+    engine.destroy();
+  });
+
+  it('restores missing template fields in a row already registered by metadata', () => {
+    const engine = new WtEngine({ maxCollectionRows: 1 });
+    engine.compile({
+      items: { collection: { itemSchema: { price: { value: 0 }, line: { rule: 'price * 2' } } } },
+      total: { rule: 'SUM(items[*].line)' },
+    });
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'items[4].note',
+      payload: { value: 'keep' },
+    });
+    const rowKeys = engine.exportCollectionRows();
+    engine.importState({ version: 1, values: { 'items[4].price': 12 }, errors: {}, rowKeys });
+    expect(engine.exportState().values).toEqual({
+      'items[4].price': 12,
+      'items[4].note': 'keep',
+      'items[4].line': 24,
+      total: 24,
+    });
+    expect(engine.exportCollectionRows()).toEqual(rowKeys);
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'items[4].line',
+      payload: { rule: 'price * 3' },
+    });
+    engine.importState({ version: 1, values: { 'items[4].price': 5 }, errors: {}, rowKeys });
+    expect(engine.exportState().values.total).toBe(15);
+    engine.destroy();
+  });
+
+  it('rebinds patched calculations, visibility and validation to a restored sibling', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const path = 'items[4].extra';
+    const price = 'items[4].price';
+    engine.compile({
+      price: { value: 100 },
+      items: { collection: { itemSchema: { price: { value: 12 } } } },
+    });
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path,
+      payload: {
+        rule: 'price * 3',
+        visibility: { rule: 'price > 0', onHide: HiddenValueBehavior.Preserve },
+        validations: [{ rule: 'price > 50', message: 'Price must exceed 50' }],
+      },
+    });
+    expect(engine.exportState().values[path]).toBe(300);
+    expect(validation.getValidationStatus().ready).toBe(true);
+    const rowKeys = engine.exportCollectionRows();
+    // The imported price matches the default, so no subsequent value change can repair the graph.
+    engine.importState({ version: 1, values: { price: 100, [price]: 12 }, errors: {}, rowKeys });
+    expect(engine.explain(path).dependencies).toEqual([price]);
+    expect(engine.exportState().values[path]).toBe(36);
+    expect(validation.getValidationStatus().ready).toBe(false);
+    engine.dispatch({ type: CommandType.SetValue, path: 'price', payload: 1 });
+    expect(engine.exportState().values[path]).toBe(36);
+    engine.dispatch({ type: CommandType.SetValue, path: price, payload: 60 });
+    expect(engine.exportState().values[path]).toBe(180);
+    expect(validation.getValidationStatus().ready).toBe(true);
+    engine.dispatch({ type: CommandType.SetValue, path: price, payload: 0 });
+    expect(engine.isFieldVisible(path)).toBe(false);
+    expect(engine.exportCollectionRows()).toEqual(rowKeys);
+    engine.destroy();
+  });
+
+  it('rebinds validation alone for every partial row restored in the same import', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      price: { value: 100 },
+      items: { collection: { itemSchema: { price: { value: 12 } } } },
+    });
+    const paths = ['items[1].extra', 'items[3].extra'];
+    for (const path of paths) {
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path,
+        payload: { validations: [{ rule: 'price > 50', message: 'Price must exceed 50' }] },
+      });
+    }
+    expect(validation.getValidationStatus().ready).toBe(true);
+    engine.importState(engine.exportState());
+    expect(Object.keys(validation.getValidationStatus().errorsByPath).sort()).toEqual(paths);
+    engine.dispatch({ type: CommandType.SetValue, path: 'items[3].price', payload: 60 });
+    expect(Object.keys(validation.getValidationStatus().errorsByPath)).toEqual(['items[1].extra']);
+    engine.destroy();
+  });
+
+  it('restores the original bindings if importing a missing sibling creates a cycle', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const path = 'items[0].extra';
+    engine.compile({
+      price: { value: 100 },
+      extra: { value: 5 },
+      items: { collection: { itemSchema: { price: { rule: 'extra + 1' } } } },
+    });
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path,
+      payload: {
+        rule: 'price * 3',
+        validations: [{ rule: 'price > 50', message: 'Price must exceed 50' }],
+      },
+    });
+    const before = engine.exportState();
+    expect(() => engine.importState(before)).toThrow(
+      expect.objectContaining({ code: ErrorCode.CompileCycleDetected }),
+    );
+    expect(engine.exportState()).toEqual(before);
+    expect(engine.explain(path).dependencies).toEqual(['price']);
+    engine.dispatch({ type: CommandType.SetValue, path: 'price', payload: 10 });
+    expect(engine.exportState().values[path]).toBe(30);
+    expect(validation.getValidationStatus().ready).toBe(false);
+    engine.destroy();
+  });
+
+  it('never attributes padded paths to a real row, including after key restoration and removal', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const path = 'items[01].total';
+    engine.compile({
+      items: { collection: { itemSchema: { price: {} } } },
+      [path]: { rule: '1 / 0' },
+      'items[01].note': {
+        value: '',
+        visibility: { rule: '1 / 0 > 0', onHide: HiddenValueBehavior.Preserve },
+      },
+    });
+    engine.importState({
+      ...engine.exportState(),
+      rowKeys: { items: [{ key: 'saved', index: 1 }] },
+    });
+    const check = () => {
+      expect(engine.exportState().errors[path]).toBeDefined();
+      expect(engine.exportState().errors[path]).not.toHaveProperty('rowKey');
+      expect(engine.getVisibilityError('items[01].note')).not.toHaveProperty('rowKey');
+      for (const issue of validation.getValidationStatus().issues) {
+        expect(issue).not.toHaveProperty('rowKey');
+        if (issue.kind === 'evaluation') expect(issue.error).not.toHaveProperty('rowKey');
+      }
+    };
+    check();
+    engine.removeItem('items', 1);
+    check();
+    engine.destroy();
+  });
+
   it('round-trips a declared bracketed field alongside rows of the same collection', () => {
     const engine = new WtEngine();
     engine.compile({

@@ -26,14 +26,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Custom `IWtEngine` implementations must implement `isComputedField` and
   `updateRuntimeCallbacks`. Use `WtValidation.registerValidators(entries)` to install
   multiple callbacks atomically.
+- Angular `WtFormService.getErrors()` now types errors with and without a `fieldTree`.
+  Check `error.fieldTree` before accessing the Signal Forms field.
+- Row indices require an existing scope. Use `$index` or `$item.index` inside a row,
+  `$parent.index` at depth two or deeper and `$parent2.index` at depth three or deeper.
+- Review `MATCH` patterns with optional atoms, optional groups or grouped alternatives.
+  Each branch allows up to 256 combinations and three variable repetitions with a
+  maximum above one. Patterns outside these limits produce `EVAL_INVALID_ARGUMENT`.
 
 ### Fixed
 
+- Compilation, metadata patches and lint reject out-of-scope row indices in calculations,
+  visibility and validation. Parent field reads can still reach the root.
+- Validator registration inside a batch publishes at commit. Equivalent replacements alone
+  leave subscribers and the status revision unchanged. Rollback retains the new callback.
+  Registrations made during preview apply after Core restores the committed state.
+- `MATCH` checks overlapping optional atoms and bounds chains of optional groups and
+  alternatives, including inside lookarounds. A bounded cache reuses compiled expressions
+  and rejections. Grouping a single character class preserves its overlap checks.
+- Compilation rejects blank visibility rules on root fields and collection templates.
+- Defaults, writes, imports and computed arrays normalize negative zero.
+- Nested container patches materialize missing parent rows and siblings while preserving edits.
+- Metadata patches accept template and ad-hoc fields under declared bracketed collection
+  names even when a shorter prefix is also a collection.
+- Legacy Decimal migration preserves declared bracketed names, including nested item
+  templates, and removes undeclared invalid row paths from values, errors and row keys.
+- Import preserves fields such as `rates[USD].amount` alongside the `rates` collection.
+  Only complete canonical indices with a collection name identify rows. Stray wildcard
+  paths no longer trigger collection limit errors or create phantom parents. Import
+  and migration ignore undeclared paths with empty dot segments.
+- Import fills missing template fields on partially registered rows and preserves concrete
+  metadata patches. Calculations, visibility and validation bind to the restored
+  siblings. Dependency cycles roll back the import.
+- Reconciliation excludes padded indices. Validation and evaluation
+  diagnostics no longer attach row keys to padded paths or standalone indexed names.
+- Angular `hasError()` and `getErrors()` report visibility failures on editable and computed
+  fields. The error clears when the rule recovers, even if the field stays hidden.
+- Angular history follows a replacement engine even when the recompile callback then throws.
+- React history retains both stacks and runtime declarations across Activity teardown.
+  Ordinary options replacements start a fresh baseline. Both React engine hooks observe
+  schema-only edits and history replay. Each compile advances the engine version once
+  across all subscribers.
+- React form submissions read the current snapshot and visibility after silent declarations,
+  undo and redo even when all fields have unmounted. Render props and custom renderers
+  also see current values, visibility and validation results when they remount.
+- Decimal built-ins retain exact arithmetic when the engine and function registry
+  come from different ESM and CommonJS entry points.
 - Strict precision checks now reject mixed numeric operands through chained arithmetic,
-  unary negation and ternary branches. `WtEngine` still promotes by default.
+  unary negation, conditional branches and value-preserving built-ins. Iterator
+  predicates and projections use the source precision for `$item`. `WtEngine` skips
+  redundant precision lookups and cache allocation under default promotion.
 - History migrations preserve undo and redo when a framework replaces its engine and
   resubscribes during recompilation. If the callback throws after the swap, adapters
-  can retry the migration before the next recorded edit.
+  can retry the migration before the next recorded edit. Swapping to an uncompiled
+  engine during a failing migration clears the stale compile revision.
+- `MATCH` rejects overlapping repeats separated by matching literal atoms or groups
+  and enforces the choice path limit across top-level alternations.
+- `Evaluator` rejects non-finite numbers inside arrays returned by custom functions,
+  evaluates operands and reports type mismatches for non-path wildcards, and accepts
+  only public `DecimalOptions` in its declaration signature.
+- Decimal `POWER` computes negative integer exponents without premature scale overflow
+  on terminating bases.
+- `WtProtocolError` and `DecimalError` support cross-format `instanceof` checks across
+  ESM and CommonJS bundles, and `DecimalError` sets `name` to `'DecimalError'`.
+- Published packages ship ESM `.d.mts` entry declarations with conditional `import` and
+  `require` types, omit broken `.d.ts.map` files, and declare Angular `typesVersions`
+  for subpath imports.
+- Transaction rollback restores `schemaRevision`, `hasValidationRule` trims rule names,
+  and validation rules bind `value` for indexed array expressions without double-prefixing
+  concrete paths.
+- Angular `<wt-collection>` delegates row defaults to Core, `<wt-form>` emits pending,
+  settled and disabled status changes, `WtFormService` stays disabled after engine
+  destruction, `WtFormValidation` surfaces blocking exceptions from warning rules, and
+  same-engine `WtEngineService.compile()` exposes updated UI schema metadata to compile
+  listeners and restores it on failure.
+- React `<WtField>` hides incomplete numeric drafts only on numeric inputs so text
+  field draft errors remain visible.
 
 ## Releases
 

@@ -50,20 +50,31 @@ type NumberCollection =
 
 function collectNumbers(args: readonly EngineValue[], operation: string): NumberCollection {
   const values: number[] = [];
-  const add = (value: EngineValue): boolean => {
-    if (value === null) return true;
-    if (typeof value !== 'number') return false;
+  const add = (value: EngineValue): EvalResult<EngineValue> | null => {
+    if (value === null) return null;
+    if (typeof value !== 'number') return typeMismatch(operation, value, 'number');
+    if (!Number.isFinite(value)) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalNumericOverflow,
+          message: `${operation} received a non-finite number`,
+        },
+      };
+    }
     values.push(value);
-    return true;
+    return null;
   };
   for (const arg of args) {
     if (Array.isArray(arg)) {
       for (const item of arg) {
-        if (!add(item)) return { kind: 'error', error: typeMismatch(operation, item, 'number') };
+        const error = add(item);
+        if (error !== null) return { kind: 'error', error };
       }
       continue;
     }
-    if (!add(arg)) return { kind: 'error', error: typeMismatch(operation, arg, 'number') };
+    const error = add(arg);
+    if (error !== null) return { kind: 'error', error };
   }
   return { kind: 'values', values };
 }
@@ -581,15 +592,26 @@ const MAX_MATCH_QUANTIFIER_BOUND = 100;
 const MAX_MATCH_VARIABLE_REPEATS_PER_BRANCH = 3;
 const MAX_MATCH_CHOICE_PATHS = 256;
 const MAX_MATCH_CACHE_ENTRIES = 256;
+const MAX_MATCH_BRIDGE_SETS = 16;
+
+interface EntryRepeat {
+  readonly atom: string;
+  readonly bridges: readonly string[];
+}
 
 interface RegexGroupFrame {
+  readonly contentStart: number;
   variableRepeats: number;
   peak: number;
   choices: number;
   priorChoices: number;
-  readonly firstRepeats: Set<string>;
+  readonly entryRepeats: EntryRepeat[];
   readonly lastRepeats: Set<string>;
+  readonly bridgedRepeats: Map<string, string[][]>;
   readonly priorBranchEnds: Set<string>;
+  readonly priorBranchBridged: Map<string, string[][]>;
+  entryBridges: string[];
+  passThroughBridges: string[][];
   nullable: boolean;
   priorNullable: boolean;
   hasQuantifier: boolean;
@@ -597,8 +619,9 @@ interface RegexGroupFrame {
   readonly isLookaround: boolean;
 }
 
-function regexGroup(isLookaround = false): RegexGroupFrame {
+function regexGroup(contentStart = 0, isLookaround = false): RegexGroupFrame {
   return {
+    contentStart,
     isLookaround,
     nullable: true,
     priorNullable: false,
@@ -608,9 +631,13 @@ function regexGroup(isLookaround = false): RegexGroupFrame {
     peak: 0,
     choices: 1,
     priorChoices: 0,
-    firstRepeats: new Set(),
+    entryRepeats: [],
     lastRepeats: new Set(),
+    bridgedRepeats: new Map(),
     priorBranchEnds: new Set(),
+    priorBranchBridged: new Map(),
+    entryBridges: [],
+    passThroughBridges: [],
   };
 }
 
@@ -619,26 +646,107 @@ function regexGroup(isLookaround = false): RegexGroupFrame {
 const UTF16_ALPHABET_SIZE = 0x10000;
 let matchAlphabet: string | undefined;
 
-function overlapsRepeat(left: ReadonlySet<string>, right: string): boolean {
-  for (const atom of left) {
-    if (atom === right || atom === '.' || right === '.') return true;
-    if (atom.length === 1 && right.length === 1) continue;
-    try {
-      if (atom.length === 1) {
-        if (new RegExp(right).test(atom)) return true;
-      } else if (right.length === 1) {
-        if (new RegExp(atom).test(right)) return true;
-      } else {
-        matchAlphabet ??= Array.from({ length: UTF16_ALPHABET_SIZE }, (_, i) =>
-          String.fromCharCode(i),
-        ).join('');
-        if (new RegExp(`(?=${atom})${right}`).test(matchAlphabet)) return true;
+function atomsOverlap(left: string, right: string): boolean {
+  if (left === right || left === '.' || right === '.') return true;
+  if (left.length === 1 && right.length === 1) return false;
+  try {
+    if (left.length === 1) return new RegExp(right).test(left);
+    if (right.length === 1) return new RegExp(left).test(right);
+    matchAlphabet ??= Array.from({ length: UTF16_ALPHABET_SIZE }, (_, i) =>
+      String.fromCharCode(i),
+    ).join('');
+    return new RegExp(`(?=${left})${right}`).test(matchAlphabet);
+  } catch {
+    return true;
+  }
+}
+
+function addBridgeSet(target: Map<string, string[][]>, rep: string, bridges: string[]): void {
+  const existing = target.get(rep);
+  if (!existing) {
+    target.set(rep, [bridges]);
+    return;
+  }
+  if (existing.length === 1 && existing[0]?.length === 0) return;
+  if (bridges.length === 0 || existing.length >= MAX_MATCH_BRIDGE_SETS) {
+    target.set(rep, [[]]);
+    return;
+  }
+  existing.push(bridges);
+}
+
+function mergeBridgeMaps(
+  target: Map<string, string[][]>,
+  source: ReadonlyMap<string, string[][]>,
+): void {
+  for (const [rep, sets] of source) {
+    for (const bridges of sets) {
+      addBridgeSet(target, rep, [...bridges]);
+    }
+  }
+}
+
+function unionBridgeAtoms(left: readonly string[], right: readonly string[]): string[] {
+  const merged = [...left];
+  for (const atom of right) {
+    if (!merged.includes(atom)) merged.push(atom);
+  }
+  return merged;
+}
+
+function advanceRepeatsAcross(
+  lastRepeats: ReadonlySet<string>,
+  bridgedRepeats: ReadonlyMap<string, string[][]>,
+  passBridges: readonly (readonly string[])[],
+): Map<string, string[][]> {
+  const next = new Map<string, string[][]>();
+  for (const step of passBridges) {
+    for (const [rep, existingSets] of bridgedRepeats) {
+      if (!step.every((atom) => atomsOverlap(rep, atom))) continue;
+      for (const existing of existingSets) {
+        addBridgeSet(next, rep, unionBridgeAtoms(existing, step));
       }
-    } catch {
+    }
+    for (const rep of lastRepeats) {
+      if (!step.every((atom) => atomsOverlap(rep, atom))) continue;
+      addBridgeSet(next, rep, [...step]);
+    }
+  }
+  return next;
+}
+
+function conflictsWithActiveRepeats(
+  frame: RegexGroupFrame,
+  atom: string,
+  bridges: readonly string[],
+): boolean {
+  for (const rep of frame.lastRepeats) {
+    if (
+      atomsOverlap(rep, atom) &&
+      bridges.every((bridge) => atomsOverlap(rep, bridge) && atomsOverlap(bridge, atom))
+    ) {
+      return true;
+    }
+  }
+  for (const [rep, bridgeSets] of frame.bridgedRepeats) {
+    if (!atomsOverlap(rep, atom)) continue;
+    if (!bridges.every((bridge) => atomsOverlap(rep, bridge) && atomsOverlap(bridge, atom))) {
+      continue;
+    }
+    if (bridgeSets.some((existing) => existing.every((bridge) => atomsOverlap(bridge, atom)))) {
       return true;
     }
   }
   return false;
+}
+
+function recordPassThroughBridge(frame: RegexGroupFrame, bridges: readonly string[]): void {
+  if (frame.passThroughBridges.length === 1 && frame.passThroughBridges[0]?.length === 0) return;
+  if (bridges.length === 0 || frame.passThroughBridges.length >= MAX_MATCH_BRIDGE_SETS) {
+    frame.passThroughBridges = [[]];
+    return;
+  }
+  frame.passThroughBridges.push([...bridges]);
 }
 
 function recordRepeat(
@@ -647,17 +755,24 @@ function recordRepeat(
   nullable: boolean,
   repeating: boolean,
 ): boolean {
-  if (frame.nullable) frame.firstRepeats.add(atom);
   if (repeating) frame.variableRepeats += 1;
   else frame.choices *= 2;
   if (
     frame.variableRepeats > MAX_MATCH_VARIABLE_REPEATS_PER_BRANCH ||
-    frame.choices > MAX_MATCH_CHOICE_PATHS ||
-    overlapsRepeat(frame.lastRepeats, atom)
+    frame.priorChoices + frame.choices > MAX_MATCH_CHOICE_PATHS ||
+    conflictsWithActiveRepeats(frame, atom, [])
   ) {
     return false;
   }
-  if (!nullable) frame.lastRepeats.clear();
+  frame.entryRepeats.push({ atom, bridges: [...frame.entryBridges] });
+  if (!nullable) {
+    // conflictsWithActiveRepeats already proved atom is disjoint from frame.lastRepeats.
+    const advanced = advanceRepeatsAcross(new Set(), frame.bridgedRepeats, [[atom]]);
+    frame.lastRepeats.clear();
+    frame.bridgedRepeats.clear();
+    mergeBridgeMaps(frame.bridgedRepeats, advanced);
+    if (!frame.entryBridges.includes(atom)) frame.entryBridges.push(atom);
+  }
   frame.lastRepeats.add(atom);
   frame.nullable &&= nullable;
   return true;
@@ -800,19 +915,24 @@ function isSafeRegexPattern(pattern: string): boolean {
           return false;
         }
       }
-      stack.push(regexGroup(isLookaround));
+      stack.push(regexGroup(i + 1, isLookaround));
       continue;
     }
     if (ch === '|') {
       frame.hasAlternation = true;
       frame.priorChoices += frame.choices;
       frame.choices = 1;
+      if (frame.priorChoices + frame.choices > MAX_MATCH_CHOICE_PATHS) return false;
       frame.peak = Math.max(frame.peak, frame.variableRepeats);
       frame.variableRepeats = 0;
       frame.priorNullable ||= frame.nullable;
       frame.nullable = true;
+      recordPassThroughBridge(frame, frame.entryBridges);
+      frame.entryBridges = [];
       for (const last of frame.lastRepeats) frame.priorBranchEnds.add(last);
       frame.lastRepeats.clear();
+      mergeBridgeMaps(frame.priorBranchBridged, frame.bridgedRepeats);
+      frame.bridgedRepeats.clear();
       continue;
     }
     if (ch === ')') {
@@ -826,7 +946,7 @@ function isSafeRegexPattern(pattern: string): boolean {
       // and include the skip path for an optional group.
       const optional = quant?.variable && !quant.repeating;
       parent.choices *= closed.priorChoices + closed.choices + (optional ? 1 : 0);
-      if (parent.choices > MAX_MATCH_CHOICE_PATHS) return false;
+      if (parent.priorChoices + parent.choices > MAX_MATCH_CHOICE_PATHS) return false;
       parent.variableRepeats += Math.max(closed.peak, closed.variableRepeats);
       if (parent.variableRepeats > MAX_MATCH_VARIABLE_REPEATS_PER_BRANCH) return false;
       parent.hasQuantifier ||= closed.hasQuantifier || Boolean(quant?.repeating || quant?.variable);
@@ -834,16 +954,55 @@ function isSafeRegexPattern(pattern: string): boolean {
       const nullable =
         closed.isLookaround || closed.nullable || closed.priorNullable || Boolean(quant?.nullable);
       if (quant?.variableRepeat) {
-        // A repeated group can contain multiple characters. Conservatively assume overlap.
-        if (!recordRepeat(parent, '.', nullable, true)) return false;
+        // Only a group containing exactly one parsed atom has the same overlap as that atom.
+        const first = closed.entryBridges[0];
+        const atom = first?.length === i - closed.contentStart ? first : '.';
+        if (!recordRepeat(parent, atom, nullable, true)) return false;
       } else {
-        for (const first of closed.firstRepeats) {
-          if (overlapsRepeat(parent.lastRepeats, first)) return false;
-          if (parent.nullable) parent.firstRepeats.add(first);
+        for (const entry of closed.entryRepeats) {
+          if (conflictsWithActiveRepeats(parent, entry.atom, entry.bridges)) return false;
+          parent.entryRepeats.push({
+            atom: entry.atom,
+            bridges: unionBridgeAtoms(parent.entryBridges, entry.bridges),
+          });
         }
-        if (!nullable) parent.lastRepeats.clear();
-        for (const last of closed.priorBranchEnds) parent.lastRepeats.add(last);
-        for (const last of closed.lastRepeats) parent.lastRepeats.add(last);
+        recordPassThroughBridge(closed, closed.entryBridges);
+        const closedEnds = new Set(closed.priorBranchEnds);
+        for (const last of closed.lastRepeats) closedEnds.add(last);
+        const closedBridged = new Map<string, string[][]>();
+        mergeBridgeMaps(closedBridged, closed.priorBranchBridged);
+        mergeBridgeMaps(closedBridged, closed.bridgedRepeats);
+
+        if (!nullable) {
+          const advanced = advanceRepeatsAcross(
+            parent.lastRepeats,
+            parent.bridgedRepeats,
+            closed.passThroughBridges,
+          );
+          parent.lastRepeats.clear();
+          parent.bridgedRepeats.clear();
+          mergeBridgeMaps(parent.bridgedRepeats, advanced);
+          const firstPass = closed.passThroughBridges[0];
+          if (closed.passThroughBridges.length === 1 && firstPass !== undefined) {
+            parent.entryBridges = unionBridgeAtoms(parent.entryBridges, firstPass);
+          } else if (firstPass !== undefined) {
+            const common = firstPass.filter((atom) =>
+              closed.passThroughBridges.every((branch) => branch.includes(atom)),
+            );
+            parent.entryBridges = unionBridgeAtoms(parent.entryBridges, common);
+          }
+        } else if (!closed.isLookaround) {
+          const advanced = advanceRepeatsAcross(
+            parent.lastRepeats,
+            parent.bridgedRepeats,
+            closed.passThroughBridges,
+          );
+          mergeBridgeMaps(parent.bridgedRepeats, advanced);
+        }
+        if (!closed.isLookaround) {
+          for (const last of closedEnds) parent.lastRepeats.add(last);
+          mergeBridgeMaps(parent.bridgedRepeats, closedBridged);
+        }
         parent.nullable &&= nullable;
       }
       if (quant) i = quant.nextIndex - 1;
@@ -874,13 +1033,17 @@ function isSafeRegexPattern(pattern: string): boolean {
       if (i >= pattern.length) return false;
     } else if (consumeQuantifierAfter(pattern, i)) return false;
 
+    const atom = pattern.slice(start, i + 1);
     const quant = consumeQuantifierAfter(pattern, i + 1);
     if (quant?.tooLarge) return false;
     if (quant?.variable) {
-      if (!recordRepeat(frame, pattern.slice(start, i + 1), quant.nullable, quant.repeating))
-        return false;
+      if (!recordRepeat(frame, atom, quant.nullable, quant.repeating)) return false;
     } else if (!quant?.nullable) {
+      const advanced = advanceRepeatsAcross(frame.lastRepeats, frame.bridgedRepeats, [[atom]]);
       frame.lastRepeats.clear();
+      frame.bridgedRepeats.clear();
+      mergeBridgeMaps(frame.bridgedRepeats, advanced);
+      if (!frame.entryBridges.includes(atom)) frame.entryBridges.push(atom);
       frame.nullable = false;
     }
     if (quant) {
@@ -888,7 +1051,12 @@ function isSafeRegexPattern(pattern: string): boolean {
       i = quant.nextIndex - 1;
     }
   }
-  return stack.length === 1;
+  const root = stack[0];
+  return (
+    stack.length === 1 &&
+    root !== undefined &&
+    root.priorChoices + root.choices <= MAX_MATCH_CHOICE_PATHS
+  );
 }
 
 // Flagless expressions have no mutable match position. Never retain oversized keys.
@@ -1140,3 +1308,17 @@ export const allBuiltins: readonly FunctionDefinition[] = [
   dateAddDefinition,
   todayDefinition,
 ];
+
+// ESM and CommonJS evaluate the module separately. Brand the callback itself so
+// copied definitions retain their identity only while they keep the built-in implementation.
+const BUILTIN_NAME = Symbol.for('welltaut.builtin.v1');
+for (const { name, evaluate } of allBuiltins) {
+  Object.defineProperty(evaluate, BUILTIN_NAME, { value: name });
+}
+
+export function isBuiltinEvaluator(
+  name: string,
+  evaluate: FunctionDefinition['evaluate'] | undefined,
+): boolean {
+  return evaluate !== undefined && BUILTIN_NAME in evaluate && evaluate[BUILTIN_NAME] === name;
+}

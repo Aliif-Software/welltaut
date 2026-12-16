@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
-import { DependencyGraph, extractDependencies } from '../src/graph/dependency-graph';
+import {
+  DependencyGraph,
+  extractDependencies,
+  wildcardPatternToRegex,
+} from '../src/graph/dependency-graph';
 import { Parser } from '../src/parser/parser';
 
 describe('DependencyGraph', () => {
@@ -331,5 +335,18 @@ describe('extractDependencies', () => {
       expect(deps).toContain('Quantity');
       expect(deps).toContain('Tax');
     }
+  });
+
+  it('matches canonical indices in trailing and nested wildcard patterns while rejecting padded indices', () => {
+    const trailing = wildcardPatternToRegex('groups[0].items[*]');
+    expect(trailing.test('groups[0].items[0]')).toBe(true);
+    expect(trailing.test('groups[0].items[2]')).toBe(true);
+    expect(trailing.test('groups[0].items[02]')).toBe(false);
+    expect(trailing.test('groups[1].items[2]')).toBe(false);
+
+    const nested = wildcardPatternToRegex('groups[*].items[*].price');
+    expect(nested.test('groups[0].items[12].price')).toBe(true);
+    expect(nested.test('groups[01].items[12].price')).toBe(false);
+    expect(nested.test('groups[0].items[02].price')).toBe(false);
   });
 });

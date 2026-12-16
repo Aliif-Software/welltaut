@@ -32,6 +32,7 @@ const EMPTY_STORE_SNAPSHOT: EngineStoreSnapshot = Object.freeze({
 });
 
 const engineVersions = new WeakMap<WtEngine, number>();
+const lastSchemaRevisions = new WeakMap<WtEngine, number>();
 const lastEngineChangeSets = new WeakMap<WtEngine, ChangeSet>();
 const engineStoreSnapshots = new WeakMap<WtEngine, EngineStoreSnapshot>();
 const engineNotifiers = new WeakMap<WtEngine, Set<() => void>>();
@@ -66,6 +67,15 @@ const collectionRowSnapshots = new WeakMap<
 
 export function registerEngineValidation(engine: WtEngine, validation: WtValidation): void {
   engineValidations.set(engine, validation);
+  // Lazy form getters can outlive every mounted field. Keep their version current
+  // through history replay and direct engine writes without rendering the form.
+  engine.subscribe((changeSet) => bumpEngineVersion(engine, changeSet));
+  engine.subscribeToCompiles(() => bumpEngineVersion(engine));
+  // While no whole-store subscriber receives results, drafts and async validation
+  // can change independently of the engine version. Read them on the next mount.
+  validation.subscribeToValidationStatus(() => {
+    if (!engineNotifiers.get(engine)?.size) engineStoreSnapshots.delete(engine);
+  });
   ensureNumericEditResets(validation);
 }
 
@@ -78,6 +88,7 @@ function ensureNumericEditResets(validation: WtValidation) {
   numericEditResets.set(validation, resets);
   subscribeToDraftChanges(validation, (change) => {
     if (change.kind !== 'reset') return;
+    if (change.schemaOnly) publishSchemaReset(validation, change);
     resets.revision += 1;
     if (change.paths) {
       for (const path of change.paths) {
@@ -210,7 +221,7 @@ export function hasChangeSetEntries(changeSet: ChangeSet | null): boolean {
   );
 }
 
-/** Bump an engine's version, ignoring duplicate emissions of the same ChangeSet. */
+/** Owners, field hubs and store subscribers can observe the same change or compilation. */
 export function bumpEngineVersion(engine: WtEngine, changeSet?: ChangeSet): void {
   if (changeSet) {
     if (
@@ -220,6 +231,11 @@ export function bumpEngineVersion(engine: WtEngine, changeSet?: ChangeSet): void
       return;
     }
     lastEngineChangeSets.set(engine, changeSet);
+  } else {
+    lastEngineChangeSets.delete(engine);
+    const revision = engine.getSchemaRevision();
+    if (lastSchemaRevisions.get(engine) === revision) return;
+    lastSchemaRevisions.set(engine, revision);
   }
   const previous = engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
   engineVersions.set(engine, previous + 1);
@@ -243,26 +259,31 @@ export function notifyEngineListeners(engine: WtEngine): void {
   for (const listener of Array.from(listeners)) listener();
 }
 
+/** The owner and mounted consumers observe the same reset, even during a remount. */
+function publishSchemaReset(validation: WtValidation, change: FieldDraftChange): void {
+  if (publishedSchemaResets.has(change)) return;
+  publishedSchemaResets.add(change);
+  bumpEngineVersion(validation.engine);
+}
+
 /** Share one snapshot and version across all subscribers to a silent schema commit. */
 export function subscribeSchemaChanges(
-  engine: WtEngine,
   validation: WtValidation,
   onStoreChange: () => void,
 ): () => void {
   return subscribeToDraftChanges(validation, (change) => {
     if (change.kind !== 'reset' || !change.schemaOnly) return;
-    if (!publishedSchemaResets.has(change)) {
-      publishedSchemaResets.add(change);
-      publishEngineStoreSnapshot(engine, null, validation);
-    }
+    publishSchemaReset(validation, change);
     onStoreChange();
   });
 }
 
 /** Optional external-store helper for state ChangeSet and compile subscriptions. */
 export function subscribeEngine(engine: WtEngine, onStoreChange: () => void): () => void {
+  // Capture the baseline before a bare engine changes from uncompiled to compiled.
+  if (!engineVersions.has(engine)) engineVersions.set(engine, getEngineSnapshot(engine));
   const validation = engineValidations.get(engine);
-  const unsubSchema = validation && subscribeSchemaChanges(engine, validation, onStoreChange);
+  const unsubSchema = validation && subscribeSchemaChanges(validation, onStoreChange);
   const unsubState = engine.subscribe((changeSet) => {
     bumpEngineVersion(engine, changeSet);
     onStoreChange();
@@ -462,11 +483,16 @@ export function getEngineSnapshot(engine: WtEngine): number {
 }
 
 export function getEngineStoreSnapshot(engine: WtEngine): EngineStoreSnapshot {
-  return engineStoreSnapshots.get(engine) ?? EMPTY_STORE_SNAPSHOT;
+  const cached = engineStoreSnapshots.get(engine);
+  const validation = engineValidations.get(engine);
+  if (!validation || cached?.version === getEngineSnapshot(engine)) {
+    return cached ?? EMPTY_STORE_SNAPSHOT;
+  }
+  return publishValidationStoreSnapshot(engine, validation);
 }
 
 export function getLastEngineChangeSet(engine: WtEngine): ChangeSet | null {
-  return lastEngineChangeSets.get(engine) ?? getEngineStoreSnapshot(engine).changeSet;
+  return lastEngineChangeSets.get(engine) ?? null;
 }
 
 export function publishEngineStoreSnapshot(
@@ -474,22 +500,12 @@ export function publishEngineStoreSnapshot(
   changeSet: ChangeSet | null,
   validation?: WtValidation,
 ): EngineStoreSnapshot {
-  if (changeSet === null) {
-    lastEngineChangeSets.delete(engine);
-  }
   if (changeSet) {
     const existing = engineStoreSnapshots.get(engine);
     if (existing && existing.changeSet === changeSet) return existing;
   }
   bumpEngineVersion(engine, changeSet ?? undefined);
-  const activeValidation = validation ?? engineValidations.get(engine);
-  const snapshot: EngineStoreSnapshot = Object.freeze({
-    version: getEngineSnapshot(engine),
-    changeSet,
-    validations: Object.freeze(activeValidation?.getValidationResults() ?? []),
-  });
-  engineStoreSnapshots.set(engine, snapshot);
-  return snapshot;
+  return publishValidationStoreSnapshot(engine, validation);
 }
 
 /** Updates validations in the store snapshot without bumping state version or changing ChangeSet. */
@@ -498,12 +514,11 @@ export function publishValidationStoreSnapshot(
   validation?: WtValidation,
   precomputedResults?: readonly ValidationResult[],
 ): EngineStoreSnapshot {
-  const previous = engineStoreSnapshots.get(engine) ?? EMPTY_STORE_SNAPSHOT;
   const activeValidation = validation ?? engineValidations.get(engine);
   const results = precomputedResults ?? activeValidation?.getValidationResults() ?? [];
   const snapshot: EngineStoreSnapshot = Object.freeze({
-    version: previous.version,
-    changeSet: previous.changeSet,
+    version: getEngineSnapshot(engine),
+    changeSet: getLastEngineChangeSet(engine),
     validations: Object.isFrozen(results) ? results : Object.freeze(results),
   });
   engineStoreSnapshots.set(engine, snapshot);
@@ -516,7 +531,7 @@ export function publishIfUnpublishedChange(
   validation?: WtValidation,
 ): void {
   if (!hasChangeSetEntries(changeSet)) return;
-  if (engineStoreSnapshots.get(engine)?.changeSet === changeSet) return;
+  if (lastEngineChangeSets.get(engine) === changeSet) return;
   publishEngineStoreSnapshot(engine, changeSet, validation);
   notifyEngineListeners(engine);
 }

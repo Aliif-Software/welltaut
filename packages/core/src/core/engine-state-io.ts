@@ -1,7 +1,7 @@
 import { CommandOrigin, CommandType, EngineLimit, ErrorCode } from '../constants';
 import type { DependencyGraph } from '../graph/dependency-graph';
 import type { CollectionRowRegistry } from './collection-runtime';
-import { resolveWildcardTemplateField } from './engine-evaluation';
+import { resolveSnapshotField } from './collection-template';
 import { WtProtocolError } from './errors';
 import type {
   ActionCommand,
@@ -17,9 +17,8 @@ import { cloneCompiledField, cloneSchema, isPlainRecord } from './schema-validat
 import {
   buildExportedState,
   collectAllPresentCollectionIndices,
-  collectBracketedIndices,
   existingCollectionIndices,
-  isCanonicalRowIndexToken,
+  snapshotRowSegments,
 } from './state-io';
 import type { CompiledField, VisibilityStateStore } from './visibility-runtime';
 
@@ -120,7 +119,7 @@ export interface EngineStateIoHost {
 export interface EngineStateIoHooks {
   getReadonlySchema(): Readonly<WtSchema>;
   restoreRuntimeSchema?(schema: Readonly<WtSchema>): void;
-  materializeItem(collectionPath: string, index: number): readonly string[] | void;
+  materializeItem(collectionPath: string, index: number, existingRow: boolean): readonly string[];
   recomputeCollectionDependents(collectionPath: string, touchedPaths?: readonly string[]): void;
   restoreCollectionRows?(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void;
   markStateImported?(): void;
@@ -256,14 +255,16 @@ export function importEngineState(
     );
   }
 
-  const present = collectAllPresentCollectionIndices(state);
-  validateImportedCollectionLimits(host, runtimeSchema ?? hooks.getReadonlySchema(), present);
+  const targetSchema = runtimeSchema ?? hooks.getReadonlySchema();
+  const present = collectAllPresentCollectionIndices(state, targetSchema);
+  validateImportedCollectionLimits(host, targetSchema, present);
 
   return host.batch((dispatch) => {
     if (runtimeSchema && hooks.restoreRuntimeSchema) {
       // History has the exact materialized fields, including per-row declarations.
       hooks.restoreRuntimeSchema(runtimeSchema);
-      hooks.restoreCollectionRows?.(state.rowKeys ?? {});
+      // A migration may omit keys to request row inference. An explicit empty record opts out.
+      hooks.restoreCollectionRows?.(state.rowKeys);
     } else {
       pruneCollections(host, hooks.getReadonlySchema(), present, dispatch);
       const targetRows = resolveImportedCollectionRows(hooks.getReadonlySchema(), present);
@@ -319,11 +320,7 @@ export function isRestorableInput(field: WtField): boolean {
 }
 
 export function resolveCollection(schema: Readonly<WtSchema>, path: string): WtField['collection'] {
-  const field = Object.hasOwn(schema, path)
-    ? schema[path]
-    : // Row materialization uses the concrete ancestor template, including any omitted fields.
-      resolveWildcardTemplateField(schema, path, { stopAtNearestAncestor: true });
-  return field?.collection;
+  return resolveSnapshotField(schema, path)?.collection;
 }
 
 interface ImportedCollectionRows {
@@ -340,11 +337,10 @@ export function resolveImportedCollectionRows(
   for (const [path, indices] of Array.from(present).sort(([a], [b]) => a.length - b.length)) {
     const collection = resolveCollection(schema, path);
     if (!collection) continue;
-    const parents = collectBracketedIndices(path);
+    const parents = snapshotRowSegments(schema, path);
+    if (!parents) continue;
     const missingParent = parents.some(
-      ({ collectionPath, rawToken }) =>
-        isCanonicalRowIndexToken(rawToken) &&
-        !result.get(collectionPath)?.indices.has(Number(rawToken)),
+      ({ collectionPath, index }) => !result.get(collectionPath)?.indices.has(index),
     );
     if (!missingParent) {
       result.set(path, { indices, emptyTemplate: Object.keys(collection.itemSchema).length === 0 });
@@ -399,22 +395,28 @@ function ensureCollectionStructure(
   const exportedRows = host.exportCollectionRows?.() ?? {};
   for (const [collectionPath, { indices }] of targetRows) {
     const schema = hooks.getReadonlySchema();
-    if (!Object.hasOwn(schema, collectionPath) || !schema[collectionPath]?.collection) continue;
-    const existing = new Set(existingCollectionIndices(schema, collectionPath));
-    if (Object.hasOwn(exportedRows, collectionPath)) {
-      for (const entry of exportedRows[collectionPath] ?? []) {
-        existing.add(entry.index);
-      }
-    }
+    const collection = Object.hasOwn(schema, collectionPath)
+      ? schema[collectionPath]?.collection
+      : undefined;
+    if (!collection) continue;
+    const fields = Object.keys(collection.itemSchema);
+    const keyedRows = Object.hasOwn(exportedRows, collectionPath)
+      ? new Set(exportedRows[collectionPath]?.map(({ index }) => index))
+      : undefined;
     const touchedPaths: string[] = [];
     let appended = false;
     for (const index of [...indices].sort((a, b) => a - b)) {
-      if (existing.has(index)) continue;
-      const added = hooks.materializeItem(collectionPath, index);
-      if (added) {
-        for (const p of added) touchedPaths.push(p);
-      }
-      existing.add(index);
+      // A metadata-only field can register a row before any template fields exist.
+      // Explicit materialization fills gaps and preserves concrete overrides.
+      const prefix = `${collectionPath}[${index}].`;
+      const existing = keyedRows?.has(index) === true;
+      const complete =
+        fields.length === 0
+          ? existing
+          : fields.every((name) => Object.hasOwn(schema, prefix + name));
+      if (complete) continue;
+      const added = hooks.materializeItem(collectionPath, index, existing);
+      for (const p of added) touchedPaths.push(p);
       appended = true;
     }
     if (appended) {

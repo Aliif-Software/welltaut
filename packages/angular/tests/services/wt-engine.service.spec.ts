@@ -20,6 +20,7 @@ import {
 } from '@welltaut/core';
 import { assert, describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 
+import { WtFieldType } from '../../src/constants';
 import { createWtNumericEditor } from '../../src/numeric-editor';
 import {
   WT_SCHEMA,
@@ -890,5 +891,50 @@ describe('WtEngineService', () => {
     const tagsNode = compiledState['tags'] as { kind?: string; value?: unknown } | undefined;
     expect(Object.isFrozen(tagsNode)).toBe(true);
     expect(Object.isFrozen(tagsNode?.value)).toBe(true);
+  });
+
+  it('exposes updated uiSchema and compiledSourceSchema during same-engine compile listeners and restores on failure', () => {
+    const firstSchema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        price: { type: WtFieldType.Number, value: 10, ui: { label: 'Initial Price' } },
+      },
+    };
+    const secondSchema: AuthoringSchema = {
+      version: '2.0',
+      fields: {
+        price: { type: WtFieldType.Number, value: 20, ui: { label: 'Updated Price' } },
+      },
+    };
+    const brokenSchema: AuthoringSchema = {
+      version: '3.0',
+      fields: {
+        broken: { type: WtFieldType.Computed, rule: 'price +' },
+      },
+    };
+
+    service.compile(firstSchema);
+    const engine = service.getEngine();
+    assert.isOk(engine);
+
+    const observed: Array<{
+      label: string | undefined;
+      source: WtSchema | AuthoringSchema | undefined;
+    }> = [];
+    const unsubscribe = engine.subscribeToCompiles(() => {
+      observed.push({
+        label: service.resolveUiField('price')?.ui?.label,
+        source: service.getCompiledSourceSchema(),
+      });
+    });
+
+    service.compile(secondSchema);
+    expect(observed).toEqual([{ label: 'Updated Price', source: secondSchema }]);
+
+    expect(() => service.compile(brokenSchema)).toThrow();
+    expect(service.resolveUiField('price')?.ui?.label).toBe('Updated Price');
+    expect(service.getCompiledSourceSchema()).toBe(secondSchema);
+
+    unsubscribe();
   });
 });

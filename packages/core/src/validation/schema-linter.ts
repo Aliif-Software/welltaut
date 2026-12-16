@@ -1,5 +1,6 @@
 import { AstNodeType, SchemaLintCode, ValidationRuleName } from '../constants';
-import { normalizeWildcardPath, resolveFieldPrecision } from '../core/engine-evaluation';
+import { itemPrefixForPath, normalizeWildcardPath, rowIndices } from '../core/collection-template';
+import { resolveFieldPrecision } from '../core/engine-evaluation';
 import {
   FunctionName,
   PrecisionMode,
@@ -92,7 +93,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
   // Expand dynamic wildcard edges for concrete collection paths so wildcard cycles are caught.
   for (const path of fieldPaths) {
     if (!path.includes('[')) continue;
-    const normalized = path.replace(/\[\d+\]/g, '[*]');
+    const normalized = normalizeWildcardPath(path);
     if (normalized !== path) {
       dependencyGraph.addWildcardEdge(normalized, path);
     }
@@ -114,7 +115,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
     const isInput = field.value !== undefined && !field.rule;
     const isCollection = !!field.collection;
     const isGroup = field.group === true;
-    const normalized = path.includes('[') ? path.replace(/\[\d+\]/g, '[*]') : path;
+    const normalized = normalizeWildcardPath(path);
     const isReferenced = referenced.has(path) || referenced.has(normalized);
     if (!isInput && !isCollection && !isGroup && !isReferenced && field.rule) {
       issues.push({
@@ -320,9 +321,8 @@ function lintExpressionDependencies(params: {
   readonly issues: SchemaLintIssue[];
 }): void {
   const { path, expressionKind, deps, schema, fieldPaths, referenced, allDeps, issues } = params;
-  const indices = [...path.matchAll(/\[(\d+)\]/g)];
-  const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-  const itemPrefix = itemMatch?.[1];
+  const indices = rowIndices(path);
+  const itemPrefix = itemPrefixForPath(path, indices);
 
   for (const dep of deps) {
     if (lintRuntimeBinding(dep, path, issues)) continue;
@@ -475,10 +475,10 @@ function lintField(
       readonly prefix: string;
       readonly fields: Record<string, WtField>;
     }> = [];
-    for (const match of path.matchAll(/\[(\d+)\]/g)) {
+    for (const match of rowIndices(path)) {
       if (match.index === undefined) continue;
       const collectionRoot = path.slice(0, match.index);
-      const normalizedRoot = collectionRoot.replace(/\[\d+\]/g, '[*]');
+      const normalizedRoot = normalizeWildcardPath(collectionRoot);
       const directFields = Object.hasOwn(schema, collectionRoot)
         ? schema[collectionRoot]?.collection?.itemSchema
         : undefined;
@@ -734,9 +734,8 @@ function lintValidations(
   resolveScopedDep?: (dep: string) => string | null,
 ): void {
   if (!field.validations) return;
-  const indices = [...path.matchAll(/\[(\d+)\]/g)];
-  const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-  const itemPrefix = itemMatch?.[1];
+  const indices = rowIndices(path);
+  const itemPrefix = itemPrefixForPath(path, indices);
   for (let index = 0; index < field.validations.length; index += 1) {
     const v = field.validations[index];
     if (!v) continue;
@@ -793,7 +792,7 @@ function lintValidations(
 
 function resolvesDependency(dep: string, schema: WtSchema, fieldPaths: Set<string>): boolean {
   if (fieldPaths.has(dep)) return true;
-  const normalized = dep.replace(/\[\d+\]/g, '[*]');
+  const normalized = normalizeWildcardPath(dep);
   if (fieldPaths.has(normalized)) return true;
   return resolveDependencyInSchema(dep, schema);
 }

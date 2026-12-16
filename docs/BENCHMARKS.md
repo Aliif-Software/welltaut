@@ -24,14 +24,14 @@ shared symbols file once per module format. Add that file once when estimating t
 
 | Package Entrypoint | Minified | Gzipped |
 | --- | --- | --- |
-| `@welltaut/core` (ESM, `dist/index.mjs`) | 224.82 kB | 56.98 kB |
-| `@welltaut/core` (CJS, `dist/index.js`) | 225.03 kB | 57.23 kB |
+| `@welltaut/core` (ESM, `dist/index.mjs`) | 231.24 kB | 58.79 kB |
+| `@welltaut/core` (CJS, `dist/index.js`) | 231.45 kB | 59.06 kB |
 | `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.38 kB | 0.25 kB |
 | `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.44 kB | 0.26 kB |
 | Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.30 kB | 0.16 kB |
 | Core shared symbols (CJS, `dist/adapter-internal.js`) | 0.63 kB | 0.22 kB |
-| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 145.98 kB | 26.32 kB |
-| `@welltaut/react` (ESM, `dist/index.mjs`) | 34.62 kB | 10.54 kB |
+| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 144.84 kB | 26.10 kB |
+| `@welltaut/react` (ESM, `dist/index.mjs`) | 34.78 kB | 10.61 kB |
 
 ## 1. Flat Dependency Graph (Single-Field Update vs Compile)
 

@@ -98,37 +98,14 @@ export class WtFormModelBuilder {
     const model: WtFormModel = {};
     for (const [path, field] of Object.entries(this.deps.getSchema())) {
       if (field.rule || field.collection || field.group) continue;
-      model[path] = this.getEffectiveValue(path);
+      model[path] = this.getDisplayValue(path);
     }
     return model;
   }
 
-  getEffectiveValue(path: string): WtFormValue {
-    // Core applies defaults at compile/import time. A missing value can be an explicit deletion.
-    const raw = this.deps.getValue(path);
-    return raw === undefined ? this.getDefaultValue(path) : this.normalizeValue(path, raw);
-  }
-
-  normalizeModelValue(path: string, value: unknown): WtFormValue {
-    const resolved = this.deps.resolveField(path);
-    const type = resolved?.type;
-    if (type === WtFieldType.Select || type === WtFieldType.Radio) {
-      if (value === null || value === undefined || value === '') return '';
-      if (this.deps.isDecimalInput?.(path)) decimalModelValue(value);
-      const options = resolved?.ui?.options;
-      if (
-        typeof value === 'string' &&
-        hasOptionValueCollision(options) &&
-        options?.some((opt) => `${typeof opt.value}:${String(opt.value)}` === value)
-      ) {
-        return value;
-      }
-      return encodeOptionDomValue(value, options);
-    }
-    return this.normalizeValue(path, value);
-  }
-
-  normalizeValue(path: string, value: unknown): WtFormValue {
+  // Signal Forms omits undefined children. Only the controls need display placeholders.
+  getDisplayValue(path: string): WtFormValue {
+    const value = this.deps.getValue(path);
     const resolved = this.deps.resolveField(path);
     const type = resolved?.type;
     if (type === WtFieldType.Number) {
@@ -158,12 +135,5 @@ export class WtFormModelBuilder {
       return value;
     }
     return String(value);
-  }
-
-  private getDefaultValue(path: string): WtFormValue {
-    const type = this.deps.resolveField(path)?.type;
-    if (type === WtFieldType.Number) return null;
-    if (type === WtFieldType.Checkbox) return false;
-    return '';
   }
 }
