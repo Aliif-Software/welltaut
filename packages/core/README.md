@@ -74,8 +74,9 @@ In `execute()` and `batch()`, a computed field runs when a read needs it or
 when the outermost transaction commits. Use `engine.explain(path)` or the plugin
 view to inspect staged results. The public blackboard shows committed values.
 
-A `dispatch()` from a commit subscriber queues another transaction and returns
-an empty `ChangeSet`. Set `onQueuedDispatchError(command, error)` in the engine
+A `dispatch()` from a commit subscriber queues a copy of the command, including
+nested values, and returns an empty `ChangeSet`. Each command is validated when
+its turn arrives. Set `onQueuedDispatchError(command, error)` in the engine
 options to handle a rejected command. The engine logs unhandled failures and
 continues with the next queued command.
 

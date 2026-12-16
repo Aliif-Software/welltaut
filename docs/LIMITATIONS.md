@@ -77,8 +77,9 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 
 ## Plugins
 
-- A queued `dispatch()` immediately returns an empty `ChangeSet`. Observe the
-  later commits through a subscription. A failed queued command is reported to
+- A queued `dispatch()` copies its command and immediately returns an empty
+  `ChangeSet`. Validation waits until the command runs. Observe later commits
+  through a subscription. A failed queued command is reported to
   `onQueuedDispatchError(command, error)` or the logger, and the queue continues
   in order.
 - `afterTransaction` receives a read-only view and is skipped on no-op commits.

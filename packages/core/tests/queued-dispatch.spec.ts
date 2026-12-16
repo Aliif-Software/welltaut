@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { CommandType, ErrorCode, WtEngine, type ChangeSet } from '../src';
+import { CommandType, ErrorCode, WtEngine, type ChangeSet, type SetValueCommand } from '../src';
 
 const invalid = { type: CommandType.SetValue, path: 'computed', payload: 9 } as const;
 const valid = { type: CommandType.SetValue, path: 'input', payload: 3 } as const;
@@ -15,6 +15,85 @@ function enqueuePair(engine: WtEngine): ChangeSet[] {
   engine.dispatch({ ...valid, payload: 2 });
   return queued;
 }
+
+function onNextCommit(engine: WtEngine, callback: () => void): void {
+  const stop = engine.subscribe(() => {
+    stop();
+    callback();
+  });
+}
+
+describe('queued command snapshots', () => {
+  it('commits each submitted value when a subscriber reuses one command', () => {
+    const engine = new WtEngine();
+    engine.compile({ trigger: { value: false }, input: { value: 0 } });
+    const command: SetValueCommand = { ...valid, payload: 1 };
+    const commits: ChangeSet[] = [];
+    onNextCommit(engine, () => {
+      engine.subscribe((change) => commits.push(change));
+      engine.dispatch(command);
+      command.payload = 2;
+      engine.dispatch(command);
+      command.payload = 3;
+    });
+    engine.dispatch({ type: CommandType.SetValue, path: 'trigger', payload: true });
+    expect(commits.map(({ changes }) => changes['input'])).toEqual([1, 2]);
+    expect(command.payload).toBe(3);
+  });
+
+  it('copies nested payloads but validates writes against rows created earlier in the queue', () => {
+    const onQueuedDispatchError = vi.fn();
+    const engine = new WtEngine({ onQueuedDispatchError });
+    engine.compile({
+      input: { value: 0 },
+      items: { collection: { itemSchema: { tags: { value: [] }, price: { value: 0 } } } },
+    });
+    const tags = ['original'];
+    const row = { tags: [tags] };
+    onNextCommit(engine, () => {
+      engine.dispatch({ type: CommandType.AppendItem, path: 'items', payload: row });
+      engine.dispatch({ type: CommandType.SetValue, path: 'items[0].price', payload: 5 });
+      tags.push('changed');
+      row.tags.push(['extra']);
+    });
+    engine.dispatch(valid);
+    expect(engine.explain('items[0].tags').value).toEqual([['original']]);
+    expect(engine.explain('items[0].price').value).toBe(5);
+    expect(onQueuedDispatchError).not.toHaveBeenCalled();
+  });
+
+  it('reports the submitted path and nested payload when a queued write fails', () => {
+    const onQueuedDispatchError = vi.fn();
+    const engine = new WtEngine({ onQueuedDispatchError });
+    engine.compile({ input: { value: 0 }, computed: { rule: 'input * 2' } });
+    const values = [1];
+    const command: SetValueCommand = { ...invalid, payload: [values] };
+    onNextCommit(engine, () => {
+      engine.dispatch(command);
+      command.path = 'input';
+      values.push(2);
+    });
+    engine.dispatch(valid);
+    expect(onQueuedDispatchError).toHaveBeenCalledExactlyOnceWith(
+      { ...invalid, payload: [[1]] },
+      expect.objectContaining({ code: ErrorCode.ReadOnlyComputedField }),
+    );
+    expect(engine.explain('input').value).toBe(3);
+  });
+
+  it('captures non-enumerable command properties at submission', () => {
+    const engine = new WtEngine();
+    engine.compile({ input: { value: 0 } });
+    const command: SetValueCommand = { ...valid, payload: 1 };
+    Object.defineProperty(command, 'payload', { enumerable: false });
+    onNextCommit(engine, () => {
+      engine.dispatch(command);
+      command.payload = 2;
+    });
+    engine.dispatch(valid);
+    expect(engine.explain('input').value).toBe(1);
+  });
+});
 
 describe('queued dispatch errors', () => {
   it('reports a rejected command and commits the following command', () => {
@@ -46,6 +125,26 @@ describe('queued dispatch errors', () => {
       null,
       expect.objectContaining({ code: ErrorCode.InvalidCommand }),
     );
+  });
+
+  it('keeps non-plain metadata invalid when taking a snapshot', () => {
+    class Metadata {
+      value = 2;
+    }
+    const onQueuedDispatchError = vi.fn();
+    const engine = new WtEngine({ onQueuedDispatchError });
+    engine.compile({ input: { value: 1 } });
+    const payload = new Metadata();
+    onNextCommit(engine, () => {
+      engine.dispatch({ type: CommandType.PatchMetadata, path: 'input', payload });
+      payload.value = 4;
+    });
+    engine.dispatch(valid);
+    expect(onQueuedDispatchError).toHaveBeenCalledExactlyOnceWith(
+      { type: CommandType.PatchMetadata, path: 'input', payload: { value: 2 } },
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+    );
+    expect(engine.explain('input').value).toBe(3);
   });
 
   it('falls back to the logger and continues draining', () => {

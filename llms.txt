@@ -5,7 +5,7 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 - Zero runtime dependencies in Core; runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers.
 - Includes AST evaluation, an incremental dependency graph, transactional updates, validation, collections, static schema linting, and undo/redo history.
 - Ships official adapters for Angular Signal Forms and React.
-- `execute()` and `batch()` evaluate pending calculations on read or at commit. A queued `dispatch()` returns an empty `ChangeSet` and reports failures through `onQueuedDispatchError` or the logger.
+- `execute()` and `batch()` evaluate pending calculations on read or at commit. A queued `dispatch()` copies the command and returns an empty `ChangeSet`. Validation runs at execution time. Failures go to `onQueuedDispatchError` or the logger.
 
 ## Start here
 

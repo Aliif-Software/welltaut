@@ -210,8 +210,9 @@ interface WtPlugin {
 - `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
-  exceeded. An accepted dispatch returns an empty `ChangeSet`. The engine handles each
-  queued command separately. If it fails, `onQueuedDispatchError(command, error)` or
+  exceeded. An accepted dispatch snapshots the command and its nested payload
+  and returns an empty `ChangeSet`. The engine validates each snapshot when it
+  reaches the front of the queue. If it fails, `onQueuedDispatchError(command, error)` or
   the logger receives the failure before the next queued command runs.
 
 ### 4.5 Hidden fields: required `onHide`

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Queued dispatches now copy each command and its nested payload when submitted.
+  Reusing or editing a command can no longer change an earlier queued write.
+  The engine still validates each command against the schema in effect when it runs.
+
 ## Releases
 
 - [0.2.0-beta.4](docs/changelog/0.2.0-beta.4.md) (2026-12-16). Faster bulk edits, appends and imports, queued dispatch error reporting, and adapter initialization fixes.

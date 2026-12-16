@@ -725,8 +725,10 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - `deriveCommands` is the only mutation channel for a plugin and runs inside the active transaction.
 - Derivation stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` (default `10`) or `WT_MAX_DERIVED_COMMANDS_EXCEEDED` after `maxDerivedCommands` cumulative commands in a transaction or `preview()` (default `256`).
 - `afterTransaction` is read-only and skipped on no-op commits.
-- A queued `dispatch()` returns an empty `ChangeSet` immediately. Each queued command
-  runs in its own transaction after notifications finish. If a command fails,
+- A queued `dispatch()` copies the command and its nested payload and returns an
+  empty `ChangeSet` immediately. Each copy runs in its own transaction after
+  notifications finish. Validation uses the schema at execution time, so a write
+  can target a row added by an earlier queued command. If a command fails,
   `onQueuedDispatchError(command, error)` receives the failure. Without a callback
   the engine logs the error. Later commands still run in order. If the callback
   itself throws, the engine logs that error and continues draining the queue.

@@ -12,6 +12,34 @@ import {
   EngineLogger,
 } from './model';
 
+function snapshotCommand(command: ActionCommand): ActionCommand {
+  const copies = new WeakMap<object, object>();
+  function copy(value: unknown): unknown {
+    if (value && typeof value === 'object') {
+      const cached = copies.get(value);
+      if (cached) return cached;
+      // structuredClone would turn invalid class instances into valid plain records.
+      const result: object = Array.isArray(value)
+        ? []
+        : Object.create(Object.getPrototypeOf(value));
+      copies.set(value, result);
+      for (const key of Reflect.ownKeys(value)) {
+        const entry = Object.getOwnPropertyDescriptor(value, key);
+        if (entry === undefined) continue;
+        Object.defineProperty(result, key, {
+          value: copy(Reflect.get(value, key)),
+          enumerable: entry.enumerable === true,
+          configurable: entry.configurable === true,
+          writable: true,
+        });
+      }
+      return result;
+    }
+    return value;
+  }
+  return copy(command) as ActionCommand;
+}
+
 export class EngineEvents {
   readonly listeners: Set<(cs: ChangeSet) => void> = new Set();
   private compileListeners: Set<() => void> = new Set();
@@ -49,7 +77,7 @@ export class EngineEvents {
     if (this.queuedDispatchCount > this.maxQueuedDispatchDepth) {
       throw new WtProtocolError(ErrorCode.ReentrantTransaction, ErrorCode.ReentrantTransaction);
     }
-    this.queuedCommands.push(command);
+    this.queuedCommands.push(snapshotCommand(command));
   }
 
   publish(notify: () => void): void {
