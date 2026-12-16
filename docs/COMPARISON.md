@@ -24,6 +24,9 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
   reproducible replay (`clock`, `timeZone`, `idGenerator`).
 - You need atomic transactions, nested `batch()` savepoints, `preview()` dry-runs for confirmation
   flows, and versioned state migrations (`applyMigrations`).
+- You edit many rows together and want one aggregate calculation at commit.
+  Reading an intermediate total can trigger an extra scan. See the
+  [bulk collection benchmarks](./BENCHMARKS.md#9-bulk-collection-operations).
 - You want O(|affected|) updates on large schemas (1,000 to 50,000 fields) without pulling in a
   spreadsheet runtime.
 

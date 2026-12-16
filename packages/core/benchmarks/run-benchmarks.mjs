@@ -10,6 +10,7 @@ import {
   HiddenValueBehavior,
   PrecisionMode,
 } from '../dist/index.mjs';
+import { benchmarkBulkCollections } from './bulk-collections.mjs';
 
 const BENCHMARK_COMMAND = 'pnpm run benchmark:report';
 const BYTES_PER_MIB = 1024 * 1024;
@@ -625,6 +626,7 @@ function main() {
     benchmarkVisibilityAndPreview(1_000, 100),
     benchmarkVisibilityAndPreview(10_000, 100),
   ];
+  const bulkResults = benchmarkBulkCollections(7);
 
   const lines = [
     '# WellTaut Core Benchmarks',
@@ -640,9 +642,9 @@ function main() {
     '',
     '## Methodology',
     '',
-    '- Every suite runs an explicit untimed warm-up phase before recording samples so JIT compilation does not skew percentiles.',
+    '- Each workload runs a warm-up before sampling. Setup and explicit garbage collection are outside the timed operations.',
     '- `Samples (n)` records the sample count used to compute `p50`, `p95`, and `p99` for each row.',
-    '- `Setup Heap Delta` measures retained V8 heap delta (with `globalThis.gc()` via `node --expose-gc`) across schema compilation, initial collection materialization, or history stack population rather than isolated per-dispatch allocations.',
+    '- `Setup Heap Delta` measures changes in V8 heap usage across schema compilation, collection materialization or history setup. It can include objects awaiting garbage collection.',
     '',
     '## 1. Flat Dependency Graph (Single-Field Update vs Compile)',
     '',
@@ -717,6 +719,20 @@ function main() {
       `| ${r.ruleCount.toLocaleString()} | Single toggle \`dispatch\` | ${r.dispatch.samples} | ${fmtMs(r.dispatch.p50)} | ${fmtMs(r.dispatch.p95)} | ${fmtMs(r.dispatch.p99)} | ${r.flippedCount} | ${fmtMb(r.heapDelta)} |`,
       `| ${r.ruleCount.toLocaleString()} | Single toggle \`preview\` | ${r.preview.samples} | ${fmtMs(r.preview.p50)} | ${fmtMs(r.preview.p95)} | ${fmtMs(r.preview.p99)} | ${r.flippedCount} | n/a |`,
     ]),
+    '',
+    '## 9. Bulk collection operations',
+    '',
+    'Each sample starts with a fresh engine. `execute` sets every price from 1 to 2.',
+    'Append and import start with an empty collection and populate it with prices of 2.',
+    'The aggregate is `SUM(items[*].p)`. The harness checks the row count, final price',
+    'and aggregate after timing. Schema compilation and snapshot creation are excluded.',
+    '',
+    '| Operation | Rows | SUM | Samples (n) | Median |',
+    '| --- | ---: | --- | ---: | ---: |',
+    ...bulkResults.map(
+      ({ operation, rows, aggregate, times }) =>
+        `| ${operation} | ${rows.toLocaleString()} | ${aggregate ? 'Yes' : 'No'} | ${times.length} | ${fmtMs(summarize(times).p50)} |`,
+    ),
     '',
   ];
 

@@ -1,0 +1,161 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { CommandType, ValidationRuleName, type AuthoringSchema } from '@welltaut/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// @vitest-environment jsdom
+import { WtField, WtForm } from '../src/ui';
+import { useWtEngine, type UseWtEngineResult } from '../src/use-wt-engine';
+import { useWtHistory } from '../src/use-wt-history';
+
+afterEach(cleanup);
+
+describe('field rendering', () => {
+  it('keeps touch-only errors visible after changing and blurring a nonnumeric field', () => {
+    const schema: AuthoringSchema = {
+      version: '1',
+      fields: {
+        email: {
+          type: 'email',
+          value: 'first@example.com',
+          validations: [{ rule: ValidationRuleName.Email, message: 'Invalid email' }],
+        },
+      },
+    };
+    render(
+      <WtForm schema={schema} onValidSubmit={vi.fn()}>
+        <WtField path="email" label="Email" showErrorsOnTouchOnly />
+      </WtForm>,
+    );
+    const field = screen.getByLabelText('Email');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.change(field, { target: { value: 'invalid' } });
+    expect(screen.getByRole('alert').textContent).toBe('Invalid email');
+    fireEvent.blur(field);
+    fireEvent.change(field, { target: { value: 'still-invalid' } });
+    expect(screen.getByRole('alert').textContent).toBe('Invalid email');
+  });
+
+  it('updates the required attribute when a valid field gains or loses a runtime rule', () => {
+    const schema: AuthoringSchema = {
+      version: '1',
+      fields: { code: { type: 'text', value: 'present' } },
+    };
+    function Harness() {
+      const api = useWtEngine(schema);
+      const history = useWtHistory(api.engine);
+      return (
+        <>
+          <WtField engine={api} path="code" />
+          <button
+            type="button"
+            onClick={() =>
+              api.dispatch({
+                type: CommandType.PatchMetadata,
+                path: 'code',
+                payload: {
+                  validations: [{ rule: ValidationRuleName.Required, message: 'Required' }],
+                },
+              })
+            }
+          >
+            Require
+          </button>
+          <button type="button" onClick={history.undo}>
+            Undo
+          </button>
+          <button type="button" onClick={history.redo}>
+            Redo
+          </button>
+        </>
+      );
+    }
+    render(<Harness />);
+    const input = screen.getByRole('textbox');
+    expect(input.hasAttribute('required')).toBe(false);
+    fireEvent.click(screen.getByText('Require'));
+    expect(input.getAttribute('aria-required')).toBe('true');
+    expect(input.hasAttribute('required')).toBe(true);
+    fireEvent.click(screen.getByText('Undo'));
+    expect(input.hasAttribute('required')).toBe(false);
+    fireEvent.click(screen.getByText('Redo'));
+    expect(input.hasAttribute('required')).toBe(true);
+  });
+
+  it('renders radio fields, distinguishes colliding select/radio options, renders rule fields as output, and forwards rest/placeholder', () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        choice: {
+          type: 'radio',
+          value: 1,
+          ui: {
+            label: 'Choice',
+            options: [
+              { label: 'String One', value: '1' },
+              { label: 'Number One', value: 1 },
+            ],
+          },
+        },
+        flag: {
+          type: 'select',
+          value: true,
+          ui: {
+            label: 'Flag',
+            options: [
+              { label: 'Bool True', value: true },
+              { label: 'String True', value: 'true' },
+            ],
+          },
+        },
+        notes: {
+          type: 'textarea',
+          value: '',
+          ui: { label: 'Notes', placeholder: 'Write here' },
+        },
+        derived: {
+          type: 'number',
+          rule: '10 + 5',
+          ui: { label: 'Derived' },
+        },
+      },
+    };
+
+    const wtRef: { current: UseWtEngineResult | null } = { current: null };
+    render(
+      <WtForm schema={schema} onValidSubmit={() => {}}>
+        {(wt) => {
+          wtRef.current = wt;
+          return (
+            <div>
+              <WtField path="choice" data-testid="radio-group" />
+              <WtField path="flag" data-testid="flag-select" />
+              <WtField path="notes" data-testid="notes-area" />
+              <WtField path="derived" data-testid="derived-out" />
+            </div>
+          );
+        }}
+      </WtForm>,
+    );
+
+    const radios = screen.getAllByRole('radio') as HTMLInputElement[];
+    expect(radios).toHaveLength(2);
+    expect(radios[1]?.checked).toBe(true);
+    fireEvent.click(radios[0] as HTMLInputElement);
+    expect(wtRef.current?.getValue('choice')).toBe('1');
+    fireEvent.click(radios[1] as HTMLInputElement);
+    expect(wtRef.current?.getValue('choice')).toBe(1);
+
+    const select = screen.getByTestId('flag-select') as HTMLSelectElement;
+    const stringOption = Array.from(select.options).find((opt) => opt.text === 'String True');
+    expect(stringOption).toBeDefined();
+    fireEvent.change(select, { target: { value: stringOption?.value ?? '' } });
+    expect(wtRef.current?.getValue('flag')).toBe('true');
+
+    const textarea = screen.getByTestId('notes-area') as HTMLTextAreaElement;
+    expect(textarea.placeholder).toBe('Write here');
+
+    const derived = screen.getByTestId('derived-out');
+    expect(derived.tagName).toBe('OUTPUT');
+    expect(derived.textContent).toBe('15');
+  });
+});

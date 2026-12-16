@@ -70,7 +70,7 @@ export const docsPages: DocsPage[] = [
           'Author a schema: each path declares a value, rule, validations, visibility, or collection.',
           'Compile it: the engine validates expressions, resolves dependencies, and seeds initial values.',
           'Render it: the adapter binds inputs to paths and reads errors and visibility from the engine.',
-          'Mutate it: dispatch() or batch() run commands atomically; dependents recompute once per transaction.',
+          'Use dispatch() for one edit or batch() for several. The engine evaluates affected calculations when read or at commit.',
           'Persist it: exportState() and importState() round-trip values, row keys, and schema version.',
         ],
         code: `import { CommandOrigin, CommandType, WtEngine } from '@welltaut/core';
@@ -299,7 +299,8 @@ if (report.ok) engine.compile(schema, { schemaVersion: '1.0' });`,
         title: 'Values and transactions',
         paragraphs: [
           'Mutations go through typed ActionCommand objects. dispatch() runs a single command and batch() groups commands into one atomic transaction so subscribers receive a single ChangeSet. Nested batch() calls push savepoints: if an inner batch throws and the outer batch catches it, only the inner frame rolls back, and only the outermost batch commits and emits.',
-          'SetValue suppresses no-op writes when the incoming value already matches the current value, and a batch with no value or schema changes leaves history alone. A schema-only edit can update history and field subscriptions without a state ChangeSet. Re-entrant dispatch() calls inside a subscriber are queued in bounded FIFO order and drained after the current emit completes. Calling batch(), execute(), preview(), compile(), importState(), removeItemByKey(), undo(), or redo() during emit() throws WtProtocolError with REENTRANT_TRANSACTION.',
+          'SetValue suppresses no-op writes when the incoming value already matches the current value, and a batch with no value or schema changes leaves history alone. A schema-only edit can update history and field subscriptions without a state ChangeSet. A batch can update many prices and calculate the sum once at commit. Use explain(path) or the plugin view for staged results. The public blackboard shows committed values.',
+          'Calling dispatch() from a subscriber queues a separate transaction and returns an empty ChangeSet. The engine reports a failed queued command to onQueuedDispatchError(command, error) or the logger and runs the remaining commands in order. Calling batch(), execute(), preview(), compile(), importState(), removeItemByKey(), undo(), or redo() during emit() throws WtProtocolError with REENTRANT_TRANSACTION.',
         ],
         bullets: [
           'dispatch(command): send one ActionCommand; queues in bounded FIFO order if called during emit().',
@@ -598,7 +599,7 @@ yarn add @welltaut/core @welltaut/angular`,
       {
         title: 'Provide the form',
         paragraphs: [
-          'provideWtForm() registers a form-scoped WtEngineService, WtFormService, and WtHistoryService. Put it in the providers of the component that declares <wt-form> so each form gets its own isolated engine and undo history. For headless or custom design-system UIs, provideWtEngine(schema, options) binds WT_SCHEMA (accepting either WtSchema or AuthoringSchema) and WT_COMPILE_OPTIONS so WtEngineService compiles automatically on construction, and provideWtHistory() adds form-scoped undo and redo. Forward EngineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace) through provideWtEngineOptions() or options.engineOptions.',
+          'provideWtForm() registers a form-scoped WtEngineService, WtFormService, and WtHistoryService. Put it in the providers of the component that declares <wt-form> so each form gets its own isolated engine and undo history. For headless or custom design-system UIs, provideWtEngine(schema, options) binds WT_SCHEMA (accepting either WtSchema or AuthoringSchema) and WT_COMPILE_OPTIONS so WtEngineService compiles automatically on construction, and provideWtHistory() adds form-scoped undo and redo. Forward EngineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace, onQueuedDispatchError) through provideWtEngineOptions() or options.engineOptions.',
           'Register domain functions, custom validators, and plugins declaratively with composable multi-providers (provideWtFunctions, provideWtValidators, provideWtPlugins). Plugins accept WtPluginInput (WtPlugin or () => WtPlugin); pass plugin factories when replacing engineOptions on a live service. WtEngineService applies functions before compile() freezes the function registry. Add provideWtTextResolver() with a plain object or signal-backed injectable service for reactive i18n in built-in components. The runtime entrypoint ships partial Ivy metadata for Angular 22 AOT builds, and provider helpers use factory providers so they also work in Vitest and Node test environments without the Angular Linker.',
         ],
         code: `import { Component } from '@angular/core';
@@ -813,6 +814,7 @@ yarn add @welltaut/core @welltaut/react`,
         title: 'Hooks',
         paragraphs: [
           'useWtEngine owns the engine, state, validation and extension registrations. Pass engineOptions, functions, validators and plugins through UseWtEngineOptions or WtForm options. Use WtPluginFactory for engine replacements and React 19 Activity restoration. Changes to options.validators apply in place by trimmed name.',
+          'Set options.engineOptions.onQueuedDispatchError to receive the command and error if a queued dispatch fails. Changing this callback keeps the current engine and history.',
           'Call useWtField(wt.engine, path) for field-scoped subscriptions and useWtCollection for stable row keys. useWtEngine and useEngineVersion update on schema-only patches and history replay even when computed values stay equal.',
           'useWtHistory(wt.engine) provides undo and redo. React 19 Activity preserves both stacks and runtime declarations across hide and reveal. Replacing engine options normally starts a new baseline. Call history.migrate(policy, recompile?) for an explicit synchronous schema migration.',
         ],

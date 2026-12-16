@@ -124,7 +124,7 @@ export function executeAppendCollectionItem(
     initializeValue: boolean,
     initialValueOverride?: EngineValue,
   ) => void,
-  recomputeField: (path: string) => void,
+  scheduleField: (path: string) => void,
   explicitIndex?: number,
   options: { readonly useIncrementalWildcards?: boolean; readonly applyDefaults?: boolean } = {},
   onRowMaterialized?: (index: number) => void,
@@ -193,17 +193,9 @@ export function executeAppendCollectionItem(
 
   onRowMaterialized?.(nextIndex);
 
-  const computedNewPaths = newPaths.filter((path) => compiledFields.get(path)?.ruleAST?.ok);
-  if (computedNewPaths.length > 0) {
-    const computedSet = new Set(computedNewPaths);
-    for (const path of dependencyGraph.getExecutionPlan(computedNewPaths)) {
-      if (computedSet.has(path)) {
-        recomputeField(path);
-      }
-    }
-  }
-
   for (const path of newPaths) {
+    const field = compiledFields.get(path);
+    if (field?.ruleAST?.ok || field?.visibilityAST?.ok) scheduleField(path);
     // The committed path may still belong to a row removed earlier in this batch.
     const node = transactionCoordinator.getPendingNode(path);
     if (node) {
@@ -350,7 +342,9 @@ export interface NestedCollectionRowBackup {
  * monotonic per-collection max indices, and global row key sequence generation.
  */
 export class CollectionRowRegistry {
-  private rows = new Map<string, Map<string, number>>();
+  private readonly rows = new Map<string, Map<string, number>>();
+  private readonly keysByIndex = new Map<string, Map<number, string>>();
+  private totalRows = 0;
   private maxIndex = new Map<string, number>();
   private readonly cache = new Map<string, readonly CollectionRowEntry[]>();
   private readonly adHocRowPrefixes = new Set<string>();
@@ -358,6 +352,8 @@ export class CollectionRowRegistry {
 
   clear(): void {
     this.rows.clear();
+    this.keysByIndex.clear();
+    this.totalRows = 0;
     this.maxIndex.clear();
     this.cache.clear();
     this.adHocRowPrefixes.clear();
@@ -403,11 +399,7 @@ export class CollectionRowRegistry {
 
   /** Total materialized rows across all tracked collections in the engine. */
   getTotalRowCount(): number {
-    let total = 0;
-    for (const rows of this.rows.values()) {
-      total += rows.size;
-    }
-    return total;
+    return this.totalRows;
   }
 
   /** Per-collection materialized index sets for resource-limit checks. */
@@ -445,12 +437,7 @@ export class CollectionRowRegistry {
   }
 
   getRowKey(collectionPath: string, index: number): string | undefined {
-    const rows = this.rows.get(collectionPath);
-    if (!rows) return undefined;
-    for (const [key, concreteIndex] of rows.entries()) {
-      if (concreteIndex === index) return key;
-    }
-    return undefined;
+    return this.keysByIndex.get(collectionPath)?.get(index);
   }
 
   getConcreteIndex(collectionPath: string, rowKey: string): number | undefined {
@@ -463,25 +450,55 @@ export class CollectionRowRegistry {
   }
 
   registerRow(collectionPath: string, concreteIndex: number): string | undefined {
-    let rows = this.rows.get(collectionPath);
-    if (!rows) {
-      rows = new Map();
-      this.rows.set(collectionPath, rows);
-    }
-    const prevMax = this.maxIndex.get(collectionPath);
-    if (prevMax === undefined || concreteIndex > prevMax) {
-      this.maxIndex.set(collectionPath, concreteIndex);
-    }
-    for (const existingIndex of rows.values()) {
-      if (existingIndex === concreteIndex) {
-        this.cache.delete(collectionPath);
-        return undefined;
-      }
-    }
+    if (this.getRowKey(collectionPath, concreteIndex) !== undefined) return undefined;
     const key = this.nextRowKey(collectionPath);
-    rows.set(key, concreteIndex);
-    this.cache.delete(collectionPath);
+    this.addRow(collectionPath, key, concreteIndex);
+    const prevMax = this.maxIndex.get(collectionPath);
+    if (prevMax === undefined || concreteIndex > prevMax)
+      this.maxIndex.set(collectionPath, concreteIndex);
     return key;
+  }
+
+  private addRow(path: string, key: string, index: number): void {
+    let rows = this.rows.get(path);
+    let keys = this.keysByIndex.get(path);
+    if (!rows || !keys) {
+      rows = new Map();
+      keys = new Map();
+      this.rows.set(path, rows);
+      this.keysByIndex.set(path, keys);
+    }
+    rows.set(key, index);
+    keys.set(index, key);
+    this.totalRows++;
+    this.cache.delete(path);
+  }
+
+  private deleteRow(path: string, index: number): void {
+    const key = this.getRowKey(path, index);
+    if (key === undefined) return;
+    const rows = this.rows.get(path);
+    rows?.delete(key);
+    this.keysByIndex.get(path)?.delete(index);
+    this.totalRows--;
+    if (!rows?.size) this.replaceRows(path);
+    this.cache.delete(path);
+  }
+
+  private replaceRows(path: string, rows?: Map<string, number>): void {
+    this.totalRows -= this.getRowCount(path);
+    this.cache.delete(path);
+    if (!rows?.size) {
+      this.rows.delete(path);
+      this.keysByIndex.delete(path);
+      this.maxIndex.delete(path);
+      return;
+    }
+    const keys = new Map<number, string>();
+    for (const [key, index] of rows) keys.set(index, key);
+    this.rows.set(path, rows);
+    this.keysByIndex.set(path, keys);
+    this.totalRows += rows.size;
   }
 
   captureNestedRows(collectionPath: string, concreteIndex: number): NestedCollectionRowBackup[] {
@@ -500,33 +517,18 @@ export class CollectionRowRegistry {
   }
 
   unregisterRow(collectionPath: string, concreteIndex: number): void {
+    this.deleteRow(collectionPath, concreteIndex);
     const rows = this.rows.get(collectionPath);
-    if (rows) {
-      for (const [key, existingIndex] of rows.entries()) {
-        if (existingIndex === concreteIndex) {
-          rows.delete(key);
-          break;
-        }
-      }
-      if (rows.size === 0) {
-        this.rows.delete(collectionPath);
-        this.maxIndex.delete(collectionPath);
-      } else if (this.maxIndex.get(collectionPath) === concreteIndex) {
-        let nextMax = -1;
-        for (const remainingIndex of rows.values()) {
-          if (remainingIndex > nextMax) nextMax = remainingIndex;
-        }
-        this.maxIndex.set(collectionPath, nextMax);
-      }
+    if (rows && this.maxIndex.get(collectionPath) === concreteIndex) {
+      let nextMax = -1;
+      for (const index of rows.values()) nextMax = Math.max(nextMax, index);
+      this.maxIndex.set(collectionPath, nextMax);
     }
-    this.cache.delete(collectionPath);
 
     const nestedPrefix = `${collectionPath}[${concreteIndex}].`;
     for (const trackedPath of Array.from(this.rows.keys())) {
       if (trackedPath.startsWith(nestedPrefix)) {
-        this.rows.delete(trackedPath);
-        this.maxIndex.delete(trackedPath);
-        this.cache.delete(trackedPath);
+        this.replaceRows(trackedPath);
       }
     }
   }
@@ -537,18 +539,7 @@ export class CollectionRowRegistry {
     prevMaxIndex: number | undefined,
     prevRowKeySeq: number,
   ): void {
-    const rows = this.rows.get(collectionPath);
-    if (rows) {
-      for (const [key, existingIndex] of rows.entries()) {
-        if (existingIndex === concreteIndex) {
-          rows.delete(key);
-          break;
-        }
-      }
-      if (rows.size === 0) {
-        this.rows.delete(collectionPath);
-      }
-    }
+    this.deleteRow(collectionPath, concreteIndex);
     if (prevMaxIndex === undefined) {
       this.maxIndex.delete(collectionPath);
     } else {
@@ -566,12 +557,7 @@ export class CollectionRowRegistry {
     removedNestedRows: readonly NestedCollectionRowBackup[],
   ): void {
     if (removedRowKey !== undefined) {
-      let rows = this.rows.get(collectionPath);
-      if (!rows) {
-        rows = new Map<string, number>();
-        this.rows.set(collectionPath, rows);
-      }
-      rows.set(removedRowKey, concreteIndex);
+      this.addRow(collectionPath, removedRowKey, concreteIndex);
     }
     if (prevMaxIndex === undefined) {
       this.maxIndex.delete(collectionPath);
@@ -581,11 +567,10 @@ export class CollectionRowRegistry {
     this.cache.delete(collectionPath);
 
     for (const nested of removedNestedRows) {
-      this.rows.set(nested.path, new Map(nested.rows));
+      this.replaceRows(nested.path, new Map(nested.rows));
       if (nested.maxIndex !== undefined) {
         this.maxIndex.set(nested.path, nested.maxIndex);
       }
-      this.cache.delete(nested.path);
     }
   }
 
@@ -612,8 +597,7 @@ export class CollectionRowRegistry {
     if (!rows) {
       for (const collectionPath of Array.from(this.rows.keys())) {
         if (this.isEmptyItemSchemaCollection(schema, collectionPath)) {
-          this.rows.delete(collectionPath);
-          this.maxIndex.delete(collectionPath);
+          this.replaceRows(collectionPath);
         }
       }
       this.reconcileAll(schema);
@@ -674,9 +658,11 @@ export class CollectionRowRegistry {
       }
     }
     this.rows.clear();
+    this.keysByIndex.clear();
+    this.totalRows = 0;
     this.maxIndex.clear();
     for (const [collectionPath, rowMap] of pendingRows) {
-      this.rows.set(collectionPath, rowMap);
+      this.replaceRows(collectionPath, rowMap);
     }
     this.rowKeySeq = Math.max(this.rowKeySeq, maxSeq);
     this.reconcileAll(schema, rows);
@@ -704,8 +690,7 @@ export class CollectionRowRegistry {
     }
     for (const trackedPath of Array.from(this.rows.keys())) {
       if (!roots.has(trackedPath)) {
-        this.rows.delete(trackedPath);
-        this.cache.delete(trackedPath);
+        this.replaceRows(trackedPath);
       }
     }
     for (const root of roots) {
@@ -762,17 +747,14 @@ export class CollectionRowRegistry {
     rowKeySeq: number,
     adHocRowPrefixes?: ReadonlySet<string>,
   ): void {
-    this.rows = new Map(
-      Array.from(rows.entries(), ([collectionPath, entries]) => [collectionPath, new Map(entries)]),
-    );
+    this.clear();
+    for (const [path, entries] of rows) this.replaceRows(path, new Map(entries));
     this.maxIndex = new Map(maxIndex);
-    this.adHocRowPrefixes.clear();
     if (adHocRowPrefixes) {
       for (const prefix of adHocRowPrefixes) {
         this.adHocRowPrefixes.add(prefix);
       }
     }
-    this.cache.clear();
     this.rowKeySeq = rowKeySeq;
   }
 
@@ -828,16 +810,8 @@ export class CollectionRowRegistry {
       next.set(key, concreteIndex);
     }
 
-    if (next.size === 0) {
-      this.rows.delete(collectionPath);
-      this.maxIndex.delete(collectionPath);
-    } else {
-      this.rows.set(collectionPath, next);
-      const lastIndex = indices[indices.length - 1];
-      if (lastIndex !== undefined) {
-        this.maxIndex.set(collectionPath, lastIndex);
-      }
-    }
-    this.cache.delete(collectionPath);
+    this.replaceRows(collectionPath, next);
+    const lastIndex = indices.at(-1);
+    if (lastIndex !== undefined) this.maxIndex.set(collectionPath, lastIndex);
   }
 }

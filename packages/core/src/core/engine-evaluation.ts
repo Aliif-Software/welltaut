@@ -1,54 +1,38 @@
 import { EvalPhase } from '../constants';
-import {
-  type DependencyGraph,
-  INDEXED_DEPENDENCIES,
-  extractDependencies,
-  wildcardPatternToRegex,
-} from '../graph/dependency-graph';
-import type { ASTNode, ParseResult } from '../parser/ast';
-import type { Evaluator } from '../parser/evaluator';
-import type { PrecisionPolicy } from '../precision';
-import { DecimalError, type DecimalArithmetic } from '../precision/big-decimal';
+import { extractDependencies, getTargetedExecutionPlan } from '../graph/dependency-graph';
+import { type ASTNode } from '../parser/ast';
+import { Evaluator } from '../parser/evaluator';
+import { PrecisionPolicy } from '../precision';
+import { DecimalArithmetic, type DecimalOptions, DecimalError } from '../precision/big-decimal';
 import { isDecimalInput } from '../precision/decimal-input';
 import { collectCollectionWildcardKeys } from './collection-runtime';
-import { findWildcardTemplateField } from './collection-template';
-import type { EngineLifecycleObserver } from './engine-internal';
+import { PrecisionResolver, resolveFieldPrecision } from './engine-precision';
+import { EngineSchema } from './engine-schema';
 import {
-  type WtField,
-  type WtSchema,
-  type EngineValue,
-  type DecimalShape,
-  type EvalError,
-  type EvalResult,
-  type IBlackboard,
+  type ReadonlyEngineView,
+  WtField,
+  ValueNode,
+  EvalRuntimeContext,
+  EvalError,
+  EngineValue,
   PrecisionMode,
-  type ValueNode,
+  type DecimalShape,
+  type EvalResult,
 } from './model';
+import { innermostRowOwner, normalizeToWildcard, ROW_WILDCARD } from './path';
+import { IFunctionRegistry } from './registry';
+import { createEvalRuntimeContext } from './runtime-clock';
 import {
-  innermostRowOwner,
-  normalizeToWildcard,
-  ROW_WILDCARD,
-  splitCollectionRow,
-  templateRows,
-  trailingCollection,
-} from './path';
-import {
+  cloneValueNode,
   bindsValidationValue,
   canonicalizeItemDependencies,
-  canonicalizeSingleDependency,
   indexedArrayBase,
-  isRuntimeScopedBinding,
 } from './schema-validator';
+import { nodeEquals } from './transaction';
+import { TransactionSession } from './transaction-session';
 import {
-  type TransactionCoordinator,
-  type TransactionFrameManager,
-  nodeEquals,
-} from './transaction';
-import {
-  type CompiledField,
   type VisibilityEvaluatorResolver,
   type VisibilityEvaluation,
-  type VisibilityStateStore,
   buildScopedEvaluationContextForPath,
   evaluateFieldVisibility,
 } from './visibility-runtime';
@@ -60,625 +44,6 @@ export interface ActiveTransactionTrace {
   readonly evaluatedPaths: string[];
   skippedNoOpCount: number;
   readonly visibilityErrors: EvalError[];
-}
-
-export interface EnginePrecisionState {
-  readonly policy: PrecisionPolicy;
-  ownerPath: string | undefined;
-  readonly getPrecision: (path: string) => PrecisionMode | undefined;
-}
-
-export interface EngineEvaluationRuntime {
-  readonly getSchema: () => WtSchema;
-  readonly getCompiledFields: () => Map<string, CompiledField>;
-  readonly getDependencyGraph: () => DependencyGraph;
-  readonly blackboard: IBlackboard;
-  readonly visibilityStore: VisibilityStateStore;
-  readonly frameManager: TransactionFrameManager;
-  readonly transactionCoordinator: TransactionCoordinator;
-  readonly getWildcardConcretePaths: () => Map<string, Set<string>>;
-  readonly effectiveDecimalCache: Map<string, boolean>;
-  readonly hasWildcardPrecisionOverride: (normalizedWildcardPath: string) => boolean;
-  readonly evaluator: Evaluator;
-  readonly parseExpression: (expression: string) => ParseResult;
-  readonly getDecimalEvaluator: () => Evaluator | null;
-  readonly decimalArithmetic: DecimalArithmetic;
-  readonly precisionContext: EnginePrecisionState;
-  readonly defaultPrecision: PrecisionMode | undefined;
-  readonly getActiveTrace: () => ActiveTransactionTrace | null;
-  readonly maxHiddenResetPasses: number;
-  readonly getRowKey: (collectionPath: string, index: number) => string | undefined;
-  readonly getRowKeys: (collectionPattern: string) => string[];
-  readonly stagePendingValue: (path: string, node: ValueNode) => void;
-}
-
-export function resolveFieldPrecision(
-  field: WtField | undefined,
-  defaultPrecision: PrecisionMode | undefined,
-): PrecisionMode | undefined {
-  return field?.precision ?? defaultPrecision;
-}
-
-export function invalidateTxVisibilityCacheFor(
-  rt: EngineEvaluationRuntime,
-  changedPath: string,
-): void {
-  rt.visibilityStore.invalidateTxFor(
-    changedPath,
-    rt.getDependencyGraph().getDependents(changedPath),
-  );
-}
-
-export function readRawNode(rt: EngineEvaluationRuntime, path: string): ValueNode | undefined {
-  if (rt.frameManager.isPendingDeleted(path)) return undefined;
-  return rt.frameManager.readPendingNode(path) ?? rt.blackboard.get(path);
-}
-
-const WILDCARD_INDEX_TOKEN = '[*]';
-
-export function resolveWildcardTemplateField(
-  schema: Readonly<WtSchema>,
-  path: string,
-  options?: { readonly stopAtNearestAncestor?: boolean },
-): WtField | undefined {
-  return findWildcardTemplateField(schema, path, () => true, options?.stopAtNearestAncestor);
-}
-
-export function hasConcreteRowPrecisionOverride(
-  schema: WtSchema,
-  path: string,
-  field: WtField,
-): boolean {
-  return (
-    findWildcardTemplateField(
-      schema,
-      path,
-      (templateField) =>
-        field.precision !== templateField.precision || field.rule !== templateField.rule,
-    ) !== undefined
-  );
-}
-
-type DecimalResolution = { readonly value: boolean; readonly complete: boolean };
-
-function resolveEmptyWildcardDecimal(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  templateField: WtField | undefined,
-  visiting: Set<string>,
-): DecimalResolution {
-  const standard = { value: false, complete: true };
-  if (!templateField || templateField.precision === PrecisionMode.Standard) return standard;
-  if (resolveFieldPrecision(templateField, rt.defaultPrecision) === PrecisionMode.Decimal) {
-    return { value: true, complete: true };
-  }
-  if (!rt.precisionContext.policy.promotionEnabled || !templateField.rule) return standard;
-  const parsed = rt.parseExpression(templateField.rule);
-  if (!parsed.ok) return standard;
-
-  // A missing row has no compiled field. Bind its dependencies in the template's row scope.
-  const indices = templateRows(path);
-  const row = indices.at(-1);
-  if (row === undefined) return standard;
-  const prefix = path.slice(0, row.end);
-  const schema = rt.getSchema();
-  let complete = true;
-  for (const dep of extractDependencies(parsed.node)) {
-    if (isRuntimeScopedBinding(dep)) continue;
-    const base = splitCollectionRow(indexedArrayBase(dep) ?? trailingCollection(dep) ?? dep)[0];
-    const local = resolveWildcardTemplateField(schema, `${prefix}.${base}`, {
-      stopAtNearestAncestor: true,
-    });
-    const resolved = dep.startsWith('$')
-      ? canonicalizeSingleDependency(path, dep, indices, undefined, schema)
-      : local
-        ? `${prefix}.${dep}`
-        : dep;
-    const outcome = evaluateEffectiveDecimalPath(
-      rt,
-      indexedArrayBase(resolved) ?? resolved,
-      visiting,
-    );
-    if (outcome.value) return outcome;
-    if (!outcome.complete) complete = false;
-  }
-  return { value: false, complete };
-}
-
-function resolveWildcardEffectiveDecimal(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  visiting: Set<string>,
-): DecimalResolution {
-  const normalizedKey = normalizeToWildcard(path);
-  const templateField = resolveWildcardTemplateField(rt.getSchema(), path);
-
-  // Per-wildcard O(1) fast path applies only when no concrete row overrides this wildcard column
-  // and the column's precision cannot vary across rows via transitive rule dependencies.
-  if (templateField !== undefined && !rt.hasWildcardPrecisionOverride(normalizedKey)) {
-    if (templateField.precision === PrecisionMode.Standard) {
-      return { value: false, complete: true };
-    }
-    if (resolveFieldPrecision(templateField, rt.defaultPrecision) === PrecisionMode.Decimal) {
-      return { value: true, complete: true };
-    }
-    if (!rt.precisionContext.policy.promotionEnabled || templateField.rule === undefined) {
-      return { value: false, complete: true };
-    }
-  }
-
-  const concretePaths = rt.getWildcardConcretePaths().get(normalizedKey);
-  if (!concretePaths || concretePaths.size === 0) {
-    return resolveEmptyWildcardDecimal(rt, path, templateField, visiting);
-  }
-  const matcher = path === normalizedKey ? null : wildcardPatternToRegex(path);
-  let matchedAny = false;
-  let complete = true;
-  for (const concretePath of concretePaths) {
-    if (matcher && !matcher.test(concretePath)) continue;
-    matchedAny = true;
-    const outcome = evaluateEffectiveDecimalPath(rt, concretePath, visiting);
-    if (outcome.value) return { value: true, complete: true };
-    if (!outcome.complete) complete = false;
-  }
-  if (!matchedAny) {
-    return resolveEmptyWildcardDecimal(rt, path, templateField, visiting);
-  }
-  return { value: false, complete };
-}
-
-function evaluateEffectiveDecimalPath(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  visiting: Set<string>,
-): DecimalResolution {
-  const cached = rt.effectiveDecimalCache.get(path);
-  if (cached !== undefined) {
-    return { value: cached, complete: true };
-  }
-  if (visiting.has(path)) {
-    return { value: false, complete: false };
-  }
-  visiting.add(path);
-  try {
-    if (path.includes(WILDCARD_INDEX_TOKEN)) {
-      const outcome = resolveWildcardEffectiveDecimal(rt, path, visiting);
-      if (outcome.complete) {
-        rt.effectiveDecimalCache.set(path, outcome.value);
-      }
-      return outcome;
-    }
-
-    const compiled = rt.getCompiledFields().get(path);
-    if (!compiled) {
-      const base = indexedArrayBase(path);
-      if (base !== undefined) {
-        return evaluateEffectiveDecimalPath(rt, base, visiting);
-      }
-      // A partial wildcard can reference an ancestor row before it is materialized.
-      const template = resolveWildcardTemplateField(rt.getSchema(), path, {
-        stopAtNearestAncestor: true,
-      });
-      const outcome = resolveEmptyWildcardDecimal(rt, path, template, visiting);
-      if (outcome.complete) rt.effectiveDecimalCache.set(path, outcome.value);
-      return outcome;
-    }
-    if (compiled.field.precision === PrecisionMode.Standard) {
-      rt.effectiveDecimalCache.set(path, false);
-      return { value: false, complete: true };
-    }
-    if (resolveFieldPrecision(compiled.field, rt.defaultPrecision) === PrecisionMode.Decimal) {
-      rt.effectiveDecimalCache.set(path, true);
-      return { value: true, complete: true };
-    }
-    if (!rt.precisionContext.policy.promotionEnabled || !compiled.ruleAST?.ok) {
-      rt.effectiveDecimalCache.set(path, false);
-      return { value: false, complete: true };
-    }
-    const rawDeps = compiled.rawRuleDependencies ?? [];
-    if (rawDeps.length === 0) {
-      rt.effectiveDecimalCache.set(path, false);
-      return { value: false, complete: true };
-    }
-    const deps = canonicalizeItemDependencies(path, [...rawDeps], rt.getSchema());
-    let complete = true;
-    for (const dep of deps) {
-      const outcome = evaluateEffectiveDecimalPath(rt, dep, visiting);
-      if (outcome.value) {
-        rt.effectiveDecimalCache.set(path, true);
-        return { value: true, complete: true };
-      }
-      if (!outcome.complete) complete = false;
-    }
-    if (complete) {
-      rt.effectiveDecimalCache.set(path, false);
-    }
-    return { value: false, complete };
-  } finally {
-    visiting.delete(path);
-  }
-}
-
-export function isEffectiveDecimalPath(rt: EngineEvaluationRuntime, path: string): boolean {
-  const cached = rt.effectiveDecimalCache.get(path);
-  if (cached !== undefined) return cached;
-  return evaluateEffectiveDecimalPath(rt, path, new Set<string>()).value;
-}
-
-/**
- * Wildcards and missing concrete rows have no graph edges from a template's dependencies. A
- * metadata edit or a row change in another collection can still change their precision.
- */
-export function captureIndexedPrecision(
-  rt: EngineEvaluationRuntime,
-  observers: ReadonlySet<EngineLifecycleObserver>,
-): Map<string, boolean> {
-  const precisions = new Map<string, boolean>();
-  const compiled = rt.getCompiledFields();
-  const capture = (dependencies: Iterable<string>) => {
-    for (const dependency of dependencies) {
-      if (compiled.has(dependency) || precisions.has(dependency)) continue;
-      precisions.set(dependency, isEffectiveDecimalPath(rt, dependency));
-    }
-  };
-  capture(rt.getDependencyGraph()[INDEXED_DEPENDENCIES]());
-  for (const observer of Array.from(observers)) {
-    if (observer.getValidationIndexedDependencies)
-      capture(observer.getValidationIndexedDependencies());
-  }
-  return precisions;
-}
-
-function hasDecimalDependency(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  rawDeps: readonly string[],
-): boolean {
-  if (rawDeps.length === 0) return false;
-  const deps = canonicalizeItemDependencies(path, [...rawDeps], rt.getSchema());
-  for (const dep of deps) {
-    if (isEffectiveDecimalPath(rt, dep)) return true;
-  }
-  return false;
-}
-
-function resolveEvaluatorForDependencies(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  field: WtField | undefined,
-  rawDeps: readonly string[],
-): Evaluator {
-  const decimalEvaluator = rt.getDecimalEvaluator();
-  if (!decimalEvaluator) return rt.evaluator;
-  if (
-    resolveFieldPrecision(field, rt.defaultPrecision) === PrecisionMode.Decimal ||
-    isEffectiveDecimalPath(rt, path)
-  ) {
-    return decimalEvaluator;
-  }
-  return hasDecimalDependency(rt, path, rawDeps) ? decimalEvaluator : rt.evaluator;
-}
-
-export function createVisibilityEvaluatorResolver(
-  rt: EngineEvaluationRuntime,
-): VisibilityEvaluatorResolver {
-  return (compiled) => {
-    if (!rt.getDecimalEvaluator()) return rt.evaluator;
-    if (resolveFieldPrecision(compiled.field, rt.defaultPrecision) === PrecisionMode.Decimal) {
-      return rt.getDecimalEvaluator() ?? rt.evaluator;
-    }
-    if (!compiled.visibilityAST?.ok) return rt.evaluator;
-    const rawDeps =
-      compiled.rawVisibilityDependencies ?? extractDependencies(compiled.visibilityAST.node);
-    return resolveEvaluatorForDependencies(rt, compiled.path, compiled.field, rawDeps);
-  };
-}
-
-function evaluateFieldVisibilityLive(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-): boolean {
-  return resolveFieldVisibilityLive(rt, path, resolveVisibilityEvaluator).visible;
-}
-
-export function resolveFieldVisibilityLive(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-): VisibilityEvaluation {
-  const cached = rt.visibilityStore.getTxCached(path);
-  if (cached !== undefined) return cached;
-
-  const field = rt.getSchema()[path];
-  const compiled = rt.getCompiledFields().get(path);
-  if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok) {
-    return { visible: !field?.visibility?.rule };
-  }
-
-  const context = buildScopedEvaluationContext(
-    rt,
-    path,
-    compiled.rawVisibilityDependencies ?? [],
-    resolveVisibilityEvaluator,
-    false,
-  );
-  let error: EvalError | undefined;
-  const visible = evaluateFieldVisibility(
-    field,
-    compiled,
-    rt.evaluator,
-    context,
-    resolveVisibilityEvaluator,
-    (rawError) => {
-      error = enrichEvalError(rt, path, rawError, EvalPhase.Visibility);
-      rt.getActiveTrace()?.visibilityErrors.push(error);
-    },
-  );
-  const result: VisibilityEvaluation = error ? { visible, error } : { visible };
-  rt.visibilityStore.setTxCached(path, result);
-  return result;
-}
-
-export function readNodeForEvaluation(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  useEffectiveValues: boolean,
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-): ValueNode | undefined {
-  const node = readRawNode(rt, path);
-  if (node === undefined) return undefined;
-  const raw =
-    node.kind === 'value' &&
-    typeof node.value === 'string' &&
-    isDecimalInput(rt.getSchema()[path], rt.defaultPrecision)
-      ? { ...node, decimal: true as const }
-      : node;
-  if (!useEffectiveValues || !rt.visibilityStore.isOmitPath(path)) {
-    return raw;
-  }
-  const visible = rt.transactionCoordinator.isActive()
-    ? evaluateFieldVisibilityLive(rt, path, resolveVisibilityEvaluator)
-    : (rt.visibilityStore.getCommitted(path) ??
-      evaluateFieldVisibilityLive(rt, path, resolveVisibilityEvaluator));
-  return visible ? raw : { kind: 'value', value: null };
-}
-
-export function buildScopedEvaluationContext(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  rawDeps: readonly string[],
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-  useEffectiveValues: boolean = true,
-  ownerOverride?: ValueNode,
-): Record<string, ValueNode> {
-  return buildScopedEvaluationContextForPath({
-    path,
-    rawDeps,
-    schema: rt.getSchema(),
-    wildcardConcretePaths: rt.getWildcardConcretePaths(),
-    getRowKeys: rt.getRowKeys,
-    readNode: (concretePath) =>
-      ownerOverride && concretePath === path
-        ? ownerOverride
-        : readNodeForEvaluation(rt, concretePath, useEffectiveValues, resolveVisibilityEvaluator),
-  });
-}
-
-function resolveRowKeyForPath(rt: EngineEvaluationRuntime, path: string): string | undefined {
-  if (!path.includes('[')) return undefined;
-  const owner = innermostRowOwner(path);
-  return owner && rt.getRowKey(owner.collectionPath, owner.index);
-}
-
-export function enrichEvalError(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  rawError: EvalError,
-  phase: EvalPhase,
-): EvalError {
-  const rowKey = resolveRowKeyForPath(rt, path);
-  const chain: string[] = rawError.dependencyChain ? [...rawError.dependencyChain] : [];
-  if (
-    chain.length === 0 &&
-    rawError.dependencyPath !== undefined &&
-    rawError.dependencyPath !== path
-  ) {
-    chain.push(rawError.dependencyPath);
-  }
-  if (chain[chain.length - 1] !== path) {
-    chain.push(path);
-  }
-  return {
-    code: rawError.code,
-    message: rawError.message,
-    path,
-    phase,
-    dependencyChain: chain,
-    ...(rawError.dependencyPath !== undefined ? { dependencyPath: rawError.dependencyPath } : {}),
-    ...(rowKey !== undefined ? { rowKey } : {}),
-  };
-}
-
-export function recomputeField(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-): void {
-  const compiled = rt.getCompiledFields().get(path);
-  if (!compiled?.ruleAST?.ok) return;
-
-  const activeTrace = rt.getActiveTrace();
-  if (activeTrace !== null) {
-    activeTrace.evaluatedPaths.push(path);
-  }
-
-  const context = buildScopedEvaluationContext(
-    rt,
-    path,
-    compiled.rawRuleDependencies ?? [],
-    resolveVisibilityEvaluator,
-    true,
-  );
-  const previousOwner = rt.precisionContext.ownerPath;
-  rt.precisionContext.ownerPath = path;
-  let result: EvalResult<EngineValue> & { readonly decimal?: DecimalShape };
-  try {
-    const decimalEvaluator = rt.getDecimalEvaluator();
-    const selectedEvaluator =
-      decimalEvaluator !== null && isEffectiveDecimalPath(rt, path)
-        ? decimalEvaluator
-        : rt.evaluator;
-    result = selectedEvaluator.evaluate(compiled.ruleAST.node, context);
-  } finally {
-    rt.precisionContext.ownerPath = previousOwner;
-  }
-
-  const node: ValueNode = result.ok
-    ? { kind: 'value', value: result.value, ...(result.decimal ? { decimal: result.decimal } : {}) }
-    : { kind: 'error', error: enrichEvalError(rt, path, result.error, EvalPhase.Evaluate) };
-
-  const current = readRawNode(rt, path);
-  if (nodeEquals(current, node)) {
-    if (activeTrace !== null) {
-      activeTrace.skippedNoOpCount += 1;
-    }
-    return;
-  }
-
-  if (rt.transactionCoordinator.isActive()) {
-    rt.stagePendingValue(path, node);
-    rt.transactionCoordinator.stageNode(path, node);
-  } else {
-    rt.blackboard.set(path, node);
-    invalidateTxVisibilityCacheFor(rt, path);
-  }
-}
-
-export function runRecomputePlan(
-  rt: EngineEvaluationRuntime,
-  plan: readonly string[],
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-  excludePath?: string,
-): void {
-  const activeTrace = rt.getActiveTrace();
-  const compiledFields = rt.getCompiledFields();
-  if (activeTrace !== null) {
-    for (const path of plan) {
-      if (path !== excludePath && compiledFields.get(path)?.ruleAST?.ok) {
-        activeTrace.executionPlan.push(path);
-      }
-    }
-  }
-  for (const path of plan) {
-    if (compiledFields.get(path)?.visibilityAST?.ok) {
-      rt.frameManager.markAffectedVisibility(path);
-    }
-    if (path !== excludePath) {
-      recomputeField(rt, path, resolveVisibilityEvaluator);
-    }
-  }
-}
-
-export function recomputeDependents(
-  rt: EngineEvaluationRuntime,
-  changedPath: string,
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-  reboundPaths: readonly string[] = [],
-): readonly string[] {
-  const plan = rt.getDependencyGraph().getExecutionPlan([changedPath, ...reboundPaths]);
-  runRecomputePlan(rt, plan, resolveVisibilityEvaluator, changedPath);
-  return plan;
-}
-
-export function recomputeCollectionDependents(
-  rt: EngineEvaluationRuntime,
-  collectionPath: string,
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-  touchedPaths?: readonly string[],
-): void {
-  const dependencyGraph = rt.getDependencyGraph();
-  const affected = new Set<string>();
-  if (touchedPaths) {
-    for (const path of touchedPaths) {
-      for (const dependent of dependencyGraph.getDependents(path)) {
-        affected.add(dependent);
-      }
-      // Removing a parent also removes nested collections, including empty item templates.
-      if (Object.hasOwn(rt.getSchema(), path) === false) {
-        for (const target of dependencyGraph.getDependents(path + ROW_WILDCARD))
-          affected.add(target);
-      }
-    }
-  }
-
-  const normalizedRoot = normalizeToWildcard(collectionPath);
-  const wildcardKeys = collectCollectionWildcardKeys(
-    rt.getSchema(),
-    collectionPath,
-    normalizedRoot,
-  );
-  for (const wildcardKey of wildcardKeys) {
-    for (const dependent of dependencyGraph.getDependents(wildcardKey)) {
-      affected.add(dependent);
-    }
-  }
-
-  if (affected.size === 0) return;
-  const plan = dependencyGraph.getExecutionPlan(Array.from(affected));
-  runRecomputePlan(rt, plan, resolveVisibilityEvaluator);
-}
-
-export function applyCompileHiddenResets(
-  rt: EngineEvaluationRuntime,
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-): void {
-  if (!rt.visibilityStore.hasResetPaths()) return;
-  rt.visibilityStore.withTemporaryTxCache(() => {
-    for (let pass = 0; pass < rt.maxHiddenResetPasses; pass++) {
-      let changed = false;
-      for (const path of rt.visibilityStore.getResetPaths()) {
-        const visibility = resolveFieldVisibilityLive(rt, path, resolveVisibilityEvaluator);
-        if (visibility.visible || visibility.error) continue;
-        const node = rt.blackboard.get(path);
-        if (node?.kind === 'value' && node.value !== null) {
-          rt.blackboard.set(path, { kind: 'value', value: null });
-          invalidateTxVisibilityCacheFor(rt, path);
-          recomputeDependents(rt, path, resolveVisibilityEvaluator);
-          changed = true;
-        }
-      }
-      if (!changed) break;
-    }
-  });
-}
-
-export function applyHiddenResets(
-  rt: EngineEvaluationRuntime,
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-): void {
-  if (!rt.visibilityStore.hasResetPaths()) return;
-  const frame = rt.frameManager.currentFrame();
-  for (let pass = 0; pass < rt.maxHiddenResetPasses; pass++) {
-    let changed = false;
-    const candidates = rt.visibilityStore.collectResetCandidates(
-      frame?.affectedVisibilityPaths,
-      rt.frameManager.pendingValuePaths(),
-    );
-    for (const path of candidates) {
-      if (rt.frameManager.isPendingDeleted(path)) continue;
-      const visibility = resolveFieldVisibilityLive(rt, path, resolveVisibilityEvaluator);
-      if (visibility.visible || visibility.error) continue;
-      const current = rt.frameManager.readPendingNode(path) ?? rt.blackboard.get(path);
-      if (!current || current.kind !== 'value' || current.value === null) continue;
-      const nullNode: ValueNode = { kind: 'value', value: null };
-      rt.stagePendingValue(path, nullNode);
-      rt.transactionCoordinator.stageNode(path, nullNode);
-      recomputeDependents(rt, path, resolveVisibilityEvaluator);
-      changed = true;
-    }
-    if (!changed) break;
-  }
 }
 
 function overrideDecimalShape(
@@ -711,59 +76,511 @@ function overrideDecimalShape(
   return shapes.some((shape) => shape !== null) ? shapes : undefined;
 }
 
-export function evaluateFieldExpression(
-  rt: EngineEvaluationRuntime,
-  path: string,
-  ast: ASTNode,
-  rawDependencies: readonly string[],
-  resolveVisibilityEvaluator: VisibilityEvaluatorResolver,
-  valueOverride?: EngineValue,
-): EvalResult<EngineValue> {
-  const schema = rt.getSchema();
-  let ownerOverride: ValueNode | undefined;
-  if (valueOverride !== undefined) {
-    const field = schema[path];
-    const existing = readRawNode(rt, path);
-    const decimal =
-      isDecimalInput(field, rt.defaultPrecision) && typeof valueOverride === 'string'
-        ? true
-        : overrideDecimalShape(
-            valueOverride,
-            existing?.kind === 'value' ? existing.value : undefined,
-            existing?.kind === 'value' ? existing.decimal : undefined,
-            field?.rule !== undefined && isEffectiveDecimalPath(rt, path)
-              ? rt.decimalArithmetic
-              : undefined,
-          );
-    ownerOverride = {
-      kind: 'value',
-      value: valueOverride,
-      ...(decimal ? { decimal } : {}),
+export class EngineEvaluation {
+  readonly precision: PrecisionResolver;
+  private readonly evaluator: Evaluator;
+  private decimalEvaluator: Evaluator | null = null;
+  private readonly evalRuntime: EvalRuntimeContext;
+  private readonly resolveVisibilityEvaluator: VisibilityEvaluatorResolver;
+  private readonly precisionContext = {
+    policy: new PrecisionPolicy(true),
+    ownerPath: undefined as string | undefined,
+    getPrecision: (path: string) => {
+      const owner = this.precisionContext.ownerPath;
+      const itemMatch = owner && innermostRowOwner(owner);
+      if (owner && itemMatch) {
+        const local = this.model.compiledFields.get(`${owner.slice(0, itemMatch.end)}.${path}`);
+        if (local) return this.resolveFieldPrecision(local.field);
+      }
+      const direct = this.model.compiledFields.get(path);
+      if (direct) return this.resolveFieldPrecision(direct.field);
+      return undefined;
+    },
+  };
+
+  constructor(
+    private readonly model: EngineSchema,
+    private readonly tx: Pick<
+      TransactionSession,
+      'activeTrace' | 'blackboard' | 'clockFn' | 'frameManager' | 'transactionCoordinator'
+    >,
+    private readonly functionRegistry: IFunctionRegistry,
+    private readonly maxHiddenResetPasses: number,
+    timeZone: string,
+  ) {
+    this.precision = new PrecisionResolver(model, this.precisionContext.policy);
+    this.evalRuntime = createEvalRuntimeContext({ clock: this.tx.clockFn, timeZone });
+    this.evaluator = new Evaluator(this.functionRegistry, this.precisionContext, this.evalRuntime);
+    this.resolveVisibilityEvaluator = this.createVisibilityEvaluatorResolver();
+  }
+
+  get hasDecimalEvaluator(): boolean {
+    return this.decimalEvaluator !== null;
+  }
+
+  clearDecimalEvaluator(): void {
+    this.decimalEvaluator = null;
+  }
+
+  createView(
+    checkCompiled: () => boolean,
+    isFieldVisible: ReadonlyEngineView['isFieldVisible'],
+    explain: ReadonlyEngineView['explain'],
+  ): ReadonlyEngineView {
+    return {
+      get isCompiled() {
+        return checkCompiled();
+      },
+      getValue: (path: string) => {
+        this.flushDirty(path);
+        const node = this.readRawNode(path);
+        return node ? cloneValueNode(node) : undefined;
+      },
+      isFieldVisible,
+      explain,
     };
   }
-  // The owning path is already absolute. Resolve only the names in the expression.
-  const context = buildScopedEvaluationContext(
-    rt,
-    path,
-    rawDependencies,
-    resolveVisibilityEvaluator,
-    true,
-    ownerOverride,
-  );
-  if (
-    bindsValidationValue(path, schema) &&
-    rawDependencies.some((dep) => dep === 'value' || indexedArrayBase(dep) === 'value')
-  ) {
-    const value =
-      ownerOverride ?? readNodeForEvaluation(rt, path, true, resolveVisibilityEvaluator);
-    if (value?.kind === 'value') context['value'] = value;
+
+  scheduleField(path: string): void {
+    if (this.tx.transactionCoordinator.isActive()) this.markDirty([path]);
+    else this.recomputeField(path);
   }
-  const compiledField = rt.getCompiledFields().get(path)?.field;
-  const selectedEvaluator = resolveEvaluatorForDependencies(
-    rt,
-    path,
-    compiledField,
-    rawDependencies,
-  );
-  return selectedEvaluator.evaluate(ast, context);
+
+  stagePendingValue(path: string, node: ValueNode): void {
+    this.tx.frameManager.stageValue(path, node);
+    this.invalidateTxVisibilityCacheFor(path);
+  }
+
+  stagePendingDeletion(path: string): void {
+    this.tx.frameManager.stageDeletion(path);
+    this.invalidateTxVisibilityCacheFor(path);
+  }
+
+  private resolveFieldPrecision(field: WtField | undefined): PrecisionMode | undefined {
+    return resolveFieldPrecision(field, this.model.defaultPrecision);
+  }
+
+  /** Effective exact decimal runtime options. */
+  getDecimalOptions(): DecimalOptions {
+    const {
+      maxInputDigits,
+      maxScale,
+      maxIntermediateDigits,
+      maxExponent,
+      divisionScale,
+      roundingMode,
+    } = this.model.decimalArithmetic;
+    return {
+      maxInputDigits,
+      maxScale,
+      maxIntermediateDigits,
+      maxExponent,
+      divisionScale,
+      roundingMode,
+    };
+  }
+
+  ensureDecimalEvaluator(): Evaluator {
+    if (!this.decimalEvaluator) {
+      this.decimalEvaluator = new Evaluator(
+        this.functionRegistry,
+        this.precisionContext,
+        this.evalRuntime,
+        this.model.decimalArithmetic,
+      );
+    }
+    return this.decimalEvaluator;
+  }
+
+  private invalidateTxVisibilityCacheFor(changedPath: string): void {
+    this.model.visibilityStore.invalidateTxFor(
+      changedPath,
+      this.model.dependencyGraph.getDependents(changedPath),
+    );
+  }
+
+  readRawNode(path: string): ValueNode | undefined {
+    if (this.tx.frameManager.isPendingDeleted(path)) return undefined;
+    return this.tx.frameManager.readPendingNode(path) ?? this.tx.blackboard.get(path);
+  }
+
+  private hasDecimalDependency(path: string, rawDeps: readonly string[]): boolean {
+    if (rawDeps.length === 0) return false;
+    const deps = canonicalizeItemDependencies(path, [...rawDeps], this.model.schema);
+    for (const dep of deps) {
+      if (this.precision.isEffectiveDecimalPath(dep)) return true;
+    }
+    return false;
+  }
+
+  private resolveEvaluatorForDependencies(
+    path: string,
+    field: WtField | undefined,
+    rawDeps: readonly string[],
+  ): Evaluator {
+    const decimalEvaluator = this.decimalEvaluator;
+    if (!decimalEvaluator) return this.evaluator;
+    if (
+      resolveFieldPrecision(field, this.model.defaultPrecision) === PrecisionMode.Decimal ||
+      this.precision.isEffectiveDecimalPath(path)
+    ) {
+      return decimalEvaluator;
+    }
+    return this.hasDecimalDependency(path, rawDeps) ? decimalEvaluator : this.evaluator;
+  }
+
+  private createVisibilityEvaluatorResolver(): VisibilityEvaluatorResolver {
+    return (compiled) => {
+      if (!this.decimalEvaluator) return this.evaluator;
+      if (
+        resolveFieldPrecision(compiled.field, this.model.defaultPrecision) === PrecisionMode.Decimal
+      ) {
+        return this.decimalEvaluator ?? this.evaluator;
+      }
+      if (!compiled.visibilityAST?.ok) return this.evaluator;
+      const rawDeps =
+        compiled.rawVisibilityDependencies ?? extractDependencies(compiled.visibilityAST.node);
+      return this.resolveEvaluatorForDependencies(compiled.path, compiled.field, rawDeps);
+    };
+  }
+
+  evaluateFieldVisibilityLive(path: string): boolean {
+    return this.resolveFieldVisibilityLive(path).visible;
+  }
+
+  resolveFieldVisibilityLive(path: string): VisibilityEvaluation {
+    const cached = this.model.visibilityStore.getTxCached(path);
+    if (cached !== undefined) return cached;
+
+    const field = this.model.schema[path];
+    const compiled = this.model.compiledFields.get(path);
+    if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok) {
+      return { visible: !field?.visibility?.rule };
+    }
+
+    const context = this.buildScopedEvaluationContext(
+      path,
+      compiled.rawVisibilityDependencies ?? [],
+      false,
+    );
+    let error: EvalError | undefined;
+    const visible = evaluateFieldVisibility(
+      field,
+      compiled,
+      this.evaluator,
+      context,
+      this.resolveVisibilityEvaluator,
+      (rawError) => {
+        error = this.enrichEvalError(path, rawError, EvalPhase.Visibility);
+        this.tx.activeTrace?.visibilityErrors.push(error);
+      },
+    );
+    const result: VisibilityEvaluation = error ? { visible, error } : { visible };
+    this.model.visibilityStore.setTxCached(path, result);
+    return result;
+  }
+
+  private readNodeForEvaluation(path: string, useEffectiveValues: boolean): ValueNode | undefined {
+    const node = this.readRawNode(path);
+    if (node === undefined) return undefined;
+    const raw =
+      node.kind === 'value' &&
+      typeof node.value === 'string' &&
+      isDecimalInput(this.model.schema[path], this.model.defaultPrecision)
+        ? { ...node, decimal: true as const }
+        : node;
+    if (!useEffectiveValues || !this.model.visibilityStore.isOmitPath(path)) {
+      return raw;
+    }
+    const visible = this.tx.transactionCoordinator.isActive()
+      ? this.evaluateFieldVisibilityLive(path)
+      : (this.model.visibilityStore.getCommitted(path) ?? this.evaluateFieldVisibilityLive(path));
+    return visible ? raw : { kind: 'value', value: null };
+  }
+
+  private buildScopedEvaluationContext(
+    path: string,
+    rawDeps: readonly string[],
+    useEffectiveValues: boolean = true,
+    ownerOverride?: ValueNode,
+  ): Record<string, ValueNode> {
+    return buildScopedEvaluationContextForPath({
+      path,
+      rawDeps,
+      schema: this.model.schema,
+      wildcardConcretePaths: this.model.wildcardConcretePaths,
+      getRowKeys: (pattern) => this.model.rowRegistry.getRowKeys(pattern),
+      readNode: (concretePath) =>
+        ownerOverride && concretePath === path
+          ? ownerOverride
+          : this.readNodeForEvaluation(concretePath, useEffectiveValues),
+    });
+  }
+
+  private resolveRowKeyForPath(path: string): string | undefined {
+    if (!path.includes('[')) return undefined;
+    const owner = innermostRowOwner(path);
+    return owner && this.model.rowRegistry.getRowKey(owner.collectionPath, owner.index);
+  }
+
+  enrichEvalError(path: string, rawError: EvalError, phase: EvalPhase): EvalError {
+    const rowKey = this.resolveRowKeyForPath(path);
+    const chain: string[] = rawError.dependencyChain ? [...rawError.dependencyChain] : [];
+    if (
+      chain.length === 0 &&
+      rawError.dependencyPath !== undefined &&
+      rawError.dependencyPath !== path
+    ) {
+      chain.push(rawError.dependencyPath);
+    }
+    if (chain[chain.length - 1] !== path) {
+      chain.push(path);
+    }
+    return {
+      code: rawError.code,
+      message: rawError.message,
+      path,
+      phase,
+      dependencyChain: chain,
+      ...(rawError.dependencyPath !== undefined ? { dependencyPath: rawError.dependencyPath } : {}),
+      ...(rowKey !== undefined ? { rowKey } : {}),
+    };
+  }
+
+  private recomputeField(path: string): void {
+    const compiled = this.model.compiledFields.get(path);
+    if (!compiled?.ruleAST?.ok) return;
+
+    const activeTrace = this.tx.activeTrace;
+    if (activeTrace !== null) {
+      activeTrace.evaluatedPaths.push(path);
+    }
+
+    const context = this.buildScopedEvaluationContext(
+      path,
+      compiled.rawRuleDependencies ?? [],
+      true,
+    );
+    const previousOwner = this.precisionContext.ownerPath;
+    this.precisionContext.ownerPath = path;
+    let result: EvalResult<EngineValue> & { readonly decimal?: DecimalShape };
+    try {
+      const decimalEvaluator = this.decimalEvaluator;
+      const selectedEvaluator =
+        decimalEvaluator !== null && this.precision.isEffectiveDecimalPath(path)
+          ? decimalEvaluator
+          : this.evaluator;
+      result = selectedEvaluator.evaluate(compiled.ruleAST.node, context);
+    } finally {
+      this.precisionContext.ownerPath = previousOwner;
+    }
+
+    const node: ValueNode = result.ok
+      ? {
+          kind: 'value',
+          value: result.value,
+          ...(result.decimal ? { decimal: result.decimal } : {}),
+        }
+      : { kind: 'error', error: this.enrichEvalError(path, result.error, EvalPhase.Evaluate) };
+
+    const current = this.readRawNode(path);
+    if (nodeEquals(current, node)) {
+      if (activeTrace !== null) {
+        activeTrace.skippedNoOpCount += 1;
+      }
+      return;
+    }
+
+    if (this.tx.transactionCoordinator.isActive()) {
+      this.stagePendingValue(path, node);
+      this.tx.transactionCoordinator.stageNode(path, node);
+    } else {
+      this.tx.blackboard.set(path, node);
+      this.invalidateTxVisibilityCacheFor(path);
+    }
+  }
+
+  private runRecomputePlan(
+    plan: readonly string[],
+    excludePath?: string,
+    dirty?: Set<string>,
+  ): void {
+    const activeTrace = this.tx.activeTrace;
+    const compiledFields = this.model.compiledFields;
+    if (activeTrace !== null) {
+      for (const path of plan) {
+        if (path !== excludePath && compiledFields.get(path)?.ruleAST?.ok) {
+          activeTrace.executionPlan.push(path);
+        }
+      }
+    }
+    for (const path of plan) {
+      if (compiledFields.get(path)?.visibilityAST?.ok) {
+        this.tx.frameManager.markAffectedVisibility(path);
+      }
+      if (path !== excludePath) {
+        this.recomputeField(path);
+        // A caught read failure must leave the failed path and its successors pending.
+        dirty?.delete(path);
+      }
+    }
+  }
+
+  private recomputeDependents(
+    changedPath: string,
+    reboundPaths: readonly string[] = [],
+  ): readonly string[] {
+    const plan = this.model.dependencyGraph.getExecutionPlan([changedPath, ...reboundPaths]);
+    this.runRecomputePlan(plan, changedPath);
+    return plan;
+  }
+
+  markDirty(paths: Iterable<string>): void {
+    const frame = this.tx.frameManager.currentFrame();
+    if (!frame) return;
+    const graph = this.model.dependencyGraph;
+    const pending = Array.from(paths);
+    for (const path of pending) {
+      if (frame.dirtyPaths.has(path)) continue;
+      frame.dirtyPaths.add(path);
+      for (const target of graph.getDependents(path)) pending.push(target);
+    }
+  }
+
+  flushDirty(target?: string): void {
+    const dirty = this.tx.frameManager.currentFrame()?.dirtyPaths;
+    if (dirty === undefined || dirty.size === 0) return;
+    if (typeof target === 'string' && dirty.has(target) === false) return;
+    const graph = this.model.dependencyGraph;
+    const plan =
+      dirty.size === 1
+        ? [...dirty]
+        : target === undefined
+          ? graph.getExecutionPlan([...dirty]).filter((path) => dirty.has(path))
+          : getTargetedExecutionPlan(graph, target, dirty);
+    this.runRecomputePlan(plan, undefined, dirty);
+  }
+
+  markCollectionDependentsDirty(collectionPath: string, touchedPaths?: readonly string[]): void {
+    const dependencyGraph = this.model.dependencyGraph;
+    const affected = new Set<string>();
+    if (touchedPaths) {
+      for (const path of touchedPaths) {
+        for (const dependent of dependencyGraph.getDependents(path)) {
+          affected.add(dependent);
+        }
+        // Removing a parent also removes nested collections, including empty item templates.
+        if (Object.hasOwn(this.model.schema, path) === false) {
+          for (const target of dependencyGraph.getDependents(path + ROW_WILDCARD))
+            affected.add(target);
+        }
+      }
+    }
+
+    const normalizedRoot = normalizeToWildcard(collectionPath);
+    const wildcardKeys = collectCollectionWildcardKeys(
+      this.model.schema,
+      collectionPath,
+      normalizedRoot,
+    );
+    for (const wildcardKey of wildcardKeys) {
+      for (const dependent of dependencyGraph.getDependents(wildcardKey)) {
+        affected.add(dependent);
+      }
+    }
+
+    this.markDirty(affected);
+  }
+
+  applyCompileHiddenResets(): void {
+    if (!this.model.visibilityStore.hasResetPaths()) return;
+    this.model.visibilityStore.withTemporaryTxCache(() => {
+      for (let pass = 0; pass < this.maxHiddenResetPasses; pass++) {
+        let changed = false;
+        for (const path of this.model.visibilityStore.getResetPaths()) {
+          const visibility = this.resolveFieldVisibilityLive(path);
+          if (visibility.visible || visibility.error) continue;
+          const node = this.tx.blackboard.get(path);
+          if (node?.kind === 'value' && node.value !== null) {
+            this.tx.blackboard.set(path, { kind: 'value', value: null });
+            this.invalidateTxVisibilityCacheFor(path);
+            this.recomputeDependents(path);
+            changed = true;
+          }
+        }
+        if (!changed) break;
+      }
+    });
+  }
+
+  applyHiddenResets(): void {
+    if (!this.model.visibilityStore.hasResetPaths()) return;
+    const frame = this.tx.frameManager.currentFrame();
+    for (let pass = 0; pass < this.maxHiddenResetPasses; pass++) {
+      let changed = false;
+      const candidates = this.model.visibilityStore.collectResetCandidates(
+        frame?.affectedVisibilityPaths,
+        this.tx.frameManager.pendingValuePaths(),
+      );
+      for (const path of candidates) {
+        if (this.tx.frameManager.isPendingDeleted(path)) continue;
+        const visibility = this.resolveFieldVisibilityLive(path);
+        if (visibility.visible || visibility.error) continue;
+        const current = this.tx.frameManager.readPendingNode(path) ?? this.tx.blackboard.get(path);
+        if (!current || current.kind !== 'value' || current.value === null) continue;
+        const nullNode: ValueNode = { kind: 'value', value: null };
+        this.stagePendingValue(path, nullNode);
+        this.tx.transactionCoordinator.stageNode(path, nullNode);
+        this.recomputeDependents(path);
+        changed = true;
+      }
+      if (!changed) break;
+    }
+  }
+
+  evaluateFieldExpression(
+    path: string,
+    ast: ASTNode,
+    rawDependencies: readonly string[],
+    valueOverride?: EngineValue,
+  ): EvalResult<EngineValue> {
+    const schema = this.model.schema;
+    let ownerOverride: ValueNode | undefined;
+    if (valueOverride !== undefined) {
+      const field = schema[path];
+      const existing = this.readRawNode(path);
+      const decimal =
+        isDecimalInput(field, this.model.defaultPrecision) && typeof valueOverride === 'string'
+          ? true
+          : overrideDecimalShape(
+              valueOverride,
+              existing?.kind === 'value' ? existing.value : undefined,
+              existing?.kind === 'value' ? existing.decimal : undefined,
+              field?.rule !== undefined && this.precision.isEffectiveDecimalPath(path)
+                ? this.model.decimalArithmetic
+                : undefined,
+            );
+      ownerOverride = {
+        kind: 'value',
+        value: valueOverride,
+        ...(decimal ? { decimal } : {}),
+      };
+    }
+    // The owning path is already absolute. Resolve only the names in the expression.
+    const context = this.buildScopedEvaluationContext(path, rawDependencies, true, ownerOverride);
+    if (
+      bindsValidationValue(path, schema) &&
+      rawDependencies.some((dep) => dep === 'value' || indexedArrayBase(dep) === 'value')
+    ) {
+      const value = ownerOverride ?? this.readNodeForEvaluation(path, true);
+      if (value?.kind === 'value') context['value'] = value;
+    }
+    const compiledField = this.model.compiledFields.get(path)?.field;
+    const selectedEvaluator = this.resolveEvaluatorForDependencies(
+      path,
+      compiledField,
+      rawDependencies,
+    );
+    return selectedEvaluator.evaluate(ast, context);
+  }
 }

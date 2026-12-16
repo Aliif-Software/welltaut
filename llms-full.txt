@@ -63,11 +63,23 @@ Named validators can still be registered after compilation.
 Use `items[0].price` for a concrete field and `SUM(items[*].price)` for a total.
 Inside `itemSchema`, declare `price` once. If you used literal brackets in field
 names, rename those keys in the schema and saved data before importing. See the
-[upgrade notes](./CHANGELOG.md#unreleased).
+[migration guidance](./docs/LIMITATIONS.md#state-export-import-and-history).
+
+## Transactions
+
+Group related writes in `engine.execute(commands)` or a synchronous `engine.batch()`.
+If you update 100 prices, the engine can calculate the total once at commit. To read
+the staged total inside a batch, use `engine.explain('total').value`. Each read after
+a new write can trigger another calculation.
+
+Calling `engine.dispatch()` from a commit subscriber queues a separate transaction
+and returns an empty `ChangeSet`. Set `onQueuedDispatchError(command, error)` to
+handle a rejected command. By default, the engine logs the error. The remaining
+commands run in order. See the [transaction API](./API.md#synchronous-batches).
 
 ## Determinism and Replay Contract
 
-- `WtEngine` accepts `EngineOptions` (`blackboard`, `registry`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `logger`, `defaultPrecision`).
+- `WtEngine` accepts `EngineOptions` (`blackboard`, `registry`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `onQueuedDispatchError`, `logger`, `defaultPrecision`).
 - `timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `WtProtocolError` with `ErrorCode.InvalidTimeZone`). Browser apps that need local calendar dates can pass `Intl.DateTimeFormat().resolvedOptions().timeZone`.
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values (including `transactionId` and `timestamp`) and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `TODAY()` reads from the configured `clock` and formats `YYYY-MM-DD` in the configured `timeZone` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock changes; bind an explicit date input field (such as `effectiveDate`) when you want reactive date updates.
@@ -105,7 +117,9 @@ engine.exportState().values.total; // '0.3'
 ## Benchmarks and Scale
 
 - Keeps single-field updates proportional to affected nodes rather than total schema size through incremental reverse-edge tracking, indexed visibility (`HiddenValueBehavior.Omit` and `Reset`), scoped dependency evaluation, and two-tier transaction savepoints.
-- Run `pnpm run benchmark:report` locally to reproduce latency percentiles, evaluated node counts, and heap deltas up to 50,000 fields and 10,000 collection rows.
+- Run `pnpm run benchmark:report` to measure edits on graphs up to 50,000 fields,
+  compare 4,000 price updates with and without a sum, and measure appends and
+  state imports at 4,000 and 16,000 rows.
 - See [Benchmarks](./docs/BENCHMARKS.md) for measured results.
 
 ## Edge, Server, and UI Reference Apps
@@ -168,7 +182,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The `0.2.0-beta.3` release uses the `beta` npm dist-tag. The stable `0.1.0` packages are available under the `latest` dist-tag.
+- The [`0.2.0-beta.4` release](./docs/changelog/0.2.0-beta.4.md) uses the `beta` npm dist-tag. The stable `0.1.0` packages are available under the `latest` dist-tag.
 - The compatibility target for `0.2.0` is to keep the documented contracts below through
   production use and graduation to `1.0.0`. See [upgrade notes](./CHANGELOG.md) for changes
   from earlier versions and prereleases.
@@ -297,8 +311,8 @@ an entry here, update this table first.
 | Function registry | `FunctionRegistry.createWithBuiltins()` is constructed per engine instance, so there is no module global leakage. | `packages/core/src/core/engine.ts` (`FunctionRegistry.createWithBuiltins`) |
 | Async validation | 300 ms debounce plus `requestId`, `AbortController`, and `isCurrentRequest()` after each `await`. A stale response test exists. | `packages/core/src/validation/async-validation.ts` (`isCurrentRequest`), `packages/core/tests/validation.spec.ts` |
 | State import | `importEngineState()` prunes excess collections first, skips rule bearing fields, resets or deletes absent non-rule scalar and surviving collection fields, and recomputes dependents. Stale v1 computed values do not survive. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
-| Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine.ts` |
-| Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine.ts` (`beginFrameSavepoint`, `rollbackFrameSavepoint`, `restoreStateBackup`), `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
+| Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine-evaluation.ts` |
+| Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine-transactions.ts`, `packages/core/src/core/engine-compiler.ts`, `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
 | Incremental DAG | `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and runs index-pointer Kahn topological sorting over affected nodes only. `explain()` reads `getDependents()` directly. | `packages/core/src/graph/dependency-graph.ts` (`getDependents`, `getExecutionPlan`), `packages/core/tests/dependency-graph.spec.ts` |
 | Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/wt-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
@@ -425,6 +439,13 @@ interface WtPlugin {
 }
 ```
 
+- Each transaction frame tracks the paths affected by staged edits. A read evaluates
+  the pending dependencies of the requested path in topological order. It builds
+  the plan from those dependencies without visiting unrelated consumers.
+  Each calculation leaves the pending set only after it returns. The outermost
+  commit and `preview()` finish pending calculations before applying hidden resets.
+  Nested frames inherit pending work, merge it on success and discard it on rollback.
+  Traces record actual evaluations, including any repeated work after a read.
 - `deriveCommands` is the only mutation channel for a plugin. Plugins run in registration order
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
@@ -450,7 +471,9 @@ interface WtPlugin {
 - `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
-  exceeded.
+  exceeded. An accepted dispatch returns an empty `ChangeSet`. The engine handles each
+  queued command separately. If it fails, `onQueuedDispatchError(command, error)` or
+  the logger receives the failure before the next queued command runs.
 
 ### 4.5 Hidden fields: required `onHide`
 
@@ -495,10 +518,12 @@ interface FieldVisibilityRule {
   symbol seam (`ENGINE_INTERNAL_HOST` in `packages/core/src/core/engine-internal.ts`) for lifecycle
   observation and read-only field expression evaluation. `AsyncValidationService` attaches to an
   `WtValidation` instance (`new AsyncValidationService(validation)`).
-- Core runtime responsibilities are split across `TransactionFrameManager` (`transaction.ts`),
-  `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore`
-  (`visibility-runtime.ts`), `engine-compiler.ts`, `engine-evaluation.ts`, and
-  `engine-state-io.ts` so `WtEngine` stays an orchestrator.
+- `WtEngine` connects the public API to the modules that own engine state.
+  `EngineSchema` holds the compiled graph, row registry and visibility indexes.
+  `TransactionSession` owns the blackboard, savepoints and active trace.
+  `EngineCommands` stages edits and `EngineEvaluation` resolves affected fields.
+  `EngineTransactions` coordinates commit, preview and rollback. `EngineEvents`
+  owns subscribers, plugins and the queue of re-entrant dispatches.
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
@@ -609,8 +634,8 @@ plugins and deliver the current schema to that set alone.
 
 ### 4.8 React adapter (React 18 and 19)
 
-- `useWtEngine()` makes the initial schema readable during render and SSR. A
-  `WeakSet<WtEngine>` guards initial compilation. Initial plugins acquire resources
+- `useWtEngine()` makes the initial schema readable during render and SSR.
+  `EngineOwner` guards initial compilation. Initial plugins acquire resources
   at the first visible layout commit, once under `StrictMode`. With no initial schema,
   function registration waits for activation or the first child layout compile.
   Either path defers freezing the supplied registry until activation succeeds.
@@ -619,23 +644,26 @@ plugins and deliver the current schema to that set alone.
   A deferred teardown skips immediate reconnections. A retained owner restores its
   engine and requests a render before layout effects reconnect. Stale compile and
   registration callbacks cannot change the active owner's schema or extensions.
-- One private `RegisteredExtensions` registry on `OwnedEngineState` records successful
+- One private `RegisteredExtensions` registry on `EngineOwner` records successful
   adapter-managed functions, trimmed-name validators, and `WtPluginInput` entries across initial
   `UseWtEngineOptions`, imperative helpers (`registerFunction`, `registerValidator`,
   `registerPlugin`), imperative `compile()`, and prop-driven `options.validators` updates. Both
   atomic `engineOptions` replacement and React 19 `<Activity>` restoration replay that registry
-  once via `replayRegisteredExtensions()` without double-applying `options`. Direct calls on raw
-  `wt.engine` or `wt.validation` bypass adapter-managed replay.
+  once. Direct calls on raw `wt.engine` or `wt.validation` bypass adapter-managed replay.
+- For an `engineOptions` replacement with a schema, React passes recorded extensions
+  and staged validators to `compileWithExtensions()`. Core checks validator names
+  and the schema before invoking plugin factories. Without a schema, React installs
+  validators before attaching plugins to the new engine.
 - For a compile with extensions, React records a candidate set before synchronous listeners
   run. A listener's registration takes precedence on replay. On failure React restores the
   previous set. Core delays validator installation until compilation succeeds, removes and
   disposes newly initialized plugins on failure, and uses `captureRegistrationRollback()`
   to undo function registration in registries that support it.
-- `OwnedEngineState` tracks the last observed declarative `schema` prop separately from the active
+- `EngineOwner` tracks the last observed declarative `schema` prop separately from the active
   compiled `lastSchema` so unchanged or structurally equivalent declarative `schema` props never
-  override an imperatively compiled schema on rerender or `engineOptions` replacement; only a
-  genuinely changed declarative `schema` prop replaces it, and failed compiles leave both untouched.
-- `OwnedEngineState` stores `lastCompileOptions` (`schemaVersion` and `schemaRegistry`) only after
+  override an imperatively compiled schema on rerender or `engineOptions` replacement.
+  Only a changed declarative `schema` prop replaces it, and failed compiles leave both untouched.
+- `EngineOwner` stores `lastCompileOptions` (`schemaVersion`, `schemaRegistry` and `allowUnresolvedDependencies`) only after
   compilation succeeds, preserving imperative `api.compile()` configuration across `engineOptions`
   replacements and React 19 `<Activity>` restorations while honoring explicit declarative prop
   overrides and removals. Failed same-engine recompiles leave `lastSchema`, `lastSchemaSignature`,
@@ -745,6 +773,9 @@ plugins and deliver the current schema to that set alone.
   precision directly.
   The built-in promoting policy skips the precision walk and cache allocation. Custom
   policies and callbacks retain their own semantics.
+- `CollectionRowRegistry` indexes row keys and concrete indices in both directions.
+  It maintains the total row count across edits, imports and rollback so appending a
+  row can check identity and capacity without scanning existing rows.
 - Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections, plus ad-hoc patched row fields).
 - Structural rollback restores `RemoveItem` in three passes: restore all schema entries, rewire dynamic wildcard edges in both directions, then fire `onFieldCompiled`.
 - `EngineOptions.defaultPrecision?: PrecisionMode` sets an opt-in engine-wide default for fields without an explicit `field.precision`.
@@ -965,7 +996,7 @@ class WtEngine implements IWtEngine, IExecutionEngine {
   getSchema(): WtSchema
   getSchemaRevision(): number
   getSchemaVersion(): string | undefined
-  updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace'>): void
+  updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError'>): void
   getFunctionRegistry(): IFunctionRegistryView
   isCompiled(): boolean
   isInTransaction(): boolean
@@ -1010,6 +1041,7 @@ interface EngineOptions {
   readonly timeZone?: string;
   readonly idGenerator?: () => string;
   readonly onTrace?: (event: EvaluationTraceEvent) => void;
+  readonly onQueuedDispatchError?: (command: ActionCommand, error: unknown) => void;
   readonly logger?: EngineLogger;
 }
 
@@ -1072,6 +1104,22 @@ that dispatcher and the batch itself rethrow the first error, even if the
 callback catches it. To recover from an optional group of commands, put them in
 a nested `batch()` and catch the error around that call. After the inner rollback,
 the outer dispatcher is usable again. Only the outermost commit publishes changes.
+
+`execute()` and `batch()` defer affected calculations until a read needs them
+or the outermost transaction commits. For example, changing 100 prices and then
+reading `engine.explain('total').value` evaluates `SUM(items[*].price)` once.
+Reading the total after each edit evaluates it after each edit. The plugin view
+also sees staged results during `deriveCommands`. The public `getBlackboard()`
+continues to expose committed values.
+
+If a custom function throws while resolving a staged read and the callback
+catches the error, the failed calculation and its dependents remain pending.
+The engine retries them at the next relevant read or at commit. An exception
+at commit rolls back the transaction.
+
+With `onTrace` enabled, `triggeredPaths` reports the paths touched by commands.
+`evaluatedPaths` records each actual calculation. A path can appear once for many
+writes or appear again after an intervening read and another write.
 
 React's `wt.batch()` follows the same contract and returns a `ChangeSet`.
 Angular's `WtEngineService.batch()` follows the same contract and returns `void`.
@@ -1634,6 +1682,12 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - `deriveCommands` is the only mutation channel for a plugin and runs inside the active transaction.
 - Derivation stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` (default `10`) or `WT_MAX_DERIVED_COMMANDS_EXCEEDED` after `maxDerivedCommands` cumulative commands in a transaction or `preview()` (default `256`).
 - `afterTransaction` is read-only and skipped on no-op commits.
+- A queued `dispatch()` returns an empty `ChangeSet` immediately. Each queued command
+  runs in its own transaction after notifications finish. If a command fails,
+  `onQueuedDispatchError(command, error)` receives the failure. Without a callback
+  the engine logs the error. Later commands still run in order. If the callback
+  itself throws, the engine logs that error and continues draining the queue.
+  Direct dispatch failures still throw to the caller.
 - Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
 - Collections enforce `maxCollectionRows` (`100_000`), `maxTotalCollectionRows` (`100_000`), and `maxCollectionIndex` (`1_000_000`) across `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()`, throwing `ErrorCode.CollectionLimitExceeded`. Configure tighter bounds via `EngineOptions` on untrusted endpoints.
 
@@ -1717,6 +1771,11 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - `@welltaut/angular/runtime` DI tokens and providers: `WT_SCHEMA`, `WT_COMPILE_OPTIONS`, `WT_ENGINE_OPTIONS`, `WT_FUNCTIONS`, `WT_VALIDATORS`, `WT_PLUGINS`, `WT_TEXT_RESOLVER`, `provideWtForm()`, `provideWtEngine()`, `provideWtEngineOptions()`, `provideWtHistory()`, `provideWtFunctions()`, `provideWtValidators()`, `provideWtPlugins()`, `provideWtFieldRenderers()`, and `provideWtTextResolver()`.
 
 ### `WtEngineService` Selectors & Helpers
+
+Before the first compile, `registerFunction()` rejects a second registration of
+the same pending name immediately. Angular checks built-in names such as `SUM`
+at `compile()` time because that call can supply a custom `engineOptions.registry`.
+With the default registry a built-in collision raises `ErrorCode.DuplicateFunction`.
 
 When creating or replacing an engine, Angular calls `compileWithExtensions()`.
 Schema validation runs before plugin initialization. A syntax error leaves raw plugins
@@ -1848,7 +1907,7 @@ evaluation clears the diagnostic even when the result is `false`.
 ### Dependency Injection, Domain Extensions, i18n, & Custom Field Renderers
 
 - Provide `provideWtForm()` on the host component declaring `<wt-form>`, or `provideWtEngine(schema, options)` with `provideWtHistory()` for headless UIs.
-- Pass `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) via `provideWtEngineOptions(engineOptions)` or `options.engineOptions`.
+- Pass `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `onQueuedDispatchError`) via `provideWtEngineOptions(engineOptions)` or `options.engineOptions`.
 - Provider helpers use `useFactory` so they run in Angular 22 AOT builds, SSR, Vitest, and plain Node without the Angular Linker.
 - Multi-provider helpers register custom functions, validators, and plugins before `compile()` freezes the function registry.
 - Provide `provideWtTextResolver()` with a plain object or signal-backed injectable service for reactive localization of labels, hints, errors, and option labels:
@@ -1923,9 +1982,10 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - `useWtEngine(schema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose `engine`, `validation`, `registerFunction()`, `registerValidator()`, and `registerPlugin()`.
 - `useWtEngine()` records successful adapter-managed registrations (`UseWtEngineOptions`, `registerFunction()`, `registerValidator()`, `registerPlugin()`, and imperative `compile(schema, options)`) in a single owner-level extension registry, replaying them automatically across atomic `engineOptions` replacements and React 19 `<Activity mode="hidden">` restorations.
 - `api.compile(schema, options)` applies extensions with `compileWithExtensions`. A failed attempt publishes no provisional validation results and adds nothing to the registrations replayed on engine replacement.
+- When `engineOptions` requires a new engine, React checks validator names and the candidate schema before calling plugin factories. A blank validator name fails this check even if the hook has no schema.
 - Registered functions and plugins are persistent for the hook owner lifetime. Omitting `functions` or `plugins` on later renders does not unregister them or bypass the `WtPluginFactory` guard on `engineOptions` replacement or `<Activity>` restoration.
 - `useWtEngine()` applies `schemaVersion`, `schemaRegistry`, and `allowUnresolvedDependencies` from initial props and imperative `api.compile()`. Explicit declarative prop changes override the active value. Removing a prop restores its default. Failed compilations leave the prior schema and compilation configuration intact.
-- React 19 Activity preserves the compiled schema, runtime patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Changing `engineOptions.clock`, `idGenerator` or `onTrace` updates the current engine. Options that replace the engine start a fresh history baseline unless a synchronous migration controls the swap.
+- React 19 Activity preserves the compiled schema, runtime patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Changing `engineOptions.clock`, `idGenerator`, `onTrace` or `onQueuedDispatchError` updates the current engine. Options that replace the engine start a fresh history baseline unless a synchronous migration controls the swap.
 - `<WtForm>` submit callbacks see the current `snapshot` and `visibility` after undo or redo even when every field is unmounted.
 - Render props and custom field renderers read the current values, visibility and validation results on remount, including edits made through undo and redo.
 - On an adapter-owned engine, `useWtEngine()` and `useEngineVersion()` also observe schema-only commits. Changing an input to a calculation with the same result updates both hooks without a value `ChangeSet`.
@@ -1992,6 +2052,156 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, or a concrete index exceeded `[0, maxCollectionIndex]` |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or `preview()` |
 
+## Source: docs/BENCHMARKS.md
+
+# WellTaut Core Benchmarks
+
+These local results cover `0.2.0-beta.4` on 2026-12-16. For the
+[bulk collection comparison](#9-bulk-collection-operations), increasing the
+row count from 4,000 to 16,000 took 4.56 times as long for batched appends
+and 3.86 times as long for state imports. Both met the target of at most
+five times the elapsed time for four times the rows.
+
+Run `pnpm run benchmark:report` to measure the current checkout. The
+[Linux benchmark workflow](../.github/workflows/benchmarks.yml) also records
+measurements on release tags and weekly runs. Hardware, runtime and system load
+affect timings.
+
+## Environment
+
+- Command: `pnpm run benchmark:report`
+- Node.js: `v24.22.1`
+- OS: `darwin 27.2.0 (arm64)`
+- CPU: `Apple M3 Pro` (12 logical cores)
+
+## Methodology
+
+- Each workload runs a warm-up before sampling. Setup and explicit garbage collection are outside the timed operations.
+- `Samples (n)` counts timed operations. `p50` is the median, and `p95` and `p99` are the 95th and 99th percentiles. Compile times are individual measurements.
+- `Setup Heap Delta` measures changes in V8 heap usage across schema compilation, collection materialization or history setup. It can include objects awaiting garbage collection.
+
+## Published Bundle Sizes
+
+Measured from production builds (`pnpm run build`) using `node scripts/verify-release.mjs`.
+Sizes use 1,024 bytes per kB and gzip level 9. The Core root and adapter each load the
+shared symbols file once per module format. Add that file once when estimating total size.
+
+| Package Entrypoint | Minified | Gzipped |
+| --- | --- | --- |
+| `@welltaut/core` (ESM, `dist/index.mjs`) | 240.89 kB | 62.08 kB |
+| `@welltaut/core` (CJS, `dist/index.js`) | 241.05 kB | 62.30 kB |
+| `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.56 kB | 0.32 kB |
+| `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.60 kB | 0.31 kB |
+| Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.45 kB | 0.20 kB |
+| Core shared symbols (CJS, `dist/adapter-internal.js`) | 0.99 kB | 0.26 kB |
+| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 152.51 kB | 27.24 kB |
+| `@welltaut/react` (ESM, `dist/index.mjs`) | 37.78 kB | 11.52 kB |
+
+## 1. Flat Dependency Graph (Single-Field Update vs Compile)
+
+| Scale | Samples (n) | Compile | Single Edit p50 | Single Edit p95 | Single Edit p99 | Evaluated Nodes | Setup Heap Delta |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 fields | 200 | 14.665 ms | 0.012 ms | 0.019 ms | 0.028 ms | 1 | 3.71 MB |
+| 10,000 fields | 200 | 77.872 ms | 0.012 ms | 0.014 ms | 0.019 ms | 1 | 12.66 MB |
+| 50,000 fields | 100 | 306.701 ms | 0.011 ms | 0.017 ms | 0.028 ms | 1 | 64.13 MB |
+
+## 2. Deep Dependency Chain
+
+| Depth | Samples (n) | Compile | Cascade p50 | Cascade p95 | Cascade p99 | Evaluated Nodes | Setup Heap Delta |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 levels | 100 | 1.425 ms | 0.204 ms | 0.235 ms | 0.250 ms | 100 | 1.08 MB |
+| 1,000 levels | 100 | 9.112 ms | 1.256 ms | 2.623 ms | 2.755 ms | 1000 | 11.33 MB |
+| 5,000 levels | 50 | 46.256 ms | 9.250 ms | 10.415 ms | 10.912 ms | 5000 | 54.63 MB |
+
+## 3. Collections (`SUM(items[*].lineTotal)`)
+
+| Rows | Operation | Samples (n) | p50 | p95 | p99 | Evaluated Nodes | Setup Heap Delta |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | Single row edit | 100 | 0.053 ms | 0.059 ms | 0.064 ms | 2 | 7.61 MB |
+| 100 | `appendItem` | 100 | 0.092 ms | 0.122 ms | 0.170 ms | 2 | n/a |
+| 100 | `removeItemByKey` | 100 | 0.066 ms | 0.085 ms | 0.109 ms | 1 | n/a |
+| 1,000 | Single row edit | 100 | 0.230 ms | 0.261 ms | 0.298 ms | 2 | 57.33 MB |
+| 1,000 | `appendItem` | 100 | 0.238 ms | 0.274 ms | 0.354 ms | 2 | n/a |
+| 1,000 | `removeItemByKey` | 100 | 0.233 ms | 0.289 ms | 0.408 ms | 1 | n/a |
+| 10,000 | Single row edit | 50 | 2.417 ms | 2.598 ms | 3.711 ms | 2 | 105.26 MB |
+| 10,000 | `appendItem` | 50 | 2.448 ms | 2.811 ms | 3.750 ms | 2 | n/a |
+| 10,000 | `removeItemByKey` | 50 | 2.418 ms | 2.901 ms | 3.366 ms | 1 | n/a |
+
+## 4. Nested Collections with Aggregates and `$parent` Scope (20 Groups x 50 Items = 1,000 Rows)
+
+| Operation | Samples (n) | p50 | p95 | p99 | Evaluated Nodes | Setup Heap Delta |
+| --- | --- | --- | --- | --- | --- | --- |
+| Leaf row edit | 100 | 0.288 ms | 0.357 ms | 0.368 ms | 2 | 23.08 MB |
+| Parent rate edit (50 child rows + aggregate) | 100 | 0.532 ms | 0.612 ms | 0.760 ms | 51 | n/a |
+
+## 5. Batch Updates vs Individual Dispatches
+
+| Commands | Samples (n) | Individual p50 | Individual p95 | Individual p99 | Batch p50 | Batch p95 | Batch p99 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 10 | 100 | 0.042 ms | 0.076 ms | 0.107 ms | 0.029 ms | 0.040 ms | 0.048 ms |
+| 100 | 100 | 0.332 ms | 0.380 ms | 0.501 ms | 0.199 ms | 0.266 ms | 0.413 ms |
+| 1,000 | 50 | 3.339 ms | 4.655 ms | 6.765 ms | 2.405 ms | 5.484 ms | 7.950 ms |
+
+## 6. `EngineHistory` Checkpoints (100-Field Engine)
+
+| Checkpoints | Operation | Samples (n) | p50 | p95 | p99 | Setup Heap Delta |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 | Record | 100 | 5.67 us | 9.75 us | 0.032 ms | 0.99 MB |
+| 100 | Undo | 100 | 0.141 ms | 0.187 ms | 0.267 ms | n/a |
+| 1,000 | Record | 1000 | 3.54 us | 5.83 us | 0.011 ms | 9.33 MB |
+| 1,000 | Undo | 100 | 0.265 ms | 0.290 ms | 0.305 ms | n/a |
+
+## 7. Decimal Collection Edits (10,000 rows)
+
+| Checkpoint mode | Samples (n) | p50 | p95 | p99 |
+| --- | --- | --- | --- | --- |
+| No history | 50 | 4.502 ms | 6.721 ms | 8.713 ms |
+| Automatic checkpoints | 50 | 5.092 ms | 6.831 ms | 9.036 ms |
+
+The checkpoints use value deltas for these edits. Undo still restores the target
+through `importState()`.
+
+## 8. Incremental Visibility and Transactional `preview()`
+
+| Visibility Rules | Operation | Samples (n) | p50 | p95 | p99 | Visibility Flips | Setup Heap Delta |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | Single toggle `dispatch` | 100 | 8.83 us | 0.018 ms | 0.049 ms | 1 | 15.91 MB |
+| 1,000 | Single toggle `preview` | 100 | 0.011 ms | 0.015 ms | 0.029 ms | 1 | n/a |
+| 10,000 | Single toggle `dispatch` | 100 | 8.50 us | 0.014 ms | 0.016 ms | 1 | 28.14 MB |
+| 10,000 | Single toggle `preview` | 100 | 0.011 ms | 0.016 ms | 0.027 ms | 1 | n/a |
+
+## 9. Bulk collection operations
+
+Each sample starts with a fresh engine. `execute` sets every price from 1 to 2.
+Append and import start with an empty collection and populate it with prices of 2.
+The aggregate is `SUM(items[*].p)`. The harness checks the row count, final price
+and aggregate after timing. Schema compilation and snapshot creation are excluded.
+
+The same harness ran against a build of [beta.3](./changelog/0.2.0-beta.3.md)
+from `9cf053e` and the beta.4 release build. Both used the default precision and
+a 256-row warm-up for each operation. The beta.3 column contains one timed
+sample per case. Use it as an approximate baseline. The beta.4 column reports
+the median of seven samples per case.
+
+| Operation | Rows | SUM | Beta.3 (one sample) | Beta.4 (median) |
+| --- | ---: | --- | ---: | ---: |
+| execute | 4,000 | No | 13.280 ms | 10.125 ms |
+| execute | 4,000 | Yes | 3,439.857 ms | 12.782 ms |
+| AppendItem in batch | 4,000 | Yes | 2,052.256 ms | 34.480 ms |
+| AppendItem in batch | 16,000 | Yes | 35,801.918 ms | 157.200 ms |
+| importState | 4,000 | Yes | 3,171.666 ms | 71.694 ms |
+| importState | 16,000 | Yes | 69,087.264 ms | 276.590 ms |
+
+With no intermediate reads, `execute()` evaluated the sum once for all 4,000
+writes. Reading the sum after every write still scans the collection each time.
+The [trace tests](../packages/core/tests/transaction-evaluation.spec.ts) check
+evaluation counts and staged reads.
+
+The [scaling tests](../packages/core/benchmarks/collection-scaling.bench.spec.ts)
+count map iterator steps at 256 and 1,024 rows. This detects repeated row scans
+without relying on wall-clock timing in CI. The elapsed times above come from
+the [bulk benchmark](../packages/core/benchmarks/bulk-collections.mjs).
+
 ## Source: docs/COMPARISON.md
 
 # Comparison with Alternatives
@@ -2020,6 +2230,9 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
   reproducible replay (`clock`, `timeZone`, `idGenerator`).
 - You need atomic transactions, nested `batch()` savepoints, `preview()` dry-runs for confirmation
   flows, and versioned state migrations (`applyMigrations`).
+- You edit many rows together and want one aggregate calculation at commit.
+  Reading an intermediate total can trigger an extra scan. See the
+  [bulk collection benchmarks](./BENCHMARKS.md#9-bulk-collection-operations).
 - You want O(|affected|) updates on large schemas (1,000 to 50,000 fields) without pulling in a
   spreadsheet runtime.
 
@@ -2038,7 +2251,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.2.0-beta.3` packages.
+This document outlines the technical scope and runtime constraints of the `0.2.0-beta.4` packages.
 
 ## Schema keys and validation expressions
 
@@ -2100,8 +2313,25 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 - Explicit rounding should follow the calculation policy. Decimal errors appear in validation
   readiness and can be read from the affected field slice.
 
+## Transactions
+
+- A wildcard aggregate such as `SUM(items[*].price)` scans its input rows each
+  time it runs. Group writes in `execute()` or `batch()` to share one evaluation
+  at commit. Reading the total in `deriveCommands` or a batch callback after
+  each write still incurs a scan per edit. A hidden-field reset can also change
+  an input and require another evaluation.
+- Use `engine.explain(path)` or the plugin view for staged values. The public
+  blackboard shows committed values during a batch.
+- A custom rule function can run fewer times than the number of commands.
+  Keep side effects out of calculations. Use `deriveCommands` to inspect each
+  command or a subscription to observe committed changes.
+
 ## Plugins
 
+- A queued `dispatch()` immediately returns an empty `ChangeSet`. Observe the
+  later commits through a subscription. A failed queued command is reported to
+  `onQueuedDispatchError(command, error)` or the logger, and the queue continues
+  in order.
 - `afterTransaction` receives a read-only view and is skipped on no-op commits.
 - Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
 - `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or `preview()` (default 256) with `WT_MAX_DERIVED_COMMANDS_EXCEEDED`.
@@ -2133,7 +2363,7 @@ Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https:/
 
 ## The `0.2.0` milestone
 
-The current prerelease is `0.2.0-beta.3`. The goal for `0.2.0` is a public API that can
+The current prerelease is `0.2.0-beta.4`. The goal for `0.2.0` is a public API that can
 stay in use through the move to `1.0.0`. The [compatibility table](./README.md#api-stability-and-compatibility)
 lists the application, extension and framework contracts.
 
@@ -2141,6 +2371,9 @@ lists the application, extension and framework contracts.
   resource limits and rounding options. Legacy snapshots have a migration helper.
 - Validation covers rejected drafts, pending checks, calculation failures and row diagnostics.
   Schema changes and validator replacements publish consistent results at commit.
+- Bulk edits share aggregate evaluations until an intermediate read or commit.
+  The benchmark suite tracks appends and state imports through 16,000 rows.
+  Queued dispatch failures are observable through Core and both adapters.
 - History uses compact deltas for value edits and restores runtime declarations on replay.
   A migration policy controls checkpoints during synchronous recompilation.
 - Compilation and linting share checks for field paths, validation expressions and
@@ -2186,6 +2419,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.2.0-beta.4] - 2026-12-16
+
+In a local benchmark, 4,000 price edits with a sum took 12.8 ms at the
+median. Increasing the collection from 4,000 to 16,000 rows increased
+batched append time by a factor of 4.56 and import time by 3.86.
+See the [benchmark report](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-beta.4/docs/BENCHMARKS.md)
+for the beta.3 comparison, environment and sample counts.
+
+### Bulk edits and collection imports
+
+- `execute()` and `batch()` defer affected calculations until a read needs them
+  or the outermost transaction commits. Editing every price in a collection
+  can now evaluate `SUM(items[*].price)` once for the whole transaction.
+- `engine.explain(path)` and the plugin view, including inside `deriveCommands`,
+  see staged results. Reading the aggregate after every write still scans the
+  collection each time. A hidden reset can require another evaluation.
+- Reading a field during a batch now plans only the pending calculations
+  needed for that field. If a custom function throws during the read, catching
+  the error leaves unfinished calculations pending. A repeated failure at
+  commit rolls back the transaction.
+- Batched appends and `importState()` use indexed row keys and a running row
+  count. Sparse indices and saved row keys survive import and rollback.
+
+### Queued dispatches
+
+- If a command queued during commit notifications fails, later commands still
+  run in order. A queued `dispatch()` returns an empty `ChangeSet` immediately.
+  Subscribe to the engine to observe subsequent commits.
+- Set `EngineOptions.onQueuedDispatchError(command, error)` to handle each
+  failure. The engine logs it by default. React accepts the callback through
+  `options.engineOptions`. Angular accepts it through `provideWtEngineOptions()`
+  or the compile options. The queue depth limit is unchanged.
+
+### Adapter fixes
+
+- React checks the schema and validator names before calling plugin factories
+  during an `engineOptions` replacement. If either check fails, the current
+  engine and its plugins stay active.
+- Angular now allows `registerFunction('SUM', ...)` before you supply a custom
+  registry to `compile()`. With the default registry, `compile()` reports
+  `ErrorCode.DuplicateFunction` for built-in names. Registering the same pending
+  name twice still fails immediately.
+
+### Upgrade notes
+
+- No schema or saved-state migration is required from beta.3. The default
+  precision mode is unchanged.
+- Traces now reflect the calculations that ran on read or commit. Avoid relying
+  on one call to a custom function per command. Use a plugin's `deriveCommands`
+  hook for work that must observe each command.
+- Core and both adapters now separate engine state, transaction handling and
+  framework subscriptions into smaller modules. Public entry points are unchanged.
+  Regression tests are grouped by behavior.
 
 ## [0.2.0-beta.3] - 2026-12-16
 
@@ -3046,6 +3333,9 @@ pnpm run check
 
 ## Release notes
 
+- Refresh `docs/BENCHMARKS.md` with `pnpm run benchmark:report` on an idle
+  machine. Record the environment, sample counts and any comparison baseline.
+  Run `pnpm run build` and `pnpm run verify:release` for the bundle sizes.
 - Move the `Unreleased` entries into `docs/changelog/<version>.md` when preparing a release. Start
   the file with `## [<version>] - YYYY-MM-DD` and add its link at the top of `Releases` in
   `CHANGELOG.md`. Keep the `Unreleased` heading for the next changes.
@@ -3068,7 +3358,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0` packages. The development prerelease is `0.2.0-beta.3`. Fixes are released as a new
+Supported versions are the current published `0.1.0` packages. The development prerelease is `0.2.0-beta.4`. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
@@ -3092,6 +3382,8 @@ runtime guards enabled:
 - **Bounded loops and re-entrancy:** `WtEngine` caps plugin derivation passes
   (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
+  If you configure `onQueuedDispatchError`, avoid recording raw command payloads
+  in logs. They may contain user input.
 - `MATCH` limits patterns to 200 characters, brace bounds to 100 and each branch to three
   variable repetitions with a maximum above one. It rejects backreferences, quantified
   lookarounds and repeating groups that contain quantifiers or alternatives. Within a branch,

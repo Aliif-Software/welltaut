@@ -57,11 +57,23 @@ Named validators can still be registered after compilation.
 Use `items[0].price` for a concrete field and `SUM(items[*].price)` for a total.
 Inside `itemSchema`, declare `price` once. If you used literal brackets in field
 names, rename those keys in the schema and saved data before importing. See the
-[upgrade notes](./CHANGELOG.md#unreleased).
+[migration guidance](./docs/LIMITATIONS.md#state-export-import-and-history).
+
+## Transactions
+
+Group related writes in `engine.execute(commands)` or a synchronous `engine.batch()`.
+If you update 100 prices, the engine can calculate the total once at commit. To read
+the staged total inside a batch, use `engine.explain('total').value`. Each read after
+a new write can trigger another calculation.
+
+Calling `engine.dispatch()` from a commit subscriber queues a separate transaction
+and returns an empty `ChangeSet`. Set `onQueuedDispatchError(command, error)` to
+handle a rejected command. By default, the engine logs the error. The remaining
+commands run in order. See the [transaction API](./API.md#synchronous-batches).
 
 ## Determinism and Replay Contract
 
-- `WtEngine` accepts `EngineOptions` (`blackboard`, `registry`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `logger`, `defaultPrecision`).
+- `WtEngine` accepts `EngineOptions` (`blackboard`, `registry`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `onQueuedDispatchError`, `logger`, `defaultPrecision`).
 - `timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `WtProtocolError` with `ErrorCode.InvalidTimeZone`). Browser apps that need local calendar dates can pass `Intl.DateTimeFormat().resolvedOptions().timeZone`.
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values (including `transactionId` and `timestamp`) and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `TODAY()` reads from the configured `clock` and formats `YYYY-MM-DD` in the configured `timeZone` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock changes; bind an explicit date input field (such as `effectiveDate`) when you want reactive date updates.
@@ -99,7 +111,9 @@ engine.exportState().values.total; // '0.3'
 ## Benchmarks and Scale
 
 - Keeps single-field updates proportional to affected nodes rather than total schema size through incremental reverse-edge tracking, indexed visibility (`HiddenValueBehavior.Omit` and `Reset`), scoped dependency evaluation, and two-tier transaction savepoints.
-- Run `pnpm run benchmark:report` locally to reproduce latency percentiles, evaluated node counts, and heap deltas up to 50,000 fields and 10,000 collection rows.
+- Run `pnpm run benchmark:report` to measure edits on graphs up to 50,000 fields,
+  compare 4,000 price updates with and without a sum, and measure appends and
+  state imports at 4,000 and 16,000 rows.
 - See [Benchmarks](./docs/BENCHMARKS.md) for measured results.
 
 ## Edge, Server, and UI Reference Apps
@@ -162,7 +176,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The `0.2.0-beta.3` release uses the `beta` npm dist-tag. The stable `0.1.0` packages are available under the `latest` dist-tag.
+- The [`0.2.0-beta.4` release](./docs/changelog/0.2.0-beta.4.md) uses the `beta` npm dist-tag. The stable `0.1.0` packages are available under the `latest` dist-tag.
 - The compatibility target for `0.2.0` is to keep the documented contracts below through
   production use and graduation to `1.0.0`. See [upgrade notes](./CHANGELOG.md) for changes
   from earlier versions and prereleases.

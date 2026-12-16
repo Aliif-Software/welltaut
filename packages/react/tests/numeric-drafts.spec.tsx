@@ -1,0 +1,346 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  CommandOrigin,
+  CommandType,
+  HiddenValueBehavior,
+  InvalidNumericDraftMessage,
+  PrecisionMode,
+  WtEngine,
+  WtValidation,
+  type AuthoringSchema,
+  type WtPluginFactory,
+} from '@welltaut/core';
+import { Activity, useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// @vitest-environment jsdom
+import { WtEngineContext, WtField, WtForm, useWtFormContext } from '../src/ui';
+import { WtInputField } from '../src/ui/wt-input-field';
+import { useWtEngine, type UseWtEngineResult } from '../src/use-wt-engine';
+import { useWtHistory } from '../src/use-wt-history';
+
+afterEach(cleanup);
+
+describe('numeric drafts', () => {
+  it('forgets a blurred draft on path changes and after a reset with the same text', () => {
+    const schema = { a: { value: 1 }, b: { value: 2 } };
+    const draft = { text: '1e-', message: InvalidNumericDraftMessage };
+    function Probe({ path }: { path: string }) {
+      const wt = useWtEngine(schema);
+      return (
+        <>
+          <WtField engine={wt} path={path} type="number" />
+          <button onClick={() => wt.validation.setDraft('b', draft)}>Draft</button>
+          <button onClick={() => wt.validation.setDraft('b', undefined)}>Reset</button>
+        </>
+      );
+    }
+    const view = render(<Probe path="a" />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: draft.text } });
+    fireEvent.blur(input);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByText('Draft'));
+    view.rerender(<Probe path="b" />);
+    expect(input.getAttribute('aria-invalid')).toBe('false');
+    fireEvent.blur(input);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(screen.getByText('Reset'));
+    fireEvent.click(screen.getByText('Draft'));
+    expect(input.getAttribute('aria-invalid')).toBe('false');
+  });
+
+  it('reports rejected numeric text atomically and commits null for an empty edit', () => {
+    const onValueChange = vi.fn();
+    const onDraftChange = vi.fn();
+    render(
+      <WtInputField
+        id="amount"
+        errorId="amount-error"
+        type="number"
+        required={false}
+        hasError={false}
+        error={undefined}
+        value={10}
+        onValueChange={onValueChange}
+        rawDraft={null}
+        onRawDraftChange={vi.fn()}
+        onDraftChange={onDraftChange}
+        onInteract={vi.fn()}
+        rest={{}}
+      />,
+    );
+    const input = screen.getByRole('textbox');
+    for (const text of ['1e309', '1e-']) {
+      fireEvent.input(input, { target: { value: text } });
+      expect(onDraftChange).toHaveBeenLastCalledWith({ text, message: InvalidNumericDraftMessage });
+    }
+    expect(onValueChange).not.toHaveBeenCalled();
+    fireEvent.input(input, { target: { value: '   ' } });
+    expect(onValueChange).toHaveBeenCalledWith(null);
+    expect(onDraftChange).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it.each(['import', 'scoped reset'] as const)(
+    'drops focused formatting after a %s while the editor is hidden in Activity',
+    (operation) => {
+      const schema: AuthoringSchema = {
+        version: '1',
+        fields: { amount: { type: 'number', precision: PrecisionMode.Decimal, value: '10' } },
+      };
+      function Harness({ hidden }: { hidden: boolean }) {
+        return (
+          <WtForm schema={schema} onValidSubmit={vi.fn()}>
+            {(api) => (
+              <>
+                <Activity mode={hidden ? 'hidden' : 'visible'}>
+                  <WtField path="amount" label="Amount" />
+                </Activity>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (operation === 'import') api.engine.importState(api.engine.exportState());
+                    else api.engine.dispatch({ type: CommandType.Reset, path: 'amount' });
+                  }}
+                >
+                  Reset
+                </button>
+              </>
+            )}
+          </WtForm>
+        );
+      }
+
+      const view = render(<Harness hidden={false} />);
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+      fireEvent.change(input, { target: { value: '10.00' } });
+      expect(input.value).toBe('10.00');
+      view.rerender(<Harness hidden />);
+      fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+      view.rerender(<Harness hidden={false} />);
+      expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' }).value).toBe('10');
+    },
+  );
+
+  it('resets valid numeric formatting under a manually supplied validation provider', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ amount: { value: '10', precision: PrecisionMode.Decimal } });
+    const view = render(
+      <WtEngineContext.Provider value={{ engine, validation, resolveUiField: () => undefined }}>
+        <WtField path="amount" label="Amount" />
+      </WtEngineContext.Provider>,
+    );
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+    fireEvent.change(input, { target: { value: '10.00' } });
+    expect(input.value).toBe('10.00');
+    act(() => engine.importState(engine.exportState()));
+    expect(input.value).toBe('10');
+    view.unmount();
+    engine.destroy();
+  });
+
+  it('tracks focused formatting on a mounted collection field after removal and undo', () => {
+    const schema = {
+      items: { collection: { itemSchema: { amount: { value: 10 } } } },
+      other: { value: 0 },
+    };
+    const path = 'items[0].amount';
+    function Harness() {
+      const api = useWtEngine(schema);
+      const history = useWtHistory(api.engine);
+      return (
+        <>
+          <WtField engine={api} path={path} type="number" label="Amount" />
+          <button type="button" onClick={() => api.engine.appendItem('items')}>
+            Add row
+          </button>
+          <button type="button" onClick={() => api.engine.removeItem('items', 0)}>
+            Remove row
+          </button>
+          <button type="button" onClick={history.undo}>
+            Undo
+          </button>
+          <button type="button" onClick={() => api.setValue('other', 1)}>
+            Edit other
+          </button>
+          <button type="button" onClick={() => api.setValue(path, 10)}>
+            Write amount
+          </button>
+        </>
+      );
+    }
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove row' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(input.value).toBe('10');
+
+    fireEvent.change(input, { target: { value: '10.00' } });
+    expect(input.value).toBe('10.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit other' }));
+    expect(input.value).toBe('10.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Write amount' }));
+    expect(input.value).toBe('10');
+  });
+
+  it('displays the committed value when a plugin clamps a numeric edit', () => {
+    const clamp: WtPluginFactory = () => ({
+      name: 'clamp',
+      init: () => {},
+      onDestroy: () => {},
+      deriveCommands: (command) => {
+        if (
+          command.type !== CommandType.SetValue ||
+          command.path !== 'amount' ||
+          typeof command.payload !== 'number' ||
+          command.payload <= 10
+        )
+          return [];
+        return [
+          {
+            type: CommandType.SetValue,
+            path: 'amount',
+            payload: 10,
+            origin: CommandOrigin.System,
+          },
+        ];
+      },
+    });
+    render(
+      <WtForm
+        schema={{ version: '1', fields: { amount: { type: 'number', value: 10 } } }}
+        options={{ plugins: [clamp] }}
+        onValidSubmit={vi.fn()}
+      >
+        <WtField path="amount" label="Amount" />
+      </WtForm>,
+    );
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+    fireEvent.change(input, { target: { value: '20.00' } });
+    expect(input.value).toBe('10');
+  });
+
+  it('trims normalized numeric text and keeps whitespace-prefixed incomplete edits quiet until blur', () => {
+    render(
+      <WtForm
+        schema={{ version: '1', fields: { amount: { type: 'number', value: 10 } } }}
+        textResolver={{ numericInput: (text) => text }}
+        onValidSubmit={vi.fn()}
+      >
+        <WtField path="amount" label="Amount" />
+      </WtForm>,
+    );
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Amount' });
+    fireEvent.change(input, { target: { value: ' 42 ' } });
+    expect(input.value).toBe(' 42 ');
+    fireEvent.blur(input);
+    expect(input.value).toBe('42');
+    fireEvent.change(input, { target: { value: ' -' } });
+    expect(input.value).toBe(' -');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.blur(input);
+    expect(screen.getByRole('alert').textContent).toBe(InvalidNumericDraftMessage);
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.blur(input);
+    expect(input.value).toBe('');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('clears numeric rawDraft on external undo/reset and resets state on path or visibility changes', () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        show: { type: 'checkbox', value: true },
+        first: {
+          type: 'number',
+          value: 42,
+          ui: { label: 'First' },
+          visibility: { rule: 'show == true', onHide: HiddenValueBehavior.Preserve },
+        },
+        second: {
+          type: 'number',
+          value: 7,
+          ui: { label: 'Second' },
+        },
+      },
+    };
+
+    const api: { current: UseWtEngineResult | null } = { current: null };
+    function Harness() {
+      const [path, setPath] = useState<'first' | 'second'>('first');
+      const wt = useWtEngine(schema);
+      api.current = wt;
+      return (
+        <div>
+          <WtField engine={wt} path={path} />
+          <button type="button" onClick={() => setPath('second')}>
+            Switch
+          </button>
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const input = screen.getByLabelText('First') as HTMLInputElement;
+    expect(input.value).toBe('42');
+
+    const setRawNumericDraft = (el: HTMLInputElement, raw: string) =>
+      fireEvent.input(el, { target: { value: raw } });
+
+    // Type non-finite draft (stored locally, engine still holds 42)
+    setRawNumericDraft(input, '1e309');
+    expect(api.current?.getValue('first')).toBe(42);
+
+    // External engine value change clears stale draft
+    act(() => {
+      api.current?.setValue('first', 99);
+    });
+    expect(input.value).toBe('99');
+
+    // Visibility toggle clears draft
+    setRawNumericDraft(input, '1e309');
+    act(() => {
+      api.current?.setValue('show', false);
+    });
+    expect(screen.queryByLabelText('First')).toBeNull();
+    act(() => {
+      api.current?.setValue('show', true);
+    });
+    expect((screen.getByLabelText('First') as HTMLInputElement).value).toBe('99');
+
+    // Path switch resets displayed value cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }));
+    expect((screen.getByLabelText('Second') as HTMLInputElement).value).toBe('7');
+  });
+
+  it('does not hide programmatic incomplete-looking drafts on non-numeric text fields', () => {
+    const apiRef: { current?: UseWtEngineResult } = {};
+    function Capture() {
+      const form = useWtFormContext();
+      if (form) apiRef.current = form.engine;
+      return null;
+    }
+
+    render(
+      <WtForm schema={{ code: { value: 'ABC' } }} onValidSubmit={() => {}}>
+        <Capture />
+        <WtField path="code" type="text" label="Code" />
+      </WtForm>,
+    );
+
+    const api = apiRef.current;
+    if (!api) throw new Error('Expected form engine');
+
+    act(() => {
+      api.validation.setDraft('code', { text: '-', message: 'Code cannot be a dash' });
+    });
+
+    const input = screen.getByLabelText('Code') as HTMLInputElement;
+    expect(input.value).toBe('-');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toBe('Code cannot be a dash');
+  });
+});

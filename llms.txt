@@ -5,16 +5,19 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 - Zero runtime dependencies in Core; runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers.
 - Includes AST evaluation, an incremental dependency graph, transactional updates, validation, collections, static schema linting, and undo/redo history.
 - Ships official adapters for Angular Signal Forms and React.
+- `execute()` and `batch()` evaluate pending calculations on read or at commit. A queued `dispatch()` returns an empty `ChangeSet` and reports failures through `onQueuedDispatchError` or the logger.
 
 ## Start here
 
 - [README](README.md): packages, quick start, determinism contract, precision boundary, compatibility matrix, demos, and repository layout.
 - [Design contract](DESIGN.md): permanent rules, settled contracts, verified invariants, error codes.
 - [API reference](API.md): public types, methods, built in functions, diagnostics, tracing, linter, and adapters.
-- [Benchmarks](docs/BENCHMARKS.md): measured latency, node counts, and heap deltas up to 50,000 fields and 10,000 rows.
-- [Known limitations](docs/LIMITATIONS.md): expression scope, precision scope, determinism notes, adapter constraints.
+- [Benchmarks](docs/BENCHMARKS.md) covers graphs up to 50,000 fields, 4,000 price edits, and collection appends and imports up to 16,000 rows.
+- [Known limitations](docs/LIMITATIONS.md) covers expression scope, precision, aggregate costs, queued dispatches and adapter constraints.
 
 ## Project records
+
+- [0.2.0-beta.4 release notes](docs/changelog/0.2.0-beta.4.md) cover bulk calculations, queued dispatch failures, adapter initialization and upgrade guidance.
 
 - [Changelog](CHANGELOG.md): notable changes and breaking changes.
 - [Contributing](CONTRIBUTING.md): development workflow and checks.

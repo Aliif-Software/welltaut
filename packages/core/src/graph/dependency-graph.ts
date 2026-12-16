@@ -584,59 +584,84 @@ export class DependencyGraph implements IDependencyGraph {
       inDegree.set(node, degree);
     }
 
-    const queue: string[] = [];
-    for (const [node, degree] of inDegree) {
-      if (degree === 0) {
-        queue.push(node);
-      }
-    }
-
-    const result: string[] = [];
-    let head = 0;
-
-    while (head < queue.length) {
-      const current = queue[head];
-      head += 1;
-      if (current === undefined) break;
-      result.push(current);
-
-      const staticTargets = this.staticReverseEdges.get(current);
-      if (staticTargets) {
-        for (const target of staticTargets) {
-          const prev = inDegree.get(target);
-          if (prev === undefined) continue;
-          const next = prev - 1;
-          inDegree.set(target, next);
-          if (next === 0) {
-            queue.push(target);
-          }
-        }
-      }
-
-      const dynamicTargets = this.dynamicReverseEdges.get(current);
-      if (dynamicTargets) {
-        for (const target of dynamicTargets.keys()) {
-          if (staticTargets?.has(target)) continue;
-          const prev = inDegree.get(target);
-          if (prev === undefined) continue;
-          const next = prev - 1;
-          inDegree.set(target, next);
-          if (next === 0) {
-            queue.push(target);
-          }
-        }
-      }
-    }
-
-    if (result.length !== affected.size) {
-      throw new WtProtocolError(
-        ErrorCode.CompileCycleDetected,
-        'Cycle detected in dependency graph',
-      );
-    }
-
-    return result;
+    return sortByInDegree(inDegree, this.staticReverseEdges, this.dynamicReverseEdges);
   }
+}
+
+export function getTargetedExecutionPlan(
+  graph: Pick<IDependencyGraph, 'getDependencies'>,
+  target: string,
+  dirty: ReadonlySet<string>,
+): string[] {
+  // Build reverse edges only for dirty ancestors so a read never scans unrelated consumers.
+  const selected = new Map([[target, 0]]);
+  const consumers = new Map<string, Set<string>>();
+  for (const path of selected.keys()) {
+    let degree = 0;
+    for (const dep of graph.getDependencies(path)) {
+      if (dirty.has(dep) === false) continue;
+      if (selected.has(dep) === false) selected.set(dep, 0);
+      const paths = consumers.get(dep);
+      if (paths) paths.add(path);
+      else consumers.set(dep, new Set([path]));
+      degree++;
+    }
+    selected.set(path, degree);
+  }
+  return selected.size === 1 ? [target] : sortByInDegree(selected, consumers);
+}
+
+function sortByInDegree(
+  inDegree: Map<string, number>,
+  staticReverseEdges: ReadonlyMap<string, ReadonlySet<string>>,
+  dynamicReverseEdges?: ReadonlyMap<string, ReadonlyMap<string, number>>,
+): string[] {
+  const queue: string[] = [];
+  for (const [node, degree] of inDegree) {
+    if (degree === 0) {
+      queue.push(node);
+    }
+  }
+
+  const result: string[] = [];
+  let head = 0;
+
+  while (head < queue.length) {
+    const current = queue[head];
+    head += 1;
+    if (current === undefined) break;
+    result.push(current);
+
+    const staticTargets = staticReverseEdges.get(current);
+    if (staticTargets) {
+      for (const target of staticTargets) {
+        const prev = inDegree.get(target);
+        if (prev === undefined) continue;
+        const next = prev - 1;
+        inDegree.set(target, next);
+        if (next === 0) {
+          queue.push(target);
+        }
+      }
+    }
+
+    const dynamicTargets = dynamicReverseEdges?.get(current);
+    if (dynamicTargets) {
+      for (const target of dynamicTargets.keys()) {
+        if (staticTargets?.has(target)) continue;
+        const prev = inDegree.get(target);
+        if (prev === undefined) continue;
+        const next = prev - 1;
+        inDegree.set(target, next);
+        if (next === 0) {
+          queue.push(target);
+        }
+      }
+    }
+  }
+
+  if (result.length === inDegree.size) return result;
+  throw new WtProtocolError(ErrorCode.CompileCycleDetected, 'Cycle detected in dependency graph');
 }
 
 // Extract dependencies from AST

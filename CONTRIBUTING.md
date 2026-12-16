@@ -41,6 +41,9 @@ pnpm run check
 
 ## Release notes
 
+- Refresh `docs/BENCHMARKS.md` with `pnpm run benchmark:report` on an idle
+  machine. Record the environment, sample counts and any comparison baseline.
+  Run `pnpm run build` and `pnpm run verify:release` for the bundle sizes.
 - Move the `Unreleased` entries into `docs/changelog/<version>.md` when preparing a release. Start
   the file with `## [<version>] - YYYY-MM-DD` and add its link at the top of `Releases` in
   `CHANGELOG.md`. Keep the `Unreleased` heading for the next changes.

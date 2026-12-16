@@ -11,6 +11,9 @@ It executes the shared invoice schema in `apps/shared/invoice-schema.ts`, the sa
 - `POST /explain`: evaluates the same request with tracing enabled and returns `{ explanation, trace }` for the requested field `path`.
 - Unexpected runtime errors return a sanitized JSON `500` response with `ApiErrorCode.InternalError` (`INTERNAL_ERROR`).
 
+For multi-row requests, `trace.evaluatedPaths` records each calculation the
+engine performed. Several edits can share one evaluation of the invoice total.
+
 ## Example Request
 
 ```json

@@ -50,8 +50,8 @@ an entry here, update this table first.
 | Function registry | `FunctionRegistry.createWithBuiltins()` is constructed per engine instance, so there is no module global leakage. | `packages/core/src/core/engine.ts` (`FunctionRegistry.createWithBuiltins`) |
 | Async validation | 300 ms debounce plus `requestId`, `AbortController`, and `isCurrentRequest()` after each `await`. A stale response test exists. | `packages/core/src/validation/async-validation.ts` (`isCurrentRequest`), `packages/core/tests/validation.spec.ts` |
 | State import | `importEngineState()` prunes excess collections first, skips rule bearing fields, resets or deletes absent non-rule scalar and surviving collection fields, and recomputes dependents. Stale v1 computed values do not survive. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
-| Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine.ts` |
-| Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine.ts` (`beginFrameSavepoint`, `rollbackFrameSavepoint`, `restoreStateBackup`), `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
+| Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine-evaluation.ts` |
+| Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine-transactions.ts`, `packages/core/src/core/engine-compiler.ts`, `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
 | Incremental DAG | `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and runs index-pointer Kahn topological sorting over affected nodes only. `explain()` reads `getDependents()` directly. | `packages/core/src/graph/dependency-graph.ts` (`getDependents`, `getExecutionPlan`), `packages/core/tests/dependency-graph.spec.ts` |
 | Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/wt-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
@@ -178,6 +178,13 @@ interface WtPlugin {
 }
 ```
 
+- Each transaction frame tracks the paths affected by staged edits. A read evaluates
+  the pending dependencies of the requested path in topological order. It builds
+  the plan from those dependencies without visiting unrelated consumers.
+  Each calculation leaves the pending set only after it returns. The outermost
+  commit and `preview()` finish pending calculations before applying hidden resets.
+  Nested frames inherit pending work, merge it on success and discard it on rollback.
+  Traces record actual evaluations, including any repeated work after a read.
 - `deriveCommands` is the only mutation channel for a plugin. Plugins run in registration order
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
@@ -203,7 +210,9 @@ interface WtPlugin {
 - `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
-  exceeded.
+  exceeded. An accepted dispatch returns an empty `ChangeSet`. The engine handles each
+  queued command separately. If it fails, `onQueuedDispatchError(command, error)` or
+  the logger receives the failure before the next queued command runs.
 
 ### 4.5 Hidden fields: required `onHide`
 
@@ -248,10 +257,12 @@ interface FieldVisibilityRule {
   symbol seam (`ENGINE_INTERNAL_HOST` in `packages/core/src/core/engine-internal.ts`) for lifecycle
   observation and read-only field expression evaluation. `AsyncValidationService` attaches to an
   `WtValidation` instance (`new AsyncValidationService(validation)`).
-- Core runtime responsibilities are split across `TransactionFrameManager` (`transaction.ts`),
-  `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore`
-  (`visibility-runtime.ts`), `engine-compiler.ts`, `engine-evaluation.ts`, and
-  `engine-state-io.ts` so `WtEngine` stays an orchestrator.
+- `WtEngine` connects the public API to the modules that own engine state.
+  `EngineSchema` holds the compiled graph, row registry and visibility indexes.
+  `TransactionSession` owns the blackboard, savepoints and active trace.
+  `EngineCommands` stages edits and `EngineEvaluation` resolves affected fields.
+  `EngineTransactions` coordinates commit, preview and rollback. `EngineEvents`
+  owns subscribers, plugins and the queue of re-entrant dispatches.
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
@@ -362,8 +373,8 @@ plugins and deliver the current schema to that set alone.
 
 ### 4.8 React adapter (React 18 and 19)
 
-- `useWtEngine()` makes the initial schema readable during render and SSR. A
-  `WeakSet<WtEngine>` guards initial compilation. Initial plugins acquire resources
+- `useWtEngine()` makes the initial schema readable during render and SSR.
+  `EngineOwner` guards initial compilation. Initial plugins acquire resources
   at the first visible layout commit, once under `StrictMode`. With no initial schema,
   function registration waits for activation or the first child layout compile.
   Either path defers freezing the supplied registry until activation succeeds.
@@ -372,23 +383,26 @@ plugins and deliver the current schema to that set alone.
   A deferred teardown skips immediate reconnections. A retained owner restores its
   engine and requests a render before layout effects reconnect. Stale compile and
   registration callbacks cannot change the active owner's schema or extensions.
-- One private `RegisteredExtensions` registry on `OwnedEngineState` records successful
+- One private `RegisteredExtensions` registry on `EngineOwner` records successful
   adapter-managed functions, trimmed-name validators, and `WtPluginInput` entries across initial
   `UseWtEngineOptions`, imperative helpers (`registerFunction`, `registerValidator`,
   `registerPlugin`), imperative `compile()`, and prop-driven `options.validators` updates. Both
   atomic `engineOptions` replacement and React 19 `<Activity>` restoration replay that registry
-  once via `replayRegisteredExtensions()` without double-applying `options`. Direct calls on raw
-  `wt.engine` or `wt.validation` bypass adapter-managed replay.
+  once. Direct calls on raw `wt.engine` or `wt.validation` bypass adapter-managed replay.
+- For an `engineOptions` replacement with a schema, React passes recorded extensions
+  and staged validators to `compileWithExtensions()`. Core checks validator names
+  and the schema before invoking plugin factories. Without a schema, React installs
+  validators before attaching plugins to the new engine.
 - For a compile with extensions, React records a candidate set before synchronous listeners
   run. A listener's registration takes precedence on replay. On failure React restores the
   previous set. Core delays validator installation until compilation succeeds, removes and
   disposes newly initialized plugins on failure, and uses `captureRegistrationRollback()`
   to undo function registration in registries that support it.
-- `OwnedEngineState` tracks the last observed declarative `schema` prop separately from the active
+- `EngineOwner` tracks the last observed declarative `schema` prop separately from the active
   compiled `lastSchema` so unchanged or structurally equivalent declarative `schema` props never
-  override an imperatively compiled schema on rerender or `engineOptions` replacement; only a
-  genuinely changed declarative `schema` prop replaces it, and failed compiles leave both untouched.
-- `OwnedEngineState` stores `lastCompileOptions` (`schemaVersion` and `schemaRegistry`) only after
+  override an imperatively compiled schema on rerender or `engineOptions` replacement.
+  Only a changed declarative `schema` prop replaces it, and failed compiles leave both untouched.
+- `EngineOwner` stores `lastCompileOptions` (`schemaVersion`, `schemaRegistry` and `allowUnresolvedDependencies`) only after
   compilation succeeds, preserving imperative `api.compile()` configuration across `engineOptions`
   replacements and React 19 `<Activity>` restorations while honoring explicit declarative prop
   overrides and removals. Failed same-engine recompiles leave `lastSchema`, `lastSchemaSignature`,
@@ -498,6 +512,9 @@ plugins and deliver the current schema to that set alone.
   precision directly.
   The built-in promoting policy skips the precision walk and cache allocation. Custom
   policies and callbacks retain their own semantics.
+- `CollectionRowRegistry` indexes row keys and concrete indices in both directions.
+  It maintains the total row count across edits, imports and rollback so appending a
+  row can check identity and capacity without scanning existing rows.
 - Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections, plus ad-hoc patched row fields).
 - Structural rollback restores `RemoveItem` in three passes: restore all schema entries, rewire dynamic wildcard edges in both directions, then fire `onFieldCompiled`.
 - `EngineOptions.defaultPrecision?: PrecisionMode` sets an opt-in engine-wide default for fields without an explicit `field.precision`.

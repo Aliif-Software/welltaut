@@ -70,6 +70,15 @@ work first. Returning a thenable rolls back the batch. The dispatcher only works
 inside its own active callback. A failed command forces rollback even if caught.
 To recover locally, catch the error around a nested `engine.batch()` call.
 
+In `execute()` and `batch()`, a computed field runs when a read needs it or
+when the outermost transaction commits. Use `engine.explain(path)` or the plugin
+view to inspect staged results. The public blackboard shows committed values.
+
+A `dispatch()` from a commit subscriber queues another transaction and returns
+an empty `ChangeSet`. Set `onQueuedDispatchError(command, error)` in the engine
+options to handle a rejected command. The engine logs unhandled failures and
+continues with the next queued command.
+
 Every returned `ChangeSet` is deeply readonly and frozen, including previews.
 Plugins and subscribers see the same committed result. Copy nested values before
 editing them.

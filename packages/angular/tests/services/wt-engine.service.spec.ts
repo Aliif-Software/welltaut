@@ -887,6 +887,33 @@ describe('WtEngineService', () => {
     expect(service.getValidationStatus()?.ready).toBe(false);
   });
 
+  it('forwards queued dispatch failures from the provided engine', () => {
+    const onQueuedDispatchError = vi.fn();
+    const injector = createTestInjector([
+      ...provideWtEngine({ a: { value: 1 }, b: { rule: 'a * 2' } }),
+      provideWtEngineOptions({ onQueuedDispatchError }),
+    ]);
+    try {
+      const provided = injector.get(WtEngineService);
+      const engine = provided.getEngine();
+      assert(engine);
+      const invalid = { type: CommandType.SetValue, path: 'b', payload: 7 } as const;
+      const stop = engine.subscribe(() => {
+        stop();
+        provided.dispatch(invalid);
+        provided.setValue('a', 7);
+      });
+      provided.setValue('a', 2);
+      expect(onQueuedDispatchError).toHaveBeenCalledExactlyOnceWith(
+        invalid,
+        expect.objectContaining({ code: ErrorCode.ReadOnlyComputedField }),
+      );
+      expect(provided.getValue('b')).toBe(14);
+    } finally {
+      injector.destroy();
+    }
+  });
+
   it('should forward EngineOptions via provideWtEngine(), provideWtEngineOptions(), and compile()', () => {
     const traces: string[] = [];
     let nextId = 1;

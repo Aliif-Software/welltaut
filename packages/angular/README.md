@@ -65,6 +65,12 @@ error even if the callback catches it. Returning a promise also rolls back
 the batch. Each `changes$` emission is a deeply frozen `ChangeSet`, including
 nested values, paths and diagnostics.
 
+A dispatch during commit notifications is queued. Use
+`provideWtEngineOptions({ onQueuedDispatchError })` or set the callback in
+`compile(schema, { engineOptions })` to receive the failed command and error.
+Later commands still run in order. `WtEngineService.dispatch()` returns `void`.
+Observe subsequent commits through `changes$`.
+
 `WtEngineService` exposes reactive signal selectors and collection helpers so components do not read blackboard nodes or parse paths manually:
 
 ```typescript
@@ -124,6 +130,12 @@ Register custom functions, validators, plugins, history, and an optional initial
 - **History:** `provideWtHistory()` (or `provideWtForm()`) registers form-scoped `WtHistoryService`, wrapping `EngineHistory` with `canUndo`, `canRedo`, `depth`, `undo()`, `redo()`, `clear()`, and `migrate()`.
 - **Reactive i18n:** `provideWtTextResolver()` binds `WT_TEXT_RESOLVER` to a plain object (`useValue`) or an injectable signal-backed service (`useExisting`) so built-in `<wt-field-shell>`, `<wt-field>`, `<wt-select-control>`, `<wt-radio-control>`, and `<wt-checkbox-control>` components resolve labels, hints, validation messages, and option labels reactively when locale signals change.
 - **Visibility and validation rules:** every visibility rule requires an explicit `onHide` policy (`omit`, `preserve`, or `reset`). Hidden paths are skipped by validation in both Core and the Signal Forms adapter. Use `requiredTrue` for consent checkboxes because `required` accepts `false`.
+
+You can register a function such as `SUM` before passing a custom registry to
+`compile(schema, { engineOptions: { registry } })`. A definition already in that
+registry takes precedence. With the default registry, `compile()` rejects built-in
+names with `ErrorCode.DuplicateFunction`. A second `registerFunction()` for the same
+pending name fails immediately.
 
 You can call `WtEngineService.registerValidator(name, validate)` after compilation. A changed
 result updates `validations()`, `validations$`, `WtFormService.valid()` and rendered fields

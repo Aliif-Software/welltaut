@@ -813,6 +813,30 @@ describe('@welltaut/react hooks & UI components', () => {
     harness.unmount();
   });
 
+  it('updates queued dispatch error reporting without replacing the engine', () => {
+    const schema = { a: { value: 1 }, b: { rule: 'a * 2' } };
+    let engineOptions: EngineOptions | undefined;
+    const harness = mountHook(() => useWtEngine(schema, engineOptions ? { engineOptions } : {}));
+    const engine = harness.result.engine;
+    const onQueuedDispatchError = vi.fn();
+    engineOptions = { onQueuedDispatchError };
+    harness.rerender();
+    expect(harness.result.engine).toBe(engine);
+    const invalid = { type: CommandType.SetValue, path: 'b', payload: 7 } as const;
+    const stop = engine.subscribe(() => {
+      stop();
+      engine.dispatch(invalid);
+      engine.dispatch({ ...invalid, path: 'a' });
+    });
+    harness.result.setValue('a', 2);
+    expect(onQueuedDispatchError).toHaveBeenCalledExactlyOnceWith(
+      invalid,
+      expect.objectContaining({ code: ErrorCode.ReadOnlyComputedField }),
+    );
+    expect(harness.result.getValue('b')).toBe(14);
+    harness.unmount();
+  });
+
   it('uses replacement runtime callbacks while preserving the engine and its edits', () => {
     const schema = {
       trigger: { value: 0 },

@@ -1,0 +1,118 @@
+import '@angular/compiler';
+import { CommandType, ErrorCode, PrecisionMode } from '@welltaut/core';
+import { describe, expect, it, vi } from 'vitest';
+
+import { WtFieldType } from '../src/constants';
+import { toNumberOrNull } from '../src/services/wt-form-model';
+import { WtHistoryService } from '../src/services/wt-history.service';
+import { createFormScope } from './helpers/form-scope';
+
+describe('input synchronization', () => {
+  it('keeps cleared inputs empty through import and history until the user reenters a default', () => {
+    const scope = createFormScope();
+    const { engineService, formService } = scope;
+    const history = new WtHistoryService(engineService);
+    try {
+      formService.createForm({
+        version: '1',
+        fields: {
+          code: { type: WtFieldType.Text, value: 'original' },
+          price: { type: WtFieldType.Number, precision: PrecisionMode.Decimal, value: '7.25' },
+        },
+      });
+      engineService.importState(
+        { version: 1, schemaVersion: '1', values: {}, errors: {} },
+        { applyDefaults: false },
+      );
+      expect(engineService.getValue('code')).toBeUndefined();
+      expect(formService.value()).toEqual({ code: '', price: null });
+      expect(history.undo()).toBe(true);
+      expect(formService.value()).toEqual({ code: 'original', price: '7.25' });
+      expect(history.redo()).toBe(true);
+      expect(formService.value()).toEqual({ code: '', price: null });
+      scope.requireField('code')().value.set('original');
+      expect(engineService.getValue('code')).toBe('original');
+      expect(engineService.getValue('price')).toBeUndefined();
+    } finally {
+      history.ngOnDestroy();
+      scope.destroy();
+    }
+  });
+
+  it('keeps editable controls in sync with metadata changes that preserve values', () => {
+    const scope = createFormScope();
+    const { engineService, formService } = scope;
+    const history = new WtHistoryService(engineService);
+    try {
+      formService.createForm({
+        version: '1',
+        fields: { amount: { type: WtFieldType.Number, value: 5 } },
+      });
+      expect(formService.hasField('amount')).toBe(true);
+      engineService.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'amount',
+        payload: { rule: '2 + 3' },
+      });
+      expect(engineService.getValue('amount')).toBe(5);
+      expect(formService.hasField('amount')).toBe(false);
+      expect(formService.value()).not.toHaveProperty('amount');
+      expect(history.undo()).toBe(true);
+      expect(formService.hasField('amount')).toBe(true);
+      expect(history.redo()).toBe(true);
+      expect(formService.hasField('amount')).toBe(false);
+      engineService.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'extra',
+        payload: { precision: PrecisionMode.Decimal },
+      });
+      expect(formService.hasField('extra')).toBe(true);
+      expect(history.undo()).toBe(true);
+      expect(formService.hasField('extra')).toBe(false);
+    } finally {
+      history.ngOnDestroy();
+      scope.destroy();
+    }
+  });
+
+  it('guards toNumberOrNull against non-finite values and reverts modelSignal when syncToEngine throws', () => {
+    expect(toNumberOrNull(Infinity)).toBeNull();
+    expect(toNumberOrNull(-Infinity)).toBeNull();
+    expect(toNumberOrNull('1e309')).toBeNull();
+    expect(toNumberOrNull('12.5')).toBe(12.5);
+    expect(toNumberOrNull('   ')).toBeNull();
+
+    const scope = createFormScope();
+    scope.formService.createForm({
+      version: '1.0',
+      fields: {
+        qty: { type: WtFieldType.Number, value: 5 },
+      },
+    });
+
+    const spy = vi.spyOn(scope.engineService, 'batch').mockImplementation(() => {
+      throw new Error('Rejected by engine');
+    });
+    const qtyField = scope.formService.getField('qty');
+    expect(qtyField).toBeDefined();
+    expect(() => qtyField?.().value.set(99)).toThrow('Rejected by engine');
+    expect(scope.formService.value()['qty']).toBe(5);
+    spy.mockRestore();
+  });
+
+  it('rejects a numeric write to an exact form field without clearing its committed value', () => {
+    const scope = createFormScope();
+    scope.formService.createForm({
+      version: '1',
+      fields: {
+        amount: { type: WtFieldType.Number, precision: PrecisionMode.Decimal, value: '4.25' },
+      },
+    });
+    expect(() => scope.formService.setFieldValue('amount', 10)).toThrow(
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+    );
+    expect(scope.formService.getFieldValue('amount')).toBe('4.25');
+    scope.formService.setFieldValue('amount', '5.50');
+    expect(scope.formService.getFieldValue('amount')).toBe('5.5');
+  });
+});

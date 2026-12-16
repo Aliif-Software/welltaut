@@ -2,7 +2,7 @@
 
 ## The `0.2.0` milestone
 
-The current prerelease is `0.2.0-beta.3`. The goal for `0.2.0` is a public API that can
+The current prerelease is `0.2.0-beta.4`. The goal for `0.2.0` is a public API that can
 stay in use through the move to `1.0.0`. The [compatibility table](./README.md#api-stability-and-compatibility)
 lists the application, extension and framework contracts.
 
@@ -10,6 +10,9 @@ lists the application, extension and framework contracts.
   resource limits and rounding options. Legacy snapshots have a migration helper.
 - Validation covers rejected drafts, pending checks, calculation failures and row diagnostics.
   Schema changes and validator replacements publish consistent results at commit.
+- Bulk edits share aggregate evaluations until an intermediate read or commit.
+  The benchmark suite tracks appends and state imports through 16,000 rows.
+  Queued dispatch failures are observable through Core and both adapters.
 - History uses compact deltas for value edits and restores runtime declarations on replay.
   A migration policy controls checkpoints during synchronous recompilation.
 - Compilation and linting share checks for field paths, validation expressions and

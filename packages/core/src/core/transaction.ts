@@ -73,6 +73,7 @@ export interface TransactionFrameSavepoint {
   structuralUndoOps: StructuralUndoOp[];
   collectionRowBaseline: Map<string, Map<string, number | undefined>>;
   initialCollectionRowsBackup: Map<string, Map<string, number>> | null;
+  dirtyPaths: Set<string>;
   affectedVisibilityPaths: Set<string>;
   importedState: boolean;
 }
@@ -84,6 +85,7 @@ export function createTransactionFrameSavepoint(): TransactionFrameSavepoint {
     structuralUndoOps: [],
     collectionRowBaseline: new Map(),
     initialCollectionRowsBackup: null,
+    dirtyPaths: new Set(),
     affectedVisibilityPaths: new Set(),
     importedState: false,
   };
@@ -93,6 +95,7 @@ export function mergeChildFrameSavepoint(
   parent: TransactionFrameSavepoint,
   child: TransactionFrameSavepoint,
 ): void {
+  parent.dirtyPaths = child.dirtyPaths;
   for (const [key, prev] of child.pendingContextUndo) {
     if (!parent.pendingContextUndo.has(key)) {
       parent.pendingContextUndo.set(key, prev);
@@ -171,6 +174,8 @@ export class TransactionFrameManager {
 
   pushFrame(): TransactionFrameSavepoint {
     const frame = createTransactionFrameSavepoint();
+    const parent = this.currentFrame();
+    if (parent) frame.dirtyPaths = new Set(parent.dirtyPaths);
     this.frames.push(frame);
     return frame;
   }

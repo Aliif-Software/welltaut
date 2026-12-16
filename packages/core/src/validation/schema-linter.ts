@@ -1,6 +1,6 @@
 import { AstNodeType, SchemaLintCode } from '../constants';
 import { isBuiltinEvaluator } from '../core/builtins';
-import { resolveFieldPrecision } from '../core/engine-evaluation';
+import { resolveFieldPrecision } from '../core/engine-precision';
 import {
   FunctionName,
   PrecisionMode,

@@ -1,6 +1,6 @@
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.2.0-beta.3` packages.
+This document outlines the technical scope and runtime constraints of the `0.2.0-beta.4` packages.
 
 ## Schema keys and validation expressions
 
@@ -62,8 +62,25 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 - Explicit rounding should follow the calculation policy. Decimal errors appear in validation
   readiness and can be read from the affected field slice.
 
+## Transactions
+
+- A wildcard aggregate such as `SUM(items[*].price)` scans its input rows each
+  time it runs. Group writes in `execute()` or `batch()` to share one evaluation
+  at commit. Reading the total in `deriveCommands` or a batch callback after
+  each write still incurs a scan per edit. A hidden-field reset can also change
+  an input and require another evaluation.
+- Use `engine.explain(path)` or the plugin view for staged values. The public
+  blackboard shows committed values during a batch.
+- A custom rule function can run fewer times than the number of commands.
+  Keep side effects out of calculations. Use `deriveCommands` to inspect each
+  command or a subscription to observe committed changes.
+
 ## Plugins
 
+- A queued `dispatch()` immediately returns an empty `ChangeSet`. Observe the
+  later commits through a subscription. A failed queued command is reported to
+  `onQueuedDispatchError(command, error)` or the logger, and the queue continues
+  in order.
 - `afterTransaction` receives a read-only view and is skipped on no-op commits.
 - Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
 - `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or `preview()` (default 256) with `WT_MAX_DERIVED_COMMANDS_EXCEEDED`.

@@ -6,7 +6,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0` packages. The development prerelease is `0.2.0-beta.3`. Fixes are released as a new
+Supported versions are the current published `0.1.0` packages. The development prerelease is `0.2.0-beta.4`. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
@@ -30,6 +30,8 @@ runtime guards enabled:
 - **Bounded loops and re-entrancy:** `WtEngine` caps plugin derivation passes
   (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
+  If you configure `onQueuedDispatchError`, avoid recording raw command payloads
+  in logs. They may contain user input.
 - `MATCH` limits patterns to 200 characters, brace bounds to 100 and each branch to three
   variable repetitions with a maximum above one. It rejects backreferences, quantified
   lookarounds and repeating groups that contain quantifiers or alternatives. Within a branch,

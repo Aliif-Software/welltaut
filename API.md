@@ -39,7 +39,7 @@ class WtEngine implements IWtEngine, IExecutionEngine {
   getSchema(): WtSchema
   getSchemaRevision(): number
   getSchemaVersion(): string | undefined
-  updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace'>): void
+  updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError'>): void
   getFunctionRegistry(): IFunctionRegistryView
   isCompiled(): boolean
   isInTransaction(): boolean
@@ -84,6 +84,7 @@ interface EngineOptions {
   readonly timeZone?: string;
   readonly idGenerator?: () => string;
   readonly onTrace?: (event: EvaluationTraceEvent) => void;
+  readonly onQueuedDispatchError?: (command: ActionCommand, error: unknown) => void;
   readonly logger?: EngineLogger;
 }
 
@@ -146,6 +147,22 @@ that dispatcher and the batch itself rethrow the first error, even if the
 callback catches it. To recover from an optional group of commands, put them in
 a nested `batch()` and catch the error around that call. After the inner rollback,
 the outer dispatcher is usable again. Only the outermost commit publishes changes.
+
+`execute()` and `batch()` defer affected calculations until a read needs them
+or the outermost transaction commits. For example, changing 100 prices and then
+reading `engine.explain('total').value` evaluates `SUM(items[*].price)` once.
+Reading the total after each edit evaluates it after each edit. The plugin view
+also sees staged results during `deriveCommands`. The public `getBlackboard()`
+continues to expose committed values.
+
+If a custom function throws while resolving a staged read and the callback
+catches the error, the failed calculation and its dependents remain pending.
+The engine retries them at the next relevant read or at commit. An exception
+at commit rolls back the transaction.
+
+With `onTrace` enabled, `triggeredPaths` reports the paths touched by commands.
+`evaluatedPaths` records each actual calculation. A path can appear once for many
+writes or appear again after an intervening read and another write.
 
 React's `wt.batch()` follows the same contract and returns a `ChangeSet`.
 Angular's `WtEngineService.batch()` follows the same contract and returns `void`.
@@ -708,6 +725,12 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - `deriveCommands` is the only mutation channel for a plugin and runs inside the active transaction.
 - Derivation stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` (default `10`) or `WT_MAX_DERIVED_COMMANDS_EXCEEDED` after `maxDerivedCommands` cumulative commands in a transaction or `preview()` (default `256`).
 - `afterTransaction` is read-only and skipped on no-op commits.
+- A queued `dispatch()` returns an empty `ChangeSet` immediately. Each queued command
+  runs in its own transaction after notifications finish. If a command fails,
+  `onQueuedDispatchError(command, error)` receives the failure. Without a callback
+  the engine logs the error. Later commands still run in order. If the callback
+  itself throws, the engine logs that error and continues draining the queue.
+  Direct dispatch failures still throw to the caller.
 - Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
 - Collections enforce `maxCollectionRows` (`100_000`), `maxTotalCollectionRows` (`100_000`), and `maxCollectionIndex` (`1_000_000`) across `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()`, throwing `ErrorCode.CollectionLimitExceeded`. Configure tighter bounds via `EngineOptions` on untrusted endpoints.
 
@@ -791,6 +814,11 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - `@welltaut/angular/runtime` DI tokens and providers: `WT_SCHEMA`, `WT_COMPILE_OPTIONS`, `WT_ENGINE_OPTIONS`, `WT_FUNCTIONS`, `WT_VALIDATORS`, `WT_PLUGINS`, `WT_TEXT_RESOLVER`, `provideWtForm()`, `provideWtEngine()`, `provideWtEngineOptions()`, `provideWtHistory()`, `provideWtFunctions()`, `provideWtValidators()`, `provideWtPlugins()`, `provideWtFieldRenderers()`, and `provideWtTextResolver()`.
 
 ### `WtEngineService` Selectors & Helpers
+
+Before the first compile, `registerFunction()` rejects a second registration of
+the same pending name immediately. Angular checks built-in names such as `SUM`
+at `compile()` time because that call can supply a custom `engineOptions.registry`.
+With the default registry a built-in collision raises `ErrorCode.DuplicateFunction`.
 
 When creating or replacing an engine, Angular calls `compileWithExtensions()`.
 Schema validation runs before plugin initialization. A syntax error leaves raw plugins
@@ -922,7 +950,7 @@ evaluation clears the diagnostic even when the result is `false`.
 ### Dependency Injection, Domain Extensions, i18n, & Custom Field Renderers
 
 - Provide `provideWtForm()` on the host component declaring `<wt-form>`, or `provideWtEngine(schema, options)` with `provideWtHistory()` for headless UIs.
-- Pass `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) via `provideWtEngineOptions(engineOptions)` or `options.engineOptions`.
+- Pass `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `onQueuedDispatchError`) via `provideWtEngineOptions(engineOptions)` or `options.engineOptions`.
 - Provider helpers use `useFactory` so they run in Angular 22 AOT builds, SSR, Vitest, and plain Node without the Angular Linker.
 - Multi-provider helpers register custom functions, validators, and plugins before `compile()` freezes the function registry.
 - Provide `provideWtTextResolver()` with a plain object or signal-backed injectable service for reactive localization of labels, hints, errors, and option labels:
@@ -997,9 +1025,10 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - `useWtEngine(schema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose `engine`, `validation`, `registerFunction()`, `registerValidator()`, and `registerPlugin()`.
 - `useWtEngine()` records successful adapter-managed registrations (`UseWtEngineOptions`, `registerFunction()`, `registerValidator()`, `registerPlugin()`, and imperative `compile(schema, options)`) in a single owner-level extension registry, replaying them automatically across atomic `engineOptions` replacements and React 19 `<Activity mode="hidden">` restorations.
 - `api.compile(schema, options)` applies extensions with `compileWithExtensions`. A failed attempt publishes no provisional validation results and adds nothing to the registrations replayed on engine replacement.
+- When `engineOptions` requires a new engine, React checks validator names and the candidate schema before calling plugin factories. A blank validator name fails this check even if the hook has no schema.
 - Registered functions and plugins are persistent for the hook owner lifetime. Omitting `functions` or `plugins` on later renders does not unregister them or bypass the `WtPluginFactory` guard on `engineOptions` replacement or `<Activity>` restoration.
 - `useWtEngine()` applies `schemaVersion`, `schemaRegistry`, and `allowUnresolvedDependencies` from initial props and imperative `api.compile()`. Explicit declarative prop changes override the active value. Removing a prop restores its default. Failed compilations leave the prior schema and compilation configuration intact.
-- React 19 Activity preserves the compiled schema, runtime patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Changing `engineOptions.clock`, `idGenerator` or `onTrace` updates the current engine. Options that replace the engine start a fresh history baseline unless a synchronous migration controls the swap.
+- React 19 Activity preserves the compiled schema, runtime patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Changing `engineOptions.clock`, `idGenerator`, `onTrace` or `onQueuedDispatchError` updates the current engine. Options that replace the engine start a fresh history baseline unless a synchronous migration controls the swap.
 - `<WtForm>` submit callbacks see the current `snapshot` and `visibility` after undo or redo even when every field is unmounted.
 - Render props and custom field renderers read the current values, visibility and validation results on remount, including edits made through undo and redo.
 - On an adapter-owned engine, `useWtEngine()` and `useEngineVersion()` also observe schema-only commits. Changing an input to a calculation with the same result updates both hooks without a value `ChangeSet`.
