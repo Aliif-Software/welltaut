@@ -14,6 +14,7 @@ import {
   ErrorCode,
   EngineHistory,
   ExportedEngineState,
+  FunctionRegistry,
   HiddenValueBehavior,
   PrecisionMode,
   TimeZone,
@@ -629,6 +630,89 @@ describe('WtEngineService', () => {
     } finally {
       injector.destroy();
     }
+  });
+
+  it('rejects invalid syntax before creating plugins and permits a corrected initial compile', () => {
+    const raw = { name: 'observer', init: vi.fn(), onCompile: vi.fn(), onDestroy: vi.fn() };
+    const factory = vi.fn(() => ({ name: 'other', init() {}, onDestroy() {} }));
+    const registry = FunctionRegistry.createWithBuiltins();
+    const options = { engineOptions: { registry } };
+    service.registerPlugin(raw);
+    service.registerPlugin(factory);
+    service.registerFunction('TOTAL', { kind: ArityKind.Exact, count: 0 }, () => 7);
+    const schema = (rule: string): AuthoringSchema => ({
+      version: '1',
+      fields: { total: { type: WtFieldType.Computed, rule } },
+    });
+    expect(() => service.compile(schema('1 +'), options)).toThrow(
+      expect.objectContaining({ code: ErrorCode.CompileInvalidSyntax }),
+    );
+    expect(service.getEngine()).toBeNull();
+    expect(raw.init).not.toHaveBeenCalled();
+    expect(raw.onDestroy).not.toHaveBeenCalled();
+    expect(factory).not.toHaveBeenCalled();
+    expect(registry.get('TOTAL')).toBeUndefined();
+
+    service.compile(schema('TOTAL()'), options);
+    expect(service.getValue('total')).toBe(7);
+    expect(raw.init).toHaveBeenCalledTimes(1);
+    expect(raw.onCompile).toHaveBeenCalledTimes(1);
+    expect(factory).toHaveBeenCalledTimes(1);
+    service.ngOnDestroy();
+    expect(raw.onDestroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('only retires a raw plugin after Core actually tears it down', () => {
+    const failure = new Error('plugin initialization failed');
+    const plugin = Object.freeze({
+      name: 'observer',
+      init: vi.fn().mockImplementationOnce(() => {
+        throw failure;
+      }),
+      afterTransaction: vi.fn(),
+      onDestroy: vi.fn(),
+    });
+    service.registerPlugin(plugin);
+    const schema = { amount: { value: 1 } };
+    expect(() => service.compile(schema)).toThrow(failure);
+    expect(plugin.onDestroy).not.toHaveBeenCalled();
+    service.compile(schema);
+    service.setValue('amount', 2);
+    expect(plugin.afterTransaction.mock.contexts[0]).toBe(plugin);
+    service.ngOnDestroy();
+    expect(plugin.onDestroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('rolls back staged functions if candidate evaluation fails and retries with the same registry', () => {
+    const registry = FunctionRegistry.createWithBuiltins();
+    const options = { engineOptions: { registry } };
+    const failure = new Error('lookup failed');
+    const lookup = vi
+      .fn(() => 5)
+      .mockImplementationOnce(() => {
+        throw failure;
+      });
+    service.registerFunction('LOOKUP', { kind: ArityKind.Exact, count: 0 }, lookup);
+    const schema = { total: { rule: 'LOOKUP()' } };
+    expect(() => service.compile(schema, options)).toThrow(failure);
+    expect(registry.get('LOOKUP')).toBeUndefined();
+    expect(registry.isFrozen()).toBe(false);
+    service.compile(schema, options);
+    expect(service.getValue('total')).toBe(5);
+    expect(registry.isFrozen()).toBe(true);
+  });
+
+  it('keeps a custom registry definition when replaying functions on a replacement engine', () => {
+    const registry = FunctionRegistry.createWithBuiltins();
+    const arity = { kind: ArityKind.Exact, count: 0 } as const;
+    registry.registerFunction('RATE', arity, () => 3);
+    service.registerFunction('RATE', arity, () => 2);
+    service.registerFunction('BASE', arity, () => 10);
+    const schema = { total: { rule: 'BASE() * RATE()' } };
+    service.compile(schema);
+    expect(service.getValue('total')).toBe(20);
+    service.compile(schema, { engineOptions: { registry } });
+    expect(service.getValue('total')).toBe(30);
   });
 
   it('should allow registerFunction() before compile() and throw RegistryFrozen after compile()', () => {

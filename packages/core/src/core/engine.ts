@@ -1330,11 +1330,18 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       ? []
       : rebindAfterFieldDeclaration(this.compilerRuntime, command.path);
     if (fieldExists === false && command.path.includes('[')) {
-      for (const row of rowSegments(command.path)) {
-        const membership = row.collectionPath + ROW_WILDCARD;
-        for (const target of this.dependencyGraph.getDependents(membership))
-          reboundPaths.push(target);
+      const targets = new Set<string>();
+      const collectMembership = (path: string) => {
+        for (const target of this.dependencyGraph.getDependents(path + ROW_WILDCARD)) {
+          targets.add(target);
+        }
+      };
+      for (const { collectionPath } of rowSegments(command.path)) {
+        collectMembership(collectionPath);
+        const normalized = normalizeToWildcard(collectionPath);
+        if (normalized !== collectionPath) collectMembership(normalized);
       }
+      for (const target of targets) reboundPaths.push(target);
     }
     for (const added of addedPaths) {
       if (added !== command.path) reboundPaths.push(added);

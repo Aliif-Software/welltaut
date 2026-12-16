@@ -1079,6 +1079,15 @@ describe('Phase 3 hardening (@welltaut/angular)', () => {
     expect(() =>
       engineService.compile({ a: { rule: 'b + 1' }, b: { rule: 'a + 1' } }),
     ).toThrowError(expect.objectContaining({ code: ErrorCode.CompileCycleDetected }));
+    expect(rawInit).not.toHaveBeenCalled();
+    expect(rawDestroy).not.toHaveBeenCalled();
+
+    // Only a failure after initialization can render the raw plugin unusable.
+    const failure = new Error('second plugin failed');
+    engineService.registerPlugin(() => {
+      throw failure;
+    });
+    expect(() => engineService.compile({ a: { value: 1 } })).toThrow(failure);
     expect(rawInit).toHaveBeenCalledTimes(1);
     expect(rawDestroy).toHaveBeenCalledTimes(1);
     expect(() => engineService.compile({ a: { value: 1 } })).toThrowError(

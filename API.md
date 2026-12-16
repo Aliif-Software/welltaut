@@ -792,6 +792,12 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 ### `WtEngineService` Selectors & Helpers
 
+When creating or replacing an engine, Angular calls `compileWithExtensions()`.
+Schema validation runs before plugin initialization. A syntax error leaves raw plugins
+available for a retry. If the supplied registry already defines a pending function,
+Angular keeps that definition. Implement `captureRegistrationRollback()` on custom
+registries to undo new registrations if evaluation fails.
+
 Outside a transaction, calling `registerValidator()` after compilation immediately revalidates affected fields.
 When results change, `validations()`, `validations$`, `WtFormService.valid()` and `<wt-field>`
 update without a value edit. Replacing a callback with an equivalent one leaves subscribers quiet.
@@ -880,8 +886,10 @@ class WtFormService {
 once per field across expression and custom rules. Decimal text and textarea fields use the numeric
 editor. Clearing one commits `null` and incomplete text blocks submission. Use `getField()`
 or `createWtNumericEditor()` for these nullable fields. `getStringField()` returns `null`.
-Use `setFieldValue()` to correct a draft by explicitly writing the current committed value.
-Direct signal assignments can skip equal values.
+A whole-form `value.set()` clears drafts for included fields restored to their displayed
+values. A `value.update()` that restores the committed model also clears those drafts.
+Changing a child leaves sibling drafts alone. Use `setFieldValue()` to reset one draft
+to its committed value because Angular can skip equal assignments to a child signal.
 
 On a dirty number control, an invalid draft such as `abc` takes precedence over a required
 error. An incomplete edit such as `1e` shows its draft error once touched. Both block

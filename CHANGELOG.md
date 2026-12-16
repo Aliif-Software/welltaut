@@ -65,6 +65,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A metadata patch that creates a nested row checks both scoped and global
+  membership dependencies. Each affected count runs once.
+- Angular clears rejected drafts when a form restores committed values. Editing
+  another field keeps its siblings' drafts intact.
+- Angular validates a candidate schema before initializing plugins. A corrected
+  schema can reuse a raw plugin that never started. Existing custom registry
+  definitions take precedence, and registries with rollback support discard
+  new functions if compilation fails.
+- `lintSchema()` reports malformed visibility once and keeps template errors on
+  declared paths, including explicit row overrides.
 - Compile and lint detect cycles through sparse siblings and relative aggregates
   while keeping references to different rows separate. Path helpers preserve
   chained indices in `items[0].matrix[0][1]`. Indexed reads such as

@@ -159,6 +159,9 @@ export interface SchemaDiagnostic {
 
 type Report = (diagnostic: SchemaDiagnostic) => void;
 
+// Projected nodes contribute cycle edges. Their declarations already reported errors.
+const ignoreProjectedDiagnostic: Report = () => {};
+
 const expressionKinds = {
   [FieldMetadataKey.Rule]: ['Rule', SchemaLintCode.EmptyRule, SchemaLintCode.InvalidRuleSyntax],
   [FieldMetadataKey.Visibility]: [
@@ -336,7 +339,7 @@ function collectFields(
         field.rule === undefined
           ? undefined
           : parseExpression(parser, FieldMetadataKey.Rule, field.rule, path, report);
-      const visibility = field.visibility
+      const visibility = isPlainRecord(field.visibility)
         ? parseExpression(parser, FieldMetadataKey.Visibility, field.visibility.rule, path, report)
         : undefined;
       const validations = parseValidations(field, path, parser, report);
@@ -520,7 +523,11 @@ export function analyzeSchema(
     }
   }
 
-  const register = (path: string, { rule, visibility, validations }: AnalyzedField) => {
+  const register = (
+    path: string,
+    { rule, visibility, validations }: AnalyzedField,
+    reportIssue: Report,
+  ) => {
     const bindings: TemplateBindings | undefined =
       overrides && (rule || visibility) ? { indices: overrides, extra: [] } : undefined;
     if (rule)
@@ -530,7 +537,7 @@ export function analyzeSchema(
         rule,
         declarations,
         allowUnresolved,
-        report,
+        reportIssue,
         bindings,
       );
     if (visibility)
@@ -540,7 +547,7 @@ export function analyzeSchema(
         visibility,
         declarations,
         allowUnresolved,
-        report,
+        reportIssue,
         bindings,
       );
     if (validations) {
@@ -552,7 +559,7 @@ export function analyzeSchema(
             validation,
             declarations,
             allowUnresolved,
-            report,
+            reportIssue,
           );
       }
     }
@@ -571,16 +578,20 @@ export function analyzeSchema(
       graph.wireWildcardEdgesForTarget(path, columns);
     }
   };
-  for (const [path, field] of fields) register(path, field);
+  for (const [path, field] of fields) register(path, field, report);
   // Set iteration visits newly referenced siblings once, including cyclic references.
   for (const dep of pending) {
     const source = templateSource(dep, fields);
     if (source?.rule || source?.visibility) {
-      register(dep, {
-        field: source.field,
-        ...(source.rule ? { rule: { ...source.rule, dependencies: [] } } : {}),
-        ...(source.visibility ? { visibility: { ...source.visibility, dependencies: [] } } : {}),
-      });
+      register(
+        dep,
+        {
+          field: source.field,
+          ...(source.rule ? { rule: { ...source.rule, dependencies: [] } } : {}),
+          ...(source.visibility ? { visibility: { ...source.visibility, dependencies: [] } } : {}),
+        },
+        ignoreProjectedDiagnostic,
+      );
     }
   }
 

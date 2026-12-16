@@ -17,6 +17,62 @@ import { createFormScope } from '../helpers/form-scope';
 import { createTestInjector } from '../helpers/test-injector';
 
 describe('WtFormService (Angular Signal Forms)', () => {
+  it.each(['set', 'update'] as const)(
+    'clears a rejected Decimal draft when a form %s restores the committed value',
+    (write) => {
+      const scope = createFormScope();
+      const { engineService, formService } = scope;
+      try {
+        const form = formService.createForm({
+          version: '1',
+          fields: {
+            amount: { type: WtFieldType.Text, precision: PrecisionMode.Decimal, value: '12' },
+          },
+        });
+        const slice = engineService.selectFieldSlice('amount');
+        const changed = vi.fn();
+        engineService.onStateChange(changed);
+        form().value.set({ amount: '-' });
+        expect(slice().draft?.text).toBe('-');
+        expect(engineService.getValidationStatus()?.ready).toBe(false);
+        if (write === 'set') form().value.set({ amount: '12' });
+        else form().value.update((current) => ({ ...current, amount: '12' }));
+        expect(slice().draft).toBeUndefined();
+        expect(engineService.getValidationStatus()?.ready).toBe(true);
+        expect(formService.valid()).toBe(true);
+        expect(engineService.getValue('amount')).toBe('12');
+        expect(changed).not.toHaveBeenCalled();
+      } finally {
+        scope.destroy();
+      }
+    },
+  );
+
+  it('keeps a sibling draft on child edits and clears it without committing a placeholder', () => {
+    const scope = createFormScope();
+    const { engineService, formService } = scope;
+    try {
+      const form = formService.createForm({
+        version: '1',
+        fields: {
+          amount: { type: WtFieldType.Text, precision: PrecisionMode.Decimal },
+          note: { type: WtFieldType.Text },
+        },
+      });
+      const slice = engineService.selectFieldSlice('amount');
+      scope.requireField('amount')().value.set('1e');
+      scope.requireField('note')().value.set('changed');
+      expect(slice().draft?.text).toBe('1e');
+      expect(formService.valid()).toBe(false);
+      form().value.set({ amount: null, note: 'replaced' });
+      expect(slice().draft).toBeUndefined();
+      expect(engineService.exportState()?.values).toEqual({ note: 'replaced' });
+      expect(formService.valid()).toBe(true);
+    } finally {
+      scope.destroy();
+    }
+  });
+
   it('shows a dirty invalid draft before required and waits for blur on incomplete edits', () => {
     const scope = createFormScope();
     const { engineService, formService } = scope;

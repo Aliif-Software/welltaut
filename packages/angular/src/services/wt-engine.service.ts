@@ -48,7 +48,11 @@ import {
   isAuthoringSchema,
   resolveAuthoringUiField,
 } from '@welltaut/core';
-import { subscribeToDraftChanges, type FieldDraftChange } from '@welltaut/core/adapter';
+import {
+  compileWithExtensions,
+  subscribeToDraftChanges,
+  type FieldDraftChange,
+} from '@welltaut/core/adapter';
 import { BehaviorSubject, Subject } from 'rxjs';
 
 import { tryInjectOptional } from '../try-inject';
@@ -89,6 +93,23 @@ export const WT_PLUGINS = new InjectionToken<readonly (readonly WtPluginInput[])
 
 function resolvePluginInput(entry: WtPluginInput): WtPlugin {
   return typeof entry === 'function' ? entry() : entry;
+}
+
+// Only Core knows which plugins finished initialization before a compile failure.
+function trackRawPlugin(plugin: WtPlugin, destroyed: WeakSet<WtPlugin>): WtPlugin {
+  return {
+    name: plugin.name,
+    init(view) {
+      plugin.init(view);
+      if (plugin.onCompile) this.onCompile = plugin.onCompile.bind(plugin);
+      if (plugin.deriveCommands) this.deriveCommands = plugin.deriveCommands.bind(plugin);
+      if (plugin.afterTransaction) this.afterTransaction = plugin.afterTransaction.bind(plugin);
+    },
+    onDestroy() {
+      destroyed.add(plugin);
+      plugin.onDestroy();
+    },
+  };
 }
 
 /** A literal engine path, a path signal, or a lazy path getter. */
@@ -350,42 +371,6 @@ export class WtEngineService implements OnDestroy {
           }
         : undefined;
 
-    const compileSchemaOnTarget = (
-      target: WtEngine,
-      targetSchema: WtSchema | AuthoringSchema,
-      targetCompileOptions: (CompileOptions & SchemaTransformOptions) | undefined,
-    ): Readonly<AuthoringSchema> | undefined => {
-      if (isAuthoringSchema(targetSchema)) {
-        const result = new SchemaTransform(targetCompileOptions).transform(targetSchema);
-        target.compile(result.coreSchema, {
-          ...targetCompileOptions,
-          schemaVersion: targetCompileOptions?.schemaVersion ?? result.schemaVersion,
-        });
-        return freezeSchemaSnapshot(result.uiSchema);
-      }
-      target.compile(targetSchema, targetCompileOptions);
-      return undefined;
-    };
-
-    const nextCompileOptions = options ? compileOptions : undefined;
-
-    const registerFunctionsAndValidators = (
-      targetEngine: WtEngine,
-      targetValidation: WtValidation,
-    ): void => {
-      for (const fn of this.pendingFunctions.values()) {
-        targetEngine.registerFunction(
-          fn.name,
-          fn.arity,
-          fn.evaluate,
-          fn.pure !== undefined ? { pure: fn.pure } : undefined,
-        );
-      }
-      for (const [name, fn] of this.pendingValidators) {
-        targetValidation.registerValidator(name, fn);
-      }
-    };
-
     if (this.engine?.isEmitting()) {
       throw new WtProtocolError(
         ErrorCode.ReentrantTransaction,
@@ -441,24 +426,33 @@ export class WtEngineService implements OnDestroy {
 
     const candidateEngine = new WtEngine(engineOptions);
     const candidateValidation = new WtValidation(candidateEngine);
-    const initializedRawPlugins: WtPlugin[] = [];
     let candidateUiSchema: Readonly<AuthoringSchema> | undefined;
     try {
-      registerFunctionsAndValidators(candidateEngine, candidateValidation);
-      for (const entry of this.pendingPlugins) {
-        const instance = resolvePluginInput(entry);
-        candidateEngine.registerPlugin(instance);
-        if (typeof entry !== 'function') {
-          initializedRawPlugins.push(instance);
-        }
+      let coreSchema: WtSchema;
+      if (isAuthoringSchema(schema)) {
+        const result = new SchemaTransform(compileOptions).transform(schema);
+        candidateUiSchema = freezeSchemaSnapshot(result.uiSchema);
+        coreSchema = result.coreSchema;
+        compileOptions.schemaVersion ??= result.schemaVersion;
+      } else {
+        coreSchema = schema;
       }
-      candidateUiSchema = compileSchemaOnTarget(candidateEngine, schema, nextCompileOptions);
+      const registry = engineOptions?.registry;
+      compileWithExtensions(candidateValidation, coreSchema, {
+        ...compileOptions,
+        functions: [...this.pendingFunctions.values()].filter(
+          (fn) => registry?.get(fn.name) === undefined,
+        ),
+        validators: [...this.pendingValidators],
+        plugins: this.pendingPlugins.map((entry) =>
+          typeof entry === 'function'
+            ? entry
+            : () => trackRawPlugin(entry, this.destroyedRawPlugins),
+        ),
+      });
     } catch (error) {
       candidateValidation.destroy();
       candidateEngine.destroy();
-      for (const rawPlugin of initializedRawPlugins) {
-        this.destroyedRawPlugins.add(rawPlugin);
-      }
       throw error;
     }
 

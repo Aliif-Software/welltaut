@@ -55,6 +55,29 @@ describe('lintSchema', () => {
       }
     });
 
+    it('reports malformed visibility without an extra empty rule error', () => {
+      const schema = { x: { visibility: true } } as unknown as WtSchema;
+      expect(lintSchema(schema).issues).toMatchObject([
+        { path: 'x', code: SchemaLintCode.InvalidVisibilityBehavior, severity: 'error' },
+      ]);
+    });
+
+    it.each([{ rule: 'absent' }, visibility('absent > 0')])(
+      'reports dependencies in %o only on declared template and override paths',
+      (field) => {
+        const schema = {
+          ...nested({ amount: field }),
+          'rows[1].amount': field,
+          total: { rule: 'rows[0].amount + rows[1].amount' },
+        };
+        const errors = lintSchema(schema).issues.filter((issue) => issue.severity === 'error');
+        expect(errors).toMatchObject([
+          { path: 'rows[*].amount', code: SchemaLintCode.UndefinedDependency },
+          { path: 'rows[1].amount', code: SchemaLintCode.UndefinedDependency },
+        ]);
+      },
+    );
+
     it('permits late binding only for unresolved fields', () => {
       const options = { allowUnresolvedDependencies: true };
       const schema = nested({

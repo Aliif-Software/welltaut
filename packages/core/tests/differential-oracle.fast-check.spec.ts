@@ -24,6 +24,7 @@ const visibleWhen = (rule: string) => ({ rule, onHide: HiddenValueBehavior.Prese
 const schema: WtSchema = {
   limit: { value: 1, validations: [{ rule: 'minimum', message: 'Below minimum' }] },
   price: { value: '2.5', precision: PrecisionMode.Decimal },
+  rowCount: { rule: 'COUNT(groups[*].items[*])' },
   total: {
     rule: 'SUM(groups[*].items[*].qty) * price',
     validations: [{ rule: 'value >= limit', message: 'Total too small' }],

@@ -74,6 +74,7 @@ const READONLY_DISABLED_TYPES = new Set<string>([
 ]);
 
 type FieldEdit = { kind: 'value'; value: EngineValue } | { kind: 'draft'; draft: FieldDraft };
+type ModelWrite = 'set' | 'update';
 
 /** Form-scoped providers. Provide on the host component that declares `<wt-form>`. */
 export function provideWtForm(): Provider[] {
@@ -620,17 +621,16 @@ export class WtFormService implements OnDestroy {
     const rawSet = base.set.bind(base);
     this.rawSetModel = rawSet;
 
-    base.set = (nextModel: WtFormModel) => {
+    const writeModel = (nextModel: WtFormModel, write: ModelWrite) => {
       if (this.isSyncing || this.engineService.isCompiled() === false) {
         rawSet(nextModel);
         return;
       }
-      this.syncToEngine(nextModel);
+      this.syncToEngine(nextModel, write);
     };
 
-    base.update = (updateFn: (current: WtFormModel) => WtFormModel) => {
-      base.set(updateFn(untracked(base)));
-    };
+    base.set = (nextModel) => writeModel(nextModel, 'set');
+    base.update = (updateFn) => writeModel(updateFn(untracked(base)), 'update');
 
     return base;
   }
@@ -641,13 +641,15 @@ export class WtFormService implements OnDestroy {
     return Boolean(type && READONLY_DISABLED_TYPES.has(type));
   }
 
-  private syncToEngine(values: WtFormModel): void {
+  private syncToEngine(values: WtFormModel, write: ModelWrite): void {
     this.isSyncing = true;
     try {
-      const drafts = new Map<string, FieldDraft>();
+      const drafts = new Map<string, FieldDraft | undefined>();
       this.engineService.batch((dispatch) => {
+        let hasEdits = false;
         for (const [path, value] of Object.entries(values)) {
           if (Object.is(this.model.getDisplayValue(path), value)) continue;
+          hasEdits = true;
           const edit = this.prepareEdit(path, value);
           if (edit.kind === 'draft') {
             drafts.set(path, edit.draft);
@@ -659,6 +661,14 @@ export class WtFormService implements OnDestroy {
             path,
             payload: edit.value,
           });
+        }
+        // Angular uses update for changed child values. Preserve untouched siblings
+        // unless the whole form was set or the update restored the committed model.
+        if (write === 'set' || hasEdits === false) {
+          for (const path of this.engineService.getValidation()?.getDrafts().keys() ?? []) {
+            if (Object.hasOwn(values, path) && drafts.has(path) === false)
+              drafts.set(path, undefined);
+          }
         }
       });
       // Only a committed edit replaces the Signal Forms model. Drafts keep its identity.

@@ -149,6 +149,35 @@ describe('nested collections', () => {
     engine.destroy();
   });
 
+  it('updates scoped and global row counts when a patch adds an ad hoc nested field', () => {
+    const evaluated: string[] = [];
+    const engine = new WtEngine({ onTrace: (trace) => evaluated.push(...trace.evaluatedPaths) });
+    const items = { collection: { itemSchema: { qty: { value: 0 } } } };
+    engine.compile({
+      groups: { collection: { itemSchema: { items } } },
+      firstGroupCount: { rule: 'COUNT(groups[0].items[*])' },
+      secondGroupCount: { rule: 'COUNT(groups[1].items[*])' },
+      rowCount: { rule: 'COUNT(groups[*].items[*])' },
+    });
+    engine.appendItem('groups');
+    engine.appendItem('groups');
+    expect(engine.exportState().values).toMatchObject({ firstGroupCount: 0, rowCount: 0 });
+    evaluated.length = 0;
+    const change = engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'groups[0].items[0].note',
+      payload: { value: 'New' },
+    });
+    expect(change.changes).toMatchObject({ firstGroupCount: 1, rowCount: 1 });
+    expect(evaluated.sort()).toEqual(['firstGroupCount', 'rowCount']);
+    expect(engine.exportState().values).toMatchObject({
+      firstGroupCount: 1,
+      secondGroupCount: 0,
+      rowCount: 1,
+    });
+    engine.destroy();
+  });
+
   it('updates partially scoped counts on nested append and ancestor removal', () => {
     const engine = new WtEngine();
     const items = { collection: { itemSchema: {} } };

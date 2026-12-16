@@ -1718,6 +1718,12 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 ### `WtEngineService` Selectors & Helpers
 
+When creating or replacing an engine, Angular calls `compileWithExtensions()`.
+Schema validation runs before plugin initialization. A syntax error leaves raw plugins
+available for a retry. If the supplied registry already defines a pending function,
+Angular keeps that definition. Implement `captureRegistrationRollback()` on custom
+registries to undo new registrations if evaluation fails.
+
 Outside a transaction, calling `registerValidator()` after compilation immediately revalidates affected fields.
 When results change, `validations()`, `validations$`, `WtFormService.valid()` and `<wt-field>`
 update without a value edit. Replacing a callback with an equivalent one leaves subscribers quiet.
@@ -1806,8 +1812,10 @@ class WtFormService {
 once per field across expression and custom rules. Decimal text and textarea fields use the numeric
 editor. Clearing one commits `null` and incomplete text blocks submission. Use `getField()`
 or `createWtNumericEditor()` for these nullable fields. `getStringField()` returns `null`.
-Use `setFieldValue()` to correct a draft by explicitly writing the current committed value.
-Direct signal assignments can skip equal values.
+A whole-form `value.set()` clears drafts for included fields restored to their displayed
+values. A `value.update()` that restores the committed model also clears those drafts.
+Changing a child leaves sibling drafts alone. Use `setFieldValue()` to reset one draft
+to its committed value because Angular can skip equal assignments to a child signal.
 
 On a dirty number control, an invalid draft such as `abc` takes precedence over a required
 error. An incomplete edit such as `1e` shows its draft error once touched. Both block
@@ -2237,6 +2245,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A metadata patch that creates a nested row checks both scoped and global
+  membership dependencies. Each affected count runs once.
+- Angular clears rejected drafts when a form restores committed values. Editing
+  another field keeps its siblings' drafts intact.
+- Angular validates a candidate schema before initializing plugins. A corrected
+  schema can reuse a raw plugin that never started. Existing custom registry
+  definitions take precedence, and registries with rollback support discard
+  new functions if compilation fails.
+- `lintSchema()` reports malformed visibility once and keeps template errors on
+  declared paths, including explicit row overrides.
 - Compile and lint detect cycles through sparse siblings and relative aggregates
   while keeping references to different rows separate. Path helpers preserve
   chained indices in `items[0].matrix[0][1]`. Indexed reads such as
