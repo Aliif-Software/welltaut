@@ -14,6 +14,7 @@ import {
   ErrorCode,
   EngineHistory,
   ExportedEngineState,
+  FunctionName,
   FunctionRegistry,
   HiddenValueBehavior,
   PrecisionMode,
@@ -630,6 +631,36 @@ describe('WtEngineService', () => {
     } finally {
       injector.destroy();
     }
+  });
+
+  it('projects staged calculations without changing signals or publishing to changes$', () => {
+    service.compile({ qty: { value: 2 }, total: { rule: 'qty * 3' } });
+    const listener = vi.fn();
+    const subscription = service.changes$.subscribe(listener);
+    const version = service.version();
+    const state = service.state();
+    const total = service.withPreview(
+      [{ type: CommandType.SetValue, path: 'qty', payload: 5 }],
+      (view) => view.explain('total').value,
+    );
+    expect(total).toBe(15);
+    expect(service.getValue('total')).toBe(6);
+    expect(service.version()).toBe(version);
+    expect(service.state()).toBe(state);
+    expect(listener).not.toHaveBeenCalled();
+    subscription.unsubscribe();
+  });
+
+  it('keeps a staged built-in name for a retry with an empty compile-time registry', () => {
+    const arity = { kind: ArityKind.Exact, count: 1 } as const;
+    service.registerFunction(FunctionName.Sum, arity, ([value]) => Number(value) * 2);
+    const schema = { total: { rule: 'SUM(4)' } };
+    expect(() => service.compile(schema)).toThrow(
+      expect.objectContaining({ code: ErrorCode.DuplicateFunction }),
+    );
+    const registry = new FunctionRegistry();
+    service.compile(schema, { engineOptions: { registry } });
+    expect(service.getValue('total')).toBe(8);
   });
 
   it('rejects invalid syntax before creating plugins and permits a corrected initial compile', () => {

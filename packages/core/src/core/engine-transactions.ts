@@ -5,7 +5,15 @@ import { EngineEvents } from './engine-events';
 import { safeLogError } from './engine-internal';
 import { EngineSchema } from './engine-schema';
 import { WtProtocolError } from './errors';
-import { ActionCommand, BatchCallback, ChangeSet, EvaluationTraceEvent } from './model';
+import type {
+  ActionCommand,
+  BatchCallback,
+  ChangeSet,
+  EvaluationTraceEvent,
+  PreviewCallback,
+  PreviewView,
+  ReadonlyEngineView,
+} from './model';
 import {
   withVisibilityChanges,
   type TransactionFrameSavepoint,
@@ -13,7 +21,7 @@ import {
 } from './transaction';
 import { TransactionSession } from './transaction-session';
 
-function assertSynchronousBatch(result: unknown): void {
+function assertSynchronous(result: unknown, operation: 'batch' | 'withPreview'): void {
   if (result === null || (typeof result !== 'object' && typeof result !== 'function')) return;
   // Read once, including for foreign thenables with an accessor.
   const then: unknown = Reflect.get(result, 'then');
@@ -22,10 +30,15 @@ function assertSynchronousBatch(result: unknown): void {
   void new Promise<unknown>((resolve, reject) => {
     Reflect.apply(then, result, [resolve, reject]);
   }).catch(() => {});
-  throw new WtProtocolError(ErrorCode.InvalidCommand, 'batch() requires a synchronous callback.');
+  throw new WtProtocolError(
+    ErrorCode.InvalidCommand,
+    `${operation}() requires a synchronous callback.`,
+  );
 }
 
 export class EngineTransactions {
+  private projecting = false;
+
   constructor(
     private readonly model: Pick<
       EngineSchema,
@@ -43,6 +56,7 @@ export class EngineTransactions {
       EngineEvents,
       | 'applyWithDerivations'
       | 'assertNotEmitting'
+      | 'createView'
       | 'destroyGeneration'
       | 'emit'
       | 'lifecycleObservers'
@@ -58,7 +72,14 @@ export class EngineTransactions {
     private readonly apply: (command: ActionCommand) => ActionCommand,
   ) {}
 
+  assertWritable(): void {
+    if (this.projecting) {
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'A preview projection is read-only.');
+    }
+  }
+
   batch<Result>(fn: BatchCallback<Result>): ChangeSet {
+    this.assertWritable();
     this.events.assertNotEmitting('batch');
     this.model.assertCompiled();
     return this.runTransaction((frame) => {
@@ -94,7 +115,7 @@ export class EngineTransactions {
         } finally {
           owner = undefined;
         }
-        assertSynchronousBatch(result);
+        assertSynchronous(result, 'batch');
       } catch (error) {
         throw failure ? failure.error : error;
       }
@@ -103,6 +124,7 @@ export class EngineTransactions {
   }
 
   execute(commands: ActionCommand[]): ChangeSet {
+    this.assertWritable();
     this.events.assertNotEmitting('execute');
     this.model.assertCompiled();
     if (!Array.isArray(commands)) {
@@ -115,8 +137,14 @@ export class EngineTransactions {
     });
   }
 
-  preview(commands: ActionCommand[]): ChangeSet {
-    this.events.assertNotEmitting('preview');
+  preview(commands: ActionCommand[]): ChangeSet;
+  preview<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result;
+  preview<Result>(
+    commands: ActionCommand[],
+    project?: PreviewCallback<Result>,
+  ): ChangeSet | Result {
+    const operation = project ? 'withPreview' : 'preview';
+    this.events.assertNotEmitting(operation);
     this.model.assertCompiled();
     if (!Array.isArray(commands)) {
       throw new WtProtocolError(ErrorCode.InvalidCommand, 'Commands must be an array');
@@ -124,7 +152,7 @@ export class EngineTransactions {
     if (this.tx.transactionCoordinator.isActive()) {
       throw new WtProtocolError(
         ErrorCode.TransactionAlreadyActive,
-        'Cannot call preview() while inside an active transaction.',
+        `Cannot call ${operation}() while inside an active transaction.`,
       );
     }
 
@@ -140,6 +168,9 @@ export class EngineTransactions {
       for (const command of commands) {
         this.events.applyWithDerivations(command, this.apply);
         if (this.events.destroyGeneration !== genAtStart) {
+          if (project) {
+            throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'Preview was cancelled.');
+          }
           return this.tx.emptyChangeSet();
         }
       }
@@ -153,7 +184,8 @@ export class EngineTransactions {
         this.model.compiledFields,
         (path) => this.evaluation.resolveFieldVisibilityLive(path),
       );
-      return withVisibilityChanges(changeSet, visibility);
+      const result = withVisibilityChanges(changeSet, visibility);
+      return project ? this.project<Result>(project, result) : result;
     } finally {
       if (this.events.destroyGeneration === genAtStart) {
         if (this.tx.transactionCoordinator.isActive()) {
@@ -173,6 +205,38 @@ export class EngineTransactions {
           }
         }
       }
+    }
+  }
+
+  private project<Result>(project: PreviewCallback<Result>, changeSet: ChangeSet): Result {
+    let source: { reader: ReadonlyEngineView; rows: EngineSchema['rowRegistry'] } | undefined = {
+      reader: this.events.createView(),
+      rows: this.model.rowRegistry,
+    };
+    function active() {
+      if (source === undefined) {
+        throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'The preview view has expired.');
+      }
+      return source;
+    }
+    const view = Object.freeze<PreviewView>({
+      get isCompiled() {
+        return active().reader.isCompiled;
+      },
+      getValue: (path) => active().reader.getValue(path),
+      isFieldVisible: (path) => active().reader.isFieldVisible(path),
+      explain: (path) => active().reader.explain(path),
+      getCollectionRows: (path) => active().rows.getRows(path),
+    });
+    this.projecting = true;
+    try {
+      const result = project(view, changeSet);
+      source = undefined;
+      assertSynchronous(result, 'withPreview');
+      return result;
+    } finally {
+      source = undefined;
+      this.projecting = false;
     }
   }
 

@@ -18,6 +18,29 @@ import { flushMicrotasks } from './helpers/flush-microtasks';
 afterEach(cleanup);
 
 describe('failed engine replacement', () => {
+  it('rejects malformed rules before acquiring replacement plugin resources', () => {
+    const init = vi.fn();
+    const onDestroy = vi.fn();
+    const factory = vi.fn(() => ({ name: 'observer', init, onDestroy }));
+    const { result, rerender } = renderHook(
+      (replace: boolean) =>
+        useWtEngine(replace ? { total: { rule: '3 +' } } : { total: { value: 3 } }, {
+          engineOptions: { maxReentrantQueueDepth: replace ? 2 : 3 },
+          plugins: [factory],
+        }),
+      { initialProps: false },
+    );
+    const original = result.current.engine;
+    expect(() => rerender(true)).toThrow(
+      expect.objectContaining({ code: ErrorCode.CompileInvalidSyntax }),
+    );
+    expect(factory).toHaveBeenCalledOnce();
+    expect(init).toHaveBeenCalledOnce();
+    expect(onDestroy).not.toHaveBeenCalled();
+    expect(result.current.engine).toBe(original);
+    expect(original.withPreview([], (view) => view.explain('total').value)).toBe(3);
+  });
+
   it.each([true, false])(
     'rejects blank validator names before creating replacement plugins (compiled %s)',
     (compiled) => {

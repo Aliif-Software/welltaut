@@ -21,7 +21,6 @@ import { EngineTransactions } from './engine-transactions';
 import { WtProtocolError } from './errors';
 import {
   IWtEngine,
-  IExecutionEngine,
   WtSchema,
   ActionCommand,
   BatchCallback,
@@ -29,6 +28,7 @@ import {
   CollectionRowEntry,
   CompileOptions,
   ImportStateOptions,
+  PreviewCallback,
   WtPlugin,
   WtPluginInput,
   EvalError,
@@ -54,7 +54,7 @@ export type { CompiledField, EngineStateBackup };
 
 export type { EngineOptions } from './engine-options';
 
-export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternalHost {
+export class WtEngine implements IWtEngine, EngineWithInternalHost {
   private readonly functionRegistry: IFunctionRegistry;
   private readonly functionRegistryView: IFunctionRegistryView;
   private compiling = false;
@@ -194,6 +194,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
   ): void {
+    this.transactions.assertWritable();
     if (this.compiling) {
       throw new WtProtocolError(
         ErrorCode.RegistryFrozen,
@@ -351,16 +352,26 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     return this.transactions.preview(commands);
   }
 
+  withPreview<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result {
+    if (typeof project !== 'function') {
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'withPreview() requires a callback.');
+    }
+    return this.transactions.preview<Result>(commands, project);
+  }
+
   subscribe(listener: (cs: ChangeSet) => void): () => void {
+    this.transactions.assertWritable();
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
   subscribeToCompiles(listener: () => void): () => void {
+    this.transactions.assertWritable();
     return this.events.subscribeToCompiles(listener);
   }
 
   registerPlugin(plugin: WtPlugin): void {
+    this.transactions.assertWritable();
     if (this.compiled) {
       safeLogWarn(this.events.logger, 'Registering plugin after compile() may miss initial state');
     }
@@ -368,6 +379,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   }
 
   [ATTACH_RESTORED_PLUGINS](plugins: readonly WtPluginInput[]): void {
+    this.transactions.assertWritable();
     this.events.assertNotEmitting('attachRestoredPlugins');
     this.events.withPlugins(plugins, (first) => {
       if (this.compiled) this.events.notifyCompiledPlugins(first, this.events.destroyGeneration);
@@ -375,6 +387,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   }
 
   destroy(): void {
+    this.transactions.assertWritable();
     this.tx.cancel();
     this.events.destroy();
     this.model.compiled = false;
@@ -504,6 +517,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   /** Removes a collection row by its stable transactional row key (no-op if already deleted). */
   removeItemByKey(collectionPath: string, rowKey: string): ChangeSet {
+    this.transactions.assertWritable();
     this.events.assertNotEmitting('removeItemByKey');
     this.model.assertCompiled();
     const concreteIndex = this.model.rowRegistry.getConcreteIndex(collectionPath, rowKey);
@@ -553,6 +567,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   updateRuntimeCallbacks(
     options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError'>,
   ): void {
+    this.transactions.assertWritable();
     this.tx.updateRuntimeCallbacks(options);
     this.events.onQueuedDispatchError = options?.onQueuedDispatchError;
   }

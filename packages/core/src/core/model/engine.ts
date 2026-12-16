@@ -14,16 +14,35 @@ import type {
   ExportedEngineState,
   FieldExplanation,
   ImportStateOptions,
+  ReadonlyEngineView,
   WtPlugin,
 } from './state';
 import type { WtSchema, EngineValue, EvalError, ReadonlyBlackboard } from './value';
 
+type SynchronousResult<Result> = Result &
+  (Extract<Result, PromiseLike<unknown>> extends never ? unknown : never);
+
 /** The dispatcher is valid only during this synchronous callback. */
 export type BatchCallback<Result = unknown> = (
   dispatch: (command: ActionCommand) => void,
-) => Result & (Extract<Result, PromiseLike<unknown>> extends never ? unknown : never);
+) => SynchronousResult<Result>;
 
-export interface IWtEngine {
+/** Staged reads are valid only during the synchronous projection callback. */
+export interface PreviewView extends ReadonlyEngineView {
+  getCollectionRows(collectionPath: string): readonly CollectionRowEntry[];
+}
+
+export type PreviewCallback<Result> = (
+  view: PreviewView,
+  changeSet: ChangeSet,
+) => SynchronousResult<Result>;
+
+export interface IExecutionEngine {
+  execute(commands: ActionCommand[]): ChangeSet;
+  withPreview?<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result;
+}
+
+export interface IWtEngine extends IExecutionEngine {
   registerFunction(
     name: string,
     arity: FunctionArity,
@@ -40,7 +59,6 @@ export interface IWtEngine {
   /** During commit notifications, queues the command and returns an empty ChangeSet. */
   dispatch(command: ActionCommand): ChangeSet;
   batch<Result>(fn: BatchCallback<Result>): ChangeSet;
-  execute(commands: ActionCommand[]): ChangeSet;
   preview(commands: ActionCommand[]): ChangeSet;
   subscribe(listener: (cs: ChangeSet) => void): () => void;
   subscribeToCompiles(listener: () => void): () => void;

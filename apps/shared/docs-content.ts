@@ -157,8 +157,8 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
       {
         title: 'Requirements',
         bullets: [
-          'Node.js 24 (^24.15.0) or Node.js 26 (^26.0.0) across core and adapters.',
-          'pnpm 11 or newer for the workspace. npm and yarn work for consuming the published packages.',
+          'Core, welltaut and React support Node.js ^22.12.0, ^24.15.0 or ^26.0.0. Angular requires at least 22.22.3 on the Node 22 line.',
+          'Use Node.js 24 or 26 and pnpm 11 for the workspace. npm and yarn work for consuming the published packages.',
           'Angular 22 (^22.0.0) for the Angular adapter, React 18 or 19 (^18.0.0 || ^19.0.0) for the React adapter.',
         ],
       },
@@ -300,12 +300,13 @@ if (report.ok) engine.compile(schema, { schemaVersion: '1.0' });`,
         paragraphs: [
           'Mutations go through typed ActionCommand objects. dispatch() runs a single command and batch() groups commands into one atomic transaction so subscribers receive a single ChangeSet. Nested batch() calls push savepoints: if an inner batch throws and the outer batch catches it, only the inner frame rolls back, and only the outermost batch commits and emits.',
           'SetValue suppresses no-op writes when the incoming value already matches the current value, and a batch with no value or schema changes leaves history alone. A schema-only edit can update history and field subscriptions without a state ChangeSet. A batch can update many prices and calculate the sum once at commit. Use explain(path) or the plugin view for staged results. The public blackboard shows committed values.',
-          'Calling dispatch() from a subscriber queues a separate transaction and returns an empty ChangeSet. The engine reports a failed queued command to onQueuedDispatchError(command, error) or the logger and runs the remaining commands in order. Calling batch(), execute(), preview(), compile(), importState(), removeItemByKey(), undo(), or redo() during emit() throws WtProtocolError with REENTRANT_TRANSACTION.',
+          'Calling dispatch() from a subscriber queues a separate transaction and returns an empty ChangeSet. The engine reports a failed queued command to onQueuedDispatchError(command, error) or the logger and runs the remaining commands in order. Calling batch(), execute(), preview(), withPreview(), compile(), importState(), removeItemByKey(), undo(), or redo() during emit() throws WtProtocolError with REENTRANT_TRANSACTION.',
         ],
         bullets: [
           'dispatch(command): send one ActionCommand; queues in bounded FIFO order if called during emit().',
           'batch(fn) and execute(commands): run commands atomically with nested savepoint rollback support and incremental ChangeSet.visibilityChanges.',
-          'preview(commands): dry-run commands in an isolated frame, returning the projected ChangeSet and rolling back without side effects.',
+          'preview(commands) returns a sparse ChangeSet and rolls back the scenario.',
+          'withPreview(commands, project) reads unchanged fields, projected values and new rows before rollback.',
           'isInTransaction() and isEmitting(): inspect active transaction and subscriber emit state.',
           'importState(snapshot, { applyDefaults: false }) keeps absent editable fields empty. The default import fills missing inputs from schema defaults.',
           'subscribe(listener): observe committed ChangeSets; returns an unsubscribe function.',
@@ -330,6 +331,28 @@ engine.batch((dispatch) => {
 });
 
 unsubscribe();`,
+      },
+      {
+        title: 'Projecting a scenario',
+        paragraphs: [
+          'After calculations and hidden resets finish, withPreview() calls project(view, changeSet). Use view.getValue(path), view.explain(path), view.isFieldVisible(path) and view.getCollectionRows(path) to read the scenario. React exposes wt.engine.withPreview(). Angular exposes WtEngineService.withPreview().',
+          'Return the data synchronously. The view expires when the callback returns or throws. Later reads fail with WT_NO_ACTIVE_TRANSACTION. Returning a promise or thenable throws WT_INVALID_COMMAND. Core always rolls back and publishes no changes.',
+        ],
+        code: `import { CommandType, WtEngine } from '@welltaut/core';
+
+const engine = new WtEngine();
+engine.compile({
+  items: { collection: { itemSchema: { price: { value: 0 } } } },
+  total: { rule: 'SUM(items[*].price)' },
+});
+
+const scenario = engine.withPreview(
+  [{ type: CommandType.AppendItem, path: 'items', payload: { price: 25 } }],
+  (view) => ({
+    total: view.explain('total').value,
+    rows: view.getCollectionRows('items'),
+  }),
+);`,
       },
       {
         title: 'Rules and functions',
@@ -869,7 +892,7 @@ function useInvoice() {
           rows: [
             [
               'WtEngine',
-              'Compile schemas, run transactional dispatch/batch/execute/preview with nested savepoints and incremental visibilityChanges, manage row-keyed collections, and inspect state',
+              'Compile schemas, run transactional dispatch/batch/execute/preview/withPreview with nested savepoints and incremental visibilityChanges, manage row-keyed collections, and inspect state',
             ],
             [
               'WtValidation',
@@ -912,7 +935,7 @@ function useInvoice() {
         bullets: [
           'Services: WtEngineService, WtFormService, WtHistoryService (supports headless new WtHistoryService(engineService)), WtFieldRegistryService.',
           'Use WtHistoryService.migrate(policy, recompile?) to upgrade checkpoints. Read visibility failures through WtFormService.hasError() and getErrors().',
-          'Engine helpers: registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), selectValidationStatus(), getValidationSummary(), withValidationSummary(), collectionRowKeys(), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
+          'Engine helpers: withPreview(), registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), selectValidationStatus(), getValidationSummary(), withValidationSummary(), collectionRowKeys(), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
           'Components and directives: WtFormComponent, WtNodeComponent, WtFieldComponent, WtFieldShellComponent, WtCollectionComponent, WtVisibilityDirective.',
           'Providers and tokens: provideWtForm(), provideWtEngine(schema, options), provideWtEngineOptions(engineOptions), provideWtHistory(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), provideWtTextResolver(), WT_SCHEMA, WT_COMPILE_OPTIONS, WT_ENGINE_OPTIONS, WT_FUNCTIONS, WT_VALIDATORS, WT_PLUGINS, WT_TEXT_RESOLVER, provideWtFieldRenderers().',
         ],

@@ -1,12 +1,16 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import {
   ArityKind,
   CommandType,
   DependencyGraph,
+  EngineHistory,
+  ErrorCode,
   HiddenValueBehavior,
+  InMemoryBlackboard,
   WtEngine,
   type EvaluationTraceEvent,
+  type PreviewView,
   type ReadonlyEngineView,
 } from '../src';
 
@@ -204,5 +208,223 @@ describe('transaction evaluation', () => {
     ]);
     expect(engine.explain('s').value).toBe(7);
     expect(engine.explain('twice').value).toBe(14);
+  });
+});
+
+describe('WtEngine.withPreview()', () => {
+  const changes = [set(0, -2), append];
+
+  function setup() {
+    const onTrace = vi.fn();
+    const idGenerator = vi.fn(() => 'committed');
+    const afterTransaction = vi.fn();
+    const engine = new WtEngine({ onTrace, idGenerator, clock: () => 1 });
+    engine.registerPlugin({
+      name: 'observer',
+      init() {},
+      afterTransaction,
+      onDestroy() {},
+    });
+    engine.compile({ ...schema, unchanged: { value: [3] } });
+    engine.execute([append]);
+    const history = new EngineHistory(engine);
+    history.attach();
+    const listener = vi.fn();
+    engine.subscribe(listener);
+    const snapshot = () => ({
+      state: engine.exportState(),
+      revision: engine.getSchemaRevision(),
+      visible: engine.isFieldVisible('note'),
+      history: history.depth(),
+    });
+    const before = snapshot();
+    const assertRolledBack = () => {
+      expect(engine.isInTransaction()).toBe(false);
+      expect(snapshot()).toEqual(before);
+      expect(listener).not.toHaveBeenCalled();
+      expect(onTrace).toHaveBeenCalledTimes(1);
+      expect(afterTransaction).toHaveBeenCalledTimes(1);
+      expect(idGenerator).toHaveBeenCalledTimes(1);
+    };
+    return { engine, assertRolledBack };
+  }
+
+  function assertExpired(view: PreviewView) {
+    for (const read of [
+      () => view.isCompiled,
+      () => view.getValue('s'),
+      () => view.isFieldVisible('note'),
+      () => view.explain('s'),
+      () => view.getCollectionRows('items'),
+    ]) {
+      expect(read).toThrow(expect.objectContaining({ code: ErrorCode.NoActiveTransaction }));
+    }
+  }
+
+  it('projects unchanged values, final totals, hidden resets and new rows before rollback', () => {
+    const { engine, assertRolledBack } = setup();
+    const expected = engine.preview(changes);
+    const projected = engine.withPreview(changes, (view, changeSet) => {
+      expect(view.isCompiled).toBe(true);
+      expect(changeSet).toEqual(expected);
+      expect(changeSet.changes).not.toHaveProperty('unchanged');
+      expect(changeSet.visibilityChanges).toEqual({ note: false });
+      expect(view.isFieldVisible('note')).toBe(false);
+      expect(view.getValue('note')).toEqual({ kind: 'value', value: null });
+      const node = view.getValue('unchanged');
+      if (node?.kind === 'value' && Array.isArray(node.value)) node.value.push(4);
+      const rows = view.getCollectionRows('items');
+      return {
+        unchanged: view.getValue('unchanged'),
+        total: view.explain('twice').value,
+        rows,
+        values: rows.map(({ index }) => view.getValue(`items[${index}].p`)),
+      };
+    });
+    expect(projected.unchanged).toEqual({ kind: 'value', value: [3] });
+    expect(projected.total).toBe(-2);
+    expect(projected.values).toEqual([
+      { kind: 'value', value: -2 },
+      { kind: 'value', value: 1 },
+    ]);
+    expect(Object.isFrozen(projected.rows)).toBe(true);
+    assertRolledBack();
+    engine.execute([append]);
+    expect(engine.getCollectionRows('items')).toEqual(projected.rows);
+    engine.destroy();
+  });
+
+  it('expires retained views on return and throw, including during another projection', () => {
+    const { engine, assertRolledBack } = setup();
+    const retained = engine.withPreview(changes, (view) => view);
+    assertExpired(retained);
+    const failure = new Error('projection failed');
+    const captured: PreviewView[] = [];
+    expect(() =>
+      engine.withPreview(changes, (view) => {
+        assertExpired(retained);
+        captured.push(view);
+        throw failure;
+      }),
+    ).toThrow(failure);
+    expect(captured).toHaveLength(1);
+    captured.forEach(assertExpired);
+    assertRolledBack();
+    engine.destroy();
+  });
+
+  it('reads sparse rows and derived values without a full blackboard snapshot', () => {
+    const blackboard = new InMemoryBlackboard();
+    const engine = new WtEngine({ blackboard });
+    engine.registerPlugin({
+      name: 'adjust',
+      init() {},
+      deriveCommands: (command) => (command.type === CommandType.RemoveItem ? [set(1, 7)] : []),
+      onDestroy() {},
+    });
+    engine.compile(schema);
+    engine.execute([append, append]);
+    const rows = engine.getCollectionRows('items');
+    const snapshot = vi.spyOn(blackboard, 'snapshot');
+    engine.withPreview(
+      [{ type: CommandType.RemoveItem, path: 'items', index: 0 }],
+      (view, delta) => {
+        expect(view.getCollectionRows('items')).toEqual(rows.slice(1));
+        expect(view.getValue('items[0].p')).toBeUndefined();
+        expect(view.explain('s').value).toBe(7);
+        expect(delta.changes.s).toBe(7);
+      },
+    );
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(engine.getCollectionRows('items')).toEqual(rows);
+    expect(engine.explain('s').value).toBe(2);
+    engine.destroy();
+  });
+
+  it('prevents writes through a captured engine while projecting', () => {
+    const { engine, assertRolledBack } = setup();
+    engine.withPreview(changes, (view) => {
+      for (const write of [
+        () => engine.dispatch(set(0, 5)),
+        () => engine.batch((dispatch) => dispatch(append)),
+        () => engine.destroy(),
+        () => engine.registerPlugin({ name: 'late', init() {}, onDestroy() {} }),
+      ]) {
+        expect(write).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+      }
+      expect(view.explain('s').value).toBe(-1);
+    });
+    assertRolledBack();
+    engine.destroy();
+  });
+
+  it('rejects async results in the type signature and observes rejected continuations', async () => {
+    type Project<Result> = Parameters<typeof WtEngine.prototype.withPreview<Result>>[1];
+    expectTypeOf<Project<Promise<number>>>().returns.toBeNever();
+    expectTypeOf<Project<number | PromiseLike<number>>>().returns.toBeNever();
+    expectTypeOf<Project<number>>().returns.toBeNumber();
+    const { engine, assertRolledBack } = setup();
+    const continued = vi.fn();
+    const callback: Project<unknown> = async (view) => {
+      await Promise.resolve();
+      assertExpired(view);
+      continued();
+      throw new Error('late rejection');
+    };
+    expect(() => engine.withPreview(changes, callback)).toThrow(
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+    );
+    await Promise.resolve();
+    expect(continued).toHaveBeenCalledOnce();
+    assertRolledBack();
+    engine.destroy();
+  });
+
+  it('expires the view before inspecting a foreign thenable and observes its rejection', () => {
+    const { engine, assertRolledBack } = setup();
+    const observed = vi.fn();
+    const project = (view: PreviewView) =>
+      new Proxy(
+        {},
+        {
+          get(_target, key) {
+            if (key !== 'then') return undefined;
+            assertExpired(view);
+            return (_resolve: unknown, reject: (reason: Error) => void) => {
+              observed();
+              reject(new Error('rejected'));
+            };
+          },
+        },
+      );
+    expect(() => engine.withPreview(changes, project)).toThrow(
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+    );
+    expect(observed).toHaveBeenCalledOnce();
+    assertRolledBack();
+    engine.destroy();
+  });
+
+  it('refuses nested projections and commit-time calls without running the callback', () => {
+    const { engine } = setup();
+    const project = vi.fn();
+    const preview = () => engine.withPreview([], project);
+    engine.batch(() => {
+      expect(preview).toThrow(
+        expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }),
+      );
+    });
+    let error: unknown;
+    engine.subscribe(() => {
+      try {
+        preview();
+      } catch (caught) {
+        error = caught;
+      }
+    });
+    engine.execute(changes);
+    expect(error).toMatchObject({ code: ErrorCode.ReentrantTransaction });
+    expect(project).not.toHaveBeenCalled();
+    engine.destroy();
   });
 });

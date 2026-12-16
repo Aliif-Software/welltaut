@@ -74,6 +74,11 @@ In `execute()` and `batch()`, a computed field runs when a read needs it or
 when the outermost transaction commits. Use `engine.explain(path)` or the plugin
 view to inspect staged results. The public blackboard shows committed values.
 
+Use `engine.preview(commands)` for a sparse change set or
+`engine.withPreview(commands, (view, changeSet) => ...)` to read staged totals,
+unchanged fields and new rows with `view.getCollectionRows(path)`. Return data
+synchronously. Core expires the view and rolls back even if the callback throws.
+
 A `dispatch()` from a commit subscriber queues a copy of the command, including
 nested values, and returns an empty `ChangeSet`. Each command is validated when
 its turn arrives. Set `onQueuedDispatchError(command, error)` in the engine

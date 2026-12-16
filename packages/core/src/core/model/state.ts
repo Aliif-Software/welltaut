@@ -52,10 +52,6 @@ export interface CompileOptions {
   allowUnresolvedDependencies?: boolean;
 }
 
-export interface IExecutionEngine {
-  execute(commands: ActionCommand[]): ChangeSet;
-}
-
 /** Stable identity pairing a synthetic row key with its concrete engine index. */
 export interface CollectionRowEntry {
   readonly key: string;

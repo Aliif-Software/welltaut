@@ -66,6 +66,11 @@ function checkAdapter(core, adapter) {
   });
   if (!validation.validateField('amount').valid) throw new Error('Missing compile validator');
   if (!adapter.hasValidationRule(validation, 'amount', 'positive')) throw new Error('Missing rule');
+  const amount = engine.withPreview(
+    [{ type: core.CommandType.SetValue, path: 'amount', payload: 3 }],
+    (view) => view.explain('amount').value,
+  );
+  if (amount !== 3 || engine.explain('amount').value !== 1) throw new Error('Preview isolation failed');
   const events = [];
   const offDraft = adapter.subscribeToDraftChanges(validation, change => events.push(change.kind));
   const offReset = adapter.subscribeToEditReset(validation, 'amount', () => events.push('editor'));
@@ -100,6 +105,8 @@ function checkAdapter(core, adapter) {
 }
 
 function checkNumericEditor(runtime, service) {
+  const price = service.withPreview([], (view) => view.explain('price').value);
+  if (price !== 25) throw new Error('Angular preview failed');
   const editor = runtime.createWtNumericEditor(service, 'price');
   editor.input('25.00');
   if (editor.text() !== '25.00') throw new Error('Numeric editor formatting failed');
@@ -350,6 +357,7 @@ const consumerTsSource = [
   'const engine = new UnscopedWtEngine();',
   'const validation = new WtValidation(engine);',
   'const publicEngine: IWtEngine = engine;',
+  "export const projectedRows = engine.withPreview([], (view) => view.getCollectionRows('items'));",
   'publicEngine.updateRuntimeCallbacks({ clock: Date.now });',
   "publicEngine.isComputedField('b');",
   "validation.registerValidators([['accepted', value => value === true]]);",
@@ -402,23 +410,24 @@ function packWorkspacePackage(relPkgDir, destDir) {
   return path.isAbsolute(lastLine) ? lastLine : path.resolve(pkgDir, lastLine);
 }
 
-function checkIsolatedConsumerInstall() {
+function packAndLint(tempDir, env) {
+  const tarballs = packageDirs.map((relPkgDir) => packWorkspacePackage(relPkgDir, tempDir));
+  // Check exactly what will be installed, including pnpm's rewritten workspace dependencies.
+  const binDir = path.join(rootDir, 'node_modules', '.bin');
+  for (const tarball of tarballs) {
+    const options = { cwd: rootDir, env, stdio: 'inherit' };
+    execFileSync(path.join(binDir, 'publint'), [tarball, '--strict', '--level', 'warning'], options);
+    execFileSync(path.join(binDir, 'attw'), [tarball, '--profile', 'strict'], options);
+  }
+  return tarballs;
+}
+
+function checkIsolatedConsumerInstall(packed) {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), consumerTempPrefix));
   const cleanEnv = { ...process.env };
   delete cleanEnv.NODE_PATH;
   try {
-    const tarballs = packageDirs.map((relPkgDir) => packWorkspacePackage(relPkgDir, tempDir));
-    // Check exactly what will be installed, including pnpm's rewritten workspace dependencies.
-    const binDir = path.join(rootDir, 'node_modules', '.bin');
-    for (const tarball of tarballs) {
-      const options = { cwd: rootDir, env: cleanEnv, stdio: 'inherit' };
-      execFileSync(
-        path.join(binDir, 'publint'),
-        [tarball, '--strict', '--level', 'warning'],
-        options,
-      );
-      execFileSync(path.join(binDir, 'attw'), [tarball, '--profile', 'strict'], options);
-    }
+    const tarballs = packed ?? packAndLint(tempDir, cleanEnv);
     fs.writeFileSync(
       path.join(tempDir, 'package.json'),
       JSON.stringify({ name: 'wt-isolated-consumer', version: '0.0.0', private: true }, null, 2),
@@ -579,6 +588,13 @@ function checkPackageTargets(pkgDir) {
 }
 
 async function main() {
+  if (process.argv[2] === '--consumer') {
+    const packed = process.argv.slice(3).map((file) => path.resolve(file));
+    if (packed.length !== packageDirs.length) throw new Error('Expected all four package tarballs');
+    checkIsolatedConsumerInstall(packed);
+    process.stdout.write(`[verify-pack] Node ${process.version} isolated ESM and CJS consumer checks passed.\n`);
+    return;
+  }
   for (const relPkgDir of packageDirs) {
     checkPackageTargets(path.resolve(rootDir, relPkgDir));
   }

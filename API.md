@@ -11,7 +11,16 @@ type BatchCallback<Result = unknown> = (
   dispatch: (command: ActionCommand) => void,
 ) => Result & (Extract<Result, PromiseLike<unknown>> extends never ? unknown : never);
 
-class WtEngine implements IWtEngine, IExecutionEngine {
+interface PreviewView extends ReadonlyEngineView {
+  getCollectionRows(collectionPath: string): readonly CollectionRowEntry[];
+}
+
+type PreviewCallback<Result> = (
+  view: PreviewView,
+  changeSet: ChangeSet,
+) => Result & (Extract<Result, PromiseLike<unknown>> extends never ? unknown : never);
+
+class WtEngine implements IWtEngine {
   constructor(options?: EngineOptions)
 
   registerFunction(
@@ -25,6 +34,7 @@ class WtEngine implements IWtEngine, IExecutionEngine {
   batch<Result>(fn: BatchCallback<Result>): ChangeSet
   execute(commands: ActionCommand[]): ChangeSet
   preview(commands: ActionCommand[]): ChangeSet
+  withPreview<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result
   subscribe(listener: (cs: ChangeSet) => void): () => void
   subscribeToCompiles(listener: () => void): () => void
   registerPlugin(plugin: WtPlugin): void
@@ -113,7 +123,7 @@ interface FunctionRegistrationOptions {
 - `EngineOptions.onTrace` is an opt-in per-transaction profiling callback. `durationMs` uses wall-clock `performance.now()`, never mutates state, and performs zero allocations when omitted.
 - `EngineOptions.logger` defaults to `console` for warnings and non-fatal listener or trace errors (pass `{}` for silent logging). `EngineOptions.blackboard` and `EngineOptions.registry` override the default `InMemoryBlackboard` and `FunctionRegistry.createWithBuiltins()`.
 - `preview(commands)` runs commands inside an isolated transaction frame (including plugin `deriveCommands`, recomputation, `HiddenValueBehavior.Reset` cascades, and `visibilityChanges`), returns the `ChangeSet`, and rolls back completely.
-- `preview()` never writes to the blackboard, mutates `visibilityCache` or `rowKeySeq`, consumes `idGenerator`, notifies subscribers or `EngineHistory`, calls `afterTransaction` or `onTrace`, or cancels async validations. It throws `ErrorCode.ReentrantTransaction` during `emit()` and `ErrorCode.TransactionAlreadyActive` inside an active transaction.
+- Neither `preview()` nor `withPreview()` writes to the blackboard, mutates `visibilityCache` or `rowKeySeq`, consumes `idGenerator`, notifies subscribers or `EngineHistory`, calls `afterTransaction` or `onTrace`, or cancels async validations. Both throw `ErrorCode.ReentrantTransaction` during `emit()` and `ErrorCode.TransactionAlreadyActive` inside an active transaction.
 - `compile(schema, options?)` validates authoring transforms and schema metadata before mutating engine state and restores the prior compiled state, values, visibility snapshot, and `schemaVersion` if recompilation throws.
 - Compilation checks calculation, visibility and validation expressions, including templates
   with no rows. The default rejects unknown field references with `COMPILE_UNDEFINED_IDENTIFIER`.
@@ -127,6 +137,57 @@ interface FunctionRegistrationOptions {
   previous value produce no `DELETE` command or `deletedPaths` entry. Omitting a stored
   input still deletes its value.
 - An existing row key can identify a partially declared row. Import fills missing template fields and keeps existing metadata patches. Calculations, visibility and validation use the restored siblings before falling back to root fields. A new dependency cycle rolls back the import.
+
+### Projecting a scenario
+
+Use `preview(commands)` for a sparse `ChangeSet`. Use `withPreview(commands, project)`
+to read the whole scenario before rollback. Core runs derivations, computes pending
+rules, applies hidden resets and prepares visibility changes before calling
+`project(view, changeSet)`. The method returns the callback result.
+
+```typescript
+import { CommandType, WtEngine } from '@welltaut/core';
+
+const engine = new WtEngine();
+engine.compile({
+  currency: { value: 'USD' },
+  risks: { collection: { itemSchema: { cost: { value: 0 } } } },
+  total: { rule: 'SUM(risks[*].cost)' },
+});
+engine.appendItem('risks', { cost: 100 });
+
+const scenario = engine.withPreview(
+  [{ type: CommandType.AppendItem, path: 'risks', payload: { cost: 25 } }],
+  (view, changeSet) => ({
+    currency: view.getValue('currency'),
+    total: view.explain('total').value,
+    costs: view.getCollectionRows('risks').map(({ index }) =>
+      view.getValue(`risks[${index}].cost`),
+    ),
+    errors: changeSet.errors,
+  }),
+);
+```
+
+`scenario.total` is `125`. The committed total stays `100`. Use each row's
+`index` to read its fields, since a removal can leave gaps. Keys allocated
+only in a preview are provisional. Keep them out of persistent ID maps.
+
+- `PreviewView` provides `isCompiled`, `getValue()`, `explain()`, `isFieldVisible()`
+  and `getCollectionRows()`. Value nodes and explanations are detached. Row
+  entries and the change set are frozen. Reading a field does not copy the
+  full blackboard.
+- Return data synchronously. The view expires when the callback returns or
+  throws. Every later read throws `ErrorCode.NoActiveTransaction`, even during
+  another preview. A thrown callback error propagates after rollback.
+- A returned promise or thenable causes a synchronous `ErrorCode.InvalidCommand`.
+  Core observes its rejection. It cannot cancel external work started by the
+  callback. Keep the projection free of side effects. Writes through the same
+  engine are blocked during projection.
+- In React, use `wt.engine.withPreview(commands, project)`. In Angular, call
+  `WtEngineService.withPreview(commands, project)`. Neither publishes UI state.
+  The method is always present on `WtEngine` and optional on `IExecutionEngine`
+  and `IWtEngine` for compatibility with custom implementations.
 
 ### Synchronous batches
 
@@ -277,7 +338,7 @@ Validation rule forms:
   takes effect immediately. The outer commit combines validation updates. If only validators
   changed and every result is equal, subscribers receive no update. Registrations survive
   rollback and publish only if validation of the restored state changes. Registrations made
-  by plugins during `preview()` take effect after the preview restores the committed state,
+  by plugins during either preview method take effect after the preview restores the committed state,
   including when a derivation throws.
 - Validation follows precision changes even through calculations whose value stays `null`.
 - Expression validation rules and custom named validators require strict boolean `=== true` outcomes. Truthy non-boolean values (`"false"`, `[false]`, `1`) fail validation.
@@ -348,6 +409,41 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 - Patching a nested collection or group materializes missing parent rows and their sibling
   fields from the template. A container cannot accept a value or calculation.
 - Regression coverage lives in `packages/core/tests/schema-transform.spec.ts`, `packages/core/tests/nested-collections.spec.ts`, and `packages/core/tests/visibility-runtime.spec.ts`.
+
+### Offline and external row IDs
+
+Keep a separate `Map<DomainId, RowKey>` for each collection. After an append
+commits, associate the new entry from `getCollectionRows()` with the local
+UUID. When the server assigns an ID, update the map only.
+
+```typescript
+import type { CollectionRowEntry } from '@welltaut/core';
+
+type DomainId = string;
+type RowKey = CollectionRowEntry['key'];
+const riskKeys = new Map<DomainId, RowKey>();
+
+function trackRisk(localId: DomainId, row: CollectionRowEntry) {
+  riskKeys.set(localId, row.key);
+}
+
+function confirmRisk(localId: DomainId, serverId: DomainId) {
+  const key = riskKeys.get(localId);
+  if (key === undefined || localId === serverId) return;
+  riskKeys.set(serverId, key);
+  riskKeys.delete(localId);
+}
+
+function riskCostPath(id: DomainId) {
+  const key = riskKeys.get(id);
+  return key === undefined ? '' : engine.resolveCollectionPath('risks', key, 'cost');
+}
+```
+
+Resolve the path again before each edit. An empty string means the row is
+unavailable. Retain the mapping while undo or redo can restore that row.
+The engine restores the same key, so confirming an ID requires no changes
+to history checkpoints. Persist the map alongside the state for offline use.
 
 ### `AsyncValidationService`
 
@@ -595,6 +691,22 @@ interface WtField {
 
 `HiddenValueBehavior` is one of `omit`, `preserve`, or `reset`. With `omit`, hidden fields read as `null` in formulas while the raw value stays stored. With `reset`, the visible to hidden transition commits `null`.
 
+With `HiddenValueBehavior.Omit`, multiplying by a hidden input raises
+`EVAL_NULL_OPERAND`. Use a lazy `IF` to select the multiplier first.
+The purchase price is 50. A three-period rental costs 150.
+
+```typescript
+engine.compile({
+  mode: { value: 'purchase' },
+  price: { value: 50 },
+  duration: {
+    value: 3,
+    visibility: { rule: "mode != 'purchase'", onHide: HiddenValueBehavior.Omit },
+  },
+  cost: { rule: "price * IF(mode == 'purchase', 1, duration)" },
+});
+```
+
 ### `ActionCommand`
 
 ```typescript
@@ -607,7 +719,7 @@ type ActionCommand =
   | RemoveItemCommand;   // REMOVE_ITEM
 ```
 
-- Every command entering `dispatch()`, `execute()`, `batch()`, `preview()`, or plugin `deriveCommands` is validated at runtime.
+- Every command entering `dispatch()`, `execute()`, `batch()`, `preview()`, `withPreview()`, or plugin `deriveCommands` is validated at runtime.
 - `WtProtocolError` with `ErrorCode.InvalidCommand` is thrown for unknown command types, blank paths, invalid origins, non-finite numbers, sparse arrays, non-`EngineValue` payloads, invalid `RESET` or `REMOVE_ITEM` arguments, undeclared paths or collection roots targeted by `SET_VALUE`/`DELETE`/path `RESET`, or `PATCH_METADATA` adding `value` or `rule` to a collection root.
 - Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a rule-bearing computed field throw `ErrorCode.ReadOnlyComputedField`.
 - Update computed fields through their inputs, reset an enclosing subtree with `ResetScope.Subtree`, or update/clear the rule with `PATCH_METADATA`.
@@ -656,9 +768,10 @@ interface EvaluationTraceEvent {
 }
 ```
 
-Every `ChangeSet` is deeply readonly and frozen at runtime. This includes results
-from `dispatch()`, `execute()`, `batch()`, `preview()`, `importState()`, collection
-operations and no-ops. Plugins, subscribers and the caller share one result for
+Every `ChangeSet` is deeply readonly and frozen at runtime. This includes the
+change set passed to `withPreview()` callbacks and results from `dispatch()`,
+`execute()`, `batch()`, `preview()`, `importState()`, collection operations and
+no-ops. Plugins, subscribers and the caller share one result for
 a commit. Make a deep copy before editing nested arrays or diagnostics. Command
 inputs and stored values retain their own ownership.
 
@@ -723,7 +836,7 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - React (`UseWtEngineOptions.plugins`, `registerPlugin`) and Angular (`WT_PLUGINS`, `provideWtPlugins()`, `WtEngineService.registerPlugin()`) accept `WtPluginInput` (`WtPlugin | (() => WtPlugin)`). Replacing `engineOptions` on a live engine or restoring after React 19 `<Activity mode="hidden">` teardown requires plugin factories (`() => WtPlugin`) and throws `WtProtocolError` (`ErrorCode.InvalidCommand`) if raw `WtPlugin` instances are present. Reusing the exact same custom `engineOptions.blackboard` or `engineOptions.registry` instance across a live `engineOptions` replacement also throws `WtProtocolError` (`ErrorCode.InvalidCommand`).
 
 - `deriveCommands` is the only mutation channel for a plugin and runs inside the active transaction.
-- Derivation stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` (default `10`) or `WT_MAX_DERIVED_COMMANDS_EXCEEDED` after `maxDerivedCommands` cumulative commands in a transaction or `preview()` (default `256`).
+- Derivation stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` (default `10`) or `WT_MAX_DERIVED_COMMANDS_EXCEEDED` after `maxDerivedCommands` cumulative commands in a transaction or either preview method (default `256`).
 - `afterTransaction` is read-only and skipped on no-op commits.
 - A queued `dispatch()` copies the command and its nested payload and returns an
   empty `ChangeSet` immediately. Each copy runs in its own transaction after
@@ -733,7 +846,7 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   the engine logs the error. Later commands still run in order. If the callback
   itself throws, the engine logs that error and continues draining the queue.
   Direct dispatch failures still throw to the caller.
-- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
+- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
 - Collections enforce `maxCollectionRows` (`100_000`), `maxTotalCollectionRows` (`100_000`), and `maxCollectionIndex` (`1_000_000`) across `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()`, throwing `ErrorCode.CollectionLimitExceeded`. Configure tighter bounds via `EngineOptions` on untrusted endpoints.
 
 ---
@@ -864,6 +977,7 @@ class WtEngineService {
   selectValidationStatus(paths?: readonly string[] | (() => readonly string[])): Signal<ValidationStatus | null>;
   getValidationSummary(): Promise<ValidationSummary> | null;
   withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T> | null;
+  withPreview<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result;
   getEngine(): WtEngine | null;
   getValidation(): WtValidation | null;
   collectionIndices(collectionPath: string): number[];
@@ -1075,7 +1189,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `EVAL_NUMERIC_OVERFLOW` | A node produced `NaN` or `Infinity` |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH` |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | Undo or redo encountered a snapshot with a different schema version |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` was called while a `batch()` transaction was open |
 | `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` was called while a `batch()` transaction was open |
@@ -1083,8 +1197,8 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_ENGINE_NOT_COMPILED` | Engine or history operation was called before `compile()` |
 | `WT_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
 | `WT_SCHEMA_VERSION_MISMATCH` | `importState()` received a snapshot whose defined `schemaVersion` differs from the compiled schema without `{ allowSchemaVersionMismatch: true }` |
-| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `WtEngine.preview()` was called while a transaction was active |
-| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, or a batch dispatcher was called outside its own active callback and frame |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or either preview method was called while a transaction was active |
+| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, a batch dispatcher was used outside its frame, or a preview view expired |
 | `WT_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
 | `WT_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
 | `WT_DUPLICATE_FUNCTION` | Attempted to register a function name that already exists |
@@ -1092,7 +1206,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration or an invalid Decimal input |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option |
-| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, or a batch callback returned a promise or thenable |
+| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, a batch or preview callback returned a thenable, or a projection attempted a write |
 | `WT_READONLY_COMPUTED_FIELD` | Direct `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeted a rule-bearing computed field |
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, or a concrete index exceeded `[0, maxCollectionIndex]` |
-| `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or `preview()` |
+| `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or either preview method |

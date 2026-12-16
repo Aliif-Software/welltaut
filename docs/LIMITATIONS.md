@@ -64,6 +64,15 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 
 ## Transactions
 
+- Incremental edits evaluate only affected rules. A single field can feed many
+  outputs, and several edits can share a deferred aggregate. A dense update
+  across thousands of rows still validates every command and evaluates the
+  affected expression trees. A tight native JavaScript loop can run faster
+  for a full recalculation. Measure both paths with representative data.
+- `withPreview()` exposes staged rows and values only during its synchronous
+  callback. Return the data you need before starting asynchronous work.
+  Retained views throw `ErrorCode.NoActiveTransaction`.
+
 - A wildcard aggregate such as `SUM(items[*].price)` scans its input rows each
   time it runs. Group writes in `execute()` or `batch()` to share one evaluation
   at commit. Reading the total in `deriveCommands` or a batch callback after
@@ -83,8 +92,8 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
   `onQueuedDispatchError(command, error)` or the logger, and the queue continues
   in order.
 - `afterTransaction` receives a read-only view and is skipped on no-op commits.
-- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
-- `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or `preview()` (default 256) with `WT_MAX_DERIVED_COMMANDS_EXCEEDED`.
+- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
+- `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or either preview method (default 256) with `WT_MAX_DERIVED_COMMANDS_EXCEEDED`.
 
 ## Angular Adapter (`@welltaut/angular`)
 

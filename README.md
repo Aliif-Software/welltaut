@@ -203,11 +203,17 @@ implementation files can change independently of these contracts.
 
 | Target | Supported Versions |
 |--------|--------------------|
-| Node.js (`@welltaut/core`, `welltaut`, `@welltaut/angular`, `@welltaut/react`) | `^24.15.0 \|\| ^26.0.0` |
+| Node.js (`@welltaut/core`, `welltaut`, `@welltaut/react`) | `^22.12.0 \|\| ^24.15.0 \|\| ^26.0.0` |
+| Node.js (`@welltaut/angular`) | `^22.22.3 \|\| ^24.15.0 \|\| ^26.0.0` |
+| Node.js (workspace development) | `^24.15.0 \|\| ^26.0.0` |
 | Edge / Browser Runtimes (`@welltaut/core`) | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
 | TypeScript | `5.x` / `6.x` (strict mode) |
 | Angular (`@welltaut/angular`) | `^22.0.0` (Signal Forms, partial Ivy) |
 | React (`@welltaut/react`) | `^18.0.0 \|\| ^19.0.0` |
+
+CI also installs the packed packages under the latest Node 22 patch and checks
+both module formats. Node 22 is in maintenance until
+[April 30, 2027](https://github.com/nodejs/Release/blob/main/schedule.json).
 
 ## Workspace Scripts
 

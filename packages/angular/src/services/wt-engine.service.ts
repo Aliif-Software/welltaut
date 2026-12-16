@@ -33,6 +33,7 @@ import {
   FunctionCallback,
   FunctionRegistrationOptions,
   ImportStateOptions,
+  type PreviewCallback,
   ReadonlyBlackboard,
   SchemaTransformOptions,
   ValidationResult,
@@ -362,6 +363,10 @@ export class WtEngineService implements OnDestroy {
 
   public batch<Result>(fn: BatchCallback<Result>): void {
     this.requireEngine().batch<Result>(fn);
+  }
+
+  public withPreview<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result {
+    return this.requireEngine().withPreview<Result>(commands, project);
   }
 
   public isCompiled(): boolean {

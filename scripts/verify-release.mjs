@@ -13,7 +13,9 @@ import zlib from 'node:zlib';
 
 import { renderChangelog } from './changelog.mjs';
 
-const EXPECTED_NODE_ENGINE = '^24.15.0 || ^26.0.0';
+const WORKSPACE_NODE_ENGINE = '^24.15.0 || ^26.0.0';
+const CONSUMER_NODE_ENGINE = `^22.12.0 || ${WORKSPACE_NODE_ENGINE}`;
+const ANGULAR_NODE_ENGINE = `^22.22.3 || ${WORKSPACE_NODE_ENGINE}`;
 const PACKAGES = ['core', 'angular', 'react', 'welltaut'];
 const FORBIDDEN_CORE_IMPORTS = ['@angular/', 'react', 'react-dom'];
 const REQUIRED_PARTIAL_IVY_RUNTIME_DECLS = [
@@ -438,9 +440,9 @@ if (!fs.existsSync(rootPkgPath)) {
   errors.push(`Missing ${rootPkgPath}`);
 } else {
   const rootManifest = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
-  if (rootManifest.engines?.node !== EXPECTED_NODE_ENGINE) {
+  if (rootManifest.engines?.node !== WORKSPACE_NODE_ENGINE) {
     errors.push(
-      `root package.json: expected engines.node "${EXPECTED_NODE_ENGINE}", found "${rootManifest.engines?.node}"`,
+      `root package.json: expected engines.node "${WORKSPACE_NODE_ENGINE}", found "${rootManifest.engines?.node}"`,
     );
   }
 }
@@ -511,9 +513,10 @@ for (const pkg of PACKAGES) {
     }
   }
 
-  if (manifest.engines?.node !== EXPECTED_NODE_ENGINE) {
+  const expectedNode = pkg === 'angular' ? ANGULAR_NODE_ENGINE : CONSUMER_NODE_ENGINE;
+  if (manifest.engines?.node !== expectedNode) {
     errors.push(
-      `${manifest.name}: expected engines.node "${EXPECTED_NODE_ENGINE}", found "${manifest.engines?.node}"`,
+      `${manifest.name}: expected engines.node "${expectedNode}", found "${manifest.engines?.node}"`,
     );
   }
 

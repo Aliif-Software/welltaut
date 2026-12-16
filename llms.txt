@@ -6,6 +6,7 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 - Includes AST evaluation, an incremental dependency graph, transactional updates, validation, collections, static schema linting, and undo/redo history.
 - Ships official adapters for Angular Signal Forms and React.
 - `execute()` and `batch()` evaluate pending calculations on read or at commit. A queued `dispatch()` copies the command and returns an empty `ChangeSet`. Validation runs at execution time. Failures go to `onQueuedDispatchError` or the logger.
+- `withPreview(commands, project)` reads staged values and collection rows before rollback. The view expires when the synchronous callback ends.
 
 ## Start here
 

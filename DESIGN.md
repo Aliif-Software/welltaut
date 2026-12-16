@@ -182,7 +182,7 @@ interface WtPlugin {
   the pending dependencies of the requested path in topological order. It builds
   the plan from those dependencies without visiting unrelated consumers.
   Each calculation leaves the pending set only after it returns. The outermost
-  commit and `preview()` finish pending calculations before applying hidden resets.
+  commit and both preview methods finish pending calculations before applying hidden resets.
   Nested frames inherit pending work, merge it on success and discard it on rollback.
   Traces record actual evaluations, including any repeated work after a read.
 - `deriveCommands` is the only mutation channel for a plugin. Plugins run in registration order
@@ -207,7 +207,7 @@ interface WtPlugin {
 - `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, `adHocRowPrefixes`, and `schemaVersion` if compilation throws.
 - `WtEngine.registerPlugin()` invokes `plugin.init()` before recording the plugin, and `WtEngine.destroy()` snapshots and clears observers and plugins before invoking teardown callbacks (preventing reentrant recursion) while aborting active transactions and isolating each `plugin.onDestroy()` call with non-throwing logger helpers (`safeLogError` / `safeLogWarn`).
 - Adapters accept `WtPluginInput` (`WtPlugin | WtPluginFactory`). Replacing `engineOptions` on a live engine or restoring after React 19 `<Activity mode="hidden">` teardown requires plugin factories (`() => WtPlugin`) so candidate engines compile losslessly before disposing the prior engine without sharing or reusing destroyed plugin state; raw `WtPlugin` instances fail fast with `ErrorCode.InvalidCommand`. Reusing the exact same custom `engineOptions.blackboard` or `engineOptions.registry` instance across a live `engineOptions` replacement also fails fast with `ErrorCode.InvalidCommand`.
-- `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, and `redo()` throw
+- `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
   exceeded. An accepted dispatch snapshots the command and its nested payload
@@ -520,7 +520,7 @@ plugins and deliver the current schema to that set alone.
 - Structural rollback restores `RemoveItem` in three passes: restore all schema entries, rewire dynamic wildcard edges in both directions, then fire `onFieldCompiled`.
 - `EngineOptions.defaultPrecision?: PrecisionMode` sets an opt-in engine-wide default for fields without an explicit `field.precision`.
 - `recomputeField()` promotes unannotated rule fields (`field.precision === undefined`) to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal`, while honoring explicit `PrecisionMode.Standard` opt-outs.
-- Wildcard precision resolution memoizes per schema revision (`effectiveDecimalCache`) and tracks concrete-row overrides (`overriddenWildcardPaths`, restored across rollback and `preview()`).
+- Wildcard precision resolution memoizes per schema revision (`effectiveDecimalCache`) and tracks concrete-row overrides (`overriddenWildcardPaths`, restored across rollback and both preview methods).
 - Unoverridden leaf or explicitly annotated columns take the O(1) template shortcut; unannotated rule or overridden columns scan matching concrete rows (order-independent, short-circuiting on the first decimal match) and fall back to the nearest concrete `itemSchema` before the root template.
 - Empty and partially matched wildcards follow the template rule through sibling, nested,
   ancestor and root dependencies. A cycle stops that branch without caching an incomplete result.
@@ -600,6 +600,19 @@ plugins and deliver the current schema to that set alone.
   inner frame, and an outer failure still rolls back value and structural changes committed by inner
   frames. Nested rollback also restores pending validation work from the enclosing batch.
 - `WtEngine.preview(commands)` runs commands in an isolated transaction frame (including `deriveCommands`, recomputation, hidden resets, and `visibilityChanges`), builds the `ChangeSet`, and rolls back completely in `finally`.
+- `withPreview(commands, project)` uses that same frame. After pending calculations,
+  hidden resets and visibility preparation, Core calls `project(view, changeSet)`
+  before rollback. The callback receives the final sparse change set and a
+  `PreviewView` with the read methods of `ReadonlyEngineView` plus
+  `getCollectionRows()`. It reads staged nodes and the current row registry.
+  It never needs a full blackboard or schema copy to project a few values.
+- The projection blocks engine writes. On return or throw, the view releases
+  its references to the engine and row registry. Every later read raises
+  `ErrorCode.NoActiveTransaction`. Core checks the result for a thenable after
+  expiration and applies the same rejection handling as `batch()`. Both a
+  callback exception and an invalid result follow the normal preview rollback.
+- React uses `wt.engine.withPreview()`. Angular's service delegates directly to
+  Core. Neither adapter publishes the projected data as committed state.
 - The coordinator copies and freezes changed arrays, errors, dependency chains and
   deleted paths when building a `ChangeSet`. Core attaches frozen visibility changes
   and detached diagnostics before publication. Empty results share frozen empty
@@ -608,8 +621,8 @@ plugins and deliver the current schema to that set alone.
 - `WtValidation` queues explicit validator registrations made by plugins during a preview.
   After Core restores the schema and values, it applies those registrations together and
   notifies validation subscribers only if the committed results change.
-- `preview()` does not write to `blackboard`, consume `idGenerator`, leak `rowKeySeq`, mutate `visibilityCache`, emit to subscribers or `EngineHistory`, invoke `afterTransaction` or `onTrace`, or cancel async validations.
-- Calling `preview()` during `emit()` throws `REENTRANT_TRANSACTION`; calling it inside an active transaction throws `WT_TRANSACTION_ALREADY_ACTIVE`.
+- Neither `preview()` nor `withPreview()` writes to `blackboard`, consumes `idGenerator`, leaks `rowKeySeq`, mutates `visibilityCache`, emits to subscribers or `EngineHistory`, invokes `afterTransaction` or `onTrace`, or cancels async validations.
+- Calling either preview method during `emit()` throws `REENTRANT_TRANSACTION`. Calling it inside an active transaction throws `WT_TRANSACTION_ALREADY_ACTIVE`.
 
 ### 4.13 Structured evaluation diagnostics and trace hook
 
@@ -651,7 +664,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EVAL_NUMERIC_OVERFLOW` | Any evaluated node produces `NaN` or `Infinity`. |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH`. |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
 | `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
@@ -659,8 +672,8 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `WT_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
 | `WT_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
 | `WT_SCHEMA_VERSION_MISMATCH` | `importState()` receives a snapshot whose defined `schemaVersion` differs from `engine.getSchemaVersion()` without `{ allowSchemaVersionMismatch: true }`. |
-| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `WtEngine.preview()` is called while a transaction is active. |
-| `WT_NO_ACTIVE_TRANSACTION` | Transaction operation is called without an active transaction. |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or either preview method is called while a transaction is active. |
+| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction or a preview view has expired. |
 | `WT_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |
 | `WT_REGISTRY_FROZEN` | A function is registered after `compile()` froze the function registry. |
 | `WT_DUPLICATE_FUNCTION` | A function name is registered twice. |
@@ -668,10 +681,10 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `WT_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option. |
-| `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
+| `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, `withPreview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. Also applies to thenable results from batches or projections and writes during a projection. |
 | `WT_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
-| `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or `preview()`. |
+| `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or either preview method. |
 
 ## 5. Working agreements
 
@@ -691,4 +704,8 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
   `welltaut`), installs the tarballs in an isolated temporary consumer directory, verifies their
   TypeScript declaration resolution and runtime entrypoints, and runs a four-way CJS and ESM
   dual-package interop check for `WtValidation(WtEngine)`.
+- The workspace runs on Node 24 or 26. Core, `welltaut` and React also support
+  Node 22 from 22.12.0. Angular 22 sets a higher minimum of 22.22.3. CI builds
+  on Node 24, then installs all four tarballs with strict engine checks and
+  runs the isolated ESM and CommonJS consumer tests on Node 22.
 - Docs: when a contract changes, update `API.md`, `docs`, and `CHANGELOG.md` in the same change.

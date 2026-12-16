@@ -63,7 +63,7 @@ export class EngineEvents {
     private readonly maxQueuedDispatchDepth: number,
     private readonly maxDerivationPasses: number,
     private readonly maxDerivedCommands: number,
-    private readonly createView: () => ReadonlyEngineView,
+    readonly createView: () => ReadonlyEngineView,
     private readonly getSchema: () => WtSchema,
     private readonly dispatch: (command: ActionCommand) => ChangeSet,
   ) {}
