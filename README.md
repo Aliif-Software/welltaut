@@ -162,7 +162,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The `0.2.0-beta.2` release uses the `beta` npm dist-tag. The stable `0.1.0` packages are available under the `latest` dist-tag.
+- The `0.2.0-beta.3` release uses the `beta` npm dist-tag. The stable `0.1.0` packages are available under the `latest` dist-tag.
 - The compatibility target for `0.2.0` is to keep the documented contracts below through
   production use and graduation to `1.0.0`. See [upgrade notes](./CHANGELOG.md) for changes
   from earlier versions and prereleases.
