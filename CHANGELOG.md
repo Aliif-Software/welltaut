@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes and upgrade notes
 
+- `COUNT` now skips null arguments and null array entries in both precision modes.
+  Use `COUNT(items[*])` to count rows, including those with no prices. A terminal
+  wildcard returns stable row keys in numeric index order.
+- React activates plugins on the first visible layout commit. Server rendering
+  and never-revealed Activity children still have synchronous schema access.
 - Removed the 0.1 `NumericAdapter`, `ScaledBigIntDecimalAdapter`, `Ieee754Adapter` and
   `NumericMode` exports. Use `new Evaluator(registry, precisionContext?, runtime?, decimal?)`.
   Omit the fourth argument for Standard arithmetic or pass `DecimalOptions` for exact
@@ -40,6 +45,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Importing with `applyDefaults: false` leaves missing inputs absent when creating
+  rows. Only previously stored values produce deletions for omitted inputs.
+- Decimal `POWER` keeps fractional bases exact past the configured scale when the
+  reduced fraction fits the arithmetic limits. `ROUND(POWER(0.5, 37), 2)` returns `'0'`.
+- Replacing an async validation source still publishes results and status when the
+  previous source throws during teardown.
+- Angular shows invalid numeric drafts before required errors on dirty controls and
+  resolves group and collection titles through `WT_TEXT_RESOLVER`. Number inputs
+  report `text` and computed Decimal strings retain their numeric classification.
+- Schema validation and Decimal normalization run before plugin setup. Lint checks
+  group and prototype paths and respects custom overrides of built-in functions.
+  Disposed validation instances ignore new draft and reset listeners. Invalid
+  history rebind modes fail before the history owner changes.
+- Undo, redo and React Activity preserve saved overrides without repeating plugin
+  writes. Nested collection imports preserve explicit flat parents and the last safe
+  row key. Decimal migration respects bracketed template names. Literal field names
+  take precedence over array indexing and remain independent of collection subtrees.
+- Async checks started by compile listeners survive recompilation. A validator that
+  throws the cancellation message still fails its current request.
+- React preserves sparse rows on reveal, disposes initial plugin resources on failure,
+  rejects stale configuration writes and keeps the latest queued change visible.
+- Decimal text fields in Angular and React clear to null and block incomplete edits.
+  Angular synchronizes committed values before publishing status, emits one value
+  event per compile, refreshes replaced controls and enforces readonly and disabled
+  settings on collection actions.
 - Compilation, metadata patches and lint reject out-of-scope row indices and root-level
   `$parent.*` references in calculations, visibility and validation. Inside a row
   (`depth >= 1`), `$parent.field` still resolves root fields.
@@ -48,7 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Registrations made during preview apply after Core restores the committed state.
 - `MATCH` checks overlapping optional atoms and bounds chains of optional groups and
   alternatives, including inside lookarounds. A bounded cache reuses compiled expressions
-  and rejections. Grouping a single character class preserves its overlap checks.
+  and rejections. Parenthesized optional atoms now follow the same overlap checks
+  as ungrouped atoms.
 - Compilation rejects blank visibility rules on root fields and collection templates.
 - Defaults, writes, imports and computed arrays normalize negative zero.
 - Nested container patches materialize missing parent rows and siblings while preserving edits.

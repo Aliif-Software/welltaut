@@ -102,6 +102,8 @@ export const SchemaLintCode = {
   NonDecimalRound: 'NON_DECIMAL_ROUND',
   UnroundedDecimalDivision: 'UNROUNDED_DECIMAL_DIVISION',
   InvalidCollectionField: 'INVALID_COLLECTION_FIELD',
+  InvalidGroupField: 'INVALID_GROUP_FIELD',
+  ForbiddenProtoSegment: 'FORBIDDEN_PROTO_SEGMENT',
   RedundantFieldValue: 'REDUNDANT_FIELD_VALUE',
 } as const;
 export type SchemaLintCode = (typeof SchemaLintCode)[keyof typeof SchemaLintCode];

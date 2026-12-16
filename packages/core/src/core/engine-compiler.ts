@@ -409,6 +409,7 @@ export function handleAppendItem(
   rt: EngineCompilerRuntime,
   command: AppendItemCommand,
   explicitIndex?: number,
+  applyDefaults = true,
 ): string[] {
   const schema = rt.getSchema();
   const compiledFields = rt.getCompiledFields();
@@ -455,10 +456,11 @@ export function handleAppendItem(
     compiledFields,
     dependencyGraph,
     rt.transactionCoordinator,
-    (p, f, initialOverride) => compileField(rt, p, f, true, initialOverride),
+    (p, f, initializeValue, initialOverride) =>
+      compileField(rt, p, f, initializeValue, initialOverride),
     (p) => rt.recomputeField(p),
     nextIndex,
-    true,
+    { useIncrementalWildcards: true, applyDefaults },
     (materializedIndex) => {
       const addedKey = rt.rowRegistry.registerRow(command.path, materializedIndex);
       if (addedKey !== undefined) {

@@ -36,6 +36,10 @@ export function decimalModelValue(value: unknown): string | null {
   );
 }
 
+export function isTextInput(type: string | undefined): boolean {
+  return type === WtFieldType.Text || type === WtFieldType.Textarea;
+}
+
 export interface TypedOptionLike {
   readonly value: string | number | boolean;
 }
@@ -108,6 +112,7 @@ export class WtFormModelBuilder {
     const value = this.deps.getValue(path);
     const resolved = this.deps.resolveField(path);
     const type = resolved?.type;
+    if (isTextInput(type) && this.deps.isDecimalInput?.(path)) return decimalModelValue(value);
     if (type === WtFieldType.Number) {
       if (this.deps.isDecimalInput?.(path)) return decimalModelValue(value);
       return toNumberOrNull(value);

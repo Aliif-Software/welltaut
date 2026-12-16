@@ -6,14 +6,98 @@ import {
   ErrorCode,
   HiddenValueBehavior,
   PrecisionMode,
+  ResetScope,
   SchemaLintCode,
+  ValidationRuleName,
   WtEngine,
   WtValidation,
   lintSchema,
+  renamePath,
   type WtSchema,
 } from '../src';
 
 describe('scoped field paths', () => {
+  it.each(['rates[USD].amount', 'rates[01].amount', 'rates[0]'])(
+    'leaves %s independent when validating, resetting or renaming rates',
+    (literal) => {
+      const engine = new WtEngine();
+      const validation = new WtValidation(engine);
+      const validations = [{ rule: ValidationRuleName.Required, message: 'Required' }];
+      const rates = { collection: { itemSchema: { amount: { value: 5, validations } } } };
+      const field = { value: 42, validations };
+      engine.compile({ rates, [literal]: field });
+      engine.appendItem('rates', { amount: 11 });
+      engine.dispatch({ type: CommandType.SetValue, path: literal, payload: 99 });
+      expect(validation.validateSubtree('rates').map(({ path }) => path)).toEqual([
+        'rates[0].amount',
+      ]);
+
+      const renamed = renamePath(engine.exportState(), 'rates', 'quotes');
+      engine.dispatch({
+        type: CommandType.Reset,
+        path: 'rates',
+        payload: { scope: ResetScope.Subtree },
+      });
+      expect(engine.exportState().values).toEqual({ 'rates[0].amount': 5, [literal]: 99 });
+      engine.compile({ quotes: rates, [literal]: field });
+      engine.importState(renamed);
+      expect(engine.exportState().values).toEqual({ 'quotes[0].amount': 11, [literal]: 99 });
+      engine.destroy();
+    },
+  );
+
+  it.each([false, true])(
+    'reads an exact indexed name in calculations, visibility and validation (array present %s)',
+    (withArray) => {
+      const schema = {
+        ...(withArray ? { val: { value: [9, 2] }, second: { rule: 'val[1]' } } : {}),
+        'val[0]': { value: 3 },
+        result: { rule: 'val[0] + 1' },
+        note: {
+          value: 'saved',
+          visibility: { rule: 'val[0] > 4', onHide: HiddenValueBehavior.Preserve },
+        },
+        limit: {
+          value: 4,
+          validations: [{ rule: 'value > val[0]', message: 'Exceeded' }],
+        },
+      };
+      const engine = new WtEngine();
+      const validation = new WtValidation(engine);
+      expect(lintSchema(schema).ok).toBe(true);
+      engine.compile(schema);
+      expect(engine.exportState().values.result).toBe(4);
+      expect(engine.getVisibilityError('note')).toBeUndefined();
+      expect(engine.isFieldVisible('note')).toBe(false);
+      expect(validation.validateField('limit').valid).toBe(true);
+      engine.dispatch({ type: CommandType.SetValue, path: 'val[0]', payload: 7 });
+      expect(engine.exportState().values.result).toBe(8);
+      expect(engine.isFieldVisible('note')).toBe(true);
+      expect(validation.validateField('limit').valid).toBe(false);
+      if (withArray) expect(engine.exportState().values.second).toBe(2);
+      engine.destroy();
+    },
+  );
+
+  it('keeps an unset exact path independent of a populated array at its base', () => {
+    const engine = new WtEngine();
+    const path = 'val[0]';
+    engine.compile({
+      val: { value: [9, 2] },
+      [path]: {},
+      result: { rule: 'val[0] + val[1]' },
+    });
+    const missing = { code: ErrorCode.EvalUndefinedRuntimeValue, dependencyPath: path };
+    expect(engine.exportState().errors.result).toMatchObject(missing);
+    engine.dispatch({ type: CommandType.SetValue, path, payload: 4 });
+    expect(engine.exportState().values.result).toBe(6);
+    engine.dispatch({ type: CommandType.Delete, path });
+    expect(engine.exportState().errors.result).toMatchObject(missing);
+    engine.dispatch({ type: CommandType.SetValue, path: 'val', payload: [8, 3] });
+    expect(engine.exportState().errors.result).toMatchObject(missing);
+    engine.destroy();
+  });
+
   it('binds row parent aliases to root fields in calculations, visibility and validation across edits', () => {
     const schema: WtSchema = {
       base: { value: 2 },

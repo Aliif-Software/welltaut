@@ -15,6 +15,7 @@ import {
   findWildcardTemplateField,
   normalizeWildcardPath,
   ROW_FIELD_PATTERN,
+  ROW_WILDCARD,
   TEMPLATE_INDEX_PATTERN,
 } from './collection-template';
 import type { EngineLifecycleObserver } from './engine-internal';
@@ -85,6 +86,7 @@ export interface EngineEvaluationRuntime {
   readonly getActiveTrace: () => ActiveTransactionTrace | null;
   readonly maxHiddenResetPasses: number;
   readonly getRowKey: (collectionPath: string, index: number) => string | undefined;
+  readonly getRowKeys: (collectionPattern: string) => string[];
   readonly stagePendingValue: (path: string, node: ValueNode) => void;
 }
 
@@ -453,6 +455,7 @@ export function buildScopedEvaluationContext(
     rawDeps,
     schema: rt.getSchema(),
     wildcardConcretePaths: rt.getWildcardConcretePaths(),
+    getRowKeys: rt.getRowKeys,
     readNode: (concretePath) =>
       ownerOverride && concretePath === path
         ? ownerOverride
@@ -599,6 +602,11 @@ export function recomputeCollectionDependents(
     for (const path of touchedPaths) {
       for (const dependent of dependencyGraph.getDependents(path)) {
         affected.add(dependent);
+      }
+      // Removing a parent also removes nested collections, including empty item templates.
+      if (Object.hasOwn(rt.getSchema(), path) === false) {
+        for (const target of dependencyGraph.getDependents(path + ROW_WILDCARD))
+          affected.add(target);
       }
     }
   }

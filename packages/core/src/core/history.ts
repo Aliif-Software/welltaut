@@ -13,6 +13,9 @@ import type {
 import { collectAllPresentCollectionIndices } from './state-io';
 import { cloneNode, setOwnProperty, valuesEqual } from './transaction';
 
+const HistoryRebindMode = { Restore: 'restore', Replace: 'replace' } as const;
+type HistoryRebindMode = (typeof HistoryRebindMode)[keyof typeof HistoryRebindMode];
+
 type ValueDelta = readonly (readonly [path: string, node: ValueNode | undefined])[];
 type FullCheckpoint = {
   readonly state: ExportedEngineState;
@@ -491,7 +494,10 @@ export class EngineHistory {
   }
 
   /** A restored owner has already replayed the exact runtime schema and inputs. */
-  [REBIND_HISTORY](next: IWtEngine, mode: 'restore' | 'replace'): void {
+  [REBIND_HISTORY](next: IWtEngine, mode: HistoryRebindMode): void {
+    if (mode !== HistoryRebindMode.Restore && mode !== HistoryRebindMode.Replace) {
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Unknown history rebind mode.');
+    }
     if (this.recompiling) {
       // The active migration owns the detached stacks and will apply the caller's policy.
       if (this.engine !== next) this.baselineCompileRevision = undefined;
@@ -502,7 +508,7 @@ export class EngineHistory {
     this.disconnectEngine();
     this.bindEngine(next);
     if (subscribed) this.ensureEngineSubscription();
-    if (mode === 'replace') {
+    if (mode === HistoryRebindMode.Replace) {
       this.clear();
       return;
     }

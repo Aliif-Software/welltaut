@@ -1,5 +1,5 @@
 import { AstNodeType, ErrorCode } from '../constants';
-import { normalizeWildcardPath } from '../core/collection-template';
+import { normalizeWildcardPath, ROW_WILDCARD } from '../core/collection-template';
 import { WtProtocolError } from '../core/errors';
 import { ASTNode } from '../parser/ast';
 
@@ -207,8 +207,12 @@ export class DependencyGraph implements IDependencyGraph {
         if (this.partialWildcardKeys.size > 0) {
           const partials = this.partialWildcardKeys.get(normalized);
           if (partials) {
+            // Row membership has no concrete field suffix. Match its collection path.
+            const end = path.endsWith(ROW_WILDCARD) ? -ROW_WILDCARD.length : undefined;
+            const concrete = path.slice(0, end);
             for (const partialKey of partials) {
-              if (!wildcardPatternToRegex(partialKey).test(path)) continue;
+              if (wildcardPatternToRegex(partialKey.slice(0, end)).test(concrete) === false)
+                continue;
               const partialTargets = this.staticReverseEdges.get(partialKey);
               if (partialTargets) {
                 for (const target of partialTargets) dependents.add(target);

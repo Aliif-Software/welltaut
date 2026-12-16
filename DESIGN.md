@@ -119,6 +119,9 @@ type FunctionDefinition =
 - Invalid `timeZone` values throw `WtProtocolError` with `WT_INVALID_TIME_ZONE` at construction.
 - `MIN` and `MAX` accept nested arrays from wildcard paths and skip `null` operands. `CONTAINS`
   accepts `(string, string)` for substring checks and `(array, value)` for membership.
+- `COUNT` skips null arguments and null array entries in both precision modes. Terminal
+  wildcards such as `items[*]` read ordered keys from the row registry. Membership changes
+  invalidate calculations, visibility and validation even for rows with no fields.
 - The evaluator checks arity once before dispatch, then branches on `mode`.
 - `ROUND` defaults to rounding halves away from zero. Decimal rules can choose an explicit rounding mode.
   Exact `SUM`, `AVG`, and `SUM_IF` accumulate with bounded intermediate headroom.
@@ -147,6 +150,9 @@ type FunctionDefinition =
   for overlap using flagless JavaScript regular expression semantics over UTF-16 code units.
   Each branch allows three variable repetitions with a maximum above one. Alternatives add
   possible paths, sequential groups multiply them and an optional group adds a skip path.
+  An optional group with no inner repeats participates in the overlap check as a single
+  parsed atom when possible. A compound group conservatively overlaps every atom. The
+  group accounts for its skip path once.
   A branch with more than 256 combinations fails even inside a lookaround. A 256-entry FIFO
   cache reuses the compiled expression or rejection without rescanning the alphabet.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
@@ -288,6 +294,13 @@ interface FieldVisibilityRule {
   a state ChangeSet or enter history. Same-value writes and resets discard the affected edit.
   Successful import, undo, and redo discard all drafts and focused formatting. A draft follows
   its sparse collection path, and committed removal or schema hide clears it.
+- Angular reads draft text as well as the validation message. A dirty invalid numeric edit
+  takes precedence over required errors. An incomplete edit shows the draft error on touch.
+  Number controls use text inputs. Computed Decimal strings retain their exact value and
+  use the engine's Decimal result tag for numeric classification. Group and collection
+  labels use the same optional text resolver as field labels.
+- `WtValidation` installs the next async source before destroying the previous one.
+  Teardown failures go through `safeLogError` so the new results and status still publish.
 - Field slices include `evaluationError` when an active field evaluation fails or its visibility
   rule fails. Changesets carry visibility diagnostic changes even when the boolean stays false.
   Trace events receive copies of diagnostics. Post-commit callbacks share the dispatch queue.
@@ -316,7 +329,8 @@ interface FieldVisibilityRule {
 ### Framework adapter boundary
 
 The `@welltaut/core/adapter` entry point exposes `FieldDraftChange`, `subscribeToDraftChanges`,
-`subscribeToEditReset`, `hasValidationRule`, `rebindOwnedHistory` and `migrateHistoryToEngine`.
+`subscribeToEditReset`, `hasValidationRule`, `compileWithExtensions`, `restoreOwnedState`,
+`attachRestoredPlugins`, `rebindOwnedHistory` and `migrateHistoryToEngine`.
 React, Angular and third-party adapters use these functions with existing Core instances.
 The root package keeps the application API. Versioned `Symbol.for` keys let ESM and CommonJS
 call the same implementation across module formats. The two entries share a small module
@@ -325,16 +339,25 @@ of keys in each format. Status notification and Angular editor observation stay 
 Only an owner that restored the same runtime declarations, row keys and values can use
 `restore` to retain both history stacks. A replacement starts a fresh baseline unless an
 active migration owns the checkpoints. The migration callback returns the compiled engine.
+An unknown mode fails before history disconnects. Draft and reset listeners added after
+validation teardown receive an inert unsubscribe function.
+
+Compile guards, declaration validation and Decimal default normalization run before
+plugin factories. If a later step fails, the engine tears down only the plugins added
+during that attempt. An owner activating a restored engine can attach a new set of
+plugins and deliver the current schema to that set alone.
 
 ### 4.8 React adapter (React 18 and 19)
 
-- `useWtEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
-  calling `registerEngineValidation()` only), guards synchronous initial extension registration
-  and `initialSchema` compilation with a module-level `WeakSet<WtEngine>` (`initializedEngines`) so
-  `plugin.init()` and `plugin.onCompile()` run once under `<StrictMode>` with zero SSR flash, manages
-  store subscriptions and deferred unmount teardown through `useSyncExternalStore`, and runs
-  subsequent prop-driven `schema` / `options` / `engineOptions` synchronization and superseded-engine
-  disposal in a commit-phase `useEffect`.
+- `useWtEngine()` makes the initial schema readable during render and SSR. A
+  `WeakSet<WtEngine>` guards initial compilation. Initial plugins acquire resources
+  at the first visible layout commit, once under `StrictMode`. With no initial schema,
+  function registration also waits for activation. When a supplied mutable registry
+  supports rollback, a failed activation can undo the registrations.
+- Layout cleanup marks a hidden Activity. Insertion effect cleanup marks actual unmount.
+  A deferred teardown skips immediate reconnections. A retained owner restores its
+  engine and requests a render before layout effects reconnect. Stale compile and
+  registration callbacks cannot change the active owner's schema or extensions.
 - One private `RegisteredExtensions` registry on `OwnedEngineState` records successful
   adapter-managed functions, trimmed-name validators, and `WtPluginInput` entries across initial
   `UseWtEngineOptions`, imperative helpers (`registerFunction`, `registerValidator`,
@@ -366,7 +389,8 @@ active migration owns the checkpoints. The migration callback returns the compil
   While whole-store subscribers are absent, the owner tracks the version and last
   change set. Validation status changes invalidate the cached snapshot. The next
   reader refreshes it on demand. Compile listeners and the imperative wrapper share
-  a version for the same schema revision.
+  a version for the same schema revision. A weak set tracks observed change sets so
+  returning from a dispatch cannot republish an earlier change after queued writes.
 - After React 19 Activity teardown, the owner restores the saved schema and inputs before
   rebinding shared history. Both stacks keep their compact deltas and per-checkpoint schemas.
   Ordinary engine replacements reset the baseline. A synchronous migration owns its policy
@@ -389,6 +413,9 @@ active migration owns the checkpoints. The migration callback returns the compil
   Schema restoration rebuilds field, dependency, wildcard, visibility and validation indexes
   inside the import transaction. Saved keys bind before input writes. Errors produced while
   materializing rows receive the restored innermost key before observers run.
+- History and adapter restoration validate and write saved inputs without repeating
+  `deriveCommands`. The checkpoint already includes derived writes and later user
+  overrides. Calculations still run. Public imports retain plugin derivations.
 - Reusing an index within a transaction creates a new row. It cannot inherit pending deletions,
   values, visibility diagnostics or async checks from the prior row. Wildcard arrays and error
   selection follow numeric indices at each nesting level, independent of insertion order.
@@ -432,6 +459,9 @@ active migration owns the checkpoints. The migration callback returns the compil
   declared prefixes before interpreting a bracket token as a row index. Reconciliation
   tracks ad-hoc fields only under canonical row prefixes.
   Import enforces numeric row key and collection limits before modifying the live schema.
+  With `applyDefaults: false`, materializing a row compiles its declarations without
+  staging default inputs. This keeps reset behavior intact and avoids synthetic deletions
+  for missing values.
   For partially registered rows, explicit materialization fills gaps in the template while
   preserving existing declarations and keys. Import rebinds calculations, visibility
   and validation in those rows before restoring inputs. A cycle rolls back the import
@@ -469,6 +499,8 @@ active migration owns the checkpoints. The migration callback returns the compil
 - `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively and
   `ensureDecimalEvaluator()` instantiates `decimalEvaluator` lazily. Rounding diagnostics in
   `lintSchema()` account for Decimal promotion through rule dependencies and collection templates.
+  They apply built-in arithmetic and exact comparison rules only to registered built-in
+  callbacks. Lint also rejects group values and rules and forbidden prototype segments.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
@@ -482,6 +514,9 @@ active migration owns the checkpoints. The migration callback returns the compil
   metadata, and restored state use the same parser. `EngineOptions.decimal` bounds input,
   exponents, scales, and intermediate values. Quotients retain exact fractions within an
   expression. Explicit rounding or a boundary determines when a fraction becomes a decimal.
+- Positive integer powers that would exceed `maxScale` use the same reduced-fraction
+  exponentiation as fractional reciprocals. Each multiplication checks both components
+  against `fractionLimit` before the final normalization.
 - Browser controls keep draft text separate from committed values. Decimal and declared integer
   controls share the Core numeric draft parser. An invalid draft blocks adapter form submission.
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item

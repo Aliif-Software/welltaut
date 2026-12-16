@@ -1,4 +1,5 @@
 import { AstNodeType, SchemaLintCode, ValidationRuleName } from '../constants';
+import { isBuiltinEvaluator } from '../core/builtins';
 import { itemPrefixForPath, normalizeWildcardPath, rowIndices } from '../core/collection-template';
 import { resolveFieldPrecision } from '../core/engine-evaluation';
 import {
@@ -11,6 +12,7 @@ import {
 import { FunctionRegistry } from '../core/registry';
 import {
   canonicalizeSingleDependency,
+  hasForbiddenProtoSegment,
   indexedArrayBase,
   indexedDependencySource,
   isRuntimeScopedBinding,
@@ -88,7 +90,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
 
   const decimalPaths = resolveDecimalLintPaths(precisionFields, options?.defaultPrecision);
   for (const [path, { rule }] of precisionFields) {
-    if (rule) lintPrecisionRound(rule, path, decimalPaths.has(path), issues);
+    if (rule) lintPrecisionRound(rule, path, decimalPaths.has(path), registry, issues);
   }
 
   // Expand dynamic wildcard edges for concrete collection paths so wildcard cycles are caught.
@@ -179,32 +181,45 @@ const RATIONAL_PRESERVING_CALLS = new Set<string>([
   FunctionName.Power,
 ]);
 
-function hasImplicitDecimalDivision(node: ASTNode, rounded = false): boolean {
+function hasImplicitDecimalDivision(
+  node: ASTNode,
+  registry: IFunctionRegistryView,
+  exactContext = false,
+): boolean {
   switch (node.type) {
     case AstNodeType.BinaryExpression: {
       const comparesExactly = ['==', '!=', '<', '<=', '>', '>='].includes(node.operator);
       return (
-        (!rounded && node.operator === '/') ||
-        hasImplicitDecimalDivision(node.left, rounded || comparesExactly) ||
-        hasImplicitDecimalDivision(node.right, rounded || comparesExactly)
+        (exactContext === false && node.operator === '/') ||
+        hasImplicitDecimalDivision(node.left, registry, exactContext || comparesExactly) ||
+        hasImplicitDecimalDivision(node.right, registry, exactContext || comparesExactly)
       );
     }
     case AstNodeType.CallExpression: {
+      // Evaluating an argument for a custom callback materializes its decimal result.
+      if (isBuiltinEvaluator(node.callee, registry.get(node.callee)?.evaluate) === false) {
+        return node.args.some((arg) => hasImplicitDecimalDivision(arg, registry));
+      }
       const exponent = node.args[1];
       if (
-        !rounded &&
+        exactContext === false &&
         node.callee === FunctionName.Power &&
-        !(
-          exponent?.type === AstNodeType.Literal &&
-          typeof exponent.value === 'number' &&
-          exponent.value >= 0
-        )
+        (exponent?.type !== AstNodeType.Literal ||
+          typeof exponent.value !== 'number' ||
+          exponent.value < 0)
       ) {
         return true;
       }
-      if (node.callee === FunctionName.Sqrt || (!rounded && node.callee === FunctionName.Avg)) {
+      if (
+        node.callee === FunctionName.Sqrt ||
+        (exactContext === false && node.callee === FunctionName.Avg)
+      ) {
         return true;
       }
+      const exactArguments =
+        node.callee === FunctionName.Contains ||
+        node.callee === FunctionName.IsNull ||
+        (exactContext && RATIONAL_PRESERVING_CALLS.has(node.callee));
       const explicitRounding =
         node.callee === FunctionName.Round ||
         node.callee === FunctionName.Floor ||
@@ -214,29 +229,31 @@ function hasImplicitDecimalDivision(node: ASTNode, rounded = false): boolean {
           explicitRounding &&
           index === 0 &&
           arg.type === AstNodeType.CallExpression &&
-          arg.callee === FunctionName.Sqrt
+          arg.callee === FunctionName.Sqrt &&
+          arg.args.length === 1 &&
+          isBuiltinEvaluator(arg.callee, registry.get(arg.callee)?.evaluate)
         ) {
-          return arg.args.some((operand) => hasImplicitDecimalDivision(operand, true));
+          return arg.args.some((operand) => hasImplicitDecimalDivision(operand, registry, true));
         }
         return hasImplicitDecimalDivision(
           arg,
-          (rounded && RATIONAL_PRESERVING_CALLS.has(node.callee)) ||
-            (index === 0 && explicitRounding),
+          registry,
+          exactArguments || (index === 0 && explicitRounding),
         );
       });
     }
     case AstNodeType.UnaryExpression:
-      return hasImplicitDecimalDivision(node.argument, rounded);
+      return hasImplicitDecimalDivision(node.argument, registry, exactContext);
     case AstNodeType.ConditionalExpression:
       return (
-        hasImplicitDecimalDivision(node.test, rounded) ||
-        hasImplicitDecimalDivision(node.consequent, rounded) ||
-        hasImplicitDecimalDivision(node.alternate, rounded)
+        hasImplicitDecimalDivision(node.test, registry, exactContext) ||
+        hasImplicitDecimalDivision(node.consequent, registry, exactContext) ||
+        hasImplicitDecimalDivision(node.alternate, registry, exactContext)
       );
     case AstNodeType.MemberExpression:
     case AstNodeType.IndexExpression:
     case AstNodeType.WildcardExpression:
-      return hasImplicitDecimalDivision(node.object, rounded);
+      return hasImplicitDecimalDivision(node.object, registry, exactContext);
     default:
       return false;
   }
@@ -288,10 +305,11 @@ function lintPrecisionRound(
   ast: ASTNode,
   path: string,
   decimal: boolean,
+  registry: IFunctionRegistryView,
   issues: SchemaLintIssue[],
 ): void {
   if (decimal) {
-    if (hasImplicitDecimalDivision(ast)) {
+    if (hasImplicitDecimalDivision(ast, registry)) {
       issues.push({
         severity: 'warning',
         code: SchemaLintCode.UnroundedDecimalDivision,
@@ -301,7 +319,10 @@ function lintPrecisionRound(
     }
     return;
   }
-  if (extractCalledFunctions(ast).includes(FunctionName.Round)) {
+  if (
+    extractCalledFunctions(ast).includes(FunctionName.Round) &&
+    isBuiltinEvaluator(FunctionName.Round, registry.get(FunctionName.Round)?.evaluate)
+  ) {
     issues.push({
       severity: 'warning',
       code: SchemaLintCode.NonDecimalRound,
@@ -369,11 +390,24 @@ function indexedLintSource(dep: string, resolved: string, schema: WtSchema): str
   );
 }
 
-function lintCollectionAndRedundantValue(
-  path: string,
-  field: WtField,
-  issues: SchemaLintIssue[],
-): void {
+function lintFieldStructure(path: string, field: WtField, issues: SchemaLintIssue[]): void {
+  if (hasForbiddenProtoSegment(path)) {
+    issues.push({
+      severity: 'error',
+      code: SchemaLintCode.ForbiddenProtoSegment,
+      path,
+      message: `Forbidden prototype key in field path "${path}"`,
+    });
+  }
+  if (field.group === true && (field.value !== undefined || field.rule !== undefined)) {
+    issues.push({
+      severity: 'error',
+      code: SchemaLintCode.InvalidGroupField,
+      path,
+      message: `Group field "${path}" cannot define "value" or "rule"`,
+    });
+    return;
+  }
   if (field.collection && (field.value !== undefined || field.rule !== undefined)) {
     issues.push({
       severity: 'error',
@@ -408,7 +442,7 @@ function lintField(
 ): void {
   const allDeps: string[] = [];
   precisionFields.set(path, { field });
-  lintCollectionAndRedundantValue(path, field, issues);
+  lintFieldStructure(path, field, issues);
 
   if (field.rule !== undefined) {
     if (field.rule.trim() === '') {
@@ -616,7 +650,7 @@ function lintCollectionItemSchema(params: {
       const itemPath = `${collectionPath}[*].${itemKey}`;
       const itemDeps: string[] = [];
       precisionFields.set(itemPath, { field: itemField });
-      lintCollectionAndRedundantValue(itemPath, itemField, issues);
+      lintFieldStructure(itemPath, itemField, issues);
 
       const recordItemExprDeps = (
         ast: ASTNode,

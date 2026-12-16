@@ -50,12 +50,18 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 
 ## Angular Adapter (`@welltaut/angular`)
 
+- Angular signals can skip writes equal to the current display value. Use the built-in
+  numeric editor or `WtFormService.setFieldValue()` to clear a rejected draft by
+  re-entering the committed value.
 - **Angular 22 Signal Forms:** `@welltaut/angular` is built on `@angular/forms/signals` (`^22.0.0`).
 - **Host Dependency Injection:** Projected `<wt-node>`, `<wt-field>`, and `<wt-collection>` elements resolve `WtEngineService` and `WtFormService` from their declaring parent component's injector. Always add `providers: provideWtForm()` to the host component that declares `<wt-form>`.
 - **Provider Scoping:** `WtEngineService` is intentionally scoped per form rather than `providedIn: 'root'` so multiple `<wt-form>` instances can coexist on the same page. Providing `provideWtForm()` at multiple nested levels inside the same form will create separate engine instances.
 
 ## React Adapter (`@welltaut/react`)
 
+- Initial plugins run at the first visible layout commit. Use plugin factories when
+  restoring an Activity or replacing an engine. Start with a fresh API reference
+  after replacement when compiling a schema or registering extensions.
 - **Minimal Primitives:** `<WtForm>`, `<WtField>`, and `<WtCollection>` ship headless markup. Import `@welltaut/react/styles.css` for `--wt-*` tokens, or supply custom components via `renderers`.
 - **System Color Fallbacks:** Components fall back to CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) with zero inline color literals.
 

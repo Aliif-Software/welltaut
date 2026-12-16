@@ -1,5 +1,6 @@
 import { AstNodeType, ErrorCode, RoundingMode } from '../constants';
-import { createElementIterationScope, isBuiltinEvaluator } from '../core/builtins';
+import { countValues, createElementIterationScope, isBuiltinEvaluator } from '../core/builtins';
+import { compareWildcardPaths } from '../core/collection-template';
 import {
   ArityKind,
   FunctionMode,
@@ -40,26 +41,6 @@ import type {
 
 export interface IEvaluator {
   evaluate(ast: ASTNode, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
-}
-
-// Paths matching one wildcard differ only in their indices. A rollback or row replacement
-// can change insertion order, which must not reorder arrays or choose a different first error.
-function compareWildcardPaths(left: string, right: string): number {
-  let leftOffset = 0;
-  let rightOffset = 0;
-  while (leftOffset < left.length && rightOffset < right.length) {
-    const leftStart = left.indexOf('[', leftOffset);
-    const rightStart = right.indexOf('[', rightOffset);
-    if (leftStart < 0 || rightStart < 0) break;
-    const leftEnd = left.indexOf(']', leftStart);
-    const rightEnd = right.indexOf(']', rightStart);
-    const a = Number(left.slice(leftStart + 1, leftEnd));
-    const b = Number(right.slice(rightStart + 1, rightEnd));
-    if (a !== b) return a - b;
-    leftOffset = leftEnd + 1;
-    rightOffset = rightEnd + 1;
-  }
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 type EvalContext = Readonly<Record<string, ValueNode>>;
@@ -759,6 +740,28 @@ export class Evaluator implements IEvaluator {
     return { ok: true, value: right };
   }
 
+  /** Exact declarations such as val[0] take precedence over indexing an array named val. */
+  private evaluateScopedValue(
+    node: MemberExpressionNode | IndexExpressionNode,
+    context: EvalContext,
+  ): EvalResult<RuntimeValue> | undefined {
+    const scopedPath = this.getScopedPath(node);
+    if (scopedPath === null || Object.hasOwn(context, scopedPath) === false) return undefined;
+    const valueNode = context[scopedPath];
+    if (valueNode === undefined) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalUndefinedRuntimeValue,
+          message: `Property "${scopedPath}" is undefined`,
+          dependencyPath: scopedPath,
+        },
+      };
+    }
+    if (valueNode.kind === 'error') return this.propagateNodeError(valueNode, scopedPath);
+    return { ok: true, value: this.readValue(valueNode) };
+  }
+
   private evaluateMemberExpression(
     node: MemberExpressionNode,
     context: EvalContext,
@@ -767,25 +770,8 @@ export class Evaluator implements IEvaluator {
     if (fullWildcardPath !== null) {
       return this.evaluateWildcardPath(fullWildcardPath, context);
     }
-
-    const scopedPath = this.getScopedPath(node);
-    if (scopedPath !== null && Object.hasOwn(context, scopedPath)) {
-      const valueNode = context[scopedPath];
-      if (valueNode === undefined) {
-        return {
-          ok: false,
-          error: {
-            code: ErrorCode.EvalUndefinedRuntimeValue,
-            message: `Property "${scopedPath}" is undefined`,
-            dependencyPath: scopedPath,
-          },
-        };
-      }
-      if (valueNode.kind === 'error') {
-        return this.propagateNodeError(valueNode, scopedPath);
-      }
-      return { ok: true, value: this.readValue(valueNode) };
-    }
+    const scoped = this.evaluateScopedValue(node, context);
+    if (scoped) return scoped;
 
     const objectResult = this.evaluateChecked(node.object, context);
     if (!objectResult.ok) return objectResult;
@@ -834,6 +820,9 @@ export class Evaluator implements IEvaluator {
     wildcardPath: string,
     context: EvalContext,
   ): EvalResult<RuntimeValue> {
+    // A terminal collection wildcard is already bound to row keys by the engine.
+    const rows = context[wildcardPath];
+    if (rows?.kind === 'value' && Array.isArray(rows.value)) return { ok: true, value: rows.value };
     const regex = wildcardPatternToRegex(wildcardPath);
 
     const values: RuntimeValue[] = [];
@@ -855,6 +844,8 @@ export class Evaluator implements IEvaluator {
     node: IndexExpressionNode,
     context: EvalContext,
   ): EvalResult<RuntimeValue> {
+    const scoped = this.evaluateScopedValue(node, context);
+    if (scoped) return scoped;
     const objectResult = this.evaluateChecked(node.object, context);
     if (!objectResult.ok) return objectResult;
 
@@ -939,9 +930,9 @@ export class Evaluator implements IEvaluator {
     }
   }
 
-  private getScopedPath(node: MemberExpressionNode): string | null {
-    const tokens: string[] = [`.${node.property}`];
-    let current: ASTNode = node.object;
+  private getScopedPath(node: MemberExpressionNode | IndexExpressionNode): string | null {
+    const tokens: string[] = [];
+    let current: ASTNode = node;
     while (true) {
       if (current.type === AstNodeType.MemberExpression) {
         tokens.unshift(`.${current.property}`);
@@ -1131,10 +1122,7 @@ export class Evaluator implements IEvaluator {
       return { ok: true, value: arithmetic.fromInteger(BigInt(value.length)) };
     }
     if (name === FunctionName.Count) {
-      const count = args.value.reduce<number>(
-        (total, value) => total + (Array.isArray(value) ? value.length : 1),
-        0,
-      );
+      const count = countValues(args.value);
       return { ok: true, value: arithmetic.fromInteger(BigInt(count)) };
     }
     if (name === FunctionName.IsNull) {

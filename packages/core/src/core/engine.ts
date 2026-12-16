@@ -1,4 +1,5 @@
 import type { AdapterCompileOptions } from '../adapter';
+import { ATTACH_RESTORED_PLUGINS, RESTORE_OWNED_STATE } from '../adapter-internal';
 import {
   CommandType,
   EngineLimit,
@@ -7,7 +8,7 @@ import {
   FieldMetadataKey,
   TimeZone,
 } from '../constants';
-import { DependencyGraph } from '../graph/dependency-graph';
+import { DependencyGraph, INDEXED_DEPENDENCIES } from '../graph/dependency-graph';
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
 import { PrecisionPolicy } from '../precision';
@@ -29,6 +30,8 @@ import {
   hasLiteralFieldPrefix,
   normalizeWildcardPath,
   ROW_FIELD_PATTERN,
+  ROW_INDEX_PATTERN,
+  ROW_WILDCARD,
 } from './collection-template';
 import {
   type EngineCompilerRuntime,
@@ -89,6 +92,7 @@ import {
   CompileOptions,
   ImportStateOptions,
   WtPlugin,
+  WtPluginInput,
   ReadonlyEngineView,
   ValueNode,
   EvalRuntimeContext,
@@ -314,6 +318,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       getActiveTrace: () => this.activeTrace,
       maxHiddenResetPasses: this.maxHiddenResetPasses,
       getRowKey: (collectionPath, index) => this.getCollectionRowKey(collectionPath, index),
+      getRowKeys: (pattern) => this.rowRegistry.getRowKeys(pattern),
       stagePendingValue: (path, node) => this.stagePendingValue(path, node),
     };
     this.resolveVisibilityEvaluator = createVisibilityEvaluatorResolver(this.evaluationRuntime);
@@ -378,7 +383,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       getReadonlySchema: () => this.schema,
       captureRuntimeSchema: () => this.getSchema(),
       restoreHistoryCheckpoint: (state, schema, options) =>
-        this.restoreHistoryCheckpoint(state, schema, options),
+        this.restoreState(state, options, { schema }),
       getCompileRevision: () => this.compileRevision,
       getLogger: () => this.logger,
     };
@@ -403,32 +408,38 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     schemaInput: WtSchema | AuthoringSchema,
     options?: CompileOptions & SchemaTransformOptions,
   ): void {
-    this.compileSchema(schemaInput, options);
+    const { schema, schemaVersion } = this.prepareSchema(schemaInput, options);
+    this.compileSchema(schema, schemaVersion);
   }
 
   private compileWithExtensions(
-    schema: WtSchema,
+    schemaInput: WtSchema,
     options: AdapterCompileOptions,
     installValidators: () => void,
   ): void {
+    const { schema, schemaVersion } = this.prepareSchema(schemaInput, options);
+    this.withPlugins(options.plugins ?? [], () => {
+      this.compileSchema(schema, schemaVersion, options.functions, installValidators);
+    });
+  }
+
+  private withPlugins(plugins: readonly WtPluginInput[], run: (first: number) => void): void {
     const pluginCount = this.plugins.length;
     try {
-      for (const entry of options.plugins ?? []) {
-        this.registerPlugin(typeof entry === 'function' ? entry() : entry);
+      for (const entry of plugins) {
+        this.initializePlugin(typeof entry === 'function' ? entry() : entry);
       }
-      this.compileSchema(schema, options, options.functions, installValidators);
+      run(pluginCount);
     } catch (error) {
       this.destroyPlugins(this.plugins.splice(pluginCount));
       throw error;
     }
   }
 
-  private compileSchema(
+  private prepareSchema(
     schemaInput: WtSchema | AuthoringSchema,
     options?: CompileOptions & SchemaTransformOptions,
-    functions?: readonly WtFunctionRegistration[],
-    installValidators?: () => void,
-  ): void {
+  ): { schema: WtSchema; schemaVersion: string | undefined } {
     this.assertNotEmitting('compile');
     if (this.isInTransaction()) {
       throw new WtProtocolError(
@@ -452,7 +463,15 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     validateSchemaDefinition(schema, this.parser, options?.allowUnresolvedDependencies === true);
     const nextSchema = cloneSchema(schema);
     normalizeDecimalDefaults(nextSchema, this.defaultPrecision, this.decimalArithmetic);
+    return { schema: nextSchema, schemaVersion: nextSchemaVersion };
+  }
 
+  private compileSchema(
+    nextSchema: WtSchema,
+    nextSchemaVersion: string | undefined,
+    functions?: readonly WtFunctionRegistration[],
+    installValidators?: () => void,
+  ): void {
     const priorState = this.compiled
       ? {
           backup: this.createStateBackup(),
@@ -549,7 +568,19 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       }
     }
 
-    for (const plugin of Array.from(this.plugins)) {
+    this.notifyCompiledPlugins(0, genAtStart);
+    for (const listener of Array.from(this.compileListeners)) {
+      if (this.destroyGeneration !== genAtStart) return;
+      try {
+        listener();
+      } catch (error) {
+        safeLogError(this.logger, 'Compile listener error:', error);
+      }
+    }
+  }
+
+  private notifyCompiledPlugins(first: number, genAtStart: number): void {
+    for (const plugin of this.plugins.slice(first)) {
       if (this.destroyGeneration !== genAtStart) return;
       if (this.readonlyView && plugin.onCompile) {
         try {
@@ -557,14 +588,6 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         } catch (error) {
           safeLogError(this.logger, 'Plugin onCompile error:', error);
         }
-      }
-    }
-    for (const listener of Array.from(this.compileListeners)) {
-      if (this.destroyGeneration !== genAtStart) return;
-      try {
-        listener();
-      } catch (error) {
-        safeLogError(this.logger, 'Compile listener error:', error);
       }
     }
   }
@@ -929,7 +952,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     invalidateTxVisibilityCacheFor(this.evaluationRuntime, changedPath);
   }
 
-  private applyWithDerivations(command: ActionCommand, depth: number = 0): void {
+  private applyValidatedCommand(command: ActionCommand): ActionCommand {
     this.assertValidCommand(command);
     if (
       command.type === CommandType.SetValue &&
@@ -944,7 +967,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         ),
       };
     }
-    command = this.applyCommandWithRecomputation(command);
+    return this.applyCommandWithRecomputation(command);
+  }
+
+  private applyWithDerivations(command: ActionCommand, depth: number = 0): void {
+    command = this.applyValidatedCommand(command);
     if (this.plugins.length === 0 || !this.readonlyView) return;
     const derivedCommands: ActionCommand[] = [];
     for (const plugin of this.plugins) {
@@ -986,6 +1013,17 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     if (this.compiled) {
       safeLogWarn(this.logger, 'Registering plugin after compile() may miss initial state');
     }
+    this.initializePlugin(plugin);
+  }
+
+  [ATTACH_RESTORED_PLUGINS](plugins: readonly WtPluginInput[]): void {
+    this.assertNotEmitting('attachRestoredPlugins');
+    this.withPlugins(plugins, (first) => {
+      if (this.compiled) this.notifyCompiledPlugins(first, this.destroyGeneration);
+    });
+  }
+
+  private initializePlugin(plugin: WtPlugin): void {
     if (!this.readonlyView) {
       const checkCompiled = (): boolean => this.isCompiled();
       this.readonlyView = {
@@ -1245,6 +1283,13 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     const reboundPaths = fieldExists
       ? []
       : rebindAfterFieldDeclaration(this.compilerRuntime, command.path);
+    if (fieldExists === false && command.path.includes('[')) {
+      for (const match of command.path.matchAll(ROW_INDEX_PATTERN)) {
+        const membership = command.path.slice(0, match.index) + ROW_WILDCARD;
+        for (const target of this.dependencyGraph.getDependents(membership))
+          reboundPaths.push(target);
+      }
+    }
     for (const added of addedPaths) {
       if (added !== command.path) reboundPaths.push(added);
     }
@@ -1585,26 +1630,35 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   }
 
   importState(state: ExportedEngineState, options?: ImportStateOptions): ChangeSet {
-    return this.restoreHistoryCheckpoint(state, undefined, options);
+    return this.restoreState(state, options);
   }
 
-  private restoreHistoryCheckpoint(
+  [RESTORE_OWNED_STATE](state: ExportedEngineState): void {
+    this.restoreState(state, { applyDefaults: false }, { schema: this.schema });
+  }
+
+  private restoreState(
     state: ExportedEngineState,
-    runtimeSchema: Readonly<WtSchema> | undefined,
     options?: ImportStateOptions,
+    checkpoint?: { readonly schema: Readonly<WtSchema> | undefined },
   ): ChangeSet {
     this.assertNotEmitting('importState');
+    const runtimeSchema = checkpoint?.schema;
     const rebuild = runtimeSchema !== undefined && !valuesEqual(runtimeSchema, this.schema);
     let previous: ReadonlyMap<string, boolean> | undefined;
     const partialRows = new Set<string>();
     return importEngineState(
       this,
       {
+        // A checkpoint includes the results of plugin derivations, even after migration.
+        ...(checkpoint
+          ? { replayCommand: (cmd: ActionCommand) => this.applyValidatedCommand(cmd) }
+          : {}),
         getReadonlySchema: () => this.schema,
         restoreRuntimeSchema: (schema) => {
           if (rebuild) this.restoreRuntimeSchema(schema);
         },
-        materializeItem: (collectionPath, index, existingRow) => {
+        materializeItem: (collectionPath, index, { existingRow, applyDefaults }) => {
           if (existingRow) {
             // Rollback must restore the original dependency and validation indexes too.
             if (partialRows.size === 0) this.ensureStructuralBackup();
@@ -1615,6 +1669,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
             this.compilerRuntime,
             { type: CommandType.AppendItem, path: collectionPath, payload: {} },
             index,
+            applyDefaults,
           );
         },
         recomputeCollectionDependents: (collectionPath, touchedPaths) => {
@@ -1942,6 +1997,16 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     this.rowRegistry.restoreRows(this.schema, rows);
     if (this.rowRegistry.hasSnapshotChanged(before)) {
       this.visibilityStore.clearTxCache();
+      const rowDeps = Array.from(this.dependencyGraph[INDEXED_DEPENDENCIES]()).filter((dep) =>
+        dep.endsWith(ROW_WILDCARD),
+      );
+      if (rowDeps.length > 0) {
+        runRecomputePlan(
+          this.evaluationRuntime,
+          this.dependencyGraph.getExecutionPlan(rowDeps),
+          this.resolveVisibilityEvaluator,
+        );
+      }
       for (const [path, field] of this.compiledFields) {
         if (field.visibilityAST?.ok) this.markAffectedVisibility(path);
         if (!field.ruleAST?.ok || !path.includes('[')) continue;

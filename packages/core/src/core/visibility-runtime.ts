@@ -7,6 +7,7 @@ import {
   normalizeWildcardPath,
   rowIndices,
   ROW_FIELD_PATTERN,
+  ROW_WILDCARD,
 } from './collection-template';
 import {
   HiddenValueBehavior,
@@ -69,6 +70,7 @@ export function buildScopedEvaluationContextForPath(params: {
   readonly rawDeps: readonly string[];
   readonly schema: Readonly<WtSchema>;
   readonly wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly getRowKeys: (collectionPattern: string) => string[];
   readonly readNode: (concretePath: string) => ValueNode | undefined;
 }): Record<string, ValueNode> {
   const { path, rawDeps, schema, wildcardConcretePaths, readNode } = params;
@@ -82,6 +84,13 @@ export function buildScopedEvaluationContextForPath(params: {
       itemPrefix !== undefined
         ? canonicalizeSingleDependency(path, rawDep, indices, itemPrefix, schema)
         : rawDep;
+    if (resolved.endsWith(ROW_WILDCARD)) {
+      context[rawDep] = {
+        kind: 'value',
+        value: params.getRowKeys(resolved.slice(0, -ROW_WILDCARD.length)),
+      };
+      continue;
+    }
     if (rawDep.includes('[*]')) {
       const resolvedWildcard = resolved;
       const normalizedWildcard = normalizeWildcardPath(resolvedWildcard);
@@ -132,6 +141,18 @@ export function buildScopedEvaluationContextForPath(params: {
 
     const arrayBaseKey = indexedArrayBase(rawDep);
     if (arrayBaseKey !== undefined) {
+      // An unset declaration still shadows an array element, even when another dependency
+      // brings the array itself into this context.
+      if (Object.hasOwn(schema, resolved)) {
+        context[rawDep] = {
+          kind: 'error',
+          error: {
+            code: ErrorCode.EvalUndefinedRuntimeValue,
+            message: `Property "${rawDep}" is undefined`,
+          },
+        };
+        continue;
+      }
       const resolvedBase = resolved.slice(0, -(rawDep.length - arrayBaseKey.length));
       const baseNode = readNode(resolvedBase);
       if (baseNode !== undefined) {

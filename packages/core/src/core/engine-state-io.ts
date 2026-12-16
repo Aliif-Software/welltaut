@@ -18,6 +18,7 @@ import {
   buildExportedState,
   collectAllPresentCollectionIndices,
   existingCollectionIndices,
+  importedRowKeySequence,
   snapshotRowSegments,
 } from './state-io';
 import type { CompiledField, VisibilityStateStore } from './visibility-runtime';
@@ -118,8 +119,13 @@ export interface EngineStateIoHost {
 
 export interface EngineStateIoHooks {
   getReadonlySchema(): Readonly<WtSchema>;
+  replayCommand?(command: ActionCommand): void;
   restoreRuntimeSchema?(schema: Readonly<WtSchema>): void;
-  materializeItem(collectionPath: string, index: number, existingRow: boolean): readonly string[];
+  materializeItem(
+    collectionPath: string,
+    index: number,
+    options: { readonly existingRow: boolean; readonly applyDefaults: boolean },
+  ): readonly string[];
   recomputeCollectionDependents(collectionPath: string, touchedPaths?: readonly string[]): void;
   restoreCollectionRows?(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void;
   markStateImported?(): void;
@@ -209,20 +215,7 @@ function assertValidImportedStateStructure(state: unknown): asserts state is Exp
           );
         }
         seenKeys.add(entry['key']);
-        const seqMatch = entry['key'].match(/#(\d+)$/);
-        if (seqMatch?.[1]) {
-          const seq = Number(seqMatch[1]);
-          if (
-            seqMatch[1].length > 16 ||
-            !Number.isSafeInteger(seq) ||
-            seq >= Number.MAX_SAFE_INTEGER
-          ) {
-            throw new WtProtocolError(
-              ErrorCode.InvalidCommand,
-              `Imported rowKey "${entry['key']}" sequence exceeds safe integer range`,
-            );
-          }
-        }
+        importedRowKeySequence(entry['key']);
       }
     }
   }
@@ -258,8 +251,10 @@ export function importEngineState(
   const targetSchema = runtimeSchema ?? hooks.getReadonlySchema();
   const present = collectAllPresentCollectionIndices(state, targetSchema);
   validateImportedCollectionLimits(host, targetSchema, present);
+  const applyDefaults = options?.applyDefaults !== false;
 
-  return host.batch((dispatch) => {
+  return host.batch((batchDispatch) => {
+    const dispatch = hooks.replayCommand ?? batchDispatch;
     if (runtimeSchema && hooks.restoreRuntimeSchema) {
       // History has the exact materialized fields, including per-row declarations.
       hooks.restoreRuntimeSchema(runtimeSchema);
@@ -268,7 +263,7 @@ export function importEngineState(
     } else {
       pruneCollections(host, hooks.getReadonlySchema(), present, dispatch);
       const targetRows = resolveImportedCollectionRows(hooks.getReadonlySchema(), present);
-      ensureCollectionStructure(host, hooks, targetRows);
+      ensureCollectionStructure(host, hooks, targetRows, applyDefaults);
       // An empty itemSchema can restore rows from keys alone. Exclude orphaned descendants.
       const schema = hooks.getReadonlySchema();
       const keys =
@@ -299,7 +294,7 @@ export function importEngineState(
       if (!isRestorableInput(field) || Object.hasOwn(state.values, path)) {
         continue;
       }
-      if (options?.applyDefaults !== false && field.value !== undefined) {
+      if (applyDefaults && field.value !== undefined) {
         dispatch({
           type: CommandType.SetValue,
           path,
@@ -391,6 +386,7 @@ function ensureCollectionStructure(
   host: EngineStateIoHost,
   hooks: EngineStateIoHooks,
   targetRows: ReadonlyMap<string, ImportedCollectionRows>,
+  applyDefaults: boolean,
 ): void {
   const exportedRows = host.exportCollectionRows?.() ?? {};
   for (const [collectionPath, { indices }] of targetRows) {
@@ -415,7 +411,10 @@ function ensureCollectionStructure(
           ? existing
           : fields.every((name) => Object.hasOwn(schema, prefix + name));
       if (complete) continue;
-      const added = hooks.materializeItem(collectionPath, index, existing);
+      const added = hooks.materializeItem(collectionPath, index, {
+        existingRow: existing,
+        applyDefaults,
+      });
       for (const p of added) touchedPaths.push(p);
       appended = true;
     }

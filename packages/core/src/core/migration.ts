@@ -1,7 +1,7 @@
 import { ErrorCode } from '../constants';
 import { DecimalArithmetic, type DecimalOptions } from '../precision/big-decimal';
 import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
-import { resolveSnapshotField } from './collection-template';
+import { isDescendantPath, resolveSnapshotField } from './collection-template';
 import { resolveCollection } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import {
@@ -127,7 +127,7 @@ export function renamePath(
     return next;
   }
   const rename = (path: string): string =>
-    path === fromPath || path.startsWith(`${fromPath}[`) || path.startsWith(`${fromPath}.`)
+    path === fromPath || isDescendantPath(path, fromPath)
       ? toPath + path.slice(fromPath.length)
       : path;
   renameEntries(next.values, rename);

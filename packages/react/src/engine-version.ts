@@ -34,6 +34,7 @@ const EMPTY_STORE_SNAPSHOT: EngineStoreSnapshot = Object.freeze({
 const engineVersions = new WeakMap<WtEngine, number>();
 const lastSchemaRevisions = new WeakMap<WtEngine, number>();
 const lastEngineChangeSets = new WeakMap<WtEngine, ChangeSet>();
+const observedChanges = new WeakSet<ChangeSet>();
 const engineStoreSnapshots = new WeakMap<WtEngine, EngineStoreSnapshot>();
 const engineNotifiers = new WeakMap<WtEngine, Set<() => void>>();
 const engineValidations = new WeakMap<WtEngine, WtValidation>();
@@ -224,17 +225,15 @@ export function hasChangeSetEntries(changeSet: ChangeSet | null): boolean {
 /** Owners, field hubs and store subscribers can observe the same change or compilation. */
 export function bumpEngineVersion(engine: WtEngine, changeSet?: ChangeSet): void {
   if (changeSet) {
-    if (
-      lastEngineChangeSets.get(engine) === changeSet ||
-      engineStoreSnapshots.get(engine)?.changeSet === changeSet
-    ) {
-      return;
-    }
+    if (observedChanges.has(changeSet)) return;
+    observedChanges.add(changeSet);
+    // A compile listener can also commit a structural edit before the wrapper returns.
+    lastSchemaRevisions.set(engine, engine.getSchemaRevision());
     lastEngineChangeSets.set(engine, changeSet);
   } else {
-    lastEngineChangeSets.delete(engine);
     const revision = engine.getSchemaRevision();
     if (lastSchemaRevisions.get(engine) === revision) return;
+    lastEngineChangeSets.delete(engine);
     lastSchemaRevisions.set(engine, revision);
   }
   const previous = engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
@@ -531,7 +530,8 @@ export function publishIfUnpublishedChange(
   validation?: WtValidation,
 ): void {
   if (!hasChangeSetEntries(changeSet)) return;
-  if (lastEngineChangeSets.get(engine) === changeSet) return;
+  // Dispatch can drain later queued writes before returning the original change set.
+  if (observedChanges.has(changeSet)) return;
   publishEngineStoreSnapshot(engine, changeSet, validation);
   notifyEngineListeners(engine);
 }

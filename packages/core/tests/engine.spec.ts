@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import {
+  attachRestoredPlugins,
   compileWithExtensions,
   hasValidationRule,
   type AdapterCompileOptions,
@@ -44,6 +45,35 @@ describe('WtEngine', () => {
   });
 
   describe('lifecycle', () => {
+    it('attaches restored plugins once and rolls back only incomplete registrations', () => {
+      const first = { name: 'first', init: vi.fn(), onCompile: vi.fn(), onDestroy: vi.fn() };
+      const second = { name: 'second', init: vi.fn(), onCompile: vi.fn(), onDestroy: vi.fn() };
+      attachRestoredPlugins(engine, [first]);
+      const schema = { price: { value: 4 } };
+      engine.compile(schema);
+      expect(() =>
+        attachRestoredPlugins(engine, [
+          second,
+          () => {
+            throw new Error('factory failed');
+          },
+        ]),
+      ).toThrow('factory failed');
+      expect(second.onDestroy).toHaveBeenCalledOnce();
+      expect(second.onCompile).not.toHaveBeenCalled();
+      expect(first.onDestroy).not.toHaveBeenCalled();
+
+      const next = { name: 'next', init: vi.fn(), onCompile: vi.fn(), onDestroy: vi.fn() };
+      attachRestoredPlugins(engine, [() => next]);
+      expect(next.init).toHaveBeenCalledOnce();
+      expect(next.onCompile).toHaveBeenCalledExactlyOnceWith(schema, next.init.mock.calls[0]?.[0]);
+      expect(first.onCompile).toHaveBeenCalledOnce();
+      engine.destroy();
+      expect(second.onDestroy).toHaveBeenCalledOnce();
+      expect(next.onDestroy).toHaveBeenCalledOnce();
+      expect(first.onDestroy).toHaveBeenCalledOnce();
+    });
+
     it('normalizes negative zero on every input path and inside computed arrays', () => {
       const board = new InMemoryBlackboard();
       const subject = new WtEngine({ blackboard: board });
@@ -110,6 +140,45 @@ describe('WtEngine', () => {
       expect(() => engine.compile({ items: { collection: { itemSchema } } })).toThrow(
         ErrorCode.CompileInvalidSyntax,
       );
+    });
+
+    it('rejects invalid schemas and Decimal defaults before creating adapter plugins', () => {
+      const validation = new WtValidation(engine);
+      const factory = vi.fn(() => ({ name: 'observer', init() {}, onDestroy() {} }));
+      const compile = (schema: WtSchema) =>
+        compileWithExtensions(validation, schema, { plugins: [factory] });
+      expect(() => compile({ total: { rule: '1 +' } })).toThrow(
+        expect.objectContaining({ code: ErrorCode.CompileInvalidSyntax }),
+      );
+      const price = { precision: PrecisionMode.Decimal, value: 'invalid' };
+      expect(() => compile({ items: { collection: { itemSchema: { price } } } })).toThrow(
+        expect.objectContaining({ code: ErrorCode.CompileInvalidMetadata }),
+      );
+      expect(factory).not.toHaveBeenCalled();
+    });
+
+    it('skips adapter plugin hooks during a batch and while emitting a commit', () => {
+      const validation = new WtValidation(engine);
+      const schema = { price: { value: 1 } };
+      engine.compile(schema);
+      const plugin = { name: 'observer', init: vi.fn(), onDestroy: vi.fn() };
+      const compile = () => compileWithExtensions(validation, schema, { plugins: [plugin] });
+      let rejection: unknown;
+      engine.subscribe(() => {
+        try {
+          compile();
+        } catch (error) {
+          rejection = error;
+        }
+      });
+      engine.batch((dispatch) => {
+        expect(compile).toThrow(expect.objectContaining({ code: ErrorCode.RecompileInsideBatch }));
+        dispatch({ type: CommandType.SetValue, path: 'price', payload: 2 });
+      });
+      expect(rejection).toMatchObject({ code: ErrorCode.ReentrantTransaction });
+      expect(plugin.init).not.toHaveBeenCalled();
+      expect(plugin.onDestroy).not.toHaveBeenCalled();
+      expect(engine.exportState().values.price).toBe(2);
     });
 
     it.each([PrecisionMode.Standard, PrecisionMode.Decimal])(

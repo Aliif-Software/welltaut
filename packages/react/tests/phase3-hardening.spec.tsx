@@ -1149,7 +1149,7 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       expect(result.current.validation.hasValidator(name)).toBe(false);
     });
 
-    it('disposes the plugin once on failure and skips it on retry', async () => {
+    it('skips plugin hooks for invalid syntax and leaves no plugin behind on retry', async () => {
       const { result, unmount } = renderHook(() => useWtEngine());
       const init = vi.fn();
       const onCompile = vi.fn();
@@ -1157,14 +1157,14 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
       const plugin: WtPluginFactory = () => ({ name: 'transient', init, onCompile, onDestroy });
 
       expectInvalidCompile(result.current, { plugins: [plugin] });
-      expect(init).toHaveBeenCalledTimes(1);
-      expect.soft(onDestroy).toHaveBeenCalledTimes(1);
+      expect(init).not.toHaveBeenCalled();
+      expect(onDestroy).not.toHaveBeenCalled();
       act(() => result.current.compile({ code: { value: 'ok' } }));
-      expect.soft(onCompile).not.toHaveBeenCalled();
+      expect(onCompile).not.toHaveBeenCalled();
 
       unmount();
       await flushMicrotasks();
-      expect(onDestroy).toHaveBeenCalledTimes(1);
+      expect(onDestroy).not.toHaveBeenCalled();
     });
 
     it('accepts the same function on retry and keeps functions registered before the attempt', () => {

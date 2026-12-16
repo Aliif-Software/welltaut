@@ -1,4 +1,6 @@
-import { normalizeWildcardPath, resolveSnapshotField } from './collection-template';
+import { ErrorCode } from '../constants';
+import { declaredItemSchema, normalizeWildcardPath } from './collection-template';
+import { WtProtocolError } from './errors';
 import type {
   CollectionRowEntry,
   WtField,
@@ -11,6 +13,22 @@ import type {
   ValueNode,
 } from './model';
 import { cloneEvalError, cloneValue, setOwnProperty } from './transaction';
+
+const MAX_ROW_KEY_DIGITS = String(Number.MAX_SAFE_INTEGER).length;
+
+/** The final safe sequence is restorable even though no further key can follow it. */
+export function importedRowKeySequence(key: string): number {
+  const digits = key.match(/#(\d+)$/)?.[1];
+  if (digits === undefined) return 0;
+  const sequence = Number(digits);
+  if (digits.length > MAX_ROW_KEY_DIGITS || Number.isSafeInteger(sequence) === false) {
+    throw new WtProtocolError(
+      ErrorCode.InvalidCommand,
+      `Imported rowKey "${key}" sequence exceeds safe integer range`,
+    );
+  }
+  return sequence;
+}
 
 /** Build a serializable state snapshot from blackboard value and error nodes. */
 export function buildExportedState(
@@ -85,26 +103,41 @@ export function snapshotRowSegments(
   )
     return undefined;
   const rows: SnapshotRowSegment[] = [];
-  let literalOwner: string | undefined;
+  let fields = schema;
+  let offset = 0;
+  let parentCount = 0;
+  let unmatchedBracket = false;
   // Match complete row separators first. Stray brackets (including a truncated
   // index or a trailing wildcard) require a literal declaration in the schema.
   for (const match of path.matchAll(/\[(0|[1-9]\d*)\]\.(?=.)|[[\]]/g)) {
     if (match[1] === undefined) {
-      literalOwner = path;
+      unmatchedBracket = true;
       continue;
     }
     const collectionPath = path.slice(0, match.index);
     if (!collectionPath || collectionPath.endsWith('.')) {
-      literalOwner = path;
+      unmatchedBracket = true;
       continue;
     }
-    if (literalOwner === path) literalOwner = collectionPath;
+    const template = declaredItemSchema(fields, path.slice(offset, match.index));
+    const nested = Object.hasOwn(schema, collectionPath)
+      ? schema[collectionPath]?.collection?.itemSchema
+      : template;
+    if (nested === undefined) {
+      // A flat root can have inferred parents. Below a real collection, keep missing
+      // parents until a complete name in the item schema proves the brackets literal.
+      if (parentCount > 0) rows.push({ collectionPath, index: Number(match[1]) });
+      continue;
+    }
+    if (template) rows.length = parentCount;
+    fields = nested;
+    offset = match.index + match[0].length;
+    unmatchedBracket = false;
     rows.push({ collectionPath, index: Number(match[1]) });
+    parentCount = rows.length;
+    if (path.includes('[', offset) && Object.hasOwn(fields, path.slice(offset))) break;
   }
-  if (literalOwner !== undefined && !Object.hasOwn(schema, path)) {
-    const owner = resolveSnapshotField(schema, literalOwner);
-    if (!owner || (literalOwner !== path && !owner.collection)) return undefined;
-  }
+  if (unmatchedBracket && Object.hasOwn(schema, path) === false) return undefined;
   return rows;
 }
 

@@ -17,7 +17,7 @@ import {
   migrateLegacyDecimalState,
   renamePath,
 } from '../src/core/migration';
-import { HiddenValueBehavior, PrecisionMode } from '../src/core/model';
+import { ArityKind, FunctionName, HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 import { existingCollectionIndices } from '../src/core/state-io';
 import { WtValidation } from '../src/validation/wt-validation';
 
@@ -40,6 +40,29 @@ describe('EngineHistory', () => {
     history.detach();
     engine.destroy();
   });
+
+  it.each([false, true])(
+    'rejects an unknown rebind mode without changing the owner or history (migrating %s)',
+    (migrating) => {
+      const next = new WtEngine();
+      next.compile({ a: { value: 9 } });
+      engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+      const rebind = () => {
+        Reflect.apply(rebindOwnedHistory, undefined, [history, next, 'unknown']);
+      };
+      const attempt = migrating
+        ? () => history.migrate({ kind: MigrationPolicyKind.Clear }, rebind)
+        : rebind;
+
+      expect(attempt).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+      expect(history.undo()).toBe(true);
+      expect(engine.exportState().values.a).toBe(1);
+      expect(next.exportState().values.a).toBe(9);
+      engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 3 });
+      expect(history.depth()).toEqual({ undo: 1, redo: 0 });
+      next.destroy();
+    },
+  );
 
   it.each([false, true])(
     'keeps both stacks when an adapter rebinds during migration (retry %s)',
@@ -389,22 +412,60 @@ describe('EngineHistory', () => {
     expect(added).toHaveBeenCalledExactlyOnceWith('second');
   });
 
+  it.each([true, false])(
+    'replays saved inputs without deriving over later edits (source first: %s)',
+    (sourceFirst) => {
+      const e = new WtEngine();
+      const derive = vi.fn();
+      e.registerPlugin({
+        name: 'mirror',
+        init() {},
+        onDestroy() {},
+        deriveCommands(command) {
+          derive();
+          return command.type === CommandType.SetValue && command.path === 'source'
+            ? [{ type: CommandType.SetValue, path: 'copy', payload: command.payload }]
+            : [];
+        },
+      });
+      const inputs = sourceFirst
+        ? { source: { value: 1 }, copy: { value: 0 } }
+        : { copy: { value: 0 }, source: { value: 1 } };
+      e.compile({ ...inputs, other: { value: 0 }, total: { rule: 'source + copy + other' } });
+      const h = new EngineHistory(e);
+      h.attach();
+      const write = (path: string, payload: number) =>
+        e.dispatch({ type: CommandType.SetValue, path, payload });
+      write('source', 2);
+      expect(e.exportState().values.copy).toBe(2);
+      write('copy', 9);
+      const saved = e.exportState();
+      write('other', 1);
+      const edited = e.exportState();
+      derive.mockClear();
+      expect(h.undo()).toBe(true);
+      expect(e.exportState()).toEqual(saved);
+      expect(h.redo()).toBe(true);
+      expect(e.exportState()).toEqual(edited);
+      expect(derive).not.toHaveBeenCalled();
+      e.importState(saved);
+      expect(derive).toHaveBeenCalled();
+      e.destroy();
+    },
+  );
+
   it('rolls back schema, row bindings and validation when checkpoint replay throws', () => {
     const e = new WtEngine();
     const validation = new WtValidation(e);
     let reject = false;
-    e.registerPlugin({
-      name: 'reject-import',
-      init: () => {},
-      onDestroy: () => {},
-      deriveCommands: () => {
-        if (reject) throw new Error('Rejected import');
-        return [];
-      },
+    const check = 'CHECK_TOTAL';
+    e.registerFunction(check, { kind: ArityKind.Exact, count: 1 }, ([total]) => {
+      if (reject) throw new Error('Rejected import');
+      return total ?? null;
     });
     e.compile({
       rows: { collection: { itemSchema: { amount: { value: 1 } } } },
-      total: { rule: 'SUM(rows[*].amount)' },
+      total: { rule: `${check}(${FunctionName.Sum}(rows[*].amount))` },
     });
     const h = new EngineHistory(e);
     h.attach();

@@ -14,12 +14,15 @@ import { WtFieldType, WtValidationRule } from '../constants';
 import { NgWtField } from '../schema-transform';
 import { WtEngineService } from '../services/wt-engine.service';
 import { WtFieldRegistryService } from '../services/wt-field-registry.service';
+import { isTextInput } from '../services/wt-form-model';
 import { WtFormService, WtSignalField, WtSignalForm } from '../services/wt-form.service';
 import { WT_TEXT_RESOLVER } from '../services/wt-text-resolver';
 import { tryInjectOptional } from '../try-inject';
 import { WtComputedControlComponent } from './wt-computed-control.component';
 import { WtFieldShellComponent } from './wt-field-shell.component';
+import { WtNumberControlComponent } from './wt-number-control.component';
 import { WtTextControlComponent } from './wt-text-control.component';
+import { WtTextareaControlComponent } from './wt-textarea-control.component';
 
 /**
  * Renders a single WellTaut field by wrapping the resolved control renderer from
@@ -112,6 +115,17 @@ export class WtFieldComponent {
     }
     const type = field?.ui?.component ?? field?.type;
     const resolved = this.fieldRegistry?.get(type);
+    if (
+      (isTextInput(type) || isTextInput(field?.type)) &&
+      (resolved === undefined ||
+        resolved === WtTextControlComponent ||
+        resolved === WtTextareaControlComponent)
+    ) {
+      this.engineService.version();
+      if (this.engineService.getEngine()?.isDecimalInput(this.fieldName())) {
+        return WtNumberControlComponent;
+      }
+    }
     if (resolved) return resolved;
     return type === WtFieldType.Computed ? WtComputedControlComponent : WtTextControlComponent;
   });
@@ -180,16 +194,20 @@ export class WtFieldComponent {
 
   readonly inputType = computed(() => {
     const type = this.resolvedField()?.type;
-    if (type === WtFieldType.Number) return 'number';
-    if (type === WtFieldType.Email) return 'email';
-    if (type === WtFieldType.Date) return 'date';
-    return 'text';
+    if (type === WtFieldType.Email || type === WtFieldType.Date) return type;
+    return WtFieldType.Text;
   });
 
   readonly computedValue: Signal<EngineValue | undefined> = this.engineService.selectValue(() =>
     this.fieldName(),
   );
-  readonly isNumericComputed = computed(() => typeof this.computedValue() === 'number');
+  readonly isNumericComputed = computed(() => {
+    const value = this.computedValue();
+    if (typeof value !== 'string') return typeof value === 'number';
+    // The same text can change its Decimal tag on recompilation.
+    this.engineService.version();
+    return this.engineService.getEngine()?.isDecimalResult(this.fieldName()) === true;
+  });
   readonly numericComputedValue = computed<number | null>(() => {
     const value = this.computedValue();
     return typeof value === 'number' ? value : null;

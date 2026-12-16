@@ -6,7 +6,15 @@ declare const ruleBrand: unique symbol;
 declare const rebindBrand: unique symbol;
 declare const migrateBrand: unique symbol;
 declare const compileBrand: unique symbol;
+declare const restoreBrand: unique symbol;
+declare const attachBrand: unique symbol;
 
+export const ATTACH_RESTORED_PLUGINS: typeof attachBrand = Symbol.for(
+  'welltaut.adapter.attachPlugins.v1',
+) as typeof attachBrand;
+export const RESTORE_OWNED_STATE: typeof restoreBrand = Symbol.for(
+  'welltaut.adapter.restore.v1',
+) as typeof restoreBrand;
 export const COMPILE_WITH_EXTENSIONS: typeof compileBrand = Symbol.for(
   'welltaut.adapter.compile.v1',
 ) as typeof compileBrand;

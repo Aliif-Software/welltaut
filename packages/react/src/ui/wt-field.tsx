@@ -152,12 +152,13 @@ export function WtField({
     (draft: FieldDraft | undefined) => validation?.setDraft(path, draft),
     [validation, path],
   );
-  const exact = type === 'number' && decimalInput;
+  const numeric = type === 'number' || (decimalInput && (type === 'text' || type === 'textarea'));
+  const exact = numeric && decimalInput;
   const normalize = textResolver?.numericInput;
-  const integer = type === 'number' && uiField?.ui?.integer === true;
+  const integer = numeric && uiField?.ui?.integer === true;
   const draftOptions = useMemo<NumericDraftOptions | undefined>(
     () =>
-      type === 'number'
+      numeric
         ? {
             exact,
             integer,
@@ -167,18 +168,16 @@ export function WtField({
               : {}),
           }
         : undefined,
-    [type, exact, integer, rawEngine, uiField, normalize, path],
+    [numeric, exact, integer, rawEngine, uiField, normalize, path],
   );
   const subscribeToReset = useCallback(
     (listener: () => void) =>
-      type === 'number' && validation
-        ? subscribeNumericEditReset(validation, path, listener)
-        : () => {},
-    [type, validation, path],
+      numeric ? subscribeNumericEditReset(validation, path, listener) : () => {},
+    [numeric, validation, path],
   );
   const getResetRevision = useCallback(
-    () => (type === 'number' ? getNumericEditResetRevision(validation, path) : 0),
-    [type, validation, path],
+    () => (numeric ? getNumericEditResetRevision(validation, path) : 0),
+    [numeric, validation, path],
   );
   const draftResetRevision = useSyncExternalStore(
     subscribeToReset,
@@ -361,7 +360,7 @@ export function WtField({
     );
   }
 
-  if (type === 'textarea') {
+  if (type === 'textarea' && numeric === false) {
     const { disabled, readOnly, required: _required, ...textareaRest } = mergedRest;
     return (
       <WtTextareaField
@@ -436,12 +435,13 @@ export function WtField({
   return (
     <WtInputField
       {...common}
-      type={type}
+      type={numeric ? 'number' : type}
       {...(draftOptions ? { draftOptions, draftPath: path } : {})}
       showIncompleteDraftError={submitted}
       value={field.value}
       onValueChange={(value) => {
-        if (type !== 'number' || !Object.is(value, field.value)) field.setValue(value);
+        if (numeric && Object.is(value, field.value)) return;
+        field.setValue(value);
       }}
       rawDraft={rawDraft}
       draft={field.draft}

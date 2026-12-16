@@ -8,6 +8,7 @@ import {
   type ResetMode as ResetModeType,
 } from '../constants';
 import type { NestedCollectionRowBackup } from './collection-runtime';
+import { isDescendantPath } from './collection-template';
 import type { EngineStateBackup } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import {
@@ -724,10 +725,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       return;
     }
 
-    const dotPrefix = `${command.path}.`;
-    const bracketPrefix = `${command.path}[`;
-    const matchesSubtree = (path: string): boolean =>
-      path.startsWith(dotPrefix) || path.startsWith(bracketPrefix);
+    const matchesSubtree = (path: string): boolean => isDescendantPath(path, command.path);
 
     const snapshot = this.blackboard.snapshot();
     const pending = this.pendingChanges();

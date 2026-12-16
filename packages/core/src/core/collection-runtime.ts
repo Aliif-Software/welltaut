@@ -1,6 +1,12 @@
 import { ErrorCode } from '../constants';
-import type { DependencyGraph } from '../graph/dependency-graph';
-import { normalizeWildcardPath, ROW_FIELD_PATTERN, ROW_INDEX_PATTERN } from './collection-template';
+import { type DependencyGraph, wildcardPatternToRegex } from '../graph/dependency-graph';
+import {
+  compareWildcardPaths,
+  normalizeWildcardPath,
+  ROW_FIELD_PATTERN,
+  ROW_INDEX_PATTERN,
+  ROW_WILDCARD,
+} from './collection-template';
 import { WtProtocolError } from './errors';
 import type {
   AppendItemCommand,
@@ -11,7 +17,10 @@ import type {
   IBlackboard,
   RemoveItemCommand,
 } from './model';
-import { existingCollectionIndices as listCollectionIndices } from './state-io';
+import {
+  importedRowKeySequence,
+  existingCollectionIndices as listCollectionIndices,
+} from './state-io';
 import { setOwnProperty, type TransactionCoordinator } from './transaction';
 import type { CompiledField } from './visibility-runtime';
 
@@ -113,10 +122,15 @@ export function executeAppendCollectionItem(
   compiledFields: Map<string, CompiledField>,
   dependencyGraph: DependencyGraph,
   transactionCoordinator: TransactionCoordinator,
-  compileField: (path: string, field: WtField, initialValueOverride?: EngineValue) => void,
+  compileField: (
+    path: string,
+    field: WtField,
+    initializeValue: boolean,
+    initialValueOverride?: EngineValue,
+  ) => void,
   recomputeField: (path: string) => void,
   explicitIndex?: number,
-  useIncrementalWildcards: boolean = false,
+  options: { readonly useIncrementalWildcards?: boolean; readonly applyDefaults?: boolean } = {},
   onRowMaterialized?: (index: number) => void,
   wildcardConcretePaths?: ReadonlyMap<string, ReadonlySet<string>>,
   onPathInserted?: (path: string) => void,
@@ -161,11 +175,13 @@ export function executeAppendCollectionItem(
       field.collection === undefined && Object.hasOwn(overrides, fieldName)
         ? overrides[fieldName]
         : undefined;
-    compileField(path, field, initialOverride);
+    // Replay retains the declared default for future resets without staging a temporary value.
+    const initializeValue = initialOverride !== undefined || options.applyDefaults !== false;
+    compileField(path, field, initializeValue, initialOverride);
   }
 
   const newPaths = newFields.map((entry) => entry.path);
-  if (useIncrementalWildcards) {
+  if (options.useIncrementalWildcards) {
     for (const path of newPaths) {
       const wildcardPath = normalizeWildcardPath(path);
       dependencyGraph.addWildcardEdge(wildcardPath, path);
@@ -405,6 +421,18 @@ export class CollectionRowRegistry {
     return this.rows;
   }
 
+  /** A terminal wildcard enumerates rows, including those with no materialized fields. */
+  getRowKeys(collectionPattern: string): string[] {
+    if (collectionPattern.includes(ROW_WILDCARD) === false) {
+      return this.getRows(collectionPattern).map((row) => row.key);
+    }
+    const matcher = wildcardPatternToRegex(collectionPattern);
+    const paths = Array.from(this.rows.keys()).filter((path) => matcher.test(path));
+    return paths
+      .sort(compareWildcardPaths)
+      .flatMap((path) => this.getRows(path).map((row) => row.key));
+  }
+
   getRows(collectionPath: string): readonly CollectionRowEntry[] {
     const cached = this.cache.get(collectionPath);
     if (cached) return cached;
@@ -642,21 +670,7 @@ export class CollectionRowRegistry {
             `Duplicate imported rowKey "${entry.key}" in collection "${collectionPath}"`,
           );
         }
-        const match = entry.key.match(/#(\d+)$/);
-        if (match?.[1]) {
-          const seq = Number(match[1]);
-          if (
-            match[1].length > 16 ||
-            !Number.isSafeInteger(seq) ||
-            seq >= Number.MAX_SAFE_INTEGER
-          ) {
-            throw new WtProtocolError(
-              ErrorCode.InvalidCommand,
-              `Imported rowKey "${entry.key}" sequence exceeds safe integer range`,
-            );
-          }
-          maxSeq = Math.max(maxSeq, seq);
-        }
+        maxSeq = Math.max(maxSeq, importedRowKeySequence(entry.key));
         if (!validIndices.has(entry.index) || seenIndices.has(entry.index)) continue;
         rowMap.set(entry.key, entry.index);
         seenIndices.add(entry.index);

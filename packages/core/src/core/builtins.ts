@@ -224,17 +224,22 @@ export const sumDefinition: FunctionDefinition = {
   },
 };
 
+/** COUNT skips null scalars and null entries in each array argument. */
+export function countValues(args: readonly unknown[]): number {
+  let count = 0;
+  for (const arg of args) {
+    if (Array.isArray(arg)) {
+      for (const item of arg) if (item !== null) count++;
+    } else if (arg !== null) count++;
+  }
+  return count;
+}
+
 export const countDefinition: FunctionDefinition = {
   name: FunctionName.Count,
   mode: FunctionMode.Eager,
   arity: { kind: ArityKind.Variadic, min: 1 },
-  evaluate: (args) => {
-    let count = 0;
-    for (const arg of args) {
-      count += Array.isArray(arg) ? arg.length : 1;
-    }
-    return numericResult(count);
-  },
+  evaluate: (args) => numericResult(countValues(args)),
 };
 
 export const avgDefinition: FunctionDefinition = {
@@ -756,7 +761,6 @@ function recordRepeat(
   repeating: boolean,
 ): boolean {
   if (repeating) frame.variableRepeats += 1;
-  else frame.choices *= 2;
   if (
     frame.variableRepeats > MAX_MATCH_VARIABLE_REPEATS_PER_BRANCH ||
     frame.priorChoices + frame.choices > MAX_MATCH_CHOICE_PATHS ||
@@ -944,7 +948,7 @@ function isSafeRegexPattern(pattern: string): boolean {
       if (quant?.repeating && (closed.hasQuantifier || closed.hasAlternation)) return false;
       // Alternatives add paths, sequential groups multiply them. Count lookarounds too,
       // and include the skip path for an optional group.
-      const optional = quant?.variable && !quant.repeating;
+      const optional = quant?.variable === true && quant.repeating === false;
       parent.choices *= closed.priorChoices + closed.choices + (optional ? 1 : 0);
       if (parent.priorChoices + parent.choices > MAX_MATCH_CHOICE_PATHS) return false;
       parent.variableRepeats += Math.max(closed.peak, closed.variableRepeats);
@@ -953,11 +957,13 @@ function isSafeRegexPattern(pattern: string): boolean {
       parent.hasAlternation ||= closed.hasAlternation;
       const nullable =
         closed.isLookaround || closed.nullable || closed.priorNullable || Boolean(quant?.nullable);
-      if (quant?.variableRepeat) {
+      const optionalAtom =
+        optional && closed.isLookaround === false && closed.entryRepeats.length === 0;
+      if (quant?.variableRepeat || optionalAtom) {
         // Only a group containing exactly one parsed atom has the same overlap as that atom.
         const first = closed.entryBridges[0];
         const atom = first?.length === i - closed.contentStart ? first : '.';
-        if (!recordRepeat(parent, atom, nullable, true)) return false;
+        if (recordRepeat(parent, atom, nullable, quant.variableRepeat) === false) return false;
       } else {
         for (const entry of closed.entryRepeats) {
           if (conflictsWithActiveRepeats(parent, entry.atom, entry.bridges)) return false;
@@ -1037,6 +1043,8 @@ function isSafeRegexPattern(pattern: string): boolean {
     const quant = consumeQuantifierAfter(pattern, i + 1);
     if (quant?.tooLarge) return false;
     if (quant?.variable) {
+      // Optional groups already counted their skip path when the group closed.
+      if (quant.repeating === false) frame.choices *= 2;
       if (!recordRepeat(frame, atom, quant.nullable, quant.repeating)) return false;
     } else if (!quant?.nullable) {
       const advanced = advanceRepeatsAcross(frame.lastRepeats, frame.bridgedRepeats, [[atom]]);

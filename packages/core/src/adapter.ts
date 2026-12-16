@@ -1,14 +1,18 @@
 import {
+  ATTACH_RESTORED_PLUGINS,
   COMPILE_WITH_EXTENSIONS,
   HAS_RULE,
   MIGRATE_HISTORY,
   REBIND_HISTORY,
+  RESTORE_OWNED_STATE,
   SUBSCRIBE_DRAFTS,
   SUBSCRIBE_RESET,
 } from './adapter-internal';
+import type { WtEngine } from './core/engine';
 import type { EngineHistory, MigrationPolicy } from './core/history';
 import type {
   CompileOptions,
+  ExportedEngineState,
   IWtEngine,
   WtFunctionRegistration,
   WtPluginInput,
@@ -53,6 +57,16 @@ export function subscribeToEditReset(
 /** Check the live rule list without evaluating the field or cloning the schema. */
 export function hasValidationRule(validation: WtValidation, path: string, name: string): boolean {
   return validation[HAS_RULE](path, name);
+}
+
+/** Restore inputs and keys after compiling the owner's exact runtime declarations. */
+export function restoreOwnedState(engine: WtEngine, state: ExportedEngineState): void {
+  engine[RESTORE_OWNED_STATE](state);
+}
+
+/** Attach plugins when an owner becomes active, replaying the current schema once. */
+export function attachRestoredPlugins(engine: WtEngine, plugins: readonly WtPluginInput[]): void {
+  engine[ATTACH_RESTORED_PLUGINS](plugins);
 }
 
 /**

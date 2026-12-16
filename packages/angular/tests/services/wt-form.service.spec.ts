@@ -1,9 +1,14 @@
 import '@angular/compiler';
 import { DestroyRef, computed } from '@angular/core';
-import { HiddenValueBehavior, PrecisionMode, ValidationRuleName } from '@welltaut/core';
+import {
+  HiddenValueBehavior,
+  InvalidNumericDraftMessage,
+  PrecisionMode,
+  ValidationRuleName,
+} from '@welltaut/core';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
-import { WtFieldType } from '../../src/constants';
+import { WtDraftErrorKind, WtFieldType } from '../../src/constants';
 import { NgWtSchema } from '../../src/schema-transform';
 import { WtEngineService } from '../../src/services/wt-engine.service';
 import { WtFormService, provideWtForm } from '../../src/services/wt-form.service';
@@ -11,6 +16,61 @@ import { createFormScope } from '../helpers/form-scope';
 import { createTestInjector } from '../helpers/test-injector';
 
 describe('WtFormService (Angular Signal Forms)', () => {
+  it('shows a dirty invalid draft before required and waits for blur on incomplete edits', () => {
+    const scope = createFormScope();
+    const { engineService, formService } = scope;
+    try {
+      formService.createForm({
+        version: '1',
+        fields: {
+          amount: {
+            type: WtFieldType.Number,
+            precision: PrecisionMode.Decimal,
+            value: null,
+            validations: [{ rule: ValidationRuleName.Required, message: 'Amount required' }],
+          },
+        },
+      });
+      const state = scope.requireField('amount')();
+      const errors = computed(() => formService.getErrors('amount').map(({ kind }) => kind));
+      engineService.setDraft('amount', { text: 'abc', message: InvalidNumericDraftMessage });
+      expect(formService.hasError('amount')).toBe(false);
+      expect(errors()).toEqual([ValidationRuleName.Required]);
+      state.markAsDirty();
+      expect(formService.hasError('amount')).toBe(true);
+      expect(errors()).toEqual([WtDraftErrorKind, ValidationRuleName.Required]);
+      engineService.setDraft('amount', { text: '1e', message: InvalidNumericDraftMessage });
+      expect(errors()).toEqual([ValidationRuleName.Required]);
+      state.markAsTouched();
+      expect(errors()).toEqual([WtDraftErrorKind, ValidationRuleName.Required]);
+    } finally {
+      scope.destroy();
+    }
+  });
+
+  it('reacts to dirty draft text changes when the message and committed value stay the same', () => {
+    const scope = createFormScope();
+    const { engineService, formService } = scope;
+    try {
+      formService.createForm({
+        version: '1',
+        fields: { quantity: { type: WtFieldType.Number, value: 2 } },
+      });
+      const hasError = computed(() => formService.hasError('quantity'));
+      scope.requireField('quantity')().markAsDirty();
+      engineService.setDraft('quantity', { text: '-', message: InvalidNumericDraftMessage });
+      expect(hasError()).toBe(false);
+      engineService.setDraft('quantity', { text: 'abc', message: InvalidNumericDraftMessage });
+      expect(hasError()).toBe(true);
+      expect(formService.getErrors('quantity')[0]?.message).toBe(InvalidNumericDraftMessage);
+      engineService.setDraft('quantity', { text: '1e', message: InvalidNumericDraftMessage });
+      expect(hasError()).toBe(false);
+      expect(engineService.getValidationStatus()?.ready).toBe(false);
+    } finally {
+      scope.destroy();
+    }
+  });
+
   it('validates missing inputs as undefined and commits explicit writes matching the display', () => {
     const scope = createFormScope();
     const { engineService, formService } = scope;
@@ -439,6 +499,29 @@ describe('WtFormService (Angular Signal Forms)', () => {
     expect(discountField().valid()).toBe(true);
 
     scope.destroy();
+  });
+
+  it('rechecks the readonly policy when the field type changes at the same path', () => {
+    const scope = createFormScope();
+    const { formService } = scope;
+    const text: NgWtSchema = {
+      version: '1',
+      fields: { field: { type: WtFieldType.Text, value: 'x' } },
+    };
+    try {
+      formService.setReadonly(true);
+      formService.createForm(text);
+      expect(scope.requireField('field')().disabled()).toBe(false);
+      formService.createForm({
+        version: '2',
+        fields: { field: { type: WtFieldType.Checkbox, value: true } },
+      });
+      expect(scope.requireField('field')().disabled()).toBe(true);
+      scope.engineService.compile(text);
+      expect(scope.requireField('field')().disabled()).toBe(false);
+    } finally {
+      scope.destroy();
+    }
   });
 
   it('should track readonly and disabled state on Signal Form fields', () => {

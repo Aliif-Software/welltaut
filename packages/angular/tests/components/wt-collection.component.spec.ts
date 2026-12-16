@@ -116,6 +116,33 @@ describe('WtCollectionComponent', () => {
     },
   };
 
+  it('blocks every row mutation while the form is readonly or disabled', () => {
+    const harness = createCollectionTestHarness(inlineSchema, 'items');
+    const { component, formService, engineService } = harness;
+    try {
+      component.addItem();
+      const row = component.items()[0];
+      if (row === undefined) throw new Error('Expected an initial row');
+      const original = engineService.exportState();
+      for (const mode of ['setReadonly', 'setDisabled'] as const) {
+        formService[mode](true);
+        component.addItem();
+        expect(engineService.exportState()).toEqual(original);
+        component.removeItem(row.engineIndex);
+        expect(engineService.exportState()).toEqual(original);
+        component.removeByKey(row.key);
+        expect(engineService.exportState()).toEqual(original);
+        component.clearAll();
+        expect(engineService.exportState()).toEqual(original);
+        formService[mode](false);
+      }
+      component.clearAll();
+      expect(component.items()).toEqual([]);
+    } finally {
+      harness.destroy();
+    }
+  });
+
   it('should extract itemFieldKeys, getItemField, and build canonical item field paths', () => {
     const harness = createCollectionTestHarness(inlineSchema, 'items');
 
@@ -243,6 +270,7 @@ describe('WtCollectionComponent', () => {
     expect(buttonTags.length).toBeGreaterThanOrEqual(5);
     for (const tag of buttonTags) {
       expect(tag).toContain('type="button"');
+      if (tag.includes('-item')) expect(tag).toContain('[disabled]="mutationDisabled()"');
     }
     expect(source).toContain('data-wt-action="add-item"');
     expect(source).toContain('data-wt-action="add-first-item"');

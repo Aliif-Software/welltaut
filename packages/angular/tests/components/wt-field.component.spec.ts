@@ -12,6 +12,7 @@ import {
   CommandType,
   EngineHistory,
   HiddenValueBehavior,
+  InvalidNumericDraftMessage,
   PrecisionMode,
   ValidationRuleName,
   type ValidationSummary,
@@ -156,13 +157,39 @@ describe('WtFieldComponent', () => {
 
     harness.fieldNameSignal.set('quantity');
     harness.fieldSignal.set(sampleSchema.fields['quantity']);
-    expect(harness.component.inputType()).toBe('number');
+    expect(harness.component.inputType()).toBe(WtFieldType.Text);
 
     harness.fieldNameSignal.set('invoiceDate');
     harness.fieldSignal.set(sampleSchema.fields['invoiceDate']);
     expect(harness.component.inputType()).toBe('date');
 
     harness.destroy();
+  });
+
+  it('distinguishes Decimal results from identical computed text after recompilation', () => {
+    const harness = createFieldTestHarness(
+      {
+        version: '1',
+        fields: {
+          amount: { type: WtFieldType.Number, value: '11.5', precision: PrecisionMode.Decimal },
+          total: { type: WtFieldType.Computed, rule: 'amount + 1' },
+        },
+      },
+      'total',
+    );
+    try {
+      expect(harness.component.computedValue()).toBe('12.5');
+      expect(harness.component.isNumericComputed()).toBe(true);
+      expect(harness.component.numericComputedValue()).toBeNull();
+      harness.engineService.compile({
+        version: '2',
+        fields: { total: { type: WtFieldType.Computed, rule: '"12.5"' } },
+      });
+      expect(harness.component.computedValue()).toBe('12.5');
+      expect(harness.component.isNumericComputed()).toBe(false);
+    } finally {
+      harness.destroy();
+    }
   });
 
   it('should distinguish numeric vs non-numeric computed fields via isNumericComputed()', () => {
@@ -234,6 +261,52 @@ describe('WtFieldComponent', () => {
     expect(harness.component.isReadonly()).toBe(true);
 
     harness.destroy();
+  });
+
+  it('reactively resolves group and collection titles with schema and path fallbacks', () => {
+    const localize = signal(false);
+    const label = vi.fn((path: string, field: NgWtField) =>
+      localize() ? `${path} (${field.type})` : undefined,
+    );
+    const scope = createFormScope([{ provide: WT_TEXT_RESOLVER, useValue: { label } }]);
+    const injector = createChildInjector(scope.injector, [
+      { provide: WtFormService, useValue: scope.formService },
+    ]);
+    const schema: NgWtSchema = {
+      version: '1',
+      fields: {
+        order: {
+          type: WtFieldType.Object,
+          ui: { label: 'Order details' },
+          fields: {
+            items: {
+              type: WtFieldType.Collection,
+              collection: { itemSchema: { version: '1', fields: {} } },
+            },
+          },
+        },
+      },
+    };
+    try {
+      scope.formService.createForm(schema);
+      const node = runInInjectionContext(injector, () => new WtNodeComponent());
+      const path = signal('order');
+      Object.assign(node, { path });
+      expect(node.resolvedLabel()).toBe('Order details');
+      localize.set(true);
+      expect(node.resolvedLabel()).toBe(`order (${WtFieldType.Object})`);
+      expect(label).toHaveBeenLastCalledWith('order', node.resolvedField());
+      path.set('order.items');
+      expect(node.resolvedLabel()).toBe(`order.items (${WtFieldType.Collection})`);
+      expect(label).toHaveBeenLastCalledWith('order.items', node.resolvedField());
+      localize.set(false);
+      expect(node.resolvedLabel()).toBe('order.items');
+      label.mockReturnValueOnce('');
+      localize.set(true);
+      expect(node.resolvedLabel()).toBe('');
+    } finally {
+      scope.destroy();
+    }
   });
 
   it('should resolve strongly-typed built-in control renderers from WtFieldRegistryService and dispatch WtNodeComponent by level and type', () => {
@@ -318,6 +391,97 @@ describe('WtFieldComponent', () => {
     formComp.ngOnDestroy();
 
     harness.destroy();
+  });
+
+  it.each([WtFieldType.Text, WtFieldType.Textarea])(
+    'clears a Decimal %s signal to null and blocks submission of incomplete edits',
+    async (type) => {
+      const schema: NgWtSchema = {
+        version: '1',
+        fields: { amount: { type, precision: PrecisionMode.Decimal, value: '12' } },
+      };
+      const harness = createFieldTestHarness(schema, 'amount');
+      const { childInjector, engineService, formService, component } = harness;
+      const form = runInInjectionContext(childInjector, () => new WtFormComponent());
+      Object.assign(form, { schema: signal(schema) });
+      const submitted = vi.fn();
+      const invalid = vi.fn();
+      form.submitted.subscribe(submitted);
+      form.invalidSubmit.subscribe(invalid);
+      try {
+        form.ngOnInit();
+        const field = formService.getField('amount');
+        if (field === null) throw new Error('Expected amount');
+        expect(formService.getStringField('amount')).toBeNull();
+        field().value.set('');
+        expect(engineService.getValue('amount')).toBeNull();
+        await form.onSubmit();
+        expect(submitted).toHaveBeenCalledWith({ amount: null });
+
+        field().value.set('12');
+        const changed = vi.fn();
+        form.valueChange.subscribe(changed);
+        field().value.set('-');
+        expect(engineService.getValue('amount')).toBe('12');
+        expect(changed).not.toHaveBeenCalled();
+        expect(engineService.selectFieldSlice('amount')().draft?.text).toBe('-');
+        expect(formService.status()).toBe('INVALID');
+        await form.onSubmit();
+        expect(invalid).toHaveBeenCalledOnce();
+        expect(submitted).toHaveBeenCalledOnce();
+
+        expect(component.activeRenderer()).toBe(WtNumberControlComponent);
+        const control = runInInjectionContext(childInjector, () => new WtNumberControlComponent());
+        Object.assign(control, {
+          fieldName: signal('amount'),
+          field: signal(schema.fields['amount']),
+        });
+        expect(control.editor.text()).toBe('-');
+        control.editor.input('12.00');
+        expect(control.editor.text()).toBe('12.00');
+        expect(formService.status()).toBe('VALID');
+        await form.onSubmit();
+        expect(submitted).toHaveBeenLastCalledWith({ amount: '12' });
+        const statuses: string[] = [];
+        form.statusChange.subscribe((status) => statuses.push(status));
+        formService.setFieldValue('amount', '1e');
+        expect(formService.status()).toBe('INVALID');
+        formService.setFieldValue('amount', '12');
+        await Promise.resolve();
+        expect(statuses).toEqual(['INVALID', 'VALID']);
+        expect(changed).not.toHaveBeenCalled();
+        formService.setFieldValue('amount', '');
+        expect(engineService.getValue('amount')).toBeNull();
+        expect(formService.status()).toBe('VALID');
+      } finally {
+        form.ngOnDestroy();
+        harness.destroy();
+      }
+    },
+  );
+
+  it('shows the numeric draft message before required on the first invalid keystroke', () => {
+    const amount: NgWtField = {
+      type: WtFieldType.Number,
+      value: null,
+      validations: [{ rule: ValidationRuleName.Required, message: 'Required' }],
+    };
+    const harness = createFieldTestHarness({ version: '1', fields: { amount } }, 'amount');
+    try {
+      const control = runInInjectionContext(
+        harness.childInjector,
+        () => new WtNumberControlComponent(),
+      );
+      Object.assign(control, { fieldName: signal('amount'), field: signal(amount) });
+      const event = new Event('input');
+      Object.defineProperty(event, 'target', { value: { value: 'abc' } });
+      control.onDraft(event);
+      expect(harness.formService.getField('amount')?.().touched()).toBe(false);
+      expect(harness.formService.hasError('amount')).toBe(true);
+      expect(harness.component.getErrorMessage()).toBe(InvalidNumericDraftMessage);
+    } finally {
+      harness.destroy();
+    }
   });
 
   it('blocks eventless submit and restores a same-value decimal edit after import', async () => {
@@ -455,6 +619,111 @@ describe('WtFieldComponent', () => {
     } finally {
       history.detach();
       harness.destroy();
+    }
+  });
+
+  it('reads the replacement host inputs when a form remounts on the same injector', async () => {
+    const scope = createFormScope();
+    const mount = () => {
+      const form = runInInjectionContext(scope.injector, () => new WtFormComponent());
+      Object.assign(form, { schema: signal(sampleSchema) });
+      form.ngOnInit();
+      return form;
+    };
+    const first = mount();
+    const service = first.formServiceRef;
+    const disabled = signal(true);
+    const readonly = signal(true);
+    service.bindHostInputs({ disabled, readonly });
+    expect(service.status()).toBe('DISABLED');
+    expect(service.getField('customerName')?.().readonly()).toBe(true);
+    first.ngOnDestroy();
+    const next = mount();
+    try {
+      expect(next.formServiceRef).toBe(service);
+      expect(service.status()).toBe('VALID');
+      expect(service.getField('customerName')?.().disabled()).toBe(false);
+      expect(service.getField('customerName')?.().readonly()).toBe(false);
+      const submitted = vi.fn();
+      next.submitted.subscribe(submitted);
+      await next.onSubmit();
+      expect(submitted).toHaveBeenCalledOnce();
+    } finally {
+      next.ngOnDestroy();
+      scope.destroy();
+    }
+  });
+
+  it('publishes status with the committed model and a single value per direct compile', () => {
+    const scope = createFormScope();
+    const form = runInInjectionContext(scope.injector, () => new WtFormComponent());
+    const schema = (value: string): NgWtSchema => ({
+      version: '1',
+      fields: {
+        code: {
+          type: WtFieldType.Text,
+          value,
+          validations: [{ rule: ValidationRuleName.Required, message: 'Missing' }],
+        },
+      },
+    });
+    Object.assign(form, { schema: signal(schema('')) });
+    const status = vi.fn();
+    const values = vi.fn();
+    form.statusChange.subscribe((next) =>
+      status(next, form.formServiceRef.value()['code'], form.engine.getValue('code')),
+    );
+    form.valueChange.subscribe(values);
+    try {
+      form.ngOnInit();
+      form.formServiceRef.setFieldValue('code', 'A');
+      expect(status).toHaveBeenLastCalledWith('VALID', 'A', 'A');
+      form.engine.setValue('code', '');
+      expect(status).toHaveBeenLastCalledWith('INVALID', '', '');
+      values.mockClear();
+      form.engine.compile(schema('B'));
+      expect(values).toHaveBeenCalledExactlyOnceWith({ code: 'B' });
+      expect(status).toHaveBeenLastCalledWith('VALID', 'B', 'B');
+      values.mockClear();
+      form.engine.compile(schema(''), { engineOptions: { logger: {} } });
+      expect(values).toHaveBeenCalledExactlyOnceWith({ code: '' });
+      expect(status).toHaveBeenLastCalledWith('INVALID', '', '');
+    } finally {
+      form.ngOnDestroy();
+      scope.destroy();
+    }
+  });
+
+  it('publishes the new model when a compile cancels a pending check', async () => {
+    const scope = createFormScope();
+    const form = runInInjectionContext(scope.injector, () => new WtFormComponent());
+    Object.assign(form, { schema: signal(sampleSchema) });
+    const status = vi.fn();
+    form.statusChange.subscribe((next) =>
+      status(
+        next,
+        form.formServiceRef.value()['customerName'],
+        form.engine.getValue('customerName'),
+      ),
+    );
+    try {
+      form.ngOnInit();
+      const validation = form.engine.getValidation();
+      if (validation === null) throw new Error('Expected validation');
+      const checks = new AsyncValidationService(validation, { debounceMs: 0 });
+      checks.registerAsyncValidator('customerName', async ({ path }) => ({ path, valid: true }));
+      const check = checks.validateAsync('customerName', 'Acme');
+      expect(status).toHaveBeenLastCalledWith('PENDING', 'Acme', 'Acme');
+      form.engine.compile({
+        version: '2',
+        fields: { customerName: { type: WtFieldType.Text, value: 'New' } },
+      });
+      await check;
+      expect(status).toHaveBeenLastCalledWith('VALID', 'New', 'New');
+      expect(status).toHaveBeenCalledTimes(2);
+    } finally {
+      form.ngOnDestroy();
+      scope.destroy();
     }
   });
 

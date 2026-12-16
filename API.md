@@ -113,6 +113,9 @@ interface FunctionRegistrationOptions {
 - `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, row-index and root `$parent.*` scope, and cycles.
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
 - `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
+  Newly created rows keep defaults available for a later reset. Omitted inputs with no
+  previous value produce no `DELETE` command or `deletedPaths` entry. Omitting a stored
+  input still deletes its value.
 - An existing row key can identify a partially declared row. Import fills missing template fields and keeps existing metadata patches. Calculations, visibility and validation use the restored siblings before falling back to root fields. A new dependency cycle rolls back the import.
 
 ### `Evaluator` and `PrecisionPolicy`
@@ -239,7 +242,13 @@ Validation rule forms:
 - `getValidationSummary()` awaits pending async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`.
 - Use `withValidationSummary(consume)` for submit handlers. It waits for pending validators, then calls
   `consume` in the same turn it reads the summary so a queued edit cannot invalidate the submit decision.
-- `AsyncValidationSource` implements `waitForPending()`, `getResolvedResults()`, and an optional `destroy?(): void` teardown hook invoked by `WtValidation.destroy()`.
+- `AsyncValidationSource` implements `waitForPending()`, `getResolvedResults()`, and an optional
+  `destroy?(): void` hook. Replacing or clearing the source and disposing `WtValidation`
+  call this hook. A teardown exception goes to the engine logger. Subscribers still
+  receive the replacement results and status.
+- Compilation cancels earlier checks before calling compile listeners. Checks started by
+  those listeners belong to the new schema. An exception from a current validator fails
+  validation regardless of its message.
 
 ### `SchemaTransform` & `AuthoringSchema`
 
@@ -254,6 +263,13 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 - `WtEngine.compile()` also accepts an `AuthoringSchema` directly and records its `version` for `getSchemaVersion()` and `exportState()`.
 - Parser number literals support decimal and scientific notation (`1e6`, `1E-3`, `2.5e+4`) and reject malformed exponents (`1e`, `1e+`, `1e2.5`).
 - Removing a parent collection row recursively deletes all materialized descendant fields and nested row keys with atomic rollback.
+- `items[*]` returns the stable row keys in numeric index order. `COUNT(items[*])` counts
+  every row, including rows with an empty item template. `COUNT(items[*].price)` counts
+  non-null prices. Nested wildcards such as `orders[*].items[*]` flatten in parent index
+  order, then child index order.
+- An exact field named `val[0]` takes precedence over indexing the array `val`, even when
+  the field has no value. A subtree reset, validation or rename of `rates` leaves literal
+  keys such as `rates[USD].amount`, `rates[01].amount` and `rates[0]` alone.
 - Errored collection items propagate `EvalError` (with `dependencyPath` and `dependencyChain`) through wildcard aggregates such as `SUM(items[*].lineTotal)`.
 - Nested object fields inside collection item schemas flatten into dotted paths, and collections can nest inside collection item schemas with normalized wildcards.
 - Use `$index` or `$item.index` for the current row and a bare field name for a sibling.
@@ -296,6 +312,11 @@ function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintRe
 - Emits `SchemaLintCode.NonDecimalRound` when `ROUND(...)` runs in Standard precision, including on
   fields that explicitly opt out of Decimal promotion.
 - Emits `SchemaLintCode.RedundantFieldValue` warnings when a field defines both `value` and `rule`, and `SchemaLintCode.InvalidCollectionField` errors when a `collection` field defines `value` or `rule`.
+- Reports `SchemaLintCode.InvalidGroupField` for a group with a value or rule and
+  `SchemaLintCode.ForbiddenProtoSegment` for a path containing a forbidden `__proto__` segment.
+- Decimal rounding diagnostics follow the callbacks in `options.registry`. Built-in
+  `CONTAINS` and `IS_NULL` can inspect exact fractions. A custom callback receives
+  materialized arguments even when it shares a built-in name.
 - When `options.registry` is omitted, resolves functions against `FunctionRegistry.createWithBuiltins()` and does not see custom engine functions.
 
 ```typescript
@@ -334,7 +355,9 @@ For example, undoing a row deletion restores its patched calculation, validation
 precision, defaults and added fields. Redo removes those fields along with the row. Manual
 `checkpoint()` calls capture the same information.
 
-Undo and redo restore the declarations, row keys and inputs in one transaction. They recompute
+Undo and redo restore the declarations, row keys and inputs in one transaction. They skip
+`deriveCommands` because saved inputs already contain the results of plugin writes and
+later edits. Public `importState()` still runs derivations. Undo and redo recompute
 outputs and visibility and clear drafts and pending validation on success. A failed restore leaves
 the engine and both stacks intact. A migration to a new schema uses its compiled declarations.
 A value-only transform on the same compilation keeps each checkpoint's runtime declarations.
@@ -355,6 +378,9 @@ starts fresh history and can be undone to the state just after recompilation.
 A snapshot with standalone indexed fields and no collection rows includes `rowKeys: {}`.
 This preserves the absence of row identities. Older snapshots that omit `rowKeys` still
 allow Core to infer rows from a flat schema.
+An explicitly declared collection such as `orders[0].items` can restore its own rows
+without an `orders` template. A key with sequence `Number.MAX_SAFE_INTEGER` can be
+restored. The next append fails if the sequence is exhausted.
 To restore dynamic fields on a fresh engine, compile the same declarations before importing.
 
 ```typescript
@@ -435,10 +461,17 @@ as a type from the same subpath.
 | `subscribeToDraftChanges(validation, listener)` | Delivers a `FieldDraftChange` for edits and committed resets. Returns an unsubscribe function. |
 | `subscribeToEditReset(validation, path, listener)` | Clears local editor formatting on a committed reset of that path. Returns an unsubscribe function. |
 | `hasValidationRule(validation, path, name)` | Returns a boolean for the live trimmed rule name without running validation. |
+| `restoreOwnedState(engine, state)` | Restores saved inputs and keys on a `WtEngine` compiled with the exact runtime schema. Skips plugin derivations and preserves sparse declarations. |
+| `attachRestoredPlugins(engine, plugins)` | Initializes plugins on an owned `WtEngine`. If already compiled, only the new plugins receive the current schema through `onCompile`. |
 | `rebindOwnedHistory(history, next, mode)` | Transfers subscriptions to the next `IWtEngine`. Use `'restore'` only after restoring identical runtime declarations and state, including row keys. Use `'replace'` to start fresh. |
 | `migrateHistoryToEngine(history, policy, recompile)` | Applies a `MigrationPolicy` to checkpoints across a synchronous callback that returns the compiled `IWtEngine`. Both history helpers return `void`. |
 
-Pass validators as `[name, callback]` pairs. Core trims the names and installs the last
+Draft and reset subscriptions on a disposed `WtValidation` return an inert unsubscribe
+function. Unknown history rebind modes throw `WtProtocolError` with `ErrorCode.InvalidCommand`.
+
+`compileWithExtensions` checks transaction state, validates declarations and normalizes
+Decimal defaults before creating plugins. Pass validators as `[name, callback]` pairs.
+Core trims the names and installs the last
 callback for each name before compile listeners run. A failed compile leaves validators
 unchanged and disposes each plugin initialized for that attempt. Use plugin factories
 when retrying a compile that allocates resources.
@@ -638,7 +671,8 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   Each branch allows up to three variable repetitions with a maximum above one and up to
   256 combinations of optional atoms or groups and grouped alternatives, including lookarounds.
   Adjacent variable atoms, including `?` and `{0,1}`, must be disjoint even across nullable
-  separators. For example, `a+b?a+` is rejected and `[a-z]+[0-9]+` is allowed.
+  separators. Grouping an optional atom keeps this check. Patterns such as `a+b?a+`,
+  `(a)?a+` and `a+(a)?` are rejected. `[a-z]+[0-9]+` is allowed.
   The module caches up to 256 compiled expressions or rejections. See [the matching limits](SECURITY.md).
 - Standard numbers use positive zero in defaults, writes, imports and calculations, including
   nested array elements. JSON round trips preserve that sign.
@@ -660,6 +694,9 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   expression. Explicit rounding converts the fraction at the requested scale. An unrounded
   fraction converts at the configured division scale at the expression or JavaScript function
   boundary. The linter reports division outside explicit rounding in declared decimal rules.
+- If a positive integer power of a fractional Decimal would exceed `maxScale`, `POWER`
+  keeps a reduced fraction until rounding or conversion. The numerator, denominator and
+  exponent remain bounded. With default limits, `ROUND(POWER(0.1, 37), 2)` returns `'0'`.
 - A raw `WtSchema` field can declare `precision: PrecisionMode.Decimal` on a decimal input.
   The authoring transform marks number fields for `defaultPrecision`. An explicit
   `PrecisionMode.Standard` opts a field out. Use `canonicalDecimal()` to parse an ASCII value
@@ -759,6 +796,7 @@ class WtFormService {
   createForm(schema: NgWtSchema): WtSignalForm;
   getForm(): WtSignalForm | null;
   getField(canonicalPath: string): WtSignalField | null;
+  setFieldValue(canonicalPath: string, value: WtFormValue): void;
   getStringField(canonicalPath: string): Field<string, string> | null;
   getNumberField(canonicalPath: string): Field<number | null, string> | null;
   getBooleanField(canonicalPath: string): Field<boolean, string> | null;
@@ -772,7 +810,27 @@ class WtFormService {
 }
 ```
 
-`WtFormService` reads `WtEngineService.getCachedSchema()` to avoid deep-cloning the core schema on keystrokes and validation passes, and evaluates `validateFieldValue()` at most once per field across multiple expression or custom rules.
+`WtFormService` reads `WtEngineService.getCachedSchema()` and calls `validateField()` at most
+once per field across expression and custom rules. Decimal text and textarea fields use the numeric
+editor. Clearing one commits `null` and incomplete text blocks submission. Use `getField()`
+or `createWtNumericEditor()` for these nullable fields. `getStringField()` returns `null`.
+Use `setFieldValue()` to correct a draft by explicitly writing the current committed value.
+Direct signal assignments can skip equal values.
+
+On a dirty number control, an invalid draft such as `abc` takes precedence over a required
+error. An incomplete edit such as `1e` shows its draft error once touched. Both block
+submission. `WtFieldComponent.inputType()` reports `'text'` for number controls.
+`isNumericComputed()` recognizes Decimal results by the engine's type information.
+Read the exact string with `computedValue()`. `numericComputedValue()` returns `null`
+for strings.
+
+`WtNodeComponent` calls `WT_TEXT_RESOLVER.label(path, field)` for groups and collections
+when provided. A missing translation falls back to `field.ui.label`, then to the path
+for an unlabeled collection.
+
+The form publishes status after synchronizing committed edits. Pending and disabled
+changes remain observable. Collection actions honor the effective readonly and disabled
+settings, including changes made through the service.
 Visibility failures immediately set `hasError(path)` and appear as `wtEval` in
 `getErrors(path)`. Only editable fields supply a `fieldTree`. A successful visibility
 evaluation clears the diagnostic even when the result is `false`.
@@ -871,7 +929,14 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - Each successful `compile()` advances `useEngineVersion()` once on the same engine, regardless of the number of mounted fields and subscribers.
 - Prop-driven `options.validators` updates and imperative `api.registerValidator()` apply in place by normalized trimmed name without recompiling or losing user edits, undo history, collection row keys, or runtime `PATCH_METADATA` rules. Omitting a validator key does not unregister it. Validation subscribers are notified only when observable `ValidationResult` entries change. Memoize prop validator callbacks when mixing them with imperative `registerValidator()` on the same key. On `engineOptions` replacement, changed prop validators are staged on the candidate engine until compilation succeeds.
 - Direct registrations on raw `wt.engine` or `wt.validation` bypass the adapter extension registry and are not replayed across engine replacement or `<Activity>` restoration.
-- `useWtEngine()` initializes its owned `WtEngine` and `WtValidation` synchronously on first render and SSR, manages store subscriptions and microtask-deferred unmount teardown via `useSyncExternalStore`, and synchronizes subsequent `schema`, `options`, and `engineOptions` prop updates and superseded-engine disposal in a commit-phase `useEffect` (keeping render pure across `<StrictMode>` and React 19 `<Activity mode="hidden">`).
+- `useWtEngine()` makes the initial schema readable during render and SSR. Initial plugin
+  factories and `init` run on the first visible layout commit. A hidden Activity that
+  never becomes visible acquires no plugin resources. After a hide, the owner restores
+  the exact declarations and inputs before the next visible render and layout effects.
+- After an engine replacement, calling `compile` or registration methods on a stale API
+  object throws `WtProtocolError` with `ErrorCode.InvalidCommand`.
+- Decimal text and textarea fields use the numeric draft editor. Clearing the input commits `null`.
+  An incomplete edit blocks submission until corrected or discarded.
 - `useWtEngine()` handles structural `schema` prop swaps and changes to compilation or engine options while preserving user edits across structurally identical inline object literals. Declarative `schema` prop changes are diffed against the last observed prop rather than the active schema, so unchanged or structurally equivalent `schema` props do not override an imperatively compiled schema (including across `engineOptions` replacement), while a genuinely changed declarative `schema` prop replaces it.
 - `<WtField>` supports `text`, `number`, `email`, `date`, `checkbox`, `select`, `radio`, `textarea`, and `computed` controls, and renders rule-bearing fields as read-only `<output>` elements.
 - `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`).

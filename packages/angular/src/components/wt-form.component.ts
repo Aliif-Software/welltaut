@@ -86,6 +86,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
   private lastEmittedStatus: WtFormStatus | undefined;
   private unsubModelSync: (() => void) | null = null;
   private observedValidation: WtValidation | null = null;
+  private observedSchemaRevision: number | undefined;
   private unsubStatus: (() => void) | null = null;
   private submitting = false;
   private destroyed = false;
@@ -140,6 +141,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
 
   private observeValidationStatus(): void {
     const validation = this.engineService.getValidation();
+    this.observedSchemaRevision = this.engineService.getEngine()?.getSchemaRevision();
     if (validation === this.observedValidation) return;
     this.unsubStatus?.();
     this.observedValidation = validation;
@@ -149,6 +151,23 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
         // teardown of an old engine and let in-progress model sync emit at the end.
         if (validation !== this.engineService.getValidation() || this.formService.isSyncingModel())
           return;
+        const engine = this.engineService.getEngine();
+        // A recompile can settle pending validation before the service publishes its new model.
+        if (engine?.getSchemaRevision() !== this.observedSchemaRevision) return;
+        if (engine?.isEmitting()) {
+          // Core validates before publishing the committed values. Model sync emits
+          // synchronously for value edits. A silent commit can still clear a draft.
+          const version = this.engineService.version();
+          queueMicrotask(() => {
+            if (
+              validation === this.observedValidation &&
+              version === this.engineService.version()
+            ) {
+              this.emitFormChanges();
+            }
+          });
+          return;
+        }
         this.emitFormChanges();
       }) ?? null;
   }

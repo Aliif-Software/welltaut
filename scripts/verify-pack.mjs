@@ -78,13 +78,24 @@ function checkAdapter(core, adapter) {
   if (events.join() !== 'edit,reset,editor') throw new Error('Incorrect adapter draft events');
   const next = new core.WtEngine();
   next.compile(schema);
-  next.importState(engine.exportState());
+  adapter.restoreOwnedState(next, engine.exportState());
+  if (next.exportState().values.amount !== 2) throw new Error('Adapter state restoration failed');
+  let restoredAmount;
+  let disposed = 0;
+  adapter.attachRestoredPlugins(next, [{
+    name: 'observe',
+    init() {},
+    onCompile(_, view) { restoredAmount = view.getValue('amount')?.value; },
+    onDestroy() { disposed++; },
+  }]);
+  if (restoredAmount !== 2) throw new Error('Adapter plugin restoration failed');
   adapter.rebindOwnedHistory(history, next, 'restore');
   if (!history.undo() || next.exportState().values.amount !== 1) throw new Error('History rebind failed');
   adapter.migrateHistoryToEngine(history, { kind: core.MigrationPolicyKind.Clear }, () => engine);
   if (history.canUndo() || history.canRedo()) throw new Error('History migration failed');
   history.detach();
   next.destroy();
+  if (disposed !== 1) throw new Error('Adapter plugin disposal failed');
   engine.destroy();
 }
 
@@ -321,7 +332,7 @@ const consumerTsSource = [
   '  ErrorCode,',
   '  type ReadonlyBlackboard,',
   "} from '@welltaut/core';",
-  "import { compileWithExtensions, subscribeToDraftChanges, type FieldDraftChange } from '@welltaut/core/adapter';",
+  "import { attachRestoredPlugins, compileWithExtensions, restoreOwnedState, subscribeToDraftChanges, type FieldDraftChange } from '@welltaut/core/adapter';",
   "import { WtEngine as UnscopedWtEngine } from 'welltaut';",
   "import { hasValidationRule as unscopedHasValidationRule } from 'welltaut/adapter';",
   "import { WtField, WtForm, useWtEngine, useWtField } from '@welltaut/react';",
@@ -351,6 +362,8 @@ const consumerTsSource = [
   'const migrate: typeof migrateLegacyDecimalState = migrateLegacyDecimalState;',
   'void canonical; void migrate;',
   "compileWithExtensions(validation, { a: { value: 1 }, b: { rule: 'a + 1' } }, { validators: [['positive', value => Number(value) > 0]] });",
+  'restoreOwnedState(engine, engine.exportState());',
+  'attachRestoredPlugins(engine, []);',
   'engine.dispatch({ type: CommandType.SetValue, path: "a", payload: 2, origin: CommandOrigin.User });',
   'const bb: ReadonlyBlackboard = engine.getBlackboard();',
   'const schema: NgWtSchema = { version: "1.0", fields: { x: { type: "number", value: 1 } } };',

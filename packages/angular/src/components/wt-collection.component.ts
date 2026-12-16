@@ -31,13 +31,20 @@ interface CollectionItem {
         <div class="wt-collection-header">
           <ng-content select="[slot='title']"></ng-content>
           <div class="wt-collection-actions">
-            <button type="button" data-wt-action="add-item" (click)="addItem()" class="wt-btn-add">
+            <button
+              type="button"
+              data-wt-action="add-item"
+              [disabled]="mutationDisabled()"
+              (click)="addItem()"
+              class="wt-btn-add"
+            >
               + Add
             </button>
             @if (items().length > 0) {
               <button
                 type="button"
                 data-wt-action="clear-items"
+                [disabled]="mutationDisabled()"
                 (click)="clearAll()"
                 class="wt-btn-clear"
               >
@@ -87,6 +94,7 @@ interface CollectionItem {
                       <button
                         type="button"
                         data-wt-action="remove-item"
+                        [disabled]="mutationDisabled()"
                         (click)="removeByKey(item.key)"
                         class="wt-collection-remove"
                         title="Remove"
@@ -157,6 +165,7 @@ interface CollectionItem {
             <button
               type="button"
               data-wt-action="add-first-item"
+              [disabled]="mutationDisabled()"
               (click)="addItem()"
               class="wt-btn-add-first"
             >
@@ -175,6 +184,10 @@ export class WtCollectionComponent {
 
   private readonly engineService = inject(WtEngineService);
   private readonly formService = inject(WtFormService);
+
+  readonly mutationDisabled = computed(
+    () => this.formService.isDisabled() || this.formService.isReadonly(),
+  );
 
   readonly pageSize = 5;
   private readonly requestedPage = signal(0);
@@ -249,20 +262,24 @@ export class WtCollectionComponent {
   }
 
   addItem(): void {
+    if (this.mutationDisabled()) return;
     this.engineService.appendItem(this.collectionPath());
   }
 
   removeItem(index: number): void {
+    if (this.mutationDisabled()) return;
     this.engineService.removeItem(this.collectionPath(), index);
     this.clampCurrentPage();
   }
 
   removeByKey(rowKey: string): void {
+    if (this.mutationDisabled()) return;
     this.engineService.removeByKey(this.collectionPath(), rowKey);
     this.clampCurrentPage();
   }
 
   clearAll(): void {
+    if (this.mutationDisabled()) return;
     this.engineService.clearCollection(this.collectionPath());
     this.clampCurrentPage();
   }

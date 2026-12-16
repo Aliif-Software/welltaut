@@ -11,6 +11,7 @@ import {
   type ExportedEngineState,
   SchemaTransform,
   CommandType,
+  EngineLimit,
   ErrorCode,
   FunctionName,
   lintSchema,
@@ -32,6 +33,35 @@ import { roundDefinition } from '../src/core/builtins';
 const precision = PrecisionMode.Decimal;
 
 describe('exact decimal engine', () => {
+  it('migrates exact Decimal template names before interpreting nested numeric brackets', () => {
+    const amount = { precision, value: '0' };
+    const itemSchema = {
+      'tax[1].amount': amount,
+      'tax[USD].nested[1].amount': amount,
+      'tax[1].nested[USD].amount': amount,
+    };
+    const schema = {
+      lines: { collection: { itemSchema } },
+      'orders[2].lines': { collection: { itemSchema } },
+    };
+    const paths = ['lines[0]', 'orders[2].lines[3]'].flatMap((prefix) =>
+      Object.keys(itemSchema).map((name) => `${prefix}.${name}`),
+    );
+    const legacy: ExportedEngineState = {
+      version: 1,
+      values: Object.fromEntries(paths.map((path) => [path, 12.2])),
+      errors: {},
+    };
+    const migrated = migrateLegacyDecimalState(legacy, schema);
+    const expected = Object.fromEntries(paths.map((path) => [path, '12.2']));
+    expect(migrated.values).toEqual(expected);
+    const engine = new WtEngine();
+    engine.compile(schema);
+    engine.importState(migrated);
+    expect(engine.exportState().values).toEqual(expected);
+    engine.destroy();
+  });
+
   it('migrates values under a literal bracketed collection name from a 0.1.0 export', () => {
     const collection = 'rates[USD].items';
     const legacy: ExportedEngineState = {
@@ -54,6 +84,26 @@ describe('exact decimal engine', () => {
       values: { ...legacy.values, 'rates[USD].items[0].price': '12.5' },
     });
     expect(legacy.values['rates[USD].items[0].price']).toBe(12.5);
+    engine.destroy();
+  });
+
+  it('resolves literal numeric segments in the name of a nested template collection', () => {
+    const name = 'tax[USD].nested[1].fees';
+    const fees = { collection: { itemSchema: { 'amount[2].net': { precision, value: '0' } } } };
+    const schema = { lines: { collection: { itemSchema: { [name]: fees } } } };
+    const collection = `lines[0].${name}`;
+    const path = `${collection}[0].amount[2].net`;
+    const engine = new WtEngine();
+    engine.compile(schema);
+    engine.appendItem('lines');
+    engine.appendItem(collection, { 'amount[2].net': '12.2' });
+    const expected = engine.exportState();
+    const legacy = { ...expected, values: { [path]: 12.2 } };
+    const migrated = migrateLegacyDecimalState(legacy, schema);
+    expect(migrated).toEqual(expected);
+    engine.compile(schema);
+    engine.importState(migrated);
+    expect(engine.exportState()).toEqual(expected);
     engine.destroy();
   });
 
@@ -920,6 +970,47 @@ describe('exact decimal engine', () => {
     const wider = new WtEngine();
     wider.compile({ power: { rule: 'POWER(0.1, -40)', precision } });
     expect(wider.getBlackboard().get('power')).toMatchObject({ value: '1' + '0'.repeat(40) });
+  });
+
+  it('keeps positive fractional powers exact until rounding or cancellation', () => {
+    const engine = new WtEngine({ defaultPrecision: precision });
+    const exponent = EngineLimit.MaxDecimalScale + 1;
+    const power = FunctionName.Power;
+    const round = FunctionName.Round;
+    engine.compile({
+      half: { rule: `${round}(${power}(0.5, ${exponent}), 2)` },
+      tenth: { rule: `${round}(${power}(0.1, ${exponent}), 2)` },
+      reciprocal: { rule: `${round}(${power}(2, -${exponent}), 2)` },
+      cancelled: { rule: `${power}(0.1, ${exponent}) * ${power}(10, ${exponent})` },
+    });
+    const board = engine.getBlackboard();
+    for (const path of ['half', 'tenth', 'reciprocal']) {
+      expect(board.get(path)).toMatchObject({ value: '0' });
+    }
+    expect(board.get('cancelled')).toMatchObject({ value: '1' });
+  });
+
+  it('bounds the reduced power numerator and denominator while preserving signs', () => {
+    const engine = new WtEngine({
+      defaultPrecision: precision,
+      decimal: { maxInputDigits: 2, maxIntermediateDigits: 2, maxScale: 2, divisionScale: 0 },
+    });
+    const power = FunctionName.Power;
+    const round = FunctionName.Round;
+    engine.compile({
+      negative: { rule: `${round}(${power}(-0.5, 3), 2)` },
+      reduced: { rule: `${power}(0.5, 9) * 8 * 8 * 8` },
+      atLimit: { rule: `${round}(${power}(0.1, 5), 2)` },
+      denominator: { rule: `${round}(${power}(0.1, 6), 2)` },
+      numerator: { rule: `${power}(9.9, 4) / ${power}(9.9, 4)` },
+    });
+    const board = engine.getBlackboard();
+    expect(board.get('negative')).toMatchObject({ value: '-0.13' });
+    expect(board.get('reduced')).toMatchObject({ value: '1' });
+    expect(board.get('atLimit')).toMatchObject({ value: '0' });
+    for (const path of ['denominator', 'numerator']) {
+      expect(board.get(path)).toMatchObject({ error: { code: ErrorCode.EvalNumericOverflow } });
+    }
   });
 
   it('applies input limits to validation overrides and keeps the type of computed decimal values', () => {

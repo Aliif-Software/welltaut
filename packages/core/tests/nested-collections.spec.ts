@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { CommandOrigin, CommandType, ErrorCode } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
-import { HiddenValueBehavior, type WtSchema } from '../src/core/model';
+import { HiddenValueBehavior, PrecisionMode, type WtSchema } from '../src/core/model';
 import type { DependencyGraph } from '../src/graph/dependency-graph';
+import { WtValidation } from '../src/validation/wt-validation';
 
 interface EngineGraphProbe {
   readonly dependencyGraph: DependencyGraph;
@@ -15,6 +16,140 @@ function getDependencyGraph(engine: WtEngine): DependencyGraph {
 }
 
 describe('nested collections', () => {
+  it.each([PrecisionMode.Standard, PrecisionMode.Decimal])(
+    'counts rows separately from non-null values in %s mode',
+    (precision) => {
+      const engine = new WtEngine();
+      const count = (n: number) => (precision === PrecisionMode.Decimal ? String(n) : n);
+      engine.compile({
+        items: { collection: { itemSchema: { price: { value: null } } } },
+        'items[0]': { value: 'literal' },
+        rows: { rule: 'COUNT(items[*])', precision },
+        priced: { rule: 'COUNT(items[*].price)', precision },
+        scalar: { rule: 'COUNT(null, 1)', precision },
+        both: { rule: 'COUNT(items[*], items[0])', precision },
+      });
+      engine.appendItem('items', { price: 0 });
+      engine.appendItem('items');
+      expect(engine.exportState().values).toMatchObject({
+        rows: count(2),
+        priced: count(1),
+        scalar: count(1),
+        both: count(3),
+      });
+      engine.removeItem('items', 0);
+      expect(engine.exportState().values).toMatchObject({ rows: count(1), priced: count(0) });
+      engine.destroy();
+    },
+  );
+
+  it('uses row keys for empty templates, validation, visibility and checkpoint replay', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const rule = 'COUNT(items[*]) > 0';
+    engine.compile({
+      items: { collection: { itemSchema: {} } },
+      keys: { rule: 'items[*]' },
+      checked: { value: true, validations: [{ rule, message: 'No rows' }] },
+      shown: { visibility: { rule, onHide: HiddenValueBehavior.Preserve } },
+    });
+    const history = new EngineHistory(engine);
+    history.attach();
+    const check = (keys: string[]) => {
+      expect(engine.exportState().values.keys).toEqual(keys);
+      expect(validation.getValidationStatus().ready).toBe(keys.length > 0);
+      expect(engine.isFieldVisible('shown')).toBe(keys.length > 0);
+    };
+    check([]);
+    engine.appendItem('items');
+    const saved = engine.exportState();
+    const keys = engine.getCollectionRows('items').map((row) => row.key);
+    expect(keys).toHaveLength(1);
+    check(keys);
+    engine.removeItem('items', 0);
+    check([]);
+    expect(history.undo()).toBe(true);
+    check(keys);
+    expect(history.redo()).toBe(true);
+    check([]);
+    engine.importState(saved);
+    check(keys);
+    history.detach();
+    engine.destroy();
+  });
+
+  it('refreshes a validation-only row count on empty row commits and isolates previews', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      rows: { collection: { itemSchema: {} } },
+      checked: { value: true, validations: [{ rule: 'COUNT(rows[*]) > 0', message: 'Empty' }] },
+    });
+    const ready = () => validation.getValidationStatus().ready;
+    expect(ready()).toBe(false);
+    engine.preview([{ type: CommandType.AppendItem, path: 'rows' }]);
+    expect(ready()).toBe(false);
+    expect(engine.getCollectionRows('rows')).toHaveLength(0);
+    engine.appendItem('rows');
+    expect(ready()).toBe(true);
+    engine.removeItem('rows', 0);
+    expect(ready()).toBe(false);
+    engine.destroy();
+  });
+
+  it('keeps scoped and nested row wildcards in sparse index order', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      groups: {
+        collection: {
+          itemSchema: {
+            items: { collection: { itemSchema: { price: {} } } },
+            size: { rule: 'COUNT(items[*])' },
+          },
+        },
+      },
+      keys: { rule: 'groups[*].items[*]' },
+    });
+    engine.appendItem('groups');
+    engine.appendItem('groups');
+    engine.appendItem('groups[1].items');
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'groups[0].items[3].price',
+      payload: { value: 4 },
+    });
+    const keys = [
+      engine.getCollectionRowKey('groups[0].items', 3),
+      engine.getCollectionRowKey('groups[1].items', 0),
+    ];
+    expect(engine.exportState().values).toMatchObject({
+      keys,
+      'groups[0].size': 1,
+      'groups[1].size': 1,
+    });
+    engine.removeItem('groups', 0);
+    expect(engine.exportState().values.keys).toEqual(keys.slice(1));
+    engine.destroy();
+  });
+
+  it('updates partially scoped counts on nested append and ancestor removal', () => {
+    const engine = new WtEngine();
+    const items = { collection: { itemSchema: {} } };
+    const groups = { collection: { itemSchema: { items } } };
+    engine.compile({
+      regions: { collection: { itemSchema: { groups } } },
+      groupSize: { rule: 'COUNT(regions[0].groups[0].items[*])' },
+      regionSize: { rule: 'COUNT(regions[0].groups[*].items[*])' },
+    });
+    engine.appendItem('regions');
+    engine.appendItem('regions[0].groups');
+    engine.appendItem('regions[0].groups[0].items');
+    expect(engine.exportState().values).toMatchObject({ groupSize: 1, regionSize: 1 });
+    engine.removeItem('regions', 0);
+    expect(engine.exportState().values).toMatchObject({ groupSize: 0, regionSize: 0 });
+    engine.destroy();
+  });
+
   it.each([
     ['$index', 0],
     ['$item.index', 0],

@@ -29,6 +29,52 @@ describe('WtValidation', () => {
     engine.destroy();
   });
 
+  it.each([true, false])(
+    'keeps checks started by a compile listener (subscribed before the async service: %s)',
+    async (subscribeFirst) => {
+      const path = 'name';
+      const schema = { [path]: { value: 'Ada' } };
+      engine.compile(schema);
+      const check = () => service.validateAsync(path, 'Ada');
+      if (subscribeFirst) engine.subscribeToCompiles(check);
+      const service = new AsyncValidationService(validation, { debounceMs: 0 });
+      if (subscribeFirst === false) engine.subscribeToCompiles(check);
+      const reject = vi.fn(async () => ({ path, valid: false, message: 'Taken' }));
+      service.registerAsyncValidator(path, reject);
+      const stale = service.validateAsync(path, 'Grace');
+      engine.compile(schema);
+      expect(service.getPendingPaths()).toEqual([path]);
+      expect((await stale).valid).toBe(true);
+      const summary = await validation.getValidationSummary();
+      expect(reject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ value: 'Ada' }));
+      expect(summary.ready).toBe(false);
+      expect(summary.errorsByPath[path]).toEqual(['Taken']);
+    },
+  );
+
+  it('treats a thrown cancellation message as an error while the request is current', async () => {
+    engine.compile({ name: { value: 'Ada' } });
+    const service = new AsyncValidationService(validation, { debounceMs: 0 });
+    service.registerAsyncValidator('name', async () => {
+      throw new Error('Validation superseded');
+    });
+    const result = await service.validateAsync('name', 'Ada');
+    expect(result.valid).toBe(false);
+    expect(result.errors[0]?.message).toContain('Validation superseded');
+    expect((await validation.getValidationSummary()).ready).toBe(false);
+  });
+
+  it('does not retain adapter listeners registered after disposal', () => {
+    validation.destroy();
+    const stopDrafts = subscribeToDraftChanges(validation, vi.fn());
+    const stopReset = subscribeToEditReset(validation, 'amount', vi.fn());
+
+    expect(validation['draftListeners'].size).toBe(0);
+    expect(validation['editResetListeners'].size).toBe(0);
+    stopDrafts();
+    stopReset();
+  });
+
   it.each([
     { kind: FieldMetadataKey.Value, abort: true },
     { kind: FieldMetadataKey.Visibility, abort: true },
@@ -2606,6 +2652,52 @@ describe('validation and hidden fields', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('publishes the replacement results and status even if source teardown and logging throw', () => {
+    const failure = new Error('Source teardown failed');
+    const error = vi.fn(() => {
+      throw new Error('Logger failed');
+    });
+    const subject = new WtEngine({ logger: { error } });
+    const validator = new WtValidation(subject);
+    subject.compile({ username: { value: 'alice' } });
+    const destroy = vi.fn(() => {
+      throw failure;
+    });
+    validator.setAsyncValidationSource({
+      waitForPending: async () => [],
+      getResolvedResults: () => [],
+      destroy,
+    });
+    const results = vi.fn();
+    const statuses: boolean[] = [];
+    validator.subscribeToValidations(results);
+    validator.subscribeToValidationStatus(() =>
+      statuses.push(validator.getValidationStatus().ready),
+    );
+    const rejected = {
+      path: 'username',
+      valid: false,
+      errors: [{ rule: 'available', message: 'Taken' }],
+      warnings: [],
+    };
+    const next = {
+      waitForPending: async () => [rejected],
+      getResolvedResults: () => [rejected],
+    };
+    validator.setAsyncValidationSource(next);
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      'Async validation source destroy error:',
+      failure,
+    );
+    expect(results).toHaveBeenCalledExactlyOnceWith([rejected]);
+    expect(statuses).toEqual([false]);
+    validator.clearAsyncValidationSource(next);
+    expect(results).toHaveBeenLastCalledWith([]);
+    expect(statuses).toEqual([false, true]);
+    subject.destroy();
   });
 
   it('destroys replaced async validation sources and sources attached after disposal', () => {

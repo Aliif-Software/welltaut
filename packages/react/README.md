@@ -56,7 +56,12 @@ export function PriceCalculator() {
 - Direct registrations against raw `wt.engine` or `wt.validation` bypass adapter-managed replay.
 - `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) and custom extensions apply before `compile()` freezes the function registry. Imperative `wt.registerFunction()` is also available before `compile()`.
 - Changes to `engineOptions.clock`, `idGenerator`, and `onTrace` update callbacks on the current engine. React 19 Activity restoration preserves runtime metadata patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Revealing the form adds no extra undo step.
-- `useWtEngine()` initializes owned `WtEngine` and `WtValidation` synchronously on first render and SSR, manages store subscriptions and microtask-deferred unmount teardown through `useSyncExternalStore`, and runs subsequent prop-driven `schema` / `options` / `engineOptions` updates and superseded-engine disposal inside a commit-phase `useEffect`.
+- `useWtEngine()` makes the initial schema readable during render and SSR. Initial and restored
+  plugins start on the first visible layout commit. A hidden Activity that never becomes
+  visible acquires no plugin resources. After engine replacement, use the current API object
+  for compilation and registration. Calls through a stale owner throw `ErrorCode.InvalidCommand`.
+- Decimal text and textarea fields use the numeric draft editor. Clearing a value commits
+  `null`. Incomplete input blocks submission until corrected or discarded.
 - Owned instances are destroyed on real unmount (`plugin.onDestroy()` and attached `AsyncValidationSource.destroy()`), while preserving state across React `<StrictMode>` and React 19 `<Activity mode="hidden">`.
 - `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`value`, `visible`, `validation`, `error`), so unrelated field edits produce zero extra renders in memoized consumers when passed the stable `wt.engine` or `wt.validation` instance.
 - `useWtCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys preserved across rollback, undo, redo, and `importState()`.

@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 
-import { CommandType, ErrorCode } from '../src/constants';
+import { CommandType, ErrorCode, MigrationPolicyKind } from '../src/constants';
 import { CollectionRowRegistry } from '../src/core/collection-runtime';
 import { WtEngine } from '../src/core/engine';
+import { EngineHistory } from '../src/core/history';
 import { HiddenValueBehavior } from '../src/core/model';
 import {
   buildExportedState,
@@ -15,6 +16,151 @@ import {
 import { WtValidation } from '../src/validation/wt-validation';
 
 describe('state-io helpers', () => {
+  it('imports sparse rows without deleting defaults that were never committed', () => {
+    const engine = new WtEngine();
+    const deleted: string[] = [];
+    engine.registerPlugin({
+      name: 'observe-deletes',
+      init() {},
+      onDestroy() {},
+      deriveCommands(command) {
+        if (command.type === CommandType.Delete) deleted.push(command.path);
+        return [];
+      },
+    });
+    const itemSchema = {
+      price: { value: 5 },
+      note: { value: 'new' },
+      total: { rule: 'price * 2' },
+    };
+    engine.compile({ items: { collection: { itemSchema } } });
+    const note = 'items[4].note';
+    const state = { version: 1 as const, values: { 'items[4].price': 7 }, errors: {} };
+    const options = { applyDefaults: false };
+
+    const first = engine.importState(state, options);
+    expect(first.deletedPaths).toEqual([]);
+    expect(deleted).toEqual([]);
+    expect(engine.exportState().values).toEqual({ ...state.values, 'items[4].total': 14 });
+
+    engine.dispatch({ type: CommandType.Reset, path: note });
+    expect(engine.exportState().values[note]).toBe('new');
+    expect(engine.importState(state, options).deletedPaths).toEqual([note]);
+    expect(engine.importState(state, options).deletedPaths).toEqual([]);
+    expect(deleted).toEqual([note]);
+    engine.destroy();
+  });
+
+  it('omits defaults while completing a partial parent and a new nested row on import', () => {
+    const engine = new WtEngine();
+    const items = { collection: { itemSchema: { note: { value: 'new' }, price: { value: 5 } } } };
+    engine.compile({
+      orders: { collection: { itemSchema: { items, shipped: { value: false } } } },
+      'orders[1].edited': { value: true },
+    });
+    const price = 'orders[1].items[3].price';
+    const state = { version: 1 as const, values: { [price]: 7 }, errors: {} };
+    const change = engine.importState(state, { applyDefaults: false });
+    expect(change.deletedPaths).toEqual(['orders[1].edited']);
+    expect(engine.exportState().values).toEqual(state.values);
+
+    engine.importState(state);
+    expect(engine.exportState().values).toEqual({
+      ...state.values,
+      'orders[1].edited': true,
+      'orders[1].shipped': false,
+      'orders[1].items[3].note': 'new',
+    });
+    engine.destroy();
+  });
+
+  it('restores rows and keys under a flat parent on import and migrated redo', () => {
+    const collection = 'orders[0].items';
+    const schema = { [collection]: { collection: { itemSchema: { price: { value: 0 } } } } };
+    const engine = new WtEngine();
+    engine.compile(schema);
+    const before = engine.exportState();
+    const history = new EngineHistory(engine);
+    history.attach();
+    engine.appendItem(collection, { price: 4 });
+    const after = engine.exportState();
+    expect(after.values).toEqual({ 'orders[0].items[0].price': 4 });
+    expect(after.rowKeys?.[collection]).toHaveLength(1);
+
+    const copy = new WtEngine();
+    copy.compile(schema);
+    copy.importState(after);
+    expect(copy.exportState()).toEqual(after);
+    copy.destroy();
+
+    const migrate = () =>
+      history.migrate({ kind: MigrationPolicyKind.Transform, transform: (state) => state }, () =>
+        engine.compile(schema),
+      );
+    expect(history.undo()).toBe(true);
+    migrate();
+    expect(engine.exportState()).toEqual(before);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState()).toEqual(after);
+
+    // An empty recompile with a live row creates a distinct checkpoint.
+    migrate();
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState()).toEqual(after);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState()).toEqual(before);
+    history.detach();
+    engine.destroy();
+  });
+
+  it('restores a flat collection when an unrelated scalar shares its prefix', () => {
+    const engine = new WtEngine();
+    const path = 'orders[0].items';
+    const schema = {
+      orders: { value: [8] },
+      [path]: { collection: { itemSchema: {} } },
+    };
+    engine.compile(schema);
+    engine.appendItem(path);
+    const saved = engine.exportState();
+    engine.compile(schema);
+    engine.importState(saved);
+    expect(engine.exportState()).toEqual(saved);
+    engine.destroy();
+  });
+
+  it('round trips the last safe row key through import and redo before rejecting overflow', () => {
+    const schema = { lines: { collection: { itemSchema: { price: { value: 0 } } } } };
+    const engine = new WtEngine();
+    engine.compile(schema);
+    engine.importState({
+      version: 1,
+      values: { 'lines[0].price': 3 },
+      errors: {},
+      rowKeys: { lines: [{ key: `lines#${Number.MAX_SAFE_INTEGER - 1}`, index: 0 }] },
+    });
+    const history = new EngineHistory(engine);
+    history.attach();
+    engine.appendItem('lines', { price: 4 });
+    const state = engine.exportState();
+    expect(engine.getCollectionRowKey('lines', 1)).toBe(`lines#${Number.MAX_SAFE_INTEGER}`);
+    const copy = new WtEngine();
+    copy.compile(schema);
+    copy.importState(state);
+    expect(copy.exportState()).toEqual(state);
+    copy.destroy();
+
+    expect(history.undo()).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState()).toEqual(state);
+    expect(() => engine.appendItem('lines')).toThrow(
+      expect.objectContaining({ code: ErrorCode.CollectionLimitExceeded }),
+    );
+    expect(engine.exportState()).toEqual(state);
+    history.detach();
+    engine.destroy();
+  });
+
   it('patches template and ad-hoc fields under a literal collection sharing its prefix', () => {
     const engine = new WtEngine();
     const collection = 'rates[USD].items';

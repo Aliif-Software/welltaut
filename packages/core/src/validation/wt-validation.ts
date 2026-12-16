@@ -7,9 +7,11 @@ import {
 } from '../adapter-internal';
 import { ErrorCode, ValidationRuleName } from '../constants';
 import {
+  isDescendantPath,
   normalizeWildcardPath,
   ROW_FIELD_PATTERN,
   ROW_INDEX_PATTERN,
+  ROW_WILDCARD,
 } from '../core/collection-template';
 import type { WtEngine } from '../core/engine';
 import {
@@ -395,13 +397,21 @@ export class WtValidation {
         this.hasPendingValidationChange ||= hadDrafts || hadResolvedResults || hadPending;
         this.withoutValidationNotifications(() => source?.cancelAllPending?.());
       },
-      onBeforeEmit: (changeSet, resetPaths, unchangedWrites) => {
+      onBeforeEmit: (changeSet, resetPaths, unchangedWrites, valueOnly) => {
         this.validatorsBeforeBatch = undefined;
         this.hasPendingValidationChange = false;
         const { reset } = this.clearCommittedDrafts(changeSet, resetPaths, unchangedWrites);
         this.withoutValidationNotifications(() =>
           this.asyncValidationSource?.invalidateForChangeSet?.(changeSet),
         );
+        // An empty row template can change membership without changing a single field.
+        if (valueOnly !== true) {
+          for (const [pattern, targets] of this.validationWildcardReverseDeps) {
+            if (pattern.endsWith(ROW_WILDCARD)) {
+              for (const target of targets.keys()) this.pendingDirtyPaths.add(target);
+            }
+          }
+        }
         this.refreshDirtyValidations(changeSet);
         this.runValidations();
         this[NOTIFY_VALIDATION_STATUS]();
@@ -582,11 +592,9 @@ export class WtValidation {
   }
 
   validateSubtree(prefix: string): readonly ValidationResult[] {
-    const dotPrefix = `${prefix}.`;
-    const bracketPrefix = `${prefix}[`;
     const results: ValidationResult[] = [];
     for (const path of this.validationRules.keys()) {
-      if (path === prefix || path.startsWith(dotPrefix) || path.startsWith(bracketPrefix)) {
+      if (path === prefix || isDescendantPath(path, prefix)) {
         results.push(this.validateField(path));
       }
     }
@@ -595,15 +603,13 @@ export class WtValidation {
 
   setAsyncValidationSource(source: AsyncValidationSource | null): void {
     if (this.disposed) {
-      source?.destroy?.();
+      this.destroyAsyncSource(source);
       return;
     }
     if (this.asyncValidationSource === source) return;
     const previous = this.asyncValidationSource;
     this.asyncValidationSource = source;
-    if (previous) {
-      previous.destroy?.();
-    }
+    this.destroyAsyncSource(previous);
     this.runValidations();
     this[NOTIFY_VALIDATION_STATUS]();
   }
@@ -872,12 +878,14 @@ export class WtValidation {
 
   /** Subscribe to editor updates and committed edit resets. */
   [SUBSCRIBE_DRAFTS](listener: (change: FieldDraftChange) => void): () => void {
+    if (this.disposed) return () => {};
     this.draftListeners.add(listener);
     return () => this.draftListeners.delete(listener);
   }
 
   /** Observe committed resets for a single editor. */
   [SUBSCRIBE_RESET](path: string, listener: () => void): () => void {
+    if (this.disposed) return () => {};
     const listeners = this.editResetListeners.get(path) ?? new Set<() => void>();
     this.editResetListeners.set(path, listeners);
     listeners.add(listener);
@@ -1009,6 +1017,15 @@ export class WtValidation {
     this.disposeInternal();
   }
 
+  private destroyAsyncSource(source: AsyncValidationSource | null): void {
+    try {
+      if (source?.destroy) source.destroy();
+      else if (this.disposed) source?.cancelAllPending?.();
+    } catch (error) {
+      safeLogError(this.host.getLogger(), 'Async validation source destroy error:', error);
+    }
+  }
+
   private disposeInternal(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -1016,30 +1033,22 @@ export class WtValidation {
     this.detachObserver = null;
     const asyncSource = this.asyncValidationSource;
     this.asyncValidationSource = null;
-    try {
-      this.withoutValidationNotifications(() => {
-        if (asyncSource?.destroy) asyncSource.destroy();
-        else asyncSource?.cancelAllPending?.();
-      });
-    } catch (error) {
-      safeLogError(this.host.getLogger(), 'Async validation source destroy error:', error);
-    } finally {
-      this.validationRules.clear();
-      this.drafts.clear();
-      this.draftListeners.clear();
-      this.editResetListeners.clear();
-      this.validationListeners.clear();
-      this.validatorsBeforeBatch = undefined;
-      this.previewValidators = undefined;
-      this.fieldSliceCache.clear();
-      this.syncResultCache.clear();
-      this.impureValidationPaths.clear();
-      this.validationReverseDeps.clear();
-      this.validationWildcardReverseDeps.clear();
-      this.validationDepsByTarget.clear();
-      this.pendingDirtyPaths.clear();
-      this.pendingCandidatePaths.clear();
-    }
+    this.withoutValidationNotifications(() => this.destroyAsyncSource(asyncSource));
+    this.validationRules.clear();
+    this.drafts.clear();
+    this.draftListeners.clear();
+    this.editResetListeners.clear();
+    this.validationListeners.clear();
+    this.validatorsBeforeBatch = undefined;
+    this.previewValidators = undefined;
+    this.fieldSliceCache.clear();
+    this.syncResultCache.clear();
+    this.impureValidationPaths.clear();
+    this.validationReverseDeps.clear();
+    this.validationWildcardReverseDeps.clear();
+    this.validationDepsByTarget.clear();
+    this.pendingDirtyPaths.clear();
+    this.pendingCandidatePaths.clear();
     this.hasPendingValidationChange = false;
     this[NOTIFY_VALIDATION_STATUS]();
     this.statusListeners.clear();

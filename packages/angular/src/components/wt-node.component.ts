@@ -11,6 +11,8 @@ import { WtFieldType } from '../constants';
 import { NgWtField } from '../schema-transform';
 import { WtEngineService } from '../services/wt-engine.service';
 import { WtFormService } from '../services/wt-form.service';
+import { WT_TEXT_RESOLVER } from '../services/wt-text-resolver';
+import { tryInjectOptional } from '../try-inject';
 import { WtCollectionComponent } from './wt-collection.component';
 import { WtFieldComponent } from './wt-field.component';
 
@@ -35,16 +37,16 @@ export interface WtChildNodeEntry {
   imports: [WtFieldComponent, WtCollectionComponent, forwardRef(() => WtNodeComponent)],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (resolvedField(); as f) {
+    @if (resolvedField()) {
       @if (isVisible()) {
         @if (isObjectGroup()) {
           <section [class]="groupContainerClass()" [attr.data-level]="level()">
-            @if (f.ui?.label && !hideLabel()) {
+            @if (hideLabel() === false && resolvedLabel(); as label) {
               @if (level() === 0) {
-                <h2 class="wt-node-title">{{ f.ui?.label }}</h2>
+                <h2 class="wt-node-title">{{ label }}</h2>
               } @else {
                 <h3 class="wt-node-subtitle">
-                  {{ f.ui?.label }}
+                  {{ label }}
                 </h3>
               }
             }
@@ -58,7 +60,7 @@ export interface WtChildNodeEntry {
           <section [attr.data-level]="level()">
             <wt-collection [collectionPath]="path()">
               <h2 slot="title" class="wt-collection-title">
-                {{ f.ui?.label || path() }}
+                {{ resolvedLabel() }}
               </h2>
             </wt-collection>
           </section>
@@ -77,10 +79,18 @@ export class WtNodeComponent {
 
   private readonly formService = inject(WtFormService);
   private readonly engineService = inject(WtEngineService);
+  private readonly textResolver = tryInjectOptional(WT_TEXT_RESOLVER);
 
   readonly resolvedField = computed<NgWtField | undefined>(() => {
     this.formService.schemaVersion();
     return this.field() ?? this.formService.resolveField(this.path());
+  });
+
+  readonly resolvedLabel = computed(() => {
+    const field = this.resolvedField();
+    if (field === undefined) return undefined;
+    const label = this.textResolver?.label?.(this.path(), field) ?? field.ui?.label;
+    return label ?? (this.isCollection() ? this.path() : undefined);
   });
 
   readonly isVisible = computed<boolean>(() => {

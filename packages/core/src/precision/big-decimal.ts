@@ -484,52 +484,59 @@ export class DecimalArithmetic {
     const integer = this.toInteger(exponent);
     if (integer === null)
       throw new DecimalError(ErrorCode.EvalInvalidArgument, 'POWER requires an integer exponent');
-    if (abs(integer) > BigInt(this.maxExponent)) overflow();
     let count = abs(integer);
-    const one = new BigDecimal(1n, 0);
+    if (count > BigInt(this.maxExponent)) overflow();
+    let factor = base;
     if (integer < 0n) {
-      const frac = this.toFraction(base);
-      if (frac.numerator === 0n) {
+      const { numerator, denominator } = this.toFraction(base);
+      if (numerator === 0n) {
         throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');
       }
-      let baseNum = frac.numerator < 0n ? -frac.denominator : frac.denominator;
-      let baseDen = frac.numerator < 0n ? -frac.numerator : frac.numerator;
-      if (baseDen === 1n) {
-        let factor: ExactNumeric = new BigDecimal(baseNum, 0);
-        let total: ExactNumeric = one;
-        while (count > 0n) {
-          if (count % 2n !== 0n) total = this.multiply(total, factor);
-          count /= 2n;
-          if (count > 0n) factor = this.multiply(factor, factor);
-        }
-        return total;
-      }
-      const limit = this.fractionLimit;
-      let resNum = 1n;
-      let resDen = 1n;
-      while (count > 0n) {
-        if (count % 2n !== 0n) {
-          resNum *= baseNum;
-          resDen *= baseDen;
-          if (digits(resNum) > limit || digits(resDen) > limit) overflow();
-        }
-        count /= 2n;
-        if (count > 0n) {
-          baseNum *= baseNum;
-          baseDen *= baseDen;
-          if (digits(baseNum) > limit || digits(baseDen) > limit) overflow();
-        }
-      }
-      return this.normalizeFraction(resNum, resDen);
+      const reciprocal = new DecimalFraction(
+        numerator < 0n ? -denominator : denominator,
+        abs(numerator),
+      );
+      if (reciprocal.denominator !== 1n) return this.powerFraction(reciprocal, count);
+      factor = new BigDecimal(reciprocal.numerator, 0);
+    } else if (
+      integer > 0n &&
+      base instanceof BigDecimal &&
+      base.scale > 0 &&
+      base.scale * Number(count) > this.maxScale
+    ) {
+      // Keep excess decimal places exact until an explicit rounding or output boundary.
+      return this.powerFraction(this.toFraction(base), count);
     }
-    let factor = base;
-    let total: ExactNumeric = one;
+    let total: ExactNumeric = new BigDecimal(1n, 0);
     while (count > 0n) {
       if (count % 2n !== 0n) total = this.multiply(total, factor);
       count /= 2n;
       if (count > 0n) factor = this.multiply(factor, factor);
     }
     return total;
+  }
+
+  private powerFraction(base: DecimalFraction, count: bigint): ExactNumeric {
+    // Powers of a reduced fraction stay reduced, so we only need to check digit bounds.
+    const limit = this.fractionLimit;
+    let baseNum = base.numerator;
+    let baseDen = base.denominator;
+    let resNum = 1n;
+    let resDen = 1n;
+    while (count > 0n) {
+      if (count % 2n !== 0n) {
+        resNum *= baseNum;
+        resDen *= baseDen;
+        if (digits(resNum) > limit || digits(resDen) > limit) overflow();
+      }
+      count /= 2n;
+      if (count > 0n) {
+        baseNum *= baseNum;
+        baseDen *= baseDen;
+        if (digits(baseNum) > limit || digits(baseDen) > limit) overflow();
+      }
+    }
+    return this.normalizeFraction(resNum, resDen);
   }
 
   sqrt(value: ExactNumeric, scale = this.divisionScale, mode = this.roundingMode): BigDecimal {

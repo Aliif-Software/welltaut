@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { CommandType, ErrorCode, SchemaLintCode, ValidationRuleName } from '../src/constants';
+import { allBuiltins } from '../src/core/builtins';
 import { WtEngine } from '../src/core/engine';
 import {
   ArityKind,
@@ -453,6 +454,71 @@ describe('lintSchema', () => {
   });
 
   describe('precision safeguards', () => {
+    const quotient = '1 / 3';
+
+    function registryWithOverride(name: FunctionName): FunctionRegistry {
+      const registry = new FunctionRegistry();
+      for (const definition of allBuiltins) {
+        if (definition.name === name) registry.registerFunction(name, definition.arity, () => 0);
+        else registry.register(definition);
+      }
+      return registry;
+    }
+
+    function warnsAboutDivision(rule: string, registry = FunctionRegistry.createWithBuiltins()) {
+      const result = lintSchema(
+        { values: { value: [1, 2] }, output: { rule, precision: PrecisionMode.Decimal } },
+        { registry },
+      );
+      expect(result.ok).toBe(true);
+      return result.issues.some(({ code }) => code === SchemaLintCode.UnroundedDecimalDivision);
+    }
+
+    it.each([
+      [FunctionName.Power, '2, -1'],
+      [FunctionName.Sqrt, '2'],
+      [FunctionName.Avg, '1, 2'],
+    ] as const)('only warns about implicit division in the built-in %s', (name, args) => {
+      const rule = `${name}(${args})`;
+      expect(warnsAboutDivision(rule)).toBe(true);
+      expect(warnsAboutDivision(rule, registryWithOverride(name))).toBe(false);
+    });
+
+    it.each([
+      [FunctionName.Round, `${quotient}, 2`],
+      [FunctionName.Floor, quotient],
+      [FunctionName.Ceil, quotient],
+      [FunctionName.IsNull, quotient],
+      [FunctionName.Contains, `values, ${quotient}`],
+    ] as const)('checks the callback before suppressing a quotient inside %s', (name, args) => {
+      const rule = `${name}(${args})`;
+      expect(warnsAboutDivision(rule)).toBe(false);
+      expect(warnsAboutDivision(rule, registryWithOverride(name))).toBe(true);
+    });
+
+    it('keeps rounding diagnostics at custom function boundaries inside a built-in call', () => {
+      for (const name of [FunctionName.Sqrt, FunctionName.Sum]) {
+        const rule = `${FunctionName.Round}(${name}(${quotient}), 2)`;
+        expect(warnsAboutDivision(rule)).toBe(false);
+        expect(warnsAboutDivision(rule, registryWithOverride(name))).toBe(true);
+      }
+    });
+
+    it('preserves nested rounding warnings in exact boolean checks', () => {
+      expect(warnsAboutDivision(`${FunctionName.IsNull}(${FunctionName.Sqrt}(2))`)).toBe(true);
+      expect(warnsAboutDivision(`${FunctionName.IsNull}(${FunctionName.Avg}(1, 3))`)).toBe(false);
+    });
+
+    it('skips the Standard rounding warning for a custom rounding callback', () => {
+      const result = lintSchema(
+        { output: { rule: `${FunctionName.Round}(1.005, 2)` } },
+        { registry: registryWithOverride(FunctionName.Round) },
+      );
+      expect(result.issues).not.toContainEqual(
+        expect.objectContaining({ code: SchemaLintCode.NonDecimalRound }),
+      );
+    });
+
     it('uses promoted precision for direct, transitive, and unmaterialized collection rules', () => {
       const result = lintSchema({
         price: { precision: PrecisionMode.Decimal, value: '10' },
@@ -554,7 +620,38 @@ describe('lintSchema', () => {
     });
   });
 
-  describe('collection and redundant value checks', () => {
+  describe('field structure checks', () => {
+    it.each([
+      ['section', { group: true, value: null }, SchemaLintCode.InvalidGroupField],
+      ['section', { group: true, rule: '1' }, SchemaLintCode.InvalidGroupField],
+      ['__proto__', { value: 1 }, SchemaLintCode.ForbiddenProtoSegment],
+      ['profile.__proto__[0].name', { value: 'a' }, SchemaLintCode.ForbiddenProtoSegment],
+    ] as const)(
+      'rejects %s with %o at the root and in collection templates',
+      (key, field, code) => {
+        const fields = { [key]: field };
+        for (const [path, schema] of [
+          [key, fields],
+          [`rows[*].${key}`, { rows: { collection: { itemSchema: fields } } }],
+        ] as const) {
+          const result = lintSchema(schema);
+          expect(result.ok).toBe(false);
+          expect(result.issues).toContainEqual(
+            expect.objectContaining({ severity: 'error', code, path }),
+          );
+          expect(() => new WtEngine().compile(schema)).toThrow(
+            expect.objectContaining({ code: ErrorCode.CompileInvalidMetadata }),
+          );
+        }
+      },
+    );
+
+    it('allows a group without a scalar definition and ordinary names containing proto text', () => {
+      expect(
+        lintSchema({ section: { group: true }, 'section.__proto__label': { value: 1 } }).ok,
+      ).toBe(true);
+    });
+
     it('reports errors when collection fields define value or rule', () => {
       const topValueResult = lintSchema({
         items: {

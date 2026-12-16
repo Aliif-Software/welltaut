@@ -49,7 +49,6 @@ export class AsyncValidationService {
   private epochByPath: Map<string, number> = new Map();
   private lastInvalidatedChangeSet: ChangeSet | null = null;
   private unsubEngine: (() => void) | null = null;
-  private unsubCompile: (() => void) | null = null;
   private debounceMs: number;
   private timeoutMs: number;
   private destroyed = false;
@@ -66,7 +65,7 @@ export class AsyncValidationService {
     this.unsubEngine = this.engine.subscribe((changeSet) => {
       this.invalidateForChangeSet(changeSet);
     });
-    this.unsubCompile = this.engine.subscribeToCompiles(() => this.cancelAllPending());
+    // WtValidation cancels old checks before public compile listeners can start new ones.
     this.validation.setAsyncValidationSource(this);
   }
 
@@ -160,7 +159,6 @@ export class AsyncValidationService {
           .catch((error) => {
             if (
               pendingEntry.finalized ||
-              (error instanceof Error && error.message === 'Validation superseded') ||
               abortController.signal.aborted ||
               !this.isCurrentEpoch(path, epoch)
             ) {
@@ -241,11 +239,7 @@ export class AsyncValidationService {
           });
         }
       } catch (error) {
-        if (
-          abortController.signal.aborted ||
-          !this.isCurrentRequest(path, epoch) ||
-          (error instanceof Error && error.message === 'Validation superseded')
-        ) {
+        if (abortController.signal.aborted || this.isCurrentRequest(path, epoch) === false) {
           return null;
         }
         errors.push({
@@ -457,8 +451,6 @@ export class AsyncValidationService {
     this.asyncValidators.clear();
     this.unsubEngine?.();
     this.unsubEngine = null;
-    this.unsubCompile?.();
-    this.unsubCompile = null;
   }
 }
 

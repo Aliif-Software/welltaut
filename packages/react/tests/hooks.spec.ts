@@ -165,6 +165,8 @@ vi.mock('react', () => {
     useRef,
     useState,
     useEffect,
+    useLayoutEffect: useEffect,
+    useInsertionEffect: useEffect,
     useMemo,
     useCallback,
     useSyncExternalStore,

@@ -86,6 +86,8 @@ history.undo(); // restores n to 21 and out to 42
 - Decimal calculations use bounded arbitrary-precision coefficients. Configure `EngineOptions.decimal` to choose input digits, scale, intermediate digits, exponent limits, division scale, and rounding mode.
 - Use `DECIMAL(text)` to interpret text as an exact number in Decimal rules. Use `TO_NUMBER(value)` when deliberately converting to a JavaScript number. Use `ROUND(value, scale[, mode])` for an explicit rounding boundary.
 - `SchemaLintCode.UnroundedDecimalDivision` flags calculations that can depend on the configured division scale.
+- `COUNT(items[*])` counts rows, including empty ones. `items[*]` returns stable row keys
+  in numeric index order. `COUNT(items[*].price)` counts non-null prices.
 - Call `migrateLegacyDecimalState(snapshot, targetSchema, options?)` before importing a snapshot from 0.1 with legacy numeric inputs.
 
 ## Validation
@@ -129,10 +131,16 @@ Import `FieldDraftChange`, `subscribeToDraftChanges`, `subscribeToEditReset`,
 changes and move history when it replaces an engine. Both ESM and CommonJS are supported.
 
 Use `compileWithExtensions(validation, schema, options)` from the same entry point to
-compile with functions, validator entries and plugins. Core installs validators before
+compile with functions, validator entries and plugins. Core checks declarations and
+Decimal defaults before plugin setup. Core installs validators before
 compile listeners run. Failed attempts dispose the plugins they initialized. Custom
 function registries can implement `captureRegistrationRollback()` to undo registrations
 if initial evaluation fails.
+
+After compiling the exact saved runtime declarations, use `restoreOwnedState(engine, state)`
+to restore inputs and row keys without running plugin derivations again. Use
+`attachRestoredPlugins(engine, plugins)` to initialize the new plugins and deliver
+the compiled schema to them.
 
 ## State Persistence and Migrations
 

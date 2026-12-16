@@ -77,6 +77,11 @@ this.engineService.clearCollection('items');
   `@welltaut/angular/runtime`. Bind `editor.text()`, pass raw input to `editor.input(text)`,
   and call `editor.blur()` on blur. Custom controls can supply localization and an issue code.
   `editor.draft()` reads the rejected text and issue from the field slice.
+- Decimal text and textarea fields use the numeric editor. An empty edit commits `null`.
+  Incomplete edits block submission. Use `WtFormService.setFieldValue()` to replace a
+  rejected draft with a value that matches the current display.
+- Collection actions honor the form's readonly and disabled settings. Status listeners
+  see the synchronized model and engine value after a committed edit.
 - `getUiSchema()` and `resolveUiField(path)`: expose resolved `AuthoringSchema` UI metadata directly on `WtEngineService`.
 - `getValidationResults()` and `getValidationSummary()`: surface merged synchronous and resolved asynchronous validation results (or await pending async checks before submit).
 - `onStateChange(fn)` and `onCompile(fn)`: subscribe to lightweight imperative notifications and return an unsubscribe function.
