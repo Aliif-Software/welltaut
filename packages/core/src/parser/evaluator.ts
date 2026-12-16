@@ -15,12 +15,12 @@ import type { PrecisionMode } from '../core/model';
 import { createEvalRuntimeContext } from '../core/runtime-clock';
 import { cloneValue } from '../core/transaction';
 import { wildcardPatternToRegex } from '../graph/dependency-graph';
-import { Ieee754Adapter, NumericMode, type NumericAdapter } from '../precision';
 import {
   BigDecimal,
   DecimalArithmetic,
   DecimalError,
   isExactNumeric,
+  type DecimalOptions,
   type ExactNumeric,
 } from '../precision/big-decimal';
 import { decodeValue, encodeValue, type RuntimeValue } from '../precision/decimal-value';
@@ -64,6 +64,8 @@ function compareWildcardPaths(left: string, right: string): number {
 
 type EvalContext = Readonly<Record<string, ValueNode>>;
 type EvaluationResult = EvalResult<EngineValue> & { readonly decimal?: DecimalShape };
+// Undefined is neutral. Null represents incompatible field precisions in a nested expression.
+type ExpressionPrecision = PrecisionMode | null | undefined;
 type NumericBinaryHandler = (left: number, right: number) => EvalResult<RuntimeValue>;
 
 type TypedNodeEvaluator<T extends ASTNode> = (
@@ -74,12 +76,6 @@ type TypedNodeEvaluator<T extends ASTNode> = (
 type NodeEvaluatorMap = {
   [K in AstNodeType]: TypedNodeEvaluator<Extract<ASTNode, { type: K }>>;
 };
-
-const DECIMAL_AGGREGATES = new Set<string>([
-  FunctionName.Sum,
-  FunctionName.Avg,
-  FunctionName.SumIf,
-]);
 
 const BUILTIN_DEFINITIONS = new Map(
   allBuiltins.map((definition) => [definition.name, definition.evaluate]),
@@ -124,18 +120,26 @@ export interface NumericPrecisionContext {
 
 export class Evaluator implements IEvaluator {
   private readonly runtime: EvalRuntimeContext;
+  private readonly decimal?: DecimalArithmetic;
+  private expressionPrecisions: Map<ASTNode, ExpressionPrecision> | undefined;
 
   constructor(
     private functionRegistry: IFunctionRegistryView,
-    private numericAdapter: NumericAdapter = new Ieee754Adapter(),
     private precisionContext?: NumericPrecisionContext,
     runtime?: EvalRuntimeContext,
-    private readonly decimal?: DecimalArithmetic,
+    decimal?: DecimalArithmetic | DecimalOptions,
   ) {
     this.runtime = runtime ?? createEvalRuntimeContext();
+    if (decimal !== undefined) {
+      this.decimal =
+        decimal instanceof DecimalArithmetic ? decimal : new DecimalArithmetic(decimal);
+    }
   }
 
   evaluate(ast: ASTNode, context: EvalContext): EvaluationResult {
+    // The same AST can run under different row scopes, including reentrant evaluation.
+    const previous = this.expressionPrecisions;
+    this.expressionPrecisions = undefined;
     try {
       const result = this.evaluateChecked(ast, context);
       if (!result.ok) return result;
@@ -145,6 +149,8 @@ export class Evaluator implements IEvaluator {
     } catch (error) {
       if (!(error instanceof DecimalError)) throw error;
       return { ok: false, error: { code: error.code, message: error.message } };
+    } finally {
+      this.expressionPrecisions = previous;
     }
   }
 
@@ -308,9 +314,9 @@ export class Evaluator implements IEvaluator {
   }
 
   private readonly numericOperators: Readonly<Record<string, NumericBinaryHandler>> = {
-    '+': (left, right) => ({ ok: true, value: this.numericAdapter.add(left, right) }),
-    '-': (left, right) => ({ ok: true, value: this.numericAdapter.sub(left, right) }),
-    '*': (left, right) => ({ ok: true, value: this.numericAdapter.mul(left, right) }),
+    '+': (left, right) => ({ ok: true, value: left + right }),
+    '-': (left, right) => ({ ok: true, value: left - right }),
+    '*': (left, right) => ({ ok: true, value: left * right }),
     '/': (left, right) => {
       if (right === 0) {
         return {
@@ -321,7 +327,7 @@ export class Evaluator implements IEvaluator {
           },
         };
       }
-      return { ok: true, value: this.numericAdapter.div(left, right) };
+      return { ok: true, value: left / right };
     },
     '>': (left, right) => ({ ok: true, value: left > right }),
     '<': (left, right) => ({ ok: true, value: left < right }),
@@ -425,20 +431,70 @@ export class Evaluator implements IEvaluator {
     }
   }
 
+  private resolveExpressionPrecision(node: ASTNode): ExpressionPrecision {
+    if (!this.precisionContext) return undefined;
+    switch (node.type) {
+      case AstNodeType.Identifier:
+      case AstNodeType.MemberExpression:
+      case AstNodeType.IndexExpression:
+      case AstNodeType.WildcardExpression: {
+        const path = this.getPathFromNode(node);
+        return path ? this.precisionContext.getPrecision(path) : undefined;
+      }
+      case AstNodeType.UnaryExpression:
+        return node.operator === '-' ? this.resolveExpressionPrecision(node.argument) : undefined;
+      case AstNodeType.BinaryExpression:
+        if (!this.isArithmetic(node.operator)) return undefined;
+        return this.combineExpressionPrecision(node, node.left, node.right);
+      case AstNodeType.ConditionalExpression:
+        return this.combineExpressionPrecision(node, node.consequent, node.alternate);
+      default:
+        return undefined;
+    }
+  }
+
+  private isArithmetic(operator: BinaryExpressionNode['operator']): boolean {
+    return operator === '+' || operator === '-' || operator === '*' || operator === '/';
+  }
+
+  private combineExpressionPrecision(
+    node: BinaryExpressionNode | ConditionalExpressionNode,
+    first: ASTNode,
+    second: ASTNode,
+  ): ExpressionPrecision {
+    // Reuse nested results so long arithmetic chains take linear work.
+    const cache = (this.expressionPrecisions ??= new Map());
+    if (cache.has(node)) return cache.get(node);
+    const left = this.resolveExpressionPrecision(first);
+    const right = this.resolveExpressionPrecision(second);
+    const result = this.combinePrecision(left, right);
+    cache.set(node, result);
+    return result;
+  }
+
+  private combinePrecision(
+    left: ExpressionPrecision,
+    right: ExpressionPrecision,
+  ): ExpressionPrecision {
+    if (left === null || right === null) return null;
+    if (left === undefined) return right;
+    if (right === undefined || right === left) return left;
+    return this.precisionContext?.policy.getResultPrecision(left, right);
+  }
+
   private checkNumericPrecision(node: BinaryExpressionNode): EvalResult<RuntimeValue> | null {
     if (!this.precisionContext) return null;
-    const leftPath = this.getPathFromNode(node.left);
-    const rightPath = this.getPathFromNode(node.right);
-    if (leftPath === '' || rightPath === '') return null;
-    const left = this.precisionContext.getPrecision(leftPath);
-    const right = this.precisionContext.getPrecision(rightPath);
-    if (left === undefined || right === undefined || left === right) return null;
-    if (this.precisionContext.policy.getResultPrecision(left, right) !== null) return null;
+    const left = this.resolveExpressionPrecision(node.left);
+    const right = this.resolveExpressionPrecision(node.right);
+    if (this.combinePrecision(left, right) !== null) return null;
     return {
       ok: false,
       error: {
         code: ErrorCode.EvalTypeMismatch,
-        message: `Cannot mix precision modes ${left} and ${right}`,
+        message:
+          left === null || right === null
+            ? 'Cannot mix precision modes in a conditional expression'
+            : `Cannot mix precision modes ${left} and ${right}`,
       },
     };
   }
@@ -787,8 +843,6 @@ export class Evaluator implements IEvaluator {
       const result = this.evaluateExactCall(node, context, this.decimal);
       if (result !== null) return result;
     }
-    const decimalResult = builtin ? this.evaluateDecimalAggregate(node, context) : null;
-    if (decimalResult !== null) return decimalResult;
 
     let result: EvalResult<EngineValue>;
     if (func.mode === FunctionMode.Lazy) {
@@ -1051,74 +1105,6 @@ export class Evaluator implements IEvaluator {
               ? arithmetic.fromInteger(count)
               : arithmetic.aggregate(selectedValues, false),
     };
-  }
-
-  private evaluateDecimalAggregate(
-    node: CallExpressionNode,
-    context: EvalContext,
-  ): EvalResult<RuntimeValue> | null {
-    if (this.numericAdapter.mode !== NumericMode.FixedDecimal) return null;
-    if (!DECIMAL_AGGREGATES.has(node.callee)) return null;
-    if (node.callee === FunctionName.SumIf) {
-      return this.evaluateDecimalSumIf(node.args, context);
-    }
-
-    const argsResult = this.evaluateArgumentList(node.args, context);
-    if (!argsResult.ok) return argsResult;
-    const numbers: number[] = [];
-    const add = (value: RuntimeValue): boolean => {
-      if (value === null) return true;
-      if (typeof value !== 'number') return false;
-      numbers.push(value);
-      return true;
-    };
-    for (const arg of argsResult.value) {
-      if (Array.isArray(arg)) {
-        for (const item of arg) {
-          if (!add(item)) return this.aggregateTypeError(node.callee, item, 'numbers');
-        }
-        continue;
-      }
-      if (!add(arg)) return this.aggregateTypeError(node.callee, arg, 'numbers');
-    }
-
-    if (node.callee === FunctionName.Avg) {
-      return { ok: true, value: this.numericAdapter.avg(numbers) };
-    }
-    return { ok: true, value: this.numericAdapter.sum(numbers) };
-  }
-
-  private evaluateDecimalSumIf(
-    args: readonly ASTNode[],
-    context: EvalContext,
-  ): EvalResult<RuntimeValue> {
-    const source = this.evaluateChecked(argumentAt(args, 0), context);
-    if (!source.ok) return source;
-    if (!Array.isArray(source.value)) {
-      return this.aggregateTypeError(FunctionName.SumIf, source.value, 'array');
-    }
-
-    const selectedValues: number[] = [];
-    const scope = createElementIterationScope(context);
-    for (const item of source.value) {
-      scope['$item'] = { kind: 'value', value: item as EngineValue };
-      const predicate = this.evaluateChecked(argumentAt(args, 1), scope);
-      if (!predicate.ok) return predicate;
-      if (typeof predicate.value !== 'boolean') {
-        return this.aggregateTypeError(FunctionName.SumIf, predicate.value, 'boolean');
-      }
-      if (predicate.value !== true) continue;
-      const selected =
-        args.length === 3
-          ? this.evaluateChecked(argumentAt(args, 2), scope)
-          : ({ ok: true, value: item } as EvalResult<RuntimeValue>);
-      if (!selected.ok) return selected;
-      if (typeof selected.value !== 'number') {
-        return this.aggregateTypeError(FunctionName.SumIf, selected.value, 'number');
-      }
-      selectedValues.push(selected.value);
-    }
-    return { ok: true, value: this.numericAdapter.sum(selectedValues) };
   }
 
   private aggregateTypeError(

@@ -5,6 +5,7 @@
     "resolveJsonModule": true,
     "types": [],
     "paths": {
+      "@welltaut/core/adapter": ["../../../packages/core/src/adapter.ts"],
       "@welltaut/core": ["../../../packages/core/src/index.ts"],
       "@welltaut/core/package.json": ["../../../packages/core/package.json"],
       "@welltaut/angular": ["../../../packages/angular/src/index.ts"],

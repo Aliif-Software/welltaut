@@ -79,6 +79,9 @@ history.undo(); // restores n to 21 and out to 42
 
 ## Numeric Precision Boundary
 
+- Standalone callers can use `new Evaluator(registry, precisionContext?, runtime?, decimal?)`.
+  Omit `decimal` for IEEE-754 arithmetic or pass `DecimalOptions` for exact Decimal strings.
+  A strict `PrecisionPolicy(false)` follows arithmetic, unary minus and ternary branches.
 - Writable Decimal fields accept decimal strings or `null`. Core normalizes input text with the same grammar as `canonicalDecimal(text, options?)`. Standard fields retain JavaScript number semantics.
 - Decimal calculations use bounded arbitrary-precision coefficients. Configure `EngineOptions.decimal` to choose input digits, scale, intermediate digits, exponent limits, division scale, and rounding mode.
 - Use `DECIMAL(text)` to interpret text as an exact number in Decimal rules. Use `TO_NUMBER(value)` when deliberately converting to a JavaScript number. Use `ROUND(value, scale[, mode])` for an explicit rounding boundary.
@@ -113,8 +116,17 @@ const result = validation.validateField('qty');
 ```
 
 - Validation rules can reference the field path, the `value` alias, built-in validators (`required`, `requiredTrue`, `email`), or custom validators registered via `registerValidator()`.
+- Call `registerValidators(entries)` to install several named validators atomically.
+  The last entry wins for a repeated trimmed name. A blank name rejects the entire group.
 - Hidden fields are skipped during validation.
 - Every visibility rule requires an explicit `onHide` policy of `omit`, `preserve`, or `reset`.
+
+## Framework adapters
+
+Import `FieldDraftChange`, `subscribeToDraftChanges`, `subscribeToEditReset`,
+`hasValidationRule`, `rebindOwnedHistory` and `migrateHistoryToEngine` from
+`@welltaut/core/adapter`. These helpers let a UI observe local edits and silent schema
+changes and move history when it replaces an engine. Both ESM and CommonJS are supported.
 
 ## State Persistence and Migrations
 

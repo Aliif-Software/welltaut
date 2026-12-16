@@ -75,7 +75,7 @@ export class Parser {
 
   private readonly indexParsers: Readonly<Record<string, (object: ASTNode) => ASTNode>> = {
     '*': (object) => this.parseWildcardAccess(object),
-    '-': () => this.error('Negative indices not supported in v0.1'),
+    '-': () => this.error('Negative indices are not supported'),
   };
 
   constructor(options: ParserOptions = {}) {
@@ -365,7 +365,6 @@ export class Parser {
       type: AstNodeType.MemberExpression,
       object,
       property: this.parseIdentifier(),
-      optional: false,
     };
   }
 
@@ -384,7 +383,7 @@ export class Parser {
     }
 
     if (this.isAlpha(this.peek())) {
-      this.error('Dynamic indices not supported in v0.1');
+      this.error('Dynamic indices are not supported');
     }
 
     this.error('Invalid index expression');

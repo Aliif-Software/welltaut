@@ -309,7 +309,7 @@ export class SchemaTransform {
         throw new WtProtocolError(
           ErrorCode.CompileInvalidMetadata,
           `Invalid field key "${key}" at path "${currentPath}". ` +
-            'Keys cannot contain ".", "[", or "]" in v0.1',
+            'Keys cannot contain ".", "[", or "]"',
         );
       }
 

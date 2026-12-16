@@ -23,6 +23,7 @@ module.exports = {
     'react/jsx-runtime',
     'react/jsx-dev-runtime',
     '@welltaut/core',
+    '@welltaut/core/adapter',
   ],
   target: 'es2022',
 };

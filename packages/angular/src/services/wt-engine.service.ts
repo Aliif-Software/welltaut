@@ -31,7 +31,6 @@ import {
   ExportedEngineState,
   FieldExplanation,
   FieldDraft,
-  FieldDraftChange,
   FieldSlice,
   FunctionArity,
   FunctionCallback,
@@ -48,9 +47,11 @@ import {
   isAuthoringSchema,
   resolveAuthoringUiField,
 } from '@welltaut/core';
+import { subscribeToDraftChanges, type FieldDraftChange } from '@welltaut/core/adapter';
 import { BehaviorSubject, Subject } from 'rxjs';
 
 import { tryInjectOptional } from '../try-inject';
+import { OBSERVE_EDIT_RESET } from './edit-reset';
 
 export type { WtFunctionRegistration, WtPluginFactory, WtPluginInput } from '@welltaut/core';
 
@@ -468,7 +469,7 @@ export class WtEngineService implements OnDestroy {
     const unsubStatus = candidateValidation.subscribeToValidationStatus(() => {
       this.validationStatusVersion.update((version) => version + 1);
     });
-    const unsubDrafts = candidateValidation.subscribeToDraftChanges((change) =>
+    const unsubDrafts = subscribeToDraftChanges(candidateValidation, (change) =>
       this.publishDraftChange(change),
     );
     this.unsubValidation = () => {
@@ -733,8 +734,8 @@ export class WtEngineService implements OnDestroy {
     this.validation?.setDraft(path, draft);
   }
 
-  /** @internal Used by the numeric editor to discard local formatting on committed resets. */
-  observeEditReset(path: string): void {
+  /** Used by the numeric editor to discard local formatting on committed resets. */
+  [OBSERVE_EDIT_RESET](path: string): void {
     this.getDraftSignals(path).resetVersion();
   }
 

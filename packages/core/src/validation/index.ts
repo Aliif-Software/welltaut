@@ -3,7 +3,6 @@ export type {
   AsyncValidationSource,
   CustomValidatorFn,
   FieldDraft,
-  FieldDraftChange,
   FieldSlice,
   ValidationMessage,
   ValidationResult,

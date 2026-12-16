@@ -23,6 +23,7 @@ module.exports = {
   platform: 'neutral',
   external: [
     '@welltaut/core',
+    '@welltaut/core/adapter',
     '@angular/core',
     '@angular/core/rxjs-interop',
     '@angular/common',

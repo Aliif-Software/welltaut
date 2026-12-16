@@ -28,6 +28,45 @@ const consumerPeerPackages = [
   'jsdom@31.0.1',
 ];
 
+const adapterSmokeScript = `
+function checkAdapter(core, adapter) {
+  const schema = { amount: { value: 1, validations: [{ rule: 'positive', message: 'Positive' }] } };
+  const engine = new core.WtEngine();
+  const validation = new core.WtValidation(engine);
+  validation.registerValidators([['positive', value => value > 0]]);
+  engine.compile(schema);
+  if (!adapter.hasValidationRule(validation, 'amount', 'positive')) throw new Error('Missing rule');
+  const events = [];
+  const offDraft = adapter.subscribeToDraftChanges(validation, change => events.push(change.kind));
+  const offReset = adapter.subscribeToEditReset(validation, 'amount', () => events.push('editor'));
+  validation.setDraft('amount', { text: '-', message: 'Incomplete' });
+  const history = new core.EngineHistory(engine);
+  history.attach();
+  engine.dispatch({ type: core.CommandType.SetValue, path: 'amount', payload: 2 });
+  offDraft();
+  offReset();
+  if (events.join() !== 'edit,reset,editor') throw new Error('Incorrect adapter draft events');
+  const next = new core.WtEngine();
+  next.compile(schema);
+  next.importState(engine.exportState());
+  adapter.rebindOwnedHistory(history, next, 'restore');
+  if (!history.undo() || next.exportState().values.amount !== 1) throw new Error('History rebind failed');
+  adapter.migrateHistoryToEngine(history, { kind: core.MigrationPolicyKind.Clear }, () => engine);
+  if (history.canUndo() || history.canRedo()) throw new Error('History migration failed');
+  history.detach();
+  next.destroy();
+  engine.destroy();
+}
+
+function checkNumericEditor(runtime, service) {
+  const editor = runtime.createWtNumericEditor(service, 'price');
+  editor.input('25.00');
+  if (editor.text() !== '25.00') throw new Error('Numeric editor formatting failed');
+  service.setValue('price', 25);
+  if (editor.text() !== '25') throw new Error('Numeric editor reset failed');
+}
+`;
+
 const consumerEsmSmokeScript = [
   "import '@angular/compiler';",
   "import { createRequire } from 'node:module';",
@@ -39,6 +78,7 @@ const consumerEsmSmokeScript = [
   "import ReactDOM from 'react-dom';",
   "import { createRoot } from 'react-dom/client';",
   "import * as coreEsm from '@welltaut/core';",
+  "import * as adapterEsm from '@welltaut/core/adapter';",
   "import * as unscopedEsm from 'welltaut';",
   "import * as reactEsm from '@welltaut/react';",
   "import * as ngEsm from '@welltaut/angular';",
@@ -46,6 +86,10 @@ const consumerEsmSmokeScript = [
   "import * as ngRuntimeEsm from '@welltaut/angular/runtime';",
   '',
   'const require = createRequire(import.meta.url);',
+  adapterSmokeScript,
+  'checkAdapter(coreEsm, adapterEsm);',
+  "checkAdapter(coreEsm, require('@welltaut/core/adapter'));",
+  "checkAdapter(require('@welltaut/core'), adapterEsm);",
   'const realCwd = fs.realpathSync(process.cwd());',
   "for (const id of ['@welltaut/core/package.json', 'welltaut/package.json', '@welltaut/react/package.json', '@welltaut/angular/package.json', '@welltaut/angular/runtime']) {",
   '  const resolved = fs.realpathSync(require.resolve(id));',
@@ -106,6 +150,7 @@ const consumerEsmSmokeScript = [
   'const ngForm = runInInjectionContext(injector, () => new ngRuntimeEsm.WtFormService());',
   'ngForm.createForm(sampleSchema);',
   "if (ngEngine.getValue('total') !== 100) throw new Error('Angular ESM runtime check failed');",
+  'checkNumericEditor(ngRuntimeEsm, ngEngine);',
   "const decimalSchema = { version: '2', fields: { price: { type: 'number', value: '100000000000000000001.25', precision: coreEsm.PrecisionMode.Decimal }, total: { type: 'computed', rule: 'price * 4' } } };",
   'const exact = new coreEsm.WtEngine();',
   'exact.compile(decimalSchema);',
@@ -138,6 +183,9 @@ const consumerCjsSmokeScript = [
   "const ReactDOM = require('react-dom');",
   "const { createRoot } = require('react-dom/client');",
   "const coreCjs = require('@welltaut/core');",
+  "const adapterCjs = require('@welltaut/core/adapter');",
+  adapterSmokeScript,
+  'checkAdapter(coreCjs, adapterCjs);',
   "const unscopedCjs = require('welltaut');",
   "const reactCjs = require('@welltaut/react');",
   "const ngCjs = require('@welltaut/angular');",
@@ -145,7 +193,7 @@ const consumerCjsSmokeScript = [
   "const ngRuntimeCjs = require('@welltaut/angular/runtime');",
   '',
   'const realCwd = fs.realpathSync(process.cwd());',
-  "for (const id of ['@welltaut/core', 'welltaut', '@welltaut/react', '@welltaut/angular', '@welltaut/angular/schema-transform', '@welltaut/angular/runtime']) {",
+  "for (const id of ['@welltaut/core', '@welltaut/core/adapter', 'welltaut', '@welltaut/react', '@welltaut/angular', '@welltaut/angular/schema-transform', '@welltaut/angular/runtime']) {",
   '  const resolved = fs.realpathSync(require.resolve(id));',
   '  if (!resolved.startsWith(realCwd)) {',
   "    throw new Error('Resolved ' + id + ' outside isolated consumer dir: ' + resolved);",
@@ -199,6 +247,7 @@ const consumerCjsSmokeScript = [
   'const ngForm = runInInjectionContext(injector, () => new ngRuntimeCjs.WtFormService());',
   'ngForm.createForm(sampleSchema);',
   "if (ngEngine.getValue('total') !== 100) throw new Error('Angular CJS runtime check failed');",
+  'checkNumericEditor(ngRuntimeCjs, ngEngine);',
   "const decimalSchema = { version: '2', fields: { price: { type: 'number', value: '100000000000000000001.25', precision: coreCjs.PrecisionMode.Decimal }, total: { type: 'computed', rule: 'price * 4' } } };",
   'const exact = new coreCjs.WtEngine();',
   'exact.compile(decimalSchema);',
@@ -228,10 +277,12 @@ const consumerTsSource = [
   '  CommandType,',
   '  WtEngine,',
   '  WtValidation,',
+  '  EngineHistory, Evaluator, FunctionRegistry, type IWtEngine,',
   '  canonicalDecimal, migrateLegacyDecimalState, type DecimalOptions,',
   '  ErrorCode,',
   '  type ReadonlyBlackboard,',
   "} from '@welltaut/core';",
+  "import { subscribeToDraftChanges, type FieldDraftChange } from '@welltaut/core/adapter';",
   "import { WtEngine as UnscopedWtEngine } from 'welltaut';",
   "import { WtField, WtForm, useWtEngine, useWtField } from '@welltaut/react';",
   "import { SchemaTransform, type NgWtSchema } from '@welltaut/angular';",
@@ -245,7 +296,16 @@ const consumerTsSource = [
   '',
   'const engine = new UnscopedWtEngine();',
   'const validation = new WtValidation(engine);',
+  'const publicEngine: IWtEngine = engine;',
+  'publicEngine.updateRuntimeCallbacks({ clock: Date.now });',
+  "publicEngine.isComputedField('b');",
+  "validation.registerValidators([['accepted', value => value === true]]);",
+  'subscribeToDraftChanges(validation, (event: FieldDraftChange) => void event.kind)();',
+  "type HiddenNames = 'hasValidationRule' | 'subscribeToDraftChanges' | 'subscribeToEditReset' | 'notifyValidationStatusListeners' | 'migrateToEngine' | 'rebindOwnedEngine' | 'observeEditReset';",
+  'type ClassKeys = keyof WtValidation | keyof EngineHistory | keyof WtEngineService;',
+  'const hidden: Extract<ClassKeys, HiddenNames> extends never ? true : never = true;',
   'const decimal: DecimalOptions = { maxScale: 6 };',
+  'new Evaluator(FunctionRegistry.createWithBuiltins(), undefined, undefined, decimal);',
   "const canonical: string = canonicalDecimal('1.00', decimal);",
   'const migrate: typeof migrateLegacyDecimalState = migrateLegacyDecimalState;',
   'void canonical; void migrate;',

@@ -1,5 +1,3 @@
-// AST Node types as defined in final-draft.md Section 5
-
 import type { ErrorCode } from '../constants';
 
 export interface LiteralNode {
@@ -31,13 +29,12 @@ export interface MemberExpressionNode {
   type: 'MemberExpression';
   object: ASTNode;
   property: string;
-  optional: false; // optional chaining out of scope in v0.1
 }
 
 export interface IndexExpressionNode {
   type: 'IndexExpression';
   object: ASTNode;
-  index: number; // non-negative integer literal only in v0.1
+  index: number; // Non-negative integer literal.
 }
 
 export interface WildcardExpressionNode {

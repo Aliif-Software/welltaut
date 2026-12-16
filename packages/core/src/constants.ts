@@ -165,7 +165,6 @@ export const EngineLimit = {
   MaxEngineHistoryDepth: 50,
   MaxExpressionDepth: 100,
   MaxRoundDigits: 15,
-  ScaledDecimalPlaces: 6,
   MaxDecimalPrecisionDigits: 1000,
   MaxDecimalInputDigits: 64,
   MaxDecimalScale: 36,
@@ -173,7 +172,6 @@ export const EngineLimit = {
   DefaultDecimalExponentMagnitude: 100,
   DecimalDivisionScale: 34,
   MaxDecimalExponentMagnitude: 1000,
-  MaxDecimalMagnitude: 1e9,
   AsyncValidationDebounceMs: 300,
   AsyncValidationTimeoutMs: 5000,
 } as const;

@@ -5,6 +5,10 @@ export default defineConfig({
   resolve: {
     alias: [
       {
+        find: '@welltaut/core/adapter',
+        replacement: fileURLToPath(new URL('../../../packages/core/src/adapter.ts', import.meta.url)),
+      },
+      {
         find: '@welltaut/core/package.json',
         replacement: fileURLToPath(new URL('../../../packages/core/package.json', import.meta.url)),
       },

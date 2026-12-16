@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+import { subscribeToDraftChanges, subscribeToEditReset } from '../src/adapter';
 import {
   CommandOrigin,
   CommandType,
@@ -238,6 +239,36 @@ describe('WtValidation', () => {
     });
     expect(results).toHaveBeenCalledTimes(1);
     expect(validation.validateField('code').valid).toBe(true);
+  });
+
+  it('registers a validator group atomically and publishes its final results once', () => {
+    validation.registerValidators([
+      ['first', () => true],
+      ['second', () => true],
+    ]);
+    engine.compile({
+      a: { value: 1, validations: [{ rule: 'first', message: 'First' }] },
+      b: { value: 2, validations: [{ rule: 'second', message: 'Second' }] },
+    });
+    const events: boolean[][] = [];
+    validation.subscribeToValidations((results) => events.push(results.map((r) => r.valid)));
+    const status = vi.fn();
+    validation.subscribeToValidationStatus(status);
+    expect(() =>
+      validation.registerValidators([
+        ['first', () => false],
+        [' ', () => false],
+      ]),
+    ).toThrow(expect.objectContaining({ code: ErrorCode.InvalidValidatorName }));
+    expect(validation.validateFieldValue('a', 1).valid).toBe(true);
+    expect(events).toEqual([]);
+    validation.registerValidators([
+      ['first', () => true],
+      ['second', () => false],
+      [' first ', () => false],
+    ]);
+    expect(events).toEqual([[false, false]]);
+    expect(status).toHaveBeenCalledTimes(1);
   });
 
   it('publishes changed named validators to result subscribers before status subscribers', () => {
@@ -1707,7 +1738,7 @@ describe('validation and hidden fields', () => {
     validation.setDraft('amount', { text: '1e', message: 'Bad amount' });
     validation.setDraft('missing', { text: '1e', message: 'Bad missing' });
     const resetPaths: string[] = [];
-    validation.subscribeToDraftChanges((change) => {
+    subscribeToDraftChanges(validation, (change) => {
       if (change.kind === 'reset' && change.paths) resetPaths.push(...change.paths);
     });
     engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 1 });
@@ -1857,8 +1888,8 @@ describe('validation and hidden fields', () => {
       });
     };
     validation.subscribeToValidationStatus(() => capture('status'));
-    validation.subscribeToDraftChanges(() => capture('draft'));
-    validation.subscribeToEditReset('amount', () => capture('reset'));
+    subscribeToDraftChanges(validation, () => capture('draft'));
+    subscribeToEditReset(validation, 'amount', () => capture('reset'));
 
     engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 10 });
 
@@ -1879,7 +1910,9 @@ describe('validation and hidden fields', () => {
     const validation = new WtValidation(engine);
     engine.compile({ amount: { value: 10 }, late: { value: 0 } });
     const late = vi.fn();
-    validation.subscribeToEditReset('amount', () => validation.subscribeToEditReset('late', late));
+    subscribeToEditReset(validation, 'amount', () =>
+      subscribeToEditReset(validation, 'late', late),
+    );
 
     engine.importState(engine.exportState());
     expect(late).not.toHaveBeenCalled();
@@ -1916,7 +1949,7 @@ describe('validation and hidden fields', () => {
     const onDraft = vi.fn();
     engine.subscribe(onChange);
     validation.subscribeToValidationStatus(onStatus);
-    validation.subscribeToDraftChanges(onDraft);
+    subscribeToDraftChanges(validation, onDraft);
 
     validation.setDraft('amount', { text: '1e', message: 'Invalid number', code: 'invalidNumber' });
     const first = validation.getFieldSlice('amount');
@@ -1954,7 +1987,7 @@ describe('validation and hidden fields', () => {
     validation.setDraft(path, { text: '1e-', message: 'Invalid amount' });
 
     const changed = vi.fn();
-    validation.subscribeToDraftChanges(changed);
+    subscribeToDraftChanges(validation, changed);
     engine.removeItemByKey('items', first.key);
     expect(changed).toHaveBeenLastCalledWith({
       kind: 'reset',

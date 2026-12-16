@@ -2,6 +2,7 @@ import { EngineLimit, ValidationRuleName } from '../constants';
 import type { WtEngine } from '../core/engine';
 import { getEngineInternalHost, safeLogError } from '../core/engine-internal';
 import { ChangeSet, EngineValue } from '../core/model';
+import { NOTIFY_VALIDATION_STATUS } from './validation-internal';
 import {
   createValidResult,
   freezeValidationResult,
@@ -180,7 +181,7 @@ export class AsyncValidationService {
 
     this.pendingValidations.set(path, pendingEntry);
     if (clearedResult) this.validation.notifyValidationListeners();
-    else this.validation.notifyValidationStatusListeners();
+    else this.validation[NOTIFY_VALIDATION_STATUS]();
     return promise;
   }
 
@@ -331,7 +332,7 @@ export class AsyncValidationService {
       }
     } finally {
       pending.resolve(settledResult);
-      if (notifyStatus) this.validation.notifyValidationStatusListeners();
+      if (notifyStatus) this.validation[NOTIFY_VALIDATION_STATUS]();
     }
   }
 
@@ -417,7 +418,7 @@ export class AsyncValidationService {
     }
     if (!notifyStatus) return;
     if (hadResolved) this.validation.notifyValidationListeners();
-    else if (pendingEntries.length > 0) this.validation.notifyValidationStatusListeners();
+    else if (pendingEntries.length > 0) this.validation[NOTIFY_VALIDATION_STATUS]();
   }
 
   private bumpEpoch(path: string): number {

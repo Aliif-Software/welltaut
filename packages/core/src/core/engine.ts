@@ -282,12 +282,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.clockFn,
     );
     this.parser = new Parser();
-    this.evaluator = new Evaluator(
-      this.functionRegistry,
-      undefined,
-      this.precisionContext,
-      this.evalRuntime,
-    );
+    this.evaluator = new Evaluator(this.functionRegistry, this.precisionContext, this.evalRuntime);
     this.dependencyGraph = new DependencyGraph();
     this.transactionCoordinator.setSchemaProvider(() => this.schema);
     this.evaluationRuntime = {
@@ -1049,7 +1044,6 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     if (!this.decimalEvaluator) {
       this.decimalEvaluator = new Evaluator(
         this.functionRegistry,
-        undefined,
         this.precisionContext,
         this.evalRuntime,
         this.decimalArithmetic,

@@ -1,4 +1,5 @@
 import { EngineHistory, type WtEngine } from '@welltaut/core';
+import { rebindOwnedHistory } from '@welltaut/core/adapter';
 
 const sharedHistories = new WeakMap<WtEngine, EngineHistory>();
 
@@ -20,5 +21,5 @@ export function rebindSharedHistory(
   if (!history) return;
   sharedHistories.delete(previous);
   sharedHistories.set(next, history);
-  history.rebindOwnedEngine(next, mode);
+  rebindOwnedHistory(history, next, mode);
 }

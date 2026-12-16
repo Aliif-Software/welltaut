@@ -1,3 +1,4 @@
+import { MIGRATE_HISTORY, REBIND_HISTORY } from '../adapter-internal';
 import { EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
 import { ENGINE_INTERNAL_HOST, type EngineWithInternalHost, safeLogError } from './engine-internal';
 import { isRestorableInput, resolveImportedCollectionRows } from './engine-state-io';
@@ -174,7 +175,7 @@ export class EngineHistory {
     depth: Object.freeze({ undo: 0, redo: 0 }),
   });
   private suppressNextEmit = false;
-  private recompiling = false;
+  private recompiling: { subscribed: boolean } | undefined;
   private manuallyAttached = false;
   private baselineCompileRevision: number | undefined;
   private host: EngineWithInternalHost[typeof ENGINE_INTERNAL_HOST] | undefined;
@@ -206,6 +207,12 @@ export class EngineHistory {
   }
 
   detach(): void {
+    this.manuallyAttached = false;
+    if (this.recompiling) this.recompiling.subscribed = false;
+    this.disconnectEngine();
+  }
+
+  private disconnectEngine(): void {
     this.unsub?.();
     this.unsub = null;
     this.unsubCompile?.();
@@ -213,13 +220,15 @@ export class EngineHistory {
     this.unsubLifecycle?.();
     this.unsubLifecycle = null;
     this.pendingDelta = undefined;
-    this.manuallyAttached = false;
   }
 
   /** Subscribe to history state changes. The engine subscription is managed automatically. */
   subscribe(listener: () => void): () => void {
     const wasDetached = this.unsub === null && this.unsubCompile === null;
-    if (this.engine.isCompiled() && this.undoStack.length === 0) {
+    if (this.recompiling) {
+      // A remount during an engine swap must not reconcile the old checkpoints with the new schema.
+      this.recompiling.subscribed = true;
+    } else if (this.engine.isCompiled() && this.undoStack.length === 0) {
       this.resetBaseline();
       this.ensureEngineSubscription();
       this.refresh();
@@ -470,14 +479,9 @@ export class EngineHistory {
       this.migrateCheckpoints(policy, this.isCurrentCompile());
       return;
     }
-    this.migrateToEngine(policy, () => {
-      this.recompiling = true;
-      try {
-        recompile();
-        return this.engine;
-      } finally {
-        this.recompiling = false;
-      }
+    this[MIGRATE_HISTORY](policy, () => {
+      recompile();
+      return this.engine;
     });
   }
 
@@ -486,18 +490,16 @@ export class EngineHistory {
     this.host = (next as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST];
   }
 
-  /** @internal A restored owner has already replayed the exact runtime schema and inputs. */
-  rebindOwnedEngine(next: IWtEngine, mode: 'restore' | 'replace'): void {
+  /** A restored owner has already replayed the exact runtime schema and inputs. */
+  [REBIND_HISTORY](next: IWtEngine, mode: 'restore' | 'replace'): void {
     if (this.recompiling) {
-      // migrateToEngine owns the detached stacks and will apply the caller's policy.
+      // The active migration owns the detached stacks and will apply the caller's policy.
       this.bindEngine(next);
       return;
     }
     const subscribed = this.unsubCompile !== null;
-    const manual = this.manuallyAttached;
-    this.detach();
+    this.disconnectEngine();
     this.bindEngine(next);
-    this.manuallyAttached = manual;
     if (subscribed) this.ensureEngineSubscription();
     if (mode === 'replace') {
       this.clear();
@@ -507,15 +509,18 @@ export class EngineHistory {
     this.refresh();
   }
 
-  /** @internal A framework may replace its owned engine during a synchronous recompile. */
-  migrateToEngine(policy: MigrationPolicy, recompile: () => IWtEngine): void {
+  /** A framework may replace its owned engine during a synchronous recompile. */
+  [MIGRATE_HISTORY](policy: MigrationPolicy, recompile: () => IWtEngine): void {
     const previous = this.engine;
     const wasCompiled = this.engine.isCompiled();
     const previousRevision = this.host?.getCompileRevision();
-    const subscribed = this.unsubCompile !== null;
-    const manual = this.manuallyAttached;
-    const refreshIfChanged = () => {
-      if (
+    try {
+      this.recompileForMigration(recompile);
+      this.migrateCheckpoints(policy, previous === this.engine && this.isCurrentCompile());
+    } catch (error) {
+      if (this.unsubCompile && this.undoStack.length === 0) {
+        this.clear();
+      } else if (
         this.engine !== previous ||
         this.engine.isCompiled() !== wasCompiled ||
         this.host?.getCompileRevision() !== previousRevision
@@ -528,8 +533,15 @@ export class EngineHistory {
         }
         this.refresh();
       }
-    };
-    this.detach();
+      throw error;
+    }
+  }
+
+  private recompileForMigration(recompile: () => IWtEngine): void {
+    const previous = this.engine;
+    const pending = { subscribed: this.unsubCompile !== null };
+    this.disconnectEngine();
+    this.recompiling = pending;
     try {
       const next = recompile();
       if (!next.isCompiled()) {
@@ -541,24 +553,18 @@ export class EngineHistory {
       // Distinct engines can have the same numeric compile revision.
       if (next !== previous) this.baselineCompileRevision = undefined;
       this.bindEngine(next);
-    } catch (error) {
-      this.manuallyAttached = manual;
-      if (subscribed) this.ensureEngineSubscription();
-      refreshIfChanged();
-      throw error;
-    }
-    this.manuallyAttached = manual;
-    if (subscribed) this.ensureEngineSubscription();
-    try {
-      this.migrateCheckpoints(policy, previous === this.engine && this.isCurrentCompile());
-    } catch (error) {
-      refreshIfChanged();
-      throw error;
+    } finally {
+      this.recompiling = undefined;
+      if (pending.subscribed) this.ensureEngineSubscription();
     }
   }
 
   private migrateCheckpoints(policy: MigrationPolicy, currentCompile: boolean): void {
-    if (policy.kind === MigrationPolicyKind.Clear) {
+    // The first subscriber can mount during recompile with no prior checkpoints to transform.
+    if (
+      policy.kind === MigrationPolicyKind.Clear ||
+      (this.unsubCompile && this.undoStack.length === 0)
+    ) {
       this.clear();
       return;
     }

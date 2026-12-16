@@ -3,6 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { SchemaTransform } from '../src/schema/schema-transform';
 
 describe('SchemaTransform nested collection fields', () => {
+  it('reports the disallowed characters in an authoring key', () => {
+    expect(() =>
+      new SchemaTransform().transform({
+        version: '1.0',
+        fields: { 'a.b': { type: 'text' } },
+      }),
+    ).toThrow(/Keys cannot contain "\.", "\[", or "\]"$/);
+  });
+
   it('flattens nested objects inside collection item schemas', () => {
     const result = new SchemaTransform().transform({
       version: '1.0',

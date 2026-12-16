@@ -7,7 +7,8 @@ import {
   HiddenValueBehavior,
   Parser,
   PrecisionMode,
-  ScaledBigIntDecimalAdapter,
+  Evaluator,
+  FunctionRegistry,
   SchemaLintCode,
   SchemaTransform,
   TimeZone,
@@ -289,15 +290,30 @@ describe('Phase 2 hardening: strict booleans, paths, validation caches, precisio
     expect(v4.validateField('total').valid).toBe(true);
   });
 
-  it('makes decimal sum order-independent, keeps small divisor underflow consistent, bounds TODAY(), and isolates $item.index', () => {
-    const adapter = new ScaledBigIntDecimalAdapter();
-    expect(adapter.sum([6e8, 6e8, -5e8])).toBe(700_000_000);
-    expect(adapter.sum([6e8, -5e8, 6e8])).toBe(700_000_000);
-    expect(Number.isNaN(adapter.avg([6e8, 6e8]))).toBe(true);
-    expect(adapter.avg([6e8, 6e8, -6e8])).toBe(200_000_000);
-    expect(Number.isNaN(adapter.div(1, 0.0000004))).toBe(true);
-    expect(adapter.div(1, 0.0000005)).toBe(1_000_000);
+  it('keeps exact aggregates independent of order and preserves small divisors', () => {
+    const parser = new Parser();
+    const evaluator = new Evaluator(
+      FunctionRegistry.createWithBuiltins(),
+      undefined,
+      undefined,
+      {},
+    );
+    for (const [expression, value] of [
+      ['SUM(6e8, 6e8, -5e8)', '700000000'],
+      ['SUM(6e8, -5e8, 6e8)', '700000000'],
+      ['AVG(6e8, 6e8)', '600000000'],
+      ['AVG(6e8, 6e8, -6e8)', '200000000'],
+      ['AVG(-6e8, 6e8, 6e8)', '200000000'],
+      ['1 / 0.0000004', '2500000'],
+      ['1 / 0.0000005', '2000000'],
+    ] as const) {
+      const parsed = parser.parse(expression);
+      if (!parsed.ok) throw new Error(parsed.error.message);
+      expect(evaluator.evaluate(parsed.node, {})).toEqual({ ok: true, value, decimal: true });
+    }
+  });
 
+  it('bounds TODAY() and isolates $item.index', () => {
     // TODAY() bounds in UTC and non-UTC IANA zones
     const yearNeg = new WtEngine({
       clock: () => Date.parse('-000001-06-15T12:00:00Z'),

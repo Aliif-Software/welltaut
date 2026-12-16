@@ -156,15 +156,20 @@ export function PriceForm() {
 ## API Stability and Compatibility
 
 - The `0.2.0-beta.2` release uses the `beta` npm dist-tag. The stable `0.1.0` packages are available under the `latest` dist-tag.
-- Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+- The compatibility target for `0.2.0` is to keep the documented contracts below through
+  production use and graduation to `1.0.0`. See [upgrade notes](./CHANGELOG.md) for changes
+  from earlier versions and prereleases.
 
 ### API Stability Tiers
 
 | Tier | Surfaces |
 |------|----------|
-| Stable | `WtEngine` (`compile`, `dispatch`, `batch`, `execute`, `preview`, `subscribe`), `ChangeSet`, `ActionCommand`, `exportState`, `importState`, collection row identity, `ErrorCode`, `PrecisionMode`, `HiddenValueBehavior` |
-| Likely stable | `WtValidation`, `AsyncValidationService`, `EngineHistory`, `SchemaTransform`, `applyMigrations`, `lintSchema`, Angular and React adapters |
-| Experimental | `WtPlugin` lifecycle hooks, `EngineOptions.onTrace` trace payload details |
+| Stable application API | `WtEngine`, `IWtEngine`, commands, `ChangeSet`, state import and export, collection row identity, `ErrorCode`, `PrecisionMode`, `HiddenValueBehavior`, Decimal helpers, `WtValidation`, `AsyncValidationService`, `EngineHistory`, `SchemaTransform`, `applyMigrations`, `migrateLegacyDecimalState` and `lintSchema` |
+| Stable extension API | `WtPlugin` lifecycle, `EngineOptions.onTrace` and the typed [`@welltaut/core/adapter` contract](./API.md#welltautcoreadapter) for third-party framework integrations |
+| Stable framework APIs | `@welltaut/react` and `@welltaut/angular`. Angular tracks Angular 22's `@angular/forms/signals` API. |
+
+Use the documented package entry points. Internal symbols, generated chunks and private
+implementation files can change independently of these contracts.
 
 ### Packaging Note
 
@@ -242,13 +247,13 @@ why.
 ## 1. Code style
 
 - Use named constants for every fixed value in both source and tests. Keep shared error codes in `ErrorCode` and shared limits in `constants.ts`.
-- Use `CommandType`, `CommandOrigin`, `FunctionName`, `ErrorCode`, `HiddenValueBehavior`, `NumericMode`, `EvalPhase`, `SchemaLintCode`, and `TimeZone` instead of repeated raw literals.
+- Use `CommandType`, `CommandOrigin`, `FunctionName`, `ErrorCode`, `HiddenValueBehavior`, `PrecisionMode`, `EvalPhase`, `SchemaLintCode`, and `TimeZone` instead of repeated raw literals.
 - Scan the full diff for quoted literals that match a named constant before calling a change complete.
 - Use globally defined design tokens instead of raw color or size literals in components.
 - Keep functions small and focused on one job, with clear names, early returns, and shallow nesting.
 - Keep modules cohesive, dependencies explicit, and mutable state inside one owner.
 - Prefer discriminated unions and exhaustive switches over boolean flag arguments.
-- Do not use `any` outside parser and adapter boundaries, do not use non-null assertions, and handle `undefined` and `null` explicitly.
+- Avoid `any`, non-null assertions and TypeScript suppression directives in source and tests. Handle `undefined` and `null` explicitly.
 - Prefer composition over inheritance. Avoid base classes, interfaces, factories, or layers until a second real caller needs them.
 - Comments explain why a choice exists rather than restating code. Tests use plain names and cover one case each.
 - Add a named constant or small helper in the same change when it makes a rule clearer.
@@ -493,6 +498,9 @@ interface FieldVisibilityRule {
 - `getValidationStatus(paths?)` adds live pending paths and typed issues with collection row keys.
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
+- `WtValidation.registerValidators(entries)` validates every trimmed name before installing
+  callbacks. Repeated names use the last entry. A group produces at most one result update
+  followed by a status update. `registerValidator()` uses the same operation for one entry.
 - Schema restoration inside a transaction rebuilds validation indexes without populating the
   result cache. Validator registrations refresh affected rules and invalidate their cached
   results. Core tracks the original callbacks separately from schema and draft changes.
@@ -534,6 +542,19 @@ interface FieldVisibilityRule {
 - `replaceWildcardEdges()` replaces a bucket. `clearDynamicEdgesForPrefix(prefix)` removes stale
   buckets. One `syncCollectionWildcards(collectionPath)` helper serves append, remove, and
   `importEngineState()`.
+
+### Framework adapter boundary
+
+The `@welltaut/core/adapter` entry point exposes `FieldDraftChange`, `subscribeToDraftChanges`,
+`subscribeToEditReset`, `hasValidationRule`, `rebindOwnedHistory` and `migrateHistoryToEngine`.
+React, Angular and third-party adapters use these functions with existing Core instances.
+The root package keeps the application API. Versioned `Symbol.for` keys let ESM and CommonJS
+call the same implementation across module formats. The two entries share a small module
+of keys in each format. Status notification and Angular editor observation stay package-private.
+
+Only an owner that restored the same runtime declarations, row keys and values can use
+`restore` to retain both history stacks. A replacement starts a fresh baseline unless an
+active migration owns the checkpoints. The migration callback returns the compiled engine.
 
 ### 4.8 React adapter (React 18 and 19)
 
@@ -628,7 +649,15 @@ interface FieldVisibilityRule {
   Compilation and import infer rows from complete canonical index segments such as `[0].`.
   A declared field may share a collection prefix, as in `rates[USD].amount`. Import checks
   numeric row keys and enforces collection limits before modifying the live schema.
-- `PrecisionMode` supports `PrecisionMode.Standard` (`STANDARD`) and `PrecisionMode.Decimal` (`DECIMAL`). Dead `PrecisionMode.Scientific` and `PrecisionEvaluator` have been removed.
+- `new Evaluator(registry, precisionContext?, runtime?, decimal?)` performs Standard arithmetic
+  with IEEE-754 operators. Passing `DecimalOptions` constructs the exact arithmetic runtime.
+  The engine can pass its existing arithmetic instance. Removing the 0.1 `NumericAdapter`
+  exports and fixed-scale aggregate implementation keeps one exact evaluation path.
+- Precision metadata flows through arithmetic, unary negation and both branches of a
+  conditional used as an operand. A literal contributes no field precision. A conflict under
+  `PrecisionPolicy(false)` produces `EVAL_TYPE_MISMATCH`. The evaluator caches intermediate
+  precisions for one evaluation because the same AST can run in another row scope.
+  Resolving metadata never evaluates the unselected branch. The engine enables promotion.
 - Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections, plus ad-hoc patched row fields).
 - Structural rollback restores `RemoveItem` in three passes: restore all schema entries, rewire dynamic wildcard edges in both directions, then fire `onFieldCompiled`.
 - `EngineOptions.defaultPrecision?: PrecisionMode` sets an opt-in engine-wide default for fields without an explicit `field.precision`.
@@ -882,6 +911,8 @@ interface FunctionRegistrationOptions {
   first error in that order propagates to the calculation.
 - Wildcard precision promotion scans matching rows independently of declaration order. If no rows match, Core follows rule dependencies in the nearest applicable `itemSchema`, including siblings, nested collections, `$parent` references and root fields.
 - `WtEngine.getSchemaRevision()` returns a counter incremented on every schema entry change for zero-clone adapter caching. `WtEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
+- `IWtEngine` includes `isComputedField(path)` and `updateRuntimeCallbacks(options?)`.
+  Use the former to check whether the live declaration has a calculation rule.
 - `EngineOptions.clock` defaults to `() => Date.now()`, and `EngineOptions.idGenerator` overrides transaction ID generation.
 - `updateRuntimeCallbacks()` replaces the clock, transaction ID generator, and trace callback on the current engine. Omitted callbacks return to their defaults. Clock-dependent rules use the new clock when they next evaluate.
 - `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `WtProtocolError` with `ErrorCode.InvalidTimeZone`).
@@ -896,6 +927,40 @@ interface FunctionRegistrationOptions {
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
 - `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
 
+### `Evaluator` and `PrecisionPolicy`
+
+Use `new Evaluator(registry, precisionContext?, runtime?, decimal?)` with an
+`IFunctionRegistryView`. The third argument supplies an optional `EvalRuntimeContext`.
+The fourth accepts `DecimalOptions` or the arithmetic instance that Core uses internally.
+The 0.1 `NumericAdapter`, `NumericMode`, `Ieee754Adapter` and `ScaledBigIntDecimalAdapter`
+exports have been removed.
+
+```typescript
+import { Evaluator, FunctionRegistry, Parser } from '@welltaut/core';
+
+const registry = FunctionRegistry.createWithBuiltins();
+const standard = new Evaluator(registry);
+const exact = new Evaluator(registry, undefined, undefined, { divisionScale: 12 });
+const expression = new Parser().parse('0.1 + 0.2');
+if (expression.ok) {
+  standard.evaluate(expression.node, {}); // { ok: true, value: 0.30000000000000004 }
+  exact.evaluate(expression.node, {}); // { ok: true, value: '0.3', decimal: true }
+}
+```
+
+Pass `{}` in the fourth position for the default exact limits. Decimal input nodes carry
+`{ kind: 'value', value: '1.25', decimal: true }`. A string without the Decimal marker
+remains text. Standard arithmetic uses JavaScript numbers.
+
+An optional `NumericPrecisionContext` supplies a `policy` and `getPrecision(path)`.
+With `new PrecisionPolicy(false)`, a Standard expression such as `(a + b)`, `-a` or
+`(flag ? a : b)` combined with a Decimal field produces `EVAL_TYPE_MISMATCH`.
+Arithmetic combines the precisions of its operands. A literal leaves the other operand's
+precision intact. Conditional metadata includes both branches, while only the selected
+branch executes. Enabling promotion permits mixed operands. For a standalone evaluator,
+the fourth argument selects the arithmetic. `WtEngine` enables promotion and selects
+the evaluator from the schema and its dependencies.
+
 ### `WtValidation`
 
 Composed validation runtime attached to any `WtEngine` via `new WtValidation(engine)` without subclassing.
@@ -907,6 +972,7 @@ class WtValidation {
   readonly engine: WtEngine;
   constructor(engine: WtEngine);
   registerValidator(name: string, validate: CustomValidatorFn): void
+  registerValidators(entries: readonly (readonly [string, CustomValidatorFn])[]): void
   hasValidator(name: string): boolean
   validateField(path: string): ValidationResult
   validateFieldValue(path: string, value: EngineValue): ValidationResult
@@ -930,6 +996,11 @@ class WtValidation {
   destroy(): void
 }
 ```
+
+Use `validation.registerValidators([['positive', positive], ['iban', iban]])` to install a
+group atomically. Names are trimmed. A blank name rejects the whole group with
+`ErrorCode.InvalidValidatorName`. The last callback wins for duplicate names. Omitted
+names stay registered. A group produces at most one update for changed results.
 
 Use `validation.getValidationStatus(paths?)` to read live readiness without waiting for async
 validation. Pass the input and output paths for the calculation or omit them for the whole form.
@@ -1153,6 +1224,40 @@ The stateless Edge `/evaluate` endpoint accepts invoice inputs and assigns fresh
 request order. Its totals are checked against the same fixture.
 
 ---
+
+## `@welltaut/core/adapter`
+
+Use this ESM and CommonJS entry point to connect a framework to existing `WtValidation`
+and `EngineHistory` instances. Import `FieldDraftChange` as a type from the same subpath.
+
+| Helper | Contract |
+| --- | --- |
+| `subscribeToDraftChanges(validation, listener)` | Delivers a `FieldDraftChange` for edits and committed resets. Returns an unsubscribe function. |
+| `subscribeToEditReset(validation, path, listener)` | Clears local editor formatting on a committed reset of that path. Returns an unsubscribe function. |
+| `hasValidationRule(validation, path, name)` | Returns a boolean for the live trimmed rule name without running validation. |
+| `rebindOwnedHistory(history, next, mode)` | Transfers subscriptions to the next `IWtEngine`. Use `'restore'` only after restoring identical runtime declarations and state, including row keys. Use `'replace'` to start fresh. |
+| `migrateHistoryToEngine(history, policy, recompile)` | Applies a `MigrationPolicy` to checkpoints across a synchronous callback that returns the compiled `IWtEngine`. Both history helpers return `void`. |
+
+During `recompile`, an owner can call `rebindOwnedHistory(history, next, 'replace')`
+and reconnect listeners. The migration policy controls the existing checkpoints until
+the callback returns. If it throws after a rebind, the new engine stays active and
+`history.migrate(correctedPolicy)` can retry before the next recorded edit.
+
+```typescript
+import { subscribeToDraftChanges, type FieldDraftChange } from '@welltaut/core/adapter';
+
+const unsubscribe = subscribeToDraftChanges(validation, (change: FieldDraftChange) => {
+  if (change.kind === 'edit') refreshField(change.path);
+  else if (change.paths) change.paths.forEach(refreshField);
+  else refreshAllFields();
+});
+// Call unsubscribe() when the view is disposed.
+```
+
+An edit carries a single `path`. A reset may include a `paths` set, a `removedPaths`
+array for cache cleanup and `schemaOnly: true` when the schema changed without a state
+emission. A reset with no `paths` covers every editor. Subscribe to the engine's regular
+change events as well to observe value commits.
 
 ## Core Types
 
@@ -1444,6 +1549,8 @@ class WtFormService {
   getNumberField(canonicalPath: string): Field<number | null, string> | null;
   getBooleanField(canonicalPath: string): Field<boolean, string> | null;
   hasField(canonicalPath: string): boolean;
+  hasError(canonicalPath: string): boolean;
+  getErrors(canonicalPath: string): readonly ValidationError.WithFieldTree[];
   resolveField(canonicalPath: string): Readonly<NgWtField> | undefined;
   markAllTouched(): void;
   setReadonly(isReadonly: boolean): void;
@@ -1452,6 +1559,9 @@ class WtFormService {
 ```
 
 `WtFormService` reads `WtEngineService.getCachedSchema()` to avoid deep-cloning the core schema on keystrokes and validation passes, and evaluates `validateFieldValue()` at most once per field across multiple expression or custom rules.
+Visibility failures immediately set `hasError(path)` and appear as `wtEval` in
+`getErrors(path)`. Only editable fields supply a `fieldTree`. A successful visibility
+evaluation clears the diagnostic even when the result is `false`.
 
 ### `WtHistoryService`
 
@@ -1656,7 +1766,6 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 - **Function Registration Order:** Custom functions must be registered on the engine before `compile()` is called. The function registry freezes at compile time so rule validation is deterministic.
 - **Expression Depth:** Nesting deeper than `MAX_EXPRESSION_DEPTH` (100 by default) fails with `PARSE_MAX_DEPTH_EXCEEDED`. Raise `ParserOptions.maxDepth` only for trusted schemas.
 - **Null Operands:** Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Use `COALESCE` for fallbacks. Equality (`==`, `!=`) works with `null` against any value, and logical `&&` and `||` short-circuit lazily.
-- **Mixed Precision Scope:** Compatibility is checked for numeric binary operations whose operands resolve to fields with explicit `precision`. Direct identifiers and collection local identifiers are resolved. Chained expressions such as `(a + b) + c` check each binary node against its own operands; a computed intermediate has no precision of its own, so the outer check is skipped.
 - **Clock-Dependent `TODAY()`:** Defaults to `TimeZone.Utc` (`UTC`) and reads `EngineOptions.clock` at evaluation time (rules, visibility, and validations).
 - **No Wall-Clock Subscriptions:** `TODAY()` does not react to midnight rollovers. Bind an explicit date input (such as `effectiveDate`) for reactive updates, and use `lintSchema()` to flag impure calls.
 - **Async Validation Timeout:** `AsyncValidationService` defaults `timeoutMs` to `EngineLimit.AsyncValidationTimeoutMs` (`5000`) once debounce elapses (`0` disables timeout). Timed-out validators abort `AbortSignal`, resolve `getValidationSummary()` with `valid: false` / `ready: false` (`'Async validation timed out'`), and discard late completions.
@@ -1713,44 +1822,41 @@ Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https:/
 
 # Roadmap
 
-`0.1.0` is shipped. This document records the completed `0.1.0` baseline and planned follow-up work.
-Issues and pull requests are welcome.
+## The `0.2.0` milestone
 
-## Shipped in `0.1.0`
+The current prerelease is `0.2.0-beta.2`. The goal for `0.2.0` is a public API that can
+stay in use through the move to `1.0.0`. The [compatibility table](./README.md#api-stability-and-compatibility)
+lists the application, extension and framework contracts.
 
-- Composed core architecture (`WtEngine` plus `WtValidation`, zero `protected` inheritance surface,
-  modular core runtimes) re-exported under both `@welltaut/core` and `welltaut`.
-- Locked stable core API tier (`compile`, `dispatch`, `batch`, `execute`, `preview`, `ChangeSet`,
-  `exportState`, `importState`, collection row identity, and `ErrorCode`).
-- Strict boolean validation and visibility semantics, prototype-pollution guards,
-  `MATCH` and `email` validation guards, bounded fixed-point decimal math (`PrecisionMode.Decimal`),
-  and dual-package CJS and ESM verification.
-- Headless `@welltaut/react` and partial-Ivy `@welltaut/angular` Signal Forms adapters, shared
-  invoice reference demos, and Cloudflare Workers Hono reference API (`apps/edge/rules-api`).
+- Decimal inputs and results use canonical strings. Exact calculations have explicit
+  resource limits and rounding options. Legacy snapshots have a migration helper.
+- Validation covers rejected drafts, pending checks, calculation failures and row diagnostics.
+  Schema changes and validator replacements publish consistent results at commit.
+- History uses compact deltas for value edits and restores runtime declarations on replay.
+  A migration policy controls checkpoints during synchronous recompilation.
+- React and Angular use the same typed `@welltaut/core/adapter` entry point available to
+  third-party integrations. Packed consumers exercise ESM, CommonJS and mixed module formats.
 
-## `0.2.0` Beta
+Before the final release, run the release candidate against existing schemas, saved states
+and both invoice demos. Verify the upgrade notes against applications built on earlier versions.
 
-- Decimal fields use canonical string values and bounded exact arithmetic. The release includes explicit migration for legacy snapshots.
-- `EngineHistory` uses compact deltas for value-only edits and restores runtime declarations from full checkpoints.
+## Production use after `0.2.0`
 
-## Post `0.1.0` Candidates
+- Collect production feedback on validation latency, large collections, exact calculations,
+  schema upgrades, history memory use and adapter teardown. Turn reported failures into
+  reproducible fixtures.
+- Benchmark pre-resolved wildcard arrays against full recomputation. Check sparse row order,
+  missing values, Decimal promotion and error propagation before adopting an optimization.
+- Exercise the adapter contract with additional frameworks such as Vue, Svelte and Solid.
+  Add fixtures for tax tiers, mortgage schedules and multi-step conditional forms.
 
-- **Pre-resolved wildcard arrays:** Pass concrete collection arrays directly into wildcard aggregate
-  evaluation to bring 10,000-row `SUM` latency below 1 ms while keeping exact full-recompute
-  semantics.
-- **Community regression fixtures:** Expand real-world domain schemas (tax-tiered invoices, mortgage
-  schedules, multi-step conditional forms) alongside `fast-check` property suites.
+## Graduation to `1.0.0`
 
-## Contributing
+Review production results, documented behavior and the compatibility tests. Aim to keep
+working `0.2.0` applications compatible without a rewrite. Document migration paths for any
+changes justified by production evidence.
 
-Good first contributions include:
-
-- Real-world domain schema fixtures and regression tests in `packages/core/tests/`.
-- Additional `fast-check` property invariants covering nested collections, migrations, and plugins.
-- Documentation examples, error message polish, and framework integration guides.
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) and [DESIGN.md](./DESIGN.md) before opening a pull
-request.
+See [CONTRIBUTING.md](./CONTRIBUTING.md) and [DESIGN.md](./DESIGN.md) for contribution guidance.
 
 ## Source: CHANGELOG.md
 
@@ -1762,6 +1868,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Breaking changes and upgrade notes
+
+- Removed the 0.1 `NumericAdapter`, `ScaledBigIntDecimalAdapter`, `Ieee754Adapter` and
+  `NumericMode` exports. Use `new Evaluator(registry, precisionContext?, runtime?, decimal?)`.
+  Omit the fourth argument for Standard arithmetic or pass `DecimalOptions` for exact
+  Decimal results as canonical strings. Use `ROUND` for an explicit scale.
+- Removed `EngineLimit.ScaledDecimalPlaces` and `EngineLimit.MaxDecimalMagnitude`.
+  Configure the exact arithmetic limits and division scale through `DecimalOptions`.
+- Removed `MemberExpressionNode.optional`. Member access has no optional chaining flag.
+  Parser and schema transform errors for negative or dynamic indices and invalid authoring
+  keys no longer include the phrase `in v0.1`. Match error codes where possible.
+- Import `FieldDraftChange`, `subscribeToDraftChanges`, `subscribeToEditReset` and
+  `hasValidationRule` from `@welltaut/core/adapter`. Pass the validation instance first.
+  Replace `history.rebindOwnedEngine` and `history.migrateToEngine` with `rebindOwnedHistory`
+  and `migrateHistoryToEngine` from that entry point, passing history first.
+  Validation status notification and Angular edit reset observation are private.
+- Custom `IWtEngine` implementations must implement `isComputedField` and
+  `updateRuntimeCallbacks`. Use `WtValidation.registerValidators(entries)` to install
+  multiple callbacks atomically.
+
+### Fixed
+
+- Strict precision checks now reject mixed numeric operands through chained arithmetic,
+  unary negation and ternary branches. `WtEngine` still promotes by default.
+- History migrations preserve undo and redo when a framework replaces its engine and
+  resubscribes during recompilation. If the callback throws after the swap, adapters
+  can retry the migration before the next recorded edit.
 
 ## [0.2.0-beta.2] - 2026-12-15
 

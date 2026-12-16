@@ -15,13 +15,13 @@ why.
 ## 1. Code style
 
 - Use named constants for every fixed value in both source and tests. Keep shared error codes in `ErrorCode` and shared limits in `constants.ts`.
-- Use `CommandType`, `CommandOrigin`, `FunctionName`, `ErrorCode`, `HiddenValueBehavior`, `NumericMode`, `EvalPhase`, `SchemaLintCode`, and `TimeZone` instead of repeated raw literals.
+- Use `CommandType`, `CommandOrigin`, `FunctionName`, `ErrorCode`, `HiddenValueBehavior`, `PrecisionMode`, `EvalPhase`, `SchemaLintCode`, and `TimeZone` instead of repeated raw literals.
 - Scan the full diff for quoted literals that match a named constant before calling a change complete.
 - Use globally defined design tokens instead of raw color or size literals in components.
 - Keep functions small and focused on one job, with clear names, early returns, and shallow nesting.
 - Keep modules cohesive, dependencies explicit, and mutable state inside one owner.
 - Prefer discriminated unions and exhaustive switches over boolean flag arguments.
-- Do not use `any` outside parser and adapter boundaries, do not use non-null assertions, and handle `undefined` and `null` explicitly.
+- Avoid `any`, non-null assertions and TypeScript suppression directives in source and tests. Handle `undefined` and `null` explicitly.
 - Prefer composition over inheritance. Avoid base classes, interfaces, factories, or layers until a second real caller needs them.
 - Comments explain why a choice exists rather than restating code. Tests use plain names and cover one case each.
 - Add a named constant or small helper in the same change when it makes a rule clearer.
@@ -266,6 +266,9 @@ interface FieldVisibilityRule {
 - `getValidationStatus(paths?)` adds live pending paths and typed issues with collection row keys.
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
+- `WtValidation.registerValidators(entries)` validates every trimmed name before installing
+  callbacks. Repeated names use the last entry. A group produces at most one result update
+  followed by a status update. `registerValidator()` uses the same operation for one entry.
 - Schema restoration inside a transaction rebuilds validation indexes without populating the
   result cache. Validator registrations refresh affected rules and invalidate their cached
   results. Core tracks the original callbacks separately from schema and draft changes.
@@ -307,6 +310,19 @@ interface FieldVisibilityRule {
 - `replaceWildcardEdges()` replaces a bucket. `clearDynamicEdgesForPrefix(prefix)` removes stale
   buckets. One `syncCollectionWildcards(collectionPath)` helper serves append, remove, and
   `importEngineState()`.
+
+### Framework adapter boundary
+
+The `@welltaut/core/adapter` entry point exposes `FieldDraftChange`, `subscribeToDraftChanges`,
+`subscribeToEditReset`, `hasValidationRule`, `rebindOwnedHistory` and `migrateHistoryToEngine`.
+React, Angular and third-party adapters use these functions with existing Core instances.
+The root package keeps the application API. Versioned `Symbol.for` keys let ESM and CommonJS
+call the same implementation across module formats. The two entries share a small module
+of keys in each format. Status notification and Angular editor observation stay package-private.
+
+Only an owner that restored the same runtime declarations, row keys and values can use
+`restore` to retain both history stacks. A replacement starts a fresh baseline unless an
+active migration owns the checkpoints. The migration callback returns the compiled engine.
 
 ### 4.8 React adapter (React 18 and 19)
 
@@ -401,7 +417,15 @@ interface FieldVisibilityRule {
   Compilation and import infer rows from complete canonical index segments such as `[0].`.
   A declared field may share a collection prefix, as in `rates[USD].amount`. Import checks
   numeric row keys and enforces collection limits before modifying the live schema.
-- `PrecisionMode` supports `PrecisionMode.Standard` (`STANDARD`) and `PrecisionMode.Decimal` (`DECIMAL`). Dead `PrecisionMode.Scientific` and `PrecisionEvaluator` have been removed.
+- `new Evaluator(registry, precisionContext?, runtime?, decimal?)` performs Standard arithmetic
+  with IEEE-754 operators. Passing `DecimalOptions` constructs the exact arithmetic runtime.
+  The engine can pass its existing arithmetic instance. Removing the 0.1 `NumericAdapter`
+  exports and fixed-scale aggregate implementation keeps one exact evaluation path.
+- Precision metadata flows through arithmetic, unary negation and both branches of a
+  conditional used as an operand. A literal contributes no field precision. A conflict under
+  `PrecisionPolicy(false)` produces `EVAL_TYPE_MISMATCH`. The evaluator caches intermediate
+  precisions for one evaluation because the same AST can run in another row scope.
+  Resolving metadata never evaluates the unselected branch. The engine enables promotion.
 - Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections, plus ad-hoc patched row fields).
 - Structural rollback restores `RemoveItem` in three passes: restore all schema entries, rewire dynamic wildcard edges in both directions, then fire `onFieldCompiled`.
 - `EngineOptions.defaultPrecision?: PrecisionMode` sets an opt-in engine-wide default for fields without an explicit `field.precision`.

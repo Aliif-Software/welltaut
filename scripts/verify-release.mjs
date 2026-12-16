@@ -49,6 +49,10 @@ const STALE_PRERELEASE_PATTERN = /\b\d+\.\d+\.\d+-(?:alpha|beta|rc)\.\d+\b/g;
 const BUNDLE_SIZE_TARGETS = [
   { label: '@welltaut/core (ESM)', relPath: 'packages/core/dist/index.mjs' },
   { label: '@welltaut/core (CJS)', relPath: 'packages/core/dist/index.js' },
+  { label: '@welltaut/core/adapter (ESM)', relPath: 'packages/core/dist/adapter.mjs' },
+  { label: '@welltaut/core/adapter (CJS)', relPath: 'packages/core/dist/adapter.js' },
+  { label: 'Core shared symbols (ESM)', relPath: 'packages/core/dist/adapter-internal.mjs' },
+  { label: 'Core shared symbols (CJS)', relPath: 'packages/core/dist/adapter-internal.js' },
   {
     label: '@welltaut/angular/runtime (ESM)',
     relPath: 'packages/angular/dist/runtime.mjs',

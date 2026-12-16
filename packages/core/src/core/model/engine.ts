@@ -1,4 +1,5 @@
 import type { DecimalOptions } from '../../precision/big-decimal';
+import type { EngineOptions } from '../engine';
 import type { ActionCommand } from './command';
 import type {
   FunctionArity,
@@ -28,6 +29,7 @@ export interface IWtEngine {
   getSchemaRevision(): number;
   getSchemaVersion(): string | undefined;
   registerPlugin(plugin: WtPlugin): void;
+  updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace'>): void;
   dispatch(command: ActionCommand): ChangeSet;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
   execute(commands: ActionCommand[]): ChangeSet;
@@ -48,6 +50,7 @@ export interface IWtEngine {
   isEmitting(): boolean;
   evaluateVisibility(): Record<string, boolean>;
   isFieldVisible(path: string): boolean;
+  isComputedField(path: string): boolean;
   isDecimalInput(path: string): boolean;
   isDecimalResult(path: string): boolean;
   getDecimalOptions(): DecimalOptions;

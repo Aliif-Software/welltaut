@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+import { migrateHistoryToEngine, rebindOwnedHistory } from '../src/adapter';
 import {
   CommandOrigin,
   CommandType,
@@ -38,6 +39,81 @@ describe('EngineHistory', () => {
   afterEach(() => {
     history.detach();
     engine.destroy();
+  });
+
+  it.each([false, true])(
+    'keeps both stacks when an adapter rebinds during migration (retry %s)',
+    (retry) => {
+      for (const payload of [2, 3]) {
+        engine.dispatch({ type: CommandType.SetValue, path: 'a', payload });
+      }
+      expect(history.undo()).toBe(true);
+      const next = new WtEngine();
+      next.compile({ amount: { value: 2 } }, { schemaVersion: '2' });
+      const policy = {
+        kind: MigrationPolicyKind.Transform,
+        transform: (state: ReturnType<WtEngine['exportState']>) => ({
+          ...renamePath(state, 'a', 'amount'),
+          schemaVersion: '2',
+        }),
+      } as const;
+      const listener = vi.fn();
+      let unsubscribe = history.subscribe(listener);
+      const migrate = () =>
+        migrateHistoryToEngine(history, policy, () => {
+          rebindOwnedHistory(history, next, 'replace');
+          unsubscribe();
+          unsubscribe = history.subscribe(listener);
+          if (retry) throw new Error('after swap');
+          return next;
+        });
+      if (retry) {
+        expect(migrate).toThrow('after swap');
+        expect(history.depth()).toEqual({ undo: 0, redo: 0 });
+        history.migrate(policy);
+      } else {
+        migrate();
+      }
+      expect(listener).toHaveBeenCalledTimes(retry ? 2 : 1);
+      expect(history.depth()).toEqual({ undo: 1, redo: 1 });
+      expect(history.redo()).toBe(true);
+      expect(next.exportState().values.amount).toBe(3);
+      expect(history.undo()).toBe(true);
+      expect(history.undo()).toBe(true);
+      expect(next.exportState().values.amount).toBe(1);
+      next.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 4 });
+      expect(history.depth()).toEqual({ undo: 1, redo: 0 });
+      unsubscribe();
+      rebindOwnedHistory(history, engine, 'replace');
+      expect(history.depth()).toEqual({ undo: 0, redo: 0 });
+      next.destroy();
+    },
+  );
+
+  it('uses the new baseline when the first subscriber mounts during migration', () => {
+    const fresh = new EngineHistory(engine);
+    const transform = vi.fn((state: ReturnType<WtEngine['exportState']>) => state);
+    let unsubscribe: (() => void) | undefined;
+    fresh.migrate({ kind: MigrationPolicyKind.Transform, transform }, () => {
+      engine.compile({ amount: { value: 5 } });
+      unsubscribe = fresh.subscribe(vi.fn());
+    });
+    expect(transform).not.toHaveBeenCalled();
+    engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 7 });
+    expect(fresh.undo()).toBe(true);
+    expect(engine.exportState().values.amount).toBe(5);
+    unsubscribe?.();
+  });
+
+  it('stops recording when the final subscriber unmounts during migration', () => {
+    const shared = new EngineHistory(engine);
+    const unsubscribe = shared.subscribe(vi.fn());
+    shared.migrate({ kind: MigrationPolicyKind.Clear }, () => {
+      unsubscribe();
+      engine.compile({ amount: { value: 5 } });
+    });
+    engine.dispatch({ type: CommandType.SetValue, path: 'amount', payload: 7 });
+    expect(shared.canUndo()).toBe(false);
   });
 
   it('keeps nested wildcard arrays and the first failing row in numeric order through replacement and replay', () => {

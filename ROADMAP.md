@@ -1,40 +1,37 @@
 # Roadmap
 
-`0.1.0` is shipped. This document records the completed `0.1.0` baseline and planned follow-up work.
-Issues and pull requests are welcome.
+## The `0.2.0` milestone
 
-## Shipped in `0.1.0`
+The current prerelease is `0.2.0-beta.2`. The goal for `0.2.0` is a public API that can
+stay in use through the move to `1.0.0`. The [compatibility table](./README.md#api-stability-and-compatibility)
+lists the application, extension and framework contracts.
 
-- Composed core architecture (`WtEngine` plus `WtValidation`, zero `protected` inheritance surface,
-  modular core runtimes) re-exported under both `@welltaut/core` and `welltaut`.
-- Locked stable core API tier (`compile`, `dispatch`, `batch`, `execute`, `preview`, `ChangeSet`,
-  `exportState`, `importState`, collection row identity, and `ErrorCode`).
-- Strict boolean validation and visibility semantics, prototype-pollution guards,
-  `MATCH` and `email` validation guards, bounded fixed-point decimal math (`PrecisionMode.Decimal`),
-  and dual-package CJS and ESM verification.
-- Headless `@welltaut/react` and partial-Ivy `@welltaut/angular` Signal Forms adapters, shared
-  invoice reference demos, and Cloudflare Workers Hono reference API (`apps/edge/rules-api`).
+- Decimal inputs and results use canonical strings. Exact calculations have explicit
+  resource limits and rounding options. Legacy snapshots have a migration helper.
+- Validation covers rejected drafts, pending checks, calculation failures and row diagnostics.
+  Schema changes and validator replacements publish consistent results at commit.
+- History uses compact deltas for value edits and restores runtime declarations on replay.
+  A migration policy controls checkpoints during synchronous recompilation.
+- React and Angular use the same typed `@welltaut/core/adapter` entry point available to
+  third-party integrations. Packed consumers exercise ESM, CommonJS and mixed module formats.
 
-## `0.2.0` Beta
+Before the final release, run the release candidate against existing schemas, saved states
+and both invoice demos. Verify the upgrade notes against applications built on earlier versions.
 
-- Decimal fields use canonical string values and bounded exact arithmetic. The release includes explicit migration for legacy snapshots.
-- `EngineHistory` uses compact deltas for value-only edits and restores runtime declarations from full checkpoints.
+## Production use after `0.2.0`
 
-## Post `0.1.0` Candidates
+- Collect production feedback on validation latency, large collections, exact calculations,
+  schema upgrades, history memory use and adapter teardown. Turn reported failures into
+  reproducible fixtures.
+- Benchmark pre-resolved wildcard arrays against full recomputation. Check sparse row order,
+  missing values, Decimal promotion and error propagation before adopting an optimization.
+- Exercise the adapter contract with additional frameworks such as Vue, Svelte and Solid.
+  Add fixtures for tax tiers, mortgage schedules and multi-step conditional forms.
 
-- **Pre-resolved wildcard arrays:** Pass concrete collection arrays directly into wildcard aggregate
-  evaluation to bring 10,000-row `SUM` latency below 1 ms while keeping exact full-recompute
-  semantics.
-- **Community regression fixtures:** Expand real-world domain schemas (tax-tiered invoices, mortgage
-  schedules, multi-step conditional forms) alongside `fast-check` property suites.
+## Graduation to `1.0.0`
 
-## Contributing
+Review production results, documented behavior and the compatibility tests. Aim to keep
+working `0.2.0` applications compatible without a rewrite. Document migration paths for any
+changes justified by production evidence.
 
-Good first contributions include:
-
-- Real-world domain schema fixtures and regression tests in `packages/core/tests/`.
-- Additional `fast-check` property invariants covering nested collections, migrations, and plugins.
-- Documentation examples, error message polish, and framework integration guides.
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) and [DESIGN.md](./DESIGN.md) before opening a pull
-request.
+See [CONTRIBUTING.md](./CONTRIBUTING.md) and [DESIGN.md](./DESIGN.md) for contribution guidance.

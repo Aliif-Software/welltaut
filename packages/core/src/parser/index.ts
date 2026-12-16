@@ -7,4 +7,4 @@ export type {
   Associativity,
 } from './parser';
 export { Evaluator } from './evaluator';
-export type { IEvaluator } from './evaluator';
+export type { IEvaluator, NumericPrecisionContext } from './evaluator';

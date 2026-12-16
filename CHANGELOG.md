@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes and upgrade notes
+
+- Removed the 0.1 `NumericAdapter`, `ScaledBigIntDecimalAdapter`, `Ieee754Adapter` and
+  `NumericMode` exports. Use `new Evaluator(registry, precisionContext?, runtime?, decimal?)`.
+  Omit the fourth argument for Standard arithmetic or pass `DecimalOptions` for exact
+  Decimal results as canonical strings. Use `ROUND` for an explicit scale.
+- Removed `EngineLimit.ScaledDecimalPlaces` and `EngineLimit.MaxDecimalMagnitude`.
+  Configure the exact arithmetic limits and division scale through `DecimalOptions`.
+- Removed `MemberExpressionNode.optional`. Member access has no optional chaining flag.
+  Parser and schema transform errors for negative or dynamic indices and invalid authoring
+  keys no longer include the phrase `in v0.1`. Match error codes where possible.
+- Import `FieldDraftChange`, `subscribeToDraftChanges`, `subscribeToEditReset` and
+  `hasValidationRule` from `@welltaut/core/adapter`. Pass the validation instance first.
+  Replace `history.rebindOwnedEngine` and `history.migrateToEngine` with `rebindOwnedHistory`
+  and `migrateHistoryToEngine` from that entry point, passing history first.
+  Validation status notification and Angular edit reset observation are private.
+- Custom `IWtEngine` implementations must implement `isComputedField` and
+  `updateRuntimeCallbacks`. Use `WtValidation.registerValidators(entries)` to install
+  multiple callbacks atomically.
+
+### Fixed
+
+- Strict precision checks now reject mixed numeric operands through chained arithmetic,
+  unary negation and ternary branches. `WtEngine` still promotes by default.
+- History migrations preserve undo and redo when a framework replaces its engine and
+  resubscribes during recompilation. If the callback throws after the swap, adapters
+  can retry the migration before the next recorded edit.
+
 ## Releases
 
 - [0.2.0-beta.2](docs/changelog/0.2.0-beta.2.md) (2026-12-15). History recovery, sparse row validation, Decimal migration, and MATCH hardening.

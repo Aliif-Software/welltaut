@@ -4,10 +4,14 @@ import type {
   WtEngine,
   WtValidation,
   EngineValue,
-  FieldDraftChange,
   FieldSlice,
   ValidationResult,
 } from '@welltaut/core';
+import {
+  subscribeToDraftChanges,
+  subscribeToEditReset,
+  type FieldDraftChange,
+} from '@welltaut/core/adapter';
 
 export interface EngineStoreSnapshot {
   readonly version: number;
@@ -72,7 +76,7 @@ function ensureNumericEditResets(validation: WtValidation) {
   // Activity can detach a field's subscription while preserving its local input state.
   const resets = { revision: 0, allResetRevision: 0, byPath: new Map<string, number>() };
   numericEditResets.set(validation, resets);
-  validation.subscribeToDraftChanges((change) => {
+  subscribeToDraftChanges(validation, (change) => {
     if (change.kind !== 'reset') return;
     resets.revision += 1;
     if (change.paths) {
@@ -109,7 +113,7 @@ export function subscribeNumericEditReset(
   listener: () => void,
 ): () => void {
   trackNumericEditReset(validation, path);
-  return validation.subscribeToEditReset(path, listener);
+  return subscribeToEditReset(validation, path, listener);
 }
 
 export function getRegisteredValidation(engine: WtEngine): WtValidation | undefined {
@@ -245,7 +249,7 @@ export function subscribeSchemaChanges(
   validation: WtValidation,
   onStoreChange: () => void,
 ): () => void {
-  return validation.subscribeToDraftChanges((change) => {
+  return subscribeToDraftChanges(validation, (change) => {
     if (change.kind !== 'reset' || !change.schemaOnly) return;
     if (!publishedSchemaResets.has(change)) {
       publishedSchemaResets.add(change);
@@ -372,14 +376,16 @@ function getOrCreateFieldHub(
         notifyPathListeners(hub, path);
       }
     }),
-    unsubDrafts: activeValidation?.subscribeToDraftChanges((change) => {
-      if (change.kind === 'edit') {
-        notifyPathListeners(hub, change.path);
-        return;
-      }
-      for (const path of change.paths ?? Array.from(hub.byPath.keys()))
-        notifyPathListeners(hub, path);
-    }),
+    unsubDrafts:
+      activeValidation &&
+      subscribeToDraftChanges(activeValidation, (change) => {
+        if (change.kind === 'edit') {
+          notifyPathListeners(hub, change.path);
+          return;
+        }
+        for (const path of change.paths ?? Array.from(hub.byPath.keys()))
+          notifyPathListeners(hub, path);
+      }),
     unsubCompile: engine.subscribeToCompiles(() => {
       bumpEngineVersion(engine);
       bareFieldSlices.delete(engine);

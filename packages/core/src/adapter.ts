@@ -1,0 +1,55 @@
+import {
+  HAS_RULE,
+  MIGRATE_HISTORY,
+  REBIND_HISTORY,
+  SUBSCRIBE_DRAFTS,
+  SUBSCRIBE_RESET,
+} from './adapter-internal';
+import type { EngineHistory, MigrationPolicy } from './core/history';
+import type { IWtEngine } from './core/model';
+import type { FieldDraftChange, WtValidation } from './validation/wt-validation';
+
+export type { FieldDraftChange };
+
+/** Observe draft edits and committed resets. A reset without paths applies to every editor. */
+export function subscribeToDraftChanges(
+  validation: WtValidation,
+  listener: (change: FieldDraftChange) => void,
+): () => void {
+  return validation[SUBSCRIBE_DRAFTS](listener);
+}
+
+/** Discard local editor formatting when Core resets this path. */
+export function subscribeToEditReset(
+  validation: WtValidation,
+  path: string,
+  listener: () => void,
+): () => void {
+  return validation[SUBSCRIBE_RESET](path, listener);
+}
+
+/** Check the live rule list without evaluating the field or cloning the schema. */
+export function hasValidationRule(validation: WtValidation, path: string, name: string): boolean {
+  return validation[HAS_RULE](path, name);
+}
+
+/**
+ * Use restore only after replaying the exact runtime schema and state. Replace starts a new
+ * baseline unless a synchronous history migration is handling the replacement.
+ */
+export function rebindOwnedHistory(
+  history: EngineHistory,
+  next: IWtEngine,
+  mode: 'restore' | 'replace',
+): void {
+  history[REBIND_HISTORY](next, mode);
+}
+
+/** Migrate checkpoints when a synchronous recompile can replace the owned engine. */
+export function migrateHistoryToEngine(
+  history: EngineHistory,
+  policy: MigrationPolicy,
+  recompile: () => IWtEngine,
+): void {
+  history[MIGRATE_HISTORY](policy, recompile);
+}

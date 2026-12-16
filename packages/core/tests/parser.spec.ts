@@ -337,7 +337,6 @@ describe('Parser', () => {
           type: 'MemberExpression',
           object: { type: 'Identifier', name: 'Address' },
           property: 'City',
-          optional: false,
         });
       }
     });
@@ -380,7 +379,7 @@ describe('Parser', () => {
       const result = parser.parse('Items[-1]');
       expect(result.ok).toBe(false);
       if (!result.ok) {
-        expect(result.error.message).toContain('Negative indices not supported');
+        expect(result.error.message).toBe('Negative indices are not supported');
       }
     });
   });
@@ -503,7 +502,7 @@ describe('Parser', () => {
       const result = parser.parse('Items[i]');
       expect(result.ok).toBe(false);
       if (!result.ok) {
-        expect(result.error.message).toContain('Dynamic indices not supported');
+        expect(result.error.message).toBe('Dynamic indices are not supported');
       }
     });
   });

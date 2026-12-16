@@ -12,7 +12,17 @@
 			"import": "./dist/index.mjs",
 			"require": "./dist/index.js"
 		},
+		"./adapter": {
+			"types": "./dist/adapter.d.ts",
+			"import": "./dist/adapter.mjs",
+			"require": "./dist/adapter.js"
+		},
 		"./package.json": "./package.json"
+	},
+	"typesVersions": {
+		"*": {
+			"adapter": ["dist/adapter.d.ts"]
+		}
 	},
 	"files": [
 		"dist",

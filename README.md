@@ -150,15 +150,20 @@ export function PriceForm() {
 ## API Stability and Compatibility
 
 - The `0.2.0-beta.2` release uses the `beta` npm dist-tag. The stable `0.1.0` packages are available under the `latest` dist-tag.
-- Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+- The compatibility target for `0.2.0` is to keep the documented contracts below through
+  production use and graduation to `1.0.0`. See [upgrade notes](./CHANGELOG.md) for changes
+  from earlier versions and prereleases.
 
 ### API Stability Tiers
 
 | Tier | Surfaces |
 |------|----------|
-| Stable | `WtEngine` (`compile`, `dispatch`, `batch`, `execute`, `preview`, `subscribe`), `ChangeSet`, `ActionCommand`, `exportState`, `importState`, collection row identity, `ErrorCode`, `PrecisionMode`, `HiddenValueBehavior` |
-| Likely stable | `WtValidation`, `AsyncValidationService`, `EngineHistory`, `SchemaTransform`, `applyMigrations`, `lintSchema`, Angular and React adapters |
-| Experimental | `WtPlugin` lifecycle hooks, `EngineOptions.onTrace` trace payload details |
+| Stable application API | `WtEngine`, `IWtEngine`, commands, `ChangeSet`, state import and export, collection row identity, `ErrorCode`, `PrecisionMode`, `HiddenValueBehavior`, Decimal helpers, `WtValidation`, `AsyncValidationService`, `EngineHistory`, `SchemaTransform`, `applyMigrations`, `migrateLegacyDecimalState` and `lintSchema` |
+| Stable extension API | `WtPlugin` lifecycle, `EngineOptions.onTrace` and the typed [`@welltaut/core/adapter` contract](./API.md#welltautcoreadapter) for third-party framework integrations |
+| Stable framework APIs | `@welltaut/react` and `@welltaut/angular`. Angular tracks Angular 22's `@angular/forms/signals` API. |
+
+Use the documented package entry points. Internal symbols, generated chunks and private
+implementation files can change independently of these contracts.
 
 ### Packaging Note
 

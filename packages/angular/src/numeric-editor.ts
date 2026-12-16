@@ -8,6 +8,7 @@ import {
   type FieldDraft,
 } from '@welltaut/core';
 
+import { OBSERVE_EDIT_RESET } from './services/edit-reset';
 import type { WtEngineService, WtPathSource } from './services/wt-engine.service';
 
 export interface WtNumericEditorOptions {
@@ -32,7 +33,7 @@ export function createWtNumericEditor(
   });
   const buffer = linkedSignal<string | null>(() => {
     engine();
-    service.observeEditReset(readPath());
+    service[OBSERVE_EDIT_RESET](readPath());
     return null;
   });
   const draft = computed(() => slice().draft);

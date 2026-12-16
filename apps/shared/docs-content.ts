@@ -278,10 +278,10 @@ pnpm run demo:react   # http://localhost:4201`,
       {
         title: 'Compiling',
         paragraphs: [
-          'Compilation validates every expression, detects cycles, and builds the dependency graph. Register custom functions and validators before compiling; they are resolved by name. Calling compile() while a batch() transaction is open throws WtProtocolError with WT_RECOMPILE_INSIDE_BATCH.',
+          'Compilation validates every expression, detects cycles, and builds the dependency graph. Register custom functions before compiling. Named validators can be registered or replaced later. Calling compile() while a batch() transaction is open throws WtProtocolError with WT_RECOMPILE_INSIDE_BATCH.',
         ],
         bullets: [
-          'compile(schema, options?): build the graph; options can stamp schemaVersion.',
+          'Use compile(schema, { schemaVersion }) to stamp exports. Set allowUnresolvedDependencies to true to defer missing identifiers to evaluation. Syntax, cycles and row-index scope are still checked.',
           'isCompiled(): guard code that assumes a schema is present.',
           'lintSchema(schema): static checks for empty rules, syntax errors, and unknown dependencies.',
           'getSchema() and getSchemaVersion(): inspect what was compiled.',
@@ -298,13 +298,14 @@ lintSchema(schema); // { ok: boolean, issues: [...] }`,
         title: 'Values and transactions',
         paragraphs: [
           'Mutations go through typed ActionCommand objects. dispatch() runs a single command and batch() groups commands into one atomic transaction so subscribers receive a single ChangeSet. Nested batch() calls push savepoints: if an inner batch throws and the outer batch catches it, only the inner frame rolls back, and only the outermost batch commits and emits.',
-          'SetValue suppresses no-op writes when the incoming value already matches the current value, and batches with no net state change emit nothing and record no history checkpoint. Re-entrant dispatch() calls inside a subscriber are queued in bounded FIFO order and drained after the current emit completes. Calling batch(), execute(), preview(), compile(), importState(), removeItemByKey(), undo(), or redo() during emit() throws WtProtocolError with REENTRANT_TRANSACTION.',
+          'SetValue suppresses no-op writes when the incoming value already matches the current value, and a batch with no value or schema changes leaves history alone. A schema-only edit can update history and field subscriptions without a state ChangeSet. Re-entrant dispatch() calls inside a subscriber are queued in bounded FIFO order and drained after the current emit completes. Calling batch(), execute(), preview(), compile(), importState(), removeItemByKey(), undo(), or redo() during emit() throws WtProtocolError with REENTRANT_TRANSACTION.',
         ],
         bullets: [
           'dispatch(command): send one ActionCommand; queues in bounded FIFO order if called during emit().',
           'batch(fn) and execute(commands): run commands atomically with nested savepoint rollback support and incremental ChangeSet.visibilityChanges.',
           'preview(commands): dry-run commands in an isolated frame, returning the projected ChangeSet and rolling back without side effects.',
           'isInTransaction() and isEmitting(): inspect active transaction and subscriber emit state.',
+          'importState(snapshot, { applyDefaults: false }) keeps absent editable fields empty. The default import fills missing inputs from schema defaults.',
           'subscribe(listener): observe committed ChangeSets; returns an unsubscribe function.',
           'getBlackboard() returns ReadonlyBlackboard (get and snapshot), and explain(path) inspects raw value and error nodes, dependencies, visibility, and validations.',
         ],
@@ -332,6 +333,7 @@ unsubscribe();`,
         title: 'Rules and functions',
         paragraphs: [
           'Rules are expressions over paths. They support arithmetic, comparisons, boolean operators, string literals, strict boolean ternary cond ? a : b conditionals, and a fixed set of built-in functions. Custom functions must be registered before compile().',
+          'MATCH(text, pattern) limits patterns to 200 characters and brace bounds to 100. Each branch allows three variable repeats with a maximum above one and 256 combinations of optional choices and grouped alternatives. Overlapping adjacent variable repeats, backreferences, quantified lookarounds and repeated groups with alternatives or quantifiers fail with EVAL_INVALID_ARGUMENT. Core caches up to 256 patterns, including rejections.',
         ],
         table: {
           columns: ['Function', 'Arity', 'Purpose'],
@@ -381,6 +383,8 @@ unsubscribe();`,
         title: 'Precision and rounding',
         paragraphs: [
           'Decimal fields accept canonicalizable strings and expose canonical strings. Set EngineOptions.decimal to bound precision and choose the division scale and rounding mode. Use DECIMAL(text) to parse exact numbers in a rule, TO_NUMBER(value) for explicit number conversion, and roundFixed() for display. Use canonicalDecimal() to normalize external input and migrateLegacyDecimalState() for older snapshots. UnroundedDecimalDivision flags implicit rounding.',
+          'canonicalDecimal(text, options?) returns a canonical decimal string. DecimalOptions controls digit, scale and exponent limits, division scale and rounding. Invalid input or arithmetic overflow raises DecimalError in the standalone helper.',
+          'Use parseNumericDraft(raw, { exact: true }) to distinguish empty, incomplete, invalid and accepted text. Pass a normalize callback using normalizeNumericText(raw, separator) to translate Arabic digits and a chosen decimal separator.',
         ],
         bullets: [
           'roundFixed(value, fractionDigits, mode?): rounds a number or decimal string to exact fixed fractional places.',
@@ -396,12 +400,15 @@ roundSignificant(1234.56, 3); // '1230'`,
       {
         title: 'Validation',
         paragraphs: [
-          'WtValidation composes around any WtEngine to evaluate synchronous validation rules and merge resolved async validation results. Built-in rules cover required, requiredTrue, and email; any other expression can reference value to validate the field itself, and custom named validators are registered before compilation.',
+          'WtValidation composes around any WtEngine to evaluate synchronous validation rules and merge resolved async validation results. Built-in rules cover required, requiredTrue, and email; any other expression can reference value to validate the field itself, and a named validator can be registered before or after compilation.',
           'AsyncValidationService auto-registers with WtValidation when constructed. It cancels stale in-flight checks automatically using a monotonic per-path epoch on commit, undo, redo, compile, or destroy, and notifies validation listeners directly without emitting state ChangeSets or mutating history.',
         ],
         bullets: [
           'validateAll(), validateField(path), validateFieldValue(path, value), validatePaths(paths), and validateSubtree(prefix): run synchronous validation checks.',
           'getValidationStatus(paths?) reports live readiness and pending work. Use getValidationSummary() to wait for pending validators before submit.',
+          'registerValidators(entries) installs [name, callback] pairs together. If a trimmed name repeats, the last callback wins. Batch subscribers see only committed results.',
+          'setDraft(path, { text, message }) records a rejected edit and blocks submission without replacing the committed value. Pass undefined to clear it.',
+          'withValidationSummary(consume) waits for pending work and calls consume with the current summary in the same turn. Check summary.ready before submitting.',
           'getValidationState(path) and getFieldSlice(path): read cached per-field state and validation slices.',
           'subscribeToValidations(listener): react to sync and async validation changes.',
           'AsyncValidationService: debounced async validators with AbortController cancellation, execution timeoutMs enforcement (default 5000ms), and automatic epoch invalidation.',
@@ -430,6 +437,8 @@ const summary = await validation.getValidationSummary();`,
         title: 'Collections',
         paragraphs: [
           'A collection node owns an item schema and maintains transactional row identity inside core. Appending assigns a monotonic index and a stable row key; removing leaves sparse indices intact and keeps surviving row keys stable across rollback, undo, redo, and importState(). Rules aggregate items with wildcards.',
+          'A row reads siblings by name and its own index through $index or $item.index. Use $parent.rate for the enclosing rate and $parent2.rate for the next ancestor. In a top-level row, $parent.rate can read the root rate.',
+          'Row indices require a real row at the requested level. $parent.index requires two nested collections and $parent2.index requires three. Compilation, metadata patches and linting reject out-of-scope indices.',
         ],
         bullets: [
           'appendItem(collectionPath, overrides?): append a row and assign a stable row key.',
@@ -448,7 +457,8 @@ engine.removeItemByKey('items', rows[1].key);`,
       {
         title: 'History',
         paragraphs: [
-          'EngineHistory snapshots exported state, including collection row keys, and restores it for undo and redo. Attach it once or subscribe through an adapter; every committed transaction with net changes is recorded until you clear the stack. Calling undo() or redo() while a batch() is open throws WtProtocolError with WT_UNDO_INSIDE_BATCH or WT_REDO_INSIDE_BATCH.',
+          'EngineHistory stores compact deltas for value-only changes. Full checkpoints retain collection row keys and runtime declarations, so undo and redo also restore metadata patches and dynamically added fields. Attach history once or subscribe through an adapter.',
+          'Use history.migrate(policy, recompile?) for schema upgrades. Choose a clear policy for a new baseline or transform checkpoints to preserve undo and redo. The optional callback recompiles synchronously. Run undo and redo outside a batch.',
         ],
         code: `import { CommandOrigin, CommandType, EngineHistory } from '@welltaut/core';
 
@@ -463,7 +473,7 @@ history.clear();`,
       {
         title: 'Migrations',
         paragraphs: [
-          'Persisted state includes its schema version. applyMigrations() walks a migration list and returns migrated state; renamePath(), ensureDefault(), and other helpers build the migration functions.',
+          'Use applyMigrations() to upgrade a versioned snapshot. For older numeric Decimal fields, run migrateLegacyDecimalState(snapshot, targetSchema, options?) before import. It converts declared Decimal inputs to strings and preserves declared bracketed names.',
         ],
         code: `import { applyMigrations, ensureDefault, renamePath } from '@welltaut/core';
 
@@ -473,6 +483,19 @@ const result = applyMigrations(exportedState, targetSchema, '2.1', [
 ]);
 
 engine.importState(result.state);`,
+      },
+      {
+        title: 'Building a framework adapter',
+        paragraphs: [
+          'Import the typed adapter contract from @welltaut/core/adapter. The same helpers serve React, Angular and custom integrations such as Vue, Svelte or Solid.',
+          'subscribeToDraftChanges(validation, listener) emits FieldDraftChange edits and resets. A reset with schemaOnly marks a silent schema change. subscribeToEditReset(validation, path, listener) clears local formatting for one editor. Both return unsubscribe functions.',
+          'Read live validator membership through hasValidationRule(). Use rebindOwnedHistory() after an exact restore or an engine replacement. Use migrateHistoryToEngine() when a synchronous migration can return a new engine.',
+        ],
+        code: `import { subscribeToEditReset } from '@welltaut/core/adapter';
+
+const unsubscribe = subscribeToEditReset(validation, 'amount', clearLocalText);
+// During component teardown
+unsubscribe();`,
       },
       {
         title: 'Protocol errors and error codes',
@@ -659,6 +682,7 @@ removeRow(rowKey: string): void {
         title: 'History',
         paragraphs: [
           'WtHistoryService wraps core EngineHistory with reactive computed() signals (canUndo, canRedo, depth) and automatic DestroyRef cleanup. It is registered by provideWtForm() or standalone provideWtHistory(), listens for compile and state events at construction time, and reattaches automatically when the schema recompiles.',
+          'Call WtHistoryService.migrate(policy, recompile?) when changing schemas. The service follows a replacement engine even when the callback throws after the swap.',
           'Outside an Angular injection context, instantiate it headlessly with new WtHistoryService(engineService). Exact collection row keys are restored across undo, redo, applyMigrations(), and importState().',
         ],
         code: `import { inject } from '@angular/core';
@@ -675,11 +699,13 @@ const headlessHistory = new WtHistoryService(engineService);`,
         title: 'Validation',
         paragraphs: [
           'WtFormService bridges Core validateFieldValue() results into Signal Forms errors, mapping required, requiredTrue, and email violations to built-in Signal Forms error kinds. Marking the form touched reveals errors without discarding the engine result.',
+          'Numeric inputs use type="text" with inputmode="decimal" or inputmode="numeric" for integers. createWtNumericEditor(service, path, options?) lets a custom control preserve incomplete text and submit canonical Decimal strings.',
+          'WtEngineService.withValidationSummary(consume) waits for async validators before consuming the current summary. It returns null without a validation runtime.',
         ],
         bullets: [
           'metadata(REQUIRED) drives the asterisk in field shells.',
           'Warning-severity rules do not invalidate a field.',
-          'Visibility rule evaluation errors and non-boolean results fail closed (false) inside Core. isFieldVisibleSafe() returns true only when uncompiled or if isFieldVisible() unexpectedly throws.',
+          'A failing visibility rule hides the field. WtFormService.hasError(path) and getErrors(path) expose wtEval immediately on editable and computed fields. A successful false result clears the error while keeping the field hidden.',
           'setReadonly() and setDisabled() switch the whole form state and gate wt-form submit handling.',
         ],
       },
@@ -701,7 +727,7 @@ export class OrderFormComponent {}`,
         title: 'Entry points',
         bullets: [
           '@welltaut/angular: schema transform types and SchemaTransform re-exports (zero @angular/* runtime imports).',
-          '@welltaut/angular/runtime: partial Ivy AOT compiled WtEngineService, WtFormService, WtHistoryService, WtFieldRegistryService, WT_SCHEMA, WT_COMPILE_OPTIONS, WT_ENGINE_OPTIONS, WT_FUNCTIONS, WT_VALIDATORS, WT_PLUGINS, WT_TEXT_RESOLVER, provideWtEngine(), provideWtEngineOptions(), provideWtHistory(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), provideWtTextResolver(), provideWtForm(), provideWtFieldRenderers(), components, and directives.',
+          '@welltaut/angular/runtime: partial Ivy AOT compiled WtEngineService, WtFormService, WtHistoryService, WtFieldRegistryService, WT_SCHEMA, WT_COMPILE_OPTIONS, WT_ENGINE_OPTIONS, WT_FUNCTIONS, WT_VALIDATORS, WT_PLUGINS, WT_TEXT_RESOLVER, provideWtEngine(), provideWtEngineOptions(), provideWtHistory(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), provideWtTextResolver(), provideWtForm(), provideWtFieldRenderers(), createWtNumericEditor(), components, and directives.',
           '@welltaut/angular/schema-transform: the transform entry point on its own.',
         ],
       },
@@ -781,28 +807,26 @@ yarn add @welltaut/core @welltaut/react`,
       {
         title: 'Hooks',
         paragraphs: [
-          'useWtEngine owns an engine instance and exposes mutations, snapshots, validations, visibility, registerFunction(), registerValidator(), and registerPlugin(). Pass engineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace), functions, validators, and plugins (WtPluginInput: WtPlugin or () => WtPlugin) via UseWtEngineOptions (or <WtForm options={...}>). Adapter-managed extensions and the last successful schemaVersion and schemaRegistry persist across atomic engineOptions swaps and React 19 Activity restorations (use plugin factories when replacing engineOptions or restoring under Activity). Prop-driven options.validators updates apply in place by trimmed name without recompiling. WtField supports text, number, email, date, checkbox, select, radio, textarea, and computed controls. Pass the raw engine (wt.engine) to useWtField for field-scoped zero-extra-render subscriptions backed by getFieldSlice(). Use useWtCollection for stable row-key collection rendering and useWtHistory for StrictMode-safe undo and redo.',
+          'useWtEngine owns the engine, state, validation and extension registrations. Pass engineOptions, functions, validators and plugins through UseWtEngineOptions or WtForm options. Use WtPluginFactory for engine replacements and React 19 Activity restoration. Changes to options.validators apply in place by trimmed name.',
+          'Call useWtField(wt.engine, path) for field-scoped subscriptions and useWtCollection for stable row keys. useWtEngine and useEngineVersion update on schema-only patches and history replay even when computed values stay equal.',
+          'useWtHistory(wt.engine) provides undo and redo. React 19 Activity preserves both stacks and runtime declarations across hide and reveal. Replacing engine options normally starts a new baseline. Call history.migrate(policy, recompile?) for an explicit synchronous schema migration.',
         ],
         code: `import {
   useWtCollection,
   useWtEngine,
   useWtField,
   useWtHistory,
+  useWtValidationStatus,
 } from '@welltaut/react';
 
-const wt = useWtEngine(invoiceSchema);
-
-// Pass wt.engine for field-scoped subscriptions via getFieldSlice()
-const field = useWtField(wt.engine, 'customerName');
-field.value;
-field.error;
-field.setValue('Acme');
-
-const { rows, count, resolveFieldPath, append, removeAt, removeByKey } =
-  useWtCollection(wt.engine, 'items');
-
-const history = useWtHistory(wt.engine);
-// history.canUndo, history.canRedo, history.depth, history.undo(), history.redo()`,
+function useInvoice() {
+  const wt = useWtEngine(invoiceSchema);
+  const customer = useWtField(wt.engine, 'customerName');
+  const items = useWtCollection(wt.engine, 'items');
+  const history = useWtHistory(wt.engine);
+  const status = useWtValidationStatus(wt);
+  return { customer, items, history, status };
+}`,
       },
       {
         title: 'Validation',
@@ -818,7 +842,7 @@ const history = useWtHistory(wt.engine);
       {
         title: 'Exports',
         bullets: [
-          'Hooks: useWtEngine, useWtField, useWtCollection, useWtHistory, useEngineVersion, subscribeEngine, getEngineSnapshot.',
+          'Hooks: useWtEngine, useWtField, useWtCollection, useWtHistory, useWtValidationStatus, useEngineVersion, subscribeEngine, getEngineSnapshot.',
           'Components and contexts: WtForm, WtField, WtCollection, WtNode, WtEngineContext, useWtEngineContext, WtTextResolverContext, useWtTextResolver, WtFormContext, useWtFormContext.',
           'Types: WtFunctionRegistration, WtPluginFactory, WtPluginInput, WtTextResolver, UseWtEngineOptions, WtEngineContextValue, UseWtEngineResult, UseWtFieldResult, UseWtCollectionResult, WtCollectionRow, UseWtHistoryResult, WtFieldProps, WtCollectionProps, WtCollectionRenderProps, WtNodeProps, WtNodeLabels, renderer types.',
         ],
@@ -842,9 +866,14 @@ const history = useWtHistory(wt.engine);
             ],
             [
               'WtValidation',
-              'Composed validation runtime for any WtEngine with sync/async merging, validatePaths(), validateSubtree(), getFieldSlice(), getValidationStatus(), and getValidationSummary()',
+              'Register rules with registerValidators(), record rejected edits with setDraft(), and read merged results via getFieldSlice(), getValidationStatus(), getValidationSummary() or withValidationSummary()',
             ],
             ['WtProtocolError', 'Typed protocol error thrown with a documented ErrorCode'],
+            ['Evaluator / PrecisionPolicy', 'Evaluate parsed expressions with Standard or exact Decimal arithmetic and check precision across arithmetic chains'],
+            ['canonicalDecimal / DecimalOptions / DecimalError', 'Normalize decimal strings, configure arithmetic limits and identify failures'],
+            ['parseNumericDraft / normalizeNumericText', 'Classify draft edits and normalize localized digits and separators'],
+            ['migrateLegacyDecimalState', 'Upgrade numeric Decimal inputs in a copied snapshot before import'],
+            ['@welltaut/core/adapter', 'Typed draft, editor reset, rule membership and history helpers for framework integrations'],
             [
               'roundFixed / roundSignificant / RoundingMode',
               'Deterministic BigInt decimal and significant-figure rounding helpers',
@@ -852,7 +881,7 @@ const history = useWtHistory(wt.engine);
             ['SchemaTransform', 'Convert an authoring schema into core and UI schemas'],
             [
               'EngineHistory',
-              'Undo and redo over exported state snapshots with exact collection row-key preservation',
+              'Undo and redo compact value deltas and runtime declarations, preserve row keys and upgrade history with migrate(policy, recompile?)',
             ],
             [
               'AsyncValidationService',
@@ -869,13 +898,14 @@ const history = useWtHistory(wt.engine);
           columns: ['Entry point', 'Contents'],
           rows: [
             ['@welltaut/angular', 'Schema transform types and re-exports'],
-            ['@welltaut/angular/runtime', 'Services, history, components, directives, providers'],
+            ['@welltaut/angular/runtime', 'Services, createWtNumericEditor(), history, components, directives and providers'],
             ['@welltaut/angular/schema-transform', 'SchemaTransform on its own'],
           ],
         },
         bullets: [
           'Services: WtEngineService, WtFormService, WtHistoryService (supports headless new WtHistoryService(engineService)), WtFieldRegistryService.',
-          'Engine helpers: registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), selectValidationStatus(), getValidationSummary(), collectionRowKeys(), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
+          'Use WtHistoryService.migrate(policy, recompile?) to upgrade checkpoints. Read visibility failures through WtFormService.hasError() and getErrors().',
+          'Engine helpers: registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), selectValidationStatus(), getValidationSummary(), withValidationSummary(), collectionRowKeys(), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
           'Components and directives: WtFormComponent, WtNodeComponent, WtFieldComponent, WtFieldShellComponent, WtCollectionComponent, WtVisibilityDirective.',
           'Providers and tokens: provideWtForm(), provideWtEngine(schema, options), provideWtEngineOptions(engineOptions), provideWtHistory(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), provideWtTextResolver(), WT_SCHEMA, WT_COMPILE_OPTIONS, WT_ENGINE_OPTIONS, WT_FUNCTIONS, WT_VALIDATORS, WT_PLUGINS, WT_TEXT_RESOLVER, provideWtFieldRenderers().',
         ],
@@ -883,9 +913,9 @@ const history = useWtHistory(wt.engine);
       {
         title: 'React exports',
         bullets: [
-          'Hooks: useWtEngine, useWtField, useWtCollection, useWtHistory, useEngineVersion, subscribeEngine, getEngineSnapshot.',
+          'Hooks: useWtEngine, useWtField, useWtCollection, useWtHistory, useWtValidationStatus, useEngineVersion, subscribeEngine, getEngineSnapshot.',
           'Components and contexts: WtForm, WtField, WtCollection, WtNode, WtEngineContext, useWtEngineContext, WtTextResolverContext, useWtTextResolver, WtFormContext, useWtFormContext.',
-          'Types: WtFunctionRegistration, WtTextResolver, UseWtEngineOptions, WtEngineContextValue, UseWtEngineResult, UseWtFieldResult, UseWtCollectionResult, WtCollectionRow, UseWtHistoryResult, WtFieldProps, WtCollectionProps, WtCollectionRenderProps, WtNodeProps, WtNodeLabels, WtCustomFieldRendererProps.',
+          'Types: WtFunctionRegistration, WtPluginFactory, WtPluginInput, WtTextResolver, UseWtEngineOptions, WtEngineContextValue, UseWtEngineResult, UseWtFieldResult, UseWtCollectionResult, WtCollectionRow, UseWtHistoryResult, WtFieldProps, WtCollectionProps, WtCollectionRenderProps, WtNodeProps, WtNodeLabels, WtCustomFieldRendererProps.',
         ],
       },
       {

@@ -94,6 +94,8 @@ interface FunctionRegistrationOptions {
   first error in that order propagates to the calculation.
 - Wildcard precision promotion scans matching rows independently of declaration order. If no rows match, Core follows rule dependencies in the nearest applicable `itemSchema`, including siblings, nested collections, `$parent` references and root fields.
 - `WtEngine.getSchemaRevision()` returns a counter incremented on every schema entry change for zero-clone adapter caching. `WtEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
+- `IWtEngine` includes `isComputedField(path)` and `updateRuntimeCallbacks(options?)`.
+  Use the former to check whether the live declaration has a calculation rule.
 - `EngineOptions.clock` defaults to `() => Date.now()`, and `EngineOptions.idGenerator` overrides transaction ID generation.
 - `updateRuntimeCallbacks()` replaces the clock, transaction ID generator, and trace callback on the current engine. Omitted callbacks return to their defaults. Clock-dependent rules use the new clock when they next evaluate.
 - `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `WtProtocolError` with `ErrorCode.InvalidTimeZone`).
@@ -108,6 +110,40 @@ interface FunctionRegistrationOptions {
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
 - `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
 
+### `Evaluator` and `PrecisionPolicy`
+
+Use `new Evaluator(registry, precisionContext?, runtime?, decimal?)` with an
+`IFunctionRegistryView`. The third argument supplies an optional `EvalRuntimeContext`.
+The fourth accepts `DecimalOptions` or the arithmetic instance that Core uses internally.
+The 0.1 `NumericAdapter`, `NumericMode`, `Ieee754Adapter` and `ScaledBigIntDecimalAdapter`
+exports have been removed.
+
+```typescript
+import { Evaluator, FunctionRegistry, Parser } from '@welltaut/core';
+
+const registry = FunctionRegistry.createWithBuiltins();
+const standard = new Evaluator(registry);
+const exact = new Evaluator(registry, undefined, undefined, { divisionScale: 12 });
+const expression = new Parser().parse('0.1 + 0.2');
+if (expression.ok) {
+  standard.evaluate(expression.node, {}); // { ok: true, value: 0.30000000000000004 }
+  exact.evaluate(expression.node, {}); // { ok: true, value: '0.3', decimal: true }
+}
+```
+
+Pass `{}` in the fourth position for the default exact limits. Decimal input nodes carry
+`{ kind: 'value', value: '1.25', decimal: true }`. A string without the Decimal marker
+remains text. Standard arithmetic uses JavaScript numbers.
+
+An optional `NumericPrecisionContext` supplies a `policy` and `getPrecision(path)`.
+With `new PrecisionPolicy(false)`, a Standard expression such as `(a + b)`, `-a` or
+`(flag ? a : b)` combined with a Decimal field produces `EVAL_TYPE_MISMATCH`.
+Arithmetic combines the precisions of its operands. A literal leaves the other operand's
+precision intact. Conditional metadata includes both branches, while only the selected
+branch executes. Enabling promotion permits mixed operands. For a standalone evaluator,
+the fourth argument selects the arithmetic. `WtEngine` enables promotion and selects
+the evaluator from the schema and its dependencies.
+
 ### `WtValidation`
 
 Composed validation runtime attached to any `WtEngine` via `new WtValidation(engine)` without subclassing.
@@ -119,6 +155,7 @@ class WtValidation {
   readonly engine: WtEngine;
   constructor(engine: WtEngine);
   registerValidator(name: string, validate: CustomValidatorFn): void
+  registerValidators(entries: readonly (readonly [string, CustomValidatorFn])[]): void
   hasValidator(name: string): boolean
   validateField(path: string): ValidationResult
   validateFieldValue(path: string, value: EngineValue): ValidationResult
@@ -142,6 +179,11 @@ class WtValidation {
   destroy(): void
 }
 ```
+
+Use `validation.registerValidators([['positive', positive], ['iban', iban]])` to install a
+group atomically. Names are trimmed. A blank name rejects the whole group with
+`ErrorCode.InvalidValidatorName`. The last callback wins for duplicate names. Omitted
+names stay registered. A group produces at most one update for changed results.
 
 Use `validation.getValidationStatus(paths?)` to read live readiness without waiting for async
 validation. Pass the input and output paths for the calculation or omit them for the whole form.
@@ -365,6 +407,40 @@ The stateless Edge `/evaluate` endpoint accepts invoice inputs and assigns fresh
 request order. Its totals are checked against the same fixture.
 
 ---
+
+## `@welltaut/core/adapter`
+
+Use this ESM and CommonJS entry point to connect a framework to existing `WtValidation`
+and `EngineHistory` instances. Import `FieldDraftChange` as a type from the same subpath.
+
+| Helper | Contract |
+| --- | --- |
+| `subscribeToDraftChanges(validation, listener)` | Delivers a `FieldDraftChange` for edits and committed resets. Returns an unsubscribe function. |
+| `subscribeToEditReset(validation, path, listener)` | Clears local editor formatting on a committed reset of that path. Returns an unsubscribe function. |
+| `hasValidationRule(validation, path, name)` | Returns a boolean for the live trimmed rule name without running validation. |
+| `rebindOwnedHistory(history, next, mode)` | Transfers subscriptions to the next `IWtEngine`. Use `'restore'` only after restoring identical runtime declarations and state, including row keys. Use `'replace'` to start fresh. |
+| `migrateHistoryToEngine(history, policy, recompile)` | Applies a `MigrationPolicy` to checkpoints across a synchronous callback that returns the compiled `IWtEngine`. Both history helpers return `void`. |
+
+During `recompile`, an owner can call `rebindOwnedHistory(history, next, 'replace')`
+and reconnect listeners. The migration policy controls the existing checkpoints until
+the callback returns. If it throws after a rebind, the new engine stays active and
+`history.migrate(correctedPolicy)` can retry before the next recorded edit.
+
+```typescript
+import { subscribeToDraftChanges, type FieldDraftChange } from '@welltaut/core/adapter';
+
+const unsubscribe = subscribeToDraftChanges(validation, (change: FieldDraftChange) => {
+  if (change.kind === 'edit') refreshField(change.path);
+  else if (change.paths) change.paths.forEach(refreshField);
+  else refreshAllFields();
+});
+// Call unsubscribe() when the view is disposed.
+```
+
+An edit carries a single `path`. A reset may include a `paths` set, a `removedPaths`
+array for cache cleanup and `schemaOnly: true` when the schema changed without a state
+emission. A reset with no `paths` covers every editor. Subscribe to the engine's regular
+change events as well to observe value commits.
 
 ## Core Types
 
@@ -656,6 +732,8 @@ class WtFormService {
   getNumberField(canonicalPath: string): Field<number | null, string> | null;
   getBooleanField(canonicalPath: string): Field<boolean, string> | null;
   hasField(canonicalPath: string): boolean;
+  hasError(canonicalPath: string): boolean;
+  getErrors(canonicalPath: string): readonly ValidationError.WithFieldTree[];
   resolveField(canonicalPath: string): Readonly<NgWtField> | undefined;
   markAllTouched(): void;
   setReadonly(isReadonly: boolean): void;
@@ -664,6 +742,9 @@ class WtFormService {
 ```
 
 `WtFormService` reads `WtEngineService.getCachedSchema()` to avoid deep-cloning the core schema on keystrokes and validation passes, and evaluates `validateFieldValue()` at most once per field across multiple expression or custom rules.
+Visibility failures immediately set `hasError(path)` and appear as `wtEval` in
+`getErrors(path)`. Only editable fields supply a `fieldTree`. A successful visibility
+evaluation clears the diagnostic even when the result is `false`.
 
 ### `WtHistoryService`
 

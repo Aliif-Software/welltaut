@@ -12,6 +12,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      '@welltaut/core/adapter': fileURLToPath(new URL('../core/src/adapter.ts', import.meta.url)),
       '@welltaut/core': fileURLToPath(new URL('../core/src/index.ts', import.meta.url)),
     },
   },

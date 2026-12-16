@@ -1,3 +1,4 @@
+import { HAS_RULE, SUBSCRIBE_DRAFTS, SUBSCRIBE_RESET } from '../adapter-internal';
 import { ErrorCode, ValidationRuleName } from '../constants';
 import type { WtEngine } from '../core/engine';
 import {
@@ -27,6 +28,7 @@ import {
 import type { ParseResult } from '../parser/ast';
 import { DecimalError } from '../precision/big-decimal';
 import { canonicalDecimal } from '../precision/decimal-input';
+import { NOTIFY_VALIDATION_STATUS } from './validation-internal';
 
 export type CustomValidatorFn = (
   value: EngineValue | undefined,
@@ -48,7 +50,7 @@ export interface FieldDraft {
   readonly code?: string;
 }
 
-/** @internal Editor notifications, including resets for fields recompiled by metadata patches. */
+/** Editor notifications, including resets for fields recompiled by metadata patches. */
 export type FieldDraftChange =
   | { readonly kind: 'edit'; readonly path: string }
   | {
@@ -267,7 +269,7 @@ export class WtValidation {
         this.hasPendingValidationChange = false;
         this.initializeValidationRules(schema);
         this.drafts.clear();
-        this.notifyValidationStatusListeners();
+        this[NOTIFY_VALIDATION_STATUS]();
         this.publishDraftChange({ kind: 'reset' });
       },
       onFieldCompiled: (path, field) => {
@@ -378,7 +380,7 @@ export class WtValidation {
         );
         this.refreshDirtyValidations(changeSet);
         this.runValidations();
-        this.notifyValidationStatusListeners();
+        this[NOTIFY_VALIDATION_STATUS]();
         if (reset) this.publishDraftChange(reset);
       },
       onAfterSilentCommit: (changeSet, resetPaths, unchangedWrites, schemaChanged) => {
@@ -398,7 +400,7 @@ export class WtValidation {
           (previous && this.validatorResultsChanged(previous));
         this.hasPendingValidationChange = false;
         if (resultsChanged) this.notifyValidationListeners();
-        else if (restoredSchema) this.notifyValidationStatusListeners();
+        else if (restoredSchema) this[NOTIFY_VALIDATION_STATUS]();
         if (reset) this.publishDraftChange(schemaChanged ? { ...reset, schemaOnly: true } : reset);
       },
       onDestroy: () => {
@@ -416,7 +418,11 @@ export class WtValidation {
     this.registerValidators([[name, validate]]);
   }
 
-  /** @internal Apply an adapter's validator replacements as one observable update. */
+  /**
+   * Register named validators atomically. Names are trimmed and the last entry wins for a repeated
+   * name. A blank name rejects the entire group before installation. Observers receive at most one
+   * update for changed results at the transaction boundary.
+   */
   registerValidators(entries: readonly (readonly [string, CustomValidatorFn])[]): void {
     if (entries.length === 0) return;
     const replacements = new Map<string, CustomValidatorFn>();
@@ -478,8 +484,8 @@ export class WtValidation {
     return this.customValidators.has(name.trim());
   }
 
-  /** @internal Read live rule membership without cloning the schema or evaluating the field. */
-  hasValidationRule(path: string, name: string): boolean {
+  /** Read live rule membership without cloning the schema or evaluating the field. */
+  [HAS_RULE](path: string, name: string): boolean {
     return this.validationRules.get(path)?.some((rule) => rule.rule.trim() === name) ?? false;
   }
 
@@ -565,7 +571,7 @@ export class WtValidation {
     if (this.disposed || this.asyncValidationSource === source) return;
     this.asyncValidationSource = source;
     this.runValidations();
-    this.notifyValidationStatusListeners();
+    this[NOTIFY_VALIDATION_STATUS]();
   }
 
   clearAsyncValidationSource(source: AsyncValidationSource): void {
@@ -830,14 +836,14 @@ export class WtValidation {
     return new Map(this.drafts);
   }
 
-  /** @internal Subscribe to editor updates and committed edit resets. */
-  subscribeToDraftChanges(listener: (change: FieldDraftChange) => void): () => void {
+  /** Subscribe to editor updates and committed edit resets. */
+  [SUBSCRIBE_DRAFTS](listener: (change: FieldDraftChange) => void): () => void {
     this.draftListeners.add(listener);
     return () => this.draftListeners.delete(listener);
   }
 
-  /** @internal Observe committed resets for a single editor. */
-  subscribeToEditReset(path: string, listener: () => void): () => void {
+  /** Observe committed resets for a single editor. */
+  [SUBSCRIBE_RESET](path: string, listener: () => void): () => void {
     const listeners = this.editResetListeners.get(path) ?? new Set<() => void>();
     this.editResetListeners.set(path, listeners);
     listeners.add(listener);
@@ -890,8 +896,8 @@ export class WtValidation {
     return () => this.statusListeners.delete(listener);
   }
 
-  /** @internal Notifies status consumers without emitting a state ChangeSet. */
-  notifyValidationStatusListeners(): void {
+  /** Notifies status consumers without emitting a state ChangeSet. */
+  [NOTIFY_VALIDATION_STATUS](): void {
     if (this.suppressValidationNotifications) return;
     this.statusRevision += 1;
     for (const listener of Array.from(this.statusListeners)) {
@@ -962,7 +968,7 @@ export class WtValidation {
     // Engine commits publish one merged snapshot after async invalidation and sync refresh.
     if (this.suppressValidationNotifications) return;
     this.runValidations();
-    if (notifyStatus) this.notifyValidationStatusListeners();
+    if (notifyStatus) this[NOTIFY_VALIDATION_STATUS]();
   }
 
   destroy(): void {
@@ -1001,7 +1007,7 @@ export class WtValidation {
       this.pendingCandidatePaths.clear();
     }
     this.hasPendingValidationChange = false;
-    this.notifyValidationStatusListeners();
+    this[NOTIFY_VALIDATION_STATUS]();
     this.statusListeners.clear();
   }
 

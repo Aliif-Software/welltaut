@@ -14,6 +14,7 @@ import {
   type MigrationPolicy,
   type WtEngine,
 } from '@welltaut/core';
+import { migrateHistoryToEngine } from '@welltaut/core/adapter';
 
 import { tryInjectOptional } from '../try-inject';
 import { WtEngineService } from './wt-engine.service';
@@ -105,7 +106,7 @@ export class WtHistoryService implements OnDestroy {
     }
     this.migrating = true;
     try {
-      history.migrateToEngine(policy, () => {
+      migrateHistoryToEngine(history, policy, () => {
         recompile();
         const next = this.engineService.getEngine();
         if (!next || !next.isCompiled()) {

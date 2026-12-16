@@ -18,14 +18,20 @@ baseline is published on release tags and weekly schedules by `.github/workflows
 
 ## Published Bundle Sizes
 
-Measured from production builds (`pnpm run build`) via `node scripts/verify-release.mjs` (Rolldown minified output + gzip level 9):
+Measured from production builds (`pnpm run build`) using `node scripts/verify-release.mjs`.
+Sizes use 1,024 bytes per kB and gzip level 9. The Core root and adapter each load the
+shared symbols file once per module format. Add that file once when estimating total size.
 
 | Package Entrypoint | Minified | Gzipped |
 | --- | --- | --- |
-| `@welltaut/core` (ESM, `dist/index.mjs`) | 226.85 kB | 57.64 kB |
-| `@welltaut/core` (CJS, `dist/index.js`) | 227.12 kB | 57.82 kB |
-| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 145.71 kB | 26.21 kB |
-| `@welltaut/react` (ESM, `dist/index.mjs`) | 34.59 kB | 10.52 kB |
+| `@welltaut/core` (ESM, `dist/index.mjs`) | 224.82 kB | 56.98 kB |
+| `@welltaut/core` (CJS, `dist/index.js`) | 225.03 kB | 57.23 kB |
+| `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.38 kB | 0.25 kB |
+| `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.44 kB | 0.26 kB |
+| Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.30 kB | 0.16 kB |
+| Core shared symbols (CJS, `dist/adapter-internal.js`) | 0.63 kB | 0.22 kB |
+| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 145.98 kB | 26.32 kB |
+| `@welltaut/react` (ESM, `dist/index.mjs`) | 34.62 kB | 10.54 kB |
 
 ## 1. Flat Dependency Graph (Single-Field Update vs Compile)
 

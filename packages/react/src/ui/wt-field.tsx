@@ -1,5 +1,6 @@
 import { canonicalDecimal, DecimalError, type NumericDraftOptions } from '@welltaut/core';
 import { ValidationRuleName, type FieldDraft, type WtEngine } from '@welltaut/core';
+import { hasValidationRule } from '@welltaut/core/adapter';
 import {
   useCallback,
   useId,
@@ -140,8 +141,8 @@ export function WtField({
   }));
   const getRequired = useCallback(
     () =>
-      validation.hasValidationRule(path, ValidationRuleName.RequiredTrue) ||
-      (type !== 'checkbox' && validation.hasValidationRule(path, ValidationRuleName.Required)),
+      hasValidationRule(validation, path, ValidationRuleName.RequiredTrue) ||
+      (type !== 'checkbox' && hasValidationRule(validation, path, ValidationRuleName.Required)),
     [validation, path, type],
   );
   const isRequired = useSyncExternalStore(subscribeToField, getRequired, getRequired);
