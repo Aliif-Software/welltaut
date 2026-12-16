@@ -44,7 +44,9 @@ import {
   registerEngineNotifier,
   registerEngineValidation,
   subscribeEngine,
+  subscribeSchemaChanges,
 } from './engine-version';
+import { rebindSharedHistory } from './shared-history';
 
 export { getEngineStoreSnapshot, subscribeEngine } from './engine-version';
 
@@ -607,6 +609,7 @@ export function useWtEngineLifecycle(
           disposeEnginePair(freshEngine, freshValidation);
           throw error;
         }
+        rebindSharedHistory(owner.engine, freshEngine, 'restore');
         Object.assign(owner, freshPair);
         owner.destroyed = false;
         owner.savedState = null;
@@ -733,6 +736,7 @@ export function useWtEngineLifecycle(
         initialSchema !== undefined ? nextObservedSignature : null;
       owner.lastCompileOptions = targetSchema ? effectiveCompileOpts : undefined;
       owner.lastOptions = options;
+      rebindSharedHistory(prevEngine, nextEngine, 'replace');
       disposeEnginePair(prevEngine, prevValidation);
       owner.lifecycleTick += 1;
       for (const listener of Array.from(owner.lifecycleListeners)) {
@@ -968,6 +972,7 @@ export function useWtEngineSubscription(lifecycle: UseWtEngineResult): UseWtEngi
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       const unsubNotifier = registerEngineNotifier(engine, onStoreChange);
+      const unsubSchema = subscribeSchemaChanges(engine, validation, onStoreChange);
       const unsubState = engine.subscribe((changeSet) => {
         publishEngineStoreSnapshot(engine, changeSet, validation);
         onStoreChange();
@@ -982,6 +987,7 @@ export function useWtEngineSubscription(lifecycle: UseWtEngineResult): UseWtEngi
       });
       return () => {
         unsubNotifier();
+        unsubSchema();
         unsubState();
         unsubValidation();
         unsubCompile();

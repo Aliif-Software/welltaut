@@ -1,5 +1,6 @@
 import '@angular/compiler';
-import { DestroyRef } from '@angular/core';
+import { DestroyRef, computed } from '@angular/core';
+import { HiddenValueBehavior } from '@welltaut/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { WtFieldType } from '../../src/constants';
@@ -10,6 +11,81 @@ import { createFormScope } from '../helpers/form-scope';
 import { createTestInjector } from '../helpers/test-injector';
 
 describe('WtFormService (Angular Signal Forms)', () => {
+  it('reactively reports a visibility failure on an untouched editable field even while it stays hidden', () => {
+    const scope = createFormScope();
+    const { formService, engineService } = scope;
+    formService.createForm({
+      version: '1.0',
+      fields: {
+        divisor: { type: 'number', value: -1 },
+        amount: {
+          type: 'number',
+          value: 5,
+          visibility: { rule: '1 / divisor > 0', onHide: HiddenValueBehavior.Preserve },
+        },
+      },
+    });
+    const field = scope.requireField('amount');
+    const hasError = computed(() => formService.hasError('amount'));
+    const errors = computed(() => formService.getErrors('amount'));
+    expect(field().hidden()).toBe(true);
+    expect(hasError()).toBe(false);
+    expect(errors()).toEqual([]);
+
+    engineService.setValue('divisor', 0);
+    const failure = engineService.getEngine()?.getVisibilityError('amount');
+    expect(failure).toBeDefined();
+    expect(field().hidden()).toBe(true);
+    expect(field().touched()).toBe(false);
+    expect(field().dirty()).toBe(false);
+    expect(formService.valid()).toBe(false);
+    expect(formService.status()).toBe('INVALID');
+    expect(hasError()).toBe(true);
+    expect(errors()).toEqual([{ kind: 'wtEval', message: failure?.message, fieldTree: field }]);
+
+    for (const divisor of [-1, 1]) {
+      engineService.setValue('divisor', divisor);
+      expect(field().hidden()).toBe(divisor < 0);
+      expect(hasError()).toBe(false);
+      expect(errors()).toEqual([]);
+      expect(formService.status()).toBe('VALID');
+    }
+    scope.destroy();
+  });
+
+  it('reports a computed field visibility failure until the visibility rule recovers', () => {
+    const scope = createFormScope();
+    const { formService, engineService } = scope;
+    formService.createForm({
+      version: '1.0',
+      fields: {
+        divisor: { type: 'number', value: 0 },
+        total: {
+          type: 'computed',
+          rule: '42',
+          visibility: { rule: '1 / divisor > 0', onHide: HiddenValueBehavior.Preserve },
+        },
+      },
+    });
+    const error = engineService.getEngine()?.getVisibilityError('total');
+    expect(error).toBeDefined();
+    expect(formService.hasField('total')).toBe(false);
+    expect(formService.valid()).toBe(false);
+    expect(formService.status()).toBe('INVALID');
+    expect(formService.hasError('total')).toBe(true);
+    expect(formService.getErrors('total')).toEqual([{ kind: 'wtEval', message: error?.message }]);
+
+    for (const divisor of [-1, 1]) {
+      engineService.setValue('divisor', divisor);
+      expect(formService.isFieldVisibleSafe('total')).toBe(divisor > 0);
+      expect(formService.hasError('total')).toBe(false);
+      expect(formService.getErrors('total')).toEqual([]);
+      expect(formService.valid()).toBe(true);
+      expect(formService.status()).toBe('VALID');
+    }
+    scope.destroy();
+  });
+
   it('should build a Signal Form FieldTree keyed by canonical paths including unpopulated editable fields', () => {
     const scope = createFormScope();
     const schema: NgWtSchema = {

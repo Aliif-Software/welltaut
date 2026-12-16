@@ -579,10 +579,14 @@ export const trimDefinition: FunctionDefinition = {
 const MAX_MATCH_PATTERN_LENGTH = 200;
 const MAX_MATCH_QUANTIFIER_BOUND = 100;
 const MAX_MATCH_VARIABLE_REPEATS_PER_BRANCH = 3;
+const MAX_MATCH_CHOICE_PATHS = 256;
+const MAX_MATCH_CACHE_ENTRIES = 256;
 
 interface RegexGroupFrame {
   variableRepeats: number;
   peak: number;
+  choices: number;
+  priorChoices: number;
   readonly firstRepeats: Set<string>;
   readonly lastRepeats: Set<string>;
   readonly priorBranchEnds: Set<string>;
@@ -602,6 +606,8 @@ function regexGroup(isLookaround = false): RegexGroupFrame {
     hasAlternation: false,
     variableRepeats: 0,
     peak: 0,
+    choices: 1,
+    priorChoices: 0,
     firstRepeats: new Set(),
     lastRepeats: new Set(),
     priorBranchEnds: new Set(),
@@ -635,11 +641,18 @@ function overlapsRepeat(left: ReadonlySet<string>, right: string): boolean {
   return false;
 }
 
-function recordRepeat(frame: RegexGroupFrame, atom: string, nullable: boolean): boolean {
+function recordRepeat(
+  frame: RegexGroupFrame,
+  atom: string,
+  nullable: boolean,
+  repeating: boolean,
+): boolean {
   if (frame.nullable) frame.firstRepeats.add(atom);
-  frame.variableRepeats += 1;
+  if (repeating) frame.variableRepeats += 1;
+  else frame.choices *= 2;
   if (
     frame.variableRepeats > MAX_MATCH_VARIABLE_REPEATS_PER_BRANCH ||
+    frame.choices > MAX_MATCH_CHOICE_PATHS ||
     overlapsRepeat(frame.lastRepeats, atom)
   ) {
     return false;
@@ -761,7 +774,6 @@ function consumeQuantifierAfter(
  * backreferences, quantified lookarounds, overlapping repeats and excessive branch counts.
  */
 function isSafeRegexPattern(pattern: string): boolean {
-  if (pattern.length > MAX_MATCH_PATTERN_LENGTH) return false;
   const stack = [regexGroup()];
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i];
@@ -793,6 +805,8 @@ function isSafeRegexPattern(pattern: string): boolean {
     }
     if (ch === '|') {
       frame.hasAlternation = true;
+      frame.priorChoices += frame.choices;
+      frame.choices = 1;
       frame.peak = Math.max(frame.peak, frame.variableRepeats);
       frame.variableRepeats = 0;
       frame.priorNullable ||= frame.nullable;
@@ -808,6 +822,11 @@ function isSafeRegexPattern(pattern: string): boolean {
       const quant = consumeQuantifierAfter(pattern, i + 1);
       if (quant?.tooLarge || (quant && closed.isLookaround)) return false;
       if (quant?.repeating && (closed.hasQuantifier || closed.hasAlternation)) return false;
+      // Alternatives add paths, sequential groups multiply them. Count lookarounds too,
+      // and include the skip path for an optional group.
+      const optional = quant?.variable && !quant.repeating;
+      parent.choices *= closed.priorChoices + closed.choices + (optional ? 1 : 0);
+      if (parent.choices > MAX_MATCH_CHOICE_PATHS) return false;
       parent.variableRepeats += Math.max(closed.peak, closed.variableRepeats);
       if (parent.variableRepeats > MAX_MATCH_VARIABLE_REPEATS_PER_BRANCH) return false;
       parent.hasQuantifier ||= closed.hasQuantifier || Boolean(quant?.repeating || quant?.variable);
@@ -816,7 +835,7 @@ function isSafeRegexPattern(pattern: string): boolean {
         closed.isLookaround || closed.nullable || closed.priorNullable || Boolean(quant?.nullable);
       if (quant?.variableRepeat) {
         // A repeated group can contain multiple characters. Conservatively assume overlap.
-        if (!recordRepeat(parent, '.', nullable)) return false;
+        if (!recordRepeat(parent, '.', nullable, true)) return false;
       } else {
         for (const first of closed.firstRepeats) {
           if (overlapsRepeat(parent.lastRepeats, first)) return false;
@@ -857,8 +876,9 @@ function isSafeRegexPattern(pattern: string): boolean {
 
     const quant = consumeQuantifierAfter(pattern, i + 1);
     if (quant?.tooLarge) return false;
-    if (quant?.variableRepeat) {
-      if (!recordRepeat(frame, pattern.slice(start, i + 1), quant.nullable)) return false;
+    if (quant?.variable) {
+      if (!recordRepeat(frame, pattern.slice(start, i + 1), quant.nullable, quant.repeating))
+        return false;
     } else if (!quant?.nullable) {
       frame.lastRepeats.clear();
       frame.nullable = false;
@@ -869,6 +889,30 @@ function isSafeRegexPattern(pattern: string): boolean {
     }
   }
   return stack.length === 1;
+}
+
+// Flagless expressions have no mutable match position. Never retain oversized keys.
+type MatchPattern = RegExp | 'unsafe' | 'invalid';
+const matchPatterns = new Map<string, MatchPattern>();
+
+function compileMatchPattern(pattern: string): MatchPattern {
+  if (pattern.length > MAX_MATCH_PATTERN_LENGTH) return 'unsafe';
+  const cached = matchPatterns.get(pattern);
+  if (cached !== undefined) return cached;
+  let result: MatchPattern = 'unsafe';
+  if (isSafeRegexPattern(pattern)) {
+    try {
+      result = new RegExp(pattern);
+    } catch {
+      result = 'invalid';
+    }
+  }
+  if (matchPatterns.size >= MAX_MATCH_CACHE_ENTRIES) {
+    const oldest = matchPatterns.keys().next();
+    if (!oldest.done) matchPatterns.delete(oldest.value);
+  }
+  matchPatterns.set(pattern, result);
+  return result;
 }
 
 export const matchDefinition: FunctionDefinition = {
@@ -884,23 +928,25 @@ export const matchDefinition: FunctionDefinition = {
         error: { code: ErrorCode.EvalTypeMismatch, message: 'MATCH expected two strings' },
       };
     }
-    if (!isSafeRegexPattern(pattern)) {
+    const compiled = compileMatchPattern(pattern);
+    if (compiled === 'unsafe') {
       return {
         ok: false,
         error: { code: ErrorCode.EvalInvalidArgument, message: 'MATCH received an unsafe pattern' },
       };
     }
     try {
-      return { ok: true, value: new RegExp(pattern).test(value) };
+      if (compiled !== 'invalid') return { ok: true, value: compiled.test(value) };
     } catch {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalInvalidArgument,
-          message: 'MATCH received an invalid pattern',
-        },
-      };
+      // Some runtimes defer compilation until the first test.
     }
+    return {
+      ok: false,
+      error: {
+        code: ErrorCode.EvalInvalidArgument,
+        message: 'MATCH received an invalid pattern',
+      },
+    };
   },
 };
 

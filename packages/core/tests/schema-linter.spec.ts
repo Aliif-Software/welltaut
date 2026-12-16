@@ -2,12 +2,44 @@ import { describe, it, expect } from 'vitest';
 
 import { CommandType, ErrorCode, SchemaLintCode, ValidationRuleName } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
-import { ArityKind, FunctionName, HiddenValueBehavior, PrecisionMode } from '../src/core/model';
+import {
+  ArityKind,
+  FunctionName,
+  HiddenValueBehavior,
+  PrecisionMode,
+  type WtSchema,
+} from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { lintSchema } from '../src/validation/schema-linter';
 import { WtValidation } from '../src/validation/wt-validation';
 
 describe('lintSchema', () => {
+  it.each([
+    ['$index', 0],
+    ['$item.index', 0],
+    ['$parent.index', 1],
+    ['$parent2.index', 2],
+  ] as const)('checks row depth for %s in every expression kind', (binding, depth) => {
+    const rule = `${binding} >= 0`;
+    const field = {
+      rule,
+      visibility: { rule, onHide: HiddenValueBehavior.Preserve },
+      validations: [{ rule, message: 'Index' }],
+    };
+    let schema: WtSchema = { x: field };
+    for (let i = 0; i < depth; i += 1) schema = { rows: { collection: { itemSchema: schema } } };
+    for (const [path, input] of [
+      ['rows[*].'.repeat(depth) + 'x', schema],
+      ['rows[2].'.repeat(depth) + 'x', { ['rows[2].'.repeat(depth) + 'x']: field }],
+    ] as const) {
+      const issues = lintSchema(input).issues.filter((issue) => issue.severity === 'error');
+      expect(issues).toHaveLength(3);
+      for (const issue of issues)
+        expect(issue).toMatchObject({ path, code: SchemaLintCode.UndefinedDependency });
+    }
+    expect(lintSchema({ rows: { collection: { itemSchema: schema } } }).ok).toBe(true);
+  });
+
   it('resolves indexed sibling arrays in the current item template before the root', () => {
     const schema = {
       nums: { value: [-1] },

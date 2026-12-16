@@ -353,6 +353,7 @@ export function cloneNode(node: ValueNode): ValueNode {
 }
 
 export function cloneValue(value: EngineValue): EngineValue {
+  if (value === 0) return 0;
   if (Array.isArray(value)) {
     return value.map(cloneValue);
   }

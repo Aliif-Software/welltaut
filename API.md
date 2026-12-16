@@ -104,7 +104,7 @@ interface FunctionRegistrationOptions {
 - `preview(commands)` runs commands inside an isolated transaction frame (including plugin `deriveCommands`, recomputation, `HiddenValueBehavior.Reset` cascades, and `visibilityChanges`), returns the `ChangeSet`, and rolls back completely.
 - `preview()` never writes to the blackboard, mutates `visibilityCache` or `rowKeySeq`, consumes `idGenerator`, notifies subscribers or `EngineHistory`, calls `afterTransaction` or `onTrace`, or cancels async validations. It throws `ErrorCode.ReentrantTransaction` during `emit()` and `ErrorCode.TransactionAlreadyActive` inside an active transaction.
 - `compile(schema, options?)` validates authoring transforms and schema metadata before mutating engine state and restores the prior compiled state, values, visibility snapshot, and `schemaVersion` if recompilation throws.
-- `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, and cycles.
+- `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, row-index scope and cycles.
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
 - `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
 
@@ -167,9 +167,14 @@ Validation rule forms:
 | Expression | Any valid WellTaut expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
 - `validateField()` and `validateAll()` skip hidden paths.
-- Replacing a named validator publishes changed validation results before status notifications.
-  Equivalent results produce no notification. Validation follows precision changes even through
-  calculations whose value stays `null`.
+- Outside a transaction, replacing a named validator publishes changed results before status
+  notifications. Equivalent results produce no notification. Inside `engine.batch()`, registration
+  takes effect immediately. The outer commit combines validation updates. If only validators
+  changed and every result is equal, subscribers receive no update. Registrations survive
+  rollback and publish only if validation of the restored state changes. Registrations made
+  by plugins during `preview()` take effect after the preview restores the committed state,
+  including when a derivation throws.
+- Validation follows precision changes even through calculations whose value stays `null`.
 - Expression validation rules and custom named validators require strict boolean `=== true` outcomes. Truthy non-boolean values (`"false"`, `[false]`, `1`) fail validation.
 - Visibility rules require a strict boolean result (`typeof value === 'boolean'`). Non-boolean values fail closed (`false`) and report `EVAL_TYPE_MISMATCH` to trace and error hooks.
 - Synchronous validation outcomes are cached per field and deeply frozen (`ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()`).
@@ -201,8 +206,12 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
   `$parent.price` and `$parent.index` read the enclosing row. Use `$parent2`, `$parent3` and
   higher levels for more distant ancestors. `$parent0`, `$parent1` and padded levels are invalid.
   An ancestor index is always a Standard number, even if the row has a Decimal field named `index`.
-- Patching a nested collection or group before its parent row exists preserves its template.
-  A container cannot accept a value or calculation.
+- Current row indices require at least one collection level. `$parent.index` requires two,
+  and `$parentN.index` requires at least N + 1. A top-level row can still read a root field
+  through `$parent.price`. Out-of-scope indices in calculations, visibility and validations
+  produce `CompileUndefinedIdentifier` on compile or patch and `UndefinedDependency` in lint.
+- Patching a nested collection or group materializes missing parent rows and their sibling
+  fields from the template. A container cannot accept a value or calculation.
 - Regression coverage lives in `packages/core/tests/schema-transform.spec.ts`, `packages/core/tests/nested-collections.spec.ts`, and `packages/core/tests/visibility-runtime.spec.ts`.
 
 ### `AsyncValidationService`
@@ -325,10 +334,14 @@ engine.importState(migrated.state);
 ```
 
 To upgrade a snapshot from the 0.1 Decimal format, apply the migration against the target schema
-and pass the same Decimal options to migration and compilation. The helper omits paths with
+and pass the same Decimal options to migration and compilation. Exact declarations take priority.
+For example, the helper converts a declared Decimal `rates[USD].amount` and preserves a text
+field named `meta[v1].note`. It omits undeclared paths with
 wildcard or noncanonical row indices such as `items[*].price` and `items[01].price` from the
 copied values, errors and collection key records. It leaves the source snapshot unchanged.
-Direct imports still check collection indices and row limits.
+Direct imports infer rows only from canonical indices such as `items[0].price`. A declared
+field like `rates[USD].amount` can coexist with the `rates` collection. Numeric indices in
+`rowKeys` must be nonnegative safe integers. Collection index and row limits still apply.
 
 ```typescript
 import { WtEngine, applyMigrations, migrateLegacyDecimalState } from '@welltaut/core';
@@ -388,7 +401,7 @@ type ActionCommand =
 - Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a rule-bearing computed field throw `ErrorCode.ReadOnlyComputedField`.
 - Update computed fields through their inputs, reset an enclosing subtree with `ResetScope.Subtree`, or update/clear the rule with `PATCH_METADATA`.
 
-When `PATCH_METADATA` first declares a scalar at a sparse index, Core fills in the missing
+When `PATCH_METADATA` first declares a template field at a sparse index, Core fills in the missing
 fields of that row and its ancestor rows from their templates. For example, a patch to
 `items[3].price` inherits its Decimal precision and validators and updates sibling calculations
 without creating rows 0 through 2. Existing declarations and edits are preserved. A field
@@ -515,12 +528,13 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 - `MATCH` returns `EVAL_INVALID_ARGUMENT` for patterns over 200 characters, brace bounds over 100,
   backreferences, quantified lookarounds and repeated groups containing quantifiers or alternatives.
-  Each branch allows up to three variable repetitions (`+`, `*`, `{n,}`, `{m,n}`). The guard
-  rejects repetitions with overlapping character sets if they can meet across empty branches,
-  optional atoms, groups or assertions. For example, `a+b?a+` is rejected and `[a-z]+[0-9]+`
-  is allowed. See [the matching limits](SECURITY.md).
-- Standard arithmetic and numeric functions return positive zero for zero results. JSON
-  round trips preserve that sign.
+  Each branch allows up to three variable repetitions with a maximum above one and up to
+  256 combinations of optional atoms or groups and grouped alternatives, including lookarounds.
+  Adjacent variable atoms, including `?` and `{0,1}`, must be disjoint even across nullable
+  separators. For example, `a+b?a+` is rejected and `[a-z]+[0-9]+` is allowed.
+  The module caches up to 256 compiled expressions or rejections. See [the matching limits](SECURITY.md).
+- Standard numbers use positive zero in defaults, writes, imports and calculations, including
+  nested array elements. JSON round trips preserve that sign.
 - Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`.
 - Equality (`==`, `!=`) accepts `null` against any value and rejects non-null cross-type comparisons with `EVAL_TYPE_MISMATCH`.
 - Logical `&&` and `||` verify the left operand is boolean and short-circuit lazily (`false && rhs` returns `false`, `true || rhs` returns `true` without evaluating `rhs`; both sides stay in dependency tracking).
@@ -568,7 +582,7 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 ### `WtEngineService` Selectors & Helpers
 
-Calling `registerValidator()` after compilation immediately revalidates affected fields.
+Outside a transaction, calling `registerValidator()` after compilation immediately revalidates affected fields.
 When results change, `validations()`, `validations$`, `WtFormService.valid()` and `<wt-field>`
 update without a value edit. Replacing a callback with an equivalent one leaves subscribers quiet.
 After service destruction, `registerFunction()`, `registerValidator()` and `registerPlugin()`
@@ -655,6 +669,8 @@ class WtFormService {
 
 - Form-scoped through `provideWtForm()` or `provideWtHistory()` (for headless `provideWtEngine()` setups).
 - Wraps `EngineHistory` with `attach`, `canUndo`, `canRedo`, `undo`, `redo`, `clear`, `depth`, and `migrate`, and reattaches on recompile.
+- If the recompile callback replaces the engine and then throws, history follows the new
+  engine with a fresh baseline and propagates the callback error.
 - Supports direct construction outside Angular DI via `new WtHistoryService(engineService)`.
 - Listens for compile and state changes at construction time so it attaches automatically once `compile()` runs.
 - Core preserves exact collection row keys across `undo()`, `redo()`, `applyMigrations()`, and `importState()`.
@@ -738,7 +754,8 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - `useWtEngine()` records successful adapter-managed registrations (`UseWtEngineOptions`, `registerFunction()`, `registerValidator()`, `registerPlugin()`, and imperative `compile(schema, options)`) in a single owner-level extension registry, replaying them automatically across atomic `engineOptions` replacements and React 19 `<Activity mode="hidden">` restorations.
 - Registered functions and plugins are persistent for the hook owner lifetime. Omitting `functions` or `plugins` on later renders does not unregister them or bypass the `WtPluginFactory` guard on `engineOptions` replacement or `<Activity>` restoration.
 - `useWtEngine()` applies `schemaVersion`, `schemaRegistry`, and `allowUnresolvedDependencies` from initial props and imperative `api.compile()`. Explicit declarative prop changes override the active value. Removing a prop restores its default. Failed compilations leave the prior schema and compilation configuration intact.
-- React Activity preserves the compiled schema, including runtime metadata patches, along with committed values, row identities, and rejected drafts. Replacing `engineOptions.clock`, `idGenerator`, or `onTrace` applies the new callback in place.
+- React 19 Activity preserves the compiled schema, runtime patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Changing `engineOptions.clock`, `idGenerator` or `onTrace` updates the current engine. Options that replace the engine start a fresh history baseline unless a synchronous migration controls the swap.
+- On an adapter-owned engine, `useWtEngine()` and `useEngineVersion()` also observe schema-only commits. Changing an input to a calculation with the same result updates both hooks without a value `ChangeSet`.
 - Prop-driven `options.validators` updates and imperative `api.registerValidator()` apply in place by normalized trimmed name without recompiling or losing user edits, undo history, collection row keys, or runtime `PATCH_METADATA` rules. Omitting a validator key does not unregister it. Validation subscribers are notified only when observable `ValidationResult` entries change. Memoize prop validator callbacks when mixing them with imperative `registerValidator()` on the same key. On `engineOptions` replacement, changed prop validators are staged on the candidate engine until compilation succeeds.
 - Direct registrations on raw `wt.engine` or `wt.validation` bypass the adapter extension registry and are not replayed across engine replacement or `<Activity>` restoration.
 - `useWtEngine()` initializes its owned `WtEngine` and `WtValidation` synchronously on first render and SSR, manages store subscriptions and microtask-deferred unmount teardown via `useSyncExternalStore`, and synchronizes subsequent `schema`, `options`, and `engineOptions` prop updates and superseded-engine disposal in a commit-phase `useEffect` (keeping render pure across `<StrictMode>` and React 19 `<Activity mode="hidden">`).

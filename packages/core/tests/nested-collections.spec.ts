@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { CommandOrigin, CommandType, ErrorCode } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
-import { HiddenValueBehavior } from '../src/core/model';
+import { EngineHistory } from '../src/core/history';
+import { HiddenValueBehavior, type WtSchema } from '../src/core/model';
 import type { DependencyGraph } from '../src/graph/dependency-graph';
 
 interface EngineGraphProbe {
@@ -14,6 +15,58 @@ function getDependencyGraph(engine: WtEngine): DependencyGraph {
 }
 
 describe('nested collections', () => {
+  it.each([
+    ['$index', 0],
+    ['$item.index', 0],
+    ['$parent.index', 1],
+    ['$parent2.index', 2],
+  ] as const)('rejects out-of-scope %s in schemas and metadata patches', (binding, depth) => {
+    const engine = new WtEngine();
+    const rule = `${binding} > 0`;
+    for (const payload of [
+      { rule },
+      { visibility: { rule, onHide: HiddenValueBehavior.Preserve } },
+      { validations: [{ rule, message: 'Index' }] },
+    ]) {
+      let schema: WtSchema = { x: payload };
+      for (let i = 0; i < depth; i += 1) schema = { rows: { collection: { itemSchema: schema } } };
+      expect(() => engine.compile(schema)).toThrow(ErrorCode.CompileUndefinedIdentifier);
+      expect(() => engine.compile(schema, { allowUnresolvedDependencies: true })).toThrow(
+        ErrorCode.CompileUndefinedIdentifier,
+      );
+      const path = 'rows[0].'.repeat(depth) + 'x';
+      engine.compile({ [path]: { value: 1 } });
+      expect(() => engine.dispatch({ type: CommandType.PatchMetadata, path, payload })).toThrow(
+        ErrorCode.CompileUndefinedIdentifier,
+      );
+      expect(engine.exportState().values[path]).toBe(1);
+    }
+    engine.destroy();
+  });
+
+  it('resolves row indices at their minimum depths and parent field reads at the root', () => {
+    const engine = new WtEngine();
+    const third = { x: { rule: '$parent2.index + 3' } };
+    const second = {
+      x: { rule: '$parent.index + 2' },
+      rows: { collection: { itemSchema: third } },
+    };
+    const first = {
+      x: { rule: '$index + $item.index + $parent.base' },
+      rows: { collection: { itemSchema: second } },
+    };
+    engine.compile({ base: { value: 1 }, rows: { collection: { itemSchema: first } } });
+    engine.appendItem('rows');
+    engine.appendItem('rows[0].rows');
+    engine.appendItem('rows[0].rows[0].rows');
+    expect(engine.exportState().values).toMatchObject({
+      'rows[0].x': 1,
+      'rows[0].rows[0].x': 2,
+      'rows[0].rows[0].rows[0].x': 3,
+    });
+    engine.destroy();
+  });
+
   it.each([
     '$parent0.index',
     '$parent1.index',
@@ -38,6 +91,62 @@ describe('nested collections', () => {
       ).toThrow(ErrorCode.CompileUndefinedIdentifier);
     }
     expect(engine.exportState().values['rows[0].price']).toBe(1);
+    engine.destroy();
+  });
+
+  it.each(['items', 'meta'])('materializes siblings before patching the %s container', (name) => {
+    const engine = new WtEngine();
+    engine.compile({
+      groups: {
+        collection: {
+          itemSchema: {
+            rate: { value: 3 },
+            items: {
+              collection: {
+                itemSchema: {
+                  qty: { value: 4 },
+                  total: { rule: 'qty * $parent.rate' },
+                },
+              },
+            },
+            meta: { group: true },
+          },
+        },
+      },
+    });
+    const history = new EngineHistory(engine);
+    history.attach();
+    const path = `groups[0].${name}`;
+    for (const payload of [{ value: 1 }, { rule: '2 + 2' }]) {
+      expect(() => engine.dispatch({ type: CommandType.PatchMetadata, path, payload })).toThrow(
+        expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+      );
+      expect(engine.getCollectionRows('groups')).toEqual([]);
+    }
+    const patch = {
+      type: CommandType.PatchMetadata,
+      path,
+      payload: { visibility: { rule: 'rate > 0', onHide: HiddenValueBehavior.Preserve } },
+    } as const;
+    engine.dispatch(patch);
+    expect(engine.exportState().values['groups[0].rate']).toBe(3);
+    expect(engine.getVisibilityError(path)).toBeUndefined();
+    expect(engine.isFieldVisible(path)).toBe(true);
+    engine.appendItem('groups[0].items');
+    expect(engine.exportState().values['groups[0].items[0].total']).toBe(12);
+    expect(history.undo()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(engine.getCollectionRows('groups')).toEqual([]);
+    expect(engine.getSchema()['groups[0].rate']).toBeUndefined();
+    expect(engine.exportState().values).toEqual({});
+
+    engine.appendItem('groups', { rate: 0 });
+    const rows = engine.getCollectionRows('groups');
+    engine.dispatch(patch);
+    expect(engine.getCollectionRows('groups')).toEqual(rows);
+    expect(engine.exportState().values['groups[0].rate']).toBe(0);
+    expect(engine.isFieldVisible(path)).toBe(false);
+    history.detach();
     engine.destroy();
   });
 

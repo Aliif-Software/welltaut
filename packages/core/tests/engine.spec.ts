@@ -24,6 +24,7 @@ import {
   PatchMetadataCommand,
 } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
+import { valuesEqual } from '../src/core/transaction';
 import { WtValidation } from '../src/validation/wt-validation';
 
 describe('WtEngine', () => {
@@ -38,6 +39,32 @@ describe('WtEngine', () => {
   });
 
   describe('lifecycle', () => {
+    it('normalizes negative zero on every input path and inside computed arrays', () => {
+      const board = new InMemoryBlackboard();
+      const subject = new WtEngine({ blackboard: board });
+      subject.registerFunction('ZEROS', { kind: ArityKind.Exact, count: 0 }, () => [-0, [-0]]);
+      subject.compile({
+        initial: { value: -0 },
+        written: { value: 1 },
+        imported: { value: 1 },
+        computed: { rule: 'ZEROS()' },
+      });
+      const checkZero = (path: string) => {
+        const node = board.get(path);
+        expect(node?.kind === 'value' && Object.is(node.value, 0)).toBe(true);
+      };
+      checkZero('initial');
+      expect(board.get('computed')).toEqual({ kind: 'value', value: [0, [0]] });
+      subject.dispatch({ type: CommandType.SetValue, path: 'written', payload: -0 });
+      checkZero('written');
+      const saved = subject.exportState();
+      subject.importState({ ...saved, values: { ...saved.values, imported: -0 } });
+      checkZero('imported');
+      const state = subject.exportState();
+      expect(valuesEqual(state, JSON.parse(JSON.stringify(state)))).toBe(true);
+      subject.destroy();
+    });
+
     it('should require compile() before dispatch', () => {
       expect(() => {
         engine.dispatch({ path: 'X', type: CommandType.SetValue, payload: 1 } as SetValueCommand);

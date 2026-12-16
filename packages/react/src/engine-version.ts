@@ -4,6 +4,7 @@ import type {
   WtEngine,
   WtValidation,
   EngineValue,
+  FieldDraftChange,
   FieldSlice,
   ValidationResult,
 } from '@welltaut/core';
@@ -31,6 +32,7 @@ const lastEngineChangeSets = new WeakMap<WtEngine, ChangeSet>();
 const engineStoreSnapshots = new WeakMap<WtEngine, EngineStoreSnapshot>();
 const engineNotifiers = new WeakMap<WtEngine, Set<() => void>>();
 const engineValidations = new WeakMap<WtEngine, WtValidation>();
+const publishedSchemaResets = new WeakSet<FieldDraftChange>();
 const numericEditResets = new WeakMap<
   WtValidation,
   { revision: number; allResetRevision: number; readonly byPath: Map<string, number> }
@@ -237,8 +239,26 @@ export function notifyEngineListeners(engine: WtEngine): void {
   for (const listener of Array.from(listeners)) listener();
 }
 
+/** Share one snapshot and version across all subscribers to a silent schema commit. */
+export function subscribeSchemaChanges(
+  engine: WtEngine,
+  validation: WtValidation,
+  onStoreChange: () => void,
+): () => void {
+  return validation.subscribeToDraftChanges((change) => {
+    if (change.kind !== 'reset' || !change.schemaOnly) return;
+    if (!publishedSchemaResets.has(change)) {
+      publishedSchemaResets.add(change);
+      publishEngineStoreSnapshot(engine, null, validation);
+    }
+    onStoreChange();
+  });
+}
+
 /** Optional external-store helper for state ChangeSet and compile subscriptions. */
 export function subscribeEngine(engine: WtEngine, onStoreChange: () => void): () => void {
+  const validation = engineValidations.get(engine);
+  const unsubSchema = validation && subscribeSchemaChanges(engine, validation, onStoreChange);
   const unsubState = engine.subscribe((changeSet) => {
     bumpEngineVersion(engine, changeSet);
     onStoreChange();
@@ -249,6 +269,7 @@ export function subscribeEngine(engine: WtEngine, onStoreChange: () => void): ()
     onStoreChange();
   });
   return () => {
+    unsubSchema?.();
     unsubState();
     unsubCompile();
   };

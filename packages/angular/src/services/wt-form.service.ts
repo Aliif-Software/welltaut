@@ -374,6 +374,7 @@ export class WtFormService implements OnDestroy {
     if (!field) {
       return this.getNonModelFieldErrors(canonicalPath).length > 0;
     }
+    if (this.getVisibilityErrorForPath(canonicalPath)) return true;
     const state = field();
     if (this.getDraftErrorsForPath(canonicalPath).length > 0 && state.touched()) return true;
     if (!state.invalid()) return false;
@@ -384,14 +385,27 @@ export class WtFormService implements OnDestroy {
   public getErrors(canonicalPath: string): readonly ValidationError.WithFieldTree[] {
     const field = this.getField(canonicalPath);
     if (!field) {
-      return this.getNonModelFieldErrors(canonicalPath);
+      return this.getNonModelFieldErrors(
+        canonicalPath,
+      ) as unknown as readonly ValidationError.WithFieldTree[];
     }
+    const visibilityError = this.getVisibilityErrorForPath(canonicalPath);
+    if (visibilityError) return [{ ...visibilityError, fieldTree: field }];
     const state = field();
     const draftErrors = state.touched() ? this.getDraftErrorsForPath(canonicalPath) : [];
     return [
       ...draftErrors.map((message) => ({ kind: WtDraftErrorKind, message, fieldTree: field })),
       ...state.errors(),
     ];
+  }
+
+  private getVisibilityErrorForPath(
+    canonicalPath: string,
+  ): ValidationError.WithoutFieldTree | undefined {
+    // A rule can fail or recover while the field stays hidden.
+    this.engineService.version();
+    const error = this.engineService.getEngine()?.getVisibilityError(canonicalPath);
+    return error && { kind: 'wtEval', message: error.message };
   }
 
   private getDraftErrorsForPath(canonicalPath: string): readonly string[] {
@@ -409,8 +423,11 @@ export class WtFormService implements OnDestroy {
     return entry.errors.filter((e) => e.rule === ValidationRuleName.Async).map((e) => e.message);
   }
 
-  private getNonModelFieldErrors(canonicalPath: string): readonly ValidationError.WithFieldTree[] {
-    this.engineService.version();
+  private getNonModelFieldErrors(
+    canonicalPath: string,
+  ): readonly ValidationError.WithoutFieldTree[] {
+    const visibilityError = this.getVisibilityErrorForPath(canonicalPath);
+    if (visibilityError) return [visibilityError];
     if (!this.isFieldVisibleSafe(canonicalPath)) return [];
     const errors: ValidationError.WithoutFieldTree[] = [];
     const entry = this.engineService.validations().find((r) => r.path === canonicalPath);
@@ -429,7 +446,7 @@ export class WtFormService implements OnDestroy {
     if (rawNode?.kind === 'error') {
       errors.push({ kind: 'wtEval', message: rawNode.error.message });
     }
-    return errors as unknown as readonly ValidationError.WithFieldTree[];
+    return errors;
   }
 
   public markAllTouched(): void {

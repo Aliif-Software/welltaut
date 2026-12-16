@@ -174,6 +174,7 @@ export class EngineHistory {
     depth: Object.freeze({ undo: 0, redo: 0 }),
   });
   private suppressNextEmit = false;
+  private recompiling = false;
   private manuallyAttached = false;
   private baselineCompileRevision: number | undefined;
   private host: EngineWithInternalHost[typeof ENGINE_INTERNAL_HOST] | undefined;
@@ -470,9 +471,40 @@ export class EngineHistory {
       return;
     }
     this.migrateToEngine(policy, () => {
-      recompile();
-      return this.engine;
+      this.recompiling = true;
+      try {
+        recompile();
+        return this.engine;
+      } finally {
+        this.recompiling = false;
+      }
     });
+  }
+
+  private bindEngine(next: IWtEngine): void {
+    this.engine = next;
+    this.host = (next as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST];
+  }
+
+  /** @internal A restored owner has already replayed the exact runtime schema and inputs. */
+  rebindOwnedEngine(next: IWtEngine, mode: 'restore' | 'replace'): void {
+    if (this.recompiling) {
+      // migrateToEngine owns the detached stacks and will apply the caller's policy.
+      this.bindEngine(next);
+      return;
+    }
+    const subscribed = this.unsubCompile !== null;
+    const manual = this.manuallyAttached;
+    this.detach();
+    this.bindEngine(next);
+    this.manuallyAttached = manual;
+    if (subscribed) this.ensureEngineSubscription();
+    if (mode === 'replace') {
+      this.clear();
+      return;
+    }
+    this.baselineCompileRevision = this.host?.getCompileRevision();
+    this.refresh();
   }
 
   /** @internal A framework may replace its owned engine during a synchronous recompile. */
@@ -508,8 +540,7 @@ export class EngineHistory {
       }
       // Distinct engines can have the same numeric compile revision.
       if (next !== previous) this.baselineCompileRevision = undefined;
-      this.engine = next;
-      this.host = (next as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST];
+      this.bindEngine(next);
     } catch (error) {
       this.manuallyAttached = manual;
       if (subscribed) this.ensureEngineSubscription();

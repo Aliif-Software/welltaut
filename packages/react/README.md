@@ -54,13 +54,14 @@ export function PriceCalculator() {
 - Prop-driven `options.validators` updates and imperative `api.registerValidator()` apply in place by normalized trimmed name without recompiling or losing edits, history, row keys, or `PATCH_METADATA` rules, notifying subscribers only when observable `ValidationResult` entries change (omitting a key does not unregister it; memoize prop validator callbacks when mixing with imperative `registerValidator()` on the same key). On `engineOptions` swaps, changed prop validators are staged until compilation succeeds.
 - Direct registrations against raw `wt.engine` or `wt.validation` bypass adapter-managed replay.
 - `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) and custom extensions apply before `compile()` freezes the function registry. Imperative `wt.registerFunction()` is also available before `compile()`.
-- Changes to `engineOptions.clock`, `idGenerator`, and `onTrace` update callbacks on the current engine. React 19 Activity restoration preserves runtime metadata patches, committed values, row identities, and rejected drafts.
+- Changes to `engineOptions.clock`, `idGenerator`, and `onTrace` update callbacks on the current engine. React 19 Activity restoration preserves runtime metadata patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Revealing the form adds no extra undo step.
 - `useWtEngine()` initializes owned `WtEngine` and `WtValidation` synchronously on first render and SSR, manages store subscriptions and microtask-deferred unmount teardown through `useSyncExternalStore`, and runs subsequent prop-driven `schema` / `options` / `engineOptions` updates and superseded-engine disposal inside a commit-phase `useEffect`.
 - Owned instances are destroyed on real unmount (`plugin.onDestroy()` and attached `AsyncValidationSource.destroy()`), while preserving state across React `<StrictMode>` and React 19 `<Activity mode="hidden">`.
 - `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`value`, `visible`, `validation`, `error`), so unrelated field edits produce zero extra renders in memoized consumers when passed the stable `wt.engine` or `wt.validation` instance.
 - `useWtCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys preserved across rollback, undo, redo, and `importState()`.
 - `useWtHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore` with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`, with automatic subscription cleanup under React `<StrictMode>`.
 - `useEngineVersion(engine)` tracks committed state versions directly from any `WtEngine` instance, with or without `useWtEngine()`.
+- For adapter-owned engines, `useEngineVersion()` and `useWtEngine()` also refresh on schema-only patches and undo or redo. Turning an input into a calculation updates `isComputedField()` even when the result equals the old value.
 
 ## Components & Pluggable Renderers
 
@@ -111,9 +112,14 @@ Use `history.migrate(policy, () => wt.compile(nextSchema))` with `useWtHistory(w
 for a synchronous schema upgrade that preserves undo and redo. A plain `wt.compile()` clears
 the shared history. If the transform fails after compilation, retry with
 `history.migrate(correctedPolicy)` before the first new edit. That edit starts fresh history
-and can be undone.
+and can be undone. An ordinary `engineOptions` replacement rebinds shared history to the
+new engine with empty stacks. A replacement completed synchronously inside `migrate()`
+uses the supplied policy.
 
 A batch of changed validator props publishes one results update before status listeners run.
+Registering a validator inside `wt.batch()` defers notifications until the batch ends.
+After rollback the callback stays registered and subscribers see only changes to validation
+of the restored values.
 When a numeric field changes path or its draft clears, a new incomplete draft stays quiet
 until blur, even if the previous field used the same text.
 

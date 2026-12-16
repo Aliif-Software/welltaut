@@ -34,6 +34,7 @@ export interface EngineLifecycleObserver {
   onPrecisionChanged?(paths: readonly string[]): void;
   onSchemaRestored?(schema: Readonly<WtSchema>): void;
   onRollback?(): void;
+  onAfterPreview?(): void;
   onAfterImportCommit?(): void;
   onBeforeEmit?(
     changeSet: ChangeSet,
@@ -51,6 +52,7 @@ export interface EngineLifecycleObserver {
 }
 
 export interface EngineInternalHost {
+  isInPreview?(): boolean;
   attachLifecycleObserver(observer: EngineLifecycleObserver): () => void;
   parseExpression(expression: string): ParseResult;
   evaluateFieldExpression(

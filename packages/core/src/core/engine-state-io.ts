@@ -19,6 +19,7 @@ import {
   collectAllPresentCollectionIndices,
   collectBracketedIndices,
   existingCollectionIndices,
+  isCanonicalRowIndexToken,
 } from './state-io';
 import type { CompiledField, VisibilityStateStore } from './visibility-runtime';
 
@@ -196,6 +197,12 @@ function assertValidImportedStateStructure(state: unknown): asserts state is Exp
             `Invalid imported rowKey entry for collection "${collectionPath}"`,
           );
         }
+        if (!Number.isSafeInteger(entry['index']) || entry['index'] < 0) {
+          throw new WtProtocolError(
+            ErrorCode.CollectionLimitExceeded,
+            `Invalid imported row index ${entry['index']} for collection "${collectionPath}"`,
+          );
+        }
         if (seenKeys.has(entry['key'])) {
           throw new WtProtocolError(
             ErrorCode.InvalidCommand,
@@ -335,7 +342,9 @@ export function resolveImportedCollectionRows(
     if (!collection) continue;
     const parents = collectBracketedIndices(path);
     const missingParent = parents.some(
-      ({ collectionPath, rawToken }) => !result.get(collectionPath)?.indices.has(Number(rawToken)),
+      ({ collectionPath, rawToken }) =>
+        isCanonicalRowIndexToken(rawToken) &&
+        !result.get(collectionPath)?.indices.has(Number(rawToken)),
     );
     if (!missingParent) {
       result.set(path, { indices, emptyTemplate: Object.keys(collection.itemSchema).length === 0 });

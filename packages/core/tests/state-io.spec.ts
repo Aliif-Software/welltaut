@@ -6,6 +6,7 @@ import { HiddenValueBehavior } from '../src/core/model';
 import {
   buildExportedState,
   buildFieldExplanation,
+  existingCollectionIndices,
   findDependents,
   neededCollectionMaxIndex,
   presentCollectionIndices,
@@ -13,6 +14,92 @@ import {
 import { WtValidation } from '../src/validation/wt-validation';
 
 describe('state-io helpers', () => {
+  it('round-trips a declared bracketed field alongside rows of the same collection', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      rates: { collection: { itemSchema: { amount: { value: 0 } } } },
+      'rates[USD].amount': { value: 12.5 },
+    });
+    engine.appendItem('rates', { amount: 3 });
+    const snapshot = engine.exportState();
+    engine.dispatch({ type: CommandType.SetValue, path: 'rates[USD].amount', payload: 7 });
+    engine.importState(snapshot);
+    expect(engine.exportState()).toEqual(snapshot);
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'rates[USD].amount',
+      payload: { value: 5 },
+    });
+    expect(engine.exportState().values['rates[USD].amount']).toBe(5);
+    expect(engine.getCollectionRows('rates')).toHaveLength(1);
+    engine.destroy();
+  });
+
+  it('infers rows only from canonical indices in unmigrated values and errors', () => {
+    const engine = new WtEngine();
+    engine.compile({ items: { collection: { itemSchema: { price: { value: 0 } } } } });
+    engine.importState({
+      version: 1,
+      values: {
+        'items[*].price': 'not-a-number',
+        'items[01].price': 1,
+        'items[-1].price': 2,
+        'items[3].price': 12,
+      },
+      errors: { 'items[0foo].price': { code: ErrorCode.EvalTypeMismatch, message: 'Stray' } },
+    });
+    expect(engine.exportState().values).toEqual({ 'items[3].price': 12 });
+    expect(engine.getCollectionRows('items').map(({ index }) => index)).toEqual([3]);
+    engine.destroy();
+  });
+
+  it.each([-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects invalid numeric row key index %s before restoring rows',
+    (index) => {
+      const engine = new WtEngine();
+      engine.compile({ items: { collection: { itemSchema: {} } } });
+      expect(() =>
+        engine.importState({
+          version: 1,
+          values: {},
+          errors: {},
+          rowKeys: { items: [{ key: 'saved', index }] },
+        }),
+      ).toThrow(expect.objectContaining({ code: ErrorCode.CollectionLimitExceeded }));
+      expect(engine.getCollectionRows('items')).toEqual([]);
+      engine.destroy();
+    },
+  );
+
+  it('requires a complete canonical row segment when finding materialized schema indices', () => {
+    const schema = {
+      'items[01].tag': {},
+      'items[0foo].bar': {},
+      'items[0]': {},
+      'items[10].price': {},
+      'items[2].price': {},
+      'items[2].tag': {},
+    };
+    expect(existingCollectionIndices(schema, 'items')).toEqual([2, 10]);
+    expect(existingCollectionIndices({ 'items[0].tag': {} }, 'items')).toEqual([0]);
+  });
+
+  it('materializes the real row despite similarly named declared fields', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      items: { collection: { itemSchema: { price: { value: 0 } } } },
+      'items[01].tag': { value: 'label' },
+      'items[0foo].bar': { value: 'text' },
+      'items[0]': { value: 'name' },
+    });
+    expect(engine.getCollectionRows('items')).toEqual([]);
+    const snapshot = engine.exportState();
+    engine.importState({ ...snapshot, values: { ...snapshot.values, 'items[0].price': 4 } });
+    expect(engine.getCollectionRows('items').map(({ index }) => index)).toEqual([0]);
+    expect(engine.exportState().values).toEqual({ ...snapshot.values, 'items[0].price': 4 });
+    engine.destroy();
+  });
+
   it('preserves unkeyed ad-hoc fields without disabling flat row inference for legacy snapshots', () => {
     const engine = new WtEngine();
     const restored = new WtEngine();

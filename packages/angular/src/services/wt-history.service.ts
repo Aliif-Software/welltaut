@@ -119,6 +119,10 @@ export class WtHistoryService implements OnDestroy {
       });
     } finally {
       this.migrating = false;
+      // The callback can throw after compile has already replaced the service's engine.
+      if (!this.destroyed && this.engine !== this.engineService.getEngine()) {
+        this.ensure();
+      }
     }
   }
 

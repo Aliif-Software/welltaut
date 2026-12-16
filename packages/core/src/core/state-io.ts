@@ -53,7 +53,7 @@ export function neededCollectionMaxIndex(state: ExportedEngineState): Map<string
   const needed = new Map<string, number>();
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
   for (const path of allPaths) {
-    const match = path.match(/^(.+)\[(\d+)\]\./);
+    const match = path.match(/^(.+)\[(0|[1-9]\d*)\]\./);
     const collectionPath = match?.[1];
     const indexText = match?.[2];
     if (!collectionPath || !indexText) continue;
@@ -90,7 +90,8 @@ export function collectAllPresentCollectionIndices(
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
   for (const path of allPaths) {
     for (const { collectionPath, rawToken } of collectBracketedIndices(path)) {
-      const index = isCanonicalRowIndexToken(rawToken) ? Number(rawToken) : Number.NaN;
+      if (!isCanonicalRowIndexToken(rawToken)) continue;
+      const index = Number(rawToken);
       let bucket = present.get(collectionPath);
       if (!bucket) {
         bucket = new Set();
@@ -120,7 +121,7 @@ export function presentCollectionIndices(state: ExportedEngineState): Map<string
   const present = new Map<string, Set<number>>();
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
   for (const path of allPaths) {
-    const match = path.match(/^(.+)\[(\d+)\]\./);
+    const match = path.match(/^(.+)\[(0|[1-9]\d*)\]\./);
     const collectionPath = match?.[1];
     const indexText = match?.[2];
     if (!collectionPath || !indexText) continue;
@@ -153,13 +154,13 @@ export function presentCollectionIndices(state: ExportedEngineState): Map<string
 /** List sorted concrete item indices currently materialized for a collection in the schema. */
 export function existingCollectionIndices(schema: WtSchema, collectionPath: string): number[] {
   const prefix = `${collectionPath}[`;
-  const existing: number[] = [];
+  const existing = new Set<number>();
   for (const schemaPath of Object.keys(schema)) {
     if (!schemaPath.startsWith(prefix)) continue;
-    const m = schemaPath.slice(prefix.length).match(/^(\d+)/);
-    if (m?.[1]) existing.push(parseInt(m[1], 10));
+    const m = schemaPath.slice(prefix.length).match(/^(0|[1-9]\d*)\]\./);
+    if (m?.[1]) existing.add(Number(m[1]));
   }
-  return Array.from(new Set(existing)).sort((a, b) => a - b);
+  return Array.from(existing).sort((a, b) => a - b);
 }
 
 export interface ExplainInput {

@@ -33,20 +33,36 @@ export function invalidParentAlias(dep: string): boolean {
   return /^\$parent(?:0\d*|1)\./.test(dep);
 }
 
-function validateParentAliases(
+export function invalidRowIndexBinding(dep: string, path: string): boolean {
+  const parent = PARENT_DEPENDENCY.exec(dep);
+  if (dep !== '$index' && dep !== '$item.index' && parent?.[2] !== 'index') return false;
+  const level = parent ? Number(parent[1] ?? 1) : 0;
+  const depth = path.match(/\[(?:\*|\d+)\](?=\.)/g)?.length ?? 0;
+  return depth <= level;
+}
+
+function validateScopedBindings(
   path: string,
   field: PatchMetadataCommand['payload'],
   parser: Parser,
 ): void {
   const check = (expression: string | undefined) => {
-    if (typeof expression !== 'string' || !expression.includes('$parent')) return;
+    if (typeof expression !== 'string' || !expression.includes('$')) return;
     const parsed = parser.parse(expression);
     if (!parsed.ok) return;
-    const invalid = extractDependencies(parsed.node).find(invalidParentAlias);
+    const dependencies = extractDependencies(parsed.node);
+    const invalid = dependencies.find(invalidParentAlias);
     if (invalid) {
       throw new WtProtocolError(
         ErrorCode.CompileUndefinedIdentifier,
         `COMPILE_UNDEFINED_IDENTIFIER: Invalid parent alias "${invalid}" at "${path}". Use $parent, $parent2 or higher.`,
+      );
+    }
+    const index = dependencies.find((dep) => invalidRowIndexBinding(dep, path));
+    if (index) {
+      throw new WtProtocolError(
+        ErrorCode.CompileUndefinedIdentifier,
+        `COMPILE_UNDEFINED_IDENTIFIER: Row index "${index}" is out of scope at "${path}".`,
       );
     }
   };
@@ -234,7 +250,7 @@ function validateFieldExpressionsSyntax(path: string, field: WtField, parser: Pa
 }
 
 function validateFieldStructure(path: string, field: WtField, parser: Parser): void {
-  validateParentAliases(path, field, parser);
+  validateScopedBindings(path, field, parser);
   if (hasForbiddenProtoSegment(path)) {
     throw new WtProtocolError(
       ErrorCode.CompileInvalidMetadata,
@@ -563,7 +579,7 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
           `Invalid ${CommandType.PatchMetadata}: ${validationError.message}`,
         );
       }
-      validateParentAliases(path, typedCommand.payload, parser);
+      validateScopedBindings(path, typedCommand.payload, parser);
       return;
     }
     case CommandType.AppendItem: {

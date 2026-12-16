@@ -217,6 +217,36 @@ describe('exact decimal engine', () => {
     engine.destroy();
   });
 
+  it('preserves declared bracketed names while filtering undeclared wildcard rows', () => {
+    const schema = {
+      'rates[USD].amount': { precision },
+      'meta[v1].note': { value: '' },
+      'meta[v1].rows': { collection: { itemSchema: {} } },
+      items: { collection: { itemSchema: { price: { precision } } } },
+    };
+    const legacy: ExportedEngineState = {
+      version: 1,
+      values: {
+        'rates[USD].amount': 12.5,
+        'meta[v1].note': 'keep',
+        'items[*].price': 'not-a-number',
+      },
+      errors: { 'meta[v1].note': { code: ErrorCode.EvalTypeMismatch, message: 'Legacy error' } },
+      rowKeys: { 'meta[v1].rows': [{ index: 0, key: 'saved' }] },
+    };
+    const migrated = migrateLegacyDecimalState(legacy, schema);
+    expect(migrated).toEqual({
+      ...legacy,
+      values: { 'rates[USD].amount': '12.5', 'meta[v1].note': 'keep' },
+    });
+    const engine = new WtEngine();
+    engine.compile(schema);
+    engine.importState(migrated);
+    expect(engine.exportState().values).toEqual(migrated.values);
+    expect(engine.getCollectionRows('items')).toEqual([]);
+    engine.destroy();
+  });
+
   it('drops wildcard and noncanonical legacy row tokens before import without mutating the source', () => {
     const schema = { items: { collection: { itemSchema: { amount: { precision } } } } };
     const values = {
@@ -244,8 +274,9 @@ describe('exact decimal engine', () => {
     expect(migrated.rowKeys).toEqual({ items: [{ key: 'saved', index: 1 }] });
     const engine = new WtEngine();
     engine.compile(schema);
+    // The concrete Decimal still requires a string even when stray row tokens are ignored.
     expect(() => engine.importState(legacy)).toThrow(
-      expect.objectContaining({ code: ErrorCode.CollectionLimitExceeded }),
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
     );
     engine.importState(migrated);
     expect(engine.exportState()).toEqual(migrated);

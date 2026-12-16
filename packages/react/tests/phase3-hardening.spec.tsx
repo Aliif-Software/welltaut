@@ -57,6 +57,136 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('Phase 3 hardening (@welltaut/react)', () => {
+  it('keeps both stacks and runtime metadata across Activity teardown and reveal', async () => {
+    const schema = { a: { value: 5 }, total: { value: 10 } };
+    function useProbe() {
+      const wt = useWtEngine(schema);
+      const history = useWtHistory(wt.engine);
+      return { wt, history };
+    }
+    const ref: { current?: ReturnType<typeof useProbe> } = {};
+    function Child() {
+      ref.current = useProbe();
+      return null;
+    }
+    const activity = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <Child />
+      </Activity>
+    );
+    const view = render(activity('visible'));
+    const before = ref.current;
+    if (!before) throw new Error('Missing engine');
+    act(() => {
+      before.wt.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'total',
+        payload: { rule: 'a * 2' },
+      });
+      before.wt.setValue('a', 6);
+      before.wt.setValue('a', 7);
+      before.history.undo();
+    });
+    expect(ref.current?.history.depth).toEqual({ undo: 2, redo: 1 });
+    view.rerender(activity('hidden'));
+    await flushMicrotasks();
+    expect(before.wt.engine.isCompiled()).toBe(false);
+    view.rerender(activity('visible'));
+    const restored = ref.current;
+    if (!restored) throw new Error('Missing restored engine');
+    expect(restored.wt.engine).not.toBe(before.wt.engine);
+    expect(restored.history.canUndo).toBe(true);
+    expect(restored.history.canRedo).toBe(true);
+    expect(restored.history.depth).toEqual({ undo: 2, redo: 1 });
+    expect(restored.wt.getValue('total')).toBe(12);
+    act(() => {
+      expect(restored.history.undo()).toBe(true);
+    });
+    expect(restored.wt.getValue('a')).toBe(5);
+    expect(restored.wt.engine.isComputedField('total')).toBe(true);
+    act(() => {
+      expect(restored.history.undo()).toBe(true);
+    });
+    expect(restored.wt.engine.isComputedField('total')).toBe(false);
+    act(() => {
+      expect(restored.history.redo()).toBe(true);
+      expect(restored.history.redo()).toBe(true);
+      expect(restored.history.redo()).toBe(true);
+    });
+    expect(restored.wt.getValue('total')).toBe(14);
+    expect(ref.current?.history.depth).toEqual({ undo: 3, redo: 0 });
+  });
+
+  it('rebinds shared history on options replacement and honors a synchronous migration', () => {
+    const schema = { a: { value: 1 } };
+    const { result, rerender } = renderHook(
+      (limit: number) => {
+        const wt = useWtEngine(schema, { engineOptions: { maxCollectionRows: limit } });
+        return { wt, history: useWtHistory(wt.engine) };
+      },
+      { initialProps: 10 },
+    );
+    const initial = result.current;
+    act(() => initial.wt.setValue('a', 2));
+    expect(result.current.history.canUndo).toBe(true);
+    rerender(20);
+    expect(result.current.wt.engine).not.toBe(initial.wt.engine);
+    expect(result.current.history.depth).toEqual({ undo: 0, redo: 0 });
+    expect(result.current.history.undo).toBe(initial.history.undo);
+    act(() => result.current.wt.setValue('a', 3));
+    act(() => {
+      expect(initial.history.undo()).toBe(true);
+    });
+    expect(result.current.wt.getValue('a')).toBe(1);
+    result.current.history.migrate(
+      { kind: MigrationPolicyKind.Transform, transform: (state) => state },
+      () => rerender(30),
+    );
+    expect(result.current.history.depth).toEqual({ undo: 0, redo: 1 });
+    act(() => {
+      expect(result.current.history.redo()).toBe(true);
+    });
+    expect(result.current.wt.getValue('a')).toBe(3);
+  });
+
+  it('updates independent engine and version consumers on silent metadata edits and undo', () => {
+    const schema = { a: { value: 5 }, total: { value: 10 } };
+    const owner = renderHook(() => {
+      const wt = useWtEngine(schema);
+      return { wt, computed: wt.engine.isComputedField('total') };
+    });
+    const engine = owner.result.current.wt.engine;
+    const version = renderHook(() => ({
+      version: useEngineVersion(engine),
+      computed: engine.isComputedField('total'),
+    }));
+    const initialVersion = version.result.current.version;
+    const history = new EngineHistory(engine);
+    history.attach();
+    const listener = vi.fn();
+    const unsubscribe = engine.subscribe(listener);
+    expect(owner.result.current.computed).toBe(false);
+    expect(version.result.current.computed).toBe(false);
+    act(() => {
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'total',
+        payload: { rule: 'a * 2' },
+      });
+    });
+    expect(owner.result.current.computed).toBe(true);
+    expect(owner.result.current.wt.changeSet).toBeNull();
+    expect(version.result.current).toEqual({ version: initialVersion + 1, computed: true });
+    act(() => {
+      expect(history.undo()).toBe(true);
+    });
+    expect(owner.result.current.computed).toBe(false);
+    expect(version.result.current).toEqual({ version: initialVersion + 2, computed: false });
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
+    history.detach();
+  });
+
   it('keeps mounted history across a migration and clears it on the next ordinary compile', () => {
     const schema = { a: { value: 1 } };
     function Probe() {

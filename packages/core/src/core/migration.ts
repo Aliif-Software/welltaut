@@ -180,26 +180,23 @@ export function migrateLegacyDecimalState(
   for (const record of [next.errors, next.rowKeys]) {
     if (!record) continue;
     for (const path of Object.keys(record)) {
-      if (collectBracketedIndices(path).some(invalidIndex)) delete record[path];
+      if (!Object.hasOwn(schema, path) && collectBracketedIndices(path).some(invalidIndex))
+        delete record[path];
     }
   }
   for (const [path, value] of Object.entries(next.values)) {
-    const segments = collectBracketedIndices(path);
+    const declared = Object.hasOwn(schema, path);
+    const segments = declared ? [] : collectBracketedIndices(path);
     if (segments.some(invalidIndex)) {
       delete next.values[path];
       continue;
     }
-    const declared = Object.hasOwn(schema, path);
     const field = declared
       ? schema[path]
       : resolveWildcardTemplateField(schema, path, { stopAtNearestAncestor: true });
     if (!isDecimalInput(field, options?.defaultPrecision)) continue;
     // Explicit indexed inputs can be declared without a collection. Inferred fields require every parent.
-    if (
-      !declared &&
-      segments.some(({ collectionPath }) => !resolveCollection(schema, collectionPath))
-    )
-      continue;
+    if (segments.some(({ collectionPath }) => !resolveCollection(schema, collectionPath))) continue;
     const candidate = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
     try {
       setOwnProperty(

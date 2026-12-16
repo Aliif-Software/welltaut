@@ -350,6 +350,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       },
     };
     this[ENGINE_INTERNAL_HOST] = {
+      isInPreview: () => this.inPreview,
       attachLifecycleObserver: (observer) => {
         this.lifecycleObservers.add(observer);
         return () => {
@@ -651,6 +652,14 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         this.effectiveDecimalCache.clear();
         this.txDerivedCommandCount = 0;
         this.inPreview = false;
+        for (const observer of Array.from(this.lifecycleObservers)) {
+          if (this.destroyGeneration !== genAtStart) break;
+          try {
+            observer.onAfterPreview?.();
+          } catch (error) {
+            safeLogError(this.logger, 'Lifecycle observer onAfterPreview error:', error);
+          }
+        }
       }
     }
   }
@@ -1234,15 +1243,17 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       }
       if (!collectionField?.collection?.itemSchema) continue;
       const rawToken = match[1];
-      const index = isCanonicalRowIndexToken(rawToken) ? Number(rawToken) : Number.NaN;
-      if (!Number.isSafeInteger(index) || index < 0 || index > this.maxCollectionIndex) {
+      const canonical = isCanonicalRowIndexToken(rawToken);
+      if (!canonical && Object.hasOwn(this.schema, path)) continue;
+      const index = Number(rawToken);
+      if (!canonical || !Number.isSafeInteger(index) || index > this.maxCollectionIndex) {
         throw new WtProtocolError(
           ErrorCode.CollectionLimitExceeded,
           `Collection "${collectionPath}" index ${rawToken} exceeds allowed range [0, ${this.maxCollectionIndex}]`,
         );
       }
-      if (template && !template.collection && !template.group) {
-        // A declared scalar needs the same sibling and ancestor inputs as an appended row.
+      if (template !== undefined) {
+        // Container visibility and child rules need the same row inputs as scalar rules.
         const added = handleAppendItem(
           this.compilerRuntime,
           { type: CommandType.AppendItem, path: collectionPath },
@@ -1745,7 +1756,9 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
           continue;
         }
         const rawToken = match[1];
-        const parsed = isCanonicalRowIndexToken(rawToken) ? Number(rawToken) : Number.NaN;
+        // A declared name such as rates[USD].amount can share a collection prefix.
+        if (!isCanonicalRowIndexToken(rawToken)) continue;
+        const parsed = Number(rawToken);
         if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > this.maxCollectionIndex) {
           throw new WtProtocolError(
             ErrorCode.CollectionLimitExceeded,

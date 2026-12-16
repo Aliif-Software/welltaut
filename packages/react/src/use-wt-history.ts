@@ -1,11 +1,7 @@
-import {
-  EngineHistory,
-  type WtEngine,
-  type HistorySnapshot,
-  type MigrationPolicy,
-} from '@welltaut/core';
+import type { WtEngine, HistorySnapshot, MigrationPolicy } from '@welltaut/core';
 import { useCallback, useSyncExternalStore } from 'react';
 
+import { getSharedHistory } from './shared-history';
 import { useWtEngineContext } from './ui/wt-form';
 
 export interface UseWtHistoryResult {
@@ -24,17 +20,6 @@ const EMPTY_HISTORY_SNAPSHOT: HistorySnapshot = Object.freeze({
   canRedo: false,
   depth: Object.freeze({ undo: 0, redo: 0 }),
 });
-
-const sharedHistories = new WeakMap<WtEngine, EngineHistory>();
-
-function getSharedHistory(engine: WtEngine): EngineHistory {
-  let existing = sharedHistories.get(engine);
-  if (!existing) {
-    existing = new EngineHistory(engine);
-    sharedHistories.set(engine, existing);
-  }
-  return existing;
-}
 
 /** React wrapper around a shared per-engine EngineHistory with no render-time ref writes. */
 export function useWtHistory(engine?: WtEngine): UseWtHistoryResult {

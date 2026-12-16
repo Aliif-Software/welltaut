@@ -13,6 +13,7 @@ import {
 } from '../core/model';
 import type { PrecisionMode } from '../core/model';
 import { createEvalRuntimeContext } from '../core/runtime-clock';
+import { cloneValue } from '../core/transaction';
 import { wildcardPatternToRegex } from '../graph/dependency-graph';
 import { Ieee754Adapter, NumericMode, type NumericAdapter } from '../precision';
 import {
@@ -789,7 +790,7 @@ export class Evaluator implements IEvaluator {
     const decimalResult = builtin ? this.evaluateDecimalAggregate(node, context) : null;
     if (decimalResult !== null) return decimalResult;
 
-    let result: EvalResult<RuntimeValue>;
+    let result: EvalResult<EngineValue>;
     if (func.mode === FunctionMode.Lazy) {
       result = func.evaluate(node.args, {
         scope: context,
@@ -808,6 +809,10 @@ export class Evaluator implements IEvaluator {
       result = func.evaluate(args, this.runtime);
     }
 
+    // Initial compilation writes results directly. Normalize and detach callback-owned arrays here.
+    if (!builtin && result.ok && Array.isArray(result.value)) {
+      return { ok: true, value: cloneValue(result.value) };
+    }
     if (
       this.decimal &&
       result.ok &&

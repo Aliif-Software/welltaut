@@ -132,14 +132,21 @@ type FunctionDefinition =
 - `MAX_EXPRESSION_DEPTH = 100` in `ParserOptions`. One `withDepth()` wraps `parseExpression`,
   `parseConditional`, and `parseUnary`. Exceeding the limit fails with `PARSE_MAX_DEPTH_EXCEEDED`.
 - `parseNumberLiteral()` supports scientific notation literals (`1e6`, `1E-3`, `2.5e+4`) and rejects malformed exponents (`1e`, `1e+`, `1e2.5`).
-- `validateSchemaDefinition()` and `lintSchema()` share `isRuntimeScopedBinding()` to skip runtime-only bindings (`$index`, `$item`, `$item.*`, `$parent*.index`) while canonicalizing and validating `$parent*.field` and item sibling dependencies against the schema.
+- Compilation, metadata patches and lint check row-index scope against concrete and wildcard
+  collection segments in the owning path. `$index` and `$item.index` require a row. An ancestor
+  index requires one additional row per ancestor level. A field reference such as `$parent.price`
+  can still resolve at the root. Runtime bindings stay out of the dependency graph.
 - Ancestor aliases use `$parent` for level one, then `$parent2`, `$parent3` and higher.
   Reject `$parent0`, `$parent1` and padded numbers in rules, visibility and validation.
   Runtime index bindings never contribute schema dependencies or Decimal precision.
-- Standard zero results use positive zero in the evaluator and numeric built-ins.
-- `MATCH` tracks nullable branches and the first and last reachable variable repeats.
-  Two adjacent repeats must have provably disjoint character sets. Compare isolated atoms
-  using flagless JavaScript regular expression semantics over UTF-16 code units.
+- `cloneValue()` normalizes negative zero recursively. The evaluator copies custom function
+  arrays before initial compilation can write them directly to the blackboard.
+- `MATCH` checks the first and last reachable variable atoms, including optional atoms,
+  for overlap using flagless JavaScript regular expression semantics over UTF-16 code units.
+  Each branch allows three variable repetitions with a maximum above one. Alternatives add
+  possible paths, sequential groups multiply them and an optional group adds a skip path.
+  A branch with more than 256 combinations fails even inside a lookaround. A 256-entry FIFO
+  cache reuses the compiled expression or rejection without rescanning the alphabet.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
 - Schema lint rejects visibility and value feedback cycles in addition to `field.rule` cycles.
 
@@ -260,9 +267,11 @@ interface FieldVisibilityRule {
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
 - Schema restoration inside a transaction rebuilds validation indexes without populating the
-  result cache. Rollback clears cached results. A validator batch publishes merged results once,
-  followed by status notifications, only if the affected results changed.
-- Replacing a named validator compares the previous and current results for every affected path.
+  result cache. Validator registrations refresh affected rules and invalidate their cached
+  results. Core tracks the original callbacks separately from schema and draft changes.
+  After a validator-only commit or rollback, Core compares the original and final callbacks
+  on committed values and publishes only changed results. Results precede status notifications.
+- Outside a transaction, replacing a named validator compares results for every affected path.
   Only a change in the observable result advances the validation status revision. Angular publishes
   changed results immediately to its signal and observable. React keys a status scope by its ordered
   path contents so recreating the array alone preserves the snapshot.
@@ -329,6 +338,12 @@ interface FieldVisibilityRule {
   `registerValidator()`), preserving engine identity, user edits, history, and row keys, and
   emitting validation notifications only when observable `ValidationResult` values change.
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
+  A schema-only draft reset publishes a single new store version across whole-engine and
+  version subscriptions, including when undo changes only field metadata.
+- After React 19 Activity teardown, the owner restores the saved schema and inputs before
+  rebinding shared history. Both stacks keep their compact deltas and per-checkpoint schemas.
+  Ordinary engine replacements reset the baseline. A synchronous migration owns its policy
+  until the recompile callback returns.
 - Render children directly inside `WtFormContext.Provider`. Do not mutate React context refs during render.
 - `<WtNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.
 - One headless `useWtField` return shape. All field components wire `onInteract` and `onBlur`.
@@ -357,6 +372,8 @@ interface FieldVisibilityRule {
   `MigrationPolicyKind.Clear` or `MigrationPolicyKind.Transform`. During the synchronous
   callback history suspends recording and the normal compile reset. Angular rebinds the
   preserved history if compilation replaces its engine. Subscriptions resume on failure.
+  If the callback throws after an Angular engine swap, the service attaches to the live
+  engine and refreshes its signals from the new baseline.
   If a transform fails after recompilation, capture the new baseline immediately. Save the
   previous stacks for retry until a checkpoint is recorded, history is cleared or a new schema
   replaces it. A no-op commit keeps both stacks. The first new edit can undo to the new baseline.
@@ -375,12 +392,15 @@ interface FieldVisibilityRule {
 
 ### 4.10 Collections and precision
 
-- A sparse patch to a declared scalar materializes missing fields at each enclosing index.
+- A sparse patch to a declared scalar, group or collection materializes missing fields at each enclosing index.
   Existing fields keep their metadata and current values. New fields receive their template
   defaults, rules and validators in the patch transaction.
-- Legacy Decimal migration removes paths containing wildcard or noncanonical row indices from
-  the copied values, errors and nested row keys. It preserves explicit empty `rowKeys` records.
-  Direct import validates indices and limits as usual.
+- Legacy Decimal migration checks exact declarations before interpreting brackets as indices.
+  It removes undeclared paths containing wildcard or noncanonical row indices from the copied
+  values, errors and nested row keys. It preserves explicit empty `rowKeys` records.
+  Compilation and import infer rows from complete canonical index segments such as `[0].`.
+  A declared field may share a collection prefix, as in `rates[USD].amount`. Import checks
+  numeric row keys and enforces collection limits before modifying the live schema.
 - `PrecisionMode` supports `PrecisionMode.Standard` (`STANDARD`) and `PrecisionMode.Decimal` (`DECIMAL`). Dead `PrecisionMode.Scientific` and `PrecisionEvaluator` have been removed.
 - Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections, plus ad-hoc patched row fields).
 - Structural rollback restores `RemoveItem` in three passes: restore all schema entries, rewire dynamic wildcard edges in both directions, then fire `onFieldCompiled`.
@@ -451,6 +471,9 @@ interface FieldVisibilityRule {
   inner frame, and an outer failure still rolls back value and structural changes committed by inner
   frames. Nested rollback also restores pending validation work from the enclosing batch.
 - `WtEngine.preview(commands)` runs commands in an isolated transaction frame (including `deriveCommands`, recomputation, hidden resets, and `visibilityChanges`), builds the `ChangeSet`, and rolls back completely in `finally`.
+- `WtValidation` queues explicit validator registrations made by plugins during a preview.
+  After Core restores the schema and values, it applies those registrations together and
+  notifies validation subscribers only if the committed results change.
 - `preview()` does not write to `blackboard`, consume `idGenerator`, leak `rowKeySeq`, mutate `visibilityCache`, emit to subscribers or `EngineHistory`, invoke `afterTransaction` or `onTrace`, or cancel async validations.
 - Calling `preview()` during `emit()` throws `REENTRANT_TRANSACTION`; calling it inside an active transaction throws `WT_TRANSACTION_ALREADY_ACTIVE`.
 

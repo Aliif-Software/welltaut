@@ -927,8 +927,8 @@ describe('Unified WtProtocolError contract', () => {
     expect(indexLimited.getCollectionRows('items')).toHaveLength(2);
     indexLimited.destroy();
 
-    // 4. importState() rejects sparse index 99999999, negative/non-integer rowKeys, negative path
-    // segments, and over-limit row counts without mutating state, while allowing N -> N replacement.
+    // 4. importState() rejects out-of-range indices, invalid rowKeys and over-limit row counts
+    // without mutating state, while allowing N -> N replacement.
     const replaceEngine = new WtEngine({
       maxCollectionRows: 3,
       maxTotalCollectionRows: 3,
@@ -950,8 +950,8 @@ describe('Unified WtProtocolError contract', () => {
       },
       {
         version: 1 as const,
-        values: { title: 'bad', 'items[-1].qty': 1 },
-        errors: {},
+        values: { title: 'bad' },
+        errors: { 'items[21].qty': { code: ErrorCode.EvalTypeMismatch, message: 'Bad quantity' } },
       },
       {
         version: 1 as const,

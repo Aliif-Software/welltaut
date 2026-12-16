@@ -169,6 +169,12 @@ listeners run.
 
 Use `engineService.selectValidationStatus(paths?)` for reactive readiness and `getValidationStatus(paths?)` for an immediate snapshot. Field slices expose `evaluationError` for calculation and visibility failures. Decimal inputs are text-backed. Write strings or `null` and use `WtTextResolver.numericInput` to normalize locale-specific input.
 
+When a visibility rule fails, `formService.hasError(path)` returns `true` and
+`formService.getErrors(path)` reports `wtEval`. This applies to computed fields and editable
+inputs, even before the user touches an input. For editable inputs, the error includes the
+input's `fieldTree`. A rule that evaluates successfully to `false` hides the field without
+reporting an error.
+
 ## License
 
 MIT

@@ -96,6 +96,150 @@ describe('WtValidation', () => {
     }
   });
 
+  it.each([true, false])(
+    'compares validator replacements only against restored values on rollback (previously valid %s)',
+    (valid) => {
+      validation.registerValidator('accept', () => valid);
+      engine.compile({
+        code: { value: 'saved', validations: [{ rule: 'accept', message: 'Rejected' }] },
+      });
+      const events: string[] = [];
+      validation.subscribeToValidations((results) => events.push(`result ${results[0]?.valid}`));
+      validation.subscribeToValidationStatus(() =>
+        events.push(`status ${validation.getValidationStatus().ready}`),
+      );
+      expect(() =>
+        engine.batch((send) => {
+          send({ type: CommandType.SetValue, path: 'code', payload: 'bad' });
+          validation.registerValidator('accept', () => false);
+          validation.registerValidator('accept', (value) => value === 'saved');
+          expect(events).toEqual([]);
+          throw new Error('abort');
+        }),
+      ).toThrow('abort');
+      expect(events).toEqual(valid ? [] : ['result true', 'status true']);
+      expect(validation.validateField('code').valid).toBe(true);
+      expect(validation.validateFieldValue('code', 'bad').valid).toBe(false);
+    },
+  );
+
+  it.each([true, false])(
+    'publishes one committed validator snapshot (value change %s)',
+    (write) => {
+      validation.registerValidator('accept', () => true);
+      engine.compile({
+        code: { value: 'saved', validations: [{ rule: 'accept', message: 'Rejected' }] },
+      });
+      const events: string[] = [];
+      validation.subscribeToValidations((results) => events.push(`result ${results[0]?.valid}`));
+      validation.subscribeToValidationStatus(() =>
+        events.push(`status ${validation.getValidationStatus().ready}`),
+      );
+      engine.batch((send) => {
+        if (write) send({ type: CommandType.SetValue, path: 'code', payload: 'changed' });
+        validation.registerValidator('accept', (value) => value !== (write ? 'changed' : 'saved'));
+        expect(events).toEqual([]);
+      });
+      expect(events).toEqual(['result false', 'status false']);
+    },
+  );
+
+  it.each([true, false])(
+    'settles validator replacements on preview exit even when a derivation throws (abort %s)',
+    (abort) => {
+      validation.registerValidator('accept', () => true);
+      engine.registerPlugin({
+        name: 'replace-validator',
+        init: () => {},
+        onDestroy: () => {},
+        deriveCommands: () => {
+          validation.registerValidator('accept', (value) => value === 'preview');
+          if (abort) throw new Error('abort preview');
+          return [];
+        },
+      });
+      engine.compile({
+        code: { value: 'saved', validations: [{ rule: 'accept', message: 'Rejected' }] },
+      });
+      const events: Array<{ valid: boolean | undefined; inTransaction: boolean }> = [];
+      validation.subscribeToValidations((results) =>
+        events.push({ valid: results[0]?.valid, inTransaction: engine.isInTransaction() }),
+      );
+      const status = vi.fn();
+      validation.subscribeToValidationStatus(status);
+      const preview = () =>
+        engine.preview([
+          { type: CommandType.PatchMetadata, path: 'code', payload: { validations: [] } },
+          { type: CommandType.SetValue, path: 'code', payload: 'preview' },
+        ]);
+      if (abort) expect(preview).toThrow('abort preview');
+      else preview();
+      expect(events).toEqual([{ valid: false, inTransaction: false }]);
+      expect(validation.validateField('code').valid).toBe(false);
+      expect(validation.validateFieldValue('code', 'preview').valid).toBe(true);
+      if (abort) {
+        expect(() =>
+          engine.batch(() => {
+            throw new Error('abort batch');
+          }),
+        ).toThrow('abort batch');
+      } else {
+        engine.batch(() => {});
+      }
+      expect(events).toHaveLength(1);
+      expect(status).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('keeps a silent batch silent when the final replacement yields the same validations', () => {
+    validation.registerValidator('accept', (value) => value === 'saved');
+    engine.compile({
+      code: { value: 'saved', validations: [{ rule: 'accept', message: 'Rejected' }] },
+      other: { value: 'bad', validations: [{ rule: 'accept', message: 'Rejected' }] },
+    });
+    const results = vi.fn();
+    const status = vi.fn();
+    validation.subscribeToValidations(results);
+    validation.subscribeToValidationStatus(status);
+    const revision = validation.getValidationStatusRevision();
+    engine.batch(() => {
+      validation.registerValidator('accept', () => false);
+      validation.registerValidator('accept', (value) => value !== 'bad');
+    });
+    expect(results).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
+    expect(validation.getValidationStatusRevision()).toBe(revision);
+    expect(validation.validateFieldValue('code', 'new').valid).toBe(true);
+
+    engine.batch((send) => {
+      validation.registerValidator('accept', (value) => value !== 'bad');
+      send({ type: CommandType.PatchMetadata, path: 'other', payload: { validations: [] } });
+    });
+    expect(results).toHaveBeenCalledTimes(1);
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(validation.validateField('other').valid).toBe(true);
+  });
+
+  it('retains a new validator after a nested rollback and publishes at the outer commit', () => {
+    engine.compile({
+      code: { value: 'A', validations: [{ rule: 'accept', message: 'Rejected' }] },
+    });
+    const results = vi.fn();
+    validation.subscribeToValidations(results);
+    engine.batch(() => {
+      expect(() =>
+        engine.batch((send) => {
+          send({ type: CommandType.PatchMetadata, path: 'code', payload: { value: 'B' } });
+          validation.registerValidator('accept', (value) => value === 'A');
+          throw new Error('rollback');
+        }),
+      ).toThrow('rollback');
+      expect(results).not.toHaveBeenCalled();
+    });
+    expect(results).toHaveBeenCalledTimes(1);
+    expect(validation.validateField('code').valid).toBe(true);
+  });
+
   it('publishes changed named validators to result subscribers before status subscribers', () => {
     validation.registerValidator('accept', () => true);
     engine.compile({

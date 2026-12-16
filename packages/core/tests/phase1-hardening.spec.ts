@@ -115,6 +115,12 @@ describe('Phase 1 hardening: graph & transaction integrity', () => {
     ['name@example.org', String.raw`^\w+@\w+\.\w+$`],
     ['abc-12', '^[a-z]+-[0-9]+$'],
     ['abc12', '^[a-z]+[0-9]+$'],
+    ['AB1234', String.raw`^[A-Z]{1,3}\d{1,4}$`],
+    ['-12.34', String.raw`^[+-]?\d+(\.\d+)?$`],
+    ['+1 212-555-0198', String.raw`^(\+1 )?\d{3}-?\d{3}-?\d{4}$`],
+    ['12345-6789', String.raw`^\d{5}(-\d{4})?$`],
+    ['abcdefgh', '^a?b?c?d?e?f?g?h?$'],
+    ['abcdefgh', '^(a|b)(b|c)(c|d)(d|e)(e|f)(f|g)(g|h)(h|i)$'],
     ['abc12', String.raw`^\D+\d+$`],
     ['abc12', '^[^0-9]+[0-9]+$'],
     ['abc  ', String.raw`^\S+\s+$`],
@@ -135,7 +141,53 @@ describe('Phase 1 hardening: graph & transaction integrity', () => {
     engine.destroy();
   });
 
+  it('reuses the checked pattern and its disjoint class scan across input edits', () => {
+    const engine = new WtEngine();
+    const pattern = String.raw`^[A-Q]{1,3}\d{1,4}$`;
+    const compiled: unknown[] = [];
+    vi.stubGlobal(
+      'RegExp',
+      new Proxy(RegExp, {
+        construct(target, args) {
+          compiled.push(args[0]);
+          return Reflect.construct(target, args);
+        },
+      }),
+    );
+    try {
+      engine.compile({
+        input: { value: 'AB12' },
+        pattern: { value: pattern },
+        matched: { rule: 'MATCH(input, pattern)' },
+      });
+      for (const payload of ['A123', 'XYZ', 'Q1']) {
+        engine.dispatch({ type: CommandType.SetValue, path: 'input', payload });
+        expect(engine.exportState().values.matched).toBe(payload !== 'XYZ');
+      }
+      expect(compiled.filter((source) => source === pattern)).toHaveLength(1);
+      expect(compiled.filter((source) => source === String.raw`(?=[A-Q])\d`)).toHaveLength(1);
+      const setPattern = (payload: string) =>
+        engine.dispatch({ type: CommandType.SetValue, path: 'pattern', payload });
+      for (let i = 0; i < 256; i += 1) setPattern(`^unique${i}$`);
+      setPattern(pattern);
+      expect(compiled.filter((source) => source === pattern)).toHaveLength(2);
+      expect(engine.exportState().values.matched).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      engine.destroy();
+    }
+  });
+
   it.each([
+    '(a|aa)'.repeat(26) + '!',
+    'a?'.repeat(26) + 'a'.repeat(26),
+    'a{0,1}'.repeat(26) + 'a'.repeat(26),
+    '(?=' + '(a|aa)'.repeat(26) + '!)',
+    '(a|aa|aaa)'.repeat(6) + '!',
+    '(ab)?'.repeat(9) + '!',
+    'a?b?c?d?e?f?g?h?i?!',
+    'a?a+!',
+    'a+[a-z]{0,1}!',
     'a+(a+){1}(a+){1}$',
     'a+(a+)?(a+)?$',
     '(a+)?a+b',

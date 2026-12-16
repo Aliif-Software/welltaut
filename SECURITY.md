@@ -27,12 +27,16 @@ runtime guards enabled:
   (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
 - `MATCH` limits patterns to 200 characters, brace bounds to 100 and each branch to three
-  variable repetitions. It rejects backreferences, quantified lookarounds and repeating
-  groups that contain quantifiers or alternatives. Optional separators, empty alternatives
-  and assertions can leave two repeats adjacent. The guard requires disjoint character sets
+  variable repetitions with a maximum above one. It rejects backreferences, quantified
+  lookarounds and repeating groups that contain quantifiers or alternatives. Within a branch,
+  optional atoms (`?` and `{0,1}`) and grouped alternatives may produce at most 256 combinations,
+  including choices inside lookarounds. Eight independent binary choices reach this limit.
+  Optional separators, empty alternatives and assertions can leave two repeats adjacent.
+  The guard checks optional atoms for overlap and requires disjoint character sets
   at those boundaries, including literals, classes, negated classes and shorthands such as
   `\d` and `\w`. It treats repeated groups conservatively. A rejected pattern returns
-  `EVAL_INVALID_ARGUMENT`. These checks provide no general runtime bound for JavaScript
+  `EVAL_INVALID_ARGUMENT`. A FIFO cache stores up to 256 compiled patterns or rejections per
+  module instance. Oversized patterns bypass the cache. These checks provide no general runtime bound for JavaScript
   regular expressions. Review patterns from untrusted sources and limit input length.
 
 General bugs that are not security issues belong in the public issue tracker.

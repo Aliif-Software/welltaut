@@ -14,6 +14,7 @@ import {
   indexedDependencySource,
   isRuntimeScopedBinding,
   invalidParentAlias,
+  invalidRowIndexBinding,
   PARENT_DEPENDENCY,
   resolveDependencyInSchema,
 } from '../core/schema-validator';
@@ -127,6 +128,19 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
 
   const ok = !issues.some((i) => i.severity === 'error');
   return { ok, issues };
+}
+
+function lintRuntimeBinding(dep: string, path: string, issues: SchemaLintIssue[]): boolean {
+  if (!isRuntimeScopedBinding(dep)) return false;
+  if (invalidRowIndexBinding(dep, path)) {
+    issues.push({
+      severity: 'error',
+      code: SchemaLintCode.UndefinedDependency,
+      path,
+      message: `Row index "${dep}" is out of scope at "${path}"`,
+    });
+  }
+  return true;
 }
 
 function lintImpureCalls(
@@ -311,7 +325,7 @@ function lintExpressionDependencies(params: {
   const itemPrefix = itemMatch?.[1];
 
   for (const dep of deps) {
-    if (isRuntimeScopedBinding(dep)) continue;
+    if (lintRuntimeBinding(dep, path, issues)) continue;
     const resolvedDep = canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema);
     recordDependency(allDeps, referenced, resolvedDep);
     const source = indexedDependencySource(resolvedDep, schema);
@@ -599,7 +613,7 @@ function lintCollectionItemSchema(params: {
         expressionKind: 'Rule' | 'Visibility rule',
       ): void => {
         for (const dep of extractDependencies(ast)) {
-          if (isRuntimeScopedBinding(dep)) continue;
+          if (lintRuntimeBinding(dep, itemPath, issues)) continue;
           const resolved = resolveDep(dep);
           if (resolved === null) {
             issues.push({
@@ -754,7 +768,7 @@ function lintValidations(
     } else {
       lintImpureCalls(parseResult.node, path, `Validation rule #${index + 1}`, registry, issues);
       for (const dep of extractDependencies(parseResult.node)) {
-        if (isRuntimeScopedBinding(dep)) continue;
+        if (lintRuntimeBinding(dep, path, issues)) continue;
         if (invalidParentAlias(dep)) {
           issues.push({
             severity: 'error',

@@ -228,6 +228,8 @@ export class WtValidation {
   private disposed = false;
   private importedDraftReset = false;
   private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
+  private validatorsBeforeBatch: ReadonlyMap<string, CustomValidatorFn> | undefined;
+  private previewValidators: Map<string, CustomValidatorFn> | undefined;
   private readonly fieldSliceCache = new Map<string, FieldSlice>();
   private readonly syncResultCache = new Map<string, ValidationResult>();
   private readonly impureValidationPaths = new Set<string>();
@@ -348,6 +350,14 @@ export class WtValidation {
         this.pendingDirtyPaths.clear();
         this.pendingCandidatePaths.clear();
         this.hasPendingValidationChange = false;
+        const previous = this.validatorsBeforeBatch;
+        this.validatorsBeforeBatch = undefined;
+        if (previous && this.validatorResultsChanged(previous)) this.notifyValidationListeners();
+      },
+      onAfterPreview: () => {
+        const replacements = this.previewValidators;
+        this.previewValidators = undefined;
+        if (replacements) this.registerValidators([...replacements]);
       },
       onAfterImportCommit: () => {
         const hadDrafts = this.drafts.size > 0;
@@ -360,6 +370,7 @@ export class WtValidation {
         this.withoutValidationNotifications(() => source?.cancelAllPending?.());
       },
       onBeforeEmit: (changeSet, resetPaths, unchangedWrites) => {
+        this.validatorsBeforeBatch = undefined;
         this.hasPendingValidationChange = false;
         const { reset } = this.clearCommittedDrafts(changeSet, resetPaths, unchangedWrites);
         this.withoutValidationNotifications(() =>
@@ -371,6 +382,8 @@ export class WtValidation {
         if (reset) this.publishDraftChange(reset);
       },
       onAfterSilentCommit: (changeSet, resetPaths, unchangedWrites, schemaChanged) => {
+        const previous = this.validatorsBeforeBatch;
+        this.validatorsBeforeBatch = undefined;
         const restoredSchema = schemaChanged && this.importedDraftReset;
         const { reset, removedDraft } = this.clearCommittedDrafts(
           changeSet,
@@ -379,7 +392,10 @@ export class WtValidation {
         );
         const refreshedCount = this.refreshDirtyValidations(changeSet);
         const resultsChanged =
-          this.hasPendingValidationChange || removedDraft || refreshedCount > 0;
+          this.hasPendingValidationChange ||
+          removedDraft ||
+          refreshedCount > 0 ||
+          (previous && this.validatorResultsChanged(previous));
         this.hasPendingValidationChange = false;
         if (resultsChanged) this.notifyValidationListeners();
         else if (restoredSchema) this.notifyValidationStatusListeners();
@@ -415,11 +431,21 @@ export class WtValidation {
       for (const [key, validate] of replacements) this.customValidators.set(key, validate);
       return;
     }
+    // A preview has no commit or rollback notification. Install plugin registrations
+    // against the restored schema, including when a later derivation throws.
+    if (this.host.isInPreview?.()) {
+      this.previewValidators ??= new Map();
+      for (const [key, validate] of replacements) this.previewValidators.set(key, validate);
+      return;
+    }
     const schema = this.host.getReadonlySchema();
-    const previous = new Map<string, ValidationResult>();
+    const defer = this.engine.isInTransaction();
+    // Keep registrations separate from structural changes that always require a refresh.
+    if (defer) this.validatorsBeforeBatch ??= new Map(this.customValidators);
+    const previous = new Map<string, ValidationResult | undefined>();
     for (const [path, field] of Object.entries(schema)) {
       if (field.validations?.some((rule) => replacements.has(rule.rule.trim()))) {
-        previous.set(path, this.validateField(path));
+        previous.set(path, defer ? undefined : this.validateField(path));
       }
     }
     for (const [key, validate] of replacements) this.customValidators.set(key, validate);
@@ -429,9 +455,23 @@ export class WtValidation {
       if (!field) continue;
       this.updateValidationRulesForPath(path, field, schema);
       this.syncResultCache.delete(path);
-      if (!validationResultEqual(before, this.validateField(path))) changed = true;
+      if (!defer && !validationResultEqual(before, this.validateField(path))) changed = true;
     }
     if (changed) this.notifyValidationListeners();
+  }
+
+  private validatorResultsChanged(previous: ReadonlyMap<string, CustomValidatorFn>): boolean {
+    // Registrations survive nested rollbacks. Compare both registries on the final state.
+    for (const [path, rules] of this.validationRules) {
+      const replaced = rules.some(({ rule }) => {
+        const key = rule.trim();
+        return this.customValidators.get(key) !== previous.get(key);
+      });
+      if (!replaced) continue;
+      const before = this.computeSyncValidation(path, rules, previous);
+      if (!validationResultEqual(before, this.validateField(path))) return true;
+    }
+    return false;
   }
 
   hasValidator(name: string): boolean {
@@ -949,6 +989,8 @@ export class WtValidation {
       this.draftListeners.clear();
       this.editResetListeners.clear();
       this.validationListeners.clear();
+      this.validatorsBeforeBatch = undefined;
+      this.previewValidators = undefined;
       this.fieldSliceCache.clear();
       this.syncResultCache.clear();
       this.impureValidationPaths.clear();
@@ -982,13 +1024,17 @@ export class WtValidation {
     });
   }
 
-  private computeSyncValidation(path: string, rules: readonly ValidationRule[]): ValidationResult {
+  private computeSyncValidation(
+    path: string,
+    rules: readonly ValidationRule[],
+    validators: ReadonlyMap<string, CustomValidatorFn> = this.customValidators,
+  ): ValidationResult {
     if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) {
       return createValidResult(path);
     }
     const node = this.host.getRawBlackboardNode(path);
     const value = node?.kind === 'value' ? node.value : undefined;
-    return this.evaluateRules(path, value, rules);
+    return this.evaluateRules(path, value, rules, validators);
   }
 
   private initializeValidationRules(schema: Readonly<WtSchema>): void {
@@ -1249,12 +1295,13 @@ export class WtValidation {
     path: string,
     value: EngineValue | undefined,
     rules: readonly ValidationRule[],
+    validators: ReadonlyMap<string, CustomValidatorFn> = this.customValidators,
   ): ValidationResult {
     const errors: Array<{ message: string; rule: string }> = [];
     const warnings: Array<{ message: string; rule: string }> = [];
 
     for (const rule of rules) {
-      const outcome = this.evaluateValidationRule(rule, value);
+      const outcome = this.evaluateValidationRule(rule, value, validators);
       if (outcome === 'exception') {
         errors.push({
           message: `Validation rule "${rule.rule}" threw an unexpected error`,
@@ -1281,8 +1328,9 @@ export class WtValidation {
   private evaluateValidationRule(
     rule: ValidationRule,
     value: EngineValue | undefined,
+    validators: ReadonlyMap<string, CustomValidatorFn>,
   ): 'valid' | 'failed' | 'exception' {
-    const customValidator = this.customValidators.get(rule.rule.trim());
+    const customValidator = validators.get(rule.rule.trim());
     if (customValidator) {
       const validatorValue = Array.isArray(value) ? cloneValue(value) : value;
       let accessedEngine = false;
@@ -1305,7 +1353,7 @@ export class WtValidation {
         );
         return 'exception';
       } finally {
-        if (accessedEngine) {
+        if (accessedEngine && validators === this.customValidators) {
           this.impureValidationPaths.add(rule.path);
           this.syncResultCache.delete(rule.path);
         }

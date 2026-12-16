@@ -2,6 +2,7 @@ import '@angular/compiler';
 import {
   ErrorCode,
   MigrationPolicyKind,
+  PrecisionMode,
   WtEngine,
   WtProtocolError,
   renamePath,
@@ -13,6 +14,39 @@ import { WtHistoryService } from '../../src/services/wt-history.service';
 import { createFormScope } from '../helpers/form-scope';
 
 describe('WtHistoryService', () => {
+  it('reattaches to the replacement engine when the recompile callback throws after the swap', () => {
+    const service = new WtEngineService();
+    const history = new WtHistoryService(service);
+    try {
+      service.compile({ a: { value: 1 } });
+      const old = service.getEngine();
+      service.setValue('a', 2);
+      expect(history.canUndo()).toBe(true);
+      expect(() =>
+        history.migrate({ kind: MigrationPolicyKind.Clear }, () => {
+          service.compile(
+            { b: { value: '3' } },
+            {
+              engineOptions: { defaultPrecision: PrecisionMode.Decimal },
+            },
+          );
+          throw new Error('Failed after compile');
+        }),
+      ).toThrow('Failed after compile');
+      expect(service.getEngine()).not.toBe(old);
+      expect(old?.isCompiled()).toBe(false);
+      expect(history.canUndo()).toBe(false);
+      expect(history.depth()).toEqual({ undo: 0, redo: 0 });
+      service.setValue('b', '4');
+      expect(history.depth()).toEqual({ undo: 1, redo: 0 });
+      expect(history.undo()).toBe(true);
+      expect(service.getValue('b')).toBe('3');
+    } finally {
+      history.ngOnDestroy();
+      service.ngOnDestroy();
+    }
+  });
+
   it.each([false, true])(
     'migrates both stacks across compile with engine replacement %s',
     (replace) => {

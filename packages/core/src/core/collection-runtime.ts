@@ -10,8 +10,11 @@ import type {
   IBlackboard,
   RemoveItemCommand,
 } from './model';
+import { existingCollectionIndices as listCollectionIndices } from './state-io';
 import { setOwnProperty, type TransactionCoordinator } from './transaction';
 import type { CompiledField } from './visibility-runtime';
+
+export { listCollectionIndices };
 
 /** Next free index for `collectionPath[i].…` entries in the schema. */
 export function getNextCollectionIndex(schema: WtSchema, collectionPath: string): number {
@@ -21,7 +24,7 @@ export function getNextCollectionIndex(schema: WtSchema, collectionPath: string)
   for (const path of Object.keys(schema)) {
     if (!path.startsWith(prefix)) continue;
     const remainder = path.slice(prefix.length);
-    const match = remainder.match(/^(\d+)/);
+    const match = remainder.match(/^(0|[1-9]\d*)\]\./);
     if (match?.[1]) {
       const idx = parseInt(match[1], 10);
       if (idx > maxIndex) maxIndex = idx;
@@ -63,19 +66,6 @@ export function syncCollectionWildcards(
   for (const [wildcardPath, paths] of wildcardGroups) {
     dependencyGraph.replaceWildcardEdges(wildcardPath, paths);
   }
-}
-
-/** Concrete item indices present for a collection root path. */
-export function listCollectionIndices(schema: WtSchema, collectionPath: string): number[] {
-  const prefix = `${collectionPath}[`;
-  const indices = new Set<number>();
-  for (const path of Object.keys(schema)) {
-    if (!path.startsWith(prefix)) continue;
-    const remainder = path.slice(prefix.length);
-    const match = remainder.match(/^(\d+)/);
-    if (match?.[1]) indices.add(parseInt(match[1], 10));
-  }
-  return Array.from(indices).sort((a, b) => a - b);
 }
 
 /**
@@ -796,7 +786,7 @@ export class CollectionRowRegistry {
     const roots = new Set<string>();
     for (const [path, field] of Object.entries(schema)) {
       if (field.collection) roots.add(path);
-      const match = path.match(/^(.+)\[(\d+)\]\./);
+      const match = path.match(/^(.+)\[(0|[1-9]\d*)\]\./);
       // Keep inferred rows when compiling a flat schema or reading legacy snapshots.
       // A keyed snapshot can distinguish an ad-hoc bracketed field from a real row.
       if (match?.[1] && (!savedRows || Object.hasOwn(savedRows, match[1]))) roots.add(match[1]);

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { AstNodeType, ErrorCode } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
-import type { EngineValue, ValueNode } from '../src/core/model';
+import { ArityKind, type EngineValue, type ValueNode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { BinaryExpressionNode } from '../src/parser/ast';
 import { Evaluator } from '../src/parser/evaluator';
@@ -44,6 +44,17 @@ describe('Evaluator', () => {
       engine.destroy();
     },
   );
+
+  it('normalizes array results without mutating the callback output', () => {
+    const functions = FunctionRegistry.createWithBuiltins();
+    const output = [-0];
+    functions.registerFunction('ZEROS', { kind: ArityKind.Exact, count: 0 }, () => output);
+    const parsed = parser.parse('ZEROS()');
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const result = new Evaluator(functions).evaluate(parsed.node, {});
+    expect(result.ok && Array.isArray(result.value) && Object.is(result.value[0], 0)).toBe(true);
+    expect(Object.is(output[0], -0)).toBe(true);
+  });
 
   it('orders nested padded wildcard indices numerically with a lexical tie break', () => {
     const parsed = parser.parse('groups[*].rows[*].amount');
