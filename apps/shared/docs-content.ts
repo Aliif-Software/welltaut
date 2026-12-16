@@ -250,6 +250,7 @@ pnpm run demo:react   # http://localhost:4201`,
         title: 'Schema format',
         paragraphs: [
           'An authoring schema adds a version and UI metadata to the flat core schema. SchemaTransform converts it into a core schema, a UI schema, and a bidirectional path map. WtEngine.compile() accepts either form directly.',
+          'Authoring field names cannot contain dots or brackets. A flat WtSchema can use dotted paths and concrete row fields such as items[0].price. Literal brackets, padded indices such as items[01].price and standalone row paths such as items[0] are invalid declarations.',
         ],
         code: `const authoring = {
   version: '1.0',
@@ -278,21 +279,21 @@ pnpm run demo:react   # http://localhost:4201`,
       {
         title: 'Compiling',
         paragraphs: [
-          'Compilation validates every expression, detects cycles, and builds the dependency graph. Register custom functions before compiling. Named validators can be registered or replaced later. Calling compile() while a batch() transaction is open throws WtProtocolError with WT_RECOMPILE_INSIDE_BATCH.',
+          'Compilation checks calculation, visibility and validation expressions before the first collection row exists. It stops at the first error. Use lintSchema() on a flat schema to collect static errors and warnings together.',
+          'Register custom functions before compiling. Named validators can be registered or replaced later. Calling compile() while a batch() transaction is open throws WtProtocolError with WT_RECOMPILE_INSIDE_BATCH.',
         ],
         bullets: [
-          'Use compile(schema, { schemaVersion }) to stamp exports. Set allowUnresolvedDependencies to true to defer missing identifiers to evaluation. Syntax, cycles and row-index scope are still checked.',
-          'isCompiled(): guard code that assumes a schema is present.',
-          'lintSchema(schema): static checks for empty rules, syntax errors, and unknown dependencies.',
-          'getSchema() and getSchemaVersion(): inspect what was compiled.',
+          'Use compile(schema, { schemaVersion }) to stamp exports.',
+          'To add missing fields later, pass { allowUnresolvedDependencies: true } to compile() and lintSchema(). Both still check syntax, cycles and row scope.',
+          'Use isCompiled() to check for an active schema. Read it with getSchema() and getSchemaVersion().',
         ],
         code: `import { ArityKind, WtEngine, lintSchema } from '@welltaut/core';
 
 const engine = new WtEngine();
 engine.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([value]) => Number(value) * 2);
-engine.compile(schema, { schemaVersion: '1.0' });
-
-lintSchema(schema); // { ok: boolean, issues: [...] }`,
+const schema = { price: { value: 12 }, total: { rule: 'DOUBLE(price)' } };
+const report = lintSchema(schema);
+if (report.ok) engine.compile(schema, { schemaVersion: '1.0' });`,
       },
       {
         title: 'Values and transactions',
@@ -438,6 +439,7 @@ const summary = await validation.getValidationSummary();`,
         paragraphs: [
           'A collection node owns an item schema and maintains transactional row identity inside core. Appending assigns a monotonic index and a stable row key; removing leaves sparse indices intact and keeps surviving row keys stable across rollback, undo, redo, and importState(). Rules aggregate items with wildcards.',
           'A row reads siblings by name and its own index through $index or $item.index. Use $parent.rate for the enclosing rate and $parent2.rate for the next ancestor. In a top-level row, $parent.rate can read the root rate.',
+          'Declare price once in the item schema. Use SUM(items[*].price) in a rule. To introduce another row scope, declare a nested collection with its own item schema.',
           'Row indices require a real row at the requested level. $parent.index requires two nested collections and $parent2.index requires three. Compilation, metadata patches and linting reject out-of-scope indices.',
         ],
         bullets: [
@@ -473,7 +475,8 @@ history.clear();`,
       {
         title: 'Migrations',
         paragraphs: [
-          'Use applyMigrations() to upgrade a versioned snapshot. For older numeric Decimal fields, run migrateLegacyDecimalState(snapshot, targetSchema, options?) before import. It converts declared Decimal inputs to strings and preserves declared bracketed names.',
+          'Use applyMigrations() to upgrade a versioned snapshot. Rename legacy keys with literal brackets in both the schema and the saved data. For example, rename rates[USD].items to an unused path such as usdRates.items. Import skips malformed paths.',
+          'After renaming, run migrateLegacyDecimalState(snapshot, targetSchema, options?) to convert older numeric Decimal inputs to strings before import.',
         ],
         code: `import { applyMigrations, ensureDefault, renamePath } from '@welltaut/core';
 
@@ -561,10 +564,10 @@ unsubscribe();`,
             ['WT_REGISTRY_FROZEN', 'Function registration attempted after compile()'],
             ['WT_DUPLICATE_FUNCTION', 'Function name was registered more than once'],
             ['WT_INVALID_VALIDATOR_NAME', 'Validator registered with an empty name'],
-            ['WT_MIGRATION_ERROR', 'State migration path could not be inferred or completed'],
+            ['WT_MIGRATION_ERROR', 'Invalid migration steps, target field path or legacy Decimal input'],
             ['WT_INVALID_SCHEMA_VERSION', 'Authoring schema version is missing or blank'],
             ['WT_INVALID_TIME_ZONE', 'Invalid IANA time zone passed in EngineOptions.timeZone'],
-            ['WT_INVALID_COMMAND', 'Command payload, value, or imported state structure is invalid'],
+            ['WT_INVALID_COMMAND', 'Invalid command path, payload, value or imported state structure'],
             [
               'WT_READONLY_COMPUTED_FIELD',
               'Attempted to write or mutate a rule-bearing computed field',
@@ -729,6 +732,7 @@ export class OrderFormComponent {}`,
           '@welltaut/angular: schema transform types and SchemaTransform re-exports (zero @angular/* runtime imports).',
           '@welltaut/angular/runtime: partial Ivy AOT compiled WtEngineService, WtFormService, WtHistoryService, WtFieldRegistryService, WT_SCHEMA, WT_COMPILE_OPTIONS, WT_ENGINE_OPTIONS, WT_FUNCTIONS, WT_VALIDATORS, WT_PLUGINS, WT_TEXT_RESOLVER, provideWtEngine(), provideWtEngineOptions(), provideWtHistory(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), provideWtTextResolver(), provideWtForm(), provideWtFieldRenderers(), createWtNumericEditor(), components, and directives.',
           '@welltaut/angular/schema-transform: the transform entry point on its own.',
+          'Import @welltaut/angular/styles.css once to use the optional component styles.',
         ],
       },
     ],
@@ -754,6 +758,7 @@ yarn add @welltaut/core @welltaut/react`,
       {
         title: 'Form setup',
         paragraphs: [
+          'To load the optional design tokens, import @welltaut/react/styles.css for its side effects in a CSS-aware bundler.',
           'WtForm compiles the schema, creates one engine, and shares a stable WtEngineContext alongside WtTextResolverContext and WtFormContext so built-in WtField, WtCollection, WtNode, and useWtHistory consumers do not re-render when unrelated fields change. Pass an optional textResolver prop for reactive i18n of labels, hints, validation messages, and option labels. It renders the form element and calls onValidSubmit only after validation succeeds, including any pending async validators. Use onInvalidSubmit to inspect field errors, or render subtrees recursively with WtNode.',
         ],
         code: `import { WtField, WtForm, WtNode } from '@welltaut/react';
@@ -1017,10 +1022,10 @@ function useInvoice() {
             ['WT_REGISTRY_FROZEN', 'Function registration attempted after compile()'],
             ['WT_DUPLICATE_FUNCTION', 'Function name was registered more than once'],
             ['WT_INVALID_VALIDATOR_NAME', 'Validator registered with an empty name'],
-            ['WT_MIGRATION_ERROR', 'State migration path could not be inferred or completed'],
+            ['WT_MIGRATION_ERROR', 'Invalid migration steps, target field path or legacy Decimal input'],
             ['WT_INVALID_SCHEMA_VERSION', 'Authoring schema version is missing or blank'],
             ['WT_INVALID_TIME_ZONE', 'Invalid IANA time zone passed in EngineOptions.timeZone'],
-            ['WT_INVALID_COMMAND', 'Command payload, value, or imported state structure is invalid'],
+            ['WT_INVALID_COMMAND', 'Invalid command path, payload, value or imported state structure'],
             [
               'WT_READONLY_COMPUTED_FIELD',
               'Attempted to write or mutate a rule-bearing computed field',

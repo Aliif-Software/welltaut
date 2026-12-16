@@ -91,13 +91,16 @@ describe('Incremental hot paths and two-tier savepoints', () => {
   it('refreshes indexed validation and visibility when metadata adds the array field', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);
-    engine.compile({
-      check: { value: true, validations: [{ rule: 'nums[0] > 0', message: 'Must be positive' }] },
-      visible: {
-        value: true,
-        visibility: { rule: 'nums[0] > 0', onHide: HiddenValueBehavior.Preserve },
+    engine.compile(
+      {
+        check: { value: true, validations: [{ rule: 'nums[0] > 0', message: 'Must be positive' }] },
+        visible: {
+          value: true,
+          visibility: { rule: 'nums[0] > 0', onHide: HiddenValueBehavior.Preserve },
+        },
       },
-    });
+      { allowUnresolvedDependencies: true },
+    );
     expect(validation.getValidationStatus().ready).toBe(false);
     expect(engine.isFieldVisible('visible')).toBe(false);
 
@@ -159,7 +162,10 @@ describe('Incremental hot paths and two-tier savepoints', () => {
 
   it('compiles an exported schema that reads a row-specific array added by a patch', () => {
     const engine = new WtEngine();
-    engine.compile({ rows: { collection: { itemSchema: { first: { rule: 'nums[0]' } } } } });
+    engine.compile(
+      { rows: { collection: { itemSchema: { first: { rule: 'nums[0]' } } } } },
+      { allowUnresolvedDependencies: true },
+    );
     engine.appendItem('rows');
     engine.dispatch({
       type: CommandType.PatchMetadata,
@@ -167,7 +173,7 @@ describe('Incremental hot paths and two-tier savepoints', () => {
       payload: { value: [-1] },
     });
     const restored = new WtEngine();
-    restored.compile(engine.getSchema());
+    restored.compile(engine.getSchema(), { allowUnresolvedDependencies: true });
     expect(restored.getBlackboard().get('rows[0].first')).toEqual({ kind: 'value', value: -1 });
   });
 

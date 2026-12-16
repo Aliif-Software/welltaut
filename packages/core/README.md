@@ -63,6 +63,20 @@ engine.dispatch({
 history.undo(); // restores n to 21 and out to 42
 ```
 
+## Schema checks
+
+`lintSchema(schema)` collects static issues for a flat `WtSchema`. `compile()` throws
+on the first error. Both check calculation, visibility and validation expressions in
+collection templates before the first row exists. Calculation and visibility references
+participate in cycle detection. Validation references trigger revalidation.
+
+- Declare `price` in `items.collection.itemSchema`. Use `items[3].price` for a concrete
+  field and `items[*].price` inside an aggregate. Row indices start at zero and use
+  no leading zeros. Flat schemas and metadata patches reject literal bracketed keys.
+- To declare a missing field later, pass `{ allowUnresolvedDependencies: true }` to
+  both functions. This preserves syntax, row scope and cycle checks. A bare validator
+  name such as `even` can be registered after compilation without this option.
+
 ## Determinism and Static Purity Linting
 
 - Pass `clock`, `timeZone` (default `TimeZone.Utc`), and `idGenerator` in `EngineOptions` for reproducible replay across browsers, servers, and workers.
@@ -143,6 +157,10 @@ to restore inputs and row keys without running plugin derivations again. Use
 the compiled schema to them.
 
 ## State Persistence and Migrations
+
+When upgrading legacy field names, rename literal bracketed keys in the schema and
+snapshot before Decimal conversion or import. For example, `renamePath(state, 'rates[USD].items', 'usdRates.items')`
+moves a collection and its rows to an unused path. Import skips malformed paths.
 
 1. Persist your schema version alongside `engine.exportState()`.
 2. On load, compile the target schema, run `applyMigrations(savedState, targetSchema, targetVersion, steps)` (or the 5-argument overload `applyMigrations(savedState, targetSchema, fromVersion, targetVersion, steps)`) if the saved state came from an older schema version, and call `engine.importState(migrated.state)`.

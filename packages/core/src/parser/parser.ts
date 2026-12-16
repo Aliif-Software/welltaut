@@ -1,5 +1,6 @@
 import { AstNodeType, EngineLimit, ErrorCode } from '../constants';
 import { WtProtocolError } from '../core/errors';
+import { parseRowIndex } from '../core/path';
 import type {
   ASTNode,
   BinaryExpressionNode,
@@ -401,10 +402,14 @@ export class Parser {
   }
 
   private parseNumericIndexAccess(object: ASTNode): ASTNode {
-    const index = Number.parseInt(this.parseNumberString(), 10);
-
-    if (!Number.isSafeInteger(index)) {
-      this.error('Index exceeds safe integer range');
+    const token = this.parseNumberString();
+    const index = parseRowIndex(token);
+    if (index === undefined) {
+      this.error(
+        token.startsWith('0')
+          ? 'Padded indices are not supported'
+          : 'Index exceeds safe integer range',
+      );
     }
 
     this.skipWhitespace();

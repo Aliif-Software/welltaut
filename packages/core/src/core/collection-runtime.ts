@@ -1,12 +1,5 @@
 import { ErrorCode } from '../constants';
 import { type DependencyGraph, wildcardPatternToRegex } from '../graph/dependency-graph';
-import {
-  compareWildcardPaths,
-  normalizeWildcardPath,
-  ROW_FIELD_PATTERN,
-  ROW_INDEX_PATTERN,
-  ROW_WILDCARD,
-} from './collection-template';
 import { WtProtocolError } from './errors';
 import type {
   AppendItemCommand,
@@ -17,6 +10,13 @@ import type {
   IBlackboard,
   RemoveItemCommand,
 } from './model';
+import {
+  compareWildcardPaths,
+  normalizeToWildcard,
+  innermostRowOwner,
+  rowSegments,
+  ROW_WILDCARD,
+} from './path';
 import {
   importedRowKeySequence,
   existingCollectionIndices as listCollectionIndices,
@@ -33,12 +33,8 @@ export function getNextCollectionIndex(schema: WtSchema, collectionPath: string)
 
   for (const path of Object.keys(schema)) {
     if (!path.startsWith(prefix)) continue;
-    const remainder = path.slice(prefix.length);
-    const match = remainder.match(/^(0|[1-9]\d*)\]\./);
-    if (match?.[1]) {
-      const idx = parseInt(match[1], 10);
-      if (idx > maxIndex) maxIndex = idx;
-    }
+    const row = rowSegments(path).find((entry) => entry.collectionPath === collectionPath);
+    if (row && row.index > maxIndex) maxIndex = row.index;
   }
 
   return maxIndex + 1;
@@ -50,13 +46,13 @@ export function syncCollectionWildcards(
   dependencyGraph: DependencyGraph,
   collectionPath: string,
 ): void {
-  const normalizedRoot = normalizeWildcardPath(collectionPath);
+  const normalizedRoot = normalizeToWildcard(collectionPath);
   const clearPrefix = `${normalizedRoot}[`;
   dependencyGraph.clearDynamicEdgesForPrefix(clearPrefix);
   const concretePaths = new Set<string>();
 
   for (const path of Object.keys(schema)) {
-    const normalizedPath = normalizeWildcardPath(path);
+    const normalizedPath = normalizeToWildcard(path);
     if (normalizedPath.startsWith(clearPrefix) && !path.includes('[*]')) {
       concretePaths.add(path);
     }
@@ -64,7 +60,7 @@ export function syncCollectionWildcards(
 
   const wildcardGroups = new Map<string, string[]>();
   for (const path of concretePaths) {
-    const wildcardPath = normalizeWildcardPath(path);
+    const wildcardPath = normalizeToWildcard(path);
     const group = wildcardGroups.get(wildcardPath);
     if (group) {
       group.push(path);
@@ -183,7 +179,7 @@ export function executeAppendCollectionItem(
   const newPaths = newFields.map((entry) => entry.path);
   if (options.useIncrementalWildcards) {
     for (const path of newPaths) {
-      const wildcardPath = normalizeWildcardPath(path);
+      const wildcardPath = normalizeToWildcard(path);
       dependencyGraph.addWildcardEdge(wildcardPath, path);
     }
     if (wildcardConcretePaths) {
@@ -330,7 +326,7 @@ export function executeRemoveCollectionItem(
 
   if (useIncrementalWildcards) {
     for (const path of removedPaths) {
-      const wildcardPath = normalizeWildcardPath(path);
+      const wildcardPath = normalizeToWildcard(path);
       dependencyGraph.removeWildcardEdge(wildcardPath, path);
     }
   } else {
@@ -371,9 +367,7 @@ export class CollectionRowRegistry {
   trackAdHocRowField(path: string, rowPrefix: string, itemSchema: Readonly<WtSchema>): void {
     const relative = path.slice(rowPrefix.length);
     if (!relative || Object.hasOwn(itemSchema, relative)) return;
-    // A terminal index belongs to the field name. Only a complete row prefix has descendants.
-    const bracket = relative.search(ROW_INDEX_PATTERN);
-    const nestedName = bracket > 0 ? relative.slice(0, bracket) : undefined;
+    const nestedName = rowSegments(relative)[0]?.collectionPath;
     const declaredNestedCollection =
       nestedName !== undefined &&
       Object.hasOwn(itemSchema, nestedName) &&
@@ -697,14 +691,12 @@ export class CollectionRowRegistry {
     this.adHocRowPrefixes.clear();
     if (roots.size > 0) {
       for (const path of Object.keys(schema)) {
-        for (const match of path.matchAll(/\[(?:0|[1-9]\d*)\]\./g)) {
-          if (match.index === undefined) continue;
-          const collectionPath = path.slice(0, match.index);
+        for (const { collectionPath, end } of rowSegments(path)) {
           const itemSchema = Object.hasOwn(schema, collectionPath)
             ? schema[collectionPath]?.collection?.itemSchema
             : undefined;
           if (itemSchema) {
-            const rowPrefix = path.slice(0, match.index + match[0].length);
+            const rowPrefix = path.slice(0, end + 1);
             this.trackAdHocRowField(path, rowPrefix, itemSchema);
           }
         }
@@ -802,10 +794,10 @@ export class CollectionRowRegistry {
     const roots = new Set<string>();
     for (const [path, field] of Object.entries(schema)) {
       if (field.collection) roots.add(path);
-      const match = ROW_FIELD_PATTERN.exec(path);
-      // Keep inferred rows when compiling a flat schema or reading legacy snapshots.
-      // A keyed snapshot can distinguish an ad-hoc bracketed field from a real row.
-      if (match?.[1] && (!savedRows || Object.hasOwn(savedRows, match[1]))) roots.add(match[1]);
+      const owner = innermostRowOwner(path);
+      // Keyed snapshots distinguish ad-hoc declarations from inferred flat rows.
+      if (owner && (savedRows === undefined || Object.hasOwn(savedRows, owner.collectionPath)))
+        roots.add(owner.collectionPath);
     }
     return roots;
   }

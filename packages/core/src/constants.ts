@@ -103,6 +103,11 @@ export const SchemaLintCode = {
   UnroundedDecimalDivision: 'UNROUNDED_DECIMAL_DIVISION',
   InvalidCollectionField: 'INVALID_COLLECTION_FIELD',
   InvalidGroupField: 'INVALID_GROUP_FIELD',
+  InvalidFieldMetadata: 'INVALID_FIELD_METADATA',
+  InvalidDefaultValue: 'INVALID_DEFAULT_VALUE',
+  InvalidPrecision: 'INVALID_PRECISION',
+  InvalidVisibilityBehavior: 'INVALID_VISIBILITY_BEHAVIOR',
+  InvalidPath: 'INVALID_PATH',
   ForbiddenProtoSegment: 'FORBIDDEN_PROTO_SEGMENT',
   RedundantFieldValue: 'REDUNDANT_FIELD_VALUE',
 } as const;

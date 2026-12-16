@@ -1,7 +1,7 @@
 import { ErrorCode } from '../constants';
 import { DecimalArithmetic, type DecimalOptions } from '../precision/big-decimal';
 import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
-import { isDescendantPath, resolveSnapshotField } from './collection-template';
+import { resolveSnapshotField } from './collection-template';
 import { resolveCollection } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import {
@@ -10,6 +10,7 @@ import {
   type EngineValue,
   type ExportedEngineState,
 } from './model';
+import { isDescendantPath, isValidDeclarationPath } from './path';
 import { cloneSchema } from './schema-validator';
 import { snapshotRowSegments } from './state-io';
 import { cloneEvalError, setOwnProperty } from './transaction';
@@ -173,6 +174,20 @@ export function migrateLegacyDecimalState(
   options?: { readonly defaultPrecision?: PrecisionMode; readonly decimal?: DecimalOptions },
 ): ExportedEngineState {
   const next = cloneState(state);
+  // Validate target declarations before filtering old snapshot keys. A literal
+  // field from a pre-RC schema must be renamed explicitly, never silently lost.
+  const pending = new Set<Readonly<WtSchema>>([schema]);
+  for (const fields of pending) {
+    for (const [name, field] of Object.entries(fields)) {
+      if (isValidDeclarationPath(name, fields !== schema) === false) {
+        throw new WtProtocolError(
+          ErrorCode.MigrationError,
+          `Invalid target field "${name}". Rename legacy fields before Decimal migration.`,
+        );
+      }
+      if (field.collection) pending.add(field.collection.itemSchema);
+    }
+  }
   const arithmetic = new DecimalArithmetic(options?.decimal);
   // Import discovers rows from errors and keys as well as values. A legacy wildcard
   // or noncanonical index cannot identify a concrete row.

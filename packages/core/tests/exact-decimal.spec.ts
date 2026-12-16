@@ -18,6 +18,7 @@ import {
   SchemaLintCode,
   HiddenValueBehavior,
   migrateLegacyDecimalState,
+  renamePath,
   normalizeNumericText,
   parseNumericDraft,
   PrecisionMode,
@@ -33,70 +34,83 @@ import { roundDefinition } from '../src/core/builtins';
 const precision = PrecisionMode.Decimal;
 
 describe('exact decimal engine', () => {
-  it('migrates exact Decimal template names before interpreting nested numeric brackets', () => {
-    const amount = { precision, value: '0' };
-    const itemSchema = {
-      'tax[1].amount': amount,
-      'tax[USD].nested[1].amount': amount,
-      'tax[1].nested[USD].amount': amount,
-    };
-    const schema = {
-      lines: { collection: { itemSchema } },
-      'orders[2].lines': { collection: { itemSchema } },
-    };
-    const paths = ['lines[0]', 'orders[2].lines[3]'].flatMap((prefix) =>
-      Object.keys(itemSchema).map((name) => `${prefix}.${name}`),
-    );
-    const legacy: ExportedEngineState = {
-      version: 1,
-      values: Object.fromEntries(paths.map((path) => [path, 12.2])),
-      errors: {},
-    };
-    const migrated = migrateLegacyDecimalState(legacy, schema);
-    const expected = Object.fromEntries(paths.map((path) => [path, '12.2']));
-    expect(migrated.values).toEqual(expected);
-    const engine = new WtEngine();
-    engine.compile(schema);
-    engine.importState(migrated);
-    expect(engine.exportState().values).toEqual(expected);
-    engine.destroy();
-  });
+  it.each(['rates[USD].amount', 'items[01].tag', 'val[0]', 'tax[1].amount'])(
+    'requires explicit renaming of legacy item declarations such as %s',
+    (name) => {
+      const legacy: ExportedEngineState = {
+        version: 1,
+        values: { [`lines[0].${name}`]: 12.2 },
+        errors: {},
+      };
+      const schema = { lines: { collection: { itemSchema: { [name]: { precision } } } } };
+      expect(() => migrateLegacyDecimalState(legacy, schema)).toThrow(
+        expect.objectContaining({ code: ErrorCode.MigrationError }),
+      );
+      const renamed = renamePath(legacy, `lines[0].${name}`, 'lines[0].amount');
+      const migrated = migrateLegacyDecimalState(renamed, {
+        lines: { collection: { itemSchema: { amount: { precision } } } },
+      });
+      expect(migrated.values).toEqual({ 'lines[0].amount': '12.2' });
+      expect(legacy.values).toEqual({ [`lines[0].${name}`]: 12.2 });
+    },
+  );
 
   it('migrates values under a literal bracketed collection name from a 0.1.0 export', () => {
-    const collection = 'rates[USD].items';
+    const collection = 'ratesUSD.items';
     const legacy: ExportedEngineState = {
       version: 1,
       values: { 'rates[USD].items[0].price': 12.5, 'rates[USD].items[0].note': 'saved' },
       errors: {},
-      rowKeys: { [collection]: [{ key: 'rates[USD].items#1', index: 0 }] },
+      rowKeys: { 'rates[USD].items': [{ key: 'rates[USD].items#1', index: 0 }] },
     };
     const schema = {
       [collection]: {
         collection: { itemSchema: { price: { precision, value: '0' }, note: { value: '' } } },
       },
     };
-    const migrated = migrateLegacyDecimalState(legacy, schema);
+    const renamed = renamePath(legacy, 'rates[USD].items', collection);
+    const migrated = migrateLegacyDecimalState(renamed, schema);
     const engine = new WtEngine();
     engine.compile(schema);
     engine.importState(migrated);
     expect(engine.exportState()).toEqual({
-      ...legacy,
-      values: { ...legacy.values, 'rates[USD].items[0].price': '12.5' },
+      ...renamed,
+      values: { 'ratesUSD.items[0].price': '12.5', 'ratesUSD.items[0].note': 'saved' },
+      rowKeys: { [collection]: [{ key: 'rates[USD].items#1', index: 0 }] },
     });
     expect(legacy.values['rates[USD].items[0].price']).toBe(12.5);
     engine.destroy();
   });
 
-  it('resolves literal numeric segments in the name of a nested template collection', () => {
-    const name = 'tax[USD].nested[1].fees';
-    const fees = { collection: { itemSchema: { 'amount[2].net': { precision, value: '0' } } } };
+  it('moves a legacy collection before renaming its bracketed child fields', () => {
+    const path = 'rates[USD].items[2].tax[v1].amount';
+    const legacy: ExportedEngineState = {
+      version: 1,
+      values: { [path]: 1.25 },
+      errors: { [path]: { code: ErrorCode.EvalTypeMismatch, path, message: 'Old value' } },
+      rowKeys: { 'rates[USD].items': [{ key: 'stable', index: 2 }] },
+    };
+    const rows = renamePath(legacy, 'rates[USD].items', 'usd.items');
+    const renamed = renamePath(rows, 'usd.items[2].tax[v1]', 'usd.items[2].tax');
+    const migrated = migrateLegacyDecimalState(renamed, {
+      'usd.items': { collection: { itemSchema: { 'tax.amount': { precision } } } },
+    });
+    expect(migrated.values).toEqual({ 'usd.items[2].tax.amount': '1.25' });
+    expect(migrated.errors['usd.items[2].tax.amount']?.path).toBe('usd.items[2].tax.amount');
+    expect(migrated.rowKeys).toEqual({ 'usd.items': [{ key: 'stable', index: 2 }] });
+    expect(legacy.values[path]).toBe(1.25);
+  });
+
+  it('resolves dotted names in a nested template collection', () => {
+    const name = 'tax.USD.nested1.fees';
+    const fees = { collection: { itemSchema: { 'amount2.net': { precision, value: '0' } } } };
     const schema = { lines: { collection: { itemSchema: { [name]: fees } } } };
     const collection = `lines[0].${name}`;
-    const path = `${collection}[0].amount[2].net`;
+    const path = `${collection}[0].amount2.net`;
     const engine = new WtEngine();
     engine.compile(schema);
     engine.appendItem('lines');
-    engine.appendItem(collection, { 'amount[2].net': '12.2' });
+    engine.appendItem(collection, { 'amount2.net': '12.2' });
     const expected = engine.exportState();
     const legacy = { ...expected, values: { [path]: 12.2 } };
     const migrated = migrateLegacyDecimalState(legacy, schema);
@@ -107,18 +121,18 @@ describe('exact decimal engine', () => {
     engine.destroy();
   });
 
-  it('preserves bracketed template names, nested keys and error records during migration', () => {
+  it('preserves dotted template names, nested keys and error records during migration', () => {
     const schema = {
       groups: {
         collection: {
           itemSchema: {
-            'rates[USD].items': { collection: { itemSchema: { 'tax[v1].price': { precision } } } },
+            'rates.USD.items': { collection: { itemSchema: { 'tax.v1.price': { precision } } } },
           },
         },
       },
     };
-    const collection = 'groups[3].rates[USD].items';
-    const path = collection + '[2].tax[v1].price';
+    const collection = 'groups[3].rates.USD.items';
+    const path = collection + '[2].tax.v1.price';
     const legacy: ExportedEngineState = {
       version: 1,
       values: { [path]: 37.25 },
@@ -322,27 +336,27 @@ describe('exact decimal engine', () => {
     engine.destroy();
   });
 
-  it('preserves declared bracketed names while filtering undeclared wildcard rows', () => {
+  it('preserves declared dotted names while filtering undeclared wildcard rows', () => {
     const schema = {
-      'rates[USD].amount': { precision },
-      'meta[v1].note': { value: '' },
-      'meta[v1].rows': { collection: { itemSchema: {} } },
+      'rates.USD.amount': { precision },
+      'meta.v1.note': { value: '' },
+      'meta.v1.rows': { collection: { itemSchema: {} } },
       items: { collection: { itemSchema: { price: { precision } } } },
     };
     const legacy: ExportedEngineState = {
       version: 1,
       values: {
-        'rates[USD].amount': 12.5,
-        'meta[v1].note': 'keep',
+        'rates.USD.amount': 12.5,
+        'meta.v1.note': 'keep',
         'items[*].price': 'not-a-number',
       },
-      errors: { 'meta[v1].note': { code: ErrorCode.EvalTypeMismatch, message: 'Legacy error' } },
-      rowKeys: { 'meta[v1].rows': [{ index: 0, key: 'saved' }] },
+      errors: { 'meta.v1.note': { code: ErrorCode.EvalTypeMismatch, message: 'Legacy error' } },
+      rowKeys: { 'meta.v1.rows': [{ index: 0, key: 'saved' }] },
     };
     const migrated = migrateLegacyDecimalState(legacy, schema);
     expect(migrated).toEqual({
       ...legacy,
-      values: { 'rates[USD].amount': '12.5', 'meta[v1].note': 'keep' },
+      values: { 'rates.USD.amount': '12.5', 'meta.v1.note': 'keep' },
     });
     const engine = new WtEngine();
     engine.compile(schema);

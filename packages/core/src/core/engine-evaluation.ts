@@ -11,13 +11,7 @@ import type { PrecisionPolicy } from '../precision';
 import { DecimalError, type DecimalArithmetic } from '../precision/big-decimal';
 import { isDecimalInput } from '../precision/decimal-input';
 import { collectCollectionWildcardKeys } from './collection-runtime';
-import {
-  findWildcardTemplateField,
-  normalizeWildcardPath,
-  ROW_FIELD_PATTERN,
-  ROW_WILDCARD,
-  TEMPLATE_INDEX_PATTERN,
-} from './collection-template';
+import { findWildcardTemplateField } from './collection-template';
 import type { EngineLifecycleObserver } from './engine-internal';
 import {
   type WtField,
@@ -30,6 +24,14 @@ import {
   PrecisionMode,
   type ValueNode,
 } from './model';
+import {
+  innermostRowOwner,
+  normalizeToWildcard,
+  ROW_WILDCARD,
+  splitCollectionRow,
+  templateRows,
+  trailingCollection,
+} from './path';
 import {
   bindsValidationValue,
   canonicalizeItemDependencies,
@@ -155,15 +157,15 @@ function resolveEmptyWildcardDecimal(
   if (!parsed.ok) return standard;
 
   // A missing row has no compiled field. Bind its dependencies in the template's row scope.
-  const indices = Array.from(path.matchAll(TEMPLATE_INDEX_PATTERN));
+  const indices = templateRows(path);
   const row = indices.at(-1);
-  if (row?.index === undefined) return standard;
-  const prefix = path.slice(0, row.index + row[0].length);
+  if (row === undefined) return standard;
+  const prefix = path.slice(0, row.end);
   const schema = rt.getSchema();
   let complete = true;
   for (const dep of extractDependencies(parsed.node)) {
     if (isRuntimeScopedBinding(dep)) continue;
-    const base = dep.split('[', 1)[0];
+    const base = splitCollectionRow(indexedArrayBase(dep) ?? trailingCollection(dep) ?? dep)[0];
     const local = resolveWildcardTemplateField(schema, `${prefix}.${base}`, {
       stopAtNearestAncestor: true,
     });
@@ -188,7 +190,7 @@ function resolveWildcardEffectiveDecimal(
   path: string,
   visiting: Set<string>,
 ): DecimalResolution {
-  const normalizedKey = normalizeWildcardPath(path);
+  const normalizedKey = normalizeToWildcard(path);
   const templateField = resolveWildcardTemplateField(rt.getSchema(), path);
 
   // Per-wildcard O(1) fast path applies only when no concrete row overrides this wildcard column
@@ -465,9 +467,8 @@ export function buildScopedEvaluationContext(
 
 function resolveRowKeyForPath(rt: EngineEvaluationRuntime, path: string): string | undefined {
   if (!path.includes('[')) return undefined;
-  const match = ROW_FIELD_PATTERN.exec(path);
-  if (!match?.[1] || !match[2]) return undefined;
-  return rt.getRowKey(match[1], Number(match[2]));
+  const owner = innermostRowOwner(path);
+  return owner && rt.getRowKey(owner.collectionPath, owner.index);
 }
 
 export function enrichEvalError(
@@ -611,7 +612,7 @@ export function recomputeCollectionDependents(
     }
   }
 
-  const normalizedRoot = normalizeWildcardPath(collectionPath);
+  const normalizedRoot = normalizeToWildcard(collectionPath);
   const wildcardKeys = collectCollectionWildcardKeys(
     rt.getSchema(),
     collectionPath,

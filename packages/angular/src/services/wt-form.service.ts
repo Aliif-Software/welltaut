@@ -45,7 +45,7 @@ import {
   SchemaTransformOptions,
 } from '../schema-transform';
 import { tryInjectOptional } from '../try-inject';
-import { WtEngineService } from './wt-engine.service';
+import { READ_FIELD_DRAFT, WtEngineService } from './wt-engine.service';
 import { createFallbackInjector } from './wt-form-injector';
 import { WtFormModelBuilder, isTextInput, toNumberOrNull } from './wt-form-model';
 import { WtFormValidation } from './wt-form-validation';
@@ -154,6 +154,7 @@ export class WtFormService implements OnDestroy {
   private readonly engineService = inject(WtEngineService);
   private readonly injector = inject(Injector);
   private readonly destroyRef = tryInjectOptional(DestroyRef);
+  private readonly textResolver = tryInjectOptional(WT_TEXT_RESOLVER);
   private readonly model = new WtFormModelBuilder({
     getSchema: () => this.engineService.getCachedSchema(),
     getValue: (path) => this.engineService.getValue(path),
@@ -457,11 +458,10 @@ export class WtFormService implements OnDestroy {
     if (state.touched()) return [issue.message];
 
     // Text can change between incomplete and invalid without a new validation message.
-    const draft = this.engineService.selectFieldSlice(path)().draft;
+    const draft = this.engineService[READ_FIELD_DRAFT](path);
     if (draft === undefined) return [];
     const field = this.resolveField(path);
-    const resolver = this.injector.get(WT_TEXT_RESOLVER, null);
-    const text = field && resolver?.numericInput?.(draft.text, path, field);
+    const text = field && this.textResolver?.numericInput?.(draft.text, path, field);
     const engine = this.engineService.getEngine();
     const exact = engine?.isDecimalInput(path) === true;
     const decimal = exact ? engine?.getDecimalOptions() : undefined;

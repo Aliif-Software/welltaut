@@ -47,6 +47,18 @@ engine.dispatch({
 
 Custom functions must be registered before calling `compile()`.
 
+## Check a schema before use
+
+Run `lintSchema(schema)` on a flat `WtSchema` to see errors and warnings together.
+`compile()` stops at the first error. Both check paths, expression syntax, field
+references and calculation and visibility cycles, even in collections with no rows.
+Named validators can still be registered after compilation.
+
+Use `items[0].price` for a concrete field and `SUM(items[*].price)` for a total.
+Inside `itemSchema`, declare `price` once. If you used literal brackets in field
+names, rename those keys in the schema and saved data before importing. See the
+[upgrade notes](./CHANGELOG.md#unreleased).
+
 ## Determinism and Replay Contract
 
 - `WtEngine` accepts `EngineOptions` (`blackboard`, `registry`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `logger`, `defaultPrecision`).
@@ -171,7 +183,9 @@ implementation files can change independently of these contracts.
 - `@welltaut/core`, `@welltaut/angular`, and `@welltaut/react` publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
 - `welltaut` provides matching ESM (`index.mjs`) and CommonJS (`index.js`) entrypoints at its package root.
 - `@welltaut/core` and `welltaut` declare `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports. `@welltaut/angular` and `@welltaut/react` omit `"type"` and expose explicit `.mjs` and `.js` entrypoints through their `exports` maps.
-- Every build checks both ESM and CommonJS formats via `pnpm run verify:pack`.
+- After building, `pnpm run verify:pack` checks all four tarballs with `publint` and
+  `attw` in strict mode. An isolated TypeScript consumer emits declarations with
+  bundler and NodeNext resolution and runs ESM and CommonJS smoke tests.
 
 | Target | Supported Versions |
 |--------|--------------------|

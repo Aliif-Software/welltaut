@@ -6,13 +6,6 @@ import {
   SUBSCRIBE_RESET,
 } from '../adapter-internal';
 import { ErrorCode, ValidationRuleName } from '../constants';
-import {
-  isDescendantPath,
-  normalizeWildcardPath,
-  ROW_FIELD_PATTERN,
-  ROW_INDEX_PATTERN,
-  ROW_WILDCARD,
-} from '../core/collection-template';
 import type { WtEngine } from '../core/engine';
 import {
   type EngineInternalHost,
@@ -21,6 +14,13 @@ import {
 } from '../core/engine-internal';
 import { WtProtocolError } from '../core/errors';
 import type { ChangeSet, WtField, WtSchema, EngineValue, EvalError } from '../core/model';
+import {
+  isDescendantPath,
+  normalizeToWildcard,
+  innermostRowOwner,
+  rowSegments,
+  ROW_WILDCARD,
+} from '../core/path';
 import {
   bindsValidationValue,
   canonicalizeItemDependencies,
@@ -344,7 +344,7 @@ export class WtValidation {
             this.collectAffectedValidationPaths(path, this.pendingDirtyPaths);
             continue;
           }
-          const targets = this.validationWildcardReverseDeps.get(normalizeWildcardPath(path));
+          const targets = this.validationWildcardReverseDeps.get(normalizeToWildcard(path));
           if (!targets) continue;
           for (const [target, patterns] of targets) {
             if (patterns.has(path)) this.pendingDirtyPaths.add(target);
@@ -738,11 +738,8 @@ export class WtValidation {
   }
 
   private issueLocation(path: string): ValidationIssueLocation {
-    const match = ROW_FIELD_PATTERN.exec(path);
-    const rowKey =
-      match?.[1] && match[2] !== undefined
-        ? this.engine.getCollectionRowKey(match[1], Number(match[2]))
-        : undefined;
+    const row = innermostRowOwner(path);
+    const rowKey = row && this.engine.getCollectionRowKey(row.collectionPath, row.index);
     return rowKey === undefined ? { path } : { path, rowKey };
   }
 
@@ -1224,7 +1221,7 @@ export class WtValidation {
 
   private addValidationReverseDep(targetPath: string, dep: string): void {
     if (dep.includes('[*]')) {
-      const normalized = normalizeWildcardPath(dep);
+      const normalized = normalizeToWildcard(dep);
       let targets = this.validationWildcardReverseDeps.get(normalized);
       if (!targets) {
         targets = new Map();
@@ -1254,7 +1251,7 @@ export class WtValidation {
     for (const dependency of tracked) {
       const wildcard = dependency.includes('[*]');
       const index = wildcard ? this.validationWildcardReverseDeps : this.validationReverseDeps;
-      const key = wildcard ? normalizeWildcardPath(dependency) : dependency;
+      const key = wildcard ? normalizeToWildcard(dependency) : dependency;
       const targets = index.get(key);
       if (targets?.delete(targetPath) && targets.size === 0) index.delete(key);
     }
@@ -1287,15 +1284,11 @@ export class WtValidation {
       }
     };
 
-    matchWildcardBucket(normalizeWildcardPath(candidatePath), candidatePath);
+    matchWildcardBucket(normalizeToWildcard(candidatePath), candidatePath);
 
-    for (const match of candidatePath.matchAll(ROW_INDEX_PATTERN)) {
-      if (match.index === undefined) continue;
-      const rawPrefix = candidatePath.slice(0, match.index + match[0].length);
-      matchWildcardBucket(
-        normalizeWildcardPath(candidatePath.slice(0, match.index)) + '[*]',
-        rawPrefix,
-      );
+    for (const row of rowSegments(candidatePath)) {
+      const rawPrefix = candidatePath.slice(0, row.end);
+      matchWildcardBucket(normalizeToWildcard(row.collectionPath) + ROW_WILDCARD, rawPrefix);
     }
   }
 

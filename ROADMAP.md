@@ -12,8 +12,13 @@ lists the application, extension and framework contracts.
   Schema changes and validator replacements publish consistent results at commit.
 - History uses compact deltas for value edits and restores runtime declarations on replay.
   A migration policy controls checkpoints during synchronous recompilation.
+- Compilation and linting share checks for field paths, validation expressions and
+  collection templates. Upgrade tests cover renaming legacy keys with literal brackets.
+- Randomized command sequences compare the incremental engine with a fresh evaluation
+  after each step, including after rollback, preview and history replay.
 - React and Angular use the same typed `@welltaut/core/adapter` entry point available to
-  third-party integrations. Packed consumers exercise ESM, CommonJS and mixed module formats.
+  third-party integrations. CI checks all four tarballs for type resolution and runs
+  isolated consumers in ESM, CommonJS and mixed module formats.
 
 Before the final release, run the release candidate against existing schemas, saved states
 and both invoice demos. Verify the upgrade notes against applications built on earlier versions.
@@ -25,6 +30,10 @@ and both invoice demos. Verify the upgrade notes against applications built on e
   reproducible fixtures.
 - Benchmark pre-resolved wildcard arrays against full recomputation. Check sparse row order,
   missing values, Decimal promotion and error propagation before adopting an optimization.
+- Evaluate a bounded, linear-time matcher for `MATCH`. Document the effects on existing
+  patterns, especially named groups and lookarounds, before changing the syntax.
+- Define how adapters should observe schema, state, validation and draft revisions
+  across silent edits, engine replacement and rollback before exposing shared counters.
 - Exercise the adapter contract with additional frameworks such as Vue, Svelte and Solid.
   Add fixtures for tax tiers, mortgage schedules and multi-step conditional forms.
 

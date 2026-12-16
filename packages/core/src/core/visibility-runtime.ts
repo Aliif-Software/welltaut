@@ -3,19 +3,20 @@ import { wildcardPatternToRegex } from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
 import {
-  itemPrefixForPath,
-  normalizeWildcardPath,
-  rowIndices,
-  ROW_FIELD_PATTERN,
-  ROW_WILDCARD,
-} from './collection-template';
-import {
   HiddenValueBehavior,
   type WtField,
   type WtSchema,
   type EvalError,
   type ValueNode,
 } from './model';
+import {
+  itemPrefixForPath,
+  normalizeToWildcard,
+  rowSegments,
+  type RowSegment,
+  innermostRowOwner,
+  ROW_WILDCARD,
+} from './path';
 import {
   canonicalizeSingleDependency,
   indexedArrayBase,
@@ -39,8 +40,8 @@ export type VisibilityEvaluatorResolver = (compiled: CompiledField) => Evaluator
 export function bindRowIndexAliases(
   path: string,
   context: Record<string, ValueNode>,
-): RegExpMatchArray[] {
-  const indexMatches = rowIndices(path);
+): RowSegment[] {
+  const indexMatches = rowSegments(path);
   if (indexMatches.length === 0) return indexMatches;
 
   for (let level = indexMatches.length - 2; level >= 0; level--) {
@@ -48,12 +49,12 @@ export function bindRowIndexAliases(
     if (!match) continue;
     const alias =
       level === indexMatches.length - 2 ? '$parent' : `$parent${indexMatches.length - 1 - level}`;
-    context[`${alias}.index`] = { kind: 'value', value: Number(match[1]) };
+    context[`${alias}.index`] = { kind: 'value', value: match.index };
   }
 
   const innermost = indexMatches[indexMatches.length - 1];
   if (innermost) {
-    const idx = Number(innermost[1]);
+    const idx = innermost.index;
     context['$index'] = { kind: 'value', value: idx };
     context['$item.index'] = { kind: 'value', value: idx };
   }
@@ -93,7 +94,7 @@ export function buildScopedEvaluationContextForPath(params: {
     }
     if (rawDep.includes('[*]')) {
       const resolvedWildcard = resolved;
-      const normalizedWildcard = normalizeWildcardPath(resolvedWildcard);
+      const normalizedWildcard = normalizeToWildcard(resolvedWildcard);
       const concretePaths = wildcardConcretePaths.get(normalizedWildcard);
       if (concretePaths) {
         const matcher =
@@ -214,8 +215,8 @@ export function buildEvaluationContextForPath(
 
     for (let level = indexMatches.length - 2; level >= 0; level--) {
       const match = indexMatches[level];
-      if (!match || match.index === undefined) continue;
-      const rowPrefix = `${path.slice(0, match.index + match[0].length)}.`;
+      if (match === undefined) continue;
+      const rowPrefix = `${path.slice(0, match.end)}.`;
       const alias =
         level === indexMatches.length - 2 ? '$parent' : `$parent${indexMatches.length - 1 - level}`;
       for (const [fullPath, node] of Object.entries(context)) {
@@ -281,7 +282,7 @@ export function evaluateAllVisibility(
       continue;
     }
 
-    const context = ROW_FIELD_PATTERN.test(path) ? buildContextForPath(path) : baseContext;
+    const context = innermostRowOwner(path) ? buildContextForPath(path) : baseContext;
     result[path] = evaluateFieldVisibility(
       field,
       compiled,

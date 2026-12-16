@@ -27,13 +27,6 @@ import {
 import { InMemoryBlackboard } from './blackboard';
 import { CollectionRowRegistry } from './collection-runtime';
 import {
-  hasLiteralFieldPrefix,
-  normalizeWildcardPath,
-  ROW_FIELD_PATTERN,
-  ROW_INDEX_PATTERN,
-  ROW_WILDCARD,
-} from './collection-template';
-import {
   type EngineCompilerRuntime,
   applyStructuralUndoOp,
   compileField,
@@ -117,8 +110,10 @@ import {
   PrecisionMode,
   ReadonlyBlackboard,
 } from './model';
+import { innermostRowOwner, normalizeToWildcard, rowSegments, ROW_WILDCARD } from './path';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
 import { createEvalRuntimeContext } from './runtime-clock';
+import type { SchemaAnalysis } from './schema-analyzer';
 import {
   cloneField,
   cloneSchema,
@@ -127,7 +122,7 @@ import {
   validateCommand,
   validateSchemaDefinition,
 } from './schema-validator';
-import { buildFieldExplanation, isCanonicalRowIndexToken } from './state-io';
+import { buildFieldExplanation } from './state-io';
 import {
   TransactionCoordinator,
   TransactionFrameManager,
@@ -227,9 +222,9 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     ownerPath: undefined as string | undefined,
     getPrecision: (path: string) => {
       const owner = this.precisionContext.ownerPath;
-      const itemMatch = owner?.match(ROW_FIELD_PATTERN);
-      if (itemMatch) {
-        const local = this.compiledFields.get(`${itemMatch[0]}${path}`);
+      const itemMatch = owner && innermostRowOwner(owner);
+      if (owner && itemMatch) {
+        const local = this.compiledFields.get(`${owner.slice(0, itemMatch.end)}.${path}`);
         if (local) return this.resolveFieldPrecision(local.field);
       }
       const direct = this.compiledFields.get(path);
@@ -408,8 +403,8 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     schemaInput: WtSchema | AuthoringSchema,
     options?: CompileOptions & SchemaTransformOptions,
   ): void {
-    const { schema, schemaVersion } = this.prepareSchema(schemaInput, options);
-    this.compileSchema(schema, schemaVersion);
+    const { schema, schemaVersion, analysis } = this.prepareSchema(schemaInput, options);
+    this.compileSchema(schema, schemaVersion, analysis);
   }
 
   private compileWithExtensions(
@@ -417,9 +412,9 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     options: AdapterCompileOptions,
     installValidators: () => void,
   ): void {
-    const { schema, schemaVersion } = this.prepareSchema(schemaInput, options);
+    const { schema, schemaVersion, analysis } = this.prepareSchema(schemaInput, options);
     this.withPlugins(options.plugins ?? [], () => {
-      this.compileSchema(schema, schemaVersion, options.functions, installValidators);
+      this.compileSchema(schema, schemaVersion, analysis, options.functions, installValidators);
     });
   }
 
@@ -439,7 +434,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private prepareSchema(
     schemaInput: WtSchema | AuthoringSchema,
     options?: CompileOptions & SchemaTransformOptions,
-  ): { schema: WtSchema; schemaVersion: string | undefined } {
+  ): { schema: WtSchema; schemaVersion: string | undefined; analysis: SchemaAnalysis } {
     this.assertNotEmitting('compile');
     if (this.isInTransaction()) {
       throw new WtProtocolError(
@@ -460,15 +455,20 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       schema = schemaInput;
       nextSchemaVersion = options?.schemaVersion;
     }
-    validateSchemaDefinition(schema, this.parser, options?.allowUnresolvedDependencies === true);
+    const analysis = validateSchemaDefinition(
+      schema,
+      this.parser,
+      options?.allowUnresolvedDependencies === true,
+    );
     const nextSchema = cloneSchema(schema);
     normalizeDecimalDefaults(nextSchema, this.defaultPrecision, this.decimalArithmetic);
-    return { schema: nextSchema, schemaVersion: nextSchemaVersion };
+    return { schema: nextSchema, schemaVersion: nextSchemaVersion, analysis };
   }
 
   private compileSchema(
     nextSchema: WtSchema,
     nextSchemaVersion: string | undefined,
+    analysis: SchemaAnalysis,
     functions?: readonly WtFunctionRegistration[],
     installValidators?: () => void,
   ): void {
@@ -493,7 +493,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.schema = nextSchema;
       this.bumpSchemaRevision();
 
-      this.compileSchemaFields(true);
+      this.compileSchemaFields(true, analysis);
       this.rowRegistry.reconcileAll(this.schema);
       this.assertCompiledCollectionLimits();
       // Let the configured registry apply its own lookup rules during initial evaluation.
@@ -592,16 +592,18 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
   }
 
-  private compileSchemaFields(initializeValues: boolean): void {
+  private compileSchemaFields(initializeValues: boolean, analysis?: SchemaAnalysis): void {
+    if (analysis?.graph) this.dependencyGraph = analysis.graph;
     for (const [path, field] of Object.entries(this.schema)) {
-      compileField(this.compilerRuntime, path, field, initializeValues);
+      compileField(this.compilerRuntime, path, field, initializeValues, undefined, analysis);
     }
 
-    for (const [wildcardPath, concretePaths] of this.wildcardConcretePaths) {
-      this.dependencyGraph.replaceWildcardEdges(wildcardPath, Array.from(concretePaths));
+    if (analysis?.graph === undefined) {
+      for (const [wildcardPath, concretePaths] of this.wildcardConcretePaths) {
+        this.dependencyGraph.replaceWildcardEdges(wildcardPath, Array.from(concretePaths));
+      }
+      this.assertAcyclic();
     }
-
-    this.assertAcyclic();
     initializePrecision(this.compilerRuntime);
   }
 
@@ -1276,7 +1278,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       (Object.hasOwn(command.payload, FieldMetadataKey.Precision) ||
         Object.hasOwn(command.payload, FieldMetadataKey.Rule))
     ) {
-      this.overriddenWildcardPaths.add(normalizeWildcardPath(command.path));
+      this.overriddenWildcardPaths.add(normalizeToWildcard(command.path));
     }
     this.bumpSchemaRevision();
     recompileField(this.compilerRuntime, command.path, clonedField);
@@ -1284,8 +1286,8 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       ? []
       : rebindAfterFieldDeclaration(this.compilerRuntime, command.path);
     if (fieldExists === false && command.path.includes('[')) {
-      for (const match of command.path.matchAll(ROW_INDEX_PATTERN)) {
-        const membership = command.path.slice(0, match.index) + ROW_WILDCARD;
+      for (const row of rowSegments(command.path)) {
+        const membership = row.collectionPath + ROW_WILDCARD;
         for (const target of this.dependencyGraph.getDependents(membership))
           reboundPaths.push(target);
       }
@@ -1321,9 +1323,13 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   private enforceAndTrackPatchedCollectionPath(path: string, template?: WtField): string[] {
     const addedPaths: string[] = [];
     if (!path.includes('[')) return addedPaths;
-    for (const match of path.matchAll(/\[([^[\]]*)\](?=\.)/g)) {
-      if (match.index === undefined || match[1] === undefined) continue;
-      const collectionPath = path.slice(0, match.index);
+    for (const { collectionPath, index } of rowSegments(path)) {
+      if (index > this.maxCollectionIndex) {
+        throw new WtProtocolError(
+          ErrorCode.CollectionLimitExceeded,
+          `Collection "${collectionPath}" index ${index} exceeds allowed range [0, ${this.maxCollectionIndex}]`,
+        );
+      }
       let collectionField = Object.hasOwn(this.schema, collectionPath)
         ? this.schema[collectionPath]
         : undefined;
@@ -1341,17 +1347,6 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         }
       }
       if (!collectionField?.collection?.itemSchema) continue;
-      const rawToken = match[1];
-      const canonical = isCanonicalRowIndexToken(rawToken);
-      if (!canonical && hasLiteralFieldPrefix(this.schema, path, match.index + match[0].length))
-        continue;
-      const index = Number(rawToken);
-      if (!canonical || !Number.isSafeInteger(index) || index > this.maxCollectionIndex) {
-        throw new WtProtocolError(
-          ErrorCode.CollectionLimitExceeded,
-          `Collection "${collectionPath}" index ${rawToken} exceeds allowed range [0, ${this.maxCollectionIndex}]`,
-        );
-      }
       if (template !== undefined) {
         // Container visibility and child rules need the same row inputs as scalar rules.
         const added = handleAppendItem(
@@ -1624,7 +1619,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   exportState(): ExportedEngineState {
     const state = exportEngineState(this);
     // An absent rowKeys record asks legacy importers to infer rows from indexed fields.
-    // Keep an explicit empty record if all bracketed fields are standalone declarations.
+    // Keep an explicit empty record when ad-hoc indexed declarations have no tracked collection.
     if (!state.rowKeys && this.wildcardConcretePaths.size > 0) state.rowKeys = {};
     return state;
   }
@@ -1699,7 +1694,8 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   /** A restored sibling can shadow a root input. Rebind once after all rows have their keys. */
   private rebindRestoredRows(prefixes: ReadonlySet<string>): void {
     const changed = rebindFieldDependencies(this.compilerRuntime, (path) => {
-      const prefix = ROW_FIELD_PATTERN.exec(path)?.[0];
+      const row = innermostRowOwner(path);
+      const prefix = row && path.slice(0, row.end + 1);
       return prefix !== undefined && prefixes.has(prefix);
     });
     if (changed.length === 0) return;
@@ -1880,23 +1876,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
 
   private assertCompiledCollectionLimits(): void {
     for (const schemaKey of Object.keys(this.schema)) {
-      for (const match of schemaKey.matchAll(/\[([^[\]]*)\](?=\.)/g)) {
-        if (match.index === undefined || match[1] === undefined) continue;
-        const prefix = schemaKey.slice(0, match.index);
-        if (
-          !this.schema[prefix]?.collection &&
-          !this.rowRegistry.getTrackedCollections().has(prefix)
-        ) {
-          continue;
-        }
-        const rawToken = match[1];
-        // A declared name such as rates[USD].amount can share a collection prefix.
-        if (!isCanonicalRowIndexToken(rawToken)) continue;
-        const parsed = Number(rawToken);
-        if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > this.maxCollectionIndex) {
+      for (const { collectionPath: prefix, index } of rowSegments(schemaKey)) {
+        if (index > this.maxCollectionIndex) {
           throw new WtProtocolError(
             ErrorCode.CollectionLimitExceeded,
-            `Collection "${prefix}" index "${rawToken}" exceeds allowed range [0, ${this.maxCollectionIndex}]`,
+            `Collection "${prefix}" index "${index}" exceeds allowed range [0, ${this.maxCollectionIndex}]`,
           );
         }
       }

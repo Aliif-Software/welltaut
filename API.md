@@ -110,7 +110,12 @@ interface FunctionRegistrationOptions {
 - `preview(commands)` runs commands inside an isolated transaction frame (including plugin `deriveCommands`, recomputation, `HiddenValueBehavior.Reset` cascades, and `visibilityChanges`), returns the `ChangeSet`, and rolls back completely.
 - `preview()` never writes to the blackboard, mutates `visibilityCache` or `rowKeySeq`, consumes `idGenerator`, notifies subscribers or `EngineHistory`, calls `afterTransaction` or `onTrace`, or cancels async validations. It throws `ErrorCode.ReentrantTransaction` during `emit()` and `ErrorCode.TransactionAlreadyActive` inside an active transaction.
 - `compile(schema, options?)` validates authoring transforms and schema metadata before mutating engine state and restores the prior compiled state, values, visibility snapshot, and `schemaVersion` if recompilation throws.
-- `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, row-index and root `$parent.*` scope, and cycles.
+- Compilation checks calculation, visibility and validation expressions, including templates
+  with no rows. The default rejects unknown field references with `COMPILE_UNDEFINED_IDENTIFIER`.
+  A bare validation name can still be registered after compilation.
+- For fields declared later by metadata patches, pass `{ allowUnresolvedDependencies: true }`
+  to both `compile()` and `lintSchema()`. This defers unresolved field references to runtime.
+  Syntax, metadata, row scope and cycles are still checked.
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
 - `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
   Newly created rows keep defaults available for a later reset. Omitted inputs with no
@@ -232,7 +237,8 @@ Validation rule forms:
   including when a derivation throws.
 - Validation follows precision changes even through calculations whose value stays `null`.
 - Expression validation rules and custom named validators require strict boolean `=== true` outcomes. Truthy non-boolean values (`"false"`, `[false]`, `1`) fail validation.
-- Blank visibility rules fail compilation with `COMPILE_INVALID_SYNTAX`, including in collection templates.
+- Empty or malformed rules in `rule`, `visibility.rule` or `validations[].rule` fail compilation
+  with `COMPILE_INVALID_SYNTAX`, including in collection templates.
 - Visibility rules require a strict boolean result (`typeof value === 'boolean'`). Non-boolean values fail closed (`false`) and report `EVAL_TYPE_MISMATCH` to trace and error hooks.
 - Synchronous validation outcomes are cached per field and deeply frozen (`ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()`).
 - Cached entries invalidate incrementally on dependency, visibility, and wildcard edits.
@@ -267,9 +273,24 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
   every row, including rows with an empty item template. `COUNT(items[*].price)` counts
   non-null prices. Nested wildcards such as `orders[*].items[*]` flatten in parent index
   order, then child index order.
-- An exact field named `val[0]` takes precedence over indexing the array `val`, even when
-  the field has no value. A subtree reset, validation or rename of `rates` leaves literal
-  keys such as `rates[USD].amount`, `rates[01].amount` and `rates[0]` alone.
+- Flat `WtSchema` keys and `PATCH_METADATA` targets may contain dotted fields and concrete
+  rows such as `orders[2].items[0].price`. Each index must be a nonnegative safe integer
+  written without leading zeros. Empty segments, literal brackets, standalone `items[0]`
+  and wildcard declarations are invalid. Compilation throws `COMPILE_INVALID_METADATA`
+  and invalid patch targets throw `WT_INVALID_COMMAND`.
+- In `collection.itemSchema`, use dotted field names such as `tax.amount`. Declare a
+  nested collection with its own `itemSchema` to introduce another row scope.
+- In expressions, `val[0]` indexes the array `val`. You can chain numeric indices at
+  the end of a path. For example, `items[0].matrix[0][1]` reads a cell in the first
+  row's matrix. Write `items[*].amount` for a column. The parser rejects padded
+  indices such as `items[01].amount`.
+- `items[*].amount[0]` reads the first element of the ordered wildcard result.
+  Removing that row moves the next available amount into position zero. An empty
+  result raises `EVAL_OUT_OF_BOUNDS`. Use `items[0].amount` to address row index zero.
+- `parseCanonicalPath('orders[2].items[*]')` returns `['orders', 2, 'items', '*']`.
+  `createCanonicalPath()` converts those parts back to a string. Both helpers throw
+  `COMPILE_INVALID_METADATA` on malformed paths. `SchemaTransform.validatePath()`
+  returns a boolean and additionally requires word characters in field names.
 - Errored collection items propagate `EvalError` (with `dependencyPath` and `dependencyChain`) through wildcard aggregates such as `SUM(items[*].lineTotal)`.
 - Nested object fields inside collection item schemas flatten into dotted paths, and collections can nest inside collection item schemas with normalized wildcards.
 - Use `$index` or `$item.index` for the current row and a bare field name for a sibling.
@@ -296,6 +317,7 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 
 ```typescript
 interface SchemaLintOptions {
+  readonly allowUnresolvedDependencies?: boolean;
   readonly registry?: IFunctionRegistryView;
   readonly defaultPrecision?: PrecisionMode;
 }
@@ -304,7 +326,14 @@ function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintRe
 ```
 
 - Performs static analysis on a `WtSchema` without engine compilation across rules, visibility, validations, and nested `collection.itemSchema` definitions (including lazy branches such as `IF` and `COALESCE`).
-- Checks empty rules, syntax errors, undefined dependencies, value and visibility cycles (including wildcard cycles), and unused computed fields.
+- Collects the same static schema errors that `compile()` checks, including
+  `SchemaLintCode.InvalidPath` for ambiguous declarations. Calculation and visibility
+  cycles are errors even before the first collection row exists. Validation references
+  invalidate results without introducing calculation cycles.
+- `SchemaLintCode.InvalidDefaultValue` covers non-finite numbers and sparse or circular
+  arrays. Invalid precision modes and missing or unsupported `visibility.onHide`
+  values produce `InvalidPrecision` and `InvalidVisibilityBehavior`.
+  `InvalidFieldMetadata` covers malformed field declarations and validation entries.
 - Emits `SchemaLintCode.ImpureFunctionCall` warnings for `TODAY()` or custom `pure: false` functions (deduplicated per function name in each expression AST).
 - Emits `SchemaLintCode.UnroundedDecimalDivision` when an exact rule can depend on the configured division scale.
   This includes rules promoted by direct, transitive, or wildcard dependencies. Collection templates
@@ -413,18 +442,20 @@ const migrated = applyMigrations(state, targetSchema, '2.0', [
 engine.importState(migrated.state);
 ```
 
-To upgrade a snapshot from the 0.1 Decimal format, apply the migration against the target schema
-and pass the same Decimal options to migration and compilation. Exact declarations take priority.
-For example, the helper converts a declared Decimal `rates[USD].amount` and preserves a text
-field named `meta[v1].note`. If `rates[USD].items` is a collection, the template also
-applies to `rates[USD].items[0].price`. It omits undeclared paths with
-wildcard or noncanonical row indices such as `items[*].price` and `items[01].price` from the
-copied values, errors and collection key records. It leaves the source snapshot unchanged.
-Direct imports infer rows only from canonical indices such as `items[0].price`. A malformed
-path such as `groups[0].items[*].price` cannot create `groups[0]`. Import and migration
-skip undeclared paths with empty segments such as `groups[0]..items[1].price`. A declared
-field like `rates[USD].amount` can coexist with the `rates` collection. Numeric indices in
-`rowKeys` must be nonnegative safe integers. Collection index and row limits still apply.
+Before loading a legacy snapshot, rename literal bracketed keys in both the schema and
+the saved data. For example, use `renamePath(state, 'rates[USD].items', 'usdRates.items')`
+to move the collection, its descendant values, error paths and row key records. Choose
+an unused destination. For a renamed item field, migrate each concrete row path.
+
+Run `migrateLegacyDecimalState()` with the renamed target schema and the same Decimal
+options as compilation. An ambiguous target declaration raises `WT_MIGRATION_ERROR`.
+The helper leaves the source intact and drops malformed, wildcard and noncanonical
+paths from the copied values, errors and row key records. Direct import skips those
+paths too. A malformed suffix such as `groups[0].items[01].price` cannot create
+`groups[0]`. Numeric indices in `rowKeys` must be nonnegative safe integers.
+Within each collection, both keys and indices must be unique. A duplicate causes
+`importState()` to throw `WT_INVALID_COMMAND` before changing engine state.
+Collection index and row limits still apply.
 
 ```typescript
 import { WtEngine, applyMigrations, migrateLegacyDecimalState } from '@welltaut/core';
@@ -542,9 +573,8 @@ fields of that row and its ancestor rows from their templates. For example, a pa
 `items[3].price` inherits its Decimal precision and validators and updates sibling calculations
 without creating rows 0 through 2. Existing declarations and edits are preserved. A field
 absent from the template still uses the supplied metadata.
-When both `rates` and `rates[USD].items` are declared collections, a patch to
-`rates[USD].items[0].price` belongs to row zero of the latter collection.
-The literal `[USD]` remains part of its name.
+A patch to `orders[0].items[3].price` can also target a flat collection declaration
+named `orders[0].items`. A rejected path leaves the schema, values and row keys intact.
 
 ### `ChangeSet`, `EvalError`, and `EvaluationTraceEvent`
 
@@ -672,7 +702,8 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   256 combinations of optional atoms or groups and grouped alternatives, including lookarounds.
   Adjacent variable atoms, including `?` and `{0,1}`, must be disjoint even across nullable
   separators. Grouping an optional atom keeps this check. Patterns such as `a+b?a+`,
-  `(a)?a+` and `a+(a)?` are rejected. `[a-z]+[0-9]+` is allowed.
+  `(a)?a+` and `a+(a)?` are rejected. Optional prefixes and suffixes such as
+  `^(pre)?\w+$` and `^\d+(px)?$` are allowed and count toward the combination limit.
   The module caches up to 256 compiled expressions or rejections. See [the matching limits](SECURITY.md).
 - Standard numbers use positive zero in defaults, writes, imports and calculations, including
   nested array elements. JSON round trips preserve that sign.
@@ -904,6 +935,9 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 ```
 
 - `<WtForm>` separates engine lifecycle (`useWtEngineLifecycle`) from whole-store subscriptions so static JSX children never re-render on ordinary field edits.
+- If a child calls `wt.compile(schema)` in its first layout effect, the hook registers
+  initial functions from `useWtEngine(undefined, options)` before functions passed to
+  that compile call.
 - `<WtForm>` gates `onValidSubmit` on `summary.ready` (routing rule failures and visible computation errors to `onInvalidSubmit`) and resets `submitted` on recompile.
 - Generated `<WtField>` DOM IDs are scoped per form via React `useId()` unless overridden with an explicit `id` prop.
 - Only render-prop children (`typeof children === 'function'`) subscribe to whole-store updates. `snapshot` and `visibility` on `UseWtEngineResult` are lazy getters cached per store version.
@@ -981,7 +1015,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
 | `WT_DUPLICATE_FUNCTION` | Attempted to register a function name that already exists |
 | `WT_INVALID_VALIDATOR_NAME` | Attempted to register a custom validator with an empty name |
-| `WT_MIGRATION_ERROR` | State migration could not infer version, had duplicate steps, or failed to reach target version |
+| `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration or an invalid Decimal input |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option |
 | `WT_INVALID_COMMAND` | Command has an unknown type, missing or blank path, invalid origin, or malformed payload |

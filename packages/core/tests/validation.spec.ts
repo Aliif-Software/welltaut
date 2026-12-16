@@ -776,7 +776,27 @@ describe('WtValidation', () => {
       expect(afterRollback.errors).toHaveLength(0);
     });
 
-    it('should fail closed when rule evaluates against empty string, null, or invalid syntax', () => {
+    it.each(['', '   ', 'value >>> 0'])(
+      'rejects invalid validation %j before replacing the prior schema',
+      (rule) => {
+        engine.compile({ amount: { value: 1 } });
+        const validations = [{ rule, message: 'Broken validation syntax' }];
+        expect(() => engine.compile({ amount: { value: 10, validations } })).toThrow(
+          expect.objectContaining({ code: ErrorCode.CompileInvalidSyntax }),
+        );
+        expect(() =>
+          engine.dispatch({
+            type: CommandType.PatchMetadata,
+            path: 'amount',
+            payload: { validations },
+          }),
+        ).toThrow(expect.objectContaining({ code: ErrorCode.CompileInvalidMetadata }));
+        expect(engine.exportState().values).toEqual({ amount: 1 });
+        expect(validation.validateField('amount').valid).toBe(true);
+      },
+    );
+
+    it('should fail closed when a rule evaluates against an empty string or null', () => {
       const schema: WtSchema = {
         Amount: {
           value: '',
@@ -786,16 +806,11 @@ describe('WtValidation', () => {
           value: null,
           validations: [{ rule: 'NullAmount > 0', message: 'NullAmount must be positive' }],
         },
-        BrokenRule: {
-          value: 10,
-          validations: [{ rule: 'value >>> 0', message: 'Broken validation syntax' }],
-        },
       };
 
       engine.compile(schema);
       expect(validation.validateField('Amount').valid).toBe(false);
       expect(validation.validateField('NullAmount').valid).toBe(false);
-      expect(validation.validateField('BrokenRule').valid).toBe(false);
     });
 
     it('should resolve collection item sibling short names and clean up rules on removeItem', () => {

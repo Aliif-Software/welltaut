@@ -15,6 +15,228 @@ import { lintSchema } from '../src/validation/schema-linter';
 import { WtValidation } from '../src/validation/wt-validation';
 
 describe('lintSchema', () => {
+  describe('shared compile diagnostics', () => {
+    const validation = (rule: string) => ({ validations: [{ rule, message: 'Rejected' }] });
+    const visibility = (rule: string) => ({
+      visibility: { rule, onHide: HiddenValueBehavior.Preserve },
+    });
+    const nested = (itemSchema: WtSchema) => ({ rows: { collection: { itemSchema } } });
+    const invalid = ErrorCode.CompileInvalidSyntax;
+    const undefinedRef = ErrorCode.CompileUndefinedIdentifier;
+    const cycle = ErrorCode.CompileCycleDetected;
+
+    it.each([
+      [{ x: { rule: ' ' } }, SchemaLintCode.EmptyRule, invalid],
+      [{ x: { rule: '1 +' } }, SchemaLintCode.InvalidRuleSyntax, invalid],
+      [{ x: visibility(' ') }, SchemaLintCode.EmptyVisibility, invalid],
+      [{ x: visibility('1 +') }, SchemaLintCode.InvalidVisibilitySyntax, invalid],
+      [{ x: validation(' ') }, SchemaLintCode.EmptyValidation, invalid],
+      [{ x: validation('value >') }, SchemaLintCode.InvalidValidationSyntax, invalid],
+      [{ x: { rule: 'absent' } }, SchemaLintCode.UndefinedDependency, undefinedRef],
+      [{ x: visibility('absent > 0') }, SchemaLintCode.UndefinedDependency, undefinedRef],
+      [{ x: validation('value > absent') }, SchemaLintCode.UndefinedDependency, undefinedRef],
+      [{ x: validation('$parent1.bad') }, SchemaLintCode.UndefinedDependency, undefinedRef],
+      [{ x: { rule: 'y' }, y: { rule: 'x' } }, SchemaLintCode.CycleDetected, cycle],
+      [{ x: visibility('y'), y: { rule: 'x' } }, SchemaLintCode.CycleDetected, cycle],
+      [
+        { x: { value: 1, collection: { itemSchema: {} } } },
+        SchemaLintCode.InvalidCollectionField,
+        ErrorCode.CompileInvalidMetadata,
+      ],
+      [{ 'rows[01].amount': {} }, SchemaLintCode.InvalidPath, ErrorCode.CompileInvalidMetadata],
+    ] as const)('agrees on %o at root and under an empty template', (fields, code, error) => {
+      for (const schema of [fields, nested(fields)]) {
+        const errors = lintSchema(schema).issues.filter((issue) => issue.severity === 'error');
+        expect(errors).toHaveLength(1);
+        expect(errors[0]?.code).toBe(code);
+        expect(() => new WtEngine().compile(schema)).toThrow(
+          expect.objectContaining({ code: error }),
+        );
+      }
+    });
+
+    it('permits late binding only for unresolved fields', () => {
+      const options = { allowUnresolvedDependencies: true };
+      const schema = nested({
+        x: { rule: 'absent', ...visibility('absent > 0'), ...validation('value > absent') },
+      });
+      expect(lintSchema(schema).issues.filter((issue) => issue.severity === 'error')).toHaveLength(
+        3,
+      );
+      expect(lintSchema(schema, options).ok).toBe(true);
+      new WtEngine().compile(schema, options);
+      for (const field of [
+        validation('$parent.bad'),
+        visibility('$parent1.bad'),
+        { rule: '$index' },
+        { rule: 'x' },
+        validation('value >'),
+      ]) {
+        expect(lintSchema({ x: field }, options).ok).toBe(false);
+        expect(() => new WtEngine().compile({ x: field }, options)).toThrow();
+      }
+    });
+
+    it('binds forward references, validation aliases and late validator names without feedback edges', () => {
+      const schema = {
+        first: { value: [10], ...validation('value[0] < second') },
+        second: { rule: 'first[0] + 1', ...validation('lateValidator') },
+        ...nested({ check: validation('value < later'), later: { rule: '$parent.second' } }),
+      };
+      expect(lintSchema(schema).ok).toBe(true);
+      const engine = new WtEngine();
+      const validations = new WtValidation(engine);
+      engine.compile(schema);
+      expect(validations.validateField('first').valid).toBe(true);
+      expect(validations.validateField('second').valid).toBe(false);
+      validations.registerValidator('lateValidator', () => true);
+      expect(validations.validateField('second').valid).toBe(true);
+      engine.destroy();
+    });
+
+    it.each(['rows[0].a', 'total'])(
+      'detects a reference through an absent indexed field in %s without merging concrete rows',
+      (rule) => {
+        const schema = { ...nested({ a: { rule } }), total: { rule: 'rows[0].a' } };
+        expect(lintSchema(schema).issues).toContainEqual(
+          expect.objectContaining({ code: SchemaLintCode.CycleDetected }),
+        );
+        expect(() => new WtEngine().compile(schema)).toThrow(
+          expect.objectContaining({ code: cycle }),
+        );
+        const overridden = {
+          ...schema,
+          'rows[0].a': { value: 1 },
+          'rows[1].a': { rule: 'rows[0].a' },
+        };
+        expect(lintSchema(overridden).ok).toBe(true);
+        new WtEngine().compile(overridden);
+      },
+    );
+
+    it('keeps symbolic sibling and indexed references separate from unrelated concrete overrides', () => {
+      for (const schema of [
+        { ...nested({ a: { value: 1 } }), 'rows[1].a': { rule: 'rows[0].a' } },
+        {
+          ...nested({ a: { rule: 'b' }, b: { value: 1 } }),
+          'rows[1].a': { value: 2 },
+          'rows[1].b': { rule: 'SUM(rows[*].a)' },
+        },
+        {
+          ...nested({
+            a: { rule: 'b + SUM(items[*].price)' },
+            b: { value: 1 },
+            items: { collection: { itemSchema: { price: { value: 1 } } } },
+          }),
+          'rows[1].a': { value: 2 },
+          'rows[1].b': { rule: 'SUM(rows[*].a)' },
+          'rows[1].items[0].price': { value: 3 },
+        },
+        {
+          ...nested({
+            items: {
+              collection: {
+                itemSchema: {
+                  a: { rule: 'b + SUM(rows[0].items[*].b)' },
+                  b: { value: 1 },
+                },
+              },
+            },
+          }),
+          'rows[1].items[0].a': { value: 2 },
+          'rows[1].items[0].b': { rule: 'SUM(rows[*].items[*].a)' },
+        },
+      ]) {
+        expect(lintSchema(schema).ok).toBe(true);
+        new WtEngine().compile(schema);
+      }
+    });
+
+    it.each([{ rule: 'SUM(items[*].price)' }, visibility('SUM(items[*].price) > 0')])(
+      'detects feedback from a concrete price through a relative aggregate in %o',
+      (total) => {
+        const itemSchema = {
+          items: { collection: { itemSchema: { price: { value: 1 } } } },
+          total,
+        };
+        const schema = {
+          groups: { collection: { itemSchema } },
+          'groups[0].items[0].price': { rule: 'groups[0].total + 1' },
+        };
+        expect(lintSchema(schema).issues).toContainEqual(
+          expect.objectContaining({ code: SchemaLintCode.CycleDetected }),
+        );
+        expect(lintSchema({ ...schema, 'groups[0].total': { value: 2 } }).ok).toBe(true);
+      },
+    );
+
+    it('keeps a relative aggregate in the indexed row that supplied its template', () => {
+      const schema = {
+        ...nested({
+          total: { rule: 'SUM(items[*].price)' },
+          items: { collection: { itemSchema: { price: { value: 1 } } } },
+        }),
+        'rows[0].items[0].price': { rule: 'rows[1].total + 1' },
+      };
+      expect(lintSchema(schema).ok).toBe(true);
+      const engine = new WtEngine();
+      engine.compile(schema);
+      engine.importState({
+        version: 1,
+        values: { 'rows[0].items[0].price': 1, 'rows[1].items[0].price': 7 },
+        errors: {},
+      });
+      expect(engine.exportState().values['rows[0].total']).toBe(8);
+      engine.destroy();
+    });
+
+    it.each(['rows[0].a', 'SUM(rows[*].a)'])(
+      'detects sparse sibling feedback through %s',
+      (rule) => {
+        const schema = {
+          ...nested({ a: { rule: 'b' }, b: { value: 1 } }),
+          'rows[0].b': { rule },
+        };
+        expect(lintSchema(schema).issues).toContainEqual(
+          expect.objectContaining({ code: SchemaLintCode.CycleDetected }),
+        );
+        expect(() => new WtEngine().compile(schema)).toThrow(
+          expect.objectContaining({ code: cycle }),
+        );
+      },
+    );
+
+    it('resolves a parent aggregate against its owning row even when a root column exists', () => {
+      const items = { collection: { itemSchema: { price: { value: 1 } } } };
+      const total = { rule: 'SUM($parent.items[*].price)' };
+      const summaries = { collection: { itemSchema: { total } } };
+      const schema = {
+        items,
+        ...nested({ items, summaries }),
+        'rows[0].items[0].price': { rule: 'rows[0].summaries[0].total + 1' },
+      };
+      expect(lintSchema(schema).issues).toContainEqual(
+        expect.objectContaining({ code: SchemaLintCode.CycleDetected }),
+      );
+      expect(() => new WtEngine().compile(schema)).toThrow(
+        expect.objectContaining({ code: cycle }),
+      );
+    });
+
+    it('rejects feedback through partially indexed wildcard aggregates before append', () => {
+      const schema = {
+        ...nested({ items: { collection: { itemSchema: { price: { rule: 'total' } } } } }),
+        total: { rule: 'SUM(rows[3].items[*].price)' },
+      };
+      expect(lintSchema(schema).issues).toContainEqual(
+        expect.objectContaining({ code: SchemaLintCode.CycleDetected }),
+      );
+      expect(() => new WtEngine().compile(schema)).toThrow(
+        expect.objectContaining({ code: cycle }),
+      );
+    });
+  });
+
   it.each([
     ['$index', 0],
     ['$item.index', 0],

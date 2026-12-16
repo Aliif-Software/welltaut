@@ -18,6 +18,7 @@ pnpm add @welltaut/angular @welltaut/core
 | `@welltaut/angular` | `SchemaTransform` and `NgWtSchema` types (zero `@angular/*` runtime imports) |
 | `@welltaut/angular/schema-transform` | Standalone `SchemaTransform` and authoring schema types entrypoint (zero `@angular/*` runtime imports) |
 | `@welltaut/angular/runtime` | Partial Ivy AOT Signal Form services, DI providers (`provideWtForm`, `provideWtEngine`, `provideWtEngineOptions`, `provideWtHistory`, `provideWtFunctions`, `provideWtValidators`, `provideWtPlugins`, `provideWtTextResolver`, `provideWtFieldRenderers`), components, typed controls, and directives |
+| `@welltaut/angular/styles.css` | Optional global styles with a TypeScript declaration for side-effect imports |
 
 ## Automatic and Custom Layout Rendering
 
@@ -87,6 +88,9 @@ this.engineService.clearCollection('items');
 - `onStateChange(fn)` and `onCompile(fn)`: subscribe to lightweight imperative notifications and return an unsubscribe function.
 - `collectionRowKeys(collectionPath)`: returns core-managed stable keys in ascending concrete index order with structural equality so unrelated edits do not trigger downstream recomputation.
 - `rowKeyAt(collectionPath, index)` and `fieldPathForRowKey(collectionPath, rowKey, prop)`: resolve concrete engine indices to stable keys and sparse-index-safe field paths (returning `''` for deleted rows).
+- Declare `price` once in the collection item schema and bind the current row with
+  `fieldPathForRowKey('items', rowKey, 'price')`. Use `SUM(items[*].price)` in a rule.
+  Core checks template expressions when the form compiles, even with no rows.
 - `removeByKey(collectionPath, rowKey)` and `clearCollection(collectionPath)`: remove rows without tracking raw numeric indices; core preserves exact row keys across rollback, undo, redo, and `importState()`.
 
 ## Domain Extensions, SSR, and Reactive i18n

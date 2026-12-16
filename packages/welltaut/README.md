@@ -34,6 +34,11 @@ engine.dispatch({
 // engine.getBlackboard().get('total') returns { kind: 'value', value: 500 }
 ```
 
+Import `lintSchema` from `welltaut` to check a flat schema before compilation. It
+reports invalid paths, missing field references and malformed expressions even in
+empty collections. Declare `price` in an item schema, address a row with
+`items[0].price` and aggregate rows with `SUM(items[*].price)`.
+
 ## License
 
 MIT

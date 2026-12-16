@@ -19,12 +19,16 @@
 				"default": "./dist/index.js"
 			}
 		},
-		"./styles.css": "./styles.css",
+		"./styles.css": {
+			"types": "./styles.css.d.ts",
+			"default": "./styles.css"
+		},
 		"./package.json": "./package.json"
 	},
 	"files": [
 		"dist",
 		"styles.css",
+		"styles.css.d.ts",
 		"README.md",
 		"CHANGELOG.md",
 		"LICENSE"

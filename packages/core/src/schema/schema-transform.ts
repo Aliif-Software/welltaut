@@ -8,6 +8,7 @@ import type {
   FieldVisibilityRule,
   PrecisionMode,
 } from '../core/model';
+import { isValidDeclarationPath, parseTemplatePath } from '../core/path';
 
 /** Authoring schema with version and rich UI/structural metadata. */
 export interface AuthoringSchema {
@@ -304,7 +305,13 @@ export class SchemaTransform {
       const currentPath = parentPath ? `${parentPath}.${key}` : key;
       assertSafeAuthoringKey(key, currentPath);
 
-      if (key.includes('.') || key.includes('[') || key.includes(']')) {
+      if (key.trim() === '') {
+        throw new WtProtocolError(
+          ErrorCode.CompileInvalidMetadata,
+          'Authoring field keys cannot be empty',
+        );
+      }
+      if (key.includes('.') || isValidDeclarationPath(key, true) === false) {
         throw new WtProtocolError(
           ErrorCode.CompileInvalidMetadata,
           `Invalid field key "${key}" at path "${currentPath}". ` +
@@ -368,83 +375,55 @@ export class SchemaTransform {
     const parts = path.split(PATH_SEPARATOR);
     const canonicalParts: string[] = [];
 
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      if (part === undefined) continue;
-
-      const nextPart = parts[i + 1];
-      if (nextPart !== undefined && /^\d+$/.test(nextPart)) {
-        canonicalParts.push(`${part}[${nextPart}]`);
-        i++;
+    for (const part of parts) {
+      const previous = canonicalParts.at(-1);
+      if (previous !== undefined && /^\d+$/.test(part)) {
+        canonicalParts[canonicalParts.length - 1] = `${previous}[${part}]`;
       } else {
         canonicalParts.push(part);
       }
     }
 
-    return canonicalParts.join(PATH_SEPARATOR);
+    const canonical = canonicalParts.join(PATH_SEPARATOR);
+    assertCanonicalPath(canonical);
+    return canonical;
   }
 
   validatePath(path: string): boolean {
-    if (!path || path.trim() === '') {
-      return false;
-    }
-
-    const segments = path.split(PATH_SEPARATOR);
-
-    for (const segment of segments) {
-      const bracketMatch = segment.match(/^(\w+)\[(\d+|\*)\]$/);
-
-      if (bracketMatch) {
-        continue;
-      }
-
-      if (!/^\w+$/.test(segment)) {
-        return false;
-      }
-    }
-
-    return true;
+    const parts = parseTemplatePath(path);
+    return (
+      parts !== undefined && parts.every((part) => part.kind !== 'field' || /^\w+$/.test(part.name))
+    );
   }
+}
+
+function assertCanonicalPath(path: string) {
+  const parsed = parseTemplatePath(path);
+  if (parsed === undefined) {
+    throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, `Invalid canonical path "${path}"`);
+  }
+  return parsed;
 }
 
 export function createCanonicalPath(parts: Array<string | number>): string {
-  return parts
-    .map((part) => {
-      if (typeof part === 'number') {
-        return `[${part}]`;
+  let path = '';
+  for (const part of parts) {
+    if (typeof part === 'number' || part === '*') path += `[${part}]`;
+    else {
+      if (part.includes('.') || isValidDeclarationPath(part, true) === false) {
+        throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, `Invalid field name "${part}"`);
       }
-      if (part === '*') {
-        return `[*]`;
-      }
-      return part;
-    })
-    .join('.')
-    .replace(/\.\[/g, '[');
+      path += (path === '' ? '' : '.') + part;
+    }
+  }
+  assertCanonicalPath(path);
+  return path;
 }
 
 export function parseCanonicalPath(path: string): Array<string | number> {
-  const parts: Array<string | number> = [];
-  const segments = path.split(PATH_SEPARATOR);
-
-  for (const segment of segments) {
-    const match = segment.match(/^(\w+)\[(\d+|\*)\]$/);
-
-    if (!match) {
-      parts.push(segment);
-      continue;
-    }
-
-    const [, name, index] = match;
-    if (!name || !index) {
-      parts.push(segment);
-      continue;
-    }
-
-    parts.push(name);
-    parts.push(index === '*' ? '*' : parseInt(index, 10));
-  }
-
-  return parts;
+  return assertCanonicalPath(path).map((part) =>
+    part.kind === 'field' ? part.name : part.kind === 'index' ? part.index : '*',
+  );
 }
 
 function isPlainRecord(value: object): value is Record<string, unknown> {
@@ -518,10 +497,13 @@ export function resolveAuthoringUiField(
   path: string,
 ): Readonly<AuthoringField> | undefined {
   if (!schema) return undefined;
-  const parts = path.replace(/\[\d+\]/g, '').split(PATH_SEPARATOR);
+  const parts = parseTemplatePath(path);
+  if (parts === undefined) return undefined;
   let current: AuthoringField | undefined;
   let fields: Readonly<Record<string, AuthoringField>> | undefined = schema.fields;
-  for (const part of parts) {
+  for (const segment of parts) {
+    if (segment.kind !== 'field') continue;
+    const part = segment.name;
     current = fields && Object.hasOwn(fields, part) ? fields[part] : undefined;
     if (!current) return undefined;
     const itemSchema: AuthoringSchema | string | undefined = current.collection?.itemSchema;

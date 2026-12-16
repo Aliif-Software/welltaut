@@ -53,6 +53,18 @@ engine.dispatch({
 
 Custom functions must be registered before calling `compile()`.
 
+## Check a schema before use
+
+Run `lintSchema(schema)` on a flat `WtSchema` to see errors and warnings together.
+`compile()` stops at the first error. Both check paths, expression syntax, field
+references and calculation and visibility cycles, even in collections with no rows.
+Named validators can still be registered after compilation.
+
+Use `items[0].price` for a concrete field and `SUM(items[*].price)` for a total.
+Inside `itemSchema`, declare `price` once. If you used literal brackets in field
+names, rename those keys in the schema and saved data before importing. See the
+[upgrade notes](./CHANGELOG.md#unreleased).
+
 ## Determinism and Replay Contract
 
 - `WtEngine` accepts `EngineOptions` (`blackboard`, `registry`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `logger`, `defaultPrecision`).
@@ -177,7 +189,9 @@ implementation files can change independently of these contracts.
 - `@welltaut/core`, `@welltaut/angular`, and `@welltaut/react` publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
 - `welltaut` provides matching ESM (`index.mjs`) and CommonJS (`index.js`) entrypoints at its package root.
 - `@welltaut/core` and `welltaut` declare `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports. `@welltaut/angular` and `@welltaut/react` omit `"type"` and expose explicit `.mjs` and `.js` entrypoints through their `exports` maps.
-- Every build checks both ESM and CommonJS formats via `pnpm run verify:pack`.
+- After building, `pnpm run verify:pack` checks all four tarballs with `publint` and
+  `attw` in strict mode. An isolated TypeScript consumer emits declarations with
+  bundler and NodeNext resolution and runs ESM and CommonJS smoke tests.
 
 | Target | Supported Versions |
 |--------|--------------------|
@@ -384,8 +398,8 @@ type FunctionDefinition =
   Each branch allows three variable repetitions with a maximum above one. Alternatives add
   possible paths, sequential groups multiply them and an optional group adds a skip path.
   An optional group with no inner repeats participates in the overlap check as a single
-  parsed atom when possible. A compound group conservatively overlaps every atom. The
-  group accounts for its skip path once.
+  parsed atom when possible. A multi-atom optional group preserves its literal
+  separators and counts its skip path once.
   A branch with more than 256 combinations fails even inside a lookaround. A 256-entry FIFO
   cache reuses the compiled expression or rejection without rescanning the alphabet.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
@@ -417,6 +431,19 @@ interface WtPlugin {
 - When a commit has no value, deletion or error delta, `EngineHistory` checks row identities
   and changed schema declarations. A visibility or validation edit can be reversible even when
   the blackboard stays unchanged. Repeating the same declaration creates no checkpoint.
+- `schema-analyzer.ts` collects field declarations and parses expressions across the root
+  and nested item templates. It then resolves sibling and ancestor references against
+  the complete declaration set. Forward references work regardless of declaration order.
+  Calculation and visibility dependencies form the cycle graph. A relative aggregate
+  such as `SUM(items[*].price)` in `groups[*].total` includes concrete overrides of
+  `groups[*].items[*].price`. Analysis resolves missing template rules at the
+  referenced indices, so a sibling reference stays within its row. Validation
+  dependencies drive invalidation separately. Bare validator names can be registered later.
+- `validateSchemaDefinition()` throws the first protocol error. `lintSchema()` collects
+  all diagnostics and adds usage, purity and precision checks. Both honor
+  `allowUnresolvedDependencies` for late declarations and still enforce scope and syntax.
+  Compilation reuses parsed expressions. The runtime graph contains only materialized
+  fields, so symbolic template nodes stay in analysis. Structural edits still check cycles.
 - `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, `adHocRowPrefixes`, and `schemaVersion` if compilation throws.
 - `WtEngine.registerPlugin()` invokes `plugin.init()` before recording the plugin, and `WtEngine.destroy()` snapshots and clears observers and plugins before invoking teardown callbacks (preventing reentrant recursion) while aborting active transactions and isolating each `plugin.onDestroy()` call with non-throwing logger helpers (`safeLogError` / `safeLogWarn`).
 - Adapters accept `WtPluginInput` (`WtPlugin | WtPluginFactory`). Replacing `engineOptions` on a live engine or restoring after React 19 `<Activity mode="hidden">` teardown requires plugin factories (`() => WtPlugin`) so candidate engines compile losslessly before disposing the prior engine without sharing or reusing destroyed plugin state; raw `WtPlugin` instances fail fast with `ErrorCode.InvalidCommand`. Reusing the exact same custom `engineOptions.blackboard` or `engineOptions.registry` instance across a live `engineOptions` replacement also fails fast with `ErrorCode.InvalidCommand`.
@@ -475,7 +502,7 @@ interface FieldVisibilityRule {
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
-  `schema-linter.ts`. Both expression validation rules and custom JS validators require strict
+  `schema-analyzer.ts`. Both expression validation rules and custom JS validators require strict
   boolean `true` (`=== true`); truthy non-boolean values such as `"false"`, `[false]`, or `1` fail
   validation.
 - `<WtForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
@@ -585,8 +612,9 @@ plugins and deliver the current schema to that set alone.
 - `useWtEngine()` makes the initial schema readable during render and SSR. A
   `WeakSet<WtEngine>` guards initial compilation. Initial plugins acquire resources
   at the first visible layout commit, once under `StrictMode`. With no initial schema,
-  function registration also waits for activation. When a supplied mutable registry
-  supports rollback, a failed activation can undo the registrations.
+  function registration waits for activation or the first child layout compile.
+  Either path defers freezing the supplied registry until activation succeeds.
+  A failed activation rolls back registrations when the registry supports it.
 - Layout cleanup marks a hidden Activity. Insertion effect cleanup marks actual unmount.
   A deferred teardown skips immediate reconnections. A retained owner restores its
   engine and requests a render before layout effects reconnect. Stale compile and
@@ -682,16 +710,17 @@ plugins and deliver the current schema to that set alone.
 - A sparse patch to a declared scalar, group or collection materializes missing fields at each enclosing index.
   Existing fields keep their metadata and current values. New fields receive their template
   defaults, rules and validators in the patch transaction.
-- Legacy Decimal migration checks exact declarations before interpreting brackets as indices.
-  It removes undeclared paths containing wildcard or noncanonical row indices from the copied
-  values, errors and nested row keys. It preserves explicit empty `rowKeys` records.
-  Compilation and import infer rows from complete canonical index segments such as `[0].`.
-  A declared field or collection can contain literal brackets. Import and history check
-  the entire path against declarations and concrete templates before inferring parent rows.
-  Undeclared paths with empty dot segments contribute no rows. Metadata patches check
-  declared prefixes before interpreting a bracket token as a row index. Reconciliation
-  tracks ad-hoc fields only under canonical row prefixes.
-  Import enforces numeric row key and collection limits before modifying the live schema.
+- `core/path.ts` owns field, numeric index and wildcard parsing. Flat declaration paths
+  end in a field. Nested item declarations have no bracket tokens. Template lookups
+  and expressions also admit wildcards. Terminal numeric subscripts read array
+  elements. Normalizing `items[0].matrix[0][1]` yields `items[*].matrix[0][1]`
+  because only an index followed by a dot and field establishes a row owner.
+- Snapshot restoration validates the whole path before inferring rows. Flat collections
+  such as `orders[2].items` can have inferred parents. Decimal migration rejects
+  ambiguous target declarations before filtering malformed snapshot paths. Use
+  `renamePath()` on legacy data first. Explicit empty `rowKeys` records survive migration.
+  Import enforces unique keys and indices within each collection and checks collection
+  limits before modifying the live schema.
   With `applyDefaults: false`, materializing a row compiles its declarations without
   staging default inputs. This keeps reset behavior intact and avoids synthetic deletions
   for missing values.
@@ -728,7 +757,7 @@ plugins and deliver the current schema to that set alone.
   row additions, removals and imports check wildcards and concrete paths without materialized
   rows. Indexed array reads inherit precision from the array field. Downstream validators
   refresh along the execution plan even when an intermediate result remains `null`.
-- `hasConcreteRowPrecisionOverride()` checks concrete rows against every matching ancestor collection template. `normalizeWildcardPath()` is defined once in `engine-evaluation.ts` and reused by `engine-compiler.ts`.
+- `hasConcreteRowPrecisionOverride()` checks concrete rows against every matching ancestor collection template. Both evaluation and compilation use `normalizeToWildcard()` from `core/path.ts`.
 - `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively and
   `ensureDecimalEvaluator()` instantiates `decimalEvaluator` lazily. Rounding diagnostics in
   `lintSchema()` account for Decimal promotion through rule dependencies and collection templates.
@@ -992,7 +1021,12 @@ interface FunctionRegistrationOptions {
 - `preview(commands)` runs commands inside an isolated transaction frame (including plugin `deriveCommands`, recomputation, `HiddenValueBehavior.Reset` cascades, and `visibilityChanges`), returns the `ChangeSet`, and rolls back completely.
 - `preview()` never writes to the blackboard, mutates `visibilityCache` or `rowKeySeq`, consumes `idGenerator`, notifies subscribers or `EngineHistory`, calls `afterTransaction` or `onTrace`, or cancels async validations. It throws `ErrorCode.ReentrantTransaction` during `emit()` and `ErrorCode.TransactionAlreadyActive` inside an active transaction.
 - `compile(schema, options?)` validates authoring transforms and schema metadata before mutating engine state and restores the prior compiled state, values, visibility snapshot, and `schemaVersion` if recompilation throws.
-- `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, row-index and root `$parent.*` scope, and cycles.
+- Compilation checks calculation, visibility and validation expressions, including templates
+  with no rows. The default rejects unknown field references with `COMPILE_UNDEFINED_IDENTIFIER`.
+  A bare validation name can still be registered after compilation.
+- For fields declared later by metadata patches, pass `{ allowUnresolvedDependencies: true }`
+  to both `compile()` and `lintSchema()`. This defers unresolved field references to runtime.
+  Syntax, metadata, row scope and cycles are still checked.
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
 - `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
   Newly created rows keep defaults available for a later reset. Omitted inputs with no
@@ -1114,7 +1148,8 @@ Validation rule forms:
   including when a derivation throws.
 - Validation follows precision changes even through calculations whose value stays `null`.
 - Expression validation rules and custom named validators require strict boolean `=== true` outcomes. Truthy non-boolean values (`"false"`, `[false]`, `1`) fail validation.
-- Blank visibility rules fail compilation with `COMPILE_INVALID_SYNTAX`, including in collection templates.
+- Empty or malformed rules in `rule`, `visibility.rule` or `validations[].rule` fail compilation
+  with `COMPILE_INVALID_SYNTAX`, including in collection templates.
 - Visibility rules require a strict boolean result (`typeof value === 'boolean'`). Non-boolean values fail closed (`false`) and report `EVAL_TYPE_MISMATCH` to trace and error hooks.
 - Synchronous validation outcomes are cached per field and deeply frozen (`ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()`).
 - Cached entries invalidate incrementally on dependency, visibility, and wildcard edits.
@@ -1149,9 +1184,24 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
   every row, including rows with an empty item template. `COUNT(items[*].price)` counts
   non-null prices. Nested wildcards such as `orders[*].items[*]` flatten in parent index
   order, then child index order.
-- An exact field named `val[0]` takes precedence over indexing the array `val`, even when
-  the field has no value. A subtree reset, validation or rename of `rates` leaves literal
-  keys such as `rates[USD].amount`, `rates[01].amount` and `rates[0]` alone.
+- Flat `WtSchema` keys and `PATCH_METADATA` targets may contain dotted fields and concrete
+  rows such as `orders[2].items[0].price`. Each index must be a nonnegative safe integer
+  written without leading zeros. Empty segments, literal brackets, standalone `items[0]`
+  and wildcard declarations are invalid. Compilation throws `COMPILE_INVALID_METADATA`
+  and invalid patch targets throw `WT_INVALID_COMMAND`.
+- In `collection.itemSchema`, use dotted field names such as `tax.amount`. Declare a
+  nested collection with its own `itemSchema` to introduce another row scope.
+- In expressions, `val[0]` indexes the array `val`. You can chain numeric indices at
+  the end of a path. For example, `items[0].matrix[0][1]` reads a cell in the first
+  row's matrix. Write `items[*].amount` for a column. The parser rejects padded
+  indices such as `items[01].amount`.
+- `items[*].amount[0]` reads the first element of the ordered wildcard result.
+  Removing that row moves the next available amount into position zero. An empty
+  result raises `EVAL_OUT_OF_BOUNDS`. Use `items[0].amount` to address row index zero.
+- `parseCanonicalPath('orders[2].items[*]')` returns `['orders', 2, 'items', '*']`.
+  `createCanonicalPath()` converts those parts back to a string. Both helpers throw
+  `COMPILE_INVALID_METADATA` on malformed paths. `SchemaTransform.validatePath()`
+  returns a boolean and additionally requires word characters in field names.
 - Errored collection items propagate `EvalError` (with `dependencyPath` and `dependencyChain`) through wildcard aggregates such as `SUM(items[*].lineTotal)`.
 - Nested object fields inside collection item schemas flatten into dotted paths, and collections can nest inside collection item schemas with normalized wildcards.
 - Use `$index` or `$item.index` for the current row and a bare field name for a sibling.
@@ -1178,6 +1228,7 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 
 ```typescript
 interface SchemaLintOptions {
+  readonly allowUnresolvedDependencies?: boolean;
   readonly registry?: IFunctionRegistryView;
   readonly defaultPrecision?: PrecisionMode;
 }
@@ -1186,7 +1237,14 @@ function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintRe
 ```
 
 - Performs static analysis on a `WtSchema` without engine compilation across rules, visibility, validations, and nested `collection.itemSchema` definitions (including lazy branches such as `IF` and `COALESCE`).
-- Checks empty rules, syntax errors, undefined dependencies, value and visibility cycles (including wildcard cycles), and unused computed fields.
+- Collects the same static schema errors that `compile()` checks, including
+  `SchemaLintCode.InvalidPath` for ambiguous declarations. Calculation and visibility
+  cycles are errors even before the first collection row exists. Validation references
+  invalidate results without introducing calculation cycles.
+- `SchemaLintCode.InvalidDefaultValue` covers non-finite numbers and sparse or circular
+  arrays. Invalid precision modes and missing or unsupported `visibility.onHide`
+  values produce `InvalidPrecision` and `InvalidVisibilityBehavior`.
+  `InvalidFieldMetadata` covers malformed field declarations and validation entries.
 - Emits `SchemaLintCode.ImpureFunctionCall` warnings for `TODAY()` or custom `pure: false` functions (deduplicated per function name in each expression AST).
 - Emits `SchemaLintCode.UnroundedDecimalDivision` when an exact rule can depend on the configured division scale.
   This includes rules promoted by direct, transitive, or wildcard dependencies. Collection templates
@@ -1295,18 +1353,20 @@ const migrated = applyMigrations(state, targetSchema, '2.0', [
 engine.importState(migrated.state);
 ```
 
-To upgrade a snapshot from the 0.1 Decimal format, apply the migration against the target schema
-and pass the same Decimal options to migration and compilation. Exact declarations take priority.
-For example, the helper converts a declared Decimal `rates[USD].amount` and preserves a text
-field named `meta[v1].note`. If `rates[USD].items` is a collection, the template also
-applies to `rates[USD].items[0].price`. It omits undeclared paths with
-wildcard or noncanonical row indices such as `items[*].price` and `items[01].price` from the
-copied values, errors and collection key records. It leaves the source snapshot unchanged.
-Direct imports infer rows only from canonical indices such as `items[0].price`. A malformed
-path such as `groups[0].items[*].price` cannot create `groups[0]`. Import and migration
-skip undeclared paths with empty segments such as `groups[0]..items[1].price`. A declared
-field like `rates[USD].amount` can coexist with the `rates` collection. Numeric indices in
-`rowKeys` must be nonnegative safe integers. Collection index and row limits still apply.
+Before loading a legacy snapshot, rename literal bracketed keys in both the schema and
+the saved data. For example, use `renamePath(state, 'rates[USD].items', 'usdRates.items')`
+to move the collection, its descendant values, error paths and row key records. Choose
+an unused destination. For a renamed item field, migrate each concrete row path.
+
+Run `migrateLegacyDecimalState()` with the renamed target schema and the same Decimal
+options as compilation. An ambiguous target declaration raises `WT_MIGRATION_ERROR`.
+The helper leaves the source intact and drops malformed, wildcard and noncanonical
+paths from the copied values, errors and row key records. Direct import skips those
+paths too. A malformed suffix such as `groups[0].items[01].price` cannot create
+`groups[0]`. Numeric indices in `rowKeys` must be nonnegative safe integers.
+Within each collection, both keys and indices must be unique. A duplicate causes
+`importState()` to throw `WT_INVALID_COMMAND` before changing engine state.
+Collection index and row limits still apply.
 
 ```typescript
 import { WtEngine, applyMigrations, migrateLegacyDecimalState } from '@welltaut/core';
@@ -1424,9 +1484,8 @@ fields of that row and its ancestor rows from their templates. For example, a pa
 `items[3].price` inherits its Decimal precision and validators and updates sibling calculations
 without creating rows 0 through 2. Existing declarations and edits are preserved. A field
 absent from the template still uses the supplied metadata.
-When both `rates` and `rates[USD].items` are declared collections, a patch to
-`rates[USD].items[0].price` belongs to row zero of the latter collection.
-The literal `[USD]` remains part of its name.
+A patch to `orders[0].items[3].price` can also target a flat collection declaration
+named `orders[0].items`. A rejected path leaves the schema, values and row keys intact.
 
 ### `ChangeSet`, `EvalError`, and `EvaluationTraceEvent`
 
@@ -1554,7 +1613,8 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   256 combinations of optional atoms or groups and grouped alternatives, including lookarounds.
   Adjacent variable atoms, including `?` and `{0,1}`, must be disjoint even across nullable
   separators. Grouping an optional atom keeps this check. Patterns such as `a+b?a+`,
-  `(a)?a+` and `a+(a)?` are rejected. `[a-z]+[0-9]+` is allowed.
+  `(a)?a+` and `a+(a)?` are rejected. Optional prefixes and suffixes such as
+  `^(pre)?\w+$` and `^\d+(px)?$` are allowed and count toward the combination limit.
   The module caches up to 256 compiled expressions or rejections. See [the matching limits](SECURITY.md).
 - Standard numbers use positive zero in defaults, writes, imports and calculations, including
   nested array elements. JSON round trips preserve that sign.
@@ -1786,6 +1846,9 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 ```
 
 - `<WtForm>` separates engine lifecycle (`useWtEngineLifecycle`) from whole-store subscriptions so static JSX children never re-render on ordinary field edits.
+- If a child calls `wt.compile(schema)` in its first layout effect, the hook registers
+  initial functions from `useWtEngine(undefined, options)` before functions passed to
+  that compile call.
 - `<WtForm>` gates `onValidSubmit` on `summary.ready` (routing rule failures and visible computation errors to `onInvalidSubmit`) and resets `submitted` on recompile.
 - Generated `<WtField>` DOM IDs are scoped per form via React `useId()` unless overridden with an explicit `id` prop.
 - Only render-prop children (`typeof children === 'function'`) subscribe to whole-store updates. `snapshot` and `visibility` on `UseWtEngineResult` are lazy getters cached per store version.
@@ -1863,7 +1926,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
 | `WT_DUPLICATE_FUNCTION` | Attempted to register a function name that already exists |
 | `WT_INVALID_VALIDATOR_NAME` | Attempted to register a custom validator with an empty name |
-| `WT_MIGRATION_ERROR` | State migration could not infer version, had duplicate steps, or failed to reach target version |
+| `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration or an invalid Decimal input |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option |
 | `WT_INVALID_COMMAND` | Command has an unknown type, missing or blank path, invalid origin, or malformed payload |
@@ -1919,6 +1982,23 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 This document outlines the technical scope and runtime constraints of the `0.2.0-beta.2` packages.
 
+## Schema keys and validation expressions
+
+- Flat schemas and metadata patches can address `orders[2].items[0].price`. Each row
+  index must be a nonnegative safe integer without leading zeros. A key must end in a
+  field name. Empty path segments, literal brackets, `items[0]` and `items[*].price`
+  cannot declare fields. Array indexing and wildcards remain available in expressions.
+- In a flat `itemSchema`, use `tax.amount` for a nested field. Declare a nested
+  collection with its own `itemSchema` to introduce another row scope.
+- Empty or malformed validation expressions fail compilation, including in unused
+  templates. A bare validator name may be registered later. For field references
+  supplied later by metadata patches, pass `{ allowUnresolvedDependencies: true }`
+  to both `compile()` and `lintSchema()`. Row scope, syntax and cycles are still checked.
+- Defaults must be finite primitives or dense arrays of valid engine values.
+  Circular arrays, missing visibility policies and invalid validation metadata
+  fail at compile time. Each collection in an imported snapshot requires unique
+  row keys and indices.
+
 ## Expression Language
 
 - **Array Indexing:** Rules cannot compute dynamic array indices at runtime (e.g. `items[i].price`). Use wildcard expressions (`items[*].lineTotal`) with aggregate functions (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`) or static indices (`items[0].price`).
@@ -1934,6 +2014,9 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 
 ## State Export, Import, and History
 
+- Rename literal bracketed keys in old schemas and saved snapshots before importing or
+  converting legacy Decimal inputs. For example, use `renamePath(state, 'rates[USD].items', 'usdRates.items')`
+  with an unused destination. Import skips malformed paths and cannot infer the intended name.
 - **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
 - **Collection Rehydration:** `importState()` materializes the saved rows, prunes absent rows and preserves sparse indices. Row diagnostics use the saved key of the innermost collection.
 - **Collection Bounds:** `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()` enforce `EngineLimit.MaxCollectionRows` (`100_000`), `MaxTotalCollectionRows` (`100_000`), and `MaxCollectionIndex` (`1_000_000`), throwing `ErrorCode.CollectionLimitExceeded` with rollback. Configure tighter `EngineOptions` bounds on untrusted endpoints.
@@ -2002,8 +2085,13 @@ lists the application, extension and framework contracts.
   Schema changes and validator replacements publish consistent results at commit.
 - History uses compact deltas for value edits and restores runtime declarations on replay.
   A migration policy controls checkpoints during synchronous recompilation.
+- Compilation and linting share checks for field paths, validation expressions and
+  collection templates. Upgrade tests cover renaming legacy keys with literal brackets.
+- Randomized command sequences compare the incremental engine with a fresh evaluation
+  after each step, including after rollback, preview and history replay.
 - React and Angular use the same typed `@welltaut/core/adapter` entry point available to
-  third-party integrations. Packed consumers exercise ESM, CommonJS and mixed module formats.
+  third-party integrations. CI checks all four tarballs for type resolution and runs
+  isolated consumers in ESM, CommonJS and mixed module formats.
 
 Before the final release, run the release candidate against existing schemas, saved states
 and both invoice demos. Verify the upgrade notes against applications built on earlier versions.
@@ -2015,6 +2103,10 @@ and both invoice demos. Verify the upgrade notes against applications built on e
   reproducible fixtures.
 - Benchmark pre-resolved wildcard arrays against full recomputation. Check sparse row order,
   missing values, Decimal promotion and error propagation before adopting an optimization.
+- Evaluate a bounded, linear-time matcher for `MATCH`. Document the effects on existing
+  patterns, especially named groups and lookarounds, before changing the syntax.
+- Define how adapters should observe schema, state, validation and draft revisions
+  across silent edits, engine replacement and rollback before exposing shared counters.
 - Exercise the adapter contract with additional frameworks such as Vue, Svelte and Solid.
   Add fixtures for tax tiers, mortgage schedules and multi-step conditional forms.
 
@@ -2039,6 +2131,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes and upgrade notes
 
+- Reserve brackets for canonical row indices in flat declarations. Rename literal
+  keys in schemas and snapshots with `renamePath()` before migration or import.
+  Use nested collections in item schemas. Wildcard declarations, padded indices
+  and terminal indexed keys such as `items[0]` are invalid. In expressions,
+  `items[0]` indexes an array. Canonical path helpers reject malformed input.
+- Compilation now rejects malformed validation expressions, missing visibility
+  and validation dependencies, and cycles in empty collection templates. Use
+  `allowUnresolvedDependencies` in compile and lint for fields declared later.
+  Bare validator names can still be registered after compilation.
+- Compile and lint reject invalid field metadata and defaults, including non-finite
+  numbers, sparse arrays and circular arrays. Each imported collection must have
+  a unique index for each row key.
 - `COUNT` now skips null arguments and null array entries in both precision modes.
   Use `COUNT(items[*])` to count rows, including those with no prices. A terminal
   wildcard returns stable row keys in numeric index order.
@@ -2075,6 +2179,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Compile and lint detect cycles through sparse siblings and relative aggregates
+  while keeping references to different rows separate. Path helpers preserve
+  chained indices in `items[0].matrix[0][1]`. Indexed reads such as
+  `items[*].price[0]` track the column across edits and row removals.
+- React makes initial functions available when a child compiles in its first layout
+  effect and initializes each plugin once per engine. If activation fails, a
+  caller-supplied registry with rollback support remains reusable. Angular reads localized draft
+  errors without creating a new computed signal on each read.
 - Importing with `applyDefaults: false` leaves missing inputs absent when creating
   rows. Only previously stored values produce deletions for omitted inputs.
 - Decimal `POWER` keeps fractional bases exact past the configured scale when the
@@ -2090,8 +2202,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   history rebind modes fail before the history owner changes.
 - Undo, redo and React Activity preserve saved overrides without repeating plugin
   writes. Nested collection imports preserve explicit flat parents and the last safe
-  row key. Decimal migration respects bracketed template names. Literal field names
-  take precedence over array indexing and remain independent of collection subtrees.
+  row key. Decimal migration resolves dotted template names and sparse rows.
 - Async checks started by compile listeners survive recompilation. A validator that
   throws the cancellation message still fails its current request.
 - React preserves sparse rows on reveal, disposes initial plugin resources on failure,
@@ -2109,18 +2220,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MATCH` checks overlapping optional atoms and bounds chains of optional groups and
   alternatives, including inside lookarounds. A bounded cache reuses compiled expressions
   and rejections. Parenthesized optional atoms now follow the same overlap checks
-  as ungrouped atoms.
+  as ungrouped atoms. Multi-character optional groups such as `(px)?` work next
+  to a repeated digit.
 - Compilation rejects blank visibility rules on root fields and collection templates.
 - Defaults, writes, imports and computed arrays normalize negative zero.
 - Nested container patches materialize missing parent rows and siblings while preserving edits.
-- Metadata patches accept template and ad-hoc fields under declared bracketed collection
-  names even when a shorter prefix is also a collection.
-- Legacy Decimal migration preserves declared bracketed names, including nested item
-  templates, and removes undeclared invalid row paths from values, errors and row keys.
-- Import preserves fields such as `rates[USD].amount` alongside the `rates` collection.
-  Only complete canonical indices with a collection name identify rows. Stray wildcard
-  paths no longer trigger collection limit errors or create phantom parents. Import
-  and migration ignore undeclared paths with empty dot segments.
+- Metadata patches, lint and compilation resolve concrete collection roots such as
+  `orders[0].items` even when the parent is inferred. Import and migration ignore
+  malformed snapshot paths before inferring parent rows.
+- React and Angular stylesheet imports have side-effect declarations for strict
+  TypeScript consumers. Package checks cover all four tarballs with `publint`,
+  `attw` and declaration emit under bundler and NodeNext resolution.
 - Import fills missing template fields on partially registered rows and preserves concrete
   metadata patches. Calculations, visibility and validation bind to the restored
   siblings. Dependency cycles roll back the import.
@@ -2862,6 +2972,10 @@ runtime guards enabled:
   `ParserOptions.maxDepth` only for trusted schemas.
 - **Expression size and schema size:** Validate maximum expression byte length and field count at
   your application boundary before passing untrusted schemas to `compile()` or `lintSchema()`.
+- Include nested item schemas in those limits. Core checks collection templates even when
+  a collection has no rows. It rejects `__proto__` path segments and ambiguous bracketed
+  field names. Keep `allowUnresolvedDependencies` disabled unless you deliberately supply
+  missing fields later.
 - **Bounded loops and re-entrancy:** `WtEngine` caps plugin derivation passes
   (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).

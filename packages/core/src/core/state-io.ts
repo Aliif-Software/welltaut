@@ -1,5 +1,4 @@
 import { ErrorCode } from '../constants';
-import { declaredItemSchema, normalizeWildcardPath } from './collection-template';
 import { WtProtocolError } from './errors';
 import type {
   CollectionRowEntry,
@@ -12,6 +11,13 @@ import type {
   FieldValidationRule,
   ValueNode,
 } from './model';
+import {
+  innermostRowOwner,
+  normalizeToWildcard,
+  rowSegments,
+  parseSnapshotRows,
+  type RowSegment,
+} from './path';
 import { cloneEvalError, cloneValue, setOwnProperty } from './transaction';
 
 const MAX_ROW_KEY_DIGITS = String(Number.MAX_SAFE_INTEGER).length;
@@ -72,73 +78,28 @@ export function neededCollectionMaxIndex(state: ExportedEngineState): Map<string
   const needed = new Map<string, number>();
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
   for (const path of allPaths) {
-    const match = path.match(/^(.+)\[(0|[1-9]\d*)\]\./);
-    const collectionPath = match?.[1];
-    const indexText = match?.[2];
-    if (!collectionPath || !indexText) continue;
-    const index = parseInt(indexText, 10);
+    const owner = innermostRowOwner(path);
+    if (owner === undefined) continue;
+    const { collectionPath, index } = owner;
     const prev = needed.get(collectionPath) ?? -1;
     if (index > prev) needed.set(collectionPath, index);
   }
   return needed;
 }
 
-export function isCanonicalRowIndexToken(rawToken: string): boolean {
-  return /^(?:0|[1-9]\d*)$/.test(rawToken);
-}
-
-interface SnapshotRowSegment {
-  readonly collectionPath: string;
-  readonly index: number;
-}
-
-/** Validate the whole path before letting a valid prefix contribute a parent row. */
+// A flat collection such as orders[0].items can exist without an orders template.
+// Its inferred ancestors do not require materialization during snapshot restoration.
 export function snapshotRowSegments(
   schema: Readonly<WtSchema>,
   path: string,
-): SnapshotRowSegment[] | undefined {
-  if (
-    (path.startsWith('.') || path.endsWith('.') || path.includes('..')) &&
-    !Object.hasOwn(schema, path)
-  )
-    return undefined;
-  const rows: SnapshotRowSegment[] = [];
-  let fields = schema;
-  let offset = 0;
-  let parentCount = 0;
-  let unmatchedBracket = false;
-  // Match complete row separators first. Stray brackets (including a truncated
-  // index or a trailing wildcard) require a literal declaration in the schema.
-  for (const match of path.matchAll(/\[(0|[1-9]\d*)\]\.(?=.)|[[\]]/g)) {
-    if (match[1] === undefined) {
-      unmatchedBracket = true;
-      continue;
-    }
-    const collectionPath = path.slice(0, match.index);
-    if (!collectionPath || collectionPath.endsWith('.')) {
-      unmatchedBracket = true;
-      continue;
-    }
-    const template = declaredItemSchema(fields, path.slice(offset, match.index));
-    const nested = Object.hasOwn(schema, collectionPath)
-      ? schema[collectionPath]?.collection?.itemSchema
-      : template;
-    if (nested === undefined) {
-      // A flat root can have inferred parents. Below a real collection, keep missing
-      // parents until a complete name in the item schema proves the brackets literal.
-      if (parentCount > 0) rows.push({ collectionPath, index: Number(match[1]) });
-      continue;
-    }
-    if (template) rows.length = parentCount;
-    fields = nested;
-    offset = match.index + match[0].length;
-    unmatchedBracket = false;
-    rows.push({ collectionPath, index: Number(match[1]) });
-    parentCount = rows.length;
-    if (path.includes('[', offset) && Object.hasOwn(fields, path.slice(offset))) break;
-  }
-  if (unmatchedBracket && Object.hasOwn(schema, path) === false) return undefined;
-  return rows;
+): RowSegment[] | undefined {
+  const rows = parseSnapshotRows(path);
+  if (rows === undefined) return undefined;
+  const first = rows.findIndex(
+    ({ collectionPath }) =>
+      Object.hasOwn(schema, collectionPath) && schema[collectionPath]?.collection !== undefined,
+  );
+  return first < 0 ? [] : rows.slice(first);
 }
 
 export function collectAllPresentCollectionIndices(
@@ -180,11 +141,9 @@ export function presentCollectionIndices(state: ExportedEngineState): Map<string
   const present = new Map<string, Set<number>>();
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
   for (const path of allPaths) {
-    const match = path.match(/^(.+)\[(0|[1-9]\d*)\]\./);
-    const collectionPath = match?.[1];
-    const indexText = match?.[2];
-    if (!collectionPath || !indexText) continue;
-    const index = parseInt(indexText, 10);
+    const owner = innermostRowOwner(path);
+    if (owner === undefined) continue;
+    const { collectionPath, index } = owner;
     let bucket = present.get(collectionPath);
     if (!bucket) {
       bucket = new Set();
@@ -216,8 +175,8 @@ export function existingCollectionIndices(schema: WtSchema, collectionPath: stri
   const existing = new Set<number>();
   for (const schemaPath of Object.keys(schema)) {
     if (!schemaPath.startsWith(prefix)) continue;
-    const m = schemaPath.slice(prefix.length).match(/^(0|[1-9]\d*)\]\./);
-    if (m?.[1]) existing.add(Number(m[1]));
+    const row = rowSegments(schemaPath).find((entry) => entry.collectionPath === collectionPath);
+    if (row) existing.add(row.index);
   }
   return Array.from(existing).sort((a, b) => a - b);
 }
@@ -260,7 +219,7 @@ export function findDependents(
   path: string,
   compiled: Iterable<{ path: string; dependencies: string[] }>,
 ): string[] {
-  const normalized = normalizeWildcardPath(path);
+  const normalized = normalizeToWildcard(path);
   const dependents: string[] = [];
   for (const c of compiled) {
     if (c.dependencies.includes(path) || c.dependencies.includes(normalized)) {

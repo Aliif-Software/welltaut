@@ -957,12 +957,13 @@ function isSafeRegexPattern(pattern: string): boolean {
       parent.hasAlternation ||= closed.hasAlternation;
       const nullable =
         closed.isLookaround || closed.nullable || closed.priorNullable || Boolean(quant?.nullable);
+      // A multi-atom optional group keeps both its skip path and its literal bridges.
+      const first = closed.entryBridges[0];
+      const singleAtom = first?.length === i - closed.contentStart;
       const optionalAtom =
-        optional && closed.isLookaround === false && closed.entryRepeats.length === 0;
+        optional && closed.isLookaround === false && closed.entryRepeats.length === 0 && singleAtom;
       if (quant?.variableRepeat || optionalAtom) {
-        // Only a group containing exactly one parsed atom has the same overlap as that atom.
-        const first = closed.entryBridges[0];
-        const atom = first?.length === i - closed.contentStart ? first : '.';
+        const atom = singleAtom ? first : '.';
         if (recordRepeat(parent, atom, nullable, quant.variableRepeat) === false) return false;
       } else {
         for (const entry of closed.entryRepeats) {

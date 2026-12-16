@@ -184,7 +184,10 @@ interface OwnedEngineState extends OwnedEnginePair {
   pendingRegistry?: { commit(): void; rollback(): void };
   mounted: boolean;
   visible: boolean;
-  pendingActivation: 'initial' | 'restore' | null;
+  pendingActivation: {
+    readonly phase: 'initial' | 'restore';
+    readonly plugins: readonly WtPluginInput[];
+  } | null;
   destroyed: boolean;
   teardownScheduled: boolean;
   lastSchema: WtSchema | AuthoringSchema | undefined;
@@ -248,9 +251,15 @@ function registerAndRecordPlugin(
   owner.extensions.plugins.push(entry);
 }
 
-function compileExtensions(options?: UseWtEngineOptions): AdapterCompileOptions {
+function compileExtensions(
+  options?: UseWtEngineOptions,
+  pendingFunctions?: readonly WtFunctionRegistration[],
+): AdapterCompileOptions {
+  const functions = pendingFunctions?.length
+    ? [...pendingFunctions, ...(options?.functions ?? [])]
+    : options?.functions;
   return {
-    ...(options?.functions ? { functions: options.functions } : {}),
+    ...(functions ? { functions } : {}),
     ...(options?.validators ? { validators: Object.entries(options.validators) } : {}),
     ...(options?.plugins ? { plugins: options.plugins } : {}),
   };
@@ -485,22 +494,17 @@ function createEnginePair(options?: EngineOptions): OwnedEnginePair {
 }
 
 function createInitialPair(
-  schema?: WtSchema | AuthoringSchema,
   options?: UseWtEngineOptions,
 ): OwnedEnginePair & Pick<OwnedEngineState, 'pendingRegistry'> {
   const engineOptions = options?.engineOptions;
   const registry = engineOptions?.registry;
-  if (
-    schema === undefined ||
-    registry === undefined ||
-    registry.isFrozen() ||
-    typeof document === 'undefined'
-  ) {
+  if (registry === undefined || registry.isFrozen() || typeof document === 'undefined') {
     return createEnginePair(engineOptions);
   }
 
   // Core freezes its view at compile time. Keep the caller's registry reversible until
   // visible activation succeeds, preserving its own registration and lookup semantics.
+  let activated = false;
   let frozen = false;
   let undo: (() => void) | undefined;
   const rollback = () => {
@@ -518,6 +522,7 @@ function createInitialPair(
       get: (name) => registry.get(name),
       isFrozen: () => frozen || registry.isFrozen(),
       freeze: () => {
+        if (activated) registry.freeze();
         frozen = true;
       },
       register: (definition) => {
@@ -529,6 +534,7 @@ function createInitialPair(
         registry.registerFunction(...args);
       },
       captureRegistrationRollback: () => {
+        if (activated || frozen) return registry.captureRegistrationRollback?.() ?? (() => {});
         undo = registry.captureRegistrationRollback?.();
         return rollback;
       },
@@ -538,7 +544,9 @@ function createInitialPair(
     ...pair,
     pendingRegistry: {
       commit() {
-        registry.freeze();
+        // A child layout effect may have compiled even without an initial schema.
+        if (frozen) registry.freeze();
+        activated = true;
         undo = undefined;
       },
       rollback,
@@ -625,6 +633,8 @@ function initializeOwnedEngine(
     registerPropValidators(owner, extensions.validators ?? []);
   }
   owner.extensions.plugins.push(...(plugins ?? []));
+  // A child can register more plugins before activation. Those are already live.
+  owner.pendingActivation = { phase: 'initial', plugins: plugins ?? [] };
   initializedEngines.add(owner.engine);
   const schemaSignature = serializeSchemaSignature(schema);
   owner.lastSchema = schema;
@@ -636,25 +646,31 @@ function initializeOwnedEngine(
   publishEngineStoreSnapshot(owner.engine, null, owner.validation);
 }
 
+// A child's layout effect can compile before the owner's layout effect runs.
+function pendingInitialFunctions(
+  owner: OwnedEngineState,
+): readonly WtFunctionRegistration[] | undefined {
+  return owner.pendingActivation?.phase === 'initial' && owner.lastSchema === undefined
+    ? owner.lastOptions?.functions
+    : undefined;
+}
+
 function activateOwnedEngine(owner: OwnedEngineState): void {
-  const phase = owner.pendingActivation;
-  if (phase === null) return;
-  if (phase === 'restore' && hasRawPluginInstance(owner.extensions.plugins)) {
+  if (owner.pendingActivation === null) return;
+  const { phase, plugins } = owner.pendingActivation;
+  if (phase === 'restore' && hasRawPluginInstance(plugins)) {
     throw new WtProtocolError(
       ErrorCode.InvalidCommand,
       'Cannot reuse raw WtPlugin instances after <Activity> teardown. Pass plugin factories instead.',
     );
   }
-  const pendingFunctions =
-    phase === 'initial' && owner.lastSchema === undefined
-      ? owner.lastOptions?.functions
-      : undefined;
+  const pendingFunctions = pendingInitialFunctions(owner);
   const rollback = pendingFunctions?.length
     ? owner.lastOptions?.engineOptions?.registry?.captureRegistrationRollback?.()
     : undefined;
   try {
     for (const fn of pendingFunctions ?? []) registerAndRecordFunction(owner, owner.engine, fn);
-    attachRestoredPlugins(owner.engine, owner.extensions.plugins);
+    attachRestoredPlugins(owner.engine, plugins);
     owner.pendingRegistry?.commit();
     delete owner.pendingRegistry;
     owner.pendingActivation = null;
@@ -699,7 +715,7 @@ function restoreHiddenEngine(owner: OwnedEngineState): void {
     throw error;
   }
   Object.assign(owner, pair);
-  owner.pendingActivation = 'restore';
+  owner.pendingActivation = { phase: 'restore', plugins: [...owner.extensions.plugins] };
 }
 
 /** One engine per hook. Render and SSR can read the schema before plugins acquire resources. */
@@ -708,10 +724,10 @@ export function useWtEngineLifecycle(
   options?: UseWtEngineOptions,
 ): UseWtEngineResult {
   const [owner] = useState<OwnedEngineState>(() => ({
-    ...createInitialPair(initialSchema, options),
+    ...createInitialPair(options),
     mounted: false,
     visible: false,
-    pendingActivation: 'initial',
+    pendingActivation: null,
     destroyed: false,
     teardownScheduled: false,
     lastSchema: undefined,
@@ -929,7 +945,7 @@ export function useWtEngineLifecycle(
         validation,
         schema,
         normalizedCompileOpts,
-        compileExtensions(compileOpts),
+        compileExtensions(compileOpts, pendingInitialFunctions(owner)),
       );
       owner.lastSchema = schema;
       owner.lastSchemaSignature = serializeSchemaSignature(schema);

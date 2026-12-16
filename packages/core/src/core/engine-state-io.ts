@@ -190,6 +190,7 @@ function assertValidImportedStateStructure(state: unknown): asserts state is Exp
         );
       }
       const seenKeys = new Set<string>();
+      const seenIndices = new Set<number>();
       for (const entry of entries) {
         if (
           !isPlainRecord(entry) ||
@@ -214,6 +215,13 @@ function assertValidImportedStateStructure(state: unknown): asserts state is Exp
             `Duplicate imported rowKey "${entry['key']}" in collection "${collectionPath}"`,
           );
         }
+        if (seenIndices.has(entry['index'])) {
+          throw new WtProtocolError(
+            ErrorCode.InvalidCommand,
+            `Duplicate imported row index ${entry['index']} in collection "${collectionPath}"`,
+          );
+        }
+        seenIndices.add(entry['index']);
         seenKeys.add(entry['key']);
         importedRowKeySequence(entry['key']);
       }

@@ -37,7 +37,7 @@ export type WtPluginInput = WtPlugin | WtPluginFactory;
 export interface CompileOptions {
   /** Explicit schema version stamped onto ExportedEngineState. */
   schemaVersion?: string;
-  /** Allow rules with unresolved identifiers to report evaluation errors at runtime. */
+  /** Defer unresolved calculation, visibility and validation field references to runtime. */
   allowUnresolvedDependencies?: boolean;
 }
 

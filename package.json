@@ -31,10 +31,12 @@
     "@angular/core": "^22.3.0",
     "@angular/forms": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
+    "@arethetypeswrong/cli": "^0.18.6",
     "@tailwindcss/postcss": "^4.3.5",
     "autoprefixer": "^10.7.0",
     "daisyui": "^5.8.3",
     "postcss": "^8.5.34",
+    "publint": "^0.3.25",
     "tailwindcss": "^4.3.5"
   }
 }

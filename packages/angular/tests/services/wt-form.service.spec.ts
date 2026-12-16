@@ -1,5 +1,5 @@
 import '@angular/compiler';
-import { DestroyRef, computed } from '@angular/core';
+import { DestroyRef, computed, signal } from '@angular/core';
 import {
   HiddenValueBehavior,
   InvalidNumericDraftMessage,
@@ -12,6 +12,7 @@ import { WtDraftErrorKind, WtFieldType } from '../../src/constants';
 import { NgWtSchema } from '../../src/schema-transform';
 import { WtEngineService } from '../../src/services/wt-engine.service';
 import { WtFormService, provideWtForm } from '../../src/services/wt-form.service';
+import { WT_TEXT_RESOLVER } from '../../src/services/wt-text-resolver';
 import { createFormScope } from '../helpers/form-scope';
 import { createTestInjector } from '../helpers/test-injector';
 
@@ -66,6 +67,31 @@ describe('WtFormService (Angular Signal Forms)', () => {
       engineService.setDraft('quantity', { text: '1e', message: InvalidNumericDraftMessage });
       expect(hasError()).toBe(false);
       expect(engineService.getValidationStatus()?.ready).toBe(false);
+    } finally {
+      scope.destroy();
+    }
+  });
+
+  it('tracks localized dirty draft errors without creating field selectors on each read', () => {
+    const localized = signal(true);
+    const numericInput = (text: string) => (localized() ? text.replace('−', '-') : text);
+    const scope = createFormScope([{ provide: WT_TEXT_RESOLVER, useValue: { numericInput } }]);
+    const { engineService, formService } = scope;
+    try {
+      formService.createForm({
+        version: '1',
+        fields: { quantity: { type: WtFieldType.Number, value: 2 } },
+      });
+      scope.requireField('quantity')().markAsDirty();
+      engineService.setDraft('quantity', { text: '−', message: InvalidNumericDraftMessage });
+      const selectFieldSlice = vi.spyOn(engineService, 'selectFieldSlice');
+      const errors = computed(() => formService.getErrors('quantity'));
+      expect(errors()).toEqual([]);
+      expect(formService.hasError('quantity')).toBe(false);
+      localized.set(false);
+      expect(errors()[0]?.message).toBe(InvalidNumericDraftMessage);
+      expect(formService.hasError('quantity')).toBe(true);
+      expect(selectFieldSlice).not.toHaveBeenCalled();
     } finally {
       scope.destroy();
     }

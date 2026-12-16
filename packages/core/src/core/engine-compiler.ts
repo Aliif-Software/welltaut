@@ -10,7 +10,6 @@ import {
   executeAppendCollectionItem,
   executeRemoveCollectionItem,
 } from './collection-runtime';
-import { normalizeWildcardPath } from './collection-template';
 import { hasConcreteRowPrecisionOverride, resolveFieldPrecision } from './engine-evaluation';
 import type { EngineLifecycleObserver } from './engine-internal';
 import type { EngineStateBackup } from './engine-state-io';
@@ -25,6 +24,8 @@ import {
   type RemoveItemCommand,
   type ValueNode,
 } from './model';
+import { normalizeToWildcard, rowSegments } from './path';
+import type { SchemaAnalysis, AnalyzedExpression } from './schema-analyzer';
 import {
   canonicalizeItemDependencies,
   cloneCompiledField,
@@ -82,7 +83,7 @@ function notifyLifecycleObservers(
 
 function toConcreteWildcardKey(path: string): string | undefined {
   if (!path.includes('[')) return undefined;
-  const normalized = normalizeWildcardPath(path);
+  const normalized = normalizeToWildcard(path);
   return normalized === path ? undefined : normalized;
 }
 
@@ -120,7 +121,12 @@ function parseAndCollectDependencies(
   expression: string,
   kind: typeof FieldMetadataKey.Rule | typeof FieldMetadataKey.Visibility,
   dependencies: Set<string>,
+  analyzed?: AnalyzedExpression,
 ): { parseResult: Extract<ReturnType<Parser['parse']>, { ok: true }>; rawDeps: string[] } {
+  if (analyzed) {
+    for (const dep of analyzed.dependencies) dependencies.add(dep);
+    return { parseResult: { ok: true, node: analyzed.node }, rawDeps: analyzed.rawDependencies };
+  }
   const parseResult = rt.parser.parse(expression);
   if (!parseResult.ok) {
     throw new WtProtocolError(
@@ -152,7 +158,9 @@ export function compileField(
   field: WtField,
   initializeValue: boolean = true,
   initialValueOverride?: EngineValue,
+  analysis?: SchemaAnalysis,
 ): void {
+  const analyzed = analysis?.fields.get(path);
   const compiled: CompiledField = {
     path,
     field,
@@ -169,6 +177,7 @@ export function compileField(
       field.rule,
       FieldMetadataKey.Rule,
       dependencies,
+      analyzed?.rule,
     );
     compiled.ruleAST = parsed.parseResult;
     compiled.rawRuleDependencies = parsed.rawDeps;
@@ -181,13 +190,14 @@ export function compileField(
       field.visibility.rule,
       FieldMetadataKey.Visibility,
       dependencies,
+      analyzed?.visibility,
     );
     compiled.visibilityAST = parsed.parseResult;
     compiled.rawVisibilityDependencies = parsed.rawDeps;
   }
 
   compiled.dependencies = [...dependencies];
-  if (compiled.dependencies.length > 0) {
+  if (compiled.dependencies.length > 0 && analysis?.graph === undefined) {
     rt.getDependencyGraph().register(path, compiled.dependencies);
   }
 
@@ -257,7 +267,8 @@ export function rebindAfterFieldDeclaration(
   rt: EngineCompilerRuntime,
   declaredPath: string,
 ): string[] {
-  const rowPrefix = declaredPath.match(/^.*?\[(?:0|[1-9]\d*)\]\./)?.[0];
+  const first = rowSegments(declaredPath)[0];
+  const rowPrefix = first && declaredPath.slice(0, first.end + 1);
   return rebindFieldDependencies(
     rt,
     (path) => path !== declaredPath && (rowPrefix === undefined || path.startsWith(rowPrefix)),
@@ -348,7 +359,7 @@ export function applyStructuralUndoOp(rt: EngineCompilerRuntime, op: StructuralU
   if (op.kind === 'append') {
     for (const path of op.addedPaths) {
       dependencyGraph.unregister(path);
-      const wildcardPath = normalizeWildcardPath(path);
+      const wildcardPath = normalizeToWildcard(path);
       dependencyGraph.removeWildcardEdge(wildcardPath, path);
       compiledFields.delete(path);
       delete schema[path];
@@ -385,7 +396,7 @@ export function applyStructuralUndoOp(rt: EngineCompilerRuntime, op: StructuralU
     registerWildcardConcretePath(wildcardConcretePaths, entry.path);
   }
   for (const entry of op.removedEntries) {
-    const wildcardPath = normalizeWildcardPath(entry.path);
+    const wildcardPath = normalizeToWildcard(entry.path);
     dependencyGraph.addWildcardEdge(wildcardPath, entry.path);
     dependencyGraph.wireWildcardEdgesForTarget(entry.path, wildcardConcretePaths);
   }

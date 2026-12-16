@@ -160,6 +160,59 @@ describe('owned React engine lifecycle', () => {
   };
   const initial = { answer: { rule: `${fn.name}()` } };
 
+  it.each([false, true])(
+    'registers functions before a child layout compile and replays them once (child extensions=%s)',
+    (extra) => {
+      const bonus = { ...fn, name: 'BONUS', evaluate: () => 2 };
+      const parentInit = vi.fn();
+      const parentPlugin: WtPluginFactory = () => ({
+        name: 'parent',
+        init: parentInit,
+        onDestroy: vi.fn(),
+      });
+      const init = vi.fn();
+      const plugin: WtPluginFactory = () => ({ name: 'child', init, onDestroy: vi.fn() });
+      function Child({ wt }: { wt: UseWtEngineResult }) {
+        useLayoutEffect(() => {
+          if (extra) {
+            wt.compile(
+              { answer: { rule: 'SEED() + BONUS()' } },
+              { functions: [bonus], plugins: [plugin] },
+            );
+          } else {
+            wt.compile(initial);
+          }
+        }, []);
+        return <output>{String(wt.getValue('answer'))}</output>;
+      }
+      function Parent({ registry }: { registry: FunctionRegistry }) {
+        const wt = useWtEngine(undefined, {
+          functions: [fn],
+          plugins: [parentPlugin],
+          engineOptions: { registry },
+        });
+        return <Child wt={wt} />;
+      }
+
+      const registry = FunctionRegistry.createWithBuiltins();
+      const register = vi.spyOn(registry, 'registerFunction');
+      const view = render(<Parent registry={registry} />);
+      const names = extra ? [fn.name, bonus.name] : [fn.name];
+      expect(register.mock.calls.map(([name]) => name)).toEqual(names);
+      expect(screen.getByRole('status').textContent).toBe(extra ? '9' : '7');
+      expect(parentInit).toHaveBeenCalledOnce();
+      expect(init).toHaveBeenCalledTimes(extra ? 1 : 0);
+
+      const next = FunctionRegistry.createWithBuiltins();
+      const replay = vi.spyOn(next, 'registerFunction');
+      view.rerender(<Parent registry={next} />);
+      expect(replay.mock.calls.map(([name]) => name)).toEqual(names);
+      expect(screen.getByRole('status').textContent).toBe(extra ? '9' : '7');
+      expect(parentInit).toHaveBeenCalledTimes(2);
+      expect(init).toHaveBeenCalledTimes(extra ? 2 : 0);
+    },
+  );
+
   it.each([undefined, initial])(
     'releases plugins and restores an injected registry when registration fails with schema %j',
     (schema) => {
@@ -188,6 +241,41 @@ describe('owned React engine lifecycle', () => {
       expect(result.current.getValue('answer')).toBe(7);
     },
   );
+
+  it('rolls back a child layout compile when the parent plugin fails to activate', () => {
+    const registry = FunctionRegistry.createWithBuiltins();
+    const plugin: WtPluginFactory = () => ({
+      name: 'fails',
+      init() {
+        throw new Error('Parent activation failed');
+      },
+      onDestroy: vi.fn(),
+    });
+    function Child({ wt }: { wt: UseWtEngineResult }) {
+      useLayoutEffect(() => {
+        wt.compile(initial);
+      }, []);
+      return null;
+    }
+    function Parent() {
+      const wt = useWtEngine(undefined, {
+        engineOptions: { registry },
+        functions: [fn],
+        plugins: [plugin],
+      });
+      return <Child wt={wt} />;
+    }
+    expect(() => render(<Parent />)).toThrow('Parent activation failed');
+    expect(registry.isFrozen()).toBe(false);
+    expect(registry.get(fn.name)).toBeUndefined();
+    const { result } = renderHook(() =>
+      useWtEngine(undefined, { engineOptions: { registry }, functions: [fn] }),
+    );
+    expect(registry.isFrozen()).toBe(false);
+    act(() => result.current.compile(initial));
+    expect(registry.isFrozen()).toBe(true);
+    expect(result.current.getValue('answer')).toBe(7);
+  });
 
   it('restores an injected registry after a failed engine replacement', () => {
     const registry = FunctionRegistry.createWithBuiltins();

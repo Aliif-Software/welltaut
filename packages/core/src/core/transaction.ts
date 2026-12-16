@@ -8,7 +8,6 @@ import {
   type ResetMode as ResetModeType,
 } from '../constants';
 import type { NestedCollectionRowBackup } from './collection-runtime';
-import { isDescendantPath } from './collection-template';
 import type { EngineStateBackup } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import {
@@ -21,6 +20,7 @@ import {
   EngineValue,
   WtSchema,
 } from './model';
+import { isDescendantPath } from './path';
 import type { CompiledField } from './visibility-runtime';
 
 export function setOwnProperty<T>(target: Record<string, T>, key: string, value: T): void {

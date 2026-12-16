@@ -20,6 +20,8 @@ out/
 *.d.ts
 *.d.ts.map
 !apps/react/invoice-demo/src/vite-env.d.ts
+!packages/angular/styles.css.d.ts
+!packages/react/styles.css.d.ts
 !packages/welltaut/index.js
 !packages/welltaut/index.d.ts
 !packages/welltaut/adapter.js

@@ -13,88 +13,160 @@ import {
   WtValidation,
   lintSchema,
   renamePath,
+  SchemaTransform,
+  parseCanonicalPath,
+  createCanonicalPath,
   type WtSchema,
 } from '../src';
+import {
+  normalizeToWildcard,
+  parseFieldPath,
+  parseTemplatePath,
+  templateRows,
+  trailingCollection,
+} from '../src/core/path';
 
 describe('scoped field paths', () => {
-  it.each(['rates[USD].amount', 'rates[01].amount', 'rates[0]'])(
-    'leaves %s independent when validating, resetting or renaming rates',
-    (literal) => {
-      const engine = new WtEngine();
-      const validation = new WtValidation(engine);
-      const validations = [{ rule: ValidationRuleName.Required, message: 'Required' }];
-      const rates = { collection: { itemSchema: { amount: { value: 5, validations } } } };
-      const field = { value: 42, validations };
-      engine.compile({ rates, [literal]: field });
-      engine.appendItem('rates', { amount: 11 });
-      engine.dispatch({ type: CommandType.SetValue, path: literal, payload: 99 });
-      expect(validation.validateSubtree('rates').map(({ path }) => path)).toEqual([
-        'rates[0].amount',
-      ]);
-
-      const renamed = renamePath(engine.exportState(), 'rates', 'quotes');
-      engine.dispatch({
-        type: CommandType.Reset,
-        path: 'rates',
-        payload: { scope: ResetScope.Subtree },
-      });
-      expect(engine.exportState().values).toEqual({ 'rates[0].amount': 5, [literal]: 99 });
-      engine.compile({ quotes: rates, [literal]: field });
-      engine.importState(renamed);
-      expect(engine.exportState().values).toEqual({ 'quotes[0].amount': 11, [literal]: 99 });
-      engine.destroy();
-    },
-  );
-
-  it.each([false, true])(
-    'reads an exact indexed name in calculations, visibility and validation (array present %s)',
-    (withArray) => {
-      const schema = {
-        ...(withArray ? { val: { value: [9, 2] }, second: { rule: 'val[1]' } } : {}),
-        'val[0]': { value: 3 },
-        result: { rule: 'val[0] + 1' },
-        note: {
-          value: 'saved',
-          visibility: { rule: 'val[0] > 4', onHide: HiddenValueBehavior.Preserve },
-        },
-        limit: {
-          value: 4,
-          validations: [{ rule: 'value > val[0]', message: 'Exceeded' }],
-        },
-      };
-      const engine = new WtEngine();
-      const validation = new WtValidation(engine);
-      expect(lintSchema(schema).ok).toBe(true);
-      engine.compile(schema);
-      expect(engine.exportState().values.result).toBe(4);
-      expect(engine.getVisibilityError('note')).toBeUndefined();
-      expect(engine.isFieldVisible('note')).toBe(false);
-      expect(validation.validateField('limit').valid).toBe(true);
-      engine.dispatch({ type: CommandType.SetValue, path: 'val[0]', payload: 7 });
-      expect(engine.exportState().values.result).toBe(8);
-      expect(engine.isFieldVisible('note')).toBe(true);
-      expect(validation.validateField('limit').valid).toBe(false);
-      if (withArray) expect(engine.exportState().values.second).toBe(2);
-      engine.destroy();
-    },
-  );
-
-  it('keeps an unset exact path independent of a populated array at its base', () => {
+  it.each([
+    'rates[USD].amount',
+    'rates[01].amount',
+    'rates[0]',
+    'items[*].amount',
+    'items[-1].price',
+    'items[1.5].price',
+    'items[9007199254740992].price',
+    'items[0][1].x',
+    'items[0].matrix[0][1]',
+    '.a',
+    'a.',
+    'a..b',
+    'items[].price',
+    'items[1.price',
+    'items].price',
+    '[1].price',
+    'groups[2].items[0]',
+  ])('rejects invalid declarations and atomic patches at %s', (path) => {
     const engine = new WtEngine();
-    const path = 'val[0]';
-    engine.compile({
-      val: { value: [9, 2] },
-      [path]: {},
-      result: { rule: 'val[0] + val[1]' },
+    engine.compile({ rates: { collection: { itemSchema: { amount: {} } } }, base: { value: 1 } });
+    const before = engine.exportState();
+    const schema = { [path]: { value: 42 } };
+    expect(lintSchema(schema).issues).toContainEqual(
+      expect.objectContaining({ code: SchemaLintCode.InvalidPath, path }),
+    );
+    expect(() => engine.compile(schema)).toThrow(
+      expect.objectContaining({ code: ErrorCode.CompileInvalidMetadata }),
+    );
+    expect(() =>
+      engine.batch((dispatch) => {
+        dispatch({ type: CommandType.SetValue, path: 'base', payload: 2 });
+        dispatch({ type: CommandType.PatchMetadata, path, payload: { value: 42 } });
+      }),
+    ).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+    expect(engine.exportState()).toEqual(before);
+    expect(engine.getSchema()).not.toHaveProperty([path]);
+    engine.destroy();
+  });
+
+  it('rejects embedded indices inside a template instead of inventing an extra row scope', () => {
+    const schema = {
+      rows: { collection: { itemSchema: { 'tax[1].amount': { rule: '$index' } } } },
+    };
+    expect(lintSchema(schema).issues).toContainEqual(
+      expect.objectContaining({
+        code: SchemaLintCode.InvalidPath,
+        path: 'rows[*].tax[1].amount',
+      }),
+    );
+    expect(() => new WtEngine().compile(schema)).toThrow(ErrorCode.CompileInvalidMetadata);
+  });
+
+  it('round trips canonical template paths and rejects invalid spellings before conversion', () => {
+    const transform = new SchemaTransform();
+    const path = 'orders[0].items[*].amount';
+    const parts = ['orders', 0, 'items', '*', 'amount'];
+    expect(createCanonicalPath(parts)).toBe(path);
+    expect(parseCanonicalPath(path)).toEqual(parts);
+    expect(transform.canonicalize('orders.0.items.3.amount')).toBe('orders[0].items[3].amount');
+    for (const invalid of ['items[01].tag', 'a..z', 'a[', 'a[-2]', 'a[9007199254740992]']) {
+      expect(transform.validatePath(invalid)).toBe(false);
+      expect(() => parseCanonicalPath(invalid)).toThrow(
+        expect.objectContaining({ code: ErrorCode.CompileInvalidMetadata }),
+      );
+    }
+    expect(() => transform.canonicalize('items.01.tag')).toThrow();
+    expect(() => createCanonicalPath(['items', -1])).toThrow();
+  });
+
+  it('preserves terminal array subscripts when normalizing collection rows', () => {
+    const concrete = 'items[0].matrix[0][1]';
+    const template = 'items[*].matrix[0][1]';
+    expect(normalizeToWildcard(concrete)).toBe(template);
+    expect(templateRows(template)).toEqual([
+      { collectionPath: 'items', start: 5, end: 8, index: '*' },
+    ]);
+    expect(parseCanonicalPath(template)).toEqual(['items', '*', 'matrix', 0, 1]);
+    expect(createCanonicalPath(['items', 0, 'matrix', 0, 1])).toBe(concrete);
+    expect(new SchemaTransform().canonicalize('items.0.matrix.0.1')).toBe(concrete);
+    expect(parseFieldPath(concrete)).toBeUndefined();
+    expect(trailingCollection(concrete)).toBeUndefined();
+  });
+
+  it.each([
+    'matrix[0][1].field',
+    'matrix[0][01]',
+    'matrix[0][-1]',
+    'matrix[0][9007199254740992]',
+    'matrix[0][*]',
+    'matrix[*][1]',
+    'matrix[0][]',
+    'matrix[0]x[1]',
+  ])('rejects malformed or nonterminal subscript chains in %s', (path) => {
+    expect(parseTemplatePath(path)).toBeUndefined();
+  });
+
+  it('keeps similarly named fields independent of row subtree operations', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const validations = [{ rule: ValidationRuleName.Required, message: 'Required' }];
+    const rates = { collection: { itemSchema: { amount: { value: 5, validations } } } };
+    engine.compile({ rates, ratesUSD: { value: 42, validations } });
+    engine.appendItem('rates', { amount: 11 });
+    engine.dispatch({ type: CommandType.SetValue, path: 'ratesUSD', payload: 99 });
+    expect(validation.validateSubtree('rates').map(({ path }) => path)).toEqual([
+      'rates[0].amount',
+    ]);
+    const renamed = renamePath(engine.exportState(), 'rates', 'quotes');
+    expect(renamed.values).toEqual({ 'quotes[0].amount': 11, ratesUSD: 99 });
+    engine.dispatch({
+      type: CommandType.Reset,
+      path: 'rates',
+      payload: { scope: ResetScope.Subtree },
     });
-    const missing = { code: ErrorCode.EvalUndefinedRuntimeValue, dependencyPath: path };
-    expect(engine.exportState().errors.result).toMatchObject(missing);
-    engine.dispatch({ type: CommandType.SetValue, path, payload: 4 });
-    expect(engine.exportState().values.result).toBe(6);
-    engine.dispatch({ type: CommandType.Delete, path });
-    expect(engine.exportState().errors.result).toMatchObject(missing);
-    engine.dispatch({ type: CommandType.SetValue, path: 'val', payload: [8, 3] });
-    expect(engine.exportState().errors.result).toMatchObject(missing);
+    expect(engine.exportState().values).toEqual({ 'rates[0].amount': 5, ratesUSD: 99 });
+    engine.destroy();
+  });
+
+  it('treats terminal indices as array access in calculations, visibility and validation', () => {
+    const schema = {
+      val: { value: [3, 2] },
+      result: { rule: 'val[0] + val[1]' },
+      note: {
+        value: 'saved',
+        visibility: { rule: 'val[0] > 4', onHide: HiddenValueBehavior.Preserve },
+      },
+      limit: { value: 4, validations: [{ rule: 'value > val[0]', message: 'Exceeded' }] },
+    };
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    expect(lintSchema(schema).ok).toBe(true);
+    engine.compile(schema);
+    expect(engine.exportState().values.result).toBe(5);
+    expect(engine.isFieldVisible('note')).toBe(false);
+    expect(validation.validateField('limit').valid).toBe(true);
+    engine.dispatch({ type: CommandType.SetValue, path: 'val', payload: [7, 2] });
+    expect(engine.exportState().values.result).toBe(9);
+    expect(engine.isFieldVisible('note')).toBe(true);
+    expect(validation.validateField('limit').valid).toBe(false);
     engine.destroy();
   });
 
@@ -169,7 +241,7 @@ describe('scoped field paths', () => {
     engine.destroy();
   });
 
-  it.each(['val[0]', 'tax[01].price'])('keeps %s in the enclosing row scope', (name) => {
+  it.each(['val', 'tax.price'])('keeps %s in the enclosing row scope', (name) => {
     const path = `orders[2].lines[4].${name}`;
     const schema: WtSchema = {
       'orders[2].rate': { value: 3 },
@@ -193,22 +265,25 @@ describe('scoped field paths', () => {
     engine.destroy();
   });
 
-  it.each(['val[0]', 'tax[01].price'])('does not create an index scope for %s', (name) => {
-    const schema = { [name]: { rule: '$index' } };
-    expect(lintSchema(schema).issues).toContainEqual(
-      expect.objectContaining({ code: SchemaLintCode.UndefinedDependency, path: name }),
-    );
+  it('resolves a flat nested collection with an inferred parent', () => {
     const engine = new WtEngine();
-    expect(() => engine.compile(schema)).toThrow(ErrorCode.CompileUndefinedIdentifier);
+    const schema = {
+      'orders[0].items': { collection: { itemSchema: { price: { value: 4 } } } },
+      total: { rule: 'SUM(orders[0].items[*].price)' },
+    };
+    expect(lintSchema(schema).ok).toBe(true);
+    engine.compile(schema);
+    engine.appendItem('orders[0].items');
+    expect(engine.exportState().values.total).toBe(4);
     engine.destroy();
   });
 
-  it('excludes literal padded prices from wildcard totals, precision and dependencies', () => {
+  it('excludes similarly named prices from wildcard totals, precision and dependencies', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);
     const schema: WtSchema = {
       items: { collection: { itemSchema: { price: { value: 2 } } } },
-      'items[01].price': { value: '50', precision: PrecisionMode.Decimal },
+      'itemsLegacy.price': { value: '50', precision: PrecisionMode.Decimal },
       total: { rule: 'SUM(items[*].price) / 2' },
       limit: {
         value: 3,
@@ -220,13 +295,44 @@ describe('scoped field paths', () => {
     );
     engine.compile(schema);
     expect(engine.exportState().values.total).toBe(0);
-    expect(engine.explain('items[01].price').dependents).not.toContain('total');
+    expect(engine.explain('itemsLegacy.price').dependents).not.toContain('total');
     engine.appendItem('items');
     expect(engine.exportState().values.total).toBe(1);
     expect(validation.validateField('limit').valid).toBe(true);
     engine.appendItem('items');
     expect(engine.exportState().values.total).toBe(2);
     expect(validation.validateField('limit').valid).toBe(false);
+    engine.destroy();
+  });
+
+  it('indexes the wildcard result independently of other reads of the same column', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const schema = {
+      rows: { collection: { itemSchema: { price: {}, matrix: {} } } },
+      first: { rule: 'rows[*].price[0]' },
+      secondCell: { rule: 'rows[*].matrix[0][0][1]' },
+      mixed: { rule: 'rows[*].price[0] + SUM(rows[*].price)' },
+      limit: {
+        value: 4,
+        visibility: { rule: 'rows[*].price[0] > 0', onHide: HiddenValueBehavior.Preserve },
+        validations: [{ rule: 'value >= rows[*].price[0]', message: 'Too much' }],
+      },
+    };
+    expect(lintSchema(schema).ok).toBe(true);
+    engine.compile(schema);
+    expect(engine.exportState().errors.first?.code).toBe(ErrorCode.EvalOutOfBounds);
+    engine.appendItem('rows', { price: 2, matrix: [[1, 3]] });
+    engine.appendItem('rows', { price: 5, matrix: [[4, 6]] });
+    expect(engine.exportState().values).toMatchObject({ first: 2, secondCell: 3, mixed: 9 });
+    expect(engine.isFieldVisible('limit')).toBe(true);
+    expect(validation.validateField('limit').valid).toBe(true);
+    engine.removeItem('rows', 0);
+    expect(engine.exportState().values).toMatchObject({ first: 5, secondCell: 6, mixed: 10 });
+    expect(validation.validateField('limit').valid).toBe(false);
+    engine.dispatch({ type: CommandType.SetValue, path: 'rows[1].price', payload: 0 });
+    expect(engine.exportState().values.first).toBe(0);
+    expect(engine.isFieldVisible('limit')).toBe(false);
     engine.destroy();
   });
 

@@ -1,6 +1,6 @@
 import { AstNodeType, ErrorCode } from '../constants';
-import { normalizeWildcardPath, ROW_WILDCARD } from '../core/collection-template';
 import { WtProtocolError } from '../core/errors';
+import { normalizeToWildcard, ROW_WILDCARD, wildcardPatternToRegex } from '../core/path';
 import { ASTNode } from '../parser/ast';
 
 export interface IDependencyGraph {
@@ -13,18 +13,9 @@ export interface IDependencyGraph {
   getDependents(path: string): string[];
 }
 
-/**
- * Compile a wildcard path pattern (including concrete indices such as `groups[0].items[*].total`)
- * into an exact matcher.
- */
-export function wildcardPatternToRegex(wildcardPath: string): RegExp {
-  const escaped = wildcardPath
-    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\\\[\\\*\\\]/g, '\\[(?:0|[1-9]\\d*)\\]');
-  return new RegExp(`^${escaped}$`);
-}
+export { wildcardPatternToRegex };
 
-// Internal access for structural precision checks. Keep the graph's public entry point unchanged.
+// Internal access for precision and template checks. Keep the graph's public entry point unchanged.
 export const INDEXED_DEPENDENCIES = Symbol('indexedDependencies');
 
 export class DependencyGraph implements IDependencyGraph {
@@ -117,7 +108,7 @@ export class DependencyGraph implements IDependencyGraph {
       for (const [wildcardPath, concretePaths] of buckets) {
         if (
           wildcardPath.startsWith(prefix) ||
-          normalizeWildcardPath(wildcardPath).startsWith(prefix)
+          normalizeToWildcard(wildcardPath).startsWith(prefix)
         ) {
           for (const concretePath of concretePaths) {
             this.removeDynamicReverseEdge(concretePath, target);
@@ -198,7 +189,7 @@ export class DependencyGraph implements IDependencyGraph {
     }
 
     if (path.includes('[')) {
-      const normalized = normalizeWildcardPath(path);
+      const normalized = normalizeToWildcard(path);
       if (normalized !== path) {
         const wildcardTargets = this.staticReverseEdges.get(normalized);
         if (wildcardTargets) {
@@ -312,12 +303,11 @@ export class DependencyGraph implements IDependencyGraph {
     target: string,
     wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>,
   ): void {
-    const staticDeps = this.staticEdges.get(target);
-    if (!staticDeps || staticDeps.size === 0) return;
-
-    for (const dep of staticDeps) {
+    const dependencies = this.staticEdges.get(target);
+    if (dependencies === undefined) return;
+    for (const dep of dependencies) {
       if (!dep.includes('[*]')) continue;
-      const normalized = normalizeWildcardPath(dep);
+      const normalized = normalizeToWildcard(dep);
       const concretePaths = wildcardConcretePaths.get(normalized);
       if (!concretePaths || concretePaths.size === 0) continue;
       const matcher = normalized === dep ? null : wildcardPatternToRegex(dep);
@@ -486,7 +476,7 @@ export class DependencyGraph implements IDependencyGraph {
       this.staticReverseEdges.set(dep, targets);
       if (dep.includes('[')) this.indexedDependencies.add(dep);
       if (dep.includes('[*]')) {
-        const normalized = normalizeWildcardPath(dep);
+        const normalized = normalizeToWildcard(dep);
         if (normalized !== dep) {
           let partials = this.partialWildcardKeys.get(normalized);
           if (!partials) {
@@ -508,7 +498,7 @@ export class DependencyGraph implements IDependencyGraph {
       this.staticReverseEdges.delete(dep);
       this.indexedDependencies.delete(dep);
       if (dep.includes('[*]')) {
-        const normalized = normalizeWildcardPath(dep);
+        const normalized = normalizeToWildcard(dep);
         if (normalized !== dep) {
           const partials = this.partialWildcardKeys.get(normalized);
           if (partials) {
@@ -677,6 +667,12 @@ export function extractDependencies(ast: ASTNode): string[] {
         const objPath = getPathFromNode(node.object);
         if (objPath === null) {
           extract(node.object);
+        } else if (objPath.includes(ROW_WILDCARD)) {
+          // Terminal subscripts index the array produced by the wildcard. Bind the
+          // whole column so sparse membership changes also invalidate the result.
+          let column = node.object;
+          while (column.type === AstNodeType.IndexExpression) column = column.object;
+          extract(column);
         } else {
           deps.add(`${objPath}[${node.index}]`);
         }

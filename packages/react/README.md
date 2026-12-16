@@ -90,13 +90,17 @@ export function App() {
 ```
 
 - `<WtForm>` accepts either a flat `WtSchema` or a versioned `AuthoringSchema` (`{ version, fields }`).
+- Declare `price` once in the collection item schema. Use `resolveFieldPath(row.key, 'price')`
+  to bind a row and `SUM(items[*].price)` in a rule. Core checks template expressions
+  before the first row renders.
 - `<WtForm>` requires `onValidSubmit`. Use optional `onInvalidSubmit` to inspect `{ valid, ready, results, errorsByPath, evaluationErrors }` after a failed submit.
 - Both submit callbacks read the latest `snapshot` and `visibility` after history replay, even when a multi-step form has unmounted all its fields.
 - `<WtField>` and `<WtCollection>` automatically consume the nearest `<WtForm>` context (or an explicit `engine` prop).
 - `<WtField>` supports `text`, `number`, `email`, `date`, `checkbox`, `select`, `radio`, `textarea`, and `computed` controls, and renders rule-bearing fields as read-only `<output>` elements automatically.
 - Pass `renderers={{ number: MyNumberInput }}` to `<WtForm>` to override built-in field inputs with your own design-system components.
 - Pass `textResolver` (`WtTextResolver`) to `<WtForm>` (or `<WtField>`) for reactive localized labels, hints, validation messages, and option labels via `WtTextResolverContext` (`useWtTextResolver()`).
-- Import `@welltaut/react/styles.css` for the exported `--wt-*` design tokens. Component code uses those tokens without inline color literals.
+- Use `import '@welltaut/react/styles.css'` in a CSS-aware bundler to load the `--wt-*`
+  tokens. The package includes a TypeScript declaration for this side-effect import.
 - Cleared number inputs commit `null`. Add `COALESCE(field, 0)` in formulas that need a numeric fallback.
 - `<WtForm>` publishes one immutable snapshot per committed transaction through `useSyncExternalStore` without mutating React context internals during render.
 - `<WtNode path="group" />` renders a schema subtree recursively.

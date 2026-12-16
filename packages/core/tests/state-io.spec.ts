@@ -161,9 +161,9 @@ describe('state-io helpers', () => {
     engine.destroy();
   });
 
-  it('patches template and ad-hoc fields under a literal collection sharing its prefix', () => {
+  it('patches template and ad-hoc fields under a dotted collection sharing its prefix', () => {
     const engine = new WtEngine();
-    const collection = 'rates[USD].items';
+    const collection = 'rates.USD.items';
     const price = `${collection}[0].price`;
     const note = `${collection}[0].note`;
     engine.compile({
@@ -181,45 +181,38 @@ describe('state-io helpers', () => {
     });
     expect(engine.getCollectionRows(collection)).toEqual([{ index: 0, key }]);
     expect(engine.getCollectionRows('rates')).toEqual([]);
-    for (const path of ['rates[EUR].items[0].price', 'rates[USD].items[01].note']) {
+    for (const path of ['rates[EUR].items[0].price', 'rates.USD.items[01].note']) {
       expect(() =>
         engine.dispatch({ type: CommandType.PatchMetadata, path, payload: { value: 1 } }),
-      ).toThrow(expect.objectContaining({ code: ErrorCode.CollectionLimitExceeded }));
+      ).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
     }
     engine.removeItem(collection, 0);
     expect(engine.exportState().values).toEqual({});
     engine.destroy();
   });
 
-  it.each([false, true])(
-    'keeps standalone indexed status independent of row keys (declared %s)',
-    (declared) => {
-      const engine = new WtEngine();
-      const validation = new WtValidation(engine);
-      const path = 'items[0]';
-      engine.compile({
-        items: { collection: { itemSchema: { price: { value: 1 } } } },
-        ...(declared ? { [path]: { rule: '1 / 0' } } : {}),
-      });
-      engine.appendItem('items');
-      expect(engine.getCollectionRowKey('items', 0)).toBeDefined();
-      const { issues } = validation.getValidationStatus([path]);
-      expect(issues).toHaveLength(1);
-      expect(issues[0]).toMatchObject({ path, kind: declared ? 'evaluation' : 'unavailable' });
-      expect(issues[0]).not.toHaveProperty('rowKey');
-      engine.destroy();
-    },
-  );
+  it('keeps unavailable standalone indexed status independent of row keys', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ items: { collection: { itemSchema: { price: { value: 1 } } } } });
+    engine.appendItem('items');
+    expect(engine.getCollectionRowKey('items', 0)).toBeDefined();
+    const { issues } = validation.getValidationStatus(['items[0]']);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ path: 'items[0]', kind: 'unavailable' });
+    expect(issues[0]).not.toHaveProperty('rowKey');
+    engine.destroy();
+  });
 
   it.each([false, true])(
-    'removes ad-hoc terminal indices with their parent row (import %s)',
+    'removes ad-hoc dotted fields with their parent row (import %s)',
     (restore) => {
       const engine = new WtEngine();
       const items = { collection: { itemSchema: { price: { value: 1 } } } };
       engine.compile({ orders: { collection: { itemSchema: { items } } } });
       engine.appendItem('orders');
       engine.appendItem('orders[0].items');
-      const path = 'orders[0].items[0]';
+      const path = 'orders[0].items.note';
       engine.dispatch({ type: CommandType.PatchMetadata, path, payload: { value: 'note' } });
       if (restore) engine.importState(engine.exportState());
       expect(engine.exportState().values[path]).toBe('note');
@@ -413,54 +406,38 @@ describe('state-io helpers', () => {
     engine.destroy();
   });
 
-  it('never attributes padded paths to a real row, including after key restoration and removal', () => {
+  it('keeps padded status queries separate from a restored row', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);
-    const path = 'items[01].total';
-    engine.compile({
-      items: { collection: { itemSchema: { price: {} } } },
-      [path]: { rule: '1 / 0' },
-      'items[01].note': {
-        value: '',
-        visibility: { rule: '1 / 0 > 0', onHide: HiddenValueBehavior.Preserve },
-      },
-    });
+    engine.compile({ items: { collection: { itemSchema: { price: {} } } } });
     engine.importState({
       ...engine.exportState(),
       rowKeys: { items: [{ key: 'saved', index: 1 }] },
     });
-    const check = () => {
-      expect(engine.exportState().errors[path]).toBeDefined();
-      expect(engine.exportState().errors[path]).not.toHaveProperty('rowKey');
-      expect(engine.getVisibilityError('items[01].note')).not.toHaveProperty('rowKey');
-      for (const issue of validation.getValidationStatus().issues) {
-        expect(issue).not.toHaveProperty('rowKey');
-        if (issue.kind === 'evaluation') expect(issue.error).not.toHaveProperty('rowKey');
-      }
-    };
-    check();
-    engine.removeItem('items', 1);
-    check();
+    expect(engine.getCollectionRowKey('items', 1)).toBe('saved');
+    const { issues } = validation.getValidationStatus(['items[01].price']);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).not.toHaveProperty('rowKey');
     engine.destroy();
   });
 
-  it('round-trips a declared bracketed field alongside rows of the same collection', () => {
+  it('round-trips a declared dotted field alongside rows of the same collection', () => {
     const engine = new WtEngine();
     engine.compile({
       rates: { collection: { itemSchema: { amount: { value: 0 } } } },
-      'rates[USD].amount': { value: 12.5 },
+      'rates.USD.amount': { value: 12.5 },
     });
     engine.appendItem('rates', { amount: 3 });
     const snapshot = engine.exportState();
-    engine.dispatch({ type: CommandType.SetValue, path: 'rates[USD].amount', payload: 7 });
+    engine.dispatch({ type: CommandType.SetValue, path: 'rates.USD.amount', payload: 7 });
     engine.importState(snapshot);
     expect(engine.exportState()).toEqual(snapshot);
     engine.dispatch({
       type: CommandType.PatchMetadata,
-      path: 'rates[USD].amount',
+      path: 'rates.USD.amount',
       payload: { value: 5 },
     });
-    expect(engine.exportState().values['rates[USD].amount']).toBe(5);
+    expect(engine.exportState().values['rates.USD.amount']).toBe(5);
     expect(engine.getCollectionRows('rates')).toHaveLength(1);
     engine.destroy();
   });
@@ -480,6 +457,28 @@ describe('state-io helpers', () => {
     });
     expect(engine.exportState().values).toEqual({ 'items[3].price': 12 });
     expect(engine.getCollectionRows('items').map(({ index }) => index)).toEqual([3]);
+    engine.destroy();
+  });
+
+  it('rejects two keys for the same row index before changing existing rows', () => {
+    const engine = new WtEngine();
+    engine.compile({ items: { collection: { itemSchema: { price: {} } } } });
+    engine.appendItem('items', { price: 8 });
+    const before = engine.exportState();
+    expect(() =>
+      engine.importState({
+        version: 1,
+        values: {},
+        errors: {},
+        rowKeys: {
+          items: [
+            { key: 'first', index: 2 },
+            { key: 'second', index: 2 },
+          ],
+        },
+      }),
+    ).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+    expect(engine.exportState()).toEqual(before);
     engine.destroy();
   });
 
@@ -518,9 +517,9 @@ describe('state-io helpers', () => {
     const engine = new WtEngine();
     engine.compile({
       items: { collection: { itemSchema: { price: { value: 0 } } } },
-      'items[01].tag': { value: 'label' },
-      'items[0foo].bar': { value: 'text' },
-      'items[0]': { value: 'name' },
+      'items01.tag': { value: 'label' },
+      'items0foo.bar': { value: 'text' },
+      items0: { value: 'name' },
     });
     expect(engine.getCollectionRows('items')).toEqual([]);
     const snapshot = engine.exportState();

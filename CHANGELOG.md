@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes and upgrade notes
 
+- Reserve brackets for canonical row indices in flat declarations. Rename literal
+  keys in schemas and snapshots with `renamePath()` before migration or import.
+  Use nested collections in item schemas. Wildcard declarations, padded indices
+  and terminal indexed keys such as `items[0]` are invalid. In expressions,
+  `items[0]` indexes an array. Canonical path helpers reject malformed input.
+- Compilation now rejects malformed validation expressions, missing visibility
+  and validation dependencies, and cycles in empty collection templates. Use
+  `allowUnresolvedDependencies` in compile and lint for fields declared later.
+  Bare validator names can still be registered after compilation.
+- Compile and lint reject invalid field metadata and defaults, including non-finite
+  numbers, sparse arrays and circular arrays. Each imported collection must have
+  a unique index for each row key.
 - `COUNT` now skips null arguments and null array entries in both precision modes.
   Use `COUNT(items[*])` to count rows, including those with no prices. A terminal
   wildcard returns stable row keys in numeric index order.
@@ -45,6 +57,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Compile and lint detect cycles through sparse siblings and relative aggregates
+  while keeping references to different rows separate. Path helpers preserve
+  chained indices in `items[0].matrix[0][1]`. Indexed reads such as
+  `items[*].price[0]` track the column across edits and row removals.
+- React makes initial functions available when a child compiles in its first layout
+  effect and initializes each plugin once per engine. If activation fails, a
+  caller-supplied registry with rollback support remains reusable. Angular reads localized draft
+  errors without creating a new computed signal on each read.
 - Importing with `applyDefaults: false` leaves missing inputs absent when creating
   rows. Only previously stored values produce deletions for omitted inputs.
 - Decimal `POWER` keeps fractional bases exact past the configured scale when the
@@ -60,8 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   history rebind modes fail before the history owner changes.
 - Undo, redo and React Activity preserve saved overrides without repeating plugin
   writes. Nested collection imports preserve explicit flat parents and the last safe
-  row key. Decimal migration respects bracketed template names. Literal field names
-  take precedence over array indexing and remain independent of collection subtrees.
+  row key. Decimal migration resolves dotted template names and sparse rows.
 - Async checks started by compile listeners survive recompilation. A validator that
   throws the cancellation message still fails its current request.
 - React preserves sparse rows on reveal, disposes initial plugin resources on failure,
@@ -79,18 +98,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MATCH` checks overlapping optional atoms and bounds chains of optional groups and
   alternatives, including inside lookarounds. A bounded cache reuses compiled expressions
   and rejections. Parenthesized optional atoms now follow the same overlap checks
-  as ungrouped atoms.
+  as ungrouped atoms. Multi-character optional groups such as `(px)?` work next
+  to a repeated digit.
 - Compilation rejects blank visibility rules on root fields and collection templates.
 - Defaults, writes, imports and computed arrays normalize negative zero.
 - Nested container patches materialize missing parent rows and siblings while preserving edits.
-- Metadata patches accept template and ad-hoc fields under declared bracketed collection
-  names even when a shorter prefix is also a collection.
-- Legacy Decimal migration preserves declared bracketed names, including nested item
-  templates, and removes undeclared invalid row paths from values, errors and row keys.
-- Import preserves fields such as `rates[USD].amount` alongside the `rates` collection.
-  Only complete canonical indices with a collection name identify rows. Stray wildcard
-  paths no longer trigger collection limit errors or create phantom parents. Import
-  and migration ignore undeclared paths with empty dot segments.
+- Metadata patches, lint and compilation resolve concrete collection roots such as
+  `orders[0].items` even when the parent is inferred. Import and migration ignore
+  malformed snapshot paths before inferring parent rows.
+- React and Angular stylesheet imports have side-effect declarations for strict
+  TypeScript consumers. Package checks cover all four tarballs with `publint`,
+  `attw` and declaration emit under bundler and NodeNext resolution.
 - Import fills missing template fields on partially registered rows and preserves concrete
   metadata patches. Calculations, visibility and validation bind to the restored
   siblings. Dependency cycles roll back the import.

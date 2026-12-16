@@ -2,6 +2,23 @@
 
 This document outlines the technical scope and runtime constraints of the `0.2.0-beta.2` packages.
 
+## Schema keys and validation expressions
+
+- Flat schemas and metadata patches can address `orders[2].items[0].price`. Each row
+  index must be a nonnegative safe integer without leading zeros. A key must end in a
+  field name. Empty path segments, literal brackets, `items[0]` and `items[*].price`
+  cannot declare fields. Array indexing and wildcards remain available in expressions.
+- In a flat `itemSchema`, use `tax.amount` for a nested field. Declare a nested
+  collection with its own `itemSchema` to introduce another row scope.
+- Empty or malformed validation expressions fail compilation, including in unused
+  templates. A bare validator name may be registered later. For field references
+  supplied later by metadata patches, pass `{ allowUnresolvedDependencies: true }`
+  to both `compile()` and `lintSchema()`. Row scope, syntax and cycles are still checked.
+- Defaults must be finite primitives or dense arrays of valid engine values.
+  Circular arrays, missing visibility policies and invalid validation metadata
+  fail at compile time. Each collection in an imported snapshot requires unique
+  row keys and indices.
+
 ## Expression Language
 
 - **Array Indexing:** Rules cannot compute dynamic array indices at runtime (e.g. `items[i].price`). Use wildcard expressions (`items[*].lineTotal`) with aggregate functions (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`) or static indices (`items[0].price`).
@@ -17,6 +34,9 @@ This document outlines the technical scope and runtime constraints of the `0.2.0
 
 ## State Export, Import, and History
 
+- Rename literal bracketed keys in old schemas and saved snapshots before importing or
+  converting legacy Decimal inputs. For example, use `renamePath(state, 'rates[USD].items', 'usdRates.items')`
+  with an unused destination. Import skips malformed paths and cannot infer the intended name.
 - **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
 - **Collection Rehydration:** `importState()` materializes the saved rows, prunes absent rows and preserves sparse indices. Row diagnostics use the saved key of the innermost collection.
 - **Collection Bounds:** `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()` enforce `EngineLimit.MaxCollectionRows` (`100_000`), `MaxTotalCollectionRows` (`100_000`), and `MaxCollectionIndex` (`1_000_000`), throwing `ErrorCode.CollectionLimitExceeded` with rollback. Configure tighter `EngineOptions` bounds on untrusted endpoints.

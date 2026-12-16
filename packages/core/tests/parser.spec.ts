@@ -375,6 +375,13 @@ describe('Parser', () => {
       }
     });
 
+    it.each(['Items[01].amount', 'Items[00]', 'Items[ 02 ]'])(
+      'rejects padded indices in %s',
+      (expression) => {
+        expect(parser.parse(expression).ok).toBe(false);
+      },
+    );
+
     it('should reject negative index', () => {
       const result = parser.parse('Items[-1]');
       expect(result.ok).toBe(false);

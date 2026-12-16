@@ -151,8 +151,8 @@ type FunctionDefinition =
   Each branch allows three variable repetitions with a maximum above one. Alternatives add
   possible paths, sequential groups multiply them and an optional group adds a skip path.
   An optional group with no inner repeats participates in the overlap check as a single
-  parsed atom when possible. A compound group conservatively overlaps every atom. The
-  group accounts for its skip path once.
+  parsed atom when possible. A multi-atom optional group preserves its literal
+  separators and counts its skip path once.
   A branch with more than 256 combinations fails even inside a lookaround. A 256-entry FIFO
   cache reuses the compiled expression or rejection without rescanning the alphabet.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
@@ -184,6 +184,19 @@ interface WtPlugin {
 - When a commit has no value, deletion or error delta, `EngineHistory` checks row identities
   and changed schema declarations. A visibility or validation edit can be reversible even when
   the blackboard stays unchanged. Repeating the same declaration creates no checkpoint.
+- `schema-analyzer.ts` collects field declarations and parses expressions across the root
+  and nested item templates. It then resolves sibling and ancestor references against
+  the complete declaration set. Forward references work regardless of declaration order.
+  Calculation and visibility dependencies form the cycle graph. A relative aggregate
+  such as `SUM(items[*].price)` in `groups[*].total` includes concrete overrides of
+  `groups[*].items[*].price`. Analysis resolves missing template rules at the
+  referenced indices, so a sibling reference stays within its row. Validation
+  dependencies drive invalidation separately. Bare validator names can be registered later.
+- `validateSchemaDefinition()` throws the first protocol error. `lintSchema()` collects
+  all diagnostics and adds usage, purity and precision checks. Both honor
+  `allowUnresolvedDependencies` for late declarations and still enforce scope and syntax.
+  Compilation reuses parsed expressions. The runtime graph contains only materialized
+  fields, so symbolic template nodes stay in analysis. Structural edits still check cycles.
 - `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, `adHocRowPrefixes`, and `schemaVersion` if compilation throws.
 - `WtEngine.registerPlugin()` invokes `plugin.init()` before recording the plugin, and `WtEngine.destroy()` snapshots and clears observers and plugins before invoking teardown callbacks (preventing reentrant recursion) while aborting active transactions and isolating each `plugin.onDestroy()` call with non-throwing logger helpers (`safeLogError` / `safeLogWarn`).
 - Adapters accept `WtPluginInput` (`WtPlugin | WtPluginFactory`). Replacing `engineOptions` on a live engine or restoring after React 19 `<Activity mode="hidden">` teardown requires plugin factories (`() => WtPlugin`) so candidate engines compile losslessly before disposing the prior engine without sharing or reusing destroyed plugin state; raw `WtPlugin` instances fail fast with `ErrorCode.InvalidCommand`. Reusing the exact same custom `engineOptions.blackboard` or `engineOptions.registry` instance across a live `engineOptions` replacement also fails fast with `ErrorCode.InvalidCommand`.
@@ -242,7 +255,7 @@ interface FieldVisibilityRule {
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
-  `schema-linter.ts`. Both expression validation rules and custom JS validators require strict
+  `schema-analyzer.ts`. Both expression validation rules and custom JS validators require strict
   boolean `true` (`=== true`); truthy non-boolean values such as `"false"`, `[false]`, or `1` fail
   validation.
 - `<WtForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
@@ -352,8 +365,9 @@ plugins and deliver the current schema to that set alone.
 - `useWtEngine()` makes the initial schema readable during render and SSR. A
   `WeakSet<WtEngine>` guards initial compilation. Initial plugins acquire resources
   at the first visible layout commit, once under `StrictMode`. With no initial schema,
-  function registration also waits for activation. When a supplied mutable registry
-  supports rollback, a failed activation can undo the registrations.
+  function registration waits for activation or the first child layout compile.
+  Either path defers freezing the supplied registry until activation succeeds.
+  A failed activation rolls back registrations when the registry supports it.
 - Layout cleanup marks a hidden Activity. Insertion effect cleanup marks actual unmount.
   A deferred teardown skips immediate reconnections. A retained owner restores its
   engine and requests a render before layout effects reconnect. Stale compile and
@@ -449,16 +463,17 @@ plugins and deliver the current schema to that set alone.
 - A sparse patch to a declared scalar, group or collection materializes missing fields at each enclosing index.
   Existing fields keep their metadata and current values. New fields receive their template
   defaults, rules and validators in the patch transaction.
-- Legacy Decimal migration checks exact declarations before interpreting brackets as indices.
-  It removes undeclared paths containing wildcard or noncanonical row indices from the copied
-  values, errors and nested row keys. It preserves explicit empty `rowKeys` records.
-  Compilation and import infer rows from complete canonical index segments such as `[0].`.
-  A declared field or collection can contain literal brackets. Import and history check
-  the entire path against declarations and concrete templates before inferring parent rows.
-  Undeclared paths with empty dot segments contribute no rows. Metadata patches check
-  declared prefixes before interpreting a bracket token as a row index. Reconciliation
-  tracks ad-hoc fields only under canonical row prefixes.
-  Import enforces numeric row key and collection limits before modifying the live schema.
+- `core/path.ts` owns field, numeric index and wildcard parsing. Flat declaration paths
+  end in a field. Nested item declarations have no bracket tokens. Template lookups
+  and expressions also admit wildcards. Terminal numeric subscripts read array
+  elements. Normalizing `items[0].matrix[0][1]` yields `items[*].matrix[0][1]`
+  because only an index followed by a dot and field establishes a row owner.
+- Snapshot restoration validates the whole path before inferring rows. Flat collections
+  such as `orders[2].items` can have inferred parents. Decimal migration rejects
+  ambiguous target declarations before filtering malformed snapshot paths. Use
+  `renamePath()` on legacy data first. Explicit empty `rowKeys` records survive migration.
+  Import enforces unique keys and indices within each collection and checks collection
+  limits before modifying the live schema.
   With `applyDefaults: false`, materializing a row compiles its declarations without
   staging default inputs. This keeps reset behavior intact and avoids synthetic deletions
   for missing values.
@@ -495,7 +510,7 @@ plugins and deliver the current schema to that set alone.
   row additions, removals and imports check wildcards and concrete paths without materialized
   rows. Indexed array reads inherit precision from the array field. Downstream validators
   refresh along the execution plan even when an intermediate result remains `null`.
-- `hasConcreteRowPrecisionOverride()` checks concrete rows against every matching ancestor collection template. `normalizeWildcardPath()` is defined once in `engine-evaluation.ts` and reused by `engine-compiler.ts`.
+- `hasConcreteRowPrecisionOverride()` checks concrete rows against every matching ancestor collection template. Both evaluation and compilation use `normalizeToWildcard()` from `core/path.ts`.
 - `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively and
   `ensureDecimalEvaluator()` instantiates `decimalEvaluator` lazily. Rounding diagnostics in
   `lintSchema()` account for Decimal promotion through rule dependencies and collection templates.

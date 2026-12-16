@@ -14,12 +14,16 @@ import {
   InMemoryBlackboard,
   ResetMode,
   ResetScope,
+  SchemaLintCode,
   SchemaTransform,
   TransactionCoordinator,
   applyMigrations,
+  lintSchema,
   type ActionCommand,
+  type EngineValue,
   type IBlackboard,
   type ReadonlyBlackboard,
+  type WtField,
 } from '../src';
 
 function expectProtocolError(fn: () => unknown, code: ErrorCode, messageMatch?: RegExp): void {
@@ -38,6 +42,79 @@ function expectProtocolError(fn: () => unknown, code: ErrorCode, messageMatch?: 
 }
 
 describe('Unified WtProtocolError contract', () => {
+  it('rejects invalid defaults before cloning or replacing the current schema', () => {
+    const engine = new WtEngine();
+    const shared = [1, 2];
+    engine.compile({ stable: { value: [shared, shared] } });
+    const before = engine.exportState();
+    const cyclic: EngineValue[] = [];
+    cyclic.push(cyclic);
+    const sparse: number[] = [];
+    sparse[1] = 2;
+    const inherited: number[] = [];
+    inherited.length = 1;
+    Object.setPrototypeOf(inherited, [1]);
+    for (const value of [Number.POSITIVE_INFINITY, [[Number.NaN]], [sparse], inherited, cyclic]) {
+      const schema = { rows: { collection: { itemSchema: { amount: { value } } } } };
+      expect(lintSchema(schema).issues).toContainEqual(
+        expect.objectContaining({
+          severity: 'error',
+          code: SchemaLintCode.InvalidDefaultValue,
+          path: 'rows[*].amount',
+        }),
+      );
+      expectProtocolError(() => engine.compile(schema), ErrorCode.CompileInvalidMetadata);
+      expectProtocolError(
+        () => engine.compile({ amount: { value } }),
+        ErrorCode.CompileInvalidMetadata,
+      );
+      expectProtocolError(
+        () => engine.dispatch({ type: CommandType.SetValue, path: 'stable', payload: value }),
+        ErrorCode.InvalidCommand,
+      );
+      expect(engine.exportState()).toEqual(before);
+    }
+    engine.destroy();
+  });
+
+  it.each([
+    [null, SchemaLintCode.InvalidFieldMetadata],
+    [{ group: 'false' }, SchemaLintCode.InvalidGroupField],
+    [{ collection: {} }, SchemaLintCode.InvalidCollectionField],
+    [{ validations: 'invalid' }, SchemaLintCode.InvalidFieldMetadata],
+    [{ validations: [null] }, SchemaLintCode.InvalidFieldMetadata],
+    [
+      { validations: [{ rule: 'true', message: 'test', severity: 'silent' }] },
+      SchemaLintCode.InvalidFieldMetadata,
+    ],
+  ])('reports malformed schema metadata %j as a protocol error', (metadata, code) => {
+    const schema = { x: metadata as unknown as WtField };
+    expect(lintSchema(schema).issues).toContainEqual(
+      expect.objectContaining({ severity: 'error', code, path: 'x' }),
+    );
+    expectProtocolError(() => new WtEngine().compile(schema), ErrorCode.CompileInvalidMetadata);
+  });
+
+  it.each([
+    [{ precision: 'SCIENTIFIC' }, SchemaLintCode.InvalidPrecision],
+    [{ visibility: { rule: 'false' } }, SchemaLintCode.InvalidVisibilityBehavior],
+    [{ visibility: { rule: 'true', onHide: 'bogus' } }, SchemaLintCode.InvalidVisibilityBehavior],
+    [{ visibility: null }, SchemaLintCode.InvalidVisibilityBehavior],
+  ])('checks metadata %o during lint, compile and patch', (metadata, code) => {
+    const engine = new WtEngine();
+    engine.compile({ a: {} });
+    const schema = { a: metadata as unknown as WtField };
+    expect(lintSchema(schema).issues).toContainEqual(
+      expect.objectContaining({ severity: 'error', code, path: 'a' }),
+    );
+    expectProtocolError(() => engine.compile(schema), ErrorCode.CompileInvalidMetadata);
+    expectProtocolError(
+      () => engine.dispatch({ type: CommandType.PatchMetadata, path: 'a', payload: schema.a }),
+      ErrorCode.CompileInvalidMetadata,
+    );
+    engine.destroy();
+  });
+
   it('throws EngineNotCompiled across uncompiled engine and history operations', () => {
     const engine = new WtEngine();
     const history = new EngineHistory(engine);

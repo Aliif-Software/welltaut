@@ -3,6 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { SchemaTransform } from '../src/schema/schema-transform';
 
 describe('SchemaTransform nested collection fields', () => {
+  it('rejects an empty authoring group before flattening can lose its scope', () => {
+    expect(() =>
+      new SchemaTransform().transform({
+        version: '1.0',
+        fields: { '': { type: 'object', fields: { amount: { type: 'number' } } } },
+      }),
+    ).toThrow(/keys cannot be empty/);
+  });
+
   it('reports the disallowed characters in an authoring key', () => {
     expect(() =>
       new SchemaTransform().transform({

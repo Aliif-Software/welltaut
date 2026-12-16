@@ -98,6 +98,8 @@ interface DraftSignals {
   readonly resetVersion: WritableSignal<number>;
 }
 
+export const READ_FIELD_DRAFT = Symbol.for('welltaut.angular.readFieldDraft.v1');
+
 const EMPTY_SCHEMA: Readonly<WtSchema> = Object.freeze({});
 const EMPTY_STATE: Readonly<Record<string, unknown>> = Object.freeze({});
 
@@ -747,6 +749,12 @@ export class WtEngineService implements OnDestroy {
 
   public setDraft(path: string, draft: FieldDraft | undefined): void {
     this.validation?.setDraft(path, draft);
+  }
+
+  /** Track draft edits directly in the caller's reactive context. */
+  [READ_FIELD_DRAFT](path: string): FieldDraft | undefined {
+    this.getDraftSignals(path).textVersion();
+    return this.validation?.getFieldSlice(path).draft;
   }
 
   /** Used by the numeric editor to discard local formatting on committed resets. */

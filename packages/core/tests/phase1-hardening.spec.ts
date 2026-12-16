@@ -148,6 +148,26 @@ describe('Phase 1 hardening: graph & transaction integrity', () => {
     engine.destroy();
   });
 
+  it.each([
+    [String.raw`^\d+(px)?$`, '12px', '12'],
+    [String.raw`^\d+(\.00)?$`, '25.00', '25'],
+    [String.raw`^\d+(-\d{4})?$`, '12345-6789', '12345'],
+    [String.raw`^(pre)?\w+$`, 'prefix', 'fix'],
+    [String.raw`^(\+1 )?\d+$`, '+1 2125550198', '2125550198'],
+    [String.raw`^\w+(@example\.com)?$`, 'name@example.com', 'name'],
+  ])('allows an optional prefix or suffix in %s', (pattern, included, omitted) => {
+    const engine = new WtEngine();
+    engine.compile({
+      input: { value: included },
+      pattern: { value: pattern },
+      matched: { rule: 'MATCH(input, pattern)' },
+    });
+    expect(engine.exportState().values.matched).toBe(true);
+    engine.dispatch({ type: CommandType.SetValue, path: 'input', payload: omitted });
+    expect(engine.exportState().values.matched).toBe(true);
+    engine.destroy();
+  });
+
   it('reuses the checked pattern and its disjoint class scan across input edits', () => {
     const engine = new WtEngine();
     const pattern = String.raw`^[A-Q]{1,3}\d{1,4}$`;
@@ -194,6 +214,9 @@ describe('Phase 1 hardening: graph & transaction integrity', () => {
     '(ab)?'.repeat(9) + '!',
     '(a)?a+',
     'a+(a)?',
+    String.raw`^(\d)?\d+$`,
+    String.raw`^\d+([0-9])?$`,
+    'a+(bc)?a+',
     'a+(?:[a-z]){0,1}',
     '(?:a)??a+',
     '.*x(x)?(x)?(x)?(x)?(x)?(x)?(x)?y',

@@ -1,6 +1,5 @@
 import { AstNodeType, ErrorCode, RoundingMode } from '../constants';
 import { countValues, createElementIterationScope, isBuiltinEvaluator } from '../core/builtins';
-import { compareWildcardPaths } from '../core/collection-template';
 import {
   ArityKind,
   FunctionMode,
@@ -13,6 +12,7 @@ import {
   type IFunctionRegistryView,
   type ValueNode,
 } from '../core/model';
+import { compareWildcardPaths } from '../core/path';
 import { createEvalRuntimeContext } from '../core/runtime-clock';
 import { cloneValue } from '../core/transaction';
 import { wildcardPatternToRegex } from '../graph/dependency-graph';

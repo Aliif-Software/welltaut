@@ -16,6 +16,23 @@ function getDependencyGraph(engine: WtEngine): DependencyGraph {
 }
 
 describe('nested collections', () => {
+  it('rejects a cycle through a relative aggregate and a concrete nested price before append', () => {
+    const itemSchema = {
+      items: { collection: { itemSchema: { price: { value: 1 } } } },
+      total: { rule: 'SUM(items[*].price)' },
+    };
+    const schema = {
+      groups: { collection: { itemSchema } },
+      'groups[0].items[0].price': { rule: 'groups[0].total + 1' },
+    };
+    const engine = new WtEngine();
+    expect(() => engine.compile(schema)).toThrow(
+      expect.objectContaining({ code: ErrorCode.CompileCycleDetected }),
+    );
+    engine.compile({ ...schema, 'groups[0].total': { value: 2 } });
+    engine.destroy();
+  });
+
   it.each([PrecisionMode.Standard, PrecisionMode.Decimal])(
     'counts rows separately from non-null values in %s mode',
     (precision) => {
@@ -23,11 +40,11 @@ describe('nested collections', () => {
       const count = (n: number) => (precision === PrecisionMode.Decimal ? String(n) : n);
       engine.compile({
         items: { collection: { itemSchema: { price: { value: null } } } },
-        'items[0]': { value: 'literal' },
+        extra: { value: ['literal'] },
         rows: { rule: 'COUNT(items[*])', precision },
         priced: { rule: 'COUNT(items[*].price)', precision },
         scalar: { rule: 'COUNT(null, 1)', precision },
-        both: { rule: 'COUNT(items[*], items[0])', precision },
+        both: { rule: 'COUNT(items[*], extra[0])', precision },
       });
       engine.appendItem('items', { price: 0 });
       engine.appendItem('items');

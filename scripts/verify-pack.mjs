@@ -339,6 +339,8 @@ const consumerTsSource = [
   "import { SchemaTransform, type NgWtSchema } from '@welltaut/angular';",
   "import { SchemaTransform as SubpathSchemaTransform } from '@welltaut/angular/schema-transform';",
   "import { WtEngineService, WtFormService, provideWtForm } from '@welltaut/angular/runtime';",
+  "import '@welltaut/react/styles.css';",
+  "import '@welltaut/angular/styles.css';",
   '',
   "type AssertNoSet = 'set' extends keyof ReadonlyBlackboard ? never : true;",
   "type AssertEngineReadonly = 'set' extends keyof ReturnType<WtEngine['getBlackboard']> ? never : true;",
@@ -406,6 +408,17 @@ function checkIsolatedConsumerInstall() {
   delete cleanEnv.NODE_PATH;
   try {
     const tarballs = packageDirs.map((relPkgDir) => packWorkspacePackage(relPkgDir, tempDir));
+    // Check exactly what will be installed, including pnpm's rewritten workspace dependencies.
+    const binDir = path.join(rootDir, 'node_modules', '.bin');
+    for (const tarball of tarballs) {
+      const options = { cwd: rootDir, env: cleanEnv, stdio: 'inherit' };
+      execFileSync(
+        path.join(binDir, 'publint'),
+        [tarball, '--strict', '--level', 'warning'],
+        options,
+      );
+      execFileSync(path.join(binDir, 'attw'), [tarball, '--profile', 'strict'], options);
+    }
     fs.writeFileSync(
       path.join(tempDir, 'package.json'),
       JSON.stringify({ name: 'wt-isolated-consumer', version: '0.0.0', private: true }, null, 2),
@@ -432,79 +445,71 @@ function checkIsolatedConsumerInstall() {
       { cwd: tempDir, stdio: 'pipe', env: cleanEnv },
     );
 
-    for (const pkgName of ['core', 'react', 'angular']) {
-      const installedPath = path.join(tempDir, 'node_modules', '@welltaut', pkgName);
+    for (const name of ['@welltaut/core', '@welltaut/react', '@welltaut/angular', 'welltaut']) {
+      const installedPath = path.join(tempDir, 'node_modules', name);
       if (fs.lstatSync(installedPath).isSymbolicLink()) {
-        throw new Error(`[verify-pack] Unexpected symlink for @welltaut/${pkgName}`);
+        throw new Error(`[verify-pack] Unexpected symlink for ${name}`);
+      }
+      checkPackageTargets(installedPath);
+      // Package builds exclude sources and disable declaration maps in both formats.
+      for (const file of fs.readdirSync(installedPath, { recursive: true })) {
+        if (/^node_modules[\\/]/.test(file)) continue;
+        if (/\.d\.[cm]?ts\.map$/.test(file)) {
+          throw new Error(`[verify-pack] ${name} ships an unexpected declaration map: ${file}`);
+        }
+        if (/\.d\.[cm]?ts$/.test(file)) {
+          const declaration = fs.readFileSync(path.join(installedPath, file), 'utf8');
+          if (/^\s*\/\/[#@]\s*sourceMappingURL=/m.test(declaration)) {
+            throw new Error(
+              `[verify-pack] ${name} ships a dangling declaration map reference: ${file}`,
+            );
+          }
+        }
       }
     }
-    const unscopedInstalledPath = path.join(tempDir, 'node_modules', 'welltaut');
-    if (fs.lstatSync(unscopedInstalledPath).isSymbolicLink()) {
-      throw new Error('[verify-pack] Unexpected symlink for welltaut');
-    }
 
-    // Type-check strictly against tempDir/node_modules with zero workspace path aliases.
-    const consumerEntryPath = path.join(tempDir, 'consumer-check.ts');
-    const consumerTsConfigPath = path.join(tempDir, 'tsconfig.json');
-    fs.writeFileSync(consumerEntryPath, consumerTsSource, 'utf8');
-    fs.writeFileSync(
-      consumerTsConfigPath,
-      JSON.stringify(
-        {
+    // Force declaration emit in each resolution mode so leaked private types fail the build.
+    const tscBin = path.join(tempDir, 'node_modules', 'typescript', 'bin', 'tsc');
+    for (const [resolution, module, extensions] of [
+      ['bundler', 'ESNext', ['ts']],
+      ['NodeNext', 'NodeNext', ['mts', 'cts']],
+    ]) {
+      const files = extensions.map((ext) => 'consumer-check.' + ext);
+      for (const file of files) fs.writeFileSync(path.join(tempDir, file), consumerTsSource);
+      const config = path.join(tempDir, 'tsconfig.' + resolution + '.json');
+      const outDir = resolution + '-types';
+      fs.writeFileSync(
+        config,
+        JSON.stringify({
           compilerOptions: {
             target: 'ES2022',
-            module: 'ESNext',
-            moduleResolution: 'bundler',
+            module,
+            moduleResolution: resolution,
             jsx: 'react-jsx',
             strict: true,
             skipLibCheck: false,
-            noEmit: true,
-          },
-          include: ['consumer-check.ts'],
-        },
-        null,
-        2,
-      ),
-      'utf8',
-    );
-    const tscBin = path.join(tempDir, 'node_modules', 'typescript', 'bin', 'tsc');
-    execFileSync('node', [tscBin, '-p', consumerTsConfigPath, '--noEmit'], {
-      cwd: tempDir,
-      stdio: 'pipe',
-      env: cleanEnv,
-    });
-
-    // Also type-check under strict NodeNext ESM with declaration emit to catch FalseCJS and TS2883.
-    const nodeNextEntryPath = path.join(tempDir, 'consumer-nodenext.mts');
-    const nodeNextTsConfigPath = path.join(tempDir, 'tsconfig.nodenext.json');
-    fs.writeFileSync(nodeNextEntryPath, consumerTsSource, 'utf8');
-    fs.writeFileSync(
-      nodeNextTsConfigPath,
-      JSON.stringify(
-        {
-          compilerOptions: {
-            target: 'ES2022',
-            module: 'NodeNext',
-            moduleResolution: 'NodeNext',
-            jsx: 'react-jsx',
-            strict: true,
+            noUncheckedSideEffectImports: true,
             declaration: true,
             emitDeclarationOnly: true,
-            outDir: 'nodenext-types',
-            skipLibCheck: false,
+            outDir,
           },
-          include: ['consumer-nodenext.mts'],
-        },
-        null,
-        2,
-      ),
-      'utf8',
-    );
-    execFileSync('node', [tscBin, '-p', nodeNextTsConfigPath], {
-      cwd: tempDir,
-      stdio: 'pipe',
-      env: cleanEnv,
-    });
+          files,
+        }),
+      );
+      execFileSync(process.execPath, [tscBin, '-p', config], {
+        cwd: tempDir,
+        stdio: 'inherit',
+        env: cleanEnv,
+      });
+      for (const ext of extensions) {
+        assertFileExists(
+          resolution,
+          'declaration',
+          'consumer-check.d.' + ext,
+          path.join(tempDir, outDir),
+        );
+      }
+    }
 
     // Run ESM smoke strictly inside tempDir with zero NODE_PATH fallback.
     const esmScriptPath = path.join(tempDir, 'smoke-esm.mjs');
@@ -534,45 +539,48 @@ function checkIsolatedConsumerInstall() {
   }
 }
 
+function checkPackageTargets(pkgDir) {
+  const pkgJsonPath = path.join(pkgDir, 'package.json');
+  const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
+
+  if (pkg.repository?.url !== expectedRepositoryUrl) {
+    throw new Error(
+      `[verify-pack] ${pkg.name}: repository.url must be "${expectedRepositoryUrl}" for npm provenance`,
+    );
+  }
+
+  if (pkg.main) assertFileExists(pkg.name, 'main', pkg.main, pkgDir);
+  if (pkg.module) assertFileExists(pkg.name, 'module', pkg.module, pkgDir);
+  if (pkg.types) assertFileExists(pkg.name, 'types', pkg.types, pkgDir);
+
+  if (pkg.exports?.['./package.json'] !== './package.json') {
+    throw new Error(
+      `[verify-pack] ${pkg.name}: exports["./package.json"] must be "./package.json"`,
+    );
+  }
+
+  const verifyExportTarget = (label, target) => {
+    if (typeof target === 'string') {
+      assertFileExists(pkg.name, label, target, pkgDir);
+      return;
+    }
+    if (target && typeof target === 'object') {
+      for (const [condition, condTarget] of Object.entries(target)) {
+        verifyExportTarget(`${label}.${condition}`, condTarget);
+      }
+    }
+  };
+
+  if (pkg.exports && typeof pkg.exports === 'object') {
+    for (const [subpath, target] of Object.entries(pkg.exports)) {
+      verifyExportTarget(`exports["${subpath}"]`, target);
+    }
+  }
+}
+
 async function main() {
   for (const relPkgDir of packageDirs) {
-    const pkgDir = path.resolve(rootDir, relPkgDir);
-    const pkgJsonPath = path.join(pkgDir, 'package.json');
-    const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
-
-    if (pkg.repository?.url !== expectedRepositoryUrl) {
-      throw new Error(
-        `[verify-pack] ${pkg.name}: repository.url must be "${expectedRepositoryUrl}" for npm provenance`,
-      );
-    }
-
-    if (pkg.main) assertFileExists(pkg.name, 'main', pkg.main, pkgDir);
-    if (pkg.module) assertFileExists(pkg.name, 'module', pkg.module, pkgDir);
-    if (pkg.types) assertFileExists(pkg.name, 'types', pkg.types, pkgDir);
-
-    if (pkg.exports?.['./package.json'] !== './package.json') {
-      throw new Error(
-        `[verify-pack] ${pkg.name}: exports["./package.json"] must be "./package.json"`,
-      );
-    }
-
-    const verifyExportTarget = (label, target) => {
-      if (typeof target === 'string') {
-        assertFileExists(pkg.name, label, target, pkgDir);
-        return;
-      }
-      if (target && typeof target === 'object') {
-        for (const [condition, condTarget] of Object.entries(target)) {
-          verifyExportTarget(`${label}.${condition}`, condTarget);
-        }
-      }
-    };
-
-    if (pkg.exports && typeof pkg.exports === 'object') {
-      for (const [subpath, target] of Object.entries(pkg.exports)) {
-        verifyExportTarget(`exports["${subpath}"]`, target);
-      }
-    }
+    checkPackageTargets(path.resolve(rootDir, relPkgDir));
   }
 
   // React styles are self-contained and exported for isolated consumers.
@@ -789,7 +797,7 @@ async function main() {
   checkIsolatedConsumerInstall();
 
   console.log(
-    '[verify-pack] All package exports, CJS/ESM smoke, and isolated consumer checks passed.',
+    '[verify-pack] All tarball lint, export, CJS/ESM smoke and isolated consumer checks passed.',
   );
 }
 

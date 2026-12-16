@@ -23,6 +23,10 @@ runtime guards enabled:
   `ParserOptions.maxDepth` only for trusted schemas.
 - **Expression size and schema size:** Validate maximum expression byte length and field count at
   your application boundary before passing untrusted schemas to `compile()` or `lintSchema()`.
+- Include nested item schemas in those limits. Core checks collection templates even when
+  a collection has no rows. It rejects `__proto__` path segments and ambiguous bracketed
+  field names. Keep `allowUnresolvedDependencies` disabled unless you deliberately supply
+  missing fields later.
 - **Bounded loops and re-entrancy:** `WtEngine` caps plugin derivation passes
   (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
