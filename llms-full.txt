@@ -1164,7 +1164,9 @@ only in a preview are provisional. Keep them out of persistent ID maps.
 - A returned promise or thenable causes a synchronous `ErrorCode.InvalidCommand`.
   Core observes its rejection. It cannot cancel external work started by the
   callback. Keep the projection free of side effects. Writes through the same
-  engine are blocked during projection.
+  engine are blocked during projection. Adding or removing a listener with
+  `subscribe()`, `subscribeToCompiles()` or their unsubscribe callbacks throws
+  `ErrorCode.InvalidCommand` and leaves existing subscriptions intact.
 - In React, use `wt.engine.withPreview(commands, project)`. In Angular, call
   `WtEngineService.withPreview(commands, project)`. Neither publishes UI state.
   The method is always present on `WtEngine` and optional on `IExecutionEngine`
@@ -2574,7 +2576,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `WtEngine.withPreview(commands, project)` reads staged totals, unchanged values
   and collection rows before rollback. The read-only view expires when the
-  synchronous callback ends. Angular exposes the method on `WtEngineService`.
+  synchronous callback ends. Projections cannot add or remove engine listeners.
+  Angular exposes the method on `WtEngineService`.
   React callers use `wt.engine.withPreview()`.
 - Node 22 support starts at 22.12.0 for Core, `welltaut` and React, and at
   22.22.3 for Angular. CI tests packed ESM and CommonJS consumers on Node 22.

@@ -183,7 +183,9 @@ only in a preview are provisional. Keep them out of persistent ID maps.
 - A returned promise or thenable causes a synchronous `ErrorCode.InvalidCommand`.
   Core observes its rejection. It cannot cancel external work started by the
   callback. Keep the projection free of side effects. Writes through the same
-  engine are blocked during projection.
+  engine are blocked during projection. Adding or removing a listener with
+  `subscribe()`, `subscribeToCompiles()` or their unsubscribe callbacks throws
+  `ErrorCode.InvalidCommand` and leaves existing subscriptions intact.
 - In React, use `wt.engine.withPreview(commands, project)`. In Angular, call
   `WtEngineService.withPreview(commands, project)`. Neither publishes UI state.
   The method is always present on `WtEngine` and optional on `IExecutionEngine`

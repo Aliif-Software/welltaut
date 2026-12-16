@@ -358,6 +358,29 @@ describe('WtEngine.withPreview()', () => {
     engine.destroy();
   });
 
+  it.each(['subscribe', 'subscribeToCompiles'] as const)(
+    'preserves the %s listener when a projection calls its unsubscribe callback',
+    (method) => {
+      const engine = new WtEngine();
+      engine.compile(schema);
+      const listener = vi.fn();
+      const unsubscribe = engine[method](listener);
+      const notify =
+        method === 'subscribe' ? () => engine.execute([append]) : () => engine.compile(schema);
+
+      expect(() => engine.withPreview([], () => unsubscribe())).toThrow(
+        expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+      );
+      expect(listener).not.toHaveBeenCalled();
+      notify();
+      expect(listener).toHaveBeenCalledOnce();
+      unsubscribe();
+      notify();
+      expect(listener).toHaveBeenCalledOnce();
+      engine.destroy();
+    },
+  );
+
   it('rejects async results in the type signature and observes rejected continuations', async () => {
     type Project<Result> = Parameters<typeof WtEngine.prototype.withPreview<Result>>[1];
     expectTypeOf<Project<Promise<number>>>().returns.toBeNever();

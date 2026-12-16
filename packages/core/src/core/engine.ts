@@ -362,12 +362,19 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
   subscribe(listener: (cs: ChangeSet) => void): () => void {
     this.transactions.assertWritable();
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return () => {
+      this.transactions.assertWritable();
+      return this.listeners.delete(listener);
+    };
   }
 
   subscribeToCompiles(listener: () => void): () => void {
     this.transactions.assertWritable();
-    return this.events.subscribeToCompiles(listener);
+    const unsubscribe = this.events.subscribeToCompiles(listener);
+    return () => {
+      this.transactions.assertWritable();
+      return unsubscribe();
+    };
   }
 
   registerPlugin(plugin: WtPlugin): void {

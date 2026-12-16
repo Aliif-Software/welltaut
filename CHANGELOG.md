@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `WtEngine.withPreview(commands, project)` reads staged totals, unchanged values
   and collection rows before rollback. The read-only view expires when the
-  synchronous callback ends. Angular exposes the method on `WtEngineService`.
+  synchronous callback ends. Projections cannot add or remove engine listeners.
+  Angular exposes the method on `WtEngineService`.
   React callers use `wt.engine.withPreview()`.
 - Node 22 support starts at 22.12.0 for Core, `welltaut` and React, and at
   22.22.3 for Angular. CI tests packed ESM and CommonJS consumers on Node 22.
