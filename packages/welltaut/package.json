@@ -18,13 +18,32 @@
         "default": "./index.js"
       }
     },
+    "./adapter": {
+      "import": {
+        "types": "./adapter.d.mts",
+        "default": "./adapter.mjs"
+      },
+      "require": {
+        "types": "./adapter.d.ts",
+        "default": "./adapter.js"
+      }
+    },
     "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "adapter": ["adapter.d.ts"]
+    }
   },
   "files": [
     "index.js",
     "index.mjs",
     "index.d.ts",
     "index.d.mts",
+    "adapter.js",
+    "adapter.mjs",
+    "adapter.d.ts",
+    "adapter.d.mts",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

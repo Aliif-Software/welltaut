@@ -634,4 +634,44 @@ describe('WtFormService (Angular Signal Forms)', () => {
     expect(scope.formService.valid()).toBe(false);
     expect(scope.formService.invalid()).toBe(false);
   });
+
+  it('tracks collection field availability reactively in getField/hasField and syncs flat WtSchema edits', () => {
+    const scope = createFormScope();
+    scope.formService.createForm({
+      version: '1.0',
+      fields: {
+        items: {
+          type: WtFieldType.Collection,
+          collection: {
+            itemSchema: {
+              version: '1.0',
+              fields: {
+                qty: { type: WtFieldType.Number, value: 2 },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const hasFirstRowQty = computed(() => scope.formService.hasField('items[0].qty'));
+    expect(hasFirstRowQty()).toBe(false);
+
+    scope.engineService.appendItem('items', { qty: 5 });
+    expect(hasFirstRowQty()).toBe(true);
+
+    scope.engineService.removeItem('items', 0);
+    expect(hasFirstRowQty()).toBe(false);
+
+    // Recompiling directly with a flat WtSchema clears uiSchema; subsequent engine edits must still sync.
+    scope.engineService.compile({
+      amount: { value: 10 },
+      total: { rule: 'amount * 2' },
+    });
+    expect(scope.formService.value()['amount']).toBe(10);
+
+    scope.engineService.setValue('amount', 25);
+    expect(scope.formService.value()['amount']).toBe(25);
+    expect(scope.engineService.getValue('total')).toBe(50);
+  });
 });

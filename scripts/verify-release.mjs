@@ -240,6 +240,10 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
         'package/index.mjs',
         'package/index.d.ts',
         'package/index.d.mts',
+        'package/adapter.js',
+        'package/adapter.mjs',
+        'package/adapter.d.ts',
+        'package/adapter.d.mts',
       ]) {
         if (!packedEntries.includes(entry)) {
           errors.push(`${pkgName}: packed tarball is missing "${entry}"`);

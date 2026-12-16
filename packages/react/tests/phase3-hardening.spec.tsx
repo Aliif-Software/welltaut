@@ -1106,6 +1106,93 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     }
   });
 
+  describe('failed imperative compile', () => {
+    function expectInvalidCompile(
+      api: UseWtEngineResult,
+      options: Omit<UseWtEngineOptions, 'engineOptions'>,
+    ) {
+      expect(() => act(() => api.compile({ broken: { rule: '1 +' } }, options))).toThrow(
+        expect.objectContaining({ code: ErrorCode.CompileInvalidSyntax }),
+      );
+    }
+
+    it('preserves the built-in required validator without publishing temporary results', () => {
+      const schema = {
+        code: {
+          value: '',
+          validations: [{ rule: ValidationRuleName.Required, message: 'Required' }],
+        },
+      };
+      const { result } = renderHook(() => useWtEngine(schema));
+      const { validation } = result.current;
+      expect(validation.validateField('code').valid).toBe(false);
+      const onResults = vi.fn();
+      const onStatus = vi.fn();
+      const stopResults = validation.subscribeToValidations(onResults);
+      const stopStatus = validation.subscribeToValidationStatus(onStatus);
+
+      expectInvalidCompile(result.current, {
+        validators: { [ValidationRuleName.Required]: () => true },
+      });
+
+      stopResults();
+      stopStatus();
+      expect.soft(onResults).not.toHaveBeenCalled();
+      expect.soft(onStatus).not.toHaveBeenCalled();
+      expect(result.current.validation.validateField('code').valid).toBe(false);
+    });
+
+    it('discards a new validator', () => {
+      const { result } = renderHook(() => useWtEngine());
+      const name = 'transient';
+      expectInvalidCompile(result.current, { validators: { [name]: () => true } });
+      expect(result.current.validation.hasValidator(name)).toBe(false);
+    });
+
+    it('disposes the plugin once on failure and skips it on retry', async () => {
+      const { result, unmount } = renderHook(() => useWtEngine());
+      const init = vi.fn();
+      const onCompile = vi.fn();
+      const onDestroy = vi.fn();
+      const plugin: WtPluginFactory = () => ({ name: 'transient', init, onCompile, onDestroy });
+
+      expectInvalidCompile(result.current, { plugins: [plugin] });
+      expect(init).toHaveBeenCalledTimes(1);
+      expect.soft(onDestroy).toHaveBeenCalledTimes(1);
+      act(() => result.current.compile({ code: { value: 'ok' } }));
+      expect.soft(onCompile).not.toHaveBeenCalled();
+
+      unmount();
+      await flushMicrotasks();
+      expect(onDestroy).toHaveBeenCalledTimes(1);
+    });
+
+    it('accepts the same function on retry and keeps functions registered before the attempt', () => {
+      const { result } = renderHook(() => useWtEngine());
+      const seed = 'SEED';
+      const double = 'DOUBLE';
+      act(() =>
+        result.current.registerFunction(seed, { kind: ArityKind.Exact, count: 0 }, () => 5),
+      );
+      const options: UseWtEngineOptions = {
+        functions: [
+          {
+            name: double,
+            arity: { kind: ArityKind.Exact, count: 1 },
+            evaluate: ([value]) => Number(value) * 2,
+          },
+        ],
+      };
+
+      expectInvalidCompile(result.current, options);
+      const registry = result.current.engine.getFunctionRegistry();
+      expect(registry.get(seed)).toBeDefined();
+      expect.soft(registry.get(double)).toBeUndefined();
+      act(() => result.current.compile({ answer: { rule: `${double}(${seed}())` } }, options));
+      expect(result.current.getValue('answer')).toBe(10);
+    });
+  });
+
   it('sets uiSchema before firing subscribeToCompiles listeners and updates on schema prop swap', () => {
     const schemaV1: AuthoringSchema = {
       version: '1.0',
@@ -2071,6 +2158,39 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
 
     view.unmount();
     await flushMicrotasks();
+  });
+
+  it('replays a prototype method and the validator installed by a compile listener on replacement', () => {
+    class Twice {
+      readonly name = 'TWICE';
+      readonly arity = { kind: ArityKind.Exact, count: 1 } as const;
+      evaluate([value]: readonly unknown[]) {
+        return Number(value) * 2;
+      }
+    }
+    const { result, rerender } = renderHook<UseWtEngineResult, PrecisionMode>(
+      (defaultPrecision) => useWtEngine(undefined, { engineOptions: { defaultPrecision } }),
+      { initialProps: PrecisionMode.Standard },
+    );
+    const api = result.current;
+    const twice = new Twice();
+    const rule = 'check';
+    const schema = {
+      answer: { rule: `${twice.name}(3)`, validations: [{ rule, message: 'Rejected' }] },
+    };
+    const unsubscribe = api.engine.subscribeToCompiles(() =>
+      api.registerValidator(rule, () => false),
+    );
+    act(() => api.compile(schema, { functions: [twice], validators: { [rule]: () => true } }));
+    unsubscribe();
+    const expected = 6;
+    expect(api.getValue('answer')).toBe(expected);
+    expect(api.validation.validateField('answer').valid).toBe(false);
+
+    rerender(PrecisionMode.Decimal);
+    expect(result.current.engine).not.toBe(api.engine);
+    expect(result.current.getValue('answer')).toBe(expected);
+    expect(result.current.validation.validateField('answer').valid).toBe(false);
   });
 
   it('preserves function arity and pure: false metadata across engineOptions replacement', async () => {
@@ -3708,5 +3828,76 @@ describe('Phase 3 hardening (@welltaut/react)', () => {
     expect(input.value).toBe('-');
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByRole('alert').textContent).toBe('Code cannot be a dash');
+  });
+
+  it('rolls back recorded extensions on failed compile and skips existing functions when swapping to a custom registry', () => {
+    const initialValidator = (value: unknown) => value === 'ok';
+    const brokenValidator = () => false;
+    const schema = {
+      code: {
+        value: 'ok',
+        validations: [{ rule: 'checkCode', message: 'Invalid code' }],
+      },
+      doubled: { rule: 'DOUBLE_VAL(2)' },
+    };
+
+    const { result, rerender } = renderHook(
+      ({
+        registry,
+        validator,
+        nextSchema,
+      }: {
+        registry?: FunctionRegistry | undefined;
+        validator: (value: unknown) => boolean;
+        nextSchema: Record<string, unknown>;
+      }) =>
+        useWtEngine(nextSchema as Parameters<typeof useWtEngine>[0], {
+          functions: [
+            {
+              name: 'DOUBLE_VAL',
+              arity: { kind: ArityKind.Exact, count: 1 },
+              evaluate: ([v]) => Number(v) * 2,
+            },
+          ],
+          validators: { checkCode: validator },
+          ...(registry ? { engineOptions: { registry, logger: {} } } : {}),
+        }),
+      {
+        initialProps: {
+          registry: undefined as FunctionRegistry | undefined,
+          validator: initialValidator,
+          nextSchema: schema as Record<string, unknown>,
+        },
+      },
+    );
+
+    expect(result.current.getValue('doubled')).toBe(4);
+    expect(result.current.validation.validateField('code').valid).toBe(true);
+
+    // Imperative compile() failure must restore prior validator and not retain failed extensions.
+    expect(() =>
+      act(() => {
+        result.current.compile(
+          { broken: { rule: '1 +' } },
+          { validators: { checkCode: brokenValidator } },
+        );
+      }),
+    ).toThrow();
+    expect(result.current.validation.validateField('code').valid).toBe(true);
+
+    // Swapping engineOptions to a custom registry that already defines DOUBLE_VAL must succeed.
+    const preloadedRegistry = FunctionRegistry.createWithBuiltins();
+    preloadedRegistry.registerFunction(
+      'DOUBLE_VAL',
+      { kind: ArityKind.Exact, count: 1 },
+      ([v]) => Number(v) * 10,
+    );
+    rerender({
+      registry: preloadedRegistry,
+      validator: initialValidator,
+      nextSchema: schema,
+    });
+    expect(result.current.getValue('doubled')).toBe(20);
+    expect(result.current.validation.validateField('code').valid).toBe(true);
   });
 });

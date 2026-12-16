@@ -1830,4 +1830,54 @@ describe('applyMigrations', () => {
     first.destroy();
     replacement.destroy();
   });
+
+  it('keeps valueOnly compact deltas when an inner structural batch rolls back inside an outer value batch', () => {
+    const e = new WtEngine();
+    e.compile({
+      a: { value: 1 },
+      items: { collection: { itemSchema: { price: { value: 5 } } } },
+    });
+    const h = new EngineHistory(e);
+    h.attach();
+    const exportStateSpy = vi.spyOn(e, 'exportState');
+
+    e.batch((dispatch) => {
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'a',
+        payload: 2,
+        origin: CommandOrigin.User,
+      });
+      try {
+        e.batch((innerDispatch) => {
+          innerDispatch({
+            type: CommandType.PatchMetadata,
+            path: 'temp',
+            payload: { value: 99 },
+            origin: CommandOrigin.User,
+          });
+          innerDispatch({
+            type: CommandType.AppendItem,
+            path: 'items',
+            payload: { price: 10 },
+            origin: CommandOrigin.User,
+          });
+          throw new Error('rollback inner structural edits');
+        });
+      } catch {
+        // Caught inner structural rollback must not taint the outer value-only commit.
+      }
+    });
+
+    expect(exportStateSpy).not.toHaveBeenCalled();
+    expect(e.getCollectionRows('items')).toEqual([]);
+    expect(e.getSchema()['temp']).toBeUndefined();
+    expect(h.undo()).toBe(true);
+    expect(e.getBlackboard().get('a')).toEqual({ kind: 'value', value: 1 });
+    expect(h.redo()).toBe(true);
+    expect(e.getBlackboard().get('a')).toEqual({ kind: 'value', value: 2 });
+
+    h.detach();
+    e.destroy();
+  });
 });

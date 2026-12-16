@@ -128,6 +128,12 @@ Import `FieldDraftChange`, `subscribeToDraftChanges`, `subscribeToEditReset`,
 `@welltaut/core/adapter`. These helpers let a UI observe local edits and silent schema
 changes and move history when it replaces an engine. Both ESM and CommonJS are supported.
 
+Use `compileWithExtensions(validation, schema, options)` from the same entry point to
+compile with functions, validator entries and plugins. Core installs validators before
+compile listeners run. Failed attempts dispose the plugins they initialized. Custom
+function registries can implement `captureRegistrationRollback()` to undo registrations
+if initial evaluation fails.
+
 ## State Persistence and Migrations
 
 1. Persist your schema version alongside `engine.exportState()`.

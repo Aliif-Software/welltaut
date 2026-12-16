@@ -40,6 +40,32 @@ describe('lintSchema', () => {
     expect(lintSchema({ rows: { collection: { itemSchema: schema } } }).ok).toBe(true);
   });
 
+  it.each(['$parent.base', '$parent2.base'])(
+    'rejects root-level %s in rule, visibility and validation while allowing depth >= 1',
+    (binding) => {
+      const rule = `${binding} > 0`;
+      const schema: WtSchema = {
+        base: { value: 1 },
+        bad: {
+          rule,
+          visibility: { rule, onHide: HiddenValueBehavior.Preserve },
+          validations: [{ rule, message: 'Parent' }],
+        },
+      };
+      const errors = lintSchema(schema).issues.filter((issue) => issue.severity === 'error');
+      expect(errors).toHaveLength(3);
+      for (const issue of errors) {
+        expect(issue).toMatchObject({ path: 'bad', code: SchemaLintCode.UndefinedDependency });
+      }
+      expect(
+        lintSchema({
+          base: { value: 1 },
+          rows: { collection: { itemSchema: { ok: { rule: '$parent.base > 0' } } } },
+        }).ok,
+      ).toBe(true);
+    },
+  );
+
   it('resolves indexed sibling arrays in the current item template before the root', () => {
     const schema = {
       nums: { value: [-1] },

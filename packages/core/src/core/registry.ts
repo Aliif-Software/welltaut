@@ -21,11 +21,13 @@ export interface IFunctionRegistry extends IFunctionRegistryView {
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
   ): void;
+  /** Undo registrations made during a failed adapter compile, before the registry freezes. */
+  captureRegistrationRollback?(): () => void;
   freeze(): void;
 }
 
 export class FunctionRegistry implements IFunctionRegistry {
-  private readonly definitions = new Map<string, FunctionDefinition>();
+  private definitions = new Map<string, FunctionDefinition>();
   private frozen = false;
 
   get(name: string): FunctionDefinition | undefined {
@@ -68,6 +70,14 @@ export class FunctionRegistry implements IFunctionRegistry {
       ...(options?.pure !== undefined ? { pure: options.pure } : {}),
       evaluate: (args) => normalizeFunctionResult(evaluate(args.map((arg) => cloneValue(arg)))),
     });
+  }
+
+  captureRegistrationRollback(): () => void {
+    const previous = new Map(this.definitions);
+    return () => {
+      // A saved rollback must never reopen a successfully compiled registry.
+      if (!this.frozen) this.definitions = previous;
+    };
   }
 
   freeze(): void {

@@ -31,6 +31,7 @@ import {
   isAuthoringSchema,
   resolveAuthoringUiField,
 } from '@welltaut/core';
+import { compileWithExtensions, type AdapterCompileOptions } from '@welltaut/core/adapter';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import {
@@ -95,7 +96,6 @@ export interface UseWtEngineResult {
 
 const uiSchemas = new WeakMap<WtEngine, Readonly<AuthoringSchema> | undefined>();
 const initializedEngines = new WeakSet<WtEngine>();
-const registeredExtensionEngines = new WeakSet<WtEngine>();
 const cachedSnapshots = new WeakMap<
   WtEngine,
   { readonly version: number; readonly value: Readonly<Record<string, unknown>> }
@@ -181,7 +181,7 @@ interface OwnedEngineState extends OwnedEnginePair {
   } | null;
   lifecycleTick: number;
   readonly lifecycleListeners: Set<() => void>;
-  readonly extensions: RegisteredExtensions;
+  extensions: RegisteredExtensions;
 }
 
 function registerAndRecordFunction(
@@ -195,11 +195,16 @@ function registerAndRecordFunction(
     fn.evaluate,
     fn.pure !== undefined ? { pure: fn.pure } : undefined,
   );
-  const normalized: WtFunctionRegistration =
-    fn.pure !== undefined
-      ? { name: fn.name, arity: { ...fn.arity }, evaluate: fn.evaluate, pure: fn.pure }
-      : { name: fn.name, arity: { ...fn.arity }, evaluate: fn.evaluate };
-  owner.extensions.functions.set(fn.name, normalized);
+  recordFunction(owner.extensions, fn);
+}
+
+function recordFunction(extensions: RegisteredExtensions, fn: WtFunctionRegistration): void {
+  extensions.functions.set(fn.name, {
+    name: fn.name,
+    arity: { ...fn.arity },
+    evaluate: fn.evaluate,
+    ...(fn.pure !== undefined ? { pure: fn.pure } : {}),
+  });
 }
 
 function registerAndRecordValidator(
@@ -222,28 +227,12 @@ function registerAndRecordPlugin(
   owner.extensions.plugins.push(entry);
 }
 
-function registerAndRecordOptionsExtensions(
-  owner: OwnedEngineState,
-  target: WtEngine,
-  validation: WtValidation,
-  options?: UseWtEngineOptions,
-): void {
-  if (!options) return;
-  if (options.functions) {
-    for (const fn of options.functions) {
-      registerAndRecordFunction(owner, target, fn);
-    }
-  }
-  if (options.validators) {
-    for (const [name, validate] of Object.entries(options.validators)) {
-      registerAndRecordValidator(owner, validation, name, validate);
-    }
-  }
-  if (options.plugins) {
-    for (const entry of options.plugins) {
-      registerAndRecordPlugin(owner, target, entry);
-    }
-  }
+function compileExtensions(options?: UseWtEngineOptions): AdapterCompileOptions {
+  return {
+    ...(options?.functions ? { functions: options.functions } : {}),
+    ...(options?.validators ? { validators: Object.entries(options.validators) } : {}),
+    ...(options?.plugins ? { plugins: options.plugins } : {}),
+  };
 }
 
 function replayRegisteredExtensions(
@@ -263,9 +252,7 @@ function replayRegisteredExtensions(
       fn.pure !== undefined ? { pure: fn.pure } : undefined,
     );
   }
-  for (const [name, validate] of extensions.validators.entries()) {
-    targetValidation.registerValidator(name, validate);
-  }
+  targetValidation.registerValidators([...extensions.validators.entries()]);
   for (const entry of extensions.plugins) {
     targetEngine.registerPlugin(resolvePluginInput(entry));
   }
@@ -480,32 +467,61 @@ function createEnginePair(options?: EngineOptions): OwnedEnginePair {
 }
 
 function compileIntoEngine(
-  engine: WtEngine,
+  validation: WtValidation,
   schema: WtSchema | AuthoringSchema,
   compileOpts?: OwnedCompileOptions,
+  extensions?: AdapterCompileOptions,
 ): void {
+  const engine = validation.engine;
   const prevUiSchema = uiSchemas.get(engine);
+  let coreSchema: WtSchema;
+  let options = compileOpts;
   if (isAuthoringSchema(schema)) {
     const result = new SchemaTransform(compileOpts).transform(schema);
-    // Store uiSchema BEFORE engine.compile() so synchronous subscribeToCompiles listeners read it.
+    coreSchema = result.coreSchema;
+    options = { ...compileOpts, schemaVersion: compileOpts?.schemaVersion ?? result.schemaVersion };
     uiSchemas.set(engine, freezeSchemaSnapshot(result.uiSchema));
-    try {
-      engine.compile(result.coreSchema, {
-        ...compileOpts,
-        schemaVersion: compileOpts?.schemaVersion ?? result.schemaVersion,
-      });
-    } catch (error) {
-      uiSchemas.set(engine, prevUiSchema);
-      throw error;
-    }
   } else {
+    coreSchema = schema;
     uiSchemas.set(engine, undefined);
-    try {
-      engine.compile(schema, compileOpts);
-    } catch (error) {
-      uiSchemas.set(engine, prevUiSchema);
-      throw error;
-    }
+  }
+  try {
+    // Synchronous compile listeners must see the new UI schema and validators together.
+    if (extensions) compileWithExtensions(validation, coreSchema, { ...options, ...extensions });
+    else engine.compile(coreSchema, options);
+  } catch (error) {
+    uiSchemas.set(engine, prevUiSchema);
+    throw error;
+  }
+}
+
+function compileAndRecordExtensions(
+  owner: OwnedEngineState,
+  validation: WtValidation,
+  schema: WtSchema | AuthoringSchema,
+  options: OwnedCompileOptions | undefined,
+  extensions: AdapterCompileOptions,
+): void {
+  const { functions, validators, plugins } = extensions;
+  if (!functions?.length && !validators?.length && !plugins?.length) {
+    compileIntoEngine(validation, schema, options);
+    return;
+  }
+  // A synchronous compile listener can register another override. Record it on the candidate.
+  const previous = owner.extensions;
+  const candidate: RegisteredExtensions = {
+    functions: new Map(previous.functions),
+    validators: new Map(previous.validators),
+    plugins: [...previous.plugins, ...(plugins ?? [])],
+  };
+  for (const fn of functions ?? []) recordFunction(candidate, fn);
+  for (const [name, validate] of validators ?? []) candidate.validators.set(name.trim(), validate);
+  owner.extensions = candidate;
+  try {
+    compileIntoEngine(validation, schema, options, extensions);
+  } catch (error) {
+    owner.extensions = previous;
+    throw error;
   }
 }
 
@@ -514,15 +530,21 @@ function initializeOwnedEngine(
   schema?: WtSchema | AuthoringSchema,
   options?: UseWtEngineOptions,
 ): void {
-  if (!registeredExtensionEngines.has(owner.engine)) {
-    registerAndRecordOptionsExtensions(owner, owner.engine, owner.validation, options);
-    registeredExtensionEngines.add(owner.engine);
-  }
-  let committedCompileOptions: OwnedCompileOptions | undefined;
+  const extensions = compileExtensions(options);
+  const committedCompileOptions = schema ? extractCompileOptions(options) : undefined;
   if (schema) {
-    const compileOpts = extractCompileOptions(options);
-    compileIntoEngine(owner.engine, schema, compileOpts);
-    committedCompileOptions = compileOpts;
+    compileAndRecordExtensions(
+      owner,
+      owner.validation,
+      schema,
+      committedCompileOptions,
+      extensions,
+    );
+  } else {
+    for (const fn of extensions.functions ?? []) registerAndRecordFunction(owner, owner.engine, fn);
+    registerPropValidators(owner, extensions.validators ?? []);
+    for (const plugin of extensions.plugins ?? [])
+      registerAndRecordPlugin(owner, owner.engine, plugin);
   }
   initializedEngines.add(owner.engine);
   const schemaSignature = serializeSchemaSignature(schema);
@@ -587,7 +609,6 @@ export function useWtEngineLifecycle(
           replayRegisteredExtensions(owner.extensions, freshEngine, freshValidation, {
             skipExistingFunctions: owner.lastOptions?.engineOptions?.registry !== undefined,
           });
-          registeredExtensionEngines.add(freshEngine);
           const saved = owner.savedState;
           if (saved) {
             uiSchemas.set(freshEngine, uiSchemas.get(owner.engine));
@@ -707,14 +728,15 @@ export function useWtEngineLifecycle(
       const effectiveCompileOpts = resolveEffectiveCompileOptions(owner, options);
 
       try {
-        replayRegisteredExtensions(owner.extensions, nextEngine, nextValidation);
+        replayRegisteredExtensions(owner.extensions, nextEngine, nextValidation, {
+          skipExistingFunctions: options?.engineOptions?.registry !== undefined,
+        });
+        nextValidation.registerValidators(stagedValidatorInputs);
         for (const [name, validate] of stagedValidatorInputs) {
-          nextValidation.registerValidator(name, validate);
           appliedValidatorEntries.push([name.trim(), validate]);
         }
-        registeredExtensionEngines.add(nextEngine);
         if (targetSchema) {
-          compileIntoEngine(nextEngine, targetSchema, effectiveCompileOpts);
+          compileIntoEngine(nextValidation, targetSchema, effectiveCompileOpts);
         }
         initializedEngines.add(nextEngine);
         publishEngineStoreSnapshot(nextEngine, null, nextValidation);
@@ -756,8 +778,9 @@ export function useWtEngineLifecycle(
       const activeValidation = owner.validation;
       if (targetSchema) {
         const effectiveCompileOpts = resolveEffectiveCompileOptions(owner, options);
-        registerPropValidators(owner, changedValidators);
-        compileIntoEngine(activeEngine, targetSchema, effectiveCompileOpts);
+        compileAndRecordExtensions(owner, activeValidation, targetSchema, effectiveCompileOpts, {
+          validators: changedValidators,
+        });
         owner.lastSchema = targetSchema;
         owner.lastSchemaSignature = propSchemaChanged
           ? nextObservedSignature
@@ -796,8 +819,13 @@ export function useWtEngineLifecycle(
       compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
     ) => {
       const normalizedCompileOpts = extractCompileOptions(compileOpts);
-      registerAndRecordOptionsExtensions(owner, engine, validation, compileOpts);
-      compileIntoEngine(engine, schema, normalizedCompileOpts);
+      compileAndRecordExtensions(
+        owner,
+        validation,
+        schema,
+        normalizedCompileOpts,
+        compileExtensions(compileOpts),
+      );
       owner.lastSchema = schema;
       owner.lastSchemaSignature = serializeSchemaSignature(schema);
       owner.lastCompileOptions = normalizedCompileOpts;

@@ -1,4 +1,5 @@
 import {
+  COMPILE_WITH_EXTENSIONS,
   HAS_RULE,
   MIGRATE_HISTORY,
   REBIND_HISTORY,
@@ -6,10 +7,31 @@ import {
   SUBSCRIBE_RESET,
 } from './adapter-internal';
 import type { EngineHistory, MigrationPolicy } from './core/history';
-import type { IWtEngine } from './core/model';
-import type { FieldDraftChange, WtValidation } from './validation/wt-validation';
+import type {
+  CompileOptions,
+  IWtEngine,
+  WtFunctionRegistration,
+  WtPluginInput,
+  WtSchema,
+} from './core/model';
+import type { CustomValidatorFn, FieldDraftChange, WtValidation } from './validation/wt-validation';
 
 export type { FieldDraftChange };
+
+export interface AdapterCompileOptions extends CompileOptions {
+  readonly functions?: readonly WtFunctionRegistration[];
+  readonly validators?: readonly (readonly [string, CustomValidatorFn])[];
+  readonly plugins?: readonly WtPluginInput[];
+}
+
+/** Compile a Core schema and install its extensions before notifying compile listeners. */
+export function compileWithExtensions(
+  validation: WtValidation,
+  schema: WtSchema,
+  options: AdapterCompileOptions,
+): void {
+  validation[COMPILE_WITH_EXTENSIONS](schema, options);
+}
 
 /** Observe draft edits and committed resets. A reset without paths applies to every editor. */
 export function subscribeToDraftChanges(

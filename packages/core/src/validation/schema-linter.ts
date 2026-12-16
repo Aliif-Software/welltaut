@@ -15,6 +15,7 @@ import {
   indexedDependencySource,
   isRuntimeScopedBinding,
   invalidParentAlias,
+  invalidRootParentBinding,
   invalidRowIndexBinding,
   PARENT_DEPENDENCY,
   resolveDependencyInSchema,
@@ -326,11 +327,20 @@ function lintExpressionDependencies(params: {
 
   for (const dep of deps) {
     if (lintRuntimeBinding(dep, path, issues)) continue;
+    if (invalidParentAlias(dep) || invalidRootParentBinding(dep, path)) {
+      issues.push({
+        severity: 'error',
+        code: SchemaLintCode.UndefinedDependency,
+        path,
+        message: `${expressionKind} at "${path}" references undefined identifier "${dep}"`,
+      });
+      continue;
+    }
     const resolvedDep = canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema);
     recordDependency(allDeps, referenced, resolvedDep);
     const source = indexedDependencySource(resolvedDep, schema);
     if (source !== undefined) recordDependency(allDeps, referenced, source);
-    if (invalidParentAlias(dep) || !resolvesDependency(resolvedDep, schema, fieldPaths)) {
+    if (!resolvesDependency(resolvedDep, schema, fieldPaths)) {
       issues.push({
         severity: 'error',
         code: SchemaLintCode.UndefinedDependency,
@@ -768,7 +778,7 @@ function lintValidations(
       lintImpureCalls(parseResult.node, path, `Validation rule #${index + 1}`, registry, issues);
       for (const dep of extractDependencies(parseResult.node)) {
         if (lintRuntimeBinding(dep, path, issues)) continue;
-        if (invalidParentAlias(dep)) {
+        if (invalidParentAlias(dep) || invalidRootParentBinding(dep, path)) {
           issues.push({
             severity: 'error',
             code: SchemaLintCode.UndefinedDependency,

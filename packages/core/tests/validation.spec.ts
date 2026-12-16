@@ -2512,4 +2512,131 @@ describe('validation and hidden fields', () => {
     testValidation.destroy();
     testEngine.destroy();
   });
+
+  it('does not re-evaluate validators during structural transaction rollback', () => {
+    const testEngine = new WtEngine();
+    const testValidation = new WtValidation(testEngine);
+    const validatorSpy = vi.fn((value: unknown) => typeof value === 'number' && value > 0);
+    testValidation.registerValidator('positive', validatorSpy);
+    testEngine.compile({
+      amount: {
+        value: 10,
+        validations: [{ rule: 'positive', message: 'Positive' }],
+      },
+      items: { collection: { itemSchema: { price: { value: 1 } } } },
+    });
+
+    validatorSpy.mockClear();
+
+    expect(() =>
+      testEngine.batch((dispatch) => {
+        dispatch({
+          type: CommandType.PatchMetadata,
+          path: 'temp',
+          payload: { value: 1 },
+          origin: CommandOrigin.User,
+        });
+        throw new Error('rollback after structural backup');
+      }),
+    ).toThrow('rollback after structural backup');
+
+    expect(validatorSpy).not.toHaveBeenCalled();
+    expect(testValidation.validateField('amount').valid).toBe(true);
+    expect(validatorSpy).toHaveBeenCalledTimes(1);
+
+    testValidation.destroy();
+    testEngine.destroy();
+  });
+
+  it('guards AsyncValidationService against abort-listener destroy and re-entrant validateAsync', async () => {
+    vi.useFakeTimers();
+    try {
+      const testEngine = new WtEngine();
+      const testValidation = new WtValidation(testEngine);
+      testEngine.compile({ username: { value: 'alice' } });
+
+      // Case 1: abort listener destroys the service during superseding validateAsync.
+      const destroyOnAbort = new AsyncValidationService(testValidation, { debounceMs: 5 });
+      let firstSignal: AbortSignal | undefined;
+      destroyOnAbort.registerAsyncValidator('username', ({ signal }) => {
+        firstSignal = signal;
+        return new Promise(() => {});
+      });
+      const pendingDestroy = destroyOnAbort.validateAsync('username', 'first');
+      await vi.advanceTimersByTimeAsync(5);
+      expect(firstSignal).toBeDefined();
+      firstSignal?.addEventListener('abort', () => {
+        destroyOnAbort.destroy();
+      });
+      const secondAfterDestroy = await destroyOnAbort.validateAsync('username', 'second');
+      expect(secondAfterDestroy.valid).toBe(true);
+      await pendingDestroy;
+      expect(destroyOnAbort.getPendingPaths()).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Case 2: abort listener synchronously starts a newer validateAsync for the same path.
+      const reentrant = new AsyncValidationService(testValidation, { debounceMs: 5 });
+      const seenValues: unknown[] = [];
+      let secondSignal: AbortSignal | undefined;
+      reentrant.registerAsyncValidator('username', async ({ value, signal }) => {
+        seenValues.push(value);
+        if (value === 'initial') {
+          secondSignal = signal;
+          return new Promise(() => {});
+        }
+        return { path: 'username', valid: value === 'newest', message: 'Not newest' };
+      });
+      const initialPromise = reentrant.validateAsync('username', 'initial');
+      await vi.advanceTimersByTimeAsync(5);
+      let newestPromise: Promise<ValidationResult> | undefined;
+      secondSignal?.addEventListener('abort', () => {
+        newestPromise = reentrant.validateAsync('username', 'newest');
+      });
+      const staleResult = await reentrant.validateAsync('username', 'stale');
+      expect(staleResult.valid).toBe(true);
+      await initialPromise;
+      await vi.advanceTimersByTimeAsync(5);
+      const newestResult = await newestPromise;
+      expect(newestResult?.valid).toBe(true);
+      expect(seenValues).toEqual(['initial', 'newest']);
+
+      reentrant.destroy();
+      testValidation.destroy();
+      testEngine.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('destroys replaced async validation sources and sources attached after disposal', () => {
+    const testEngine = new WtEngine();
+    const testValidation = new WtValidation(testEngine);
+    testEngine.compile({ username: { value: 'alice' } });
+
+    const first = new AsyncValidationService(testValidation, { debounceMs: 5 });
+    const firstDestroy = vi.spyOn(first, 'destroy');
+    const second = new AsyncValidationService(testValidation, { debounceMs: 5 });
+    expect(firstDestroy).toHaveBeenCalledTimes(1);
+
+    const secondDestroy = vi.spyOn(second, 'destroy');
+    testValidation.destroy();
+    expect(secondDestroy).toHaveBeenCalledTimes(1);
+
+    // Attaching a new source to an already-disposed WtValidation detaches it immediately.
+    const late = new AsyncValidationService(testValidation, { debounceMs: 5 });
+    const pendingBefore = late.getPendingPaths();
+    expect(pendingBefore).toEqual([]);
+    const lateValidator = vi.fn(async () => ({ path: 'username', valid: false, message: 'Bad' }));
+    late.registerAsyncValidator('username', lateValidator);
+    expect(testValidation.getValidationStatus().pendingPaths).toEqual([]);
+    testEngine.dispatch({
+      type: CommandType.SetValue,
+      path: 'username',
+      payload: 'bob',
+      origin: CommandOrigin.User,
+    });
+    expect(lateValidator).not.toHaveBeenCalled();
+
+    testEngine.destroy();
+  });
 });

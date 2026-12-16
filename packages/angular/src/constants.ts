@@ -1,6 +1,3 @@
-/** Regex that matches a bracketed array index anywhere in a path, e.g. "[0]" in "items[0].qty" */
-export const ARRAY_INDEX_REGEX = /\[(\d+)\]/;
-
 export enum WtFieldType {
   Text = 'text',
   Number = 'number',

@@ -42,7 +42,6 @@ export interface AuthoringField {
   ui?: UiMetadata;
   collection?: CollectionMetadata;
   visibility?: VisibilityRule;
-  dependencies?: string[];
   /** Nested object fields (flattened into dotted paths in core schema). */
   fields?: Record<string, AuthoringField>;
 }

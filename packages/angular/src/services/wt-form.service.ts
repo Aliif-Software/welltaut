@@ -324,6 +324,8 @@ export class WtFormService implements OnDestroy {
 
   /** Retrieve the Signal Form `FieldTree` for an editable canonical path. */
   public getField(canonicalPath: string): WtSignalField | null {
+    this.engineService.version();
+    this.schemaVersionSignal();
     const f = this.formSignal();
     if (!f) return null;
     const model = untracked(this.modelSignal);
@@ -513,7 +515,7 @@ export class WtFormService implements OnDestroy {
     this.formSignal.set(fieldTree);
 
     this.unsubState = this.engineService.onStateChange(() => {
-      if (this.isSyncing || this.isCompilingFromForm || !this.uiSchema) return;
+      if (this.isSyncing || this.isCompilingFromForm) return;
       this.syncFromEngine();
     });
     this.unsubCompile = this.engineService.onCompile(() => {
@@ -621,7 +623,7 @@ export class WtFormService implements OnDestroy {
   }
 
   private syncFromEngine(): void {
-    if (!this.uiSchema) return;
+    if (!this.engineService.isCompiled()) return;
     this.isSyncing = true;
     let synced = false;
     try {

@@ -61,8 +61,10 @@ function checkAdapter(core, adapter) {
   const schema = { amount: { value: 1, validations: [{ rule: 'positive', message: 'Positive' }] } };
   const engine = new core.WtEngine();
   const validation = new core.WtValidation(engine);
-  validation.registerValidators([['positive', value => value > 0]]);
-  engine.compile(schema);
+  adapter.compileWithExtensions(validation, schema, {
+    validators: [['positive', value => value > 0]],
+  });
+  if (!validation.validateField('amount').valid) throw new Error('Missing compile validator');
   if (!adapter.hasValidationRule(validation, 'amount', 'positive')) throw new Error('Missing rule');
   const events = [];
   const offDraft = adapter.subscribeToDraftChanges(validation, change => events.push(change.kind));
@@ -108,6 +110,7 @@ const consumerEsmSmokeScript = [
   "import * as coreEsm from '@welltaut/core';",
   "import * as adapterEsm from '@welltaut/core/adapter';",
   "import * as unscopedEsm from 'welltaut';",
+  "import * as unscopedAdapterEsm from 'welltaut/adapter';",
   "import * as reactEsm from '@welltaut/react';",
   "import * as ngEsm from '@welltaut/angular';",
   "import * as ngTransformEsm from '@welltaut/angular/schema-transform';",
@@ -116,6 +119,8 @@ const consumerEsmSmokeScript = [
   'const require = createRequire(import.meta.url);',
   adapterSmokeScript,
   'checkAdapter(coreEsm, adapterEsm);',
+  'checkAdapter(unscopedEsm, unscopedAdapterEsm);',
+  "checkAdapter(unscopedEsm, require('welltaut/adapter'));",
   "checkAdapter(coreEsm, require('@welltaut/core/adapter'));",
   "checkAdapter(require('@welltaut/core'), adapterEsm);",
   "checkDecimalRegistry(coreEsm, require('@welltaut/core'));",
@@ -219,13 +224,15 @@ const consumerCjsSmokeScript = [
   adapterSmokeScript,
   'checkAdapter(coreCjs, adapterCjs);',
   "const unscopedCjs = require('welltaut');",
+  "const unscopedAdapterCjs = require('welltaut/adapter');",
+  'checkAdapter(unscopedCjs, unscopedAdapterCjs);',
   "const reactCjs = require('@welltaut/react');",
   "const ngCjs = require('@welltaut/angular');",
   "const ngTransformCjs = require('@welltaut/angular/schema-transform');",
   "const ngRuntimeCjs = require('@welltaut/angular/runtime');",
   '',
   'const realCwd = fs.realpathSync(process.cwd());',
-  "for (const id of ['@welltaut/core', '@welltaut/core/adapter', 'welltaut', '@welltaut/react', '@welltaut/angular', '@welltaut/angular/schema-transform', '@welltaut/angular/runtime']) {",
+  "for (const id of ['@welltaut/core', '@welltaut/core/adapter', 'welltaut', 'welltaut/adapter', '@welltaut/react', '@welltaut/angular', '@welltaut/angular/schema-transform', '@welltaut/angular/runtime']) {",
   '  const resolved = fs.realpathSync(require.resolve(id));',
   '  if (!resolved.startsWith(realCwd)) {',
   "    throw new Error('Resolved ' + id + ' outside isolated consumer dir: ' + resolved);",
@@ -314,8 +321,9 @@ const consumerTsSource = [
   '  ErrorCode,',
   '  type ReadonlyBlackboard,',
   "} from '@welltaut/core';",
-  "import { subscribeToDraftChanges, type FieldDraftChange } from '@welltaut/core/adapter';",
+  "import { compileWithExtensions, subscribeToDraftChanges, type FieldDraftChange } from '@welltaut/core/adapter';",
   "import { WtEngine as UnscopedWtEngine } from 'welltaut';",
+  "import { hasValidationRule as unscopedHasValidationRule } from 'welltaut/adapter';",
   "import { WtField, WtForm, useWtEngine, useWtField } from '@welltaut/react';",
   "import { SchemaTransform, type NgWtSchema } from '@welltaut/angular';",
   "import { SchemaTransform as SubpathSchemaTransform } from '@welltaut/angular/schema-transform';",
@@ -333,6 +341,7 @@ const consumerTsSource = [
   "publicEngine.isComputedField('b');",
   "validation.registerValidators([['accepted', value => value === true]]);",
   'subscribeToDraftChanges(validation, (event: FieldDraftChange) => void event.kind)();',
+  "const hasRule: boolean = unscopedHasValidationRule(validation, 'a', 'accepted'); void hasRule;",
   "type HiddenNames = 'hasValidationRule' | 'subscribeToDraftChanges' | 'subscribeToEditReset' | 'notifyValidationStatusListeners' | 'migrateToEngine' | 'rebindOwnedEngine' | 'observeEditReset';",
   'type ClassKeys = keyof WtValidation | keyof EngineHistory | keyof WtEngineService;',
   'const hidden: Extract<ClassKeys, HiddenNames> extends never ? true : never = true;',
@@ -341,7 +350,7 @@ const consumerTsSource = [
   "const canonical: string = canonicalDecimal('1.00', decimal);",
   'const migrate: typeof migrateLegacyDecimalState = migrateLegacyDecimalState;',
   'void canonical; void migrate;',
-  "engine.compile({ a: { value: 1 }, b: { rule: 'a + 1' } });",
+  "compileWithExtensions(validation, { a: { value: 1 }, b: { rule: 'a + 1' } }, { validators: [['positive', value => Number(value) > 0]] });",
   'engine.dispatch({ type: CommandType.SetValue, path: "a", payload: 2, origin: CommandOrigin.User });',
   'const bb: ReadonlyBlackboard = engine.getBlackboard();',
   'const schema: NgWtSchema = { version: "1.0", fields: { x: { type: "number", value: 1 } } };',
@@ -625,12 +634,28 @@ async function main() {
   const unscopedEsm = await import(
     pathToFileURL(path.resolve(rootDir, 'packages/welltaut/index.mjs')).href
   );
+  const unscopedAdapterCjs = require(path.resolve(rootDir, 'packages/welltaut/adapter.js'));
+  const unscopedAdapterEsm = await import(
+    pathToFileURL(path.resolve(rootDir, 'packages/welltaut/adapter.mjs')).href
+  );
   for (const [format, mod] of [
     ['CJS', unscopedCjs],
     ['ESM', unscopedEsm],
   ]) {
     if (typeof mod.WtEngine !== 'function' || typeof mod.WtValidation !== 'function') {
       throw new Error(`[verify-pack] welltaut ${format} missing expected re-exports`);
+    }
+  }
+  for (const [format, mod] of [
+    ['CJS (adapter)', unscopedAdapterCjs],
+    ['ESM (adapter)', unscopedAdapterEsm],
+  ]) {
+    if (
+      typeof mod.subscribeToDraftChanges !== 'function' ||
+      typeof mod.compileWithExtensions !== 'function' ||
+      typeof mod.hasValidationRule !== 'function'
+    ) {
+      throw new Error(`[verify-pack] welltaut ${format} missing expected adapter re-exports`);
     }
   }
 

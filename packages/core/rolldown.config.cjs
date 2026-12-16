@@ -18,7 +18,6 @@ module.exports = {
       sourcemap: true,
     },
   ],
-  platform: 'node',
-  external: ['node:fs', 'node:path', 'node:util'],
+  platform: 'neutral',
   target: 'es2022',
 };

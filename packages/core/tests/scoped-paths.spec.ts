@@ -14,36 +14,43 @@ import {
 } from '../src';
 
 describe('scoped field paths', () => {
-  it('binds root parent aliases in calculations, visibility and validation across edits', () => {
+  it('binds row parent aliases to root fields in calculations, visibility and validation across edits', () => {
     const schema: WtSchema = {
       base: { value: 2 },
       rates: { value: [3] },
       lines: { collection: { itemSchema: { cost: { value: 4 } } } },
-      total: { rule: '$parent.base * $parent2.rates[0] + SUM($parent.lines[*].cost)' },
-      note: {
-        value: 'saved',
-        visibility: { rule: '$parent.base > 1', onHide: HiddenValueBehavior.Preserve },
-      },
-      limit: {
-        value: 8,
-        validations: [{ rule: 'value >= $parent.total', message: 'Over budget' }],
+      entries: {
+        collection: {
+          itemSchema: {
+            total: { rule: '$parent.base * $parent.rates[0] + SUM($parent.lines[*].cost)' },
+            note: {
+              value: 'saved',
+              visibility: { rule: '$parent.base > 1', onHide: HiddenValueBehavior.Preserve },
+            },
+            limit: {
+              value: 8,
+              validations: [{ rule: 'value >= total && $parent.base > 0', message: 'Over budget' }],
+            },
+          },
+        },
       },
     };
     const engine = new WtEngine();
     const validation = new WtValidation(engine);
     expect(lintSchema(schema).ok).toBe(true);
     engine.compile(schema);
-    expect(engine.exportState().values.total).toBe(6);
-    expect(engine.isFieldVisible('note')).toBe(true);
-    expect(validation.validateField('limit').valid).toBe(true);
+    engine.appendItem('entries');
+    expect(engine.exportState().values['entries[0].total']).toBe(6);
+    expect(engine.isFieldVisible('entries[0].note')).toBe(true);
+    expect(validation.validateField('entries[0].limit').valid).toBe(true);
     engine.appendItem('lines');
-    expect(engine.exportState().values.total).toBe(10);
-    expect(validation.validateField('limit').valid).toBe(false);
+    expect(engine.exportState().values['entries[0].total']).toBe(10);
+    expect(validation.validateField('entries[0].limit').valid).toBe(false);
     engine.dispatch({ type: CommandType.SetValue, path: 'base', payload: 1 });
-    expect(engine.exportState().values.total).toBe(7);
-    expect(engine.isFieldVisible('note')).toBe(false);
-    expect(engine.getVisibilityError('note')).toBeUndefined();
-    expect(validation.validateField('limit').valid).toBe(true);
+    expect(engine.exportState().values['entries[0].total']).toBe(7);
+    expect(engine.isFieldVisible('entries[0].note')).toBe(false);
+    expect(engine.getVisibilityError('entries[0].note')).toBeUndefined();
+    expect(validation.validateField('entries[0].limit').valid).toBe(true);
     engine.destroy();
   });
 

@@ -49,6 +49,11 @@ export function invalidRowIndexBinding(dep: string, path: string): boolean {
   return depth <= level;
 }
 
+export function invalidRootParentBinding(dep: string, path: string): boolean {
+  if (!PARENT_DEPENDENCY.test(dep)) return false;
+  return (path.match(TEMPLATE_INDEX_PATTERN)?.length ?? 0) === 0;
+}
+
 function validateScopedBindings(
   path: string,
   field: PatchMetadataCommand['payload'],
@@ -71,6 +76,13 @@ function validateScopedBindings(
       throw new WtProtocolError(
         ErrorCode.CompileUndefinedIdentifier,
         `COMPILE_UNDEFINED_IDENTIFIER: Row index "${index}" is out of scope at "${path}".`,
+      );
+    }
+    const rootParent = dependencies.find((dep) => invalidRootParentBinding(dep, path));
+    if (rootParent) {
+      throw new WtProtocolError(
+        ErrorCode.CompileUndefinedIdentifier,
+        `COMPILE_UNDEFINED_IDENTIFIER: Parent reference "${rootParent}" requires an enclosing collection row at "${path}".`,
       );
     }
   };

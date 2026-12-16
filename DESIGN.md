@@ -132,10 +132,12 @@ type FunctionDefinition =
 - `MAX_EXPRESSION_DEPTH = 100` in `ParserOptions`. One `withDepth()` wraps `parseExpression`,
   `parseConditional`, and `parseUnary`. Exceeding the limit fails with `PARSE_MAX_DEPTH_EXCEEDED`.
 - `parseNumberLiteral()` supports scientific notation literals (`1e6`, `1E-3`, `2.5e+4`) and rejects malformed exponents (`1e`, `1e+`, `1e2.5`).
-- Compilation, metadata patches and lint check row-index scope against concrete and wildcard
-  collection segments in the owning path. `$index` and `$item.index` require a row. An ancestor
-  index requires one additional row per ancestor level. A field reference such as `$parent.price`
-  can still resolve at the root. Runtime bindings stay out of the dependency graph.
+- Compilation, metadata patches and lint check row-index and parent scope against concrete
+  and wildcard collection segments in the owning path. `$index`, `$item.index` and `$parent.*`
+  require an enclosing row (`depth >= 1`). An ancestor index requires one additional row per
+  ancestor level. At depth one and deeper, a field reference such as `$parent.price` resolves
+  at the root when no intermediate ancestor row exists. Runtime bindings stay out of the
+  dependency graph.
 - Ancestor aliases use `$parent` for level one, then `$parent2`, `$parent3` and higher.
   Reject `$parent0`, `$parent1` and padded numbers in rules, visibility and validation.
   Runtime index bindings never contribute schema dependencies or Decimal precision.
@@ -340,6 +342,11 @@ active migration owns the checkpoints. The migration callback returns the compil
   atomic `engineOptions` replacement and React 19 `<Activity>` restoration replay that registry
   once via `replayRegisteredExtensions()` without double-applying `options`. Direct calls on raw
   `wt.engine` or `wt.validation` bypass adapter-managed replay.
+- For a compile with extensions, React records a candidate set before synchronous listeners
+  run. A listener's registration takes precedence on replay. On failure React restores the
+  previous set. Core delays validator installation until compilation succeeds, removes and
+  disposes newly initialized plugins on failure, and uses `captureRegistrationRollback()`
+  to undo function registration in registries that support it.
 - `OwnedEngineState` tracks the last observed declarative `schema` prop separately from the active
   compiled `lastSchema` so unchanged or structurally equivalent declarative `schema` props never
   override an imperatively compiled schema on rerender or `engineOptions` replacement; only a

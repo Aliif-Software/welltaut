@@ -5,6 +5,11 @@ declare const resetBrand: unique symbol;
 declare const ruleBrand: unique symbol;
 declare const rebindBrand: unique symbol;
 declare const migrateBrand: unique symbol;
+declare const compileBrand: unique symbol;
+
+export const COMPILE_WITH_EXTENSIONS: typeof compileBrand = Symbol.for(
+  'welltaut.adapter.compile.v1',
+) as typeof compileBrand;
 
 export const SUBSCRIBE_DRAFTS: typeof draftsBrand = Symbol.for(
   'welltaut.adapter.drafts.v1',

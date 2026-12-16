@@ -1,3 +1,4 @@
+import type { AdapterCompileOptions } from '../adapter';
 import type { ASTNode, ParseResult } from '../parser/ast';
 import type {
   ChangeSet,
@@ -32,7 +33,7 @@ export interface EngineLifecycleObserver {
   getValidationIndexedDependencies?(): Iterable<string>;
   captureNestedRollback?(): () => void;
   onPrecisionChanged?(paths: readonly string[]): void;
-  onSchemaRestored?(schema: Readonly<WtSchema>): void;
+  onSchemaRestored?(schema: Readonly<WtSchema>, rollback?: boolean): void;
   onRollback?(): void;
   onAfterPreview?(): void;
   onAfterImportCommit?(): void;
@@ -52,6 +53,11 @@ export interface EngineLifecycleObserver {
 }
 
 export interface EngineInternalHost {
+  compileWithExtensions(
+    schema: WtSchema,
+    options: AdapterCompileOptions,
+    installValidators: () => void,
+  ): void;
   isInPreview?(): boolean;
   attachLifecycleObserver(observer: EngineLifecycleObserver): () => void;
   parseExpression(expression: string): ParseResult;

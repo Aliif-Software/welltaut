@@ -1,4 +1,10 @@
-import { HAS_RULE, SUBSCRIBE_DRAFTS, SUBSCRIBE_RESET } from '../adapter-internal';
+import type { AdapterCompileOptions } from '../adapter';
+import {
+  COMPILE_WITH_EXTENSIONS,
+  HAS_RULE,
+  SUBSCRIBE_DRAFTS,
+  SUBSCRIBE_RESET,
+} from '../adapter-internal';
 import { ErrorCode, ValidationRuleName } from '../constants';
 import {
   normalizeWildcardPath,
@@ -41,6 +47,18 @@ export type CustomValidatorFn = (
   value: EngineValue | undefined,
   context: { path: string; engine: WtEngine },
 ) => boolean;
+
+function normalizeValidators(entries: readonly (readonly [string, CustomValidatorFn])[]) {
+  const replacements = new Map<string, CustomValidatorFn>();
+  for (const [name, validate] of entries) {
+    const key = name.trim();
+    if (!key) {
+      throw new WtProtocolError(ErrorCode.InvalidValidatorName, 'Validator name cannot be empty');
+    }
+    replacements.set(key, validate);
+  }
+  return replacements;
+}
 
 interface ValidationRule {
   path: string;
@@ -344,8 +362,8 @@ export class WtValidation {
           this.hasPendingValidationChange = true;
         }
       },
-      onSchemaRestored: (schema) => {
-        this.initializeValidationRules(schema);
+      onSchemaRestored: (schema, rollback) => {
+        this.initializeValidationRules(schema, rollback === true);
         this.hasPendingValidationChange = false;
         for (const cachedPath of this.fieldSliceCache.keys()) {
           if (!Object.hasOwn(schema, cachedPath)) {
@@ -419,6 +437,14 @@ export class WtValidation {
     }
   }
 
+  [COMPILE_WITH_EXTENSIONS](schema: WtSchema, options: AdapterCompileOptions): void {
+    const replacements = normalizeValidators(options.validators ?? []);
+    // onCompile rebuilds the validation rules. Never run new callbacks against the old schema.
+    this.host.compileWithExtensions(schema, options, () => {
+      for (const [name, validate] of replacements) this.customValidators.set(name, validate);
+    });
+  }
+
   /** Register a named pluggable validator (e.g. 'phone', 'iban', 'uuid'). */
   registerValidator(name: string, validate: CustomValidatorFn): void {
     this.registerValidators([[name, validate]]);
@@ -431,14 +457,7 @@ export class WtValidation {
    */
   registerValidators(entries: readonly (readonly [string, CustomValidatorFn])[]): void {
     if (entries.length === 0) return;
-    const replacements = new Map<string, CustomValidatorFn>();
-    for (const [name, validate] of entries) {
-      const key = name.trim();
-      if (!key) {
-        throw new WtProtocolError(ErrorCode.InvalidValidatorName, 'Validator name cannot be empty');
-      }
-      replacements.set(key, validate);
-    }
+    const replacements = normalizeValidators(entries);
     if (!this.engine.isCompiled() || this.disposed) {
       for (const [key, validate] of replacements) this.customValidators.set(key, validate);
       return;
@@ -575,8 +594,16 @@ export class WtValidation {
   }
 
   setAsyncValidationSource(source: AsyncValidationSource | null): void {
-    if (this.disposed || this.asyncValidationSource === source) return;
+    if (this.disposed) {
+      source?.destroy?.();
+      return;
+    }
+    if (this.asyncValidationSource === source) return;
+    const previous = this.asyncValidationSource;
     this.asyncValidationSource = source;
+    if (previous) {
+      previous.destroy?.();
+    }
     this.runValidations();
     this[NOTIFY_VALIDATION_STATUS]();
   }
@@ -1050,7 +1077,7 @@ export class WtValidation {
     return this.evaluateRules(path, value, rules, validators);
   }
 
-  private initializeValidationRules(schema: Readonly<WtSchema>): void {
+  private initializeValidationRules(schema: Readonly<WtSchema>, skipEvaluation = false): void {
     this.validationRules.clear();
     this.validationReverseDeps.clear();
     this.validationWildcardReverseDeps.clear();
@@ -1062,7 +1089,7 @@ export class WtValidation {
     for (const [path, field] of Object.entries(schema)) {
       this.updateValidationRulesForPath(path, field, schema);
     }
-    if (this.engine.isCompiled() && !this.engine.isInTransaction()) {
+    if (!skipEvaluation && this.engine.isCompiled() && !this.engine.isInTransaction()) {
       for (const [path, rules] of this.validationRules) {
         if (this.impureValidationPaths.has(path)) continue;
         const result = this.computeSyncValidation(path, rules);

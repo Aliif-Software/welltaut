@@ -1,3 +1,4 @@
+import type { AdapterCompileOptions } from '../adapter';
 import {
   CommandType,
   EngineLimit,
@@ -103,6 +104,7 @@ import {
   RemoveItemCommand,
   FunctionArity,
   FunctionCallback,
+  WtFunctionRegistration,
   FunctionRegistrationOptions,
   IFunctionRegistryView,
   FieldExplanation,
@@ -358,6 +360,8 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
           this.lifecycleObservers.delete(observer);
         };
       },
+      compileWithExtensions: (schema, options, installValidators) =>
+        this.compileWithExtensions(schema, options, installValidators),
       parseExpression: (expression) => this.parser.parse(expression),
       evaluateFieldExpression: (path, ast, rawDependencies, valueOverride) =>
         evaluateFieldExpression(
@@ -399,6 +403,32 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     schemaInput: WtSchema | AuthoringSchema,
     options?: CompileOptions & SchemaTransformOptions,
   ): void {
+    this.compileSchema(schemaInput, options);
+  }
+
+  private compileWithExtensions(
+    schema: WtSchema,
+    options: AdapterCompileOptions,
+    installValidators: () => void,
+  ): void {
+    const pluginCount = this.plugins.length;
+    try {
+      for (const entry of options.plugins ?? []) {
+        this.registerPlugin(typeof entry === 'function' ? entry() : entry);
+      }
+      this.compileSchema(schema, options, options.functions, installValidators);
+    } catch (error) {
+      this.destroyPlugins(this.plugins.splice(pluginCount));
+      throw error;
+    }
+  }
+
+  private compileSchema(
+    schemaInput: WtSchema | AuthoringSchema,
+    options?: CompileOptions & SchemaTransformOptions,
+    functions?: readonly WtFunctionRegistration[],
+    installValidators?: () => void,
+  ): void {
     this.assertNotEmitting('compile');
     if (this.isInTransaction()) {
       throw new WtProtocolError(
@@ -435,6 +465,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         }
       : null;
 
+    let undoFunctions: (() => void) | undefined;
     this.compiling = true;
     try {
       this.compiled = false;
@@ -446,6 +477,18 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.compileSchemaFields(true);
       this.rowRegistry.reconcileAll(this.schema);
       this.assertCompiledCollectionLimits();
+      // Let the configured registry apply its own lookup rules during initial evaluation.
+      if (functions?.length) {
+        undoFunctions = this.functionRegistry.captureRegistrationRollback?.();
+        for (const fn of functions) {
+          this.functionRegistry.registerFunction(
+            fn.name,
+            fn.arity,
+            fn.evaluate,
+            fn.pure === undefined ? undefined : { pure: fn.pure },
+          );
+        }
+      }
       initializeComputedValues(this.compilerRuntime);
       this.compiled = true;
       applyCompileHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
@@ -456,6 +499,11 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         this.functionRegistry.freeze();
       }
     } catch (error) {
+      try {
+        undoFunctions?.();
+      } catch (rollbackError) {
+        safeLogError(this.logger, 'Function registry rollback error:', rollbackError);
+      }
       this.clearState();
       if (priorState) {
         const restored = restoreEngineStateBackup(
@@ -489,6 +537,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.compiling = false;
     }
 
+    installValidators?.();
     this.compileRevision += 1;
     const genAtStart = this.destroyGeneration;
     for (const observer of Array.from(this.lifecycleObservers)) {
@@ -973,16 +1022,10 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         safeLogError(this.logger, 'Lifecycle observer onDestroy error:', error);
       }
     }
-    const plugins = Array.from(this.plugins);
+    const plugins = this.plugins;
     this.plugins = [];
     this.readonlyView = null;
-    for (const plugin of plugins) {
-      try {
-        plugin.onDestroy();
-      } catch (error) {
-        safeLogError(this.logger, 'Plugin onDestroy error:', error);
-      }
-    }
+    this.destroyPlugins(plugins);
     this.listeners.clear();
     this.compileListeners.clear();
     this.queuedCommands.length = 0;
@@ -994,6 +1037,16 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     this.bumpSchemaRevision();
     this.schemaVersion = undefined;
     this.clearState();
+  }
+
+  private destroyPlugins(plugins: readonly WtPlugin[]): void {
+    for (const plugin of plugins) {
+      try {
+        plugin.onDestroy();
+      } catch (error) {
+        safeLogError(this.logger, 'Plugin onDestroy error:', error);
+      }
+    }
   }
 
   private bumpSchemaRevision(): void {
@@ -1441,7 +1494,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     initializePrecision(this.compilerRuntime);
     if (!this.inPreview) {
       for (const observer of Array.from(this.lifecycleObservers)) {
-        observer.onSchemaRestored?.(this.schema);
+        observer.onSchemaRestored?.(this.schema, true);
       }
     }
   }

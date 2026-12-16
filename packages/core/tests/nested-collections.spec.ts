@@ -94,6 +94,42 @@ describe('nested collections', () => {
     engine.destroy();
   });
 
+  it.each(['$parent.base', '$parent2.base'])(
+    'rejects root-level %s during compile and metadata patching while keeping depth >= 1 valid',
+    (dep) => {
+      const engine = new WtEngine();
+      const rule = `${dep} > 0`;
+      for (const payload of [
+        { rule },
+        { visibility: { rule, onHide: HiddenValueBehavior.Preserve } },
+        { validations: [{ rule, message: 'Parent required' }] },
+      ]) {
+        const rootSchema: WtSchema = { base: { value: 1 }, bad: payload };
+        expect(() => engine.compile(rootSchema)).toThrow(ErrorCode.CompileUndefinedIdentifier);
+        expect(() => engine.compile(rootSchema, { allowUnresolvedDependencies: true })).toThrow(
+          ErrorCode.CompileUndefinedIdentifier,
+        );
+        engine.compile({ base: { value: 1 }, target: { value: 1 } });
+        expect(() =>
+          engine.dispatch({
+            type: CommandType.PatchMetadata,
+            path: 'target',
+            payload,
+            origin: CommandOrigin.User,
+          }),
+        ).toThrow(ErrorCode.CompileUndefinedIdentifier);
+      }
+
+      engine.compile({
+        base: { value: 3 },
+        rows: { collection: { itemSchema: { fromRoot: { rule: '$parent.base * 2' } } } },
+      });
+      engine.appendItem('rows');
+      expect(engine.exportState().values['rows[0].fromRoot']).toBe(6);
+      engine.destroy();
+    },
+  );
+
   it.each(['items', 'meta'])('materializes siblings before patching the %s container', (name) => {
     const engine = new WtEngine();
     engine.compile({

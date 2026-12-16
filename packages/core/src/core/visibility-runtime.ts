@@ -79,7 +79,7 @@ export function buildScopedEvaluationContextForPath(params: {
   for (const rawDep of rawDeps) {
     if (isRuntimeScopedBinding(rawDep)) continue;
     const resolved =
-      itemPrefix !== undefined || rawDep.startsWith('$parent')
+      itemPrefix !== undefined
         ? canonicalizeSingleDependency(path, rawDep, indices, itemPrefix, schema)
         : rawDep;
     if (rawDep.includes('[*]')) {
@@ -260,10 +260,7 @@ export function evaluateAllVisibility(
       continue;
     }
 
-    const context =
-      ROW_FIELD_PATTERN.test(path) || field.visibility?.rule.includes('$parent')
-        ? buildContextForPath(path)
-        : baseContext;
+    const context = ROW_FIELD_PATTERN.test(path) ? buildContextForPath(path) : baseContext;
     result[path] = evaluateFieldVisibility(
       field,
       compiled,

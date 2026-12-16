@@ -110,7 +110,7 @@ interface FunctionRegistrationOptions {
 - `preview(commands)` runs commands inside an isolated transaction frame (including plugin `deriveCommands`, recomputation, `HiddenValueBehavior.Reset` cascades, and `visibilityChanges`), returns the `ChangeSet`, and rolls back completely.
 - `preview()` never writes to the blackboard, mutates `visibilityCache` or `rowKeySeq`, consumes `idGenerator`, notifies subscribers or `EngineHistory`, calls `afterTransaction` or `onTrace`, or cancels async validations. It throws `ErrorCode.ReentrantTransaction` during `emit()` and `ErrorCode.TransactionAlreadyActive` inside an active transaction.
 - `compile(schema, options?)` validates authoring transforms and schema metadata before mutating engine state and restores the prior compiled state, values, visibility snapshot, and `schemaVersion` if recompilation throws.
-- `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, row-index scope and cycles.
+- `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, row-index and root `$parent.*` scope, and cycles.
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
 - `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
 - An existing row key can identify a partially declared row. Import fills missing template fields and keeps existing metadata patches. Calculations, visibility and validation use the restored siblings before falling back to root fields. A new dependency cycle rolls back the import.
@@ -425,16 +425,28 @@ request order. Its totals are checked against the same fixture.
 
 ## `@welltaut/core/adapter`
 
-Use this ESM and CommonJS entry point to connect a framework to existing `WtValidation`
-and `EngineHistory` instances. Import `FieldDraftChange` as a type from the same subpath.
+Use this ESM and CommonJS entry point (also re-exported from `welltaut/adapter`) to connect
+a framework to existing `WtValidation` and `EngineHistory` instances. Import `FieldDraftChange`
+as a type from the same subpath.
 
 | Helper | Contract |
 | --- | --- |
+| `compileWithExtensions(validation, schema, options)` | Compiles a Core schema with the engine owned by `validation`. Accepts `AdapterCompileOptions`, including functions, validator entries and plugins. |
 | `subscribeToDraftChanges(validation, listener)` | Delivers a `FieldDraftChange` for edits and committed resets. Returns an unsubscribe function. |
 | `subscribeToEditReset(validation, path, listener)` | Clears local editor formatting on a committed reset of that path. Returns an unsubscribe function. |
 | `hasValidationRule(validation, path, name)` | Returns a boolean for the live trimmed rule name without running validation. |
 | `rebindOwnedHistory(history, next, mode)` | Transfers subscriptions to the next `IWtEngine`. Use `'restore'` only after restoring identical runtime declarations and state, including row keys. Use `'replace'` to start fresh. |
 | `migrateHistoryToEngine(history, policy, recompile)` | Applies a `MigrationPolicy` to checkpoints across a synchronous callback that returns the compiled `IWtEngine`. Both history helpers return `void`. |
+
+Pass validators as `[name, callback]` pairs. Core trims the names and installs the last
+callback for each name before compile listeners run. A failed compile leaves validators
+unchanged and disposes each plugin initialized for that attempt. Use plugin factories
+when retrying a compile that allocates resources.
+
+The built-in `FunctionRegistry` restores its previous registrations if compilation fails.
+A custom `IFunctionRegistry` can implement `captureRegistrationRollback(): () => void`.
+Core calls the returned function if registration or evaluation throws before the registry
+freezes. Without this hook, the custom registry retains any functions it already accepted.
 
 During `recompile`, an owner can call `rebindOwnedHistory(history, next, 'replace')`
 and reconnect listeners. The migration policy controls the existing checkpoints until
@@ -849,6 +861,7 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 
 - `useWtEngine(schema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose `engine`, `validation`, `registerFunction()`, `registerValidator()`, and `registerPlugin()`.
 - `useWtEngine()` records successful adapter-managed registrations (`UseWtEngineOptions`, `registerFunction()`, `registerValidator()`, `registerPlugin()`, and imperative `compile(schema, options)`) in a single owner-level extension registry, replaying them automatically across atomic `engineOptions` replacements and React 19 `<Activity mode="hidden">` restorations.
+- `api.compile(schema, options)` applies extensions with `compileWithExtensions`. A failed attempt publishes no provisional validation results and adds nothing to the registrations replayed on engine replacement.
 - Registered functions and plugins are persistent for the hook owner lifetime. Omitting `functions` or `plugins` on later renders does not unregister them or bypass the `WtPluginFactory` guard on `engineOptions` replacement or `<Activity>` restoration.
 - `useWtEngine()` applies `schemaVersion`, `schemaRegistry`, and `allowUnresolvedDependencies` from initial props and imperative `api.compile()`. Explicit declarative prop changes override the active value. Removing a prop restores its default. Failed compilations leave the prior schema and compilation configuration intact.
 - React 19 Activity preserves the compiled schema, runtime patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Changing `engineOptions.clock`, `idGenerator` or `onTrace` updates the current engine. Options that replace the engine start a fresh history baseline unless a synchronous migration controls the swap.

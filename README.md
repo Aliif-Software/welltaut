@@ -144,6 +144,7 @@ export function PriceForm() {
 ```
 
 - See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<WtCollection>`, custom `renderers`, and `@welltaut/react/styles.css`.
+- After a failed `api.compile()`, correct the schema and retry with the same functions and validators. Use plugin factories so each attempt receives a fresh instance. See the [adapter contract](./API.md#welltautcoreadapter) for custom registries.
 - Visibility rules require an explicit `onHide` policy (`omit`, `preserve`, or `reset`).
 - Empty number inputs commit `null`, and arithmetic on `null` fails with `EVAL_NULL_OPERAND` unless you use `COALESCE`.
 

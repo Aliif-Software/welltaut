@@ -22,6 +22,8 @@ out/
 !apps/react/invoice-demo/src/vite-env.d.ts
 !packages/welltaut/index.js
 !packages/welltaut/index.d.ts
+!packages/welltaut/adapter.js
+!packages/welltaut/adapter.d.ts
 !**/*.config.js
 !**/*.config.ts
 !scripts/**/*.js

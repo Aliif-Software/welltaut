@@ -106,7 +106,10 @@ export class AsyncValidationService {
     }
 
     // Cancel any pending validation for this path (clears timer + aborts + bumps epoch)
-    const clearedResult = this.discardValidation(path, false);
+    const { hadResolved: clearedResult, epoch: discardEpoch } = this.discardValidation(path, false);
+    if (this.destroyed || this.getPathEpoch(path) !== discardEpoch) {
+      return this.createNeutralResult(path);
+    }
 
     const abortController = new AbortController();
     const epoch = this.bumpEpoch(path);
@@ -388,16 +391,19 @@ export class AsyncValidationService {
     this.discardValidation(path, true);
   }
 
-  private discardValidation(path: string, notifyStatus: boolean): boolean {
+  private discardValidation(
+    path: string,
+    notifyStatus: boolean,
+  ): { readonly hadResolved: boolean; readonly epoch: number } {
     const hadResolved = this.resolvedResults.delete(path);
-    this.bumpEpoch(path);
+    const epoch = this.bumpEpoch(path);
     const pending = this.pendingValidations.get(path);
     if (pending) {
       this.finalizeRequest(path, pending, { kind: 'cancelled', abort: true }, notifyStatus);
     } else if (hadResolved && notifyStatus) {
       this.validation.notifyValidationListeners();
     }
-    return hadResolved;
+    return { hadResolved, epoch };
   }
 
   cancelAllPending(notifyStatus = true): void {

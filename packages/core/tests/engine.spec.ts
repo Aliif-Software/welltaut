@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { hasValidationRule } from '../src/adapter';
+import {
+  compileWithExtensions,
+  hasValidationRule,
+  type AdapterCompileOptions,
+} from '../src/adapter';
 import {
   CommandOrigin,
   CommandType,
@@ -24,7 +28,7 @@ import {
   ResetCommand,
   PatchMetadataCommand,
 } from '../src/core/model';
-import { FunctionRegistry } from '../src/core/registry';
+import { FunctionRegistry, type IFunctionRegistry } from '../src/core/registry';
 import { valuesEqual } from '../src/core/transaction';
 import { WtValidation } from '../src/validation/wt-validation';
 
@@ -106,6 +110,118 @@ describe('WtEngine', () => {
       expect(() => engine.compile({ items: { collection: { itemSchema } } })).toThrow(
         ErrorCode.CompileInvalidSyntax,
       );
+    });
+
+    it.each([PrecisionMode.Standard, PrecisionMode.Decimal])(
+      'discards staged extensions when %s evaluation throws and allows a clean retry',
+      (precision) => {
+        const validation = new WtValidation(engine);
+        const name = 'READ_TOTAL';
+        const schema = {
+          total: {
+            precision,
+            rule: `${name}()`,
+            validations: [{ rule: 'accepted', message: 'Bad total' }],
+          },
+        };
+        const failure = new Error('evaluation failed');
+        const evaluate = vi
+          .fn()
+          .mockImplementationOnce(() => {
+            throw failure;
+          })
+          .mockReturnValue(7);
+        const dispose = vi.fn();
+        const onCompile = vi.fn();
+        const options: AdapterCompileOptions = {
+          functions: [{ name, arity: { kind: ArityKind.Exact, count: 0 }, evaluate }],
+          validators: [[' accepted ', () => false]],
+          plugins: [() => ({ name: 'observer', init() {}, onCompile, onDestroy: dispose })],
+        };
+        const statuses: boolean[] = [];
+        engine.subscribeToCompiles(() => statuses.push(validation.validateField('total').valid));
+        expect(() => compileWithExtensions(validation, schema, options)).toThrow(failure);
+        expect(engine.isCompiled()).toBe(false);
+        expect(engine.getFunctionRegistry().get(name)).toBeUndefined();
+        expect(engine.getFunctionRegistry().isFrozen()).toBe(false);
+        expect(validation.hasValidator('accepted')).toBe(false);
+        expect(dispose).toHaveBeenCalledTimes(1);
+        expect(onCompile).not.toHaveBeenCalled();
+        expect(statuses).toEqual([]);
+
+        compileWithExtensions(validation, schema, options);
+        expect(statuses).toEqual([false]);
+        expect(onCompile).toHaveBeenCalledTimes(1);
+        expect(evaluate).toHaveBeenCalledTimes(2);
+        expect(engine.getFunctionRegistry().get(name)).toBeDefined();
+        expect(engine.getFunctionRegistry().isFrozen()).toBe(true);
+        expect(validation.hasValidator('accepted')).toBe(true);
+      },
+    );
+
+    it('uses custom registry semantics during compilation and rolls back partial registration', () => {
+      const backing = FunctionRegistry.createWithBuiltins();
+      const registry: IFunctionRegistry = {
+        get: (name) => backing.get(name.toUpperCase()),
+        isFrozen: () => backing.isFrozen(),
+        freeze: () => backing.freeze(),
+        register: (def) => backing.register({ ...def, name: def.name.toUpperCase() }),
+        registerFunction: (name, ...args) => backing.registerFunction(name.toUpperCase(), ...args),
+        captureRegistrationRollback: () => backing.captureRegistrationRollback(),
+      };
+      const subject = new WtEngine({ registry });
+      const validation = new WtValidation(subject);
+      const fn = {
+        name: 'result',
+        arity: { kind: ArityKind.Exact, count: 0 },
+        evaluate: () => 7,
+      } as const;
+      const schema = { total: { rule: 'RESULT()' } };
+      expect(() =>
+        compileWithExtensions(validation, schema, {
+          functions: [fn, { ...fn, name: 'RESULT' }],
+        }),
+      ).toThrow(expect.objectContaining({ code: ErrorCode.DuplicateFunction }));
+      expect(registry.get(fn.name)).toBeUndefined();
+      const undo = backing.captureRegistrationRollback();
+      compileWithExtensions(validation, schema, { functions: [fn] });
+      expect(subject.exportState().values.total).toBe(7);
+      undo();
+      expect(registry.get(fn.name)).toBeDefined();
+      subject.destroy();
+    });
+
+    it('cleans up only new plugins if a later factory fails and preserves the original error', () => {
+      const validation = new WtValidation(engine);
+      const prior = { name: 'prior', init() {}, onDestroy: vi.fn(), onCompile: vi.fn() };
+      engine.registerPlugin(prior);
+      const failure = new Error('factory failed');
+      const dispose = vi.fn(() => {
+        throw new Error('cleanup failed');
+      });
+      const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        expect(() =>
+          compileWithExtensions(
+            validation,
+            {},
+            {
+              plugins: [
+                { name: 'first', init() {}, onDestroy: dispose },
+                () => {
+                  throw failure;
+                },
+              ],
+            },
+          ),
+        ).toThrow(failure);
+        expect(dispose).toHaveBeenCalledTimes(1);
+        expect(prior.onDestroy).not.toHaveBeenCalled();
+        engine.compile({});
+        expect(prior.onCompile).toHaveBeenCalledTimes(1);
+      } finally {
+        logger.mockRestore();
+      }
     });
 
     it('should freeze registry on compile', () => {

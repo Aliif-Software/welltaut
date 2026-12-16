@@ -28,16 +28,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   multiple callbacks atomically.
 - Angular `WtFormService.getErrors()` now types errors with and without a `fieldTree`.
   Check `error.fieldTree` before accessing the Signal Forms field.
-- Row indices require an existing scope. Use `$index` or `$item.index` inside a row,
-  `$parent.index` at depth two or deeper and `$parent2.index` at depth three or deeper.
+- Removed unused `AuthoringField.dependencies` from `@welltaut/core` and removed unused
+  `ARRAY_INDEX_REGEX` from `@welltaut/angular`.
+- Row indices and `$parent.*` references require an existing scope. Use `$index`, `$item.index`
+  or `$parent.*` inside a row (`depth >= 1`), `$parent.index` at depth two or deeper and
+  `$parent2.index` at depth three or deeper. Root-level `$parent.*` fails compilation,
+  patching and lint with `COMPILE_UNDEFINED_IDENTIFIER` / `UNDEFINED_DEPENDENCY`.
 - Review `MATCH` patterns with optional atoms, optional groups or grouped alternatives.
   Each branch allows up to 256 combinations and three variable repetitions with a
   maximum above one. Patterns outside these limits produce `EVAL_INVALID_ARGUMENT`.
 
 ### Fixed
 
-- Compilation, metadata patches and lint reject out-of-scope row indices in calculations,
-  visibility and validation. Parent field reads can still reach the root.
+- Compilation, metadata patches and lint reject out-of-scope row indices and root-level
+  `$parent.*` references in calculations, visibility and validation. Inside a row
+  (`depth >= 1`), `$parent.field` still resolves root fields.
 - Validator registration inside a batch publishes at commit. Equivalent replacements alone
   leave subscribers and the status revision unchanged. Rollback retains the new callback.
   Registrations made during preview apply after Core restores the committed state.
@@ -102,6 +107,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listeners and restores it on failure.
 - React `<WtField>` hides incomplete numeric drafts only on numeric inputs so text
   field draft errors remain visible.
+- Transaction rollback skips redundant validator re-evaluation in `WtValidation.onSchemaRestored()`,
+  and caught inner structural rollbacks keep `valueOnly` compact history deltas intact.
+- `AsyncValidationService.validateAsync()` guards against abort listeners that synchronously
+  destroy the service or start a newer request, and `WtValidation.setAsyncValidationSource()`
+  destroys replaced sources and sources attached after disposal.
+- React `useWtEngine()` keeps existing validators, discards new ones and disposes newly
+  initialized plugins when compilation fails. Retrying with the same functions works with
+  the built-in registry. Custom registries can implement `captureRegistrationRollback()`.
+  The adapter helper `compileWithExtensions()` exposes the same behavior to other frameworks.
+- React skips pre-registered custom functions when replacing `engineOptions`.
+- Angular `WtFormService.getField()` and `hasField()` track engine and schema versions
+  reactively, and `WtFormService` continues syncing state changes for flat `WtSchema`
+  compilations without a UI schema.
+- Unscoped `welltaut` now re-exports `welltaut/adapter` (CJS, ESM and `.d.ts`/`.d.mts`),
+  `@welltaut/core` bundles with `platform: 'neutral'`, and the Angular invoice demo includes
+  a `typecheck` script.
 
 ## Releases
 

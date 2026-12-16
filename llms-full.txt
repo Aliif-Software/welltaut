@@ -150,6 +150,7 @@ export function PriceForm() {
 ```
 
 - See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<WtCollection>`, custom `renderers`, and `@welltaut/react/styles.css`.
+- After a failed `api.compile()`, correct the schema and retry with the same functions and validators. Use plugin factories so each attempt receives a fresh instance. See the [adapter contract](./API.md#welltautcoreadapter) for custom registries.
 - Visibility rules require an explicit `onHide` policy (`omit`, `preserve`, or `reset`).
 - Empty number inputs commit `null`, and arithmetic on `null` fails with `EVAL_NULL_OPERAND` unless you use `COALESCE`.
 
@@ -364,10 +365,12 @@ type FunctionDefinition =
 - `MAX_EXPRESSION_DEPTH = 100` in `ParserOptions`. One `withDepth()` wraps `parseExpression`,
   `parseConditional`, and `parseUnary`. Exceeding the limit fails with `PARSE_MAX_DEPTH_EXCEEDED`.
 - `parseNumberLiteral()` supports scientific notation literals (`1e6`, `1E-3`, `2.5e+4`) and rejects malformed exponents (`1e`, `1e+`, `1e2.5`).
-- Compilation, metadata patches and lint check row-index scope against concrete and wildcard
-  collection segments in the owning path. `$index` and `$item.index` require a row. An ancestor
-  index requires one additional row per ancestor level. A field reference such as `$parent.price`
-  can still resolve at the root. Runtime bindings stay out of the dependency graph.
+- Compilation, metadata patches and lint check row-index and parent scope against concrete
+  and wildcard collection segments in the owning path. `$index`, `$item.index` and `$parent.*`
+  require an enclosing row (`depth >= 1`). An ancestor index requires one additional row per
+  ancestor level. At depth one and deeper, a field reference such as `$parent.price` resolves
+  at the root when no intermediate ancestor row exists. Runtime bindings stay out of the
+  dependency graph.
 - Ancestor aliases use `$parent` for level one, then `$parent2`, `$parent3` and higher.
   Reject `$parent0`, `$parent1` and padded numbers in rules, visibility and validation.
   Runtime index bindings never contribute schema dependencies or Decimal precision.
@@ -572,6 +575,11 @@ active migration owns the checkpoints. The migration callback returns the compil
   atomic `engineOptions` replacement and React 19 `<Activity>` restoration replay that registry
   once via `replayRegisteredExtensions()` without double-applying `options`. Direct calls on raw
   `wt.engine` or `wt.validation` bypass adapter-managed replay.
+- For a compile with extensions, React records a candidate set before synchronous listeners
+  run. A listener's registration takes precedence on replay. On failure React restores the
+  previous set. Core delays validator installation until compilation succeeds, removes and
+  disposes newly initialized plugins on failure, and uses `captureRegistrationRollback()`
+  to undo function registration in registries that support it.
 - `OwnedEngineState` tracks the last observed declarative `schema` prop separately from the active
   compiled `lastSchema` so unchanged or structurally equivalent declarative `schema` props never
   override an imperatively compiled schema on rerender or `engineOptions` replacement; only a
@@ -949,7 +957,7 @@ interface FunctionRegistrationOptions {
 - `preview(commands)` runs commands inside an isolated transaction frame (including plugin `deriveCommands`, recomputation, `HiddenValueBehavior.Reset` cascades, and `visibilityChanges`), returns the `ChangeSet`, and rolls back completely.
 - `preview()` never writes to the blackboard, mutates `visibilityCache` or `rowKeySeq`, consumes `idGenerator`, notifies subscribers or `EngineHistory`, calls `afterTransaction` or `onTrace`, or cancels async validations. It throws `ErrorCode.ReentrantTransaction` during `emit()` and `ErrorCode.TransactionAlreadyActive` inside an active transaction.
 - `compile(schema, options?)` validates authoring transforms and schema metadata before mutating engine state and restores the prior compiled state, values, visibility snapshot, and `schemaVersion` if recompilation throws.
-- `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, row-index scope and cycles.
+- `compile(schema, { allowUnresolvedDependencies: true })` lets unresolved identifiers in rules surface as evaluation errors. Compilation still checks syntax, metadata, row-index and root `$parent.*` scope, and cycles.
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
 - `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
 - An existing row key can identify a partially declared row. Import fills missing template fields and keeps existing metadata patches. Calculations, visibility and validation use the restored siblings before falling back to root fields. A new dependency cycle rolls back the import.
@@ -1264,16 +1272,28 @@ request order. Its totals are checked against the same fixture.
 
 ## `@welltaut/core/adapter`
 
-Use this ESM and CommonJS entry point to connect a framework to existing `WtValidation`
-and `EngineHistory` instances. Import `FieldDraftChange` as a type from the same subpath.
+Use this ESM and CommonJS entry point (also re-exported from `welltaut/adapter`) to connect
+a framework to existing `WtValidation` and `EngineHistory` instances. Import `FieldDraftChange`
+as a type from the same subpath.
 
 | Helper | Contract |
 | --- | --- |
+| `compileWithExtensions(validation, schema, options)` | Compiles a Core schema with the engine owned by `validation`. Accepts `AdapterCompileOptions`, including functions, validator entries and plugins. |
 | `subscribeToDraftChanges(validation, listener)` | Delivers a `FieldDraftChange` for edits and committed resets. Returns an unsubscribe function. |
 | `subscribeToEditReset(validation, path, listener)` | Clears local editor formatting on a committed reset of that path. Returns an unsubscribe function. |
 | `hasValidationRule(validation, path, name)` | Returns a boolean for the live trimmed rule name without running validation. |
 | `rebindOwnedHistory(history, next, mode)` | Transfers subscriptions to the next `IWtEngine`. Use `'restore'` only after restoring identical runtime declarations and state, including row keys. Use `'replace'` to start fresh. |
 | `migrateHistoryToEngine(history, policy, recompile)` | Applies a `MigrationPolicy` to checkpoints across a synchronous callback that returns the compiled `IWtEngine`. Both history helpers return `void`. |
+
+Pass validators as `[name, callback]` pairs. Core trims the names and installs the last
+callback for each name before compile listeners run. A failed compile leaves validators
+unchanged and disposes each plugin initialized for that attempt. Use plugin factories
+when retrying a compile that allocates resources.
+
+The built-in `FunctionRegistry` restores its previous registrations if compilation fails.
+A custom `IFunctionRegistry` can implement `captureRegistrationRollback(): () => void`.
+Core calls the returned function if registration or evaluation throws before the registry
+freezes. Without this hook, the custom registry retains any functions it already accepted.
 
 During `recompile`, an owner can call `rebindOwnedHistory(history, next, 'replace')`
 and reconnect listeners. The migration policy controls the existing checkpoints until
@@ -1688,6 +1708,7 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 
 - `useWtEngine(schema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose `engine`, `validation`, `registerFunction()`, `registerValidator()`, and `registerPlugin()`.
 - `useWtEngine()` records successful adapter-managed registrations (`UseWtEngineOptions`, `registerFunction()`, `registerValidator()`, `registerPlugin()`, and imperative `compile(schema, options)`) in a single owner-level extension registry, replaying them automatically across atomic `engineOptions` replacements and React 19 `<Activity mode="hidden">` restorations.
+- `api.compile(schema, options)` applies extensions with `compileWithExtensions`. A failed attempt publishes no provisional validation results and adds nothing to the registrations replayed on engine replacement.
 - Registered functions and plugins are persistent for the hook owner lifetime. Omitting `functions` or `plugins` on later renders does not unregister them or bypass the `WtPluginFactory` guard on `engineOptions` replacement or `<Activity>` restoration.
 - `useWtEngine()` applies `schemaVersion`, `schemaRegistry`, and `allowUnresolvedDependencies` from initial props and imperative `api.compile()`. Explicit declarative prop changes override the active value. Removing a prop restores its default. Failed compilations leave the prior schema and compilation configuration intact.
 - React 19 Activity preserves the compiled schema, runtime patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Changing `engineOptions.clock`, `idGenerator` or `onTrace` updates the current engine. Options that replace the engine start a fresh history baseline unless a synchronous migration controls the swap.
@@ -1931,16 +1952,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   multiple callbacks atomically.
 - Angular `WtFormService.getErrors()` now types errors with and without a `fieldTree`.
   Check `error.fieldTree` before accessing the Signal Forms field.
-- Row indices require an existing scope. Use `$index` or `$item.index` inside a row,
-  `$parent.index` at depth two or deeper and `$parent2.index` at depth three or deeper.
+- Removed unused `AuthoringField.dependencies` from `@welltaut/core` and removed unused
+  `ARRAY_INDEX_REGEX` from `@welltaut/angular`.
+- Row indices and `$parent.*` references require an existing scope. Use `$index`, `$item.index`
+  or `$parent.*` inside a row (`depth >= 1`), `$parent.index` at depth two or deeper and
+  `$parent2.index` at depth three or deeper. Root-level `$parent.*` fails compilation,
+  patching and lint with `COMPILE_UNDEFINED_IDENTIFIER` / `UNDEFINED_DEPENDENCY`.
 - Review `MATCH` patterns with optional atoms, optional groups or grouped alternatives.
   Each branch allows up to 256 combinations and three variable repetitions with a
   maximum above one. Patterns outside these limits produce `EVAL_INVALID_ARGUMENT`.
 
 ### Fixed
 
-- Compilation, metadata patches and lint reject out-of-scope row indices in calculations,
-  visibility and validation. Parent field reads can still reach the root.
+- Compilation, metadata patches and lint reject out-of-scope row indices and root-level
+  `$parent.*` references in calculations, visibility and validation. Inside a row
+  (`depth >= 1`), `$parent.field` still resolves root fields.
 - Validator registration inside a batch publishes at commit. Equivalent replacements alone
   leave subscribers and the status revision unchanged. Rollback retains the new callback.
   Registrations made during preview apply after Core restores the committed state.
@@ -2005,6 +2031,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listeners and restores it on failure.
 - React `<WtField>` hides incomplete numeric drafts only on numeric inputs so text
   field draft errors remain visible.
+- Transaction rollback skips redundant validator re-evaluation in `WtValidation.onSchemaRestored()`,
+  and caught inner structural rollbacks keep `valueOnly` compact history deltas intact.
+- `AsyncValidationService.validateAsync()` guards against abort listeners that synchronously
+  destroy the service or start a newer request, and `WtValidation.setAsyncValidationSource()`
+  destroys replaced sources and sources attached after disposal.
+- React `useWtEngine()` keeps existing validators, discards new ones and disposes newly
+  initialized plugins when compilation fails. Retrying with the same functions works with
+  the built-in registry. Custom registries can implement `captureRegistrationRollback()`.
+  The adapter helper `compileWithExtensions()` exposes the same behavior to other frameworks.
+- React skips pre-registered custom functions when replacing `engineOptions`.
+- Angular `WtFormService.getField()` and `hasField()` track engine and schema versions
+  reactively, and `WtFormService` continues syncing state changes for flat `WtSchema`
+  compilations without a UI schema.
+- Unscoped `welltaut` now re-exports `welltaut/adapter` (CJS, ESM and `.d.ts`/`.d.mts`),
+  `@welltaut/core` bundles with `platform: 'neutral'`, and the Angular invoice demo includes
+  a `typecheck` script.
 
 ## [0.2.0-beta.2] - 2026-12-15
 

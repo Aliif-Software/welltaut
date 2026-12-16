@@ -12,7 +12,10 @@ const LineTotalCell = memo(function LineTotalCell({
   path: string;
 }) {
   const field = useWtField(engine, path);
-  return <td className="px-3 py-2 font-mono text-sm">${fmtMoney(field.value)}</td>;
+  const money = fmtMoney(field.value);
+  const display =
+    money === '—' ? money : money.startsWith('-') ? `-$${money.slice(1)}` : `$${money}`;
+  return <td className="px-3 py-2 font-mono text-sm">{display}</td>;
 });
 
 export function LineItemsTable({
