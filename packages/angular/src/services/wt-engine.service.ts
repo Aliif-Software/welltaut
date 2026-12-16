@@ -13,6 +13,7 @@ import {
   ActionCommand,
   AuthoringField,
   AuthoringSchema,
+  type BatchCallback,
   ChangeSet,
   CommandOrigin,
   CommandType,
@@ -683,8 +684,8 @@ export class WtEngineService implements OnDestroy {
     });
   }
 
-  public batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): void {
-    this.requireEngine().batch(fn);
+  public batch<Result>(fn: BatchCallback<Result>): void {
+    this.requireEngine().batch<Result>(fn);
   }
 
   public isCompiled(): boolean {

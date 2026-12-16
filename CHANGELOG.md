@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes and upgrade notes
 
+- Keep `batch()` callbacks synchronous in Core, React and Angular. Await work
+  before calling `batch()`. Returned thenables cause rollback, and the supplied
+  dispatcher expires when its callback ends. A caught command failure still
+  rolls back the batch and rethrows its first error. For local recovery, catch
+  the error around a nested batch.
+- `ChangeSet` is deeply readonly and frozen at runtime. Plugins, subscribers and
+  the caller share one result. Copy nested values or diagnostics before editing
+  them. The input type `EngineValue` is unchanged.
 - Reserve brackets for canonical row indices in flat declarations. Rename literal
   keys in schemas and snapshots with `renamePath()` before migration or import.
   Use nested collections in item schemas. Wildcard declarations, padded indices

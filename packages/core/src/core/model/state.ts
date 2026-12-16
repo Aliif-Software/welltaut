@@ -1,15 +1,26 @@
 import type { ActionCommand } from './command';
-import type { WtSchema, EngineValue, EvalError, FieldValidationRule, ValueNode } from './value';
+import type {
+  WtSchema,
+  EngineValue,
+  EvalError,
+  FieldValidationRule,
+  Primitive,
+  ValueNode,
+} from './value';
 
+/** A published value, including every nested array. Inputs remain mutable EngineValue objects. */
+export type ReadonlyEngineValue = Primitive | readonly ReadonlyEngineValue[];
+
+/** The same immutable result is shared by the caller, plugins and subscribers. */
 export interface ChangeSet {
-  transactionId: string;
-  timestamp: number;
-  changes: Record<string, EngineValue>;
-  errors: Record<string, EvalError>;
-  deletedPaths: string[];
-  visibilityChanges: Record<string, boolean>;
+  readonly transactionId: string;
+  readonly timestamp: number;
+  readonly changes: Readonly<Record<string, ReadonlyEngineValue>>;
+  readonly errors: Readonly<Record<string, Readonly<EvalError>>>;
+  readonly deletedPaths: readonly string[];
+  readonly visibilityChanges: Readonly<Record<string, boolean>>;
   /** A visibility evaluation failed, changed its diagnostics, or recovered (null). */
-  visibilityErrorChanges?: Record<string, EvalError | null>;
+  readonly visibilityErrorChanges?: Readonly<Record<string, Readonly<EvalError> | null>>;
 }
 
 export interface ReadonlyEngineView {

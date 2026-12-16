@@ -66,6 +66,8 @@ const operation = fc.record({
     'register',
     'batch',
     'rollback',
+    'escape',
+    'swallow',
     'preview',
     'undo',
     'redo',
@@ -118,14 +120,24 @@ function observe({ engine, validation }: Runtime) {
   };
 }
 
-function verifyPreview(live: Runtime, history: EngineHistory, collection: string, amount: number) {
+function verifyUnchanged(live: Runtime, history: EngineHistory, run: () => void) {
   const { engine, validation } = live;
-  const capture = () => ({
-    ...observe(live),
-    history: history.getSnapshot(),
-    schemaRevision: engine.getSchemaRevision(),
-    validationRevision: validation.getValidationStatusRevision(),
-  });
+  const capture = () => {
+    const state = observe(live);
+    const graph = Object.fromEntries(
+      Object.keys(state.schema).map((path) => {
+        const { dependencies, dependents } = engine.explain(path);
+        return [path, { dependencies: dependencies.sort(), dependents: dependents.sort() }];
+      }),
+    );
+    return {
+      ...state,
+      graph,
+      history: history.getSnapshot(),
+      schemaRevision: engine.getSchemaRevision(),
+      validationRevision: validation.getValidationStatusRevision(),
+    };
+  };
   const snapshot = capture();
   let emissions = 0;
   const count = () => {
@@ -133,17 +145,17 @@ function verifyPreview(live: Runtime, history: EngineHistory, collection: string
   };
   const unsubscribe = engine.subscribe(count);
   const unsubscribeValidation = validation.subscribeToValidations(count);
+  const unsubscribeStatus = validation.subscribeToValidationStatus(count);
+  const unsubscribeHistory = history.subscribe(count);
   try {
-    engine.preview([
-      { type: CommandType.SetValue, path: 'limit', payload: amount },
-      { type: CommandType.AppendItem, path: collection },
-      { type: CommandType.PatchMetadata, path: 'total', payload: { rule: '1 / limit' } },
-    ]);
+    run();
     deepStrictEqual(capture(), snapshot);
     strictEqual(emissions, 0);
   } finally {
     unsubscribe();
     unsubscribeValidation();
+    unsubscribeStatus();
+    unsubscribeHistory();
   }
 }
 
@@ -352,8 +364,59 @@ class OracleModel {
         }
         break;
       }
+      case 'escape':
+        verifyUnchanged(live, history, () => {
+          let escaped: (() => void) | undefined;
+          const rollback = new Error('Abort the originating batch');
+          const capture = () =>
+            engine.batch((send) => {
+              escaped = () =>
+                send({
+                  type: CommandType.PatchMetadata,
+                  path: 'total',
+                  payload: { rule: String(amount) },
+                });
+              if (slot % 2 === 0) throw rollback;
+            });
+          if (slot % 2 === 0) throws(capture, (error) => error === rollback);
+          else capture();
+          const stale = escaped;
+          if (stale === undefined) throw new Error('Dispatcher was not supplied');
+          const reject = () => throws(stale, { code: ErrorCode.NoActiveTransaction });
+          if (flag) engine.batch(reject);
+          else reject();
+        });
+        break;
+      case 'swallow':
+        verifyUnchanged(live, history, () => {
+          const failing = () =>
+            engine.batch((send) => {
+              send({ type: CommandType.SetValue, path: target, payload: amount });
+              send({ type: CommandType.AppendItem, path: collection });
+              // Catch the command failure locally. Its frame still has to roll back.
+              throws(
+                () =>
+                  send({
+                    type: CommandType.PatchMetadata,
+                    path: 'total',
+                    payload: { rule: 'total + 1' },
+                  }),
+                { code: ErrorCode.CompileCycleDetected },
+              );
+            });
+          const reject = () => throws(failing, { code: ErrorCode.CompileCycleDetected });
+          if (flag) engine.batch(reject);
+          else reject();
+        });
+        break;
       case 'preview':
-        verifyPreview(live, history, collection, amount);
+        verifyUnchanged(live, history, () => {
+          engine.preview([
+            { type: CommandType.SetValue, path: 'limit', payload: amount },
+            { type: CommandType.AppendItem, path: collection },
+            { type: CommandType.PatchMetadata, path: 'total', payload: { rule: '1 / limit' } },
+          ]);
+        });
         break;
       case 'reject':
         // Reject an invalid declaration or validation after staging a real structural change.

@@ -63,6 +63,17 @@ engine.dispatch({
 history.undo(); // restores n to 21 and out to 42
 ```
 
+## Transactions
+
+Use `engine.batch(dispatch => { ... })` for synchronous commands. Await external
+work first. Returning a thenable rolls back the batch. The dispatcher only works
+inside its own active callback. A failed command forces rollback even if caught.
+To recover locally, catch the error around a nested `engine.batch()` call.
+
+Every returned `ChangeSet` is deeply readonly and frozen, including previews.
+Plugins and subscribers see the same committed result. Copy nested values before
+editing them.
+
 ## Schema checks
 
 `lintSchema(schema)` collects static issues for a flat `WtSchema`. `compile()` throws

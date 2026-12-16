@@ -2,6 +2,7 @@ import {
   ActionCommand,
   AuthoringField,
   AuthoringSchema,
+  type BatchCallback,
   ChangeSet,
   CommandOrigin,
   CommandType,
@@ -95,7 +96,7 @@ export interface UseWtEngineResult {
   registerPlugin: (plugin: WtPluginInput) => void;
   dispatch: (command: ActionCommand) => ChangeSet;
   setValue: (path: string, value: EngineValue) => void;
-  batch: (fn: (dispatch: (cmd: ActionCommand) => void) => void) => ChangeSet;
+  batch: WtEngine['batch'];
   getValue: (path: string) => EngineValue | undefined;
   readonly snapshot: Readonly<Record<string, unknown>>;
   readonly changeSet: ChangeSet | null;
@@ -1010,8 +1011,8 @@ export function useWtEngineLifecycle(
     [engine],
   );
   const batch = useCallback(
-    (fn: (dispatch: (cmd: ActionCommand) => void) => void) => {
-      const changeSet = engine.batch(fn);
+    <Result>(fn: BatchCallback<Result>) => {
+      const changeSet = engine.batch<Result>(fn);
       publishIfUnpublishedChange(engine, changeSet);
       return changeSet;
     },

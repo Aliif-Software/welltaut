@@ -18,6 +18,7 @@ import {
   WtField,
   EvalError,
   EngineValue,
+  ReadonlyEngineValue,
   WtSchema,
 } from './model';
 import { isDescendantPath } from './path';
@@ -342,6 +343,52 @@ export function cloneEvalError(error: EvalError): EvalError {
   };
 }
 
+const EMPTY_RECORD = Object.freeze({});
+const EMPTY_PATHS: readonly string[] = Object.freeze([]);
+
+export function emptyChangeSet(transactionId: string, timestamp: number): ChangeSet {
+  return Object.freeze({
+    transactionId,
+    timestamp,
+    changes: EMPTY_RECORD,
+    errors: EMPTY_RECORD,
+    deletedPaths: EMPTY_PATHS,
+    visibilityChanges: EMPTY_RECORD,
+  });
+}
+
+function snapshotValue(value: EngineValue): ReadonlyEngineValue {
+  return Array.isArray(value) ? Object.freeze(Array.from(value, snapshotValue)) : cloneValue(value);
+}
+
+function freezeDetachedError(error: EvalError): Readonly<EvalError> {
+  if (error.dependencyChain) Object.freeze(error.dependencyChain);
+  return Object.freeze(error);
+}
+
+/** Visibility preparation already detached these diagnostics from the committed cache. */
+export function withVisibilityChanges(
+  changeSet: ChangeSet,
+  visibility: {
+    readonly visibilityChanges: Record<string, boolean>;
+    readonly visibilityErrorChanges: Record<string, EvalError | null>;
+  },
+): ChangeSet {
+  const { visibilityChanges, visibilityErrorChanges } = visibility;
+  const hasErrors = Object.keys(visibilityErrorChanges).length > 0;
+  if (!hasErrors && Object.keys(visibilityChanges).length === 0) return changeSet;
+  if (hasErrors) {
+    for (const error of Object.values(visibilityErrorChanges)) {
+      if (error) freezeDetachedError(error);
+    }
+  }
+  return Object.freeze({
+    ...changeSet,
+    visibilityChanges: Object.freeze(visibilityChanges),
+    ...(hasErrors ? { visibilityErrorChanges: Object.freeze(visibilityErrorChanges) } : {}),
+  });
+}
+
 export function cloneNode(node: ValueNode): ValueNode {
   if (node.kind === 'value') {
     return {
@@ -520,7 +567,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     const frame = this.requireFrame();
     this.savepoints.pop();
     this.txDepth -= 1;
-    if (this.txDepth > 0) return this.emptyChangeSet(frame);
+    if (this.txDepth > 0) return emptyChangeSet(frame.transactionId, frame.startTime);
 
     const changeSet = this.buildChangeSetFromFrame(frame, true);
     this.resetFrame();
@@ -536,8 +583,8 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   }
 
   private buildChangeSetFromFrame(frame: FrameState, applyToBlackboard: boolean): ChangeSet {
-    const changes: Record<string, EngineValue> = {};
-    const errors: Record<string, EvalError> = {};
+    const changes: Record<string, ReadonlyEngineValue> = {};
+    const errors: Record<string, Readonly<EvalError>> = {};
     for (const [path, node] of frame.pendingChanges) {
       const existing = this.blackboard.get(path);
       if (!frame.structuralPaths.has(path) && nodeEquals(existing, node)) {
@@ -546,21 +593,23 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       if (applyToBlackboard) {
         this.blackboard.set(path, node);
       }
-      if (node.kind === 'value') setOwnProperty(changes, path, cloneValue(node.value));
-      else setOwnProperty(errors, path, cloneEvalError(node.error));
+      if (node.kind === 'value') setOwnProperty(changes, path, snapshotValue(node.value));
+      else setOwnProperty(errors, path, freezeDetachedError(cloneEvalError(node.error)));
     }
     if (applyToBlackboard) {
       for (const path of frame.deletedPaths) this.blackboard.delete(path);
     }
 
-    return {
+    return Object.freeze({
       transactionId: frame.transactionId,
       timestamp: frame.startTime,
-      changes,
-      errors,
-      deletedPaths: Array.from(frame.deletedPaths),
-      visibilityChanges: {},
-    };
+      changes: Object.freeze(changes),
+      errors: Object.freeze(errors),
+      deletedPaths: frame.deletedPaths.size
+        ? Object.freeze(Array.from(frame.deletedPaths))
+        : EMPTY_PATHS,
+      visibilityChanges: EMPTY_RECORD,
+    });
   }
 
   rollback(): void {
@@ -692,17 +741,6 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   private deletedPaths(): Set<string> {
     return this.requireFrame().deletedPaths;
-  }
-
-  private emptyChangeSet(frame: FrameState): ChangeSet {
-    return {
-      transactionId: frame.transactionId,
-      timestamp: frame.startTime,
-      changes: {},
-      errors: {},
-      deletedPaths: [],
-      visibilityChanges: {},
-    };
   }
 
   private isNoOpSetValue(

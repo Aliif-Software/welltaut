@@ -1,6 +1,7 @@
 import '@angular/compiler';
 import { computed, signal } from '@angular/core';
 import {
+  type ActionCommand,
   ArityKind,
   AsyncValidationService,
   AuthoringSchema,
@@ -104,6 +105,65 @@ describe('WtEngineService', () => {
       dispatch({ type: 'SET_VALUE', path: 'qty', payload: 4 });
     });
     expect(service.getValue('total')).toBe(200);
+  });
+
+  it('shares an immutable batch result with changes$ observers', () => {
+    service.compile({ qty: { value: 1 } });
+    let changed: boolean | undefined;
+    const first = service.changes$.subscribe((change) => {
+      changed = Reflect.set(change.changes, 'qty', 99);
+    });
+    const seen: ChangeSet[] = [];
+    const second = service.changes$.subscribe((change) => seen.push(change));
+    service.batch((dispatch) => dispatch({ type: CommandType.SetValue, path: 'qty', payload: 2 }));
+    expect(changed).toBe(false);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.changes.qty).toBe(2);
+    expect(service.getValue('qty')).toBe(2);
+    first.unsubscribe();
+    second.unsubscribe();
+  });
+
+  it('rejects async batches and publishes neither side of the await', async () => {
+    service.compile({ x: { value: 1 } });
+    const version = service.version();
+    const change = vi.fn();
+    const subscription = service.changes$.subscribe(change);
+    const write = { type: CommandType.SetValue, path: 'x', payload: 2 } as const;
+    let lateError: unknown;
+    // A void-typed callback can hide its promise from TypeScript.
+    const callback: (dispatch: (command: ActionCommand) => void) => void = async (dispatch) => {
+      dispatch(write);
+      await Promise.resolve();
+      try {
+        dispatch(write);
+      } catch (error) {
+        lateError = error;
+      }
+    };
+    expect(() => service.batch(callback)).toThrow(
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+    );
+    await Promise.resolve();
+    expect(lateError).toMatchObject({ code: ErrorCode.NoActiveTransaction });
+    expect(service.getValue('x')).toBe(1);
+    expect(service.version()).toBe(version);
+    expect(change).not.toHaveBeenCalled();
+    subscription.unsubscribe();
+  });
+
+  it('rejects a retained dispatcher during a later batch', () => {
+    service.compile({ x: { value: 1 } });
+    let stale: ((command: ActionCommand) => void) | undefined;
+    service.batch((dispatch) => {
+      stale = dispatch;
+    });
+    service.batch(() => {
+      expect(() => stale?.({ type: CommandType.SetValue, path: 'x', payload: 2 })).toThrow(
+        expect.objectContaining({ code: ErrorCode.NoActiveTransaction }),
+      );
+    });
+    expect(service.getValue('x')).toBe(1);
   });
 
   it('should stream state$, changes$, and validations$ reactively', () => {

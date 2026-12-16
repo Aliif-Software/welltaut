@@ -80,6 +80,7 @@ import {
   WtSchema,
   WtField,
   ActionCommand,
+  BatchCallback,
   ChangeSet,
   CollectionRowEntry,
   CompileOptions,
@@ -126,6 +127,8 @@ import { buildFieldExplanation } from './state-io';
 import {
   TransactionCoordinator,
   TransactionFrameManager,
+  emptyChangeSet,
+  withVisibilityChanges,
   setOwnProperty,
   type TransactionFrameSavepoint,
   cloneValue,
@@ -141,6 +144,18 @@ import {
 } from './visibility-runtime';
 
 export type { CompiledField, EngineStateBackup };
+
+function assertSynchronousBatch(result: unknown): void {
+  if (result === null || (typeof result !== 'object' && typeof result !== 'function')) return;
+  // Read once, including for foreign thenables with an accessor.
+  const then: unknown = Reflect.get(result, 'then');
+  if (typeof then !== 'function') return;
+  // Observe a rejected continuation even though the transaction itself fails synchronously.
+  void new Promise<unknown>((resolve, reject) => {
+    Reflect.apply(then, result, [resolve, reject]);
+  }).catch(() => {});
+  throw new WtProtocolError(ErrorCode.InvalidCommand, 'batch() requires a synchronous callback.');
+}
 
 export interface EngineOptions {
   readonly blackboard?: IBlackboard;
@@ -652,11 +667,47 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     return this.execute([command]);
   }
 
-  batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet {
+  batch<Result>(fn: BatchCallback<Result>): ChangeSet {
     this.assertNotEmitting('batch');
     this.assertCompiled();
-    return this.runTransaction(() => {
-      fn((cmd: ActionCommand) => this.applyWithDerivations(cmd));
+    return this.runTransaction((frame) => {
+      const generation = this.destroyGeneration;
+      let owner: TransactionFrameSavepoint | undefined = frame;
+      let failure: { error: unknown } | undefined;
+      const dispatch = (command: ActionCommand) => {
+        // Teardown callbacks run before destroy() clears the frame stack.
+        if (
+          owner === undefined ||
+          generation !== this.destroyGeneration ||
+          owner !== this.frameManager.currentFrame()
+        ) {
+          throw new WtProtocolError(
+            ErrorCode.NoActiveTransaction,
+            'The batch dispatcher requires its original active callback.',
+          );
+        }
+        if (failure) throw failure.error;
+        try {
+          this.applyWithDerivations(command);
+        } catch (error) {
+          // A command can fail after staging writes or changing structural indexes.
+          // A separate marker also preserves thrown null and undefined values.
+          failure ??= { error };
+          throw failure.error;
+        }
+      };
+      try {
+        let result: unknown;
+        try {
+          result = fn(dispatch);
+        } finally {
+          owner = undefined;
+        }
+        assertSynchronousBatch(result);
+      } catch (error) {
+        throw failure ? failure.error : error;
+      }
+      if (failure) throw failure.error;
     });
   }
 
@@ -712,11 +763,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         this.compiledFields,
         (path) => this.resolveFieldVisibilityLive(path),
       );
-      changeSet.visibilityChanges = visibility.visibilityChanges;
-      if (Object.keys(visibility.visibilityErrorChanges).length > 0) {
-        changeSet.visibilityErrorChanges = visibility.visibilityErrorChanges;
-      }
-      return changeSet;
+      return withVisibilityChanges(changeSet, visibility);
     } finally {
       if (this.destroyGeneration === genAtStart) {
         if (this.transactionCoordinator.isActive()) {
@@ -742,7 +789,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
     }
   }
 
-  private runTransaction(work: () => void): ChangeSet {
+  private runTransaction(work: (frame: TransactionFrameSavepoint) => void): ChangeSet {
     const genAtStart = this.destroyGeneration;
     const schemaRevisionAtStart = this.schemaRevision;
     const isOutermost = !this.transactionCoordinator.isActive();
@@ -780,7 +827,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
           }
         }
       }
-      work();
+      work(frame);
       if (this.destroyGeneration !== genAtStart) {
         return this.emptyChangeSet();
       }
@@ -800,7 +847,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
         resetPaths = this.transactionCoordinator.getResetPaths();
         unchangedWrites = this.transactionCoordinator.getUnchangedWrites();
       }
-      const changeSet = this.transactionCoordinator.commit();
+      let changeSet = this.transactionCoordinator.commit();
       this.frameManager.popFrame();
 
       if (!isOutermost) {
@@ -811,10 +858,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
       this.frameManager.clearPending();
       this.txDerivedCommandCount = 0;
       if (preparedVisibility !== null) {
-        changeSet.visibilityChanges = preparedVisibility.visibilityChanges;
-        if (Object.keys(preparedVisibility.visibilityErrorChanges).length > 0) {
-          changeSet.visibilityErrorChanges = preparedVisibility.visibilityErrorChanges;
-        }
+        changeSet = withVisibilityChanges(changeSet, preparedVisibility);
         preparedVisibility.apply();
       }
       this.visibilityStore.endTransaction();
@@ -1835,14 +1879,7 @@ export class WtEngine implements IWtEngine, IExecutionEngine, EngineWithInternal
   }
 
   private emptyChangeSet(): ChangeSet {
-    return {
-      transactionId: this.generateTransactionId(),
-      timestamp: this.clockFn(),
-      changes: {},
-      errors: {},
-      deletedPaths: [],
-      visibilityChanges: {},
-    };
+    return emptyChangeSet(this.generateTransactionId(), this.clockFn());
   }
 
   private generateTransactionId(): string {

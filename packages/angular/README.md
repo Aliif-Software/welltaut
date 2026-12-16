@@ -58,6 +58,13 @@ export class PricePageComponent {
 
 ## Engine Selectors and Collection Helpers
 
+`WtEngineService.batch(callback)` is strictly synchronous and returns `void`.
+Await external work before calling it. Use the dispatcher only inside its own
+callback. A failed dispatch rolls back that batch and rethrows the original
+error even if the callback catches it. Returning a promise also rolls back
+the batch. Each `changes$` emission is a deeply frozen `ChangeSet`, including
+nested values, paths and diagnostics.
+
 `WtEngineService` exposes reactive signal selectors and collection helpers so components do not read blackboard nodes or parse paths manually:
 
 ```typescript

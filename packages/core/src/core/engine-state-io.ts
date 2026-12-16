@@ -5,6 +5,7 @@ import { resolveSnapshotField } from './collection-template';
 import { WtProtocolError } from './errors';
 import type {
   ActionCommand,
+  BatchCallback,
   ChangeSet,
   CollectionRowEntry,
   WtSchema,
@@ -108,7 +109,7 @@ export interface EngineStateIoHost {
   getSchemaVersion(): string | undefined;
   getBlackboard(): ReadonlyBlackboard;
   isCompiled(): boolean;
-  batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
+  batch<Result>(fn: BatchCallback<Result>): ChangeSet;
   getCollectionLimits?(): {
     readonly maxCollectionRows: number;
     readonly maxTotalCollectionRows: number;

@@ -34,6 +34,10 @@ engine.dispatch({
 // engine.getBlackboard().get('total') returns { kind: 'value', value: 500 }
 ```
 
+Keep `engine.batch()` callbacks synchronous. Use the dispatcher only inside its
+own callback. A failed command or returned promise rolls back the batch.
+Each `ChangeSet` is deeply readonly and frozen. Copy values before editing them.
+
 Import `lintSchema` from `welltaut` to check a flat schema before compilation. It
 reports invalid paths, missing field references and malformed expressions even in
 empty collections. Declare `price` in an item schema, address a row with

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import {
+  type ActionCommand,
   ArityKind,
   CommandType,
   ErrorCode,
@@ -153,6 +154,74 @@ describe('committed engine snapshots', () => {
 });
 
 describe('owned React engine lifecycle', () => {
+  it('publishes one immutable batch result to React after plugin notification', () => {
+    const schema = { qty: { value: 1 } };
+    const { result } = renderHook(() => useWtEngine(schema));
+    let changed: boolean | undefined;
+    result.current.registerPlugin({
+      name: 'attempt-change',
+      init() {},
+      onDestroy() {},
+      afterTransaction(change) {
+        changed = Reflect.set(change.changes, 'qty', 99);
+      },
+    });
+    let returned: unknown;
+    act(() => {
+      returned = result.current.batch((dispatch) =>
+        dispatch({ type: CommandType.SetValue, path: 'qty', payload: 2 }),
+      );
+    });
+    expect(changed).toBe(false);
+    expect(result.current.changeSet).toBe(returned);
+    expect(result.current.changeSet?.changes.qty).toBe(2);
+    expect(result.current.getValue('qty')).toBe(2);
+  });
+
+  it('rejects async batches and publishes neither side of the await', async () => {
+    const { result } = renderHook(() => useWtEngine({ x: { value: 1 } }));
+    const api = result.current;
+    const version = getEngineSnapshot(api.engine);
+    const change = vi.fn();
+    const unsubscribe = subscribeEngine(api.engine, change);
+    const write = { type: CommandType.SetValue, path: 'x', payload: 2 } as const;
+    let lateError: unknown;
+    // A void-typed callback can hide its promise from TypeScript.
+    const callback: (dispatch: (command: ActionCommand) => void) => void = async (dispatch) => {
+      dispatch(write);
+      await Promise.resolve();
+      try {
+        dispatch(write);
+      } catch (error) {
+        lateError = error;
+      }
+    };
+    expect(() => api.batch(callback)).toThrow(
+      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+    );
+    await Promise.resolve();
+    expect(lateError).toMatchObject({ code: ErrorCode.NoActiveTransaction });
+    expect(api.getValue('x')).toBe(1);
+    expect(getEngineSnapshot(api.engine)).toBe(version);
+    expect(change).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it('rejects a retained dispatcher during a later batch', () => {
+    const { result } = renderHook(() => useWtEngine({ x: { value: 1 } }));
+    const api = result.current;
+    let stale: ((command: ActionCommand) => void) | undefined;
+    api.batch((dispatch) => {
+      stale = dispatch;
+    });
+    api.batch(() => {
+      expect(() => stale?.({ type: CommandType.SetValue, path: 'x', payload: 2 })).toThrow(
+        expect.objectContaining({ code: ErrorCode.NoActiveTransaction }),
+      );
+    });
+    expect(api.getValue('x')).toBe(1);
+  });
+
   const fn = {
     name: 'SEED',
     arity: { kind: ArityKind.Exact, count: 0 } as const,

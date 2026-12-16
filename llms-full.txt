@@ -477,7 +477,7 @@ interface FieldVisibilityRule {
   `visibilityCache` (initialized on `compile()` and updated on commit only for affected visibility
   paths). During a transaction, live visibility checks share a per-transaction `txVisibilityCache`
   that invalidates only affected dependents when staged values change.
-- Each committed or previewed `ChangeSet` reports incremental `visibilityChanges: Record<string, boolean>`
+- Each committed or previewed `ChangeSet` reports incremental `visibilityChanges: Readonly<Record<string, boolean>>`
   for paths whose visibility flipped relative to their pre-transaction baseline. Non-empty
   `visibilityChanges` triggers subscriber emission even when stored values do not change (such as a
   `HiddenValueBehavior.Preserve` visibility toggle).
@@ -805,6 +805,16 @@ plugins and deliver the current schema to that set alone.
 
 ### 4.12 Two-tier transaction savepoints
 
+- Each synchronous `batch()` dispatcher checks its callback lifetime and frame identity
+  before inspecting a command. A nested frame suspends its parent's dispatcher. Callback
+  exit clears the frame reference even on exceptions. The engine's destruction counter
+  invalidates dispatchers before teardown callbacks run.
+- The first command or derivation failure makes that batch rollback-only. Its dispatcher
+  refuses further commands and Core rethrows the original failure before commit. This
+  uses the same rollback path as a thrown callback. Catching an inner batch failure after
+  rollback leaves the parent free to continue.
+- Core checks the callback result after expiring the dispatcher. It observes promise
+  rejections and rejects thenables synchronously with `ErrorCode.InvalidCommand`.
 - Value-only transactions (`SetValue`, `Delete`, `Reset`) do not deep-clone `schema`,
   `compiledFields`, `dependencyGraph`, or the full blackboard. Each active transaction frame records
   lightweight deltas for touched pending values and deleted paths.
@@ -819,6 +829,11 @@ plugins and deliver the current schema to that set alone.
   inner frame, and an outer failure still rolls back value and structural changes committed by inner
   frames. Nested rollback also restores pending validation work from the enclosing batch.
 - `WtEngine.preview(commands)` runs commands in an isolated transaction frame (including `deriveCommands`, recomputation, hidden resets, and `visibilityChanges`), builds the `ChangeSet`, and rolls back completely in `finally`.
+- The coordinator copies and freezes changed arrays, errors, dependency chains and
+  deleted paths when building a `ChangeSet`. Core attaches frozen visibility changes
+  and detached diagnostics before publication. Empty results share frozen empty
+  containers. The caller, plugins and subscribers share the final frozen result.
+  Publication work scales with the changed data and requires no per-listener copies.
 - `WtValidation` queues explicit validator registrations made by plugins during a preview.
   After Core restores the schema and values, it applies those registrations together and
   notifies validation subscribers only if the committed results change.
@@ -918,6 +933,10 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 Computation engine for rule compilation, dependency tracking, and transactional state updates.
 
 ```typescript
+type BatchCallback<Result = unknown> = (
+  dispatch: (command: ActionCommand) => void,
+) => Result & (Extract<Result, PromiseLike<unknown>> extends never ? unknown : never);
+
 class WtEngine implements IWtEngine, IExecutionEngine {
   constructor(options?: EngineOptions)
 
@@ -929,7 +948,7 @@ class WtEngine implements IWtEngine, IExecutionEngine {
   ): void
   compile(schema: WtSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void
   dispatch(command: ActionCommand): ChangeSet
-  batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet
+  batch<Result>(fn: BatchCallback<Result>): ChangeSet
   execute(commands: ActionCommand[]): ChangeSet
   preview(commands: ActionCommand[]): ChangeSet
   subscribe(listener: (cs: ChangeSet) => void): () => void
@@ -1033,6 +1052,29 @@ interface FunctionRegistrationOptions {
   previous value produce no `DELETE` command or `deletedPaths` entry. Omitting a stored
   input still deletes its value.
 - An existing row key can identify a partially declared row. Import fills missing template fields and keeps existing metadata patches. Calculations, visibility and validation use the restored siblings before falling back to root fields. A new dependency cycle rolls back the import.
+
+### Synchronous batches
+
+`engine.batch(callback)` runs synchronously. Await external work before opening the
+batch. The callback can return an ordinary value, which Core ignores. TypeScript
+rejects inferred promise returns. At runtime a returned promise or thenable causes
+rollback and a synchronous `ErrorCode.InvalidCommand` error. Core handles the
+rejection of the returned promise. It cannot cancel unrelated work started by the
+callback.
+
+Use the supplied dispatcher only while its own callback and transaction frame
+are active. It expires on return, throw or engine destruction. Calling it after
+`await`, during a different batch or after recompilation throws
+`ErrorCode.NoActiveTransaction` before inspecting the command.
+
+If a supplied dispatch fails, the batch must roll back. Further calls through
+that dispatcher and the batch itself rethrow the first error, even if the
+callback catches it. To recover from an optional group of commands, put them in
+a nested `batch()` and catch the error around that call. After the inner rollback,
+the outer dispatcher is usable again. Only the outermost commit publishes changes.
+
+React's `wt.batch()` follows the same contract and returns a `ChangeSet`.
+Angular's `WtEngineService.batch()` follows the same contract and returns `void`.
 
 ### `Evaluator` and `PrecisionPolicy`
 
@@ -1500,14 +1542,16 @@ interface EvalError {
   dependencyChain?: readonly string[];
 }
 
+type ReadonlyEngineValue = Primitive | readonly ReadonlyEngineValue[];
+
 interface ChangeSet {
-  transactionId: string;
-  timestamp: number;
-  changes: Record<string, EngineValue>;
-  errors: Record<string, EvalError>;
-  deletedPaths: string[];
-  visibilityChanges: Record<string, boolean>;
-  visibilityErrorChanges?: Record<string, EvalError | null>;
+  readonly transactionId: string;
+  readonly timestamp: number;
+  readonly changes: Readonly<Record<string, ReadonlyEngineValue>>;
+  readonly errors: Readonly<Record<string, Readonly<EvalError>>>;
+  readonly deletedPaths: readonly string[];
+  readonly visibilityChanges: Readonly<Record<string, boolean>>;
+  readonly visibilityErrorChanges?: Readonly<Record<string, Readonly<EvalError> | null>>;
 }
 
 interface EvaluationTraceEvent {
@@ -1520,6 +1564,12 @@ interface EvaluationTraceEvent {
   readonly visibilityErrors?: readonly EvalError[];
 }
 ```
+
+Every `ChangeSet` is deeply readonly and frozen at runtime. This includes results
+from `dispatch()`, `execute()`, `batch()`, `preview()`, `importState()`, collection
+operations and no-ops. Plugins, subscribers and the caller share one result for
+a commit. Make a deep copy before editing nested arrays or diagnostics. Command
+inputs and stored values retain their own ownership.
 
 - `EvalError.path` holds the owning field path matching `ChangeSet.errors[path]`.
 - `EvalError.dependencyPath` records failing identifier, property, index, or callee references.
@@ -1921,7 +1971,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
 | `WT_SCHEMA_VERSION_MISMATCH` | `importState()` received a snapshot whose defined `schemaVersion` differs from the compiled schema without `{ allowSchemaVersionMismatch: true }` |
 | `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `WtEngine.preview()` was called while a transaction was active |
-| `WT_NO_ACTIVE_TRANSACTION` | Transaction operation was called without an active transaction |
+| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, or a batch dispatcher was called outside its own active callback and frame |
 | `WT_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
 | `WT_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
 | `WT_DUPLICATE_FUNCTION` | Attempted to register a function name that already exists |
@@ -1929,7 +1979,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration or an invalid Decimal input |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option |
-| `WT_INVALID_COMMAND` | Command has an unknown type, missing or blank path, invalid origin, or malformed payload |
+| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, or a batch callback returned a promise or thenable |
 | `WT_READONLY_COMPUTED_FIELD` | Direct `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeted a rule-bearing computed field |
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, or a concrete index exceeded `[0, maxCollectionIndex]` |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or `preview()` |
@@ -2131,6 +2181,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes and upgrade notes
 
+- Keep `batch()` callbacks synchronous in Core, React and Angular. Await work
+  before calling `batch()`. Returned thenables cause rollback, and the supplied
+  dispatcher expires when its callback ends. A caught command failure still
+  rolls back the batch and rethrows its first error. For local recovery, catch
+  the error around a nested batch.
+- `ChangeSet` is deeply readonly and frozen at runtime. Plugins, subscribers and
+  the caller share one result. Copy nested values or diagnostics before editing
+  them. The input type `EngineValue` is unchanged.
 - Reserve brackets for canonical row indices in flat declarations. Rename literal
   keys in schemas and snapshots with `renamePath()` before migration or import.
   Use nested collections in item schemas. Wildcard declarations, padded indices

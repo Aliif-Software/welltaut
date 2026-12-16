@@ -46,6 +46,12 @@ export function PriceCalculator() {
 ```
 
 - `useWtEngine(initialSchema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose both `engine` (`WtEngine`) and `validation` (`WtValidation`).
+- `wt.batch(callback)` is strictly synchronous. Await external work before calling it.
+  Use the supplied dispatcher only inside its own callback. A failed dispatch rolls
+  back that batch and rethrows the original error even if the callback catches it.
+  Returning a promise also rolls back the batch.
+- `wt.batch()` returns a deeply frozen `ChangeSet`. Treat `wt.changeSet` and all
+  nested values, paths and diagnostics as readonly.
 - `plugins` and `registerPlugin()` accept `WtPluginInput` (`WtPlugin | (() => WtPlugin)`). Pass plugin factories (`() => WtPlugin`) whenever `engineOptions` may change at runtime or when rendering inside React 19 `<Activity mode="hidden">` so each engine owns isolated plugin state; replacing `engineOptions` or restoring after `<Activity>` teardown with raw `WtPlugin` instances (or reusing the exact same custom `blackboard` / `registry` instance on live replacement) throws `WtProtocolError` (`ErrorCode.InvalidCommand`).
 - `useWtEngine()` tracks successful adapter-managed extensions (`UseWtEngineOptions`, `registerFunction()`, `registerValidator()`, `registerPlugin()`, and imperative `compile(schema, options)`) in one persistent owner-level registry and replays them across atomic `engineOptions` replacements and React 19 `<Activity mode="hidden">` restorations.
 - `useWtEngine()` tracks the last observed declarative `schema` prop separately from the active compiled schema so unchanged or structurally equivalent `schema` props do not override an imperatively compiled `api.compile()` schema (including across `engineOptions` replacement).

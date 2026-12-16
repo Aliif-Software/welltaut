@@ -230,7 +230,7 @@ interface FieldVisibilityRule {
   `visibilityCache` (initialized on `compile()` and updated on commit only for affected visibility
   paths). During a transaction, live visibility checks share a per-transaction `txVisibilityCache`
   that invalidates only affected dependents when staged values change.
-- Each committed or previewed `ChangeSet` reports incremental `visibilityChanges: Record<string, boolean>`
+- Each committed or previewed `ChangeSet` reports incremental `visibilityChanges: Readonly<Record<string, boolean>>`
   for paths whose visibility flipped relative to their pre-transaction baseline. Non-empty
   `visibilityChanges` triggers subscriber emission even when stored values do not change (such as a
   `HiddenValueBehavior.Preserve` visibility toggle).
@@ -558,6 +558,16 @@ plugins and deliver the current schema to that set alone.
 
 ### 4.12 Two-tier transaction savepoints
 
+- Each synchronous `batch()` dispatcher checks its callback lifetime and frame identity
+  before inspecting a command. A nested frame suspends its parent's dispatcher. Callback
+  exit clears the frame reference even on exceptions. The engine's destruction counter
+  invalidates dispatchers before teardown callbacks run.
+- The first command or derivation failure makes that batch rollback-only. Its dispatcher
+  refuses further commands and Core rethrows the original failure before commit. This
+  uses the same rollback path as a thrown callback. Catching an inner batch failure after
+  rollback leaves the parent free to continue.
+- Core checks the callback result after expiring the dispatcher. It observes promise
+  rejections and rejects thenables synchronously with `ErrorCode.InvalidCommand`.
 - Value-only transactions (`SetValue`, `Delete`, `Reset`) do not deep-clone `schema`,
   `compiledFields`, `dependencyGraph`, or the full blackboard. Each active transaction frame records
   lightweight deltas for touched pending values and deleted paths.
@@ -572,6 +582,11 @@ plugins and deliver the current schema to that set alone.
   inner frame, and an outer failure still rolls back value and structural changes committed by inner
   frames. Nested rollback also restores pending validation work from the enclosing batch.
 - `WtEngine.preview(commands)` runs commands in an isolated transaction frame (including `deriveCommands`, recomputation, hidden resets, and `visibilityChanges`), builds the `ChangeSet`, and rolls back completely in `finally`.
+- The coordinator copies and freezes changed arrays, errors, dependency chains and
+  deleted paths when building a `ChangeSet`. Core attaches frozen visibility changes
+  and detached diagnostics before publication. Empty results share frozen empty
+  containers. The caller, plugins and subscribers share the final frozen result.
+  Publication work scales with the changed data and requires no per-listener copies.
 - `WtValidation` queues explicit validator registrations made by plugins during a preview.
   After Core restores the schema and values, it applies those registrations together and
   notifies validation subscribers only if the committed results change.

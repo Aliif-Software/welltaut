@@ -18,6 +18,11 @@ import type {
 } from './state';
 import type { WtSchema, EngineValue, EvalError, ReadonlyBlackboard } from './value';
 
+/** The dispatcher is valid only during this synchronous callback. */
+export type BatchCallback<Result = unknown> = (
+  dispatch: (command: ActionCommand) => void,
+) => Result & (Extract<Result, PromiseLike<unknown>> extends never ? unknown : never);
+
 export interface IWtEngine {
   registerFunction(
     name: string,
@@ -31,7 +36,7 @@ export interface IWtEngine {
   registerPlugin(plugin: WtPlugin): void;
   updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace'>): void;
   dispatch(command: ActionCommand): ChangeSet;
-  batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
+  batch<Result>(fn: BatchCallback<Result>): ChangeSet;
   execute(commands: ActionCommand[]): ChangeSet;
   preview(commands: ActionCommand[]): ChangeSet;
   subscribe(listener: (cs: ChangeSet) => void): () => void;

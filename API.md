@@ -7,6 +7,10 @@
 Computation engine for rule compilation, dependency tracking, and transactional state updates.
 
 ```typescript
+type BatchCallback<Result = unknown> = (
+  dispatch: (command: ActionCommand) => void,
+) => Result & (Extract<Result, PromiseLike<unknown>> extends never ? unknown : never);
+
 class WtEngine implements IWtEngine, IExecutionEngine {
   constructor(options?: EngineOptions)
 
@@ -18,7 +22,7 @@ class WtEngine implements IWtEngine, IExecutionEngine {
   ): void
   compile(schema: WtSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void
   dispatch(command: ActionCommand): ChangeSet
-  batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet
+  batch<Result>(fn: BatchCallback<Result>): ChangeSet
   execute(commands: ActionCommand[]): ChangeSet
   preview(commands: ActionCommand[]): ChangeSet
   subscribe(listener: (cs: ChangeSet) => void): () => void
@@ -122,6 +126,29 @@ interface FunctionRegistrationOptions {
   previous value produce no `DELETE` command or `deletedPaths` entry. Omitting a stored
   input still deletes its value.
 - An existing row key can identify a partially declared row. Import fills missing template fields and keeps existing metadata patches. Calculations, visibility and validation use the restored siblings before falling back to root fields. A new dependency cycle rolls back the import.
+
+### Synchronous batches
+
+`engine.batch(callback)` runs synchronously. Await external work before opening the
+batch. The callback can return an ordinary value, which Core ignores. TypeScript
+rejects inferred promise returns. At runtime a returned promise or thenable causes
+rollback and a synchronous `ErrorCode.InvalidCommand` error. Core handles the
+rejection of the returned promise. It cannot cancel unrelated work started by the
+callback.
+
+Use the supplied dispatcher only while its own callback and transaction frame
+are active. It expires on return, throw or engine destruction. Calling it after
+`await`, during a different batch or after recompilation throws
+`ErrorCode.NoActiveTransaction` before inspecting the command.
+
+If a supplied dispatch fails, the batch must roll back. Further calls through
+that dispatcher and the batch itself rethrow the first error, even if the
+callback catches it. To recover from an optional group of commands, put them in
+a nested `batch()` and catch the error around that call. After the inner rollback,
+the outer dispatcher is usable again. Only the outermost commit publishes changes.
+
+React's `wt.batch()` follows the same contract and returns a `ChangeSet`.
+Angular's `WtEngineService.batch()` follows the same contract and returns `void`.
 
 ### `Evaluator` and `PrecisionPolicy`
 
@@ -589,14 +616,16 @@ interface EvalError {
   dependencyChain?: readonly string[];
 }
 
+type ReadonlyEngineValue = Primitive | readonly ReadonlyEngineValue[];
+
 interface ChangeSet {
-  transactionId: string;
-  timestamp: number;
-  changes: Record<string, EngineValue>;
-  errors: Record<string, EvalError>;
-  deletedPaths: string[];
-  visibilityChanges: Record<string, boolean>;
-  visibilityErrorChanges?: Record<string, EvalError | null>;
+  readonly transactionId: string;
+  readonly timestamp: number;
+  readonly changes: Readonly<Record<string, ReadonlyEngineValue>>;
+  readonly errors: Readonly<Record<string, Readonly<EvalError>>>;
+  readonly deletedPaths: readonly string[];
+  readonly visibilityChanges: Readonly<Record<string, boolean>>;
+  readonly visibilityErrorChanges?: Readonly<Record<string, Readonly<EvalError> | null>>;
 }
 
 interface EvaluationTraceEvent {
@@ -609,6 +638,12 @@ interface EvaluationTraceEvent {
   readonly visibilityErrors?: readonly EvalError[];
 }
 ```
+
+Every `ChangeSet` is deeply readonly and frozen at runtime. This includes results
+from `dispatch()`, `execute()`, `batch()`, `preview()`, `importState()`, collection
+operations and no-ops. Plugins, subscribers and the caller share one result for
+a commit. Make a deep copy before editing nested arrays or diagnostics. Command
+inputs and stored values retain their own ownership.
 
 - `EvalError.path` holds the owning field path matching `ChangeSet.errors[path]`.
 - `EvalError.dependencyPath` records failing identifier, property, index, or callee references.
@@ -1010,7 +1045,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
 | `WT_SCHEMA_VERSION_MISMATCH` | `importState()` received a snapshot whose defined `schemaVersion` differs from the compiled schema without `{ allowSchemaVersionMismatch: true }` |
 | `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `WtEngine.preview()` was called while a transaction was active |
-| `WT_NO_ACTIVE_TRANSACTION` | Transaction operation was called without an active transaction |
+| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, or a batch dispatcher was called outside its own active callback and frame |
 | `WT_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
 | `WT_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
 | `WT_DUPLICATE_FUNCTION` | Attempted to register a function name that already exists |
@@ -1018,7 +1053,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration or an invalid Decimal input |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option |
-| `WT_INVALID_COMMAND` | Command has an unknown type, missing or blank path, invalid origin, or malformed payload |
+| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, or a batch callback returned a promise or thenable |
 | `WT_READONLY_COMPUTED_FIELD` | Direct `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeted a rule-bearing computed field |
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, or a concrete index exceeded `[0, maxCollectionIndex]` |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or `preview()` |
