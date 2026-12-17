@@ -2,7 +2,7 @@
 
 ## The `0.2.0` milestone
 
-The first release candidate is `0.2.0-rc.1`. The goal for `0.2.0` is a public API that can
+The current release candidate is `0.2.0-rc.2`. The goal for `0.2.0` is a public API that can
 stay in use through the move to `1.0.0`. The [compatibility table](./README.md#api-stability-and-compatibility)
 lists the application, extension and framework contracts.
 

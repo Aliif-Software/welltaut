@@ -14,11 +14,12 @@ import type {
   ImportStateOptions,
   ReadonlyBlackboard,
 } from './model';
+import { RowMap } from './row-index';
 import { cloneCompiledField, cloneSchema, isPlainRecord } from './schema-validator';
 import {
   buildExportedState,
   collectAllPresentCollectionIndices,
-  existingCollectionIndices,
+  schemaRowIndices,
   importedRowKeySequence,
   snapshotRowSegments,
 } from './state-io';
@@ -29,13 +30,9 @@ export interface EngineStateBackup {
   compiledFields: Map<string, CompiledField>;
   dependencyGraph: DependencyGraph;
   collectionRows: Map<string, Map<string, number>>;
-  collectionMaxIndex: Map<string, number>;
-  adHocRowPrefixes: Set<string>;
   rowKeySeq: number;
   omitVisibilityPaths: Set<string>;
   resetVisibilityPaths: Set<string>;
-  wildcardConcretePaths: Map<string, Set<string>>;
-  overriddenWildcardPaths: Set<string>;
 }
 
 export function createEngineStateBackup(params: {
@@ -44,29 +41,19 @@ export function createEngineStateBackup(params: {
   readonly dependencyGraph: DependencyGraph;
   readonly rowRegistry: CollectionRowRegistry;
   readonly visibilityStore: VisibilityStateStore;
-  readonly wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly overriddenWildcardPaths: ReadonlySet<string>;
 }): EngineStateBackup {
   const compiledFieldsCopy = new Map<string, CompiledField>();
   for (const [path, compiled] of params.compiledFields.entries()) {
     compiledFieldsCopy.set(path, cloneCompiledField(compiled));
-  }
-  const wildcardConcreteCopy = new Map<string, Set<string>>();
-  for (const [wildcardPath, concretePaths] of params.wildcardConcretePaths.entries()) {
-    wildcardConcreteCopy.set(wildcardPath, new Set(concretePaths));
   }
   return {
     schema: cloneSchema(params.schema),
     compiledFields: compiledFieldsCopy,
     dependencyGraph: params.dependencyGraph.clone(),
     collectionRows: params.rowRegistry.cloneRowsMap(),
-    collectionMaxIndex: params.rowRegistry.cloneMaxIndexMap(),
-    adHocRowPrefixes: params.rowRegistry.cloneAdHocRowPrefixes(),
     rowKeySeq: params.rowRegistry.getRowKeySeq(),
     omitVisibilityPaths: params.visibilityStore.cloneOmitPaths(),
     resetVisibilityPaths: params.visibilityStore.cloneResetPaths(),
-    wildcardConcretePaths: wildcardConcreteCopy,
-    overriddenWildcardPaths: new Set(params.overriddenWildcardPaths),
   };
 }
 
@@ -76,32 +63,19 @@ export function restoreEngineStateBackup(
   visibilityStore: VisibilityStateStore,
 ): {
   readonly schema: WtSchema;
-  readonly compiledFields: Map<string, CompiledField>;
+  readonly compiledFields: RowMap<string, CompiledField>;
   readonly dependencyGraph: DependencyGraph;
-  readonly wildcardConcretePaths: Map<string, Set<string>>;
-  readonly overriddenWildcardPaths: Set<string>;
 } {
-  const restoredCompiledFields = new Map<string, CompiledField>();
+  const restoredCompiledFields = new RowMap<string, CompiledField>();
   for (const [path, compiled] of backup.compiledFields.entries()) {
     restoredCompiledFields.set(path, cloneCompiledField(compiled));
   }
-  const restoredWildcards = new Map<string, Set<string>>();
-  for (const [wildcardPath, concretePaths] of backup.wildcardConcretePaths.entries()) {
-    restoredWildcards.set(wildcardPath, new Set(concretePaths));
-  }
-  rowRegistry.restoreFromBackup(
-    backup.collectionRows,
-    backup.collectionMaxIndex,
-    backup.rowKeySeq,
-    backup.adHocRowPrefixes,
-  );
+  rowRegistry.restoreFromBackup(backup.collectionRows, backup.rowKeySeq, backup.schema);
   visibilityStore.restoreIndexes(backup.omitVisibilityPaths, backup.resetVisibilityPaths);
   return {
     schema: cloneSchema(backup.schema),
     compiledFields: restoredCompiledFields,
     dependencyGraph: backup.dependencyGraph.clone(),
-    wildcardConcretePaths: restoredWildcards,
-    overriddenWildcardPaths: new Set(backup.overriddenWildcardPaths),
   };
 }
 
@@ -443,10 +417,11 @@ function pruneCollections(
   dispatch: (cmd: ActionCommand) => void,
 ): void {
   const exportedRows = host.exportCollectionRows?.() ?? {};
+  const indices = schemaRowIndices(schema);
   for (const [path, field] of Object.entries(schema)) {
     if (!field.collection || !Object.hasOwn(schema, path) || !schema[path]?.collection) continue;
     const keep = present.get(path);
-    const existingSet = new Set<number>(existingCollectionIndices(schema, path));
+    const existingSet = indices.get(path) ?? new Set<number>();
     if (Object.hasOwn(exportedRows, path)) {
       for (const entry of exportedRows[path] ?? []) {
         existingSet.add(entry.index);

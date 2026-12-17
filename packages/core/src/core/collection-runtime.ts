@@ -12,67 +12,22 @@ import type {
 } from './model';
 import {
   compareWildcardPaths,
+  templateRows,
   normalizeToWildcard,
   innermostRowOwner,
   rowSegments,
   ROW_WILDCARD,
 } from './path';
+import { RowMap } from './row-index';
 import {
   importedRowKeySequence,
+  schemaRowIndices,
   existingCollectionIndices as listCollectionIndices,
 } from './state-io';
 import { setOwnProperty, type TransactionCoordinator } from './transaction';
 import type { CompiledField } from './visibility-runtime';
 
 export { listCollectionIndices };
-
-/** Next free index for `collectionPath[i].…` entries in the schema. */
-export function getNextCollectionIndex(schema: WtSchema, collectionPath: string): number {
-  const prefix = `${collectionPath}[`;
-  let maxIndex = -1;
-
-  for (const path of Object.keys(schema)) {
-    if (!path.startsWith(prefix)) continue;
-    const row = rowSegments(path).find((entry) => entry.collectionPath === collectionPath);
-    if (row && row.index > maxIndex) maxIndex = row.index;
-  }
-
-  return maxIndex + 1;
-}
-
-/** Rebuild wildcard edges for all concrete paths under a collection. */
-export function syncCollectionWildcards(
-  schema: WtSchema,
-  dependencyGraph: DependencyGraph,
-  collectionPath: string,
-): void {
-  const normalizedRoot = normalizeToWildcard(collectionPath);
-  const clearPrefix = `${normalizedRoot}[`;
-  dependencyGraph.clearDynamicEdgesForPrefix(clearPrefix);
-  const concretePaths = new Set<string>();
-
-  for (const path of Object.keys(schema)) {
-    const normalizedPath = normalizeToWildcard(path);
-    if (normalizedPath.startsWith(clearPrefix) && !path.includes('[*]')) {
-      concretePaths.add(path);
-    }
-  }
-
-  const wildcardGroups = new Map<string, string[]>();
-  for (const path of concretePaths) {
-    const wildcardPath = normalizeToWildcard(path);
-    const group = wildcardGroups.get(wildcardPath);
-    if (group) {
-      group.push(path);
-    } else {
-      wildcardGroups.set(wildcardPath, [path]);
-    }
-  }
-
-  for (const [wildcardPath, paths] of wildcardGroups) {
-    dependencyGraph.replaceWildcardEdges(wildcardPath, paths);
-  }
-}
 
 /**
  * Collect all wildcard dependency keys (`items[*]`, `items[*].field`, and nested wildcards) under a
@@ -115,7 +70,7 @@ export function collectCollectionWildcardKeys(
 export function executeAppendCollectionItem(
   command: AppendItemCommand,
   schema: WtSchema,
-  compiledFields: Map<string, CompiledField>,
+  compiledFields: ReadonlyMap<string, CompiledField>,
   dependencyGraph: DependencyGraph,
   transactionCoordinator: TransactionCoordinator,
   compileField: (
@@ -125,8 +80,8 @@ export function executeAppendCollectionItem(
     initialValueOverride?: EngineValue,
   ) => void,
   scheduleField: (path: string) => void,
-  explicitIndex?: number,
-  options: { readonly useIncrementalWildcards?: boolean; readonly applyDefaults?: boolean } = {},
+  nextIndex: number,
+  applyDefaults: boolean,
   onRowMaterialized?: (index: number) => void,
   wildcardConcretePaths?: ReadonlyMap<string, ReadonlySet<string>>,
   onPathInserted?: (path: string) => void,
@@ -139,7 +94,6 @@ export function executeAppendCollectionItem(
     );
   }
 
-  const nextIndex = explicitIndex ?? getNextCollectionIndex(schema, command.path);
   const itemSchema = collectionField.collection.itemSchema;
   const overrides = command.payload || {};
 
@@ -156,7 +110,7 @@ export function executeAppendCollectionItem(
   for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
     const itemPath = `${command.path}[${nextIndex}].${fieldName}`;
     // An explicit sparse index can already contain a patched container or scalar.
-    if (explicitIndex !== undefined && Object.hasOwn(schema, itemPath)) continue;
+    if (Object.hasOwn(schema, itemPath)) continue;
     // Keep field.value as the schema default so Reset and importState() do not treat creation overrides as schema defaults.
     const newField: WtField = { ...fieldDef };
 
@@ -172,23 +126,20 @@ export function executeAppendCollectionItem(
         ? overrides[fieldName]
         : undefined;
     // Replay retains the declared default for future resets without staging a temporary value.
-    const initializeValue = initialOverride !== undefined || options.applyDefaults !== false;
+    const initializeValue = initialOverride !== undefined || applyDefaults;
     compileField(path, field, initializeValue, initialOverride);
   }
 
   const newPaths = newFields.map((entry) => entry.path);
-  if (options.useIncrementalWildcards) {
+
+  for (const path of newPaths) {
+    const wildcardPath = normalizeToWildcard(path);
+    dependencyGraph.addWildcardEdge(wildcardPath, path);
+  }
+  if (wildcardConcretePaths) {
     for (const path of newPaths) {
-      const wildcardPath = normalizeToWildcard(path);
-      dependencyGraph.addWildcardEdge(wildcardPath, path);
+      dependencyGraph.wireWildcardEdgesForTarget(path, wildcardConcretePaths);
     }
-    if (wildcardConcretePaths) {
-      for (const path of newPaths) {
-        dependencyGraph.wireWildcardEdgesForTarget(path, wildcardConcretePaths);
-      }
-    }
-  } else {
-    syncCollectionWildcards(schema, dependencyGraph, command.path);
   }
 
   onRowMaterialized?.(nextIndex);
@@ -215,7 +166,8 @@ export function collectCollectionRowPaths(
   schema: Readonly<WtSchema>,
   collectionPath: string,
   index: number,
-  rowRegistry?: CollectionRowRegistry,
+  rowRegistry: CollectionRowRegistry,
+  includeDescendants = true,
 ): string[] {
   const itemSchema = Object.hasOwn(schema, collectionPath)
     ? schema[collectionPath]?.collection?.itemSchema
@@ -236,42 +188,30 @@ export function collectCollectionRowPaths(
   }
 
   const rowPrefix = `${collectionPath}[${index}].`;
-  if (rowRegistry?.hasAdHocPatchedPaths(rowPrefix)) {
-    for (const path of Object.keys(schema)) {
-      if (path.startsWith(rowPrefix) && !seen.has(path)) {
-        paths.push(path);
-        seen.add(path);
-      }
+  for (const path of rowRegistry.adHocPaths(rowPrefix)) {
+    if (!seen.has(path)) {
+      seen.add(path);
+      paths.push(path);
     }
   }
 
-  if (nestedCollections.length === 0) {
+  if (!includeDescendants || nestedCollections.length === 0) {
     return paths;
   }
 
-  if (rowRegistry) {
-    for (const nestedPath of nestedCollections) {
-      for (const row of rowRegistry.getRows(nestedPath)) {
-        for (const descPath of collectCollectionRowPaths(
-          schema,
-          nestedPath,
-          row.index,
-          rowRegistry,
-        )) {
-          if (!seen.has(descPath)) {
-            paths.push(descPath);
-            seen.add(descPath);
-          }
+  for (const nestedPath of nestedCollections) {
+    for (const row of rowRegistry.getRows(nestedPath)) {
+      for (const descPath of collectCollectionRowPaths(
+        schema,
+        nestedPath,
+        row.index,
+        rowRegistry,
+      )) {
+        if (!seen.has(descPath)) {
+          paths.push(descPath);
+          seen.add(descPath);
         }
       }
-    }
-    return paths;
-  }
-
-  for (const path of Object.keys(schema)) {
-    if (path.startsWith(rowPrefix) && !seen.has(path)) {
-      paths.push(path);
-      seen.add(path);
     }
   }
   return paths;
@@ -284,12 +224,10 @@ export function collectCollectionRowPaths(
 export function executeRemoveCollectionItem(
   command: RemoveItemCommand,
   schema: WtSchema,
-  compiledFields: Map<string, CompiledField>,
   dependencyGraph: DependencyGraph,
   blackboard: IBlackboard,
   transactionCoordinator: TransactionCoordinator,
-  useIncrementalWildcards: boolean = false,
-  preCollectedPaths?: readonly string[],
+  targetPaths: readonly string[],
 ): string[] {
   const collectionField = Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
   if (!collectionField?.collection?.itemSchema) {
@@ -299,15 +237,12 @@ export function executeRemoveCollectionItem(
     );
   }
 
-  const targetPaths =
-    preCollectedPaths ?? collectCollectionRowPaths(schema, command.path, command.index);
   const removedPaths: string[] = [];
 
   for (const itemPath of targetPaths) {
     if (!Object.hasOwn(schema, itemPath)) continue;
     removedPaths.push(itemPath);
     dependencyGraph.unregister(itemPath);
-    compiledFields.delete(itemPath);
     delete schema[itemPath];
     if (!transactionCoordinator.isActive()) {
       blackboard.delete(itemPath);
@@ -316,13 +251,9 @@ export function executeRemoveCollectionItem(
 
   if (removedPaths.length === 0) return removedPaths;
 
-  if (useIncrementalWildcards) {
-    for (const path of removedPaths) {
-      const wildcardPath = normalizeToWildcard(path);
-      dependencyGraph.removeWildcardEdge(wildcardPath, path);
-    }
-  } else {
-    syncCollectionWildcards(schema, dependencyGraph, command.path);
+  for (const path of removedPaths) {
+    const wildcardPath = normalizeToWildcard(path);
+    dependencyGraph.removeWildcardEdge(wildcardPath, path);
   }
 
   for (const path of removedPaths) {
@@ -334,50 +265,103 @@ export function executeRemoveCollectionItem(
 export interface NestedCollectionRowBackup {
   readonly path: string;
   readonly rows: Map<string, number>;
-  readonly maxIndex: number | undefined;
 }
 
-/**
- * Owns transactional collection row identity (`key <-> concreteIndex`), cached sorted row lists,
- * monotonic per-collection max indices, and global row key sequence generation.
- */
+// Each bit represents an index, then a nonempty word in the level below.
+// Word zero needs no parent. Safe integers require at most eleven levels,
+// even for very sparse rows. Only nonempty words occupy space.
+class RowIndices {
+  private readonly levels: Map<number, number>[] = [];
+
+  update(index: number, add: boolean): void {
+    for (let level = 0; ; level++) {
+      const words = (this.levels[level] ??= new Map());
+      const word = Math.floor(index / 32);
+      const bit = 1 << (index % 32);
+      const before = words.get(word) ?? 0;
+      const after = add ? before | bit : before & ~bit;
+      if (after) words.set(word, after);
+      else words.delete(word);
+      if (word === 0 || (before === 0) === (after === 0)) break;
+      index = word;
+    }
+  }
+
+  maximum(): number | undefined {
+    let word = 0;
+    for (let level = this.levels.length - 1; level >= 0; level--) {
+      const mask = this.levels[level]?.get(word);
+      if (mask) word = word * 32 + 31 - Math.clz32(mask);
+    }
+    return this.levels[0]?.size ? word : undefined;
+  }
+}
+
 export class CollectionRowRegistry {
   private readonly rows = new Map<string, Map<string, number>>();
-  private readonly keysByIndex = new Map<string, Map<number, string>>();
+  private readonly keysByIndex = new Map<string, RowMap<number, string>>();
   private totalRows = 0;
-  private maxIndex = new Map<string, number>();
+  private readonly indices = new Map<string, RowIndices>();
   private readonly cache = new Map<string, readonly CollectionRowEntry[]>();
-  private readonly adHocRowPrefixes = new Set<string>();
+  private readonly descendants = new Map<string, Set<string>>();
+  private readonly extras = new Map<string, Set<string>>();
   private rowKeySeq = 0;
 
   clear(): void {
     this.rows.clear();
     this.keysByIndex.clear();
     this.totalRows = 0;
-    this.maxIndex.clear();
+    this.indices.clear();
     this.cache.clear();
-    this.adHocRowPrefixes.clear();
+    this.descendants.clear();
+    this.extras.clear();
     this.rowKeySeq = 0;
   }
 
-  trackAdHocRowField(path: string, rowPrefix: string, itemSchema: Readonly<WtSchema>): void {
-    const relative = path.slice(rowPrefix.length);
-    if (!relative || Object.hasOwn(itemSchema, relative)) return;
-    const nestedName = rowSegments(relative)[0]?.collectionPath;
-    const declaredNestedCollection =
-      nestedName !== undefined &&
-      Object.hasOwn(itemSchema, nestedName) &&
-      itemSchema[nestedName]?.collection !== undefined;
-    if (!declaredNestedCollection) this.adHocRowPrefixes.add(rowPrefix);
+  private track(index: Map<string, Set<string>>, prefix: string, path: string, add: boolean): void {
+    let bucket = index.get(prefix);
+    if (add) {
+      if (!bucket) index.set(prefix, (bucket = new Set()));
+      bucket.add(path);
+    } else if (bucket?.delete(path) && bucket.size === 0) index.delete(prefix);
+  }
+
+  private trackCollection(path: string, add: boolean): void {
+    for (const { end } of rowSegments(path)) {
+      this.track(this.descendants, path.slice(0, end + 1), path, add);
+    }
+  }
+
+  // Declared fields are reached through the item schema. Keep exact paths for
+  // everything else, including descendants below an implicit collection.
+  trackField(path: string, schema?: Readonly<WtSchema>): void {
+    if (!schema && !this.extras.size) return;
+    const rows = rowSegments(path);
+    for (const [i, row] of rows.entries()) {
+      const prefix = path.slice(0, row.end + 1);
+      if (!schema) {
+        this.track(this.extras, prefix, path, false);
+        continue;
+      }
+      const fields = schema[row.collectionPath]?.collection?.itemSchema;
+      if (!fields) continue;
+      const child = rows[i + 1];
+      const name = path.slice(prefix.length, child?.start);
+      if (
+        Object.hasOwn(fields, name) &&
+        (!child || (fields[name]?.collection && schema[child.collectionPath]?.collection))
+      )
+        continue;
+      this.track(this.extras, prefix, path, true);
+    }
   }
 
   hasAdHocPatchedPaths(rowPrefix: string): boolean {
-    if (this.adHocRowPrefixes.size === 0) return false;
-    if (this.adHocRowPrefixes.has(rowPrefix)) return true;
-    for (const prefix of this.adHocRowPrefixes) {
-      if (prefix.startsWith(rowPrefix)) return true;
-    }
-    return false;
+    return this.extras.has(rowPrefix);
+  }
+
+  adHocPaths(rowPrefix: string): Iterable<string> {
+    return this.extras.get(rowPrefix) ?? [];
   }
 
   getRowKeySeq(): number {
@@ -389,7 +373,7 @@ export class CollectionRowRegistry {
   }
 
   getMaxIndex(collectionPath: string): number | undefined {
-    return this.maxIndex.get(collectionPath);
+    return this.indices.get(collectionPath)?.maximum();
   }
 
   /** Number of materialized rows currently tracked for a single collection path. */
@@ -413,7 +397,12 @@ export class CollectionRowRegistry {
       return this.getRows(collectionPattern).map((row) => row.key);
     }
     const matcher = wildcardPatternToRegex(collectionPattern);
-    const paths = Array.from(this.rows.keys()).filter((path) => matcher.test(path));
+    const first = templateRows(collectionPattern)[0];
+    const candidates =
+      first && first.index !== '*'
+        ? (this.descendants.get(collectionPattern.slice(0, first.end + 1)) ?? [])
+        : this.rows.keys();
+    const paths = Array.from(candidates).filter((path) => matcher.test(path));
     return paths
       .sort(compareWildcardPaths)
       .flatMap((path) => this.getRows(path).map((row) => row.key));
@@ -453,9 +442,6 @@ export class CollectionRowRegistry {
     if (this.getRowKey(collectionPath, concreteIndex) !== undefined) return undefined;
     const key = this.nextRowKey(collectionPath);
     this.addRow(collectionPath, key, concreteIndex);
-    const prevMax = this.maxIndex.get(collectionPath);
-    if (prevMax === undefined || concreteIndex > prevMax)
-      this.maxIndex.set(collectionPath, concreteIndex);
     return key;
   }
 
@@ -464,12 +450,15 @@ export class CollectionRowRegistry {
     let keys = this.keysByIndex.get(path);
     if (!rows || !keys) {
       rows = new Map();
-      keys = new Map();
+      keys = new RowMap();
       this.rows.set(path, rows);
       this.keysByIndex.set(path, keys);
+      this.indices.set(path, new RowIndices());
+      this.trackCollection(path, true);
     }
     rows.set(key, index);
     keys.set(index, key);
+    this.indices.get(path)?.update(index, true);
     this.totalRows++;
     this.cache.delete(path);
   }
@@ -480,6 +469,7 @@ export class CollectionRowRegistry {
     const rows = this.rows.get(path);
     rows?.delete(key);
     this.keysByIndex.get(path)?.delete(index);
+    this.indices.get(path)?.update(index, false);
     this.totalRows--;
     if (!rows?.size) this.replaceRows(path);
     this.cache.delete(path);
@@ -489,62 +479,41 @@ export class CollectionRowRegistry {
     this.totalRows -= this.getRowCount(path);
     this.cache.delete(path);
     if (!rows?.size) {
-      this.rows.delete(path);
+      if (this.rows.delete(path)) this.trackCollection(path, false);
       this.keysByIndex.delete(path);
-      this.maxIndex.delete(path);
+      this.indices.delete(path);
       return;
     }
-    const keys = new Map<number, string>();
-    for (const [key, index] of rows) keys.set(index, key);
+    const keys = new RowMap<number, string>();
+    const indices = new RowIndices();
+    for (const [key, index] of rows) {
+      keys.set(index, key);
+      indices.update(index, true);
+    }
+    if (!this.rows.has(path)) this.trackCollection(path, true);
     this.rows.set(path, rows);
     this.keysByIndex.set(path, keys);
+    this.indices.set(path, indices);
     this.totalRows += rows.size;
   }
 
   captureNestedRows(collectionPath: string, concreteIndex: number): NestedCollectionRowBackup[] {
-    const nestedPrefix = `${collectionPath}[${concreteIndex}].`;
     const captured: NestedCollectionRowBackup[] = [];
-    for (const [trackedPath, trackedRows] of this.rows.entries()) {
-      if (trackedPath.startsWith(nestedPrefix)) {
-        captured.push({
-          path: trackedPath,
-          rows: new Map(trackedRows),
-          maxIndex: this.maxIndex.get(trackedPath),
-        });
-      }
+    for (const path of this.descendants.get(`${collectionPath}[${concreteIndex}].`) ?? []) {
+      captured.push({ path, rows: new Map(this.rows.get(path)) });
     }
     return captured;
   }
 
   unregisterRow(collectionPath: string, concreteIndex: number): void {
     this.deleteRow(collectionPath, concreteIndex);
-    const rows = this.rows.get(collectionPath);
-    if (rows && this.maxIndex.get(collectionPath) === concreteIndex) {
-      let nextMax = -1;
-      for (const index of rows.values()) nextMax = Math.max(nextMax, index);
-      this.maxIndex.set(collectionPath, nextMax);
-    }
-
-    const nestedPrefix = `${collectionPath}[${concreteIndex}].`;
-    for (const trackedPath of Array.from(this.rows.keys())) {
-      if (trackedPath.startsWith(nestedPrefix)) {
-        this.replaceRows(trackedPath);
-      }
+    for (const path of this.descendants.get(`${collectionPath}[${concreteIndex}].`) ?? []) {
+      this.replaceRows(path);
     }
   }
 
-  undoAppendRow(
-    collectionPath: string,
-    concreteIndex: number,
-    prevMaxIndex: number | undefined,
-    prevRowKeySeq: number,
-  ): void {
+  undoAppendRow(collectionPath: string, concreteIndex: number, prevRowKeySeq: number): void {
     this.deleteRow(collectionPath, concreteIndex);
-    if (prevMaxIndex === undefined) {
-      this.maxIndex.delete(collectionPath);
-    } else {
-      this.maxIndex.set(collectionPath, prevMaxIndex);
-    }
     this.cache.delete(collectionPath);
     this.rowKeySeq = prevRowKeySeq;
   }
@@ -553,24 +522,15 @@ export class CollectionRowRegistry {
     collectionPath: string,
     concreteIndex: number,
     removedRowKey: string | undefined,
-    prevMaxIndex: number | undefined,
     removedNestedRows: readonly NestedCollectionRowBackup[],
   ): void {
     if (removedRowKey !== undefined) {
       this.addRow(collectionPath, removedRowKey, concreteIndex);
     }
-    if (prevMaxIndex === undefined) {
-      this.maxIndex.delete(collectionPath);
-    } else {
-      this.maxIndex.set(collectionPath, prevMaxIndex);
-    }
     this.cache.delete(collectionPath);
 
     for (const nested of removedNestedRows) {
       this.replaceRows(nested.path, new Map(nested.rows));
-      if (nested.maxIndex !== undefined) {
-        this.maxIndex.set(nested.path, nested.maxIndex);
-      }
     }
   }
 
@@ -604,6 +564,7 @@ export class CollectionRowRegistry {
       return;
     }
 
+    const indices = schemaRowIndices(schema);
     let maxSeq = 0;
     const pendingRows = new Map<string, Map<string, number>>();
     for (const [collectionPath, entries] of Object.entries(rows)) {
@@ -613,19 +574,8 @@ export class CollectionRowRegistry {
           `Invalid imported rowKeys for collection "${collectionPath}": expected an array`,
         );
       }
-      const validIndices = this.isEmptyItemSchemaCollection(schema, collectionPath)
-        ? new Set(
-            entries
-              .filter(
-                (e) =>
-                  typeof e === 'object' &&
-                  e !== null &&
-                  Number.isSafeInteger(e.index) &&
-                  e.index >= 0,
-              )
-              .map((e) => e.index),
-          )
-        : new Set(listCollectionIndices(schema, collectionPath));
+      const empty = this.isEmptyItemSchemaCollection(schema, collectionPath);
+      const validIndices = indices.get(collectionPath);
       const rowMap = new Map<string, number>();
       const seenIndices = new Set<number>();
       for (const entry of entries) {
@@ -649,7 +599,7 @@ export class CollectionRowRegistry {
           );
         }
         maxSeq = Math.max(maxSeq, importedRowKeySequence(entry.key));
-        if (!validIndices.has(entry.index) || seenIndices.has(entry.index)) continue;
+        if ((!empty && !validIndices?.has(entry.index)) || seenIndices.has(entry.index)) continue;
         rowMap.set(entry.key, entry.index);
         seenIndices.add(entry.index);
       }
@@ -657,44 +607,31 @@ export class CollectionRowRegistry {
         pendingRows.set(collectionPath, rowMap);
       }
     }
-    this.rows.clear();
-    this.keysByIndex.clear();
-    this.totalRows = 0;
-    this.maxIndex.clear();
+    maxSeq = Math.max(this.rowKeySeq, maxSeq);
+    this.clear();
     for (const [collectionPath, rowMap] of pendingRows) {
       this.replaceRows(collectionPath, rowMap);
     }
-    this.rowKeySeq = Math.max(this.rowKeySeq, maxSeq);
-    this.reconcileAll(schema, rows);
+    this.rowKeySeq = maxSeq;
+    this.reconcileAll(schema, rows, indices);
   }
 
   reconcileAll(
     schema: WtSchema,
     savedRows?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
+    indices = schemaRowIndices(schema),
   ): void {
     const roots = this.collectSchemaCollectionRoots(schema, savedRows);
     // Compiled snapshots contain concrete fields that were added outside their item template.
-    this.adHocRowPrefixes.clear();
-    if (roots.size > 0) {
-      for (const path of Object.keys(schema)) {
-        for (const { collectionPath, end } of rowSegments(path)) {
-          const itemSchema = Object.hasOwn(schema, collectionPath)
-            ? schema[collectionPath]?.collection?.itemSchema
-            : undefined;
-          if (itemSchema) {
-            const rowPrefix = path.slice(0, end + 1);
-            this.trackAdHocRowField(path, rowPrefix, itemSchema);
-          }
-        }
-      }
-    }
+    this.extras.clear();
+    if (roots.size) for (const path of Object.keys(schema)) this.trackField(path, schema);
     for (const trackedPath of Array.from(this.rows.keys())) {
       if (!roots.has(trackedPath)) {
         this.replaceRows(trackedPath);
       }
     }
     for (const root of roots) {
-      this.reconcileCollection(schema, root);
+      this.reconcileCollection(schema, root, indices.get(root));
     }
   }
 
@@ -733,28 +670,14 @@ export class CollectionRowRegistry {
     return copy;
   }
 
-  cloneMaxIndexMap(): Map<string, number> {
-    return new Map(this.maxIndex);
-  }
-
-  cloneAdHocRowPrefixes(): Set<string> {
-    return new Set(this.adHocRowPrefixes);
-  }
-
   restoreFromBackup(
     rows: ReadonlyMap<string, ReadonlyMap<string, number>>,
-    maxIndex: ReadonlyMap<string, number>,
     rowKeySeq: number,
-    adHocRowPrefixes?: ReadonlySet<string>,
+    schema: Readonly<WtSchema>,
   ): void {
     this.clear();
     for (const [path, entries] of rows) this.replaceRows(path, new Map(entries));
-    this.maxIndex = new Map(maxIndex);
-    if (adHocRowPrefixes) {
-      for (const prefix of adHocRowPrefixes) {
-        this.adHocRowPrefixes.add(prefix);
-      }
-    }
+    for (const path of Object.keys(schema)) this.trackField(path, schema);
     this.rowKeySeq = rowKeySeq;
   }
 
@@ -791,27 +714,23 @@ export class CollectionRowRegistry {
     return itemSchema !== undefined && Object.keys(itemSchema).length === 0;
   }
 
-  private reconcileCollection(schema: WtSchema, collectionPath: string): void {
-    const indices = this.isEmptyItemSchemaCollection(schema, collectionPath)
-      ? Array.from(new Set(this.rows.get(collectionPath)?.values() ?? [])).sort((a, b) => a - b)
-      : listCollectionIndices(schema, collectionPath);
-    const indexSet = new Set(indices);
-    const existing = this.rows.get(collectionPath) ?? new Map<string, number>();
+  private reconcileCollection(
+    schema: WtSchema,
+    collectionPath: string,
+    present?: ReadonlySet<number>,
+  ): void {
+    const indices = Array.from(
+      this.isEmptyItemSchemaCollection(schema, collectionPath)
+        ? (this.keysByIndex.get(collectionPath)?.keys() ?? [])
+        : (present ?? []),
+    ).sort((a, b) => a - b);
     const next = new Map<string, number>();
-    const indexToKey = new Map<number, string>();
-
-    for (const [key, concreteIndex] of existing.entries()) {
-      if (indexSet.has(concreteIndex) && !indexToKey.has(concreteIndex)) {
-        indexToKey.set(concreteIndex, key);
-      }
-    }
+    const indexToKey = this.keysByIndex.get(collectionPath);
     for (const concreteIndex of indices) {
-      const key = indexToKey.get(concreteIndex) ?? this.nextRowKey(collectionPath);
+      const key = indexToKey?.get(concreteIndex) ?? this.nextRowKey(collectionPath);
       next.set(key, concreteIndex);
     }
 
     this.replaceRows(collectionPath, next);
-    const lastIndex = indices.at(-1);
-    if (lastIndex !== undefined) this.maxIndex.set(collectionPath, lastIndex);
   }
 }

@@ -501,7 +501,7 @@ describe('decimal-precision', () => {
     }
   });
 
-  it('restores overriddenWildcardPaths and decimal cache after preview() and rolled-back batch()', () => {
+  it('restores divergent column membership and decimal cache after preview() and rolled-back batch()', () => {
     const engine = new WtEngine();
     try {
       engine.compile({
@@ -517,8 +517,8 @@ describe('decimal-precision', () => {
       });
 
       const readOverrideCount = () => {
-        const overrides = Reflect.get(engine, 'overriddenWildcardPaths');
-        return overrides instanceof Set ? overrides.size : -1;
+        const overrides = Reflect.get(Reflect.get(engine, 'model'), 'divergent');
+        return overrides instanceof Map ? overrides.size : -1;
       };
       expect(readOverrideCount()).toBe(0);
 

@@ -13,16 +13,19 @@ import {
   safeLogError,
 } from '../core/engine-internal';
 import { WtProtocolError } from '../core/errors';
+import { IndexedDependencies } from '../core/indexed-dependencies';
 import type { ChangeSet, WtField, WtSchema, EngineValue, EvalError } from '../core/model';
 import {
   isDescendantPath,
   normalizeToWildcard,
+  PartialWildcards,
   innermostRowOwner,
   rowSegments,
   rowScopeForPath,
   ROW_WILDCARD,
 } from '../core/path';
 import { RelativeBindingIndex } from '../core/relative-binding-index';
+import { RowMap } from '../core/row-index';
 import {
   bindsValidationValue,
   bindExpression,
@@ -37,11 +40,7 @@ import {
   setOwnProperty,
   valuesEqual,
 } from '../core/transaction';
-import {
-  extractCalledFunctions,
-  extractDependencies,
-  wildcardPatternToRegex,
-} from '../graph/dependency-graph';
+import { extractCalledFunctions, extractDependencies } from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
 import { DecimalError } from '../precision/big-decimal';
 import { canonicalDecimal } from '../precision/decimal-input';
@@ -247,7 +246,7 @@ function validationResultEqual(
 export class WtValidation {
   readonly engine: WtEngine;
   private readonly host: EngineInternalHost;
-  private readonly validationRules: Map<string, ValidationRule[]> = new Map();
+  private readonly validationRules = new RowMap<string, ValidationRule[]>();
   private readonly validationListeners: Set<(results: readonly ValidationResult[]) => void> =
     new Set();
   private readonly drafts = new Map<string, FieldDraft>();
@@ -265,12 +264,11 @@ export class WtValidation {
   private readonly syncResultCache = new Map<string, ValidationResult>();
   private readonly impureValidationPaths = new Set<string>();
   private readonly relativeBindings = new RelativeBindingIndex();
-  private readonly validationReverseDeps = new Map<string, Set<string>>();
-  private readonly validationWildcardReverseDeps = new Map<
-    string,
-    Map<string, Map<string, RegExp | null>>
-  >();
-  private readonly validationDepsByTarget = new Map<string, ReadonlySet<string>>();
+  private readonly indexed = new IndexedDependencies();
+  private readonly validationReverseDeps = new RowMap<string, Set<string>>();
+  private readonly validationWildcardReverseDeps = new RowMap<string, Set<string>>();
+  private readonly partials = new PartialWildcards();
+  private readonly validationDepsByTarget = new RowMap<string, ReadonlySet<string>>();
   private readonly pendingDirtyPaths = new Set<string>();
   private readonly pendingCandidatePaths = new Set<string>();
   private hasPendingValidationChange = false;
@@ -303,6 +301,7 @@ export class WtValidation {
         this.publishDraftChange({ kind: 'reset' });
       },
       onFieldCompiled: (path, field) => {
+        this.indexed.materialize(path);
         const hadRules = this.validationRules.has(path);
         this.updateValidationRulesForPath(path, field, this.host.getReadonlySchema());
         const hasRules = this.validationRules.has(path);
@@ -322,6 +321,7 @@ export class WtValidation {
         for (const [path, rules] of this.relativeBindings.affected(
           this.validationRules,
           affected,
+          (path) => this.validationReverseDeps.get(path) ?? [],
         )) {
           const field = schema[path];
           if (field && this.updateValidationDependenciesForField(path, field, schema, rules)) {
@@ -329,7 +329,7 @@ export class WtValidation {
           }
         }
       },
-      getValidationIndexedDependencies: () => this.validationIndexedDependencies(),
+      getValidationIndexedDependencies: () => this.indexed.pending,
       captureNestedRollback: () => {
         // Restoring the inner schema rebuilds the indexes. Keep the outer batch's queued work.
         const changed = this.hasPendingValidationChange;
@@ -349,14 +349,12 @@ export class WtValidation {
             this.collectAffectedValidationPaths(path, this.pendingDirtyPaths);
             continue;
           }
-          const targets = this.validationWildcardReverseDeps.get(normalizeToWildcard(path));
-          if (!targets) continue;
-          for (const [target, patterns] of targets) {
-            if (patterns.has(path)) this.pendingDirtyPaths.add(target);
-          }
+          for (const target of this.validationWildcardReverseDeps.get(path) ?? [])
+            this.pendingDirtyPaths.add(target);
         }
       },
       onFieldRemoved: (path) => {
+        this.indexed.dematerialize(path);
         const hadRules = this.validationRules.has(path);
         this.relativeBindings.delete(path);
         this.validationRules.delete(path);
@@ -1049,7 +1047,9 @@ export class WtValidation {
     this.impureValidationPaths.clear();
     this.relativeBindings.clear();
     this.validationReverseDeps.clear();
+    this.indexed.clear();
     this.validationWildcardReverseDeps.clear();
+    this.partials.clear();
     this.validationDepsByTarget.clear();
     this.pendingDirtyPaths.clear();
     this.pendingCandidatePaths.clear();
@@ -1094,7 +1094,9 @@ export class WtValidation {
     this.validationRules.clear();
     this.relativeBindings.clear();
     this.validationReverseDeps.clear();
+    this.indexed.clear();
     this.validationWildcardReverseDeps.clear();
+    this.partials.clear();
     this.validationDepsByTarget.clear();
     this.syncResultCache.clear();
     this.impureValidationPaths.clear();
@@ -1217,40 +1219,19 @@ export class WtValidation {
     }
     this.unregisterValidationDependencies(path);
     this.validationDepsByTarget.set(path, dependencies);
+    this.indexed.add(dependencies, schema);
     for (const dep of dependencies) this.addValidationReverseDep(path, dep);
     return true;
   }
 
-  private *validationIndexedDependencies(): Iterable<string> {
-    for (const dep of this.validationReverseDeps.keys()) {
-      if (dep.includes('[')) yield dep;
-    }
-    for (const targets of this.validationWildcardReverseDeps.values()) {
-      for (const patterns of targets.values()) yield* patterns.keys();
-    }
-  }
-
   private addValidationReverseDep(targetPath: string, dep: string): void {
-    if (dep.includes('[*]')) {
-      const normalized = normalizeToWildcard(dep);
-      let targets = this.validationWildcardReverseDeps.get(normalized);
-      if (!targets) {
-        targets = new Map();
-        this.validationWildcardReverseDeps.set(normalized, targets);
-      }
-      let patterns = targets.get(targetPath);
-      if (!patterns) {
-        patterns = new Map();
-        targets.set(targetPath, patterns);
-      }
-      patterns.set(dep, dep === normalized ? null : wildcardPatternToRegex(dep));
-      return;
-    }
-
-    let targets = this.validationReverseDeps.get(dep);
+    const wildcard = dep.includes(ROW_WILDCARD);
+    const index = wildcard ? this.validationWildcardReverseDeps : this.validationReverseDeps;
+    let targets = index.get(dep);
     if (!targets) {
       targets = new Set();
-      this.validationReverseDeps.set(dep, targets);
+      index.set(dep, targets);
+      if (wildcard) this.partials.update(dep, true);
     }
     targets.add(targetPath);
   }
@@ -1259,12 +1240,15 @@ export class WtValidation {
     const tracked = this.validationDepsByTarget.get(targetPath);
     if (!tracked) return;
 
+    this.indexed.remove(tracked);
     for (const dependency of tracked) {
       const wildcard = dependency.includes('[*]');
       const index = wildcard ? this.validationWildcardReverseDeps : this.validationReverseDeps;
-      const key = wildcard ? normalizeToWildcard(dependency) : dependency;
-      const targets = index.get(key);
-      if (targets?.delete(targetPath) && targets.size === 0) index.delete(key);
+      const targets = index.get(dependency);
+      if (targets?.delete(targetPath) && targets.size === 0) {
+        index.delete(dependency);
+        if (wildcard) this.partials.update(dependency, false);
+      }
     }
     this.validationDepsByTarget.delete(targetPath);
   }
@@ -1281,26 +1265,16 @@ export class WtValidation {
       return;
     }
 
-    const matchWildcardBucket = (wildcardKey: string, concretePath: string): void => {
-      const targets = this.validationWildcardReverseDeps.get(wildcardKey);
-      if (!targets) return;
-      for (const [targetPath, patterns] of targets) {
-        if (affected.has(targetPath)) continue;
-        for (const matcher of patterns.values()) {
-          if (matcher === null || matcher.test(concretePath)) {
-            affected.add(targetPath);
-            break;
-          }
-        }
-      }
+    const collect = (key: string) => {
+      for (const target of this.validationWildcardReverseDeps.get(key) ?? []) affected.add(target);
     };
-
-    matchWildcardBucket(normalizeToWildcard(candidatePath), candidatePath);
-
-    for (const row of rowSegments(candidatePath)) {
-      const rawPrefix = candidatePath.slice(0, row.end);
-      matchWildcardBucket(normalizeToWildcard(row.collectionPath) + ROW_WILDCARD, rawPrefix);
-    }
+    const match = (path: string) => {
+      const normalized = normalizeToWildcard(path);
+      collect(normalized);
+      for (const key of this.partials.matches(normalized, path)) collect(key);
+    };
+    match(candidatePath);
+    for (const row of rowSegments(candidatePath)) match(row.collectionPath + ROW_WILDCARD);
   }
 
   private refreshDirtyValidations(changeSet: ChangeSet): number {

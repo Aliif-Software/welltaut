@@ -2,7 +2,7 @@
 
 Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/docs/LIMITATIONS.md)
 
 ## Install the release candidate
 

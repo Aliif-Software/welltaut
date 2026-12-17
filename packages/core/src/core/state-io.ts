@@ -169,16 +169,21 @@ export function presentCollectionIndices(state: ExportedEngineState): Map<string
   return present;
 }
 
-/** List sorted concrete item indices currently materialized for a collection in the schema. */
-export function existingCollectionIndices(schema: WtSchema, collectionPath: string): number[] {
-  const prefix = `${collectionPath}[`;
-  const existing = new Set<number>();
-  for (const schemaPath of Object.keys(schema)) {
-    if (!schemaPath.startsWith(prefix)) continue;
-    const row = rowSegments(schemaPath).find((entry) => entry.collectionPath === collectionPath);
-    if (row) existing.add(row.index);
+/** One pass includes implicit parents as well as concrete nested collections. */
+export function schemaRowIndices(schema: Readonly<WtSchema>): Map<string, Set<number>> {
+  const indices = new Map<string, Set<number>>();
+  for (const path of Object.keys(schema)) {
+    for (const { collectionPath, index } of rowSegments(path)) {
+      let rows = indices.get(collectionPath);
+      if (!rows) indices.set(collectionPath, (rows = new Set()));
+      rows.add(index);
+    }
   }
-  return Array.from(existing).sort((a, b) => a - b);
+  return indices;
+}
+
+export function existingCollectionIndices(schema: WtSchema, collectionPath: string): number[] {
+  return Array.from(schemaRowIndices(schema).get(collectionPath) ?? []).sort((a, b) => a - b);
 }
 
 export interface ExplainInput {

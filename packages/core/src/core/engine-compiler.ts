@@ -9,7 +9,7 @@ import {
 } from './collection-runtime';
 import type { EngineEvaluation } from './engine-evaluation';
 import { type EngineLifecycleObserver } from './engine-internal';
-import { resolveFieldPrecision, hasConcreteRowPrecisionOverride } from './engine-precision';
+import { resolveFieldPrecision } from './engine-precision';
 import { EngineSchema } from './engine-schema';
 import { type EngineStateBackup } from './engine-state-io';
 import { WtProtocolError } from './errors';
@@ -48,35 +48,6 @@ function toConcreteWildcardKey(path: string): string | undefined {
   if (!path.includes('[')) return undefined;
   const normalized = normalizeToWildcard(path);
   return normalized === path ? undefined : normalized;
-}
-
-export function registerWildcardConcretePath(
-  wildcardConcretePaths: Map<string, Set<string>>,
-  path: string,
-): string | undefined {
-  const normalized = toConcreteWildcardKey(path);
-  if (!normalized) return;
-  let bucket = wildcardConcretePaths.get(normalized);
-  if (!bucket) {
-    bucket = new Set<string>();
-    wildcardConcretePaths.set(normalized, bucket);
-  }
-  bucket.add(path);
-  return normalized;
-}
-
-export function unregisterWildcardConcretePath(
-  wildcardConcretePaths: Map<string, Set<string>>,
-  path: string,
-): void {
-  const normalized = toConcreteWildcardKey(path);
-  if (!normalized) return;
-  const bucket = wildcardConcretePaths.get(normalized);
-  if (!bucket) return;
-  bucket.delete(path);
-  if (bucket.size === 0) {
-    wildcardConcretePaths.delete(normalized);
-  }
 }
 
 function addDependencies(
@@ -132,8 +103,11 @@ export class EngineCompiler {
     }
 
     if (analysis?.graph === undefined) {
-      for (const [wildcardPath, concretePaths] of this.model.wildcardConcretePaths) {
-        this.model.dependencyGraph.replaceWildcardEdges(wildcardPath, Array.from(concretePaths));
+      for (const path of this.model.compiledFields.keys()) {
+        this.model.dependencyGraph.wireWildcardEdgesForTarget(
+          path,
+          this.model.wildcardConcretePaths,
+        );
       }
       this.model.assertAcyclic();
     }
@@ -242,19 +216,12 @@ export class EngineCompiler {
     }
 
     this.model.compiledFields.set(path, compiled);
-    this.model.indexRelativeBindings(compiled);
+    // A direct template append cannot introduce ad-hoc fields.
+    if (this.model.compiled && path.includes('[') && rowScope?.indices.length !== 1)
+      this.model.rowRegistry.trackField(path, this.model.schema);
+    this.model.indexField(compiled, rowScope);
     if (resolveFieldPrecision(field, this.model.defaultPrecision) === PrecisionMode.Decimal) {
       this.evaluation.ensureDecimalEvaluator();
-    }
-    const normalizedOverrideKey = registerWildcardConcretePath(
-      this.model.wildcardConcretePaths,
-      path,
-    );
-    if (
-      normalizedOverrideKey !== undefined &&
-      hasConcreteRowPrecisionOverride(this.model.schema, path, field)
-    ) {
-      this.model.overriddenWildcardPaths.add(normalizedOverrideKey);
     }
     this.model.visibilityStore.updateIndexes(path, compiled);
 
@@ -296,8 +263,7 @@ export class EngineCompiler {
     const dependencyGraph = this.model.dependencyGraph;
     const wildcardConcretePaths = this.model.wildcardConcretePaths;
     dependencyGraph.unregister(path);
-    this.model.compiledFields.delete(path);
-    this.model.relativeBindings.delete(path);
+    this.model.removeField(path, true);
     this.model.visibilityStore.updateIndexes(path, undefined);
     this.compileField(path, field, false);
     const normalizedWildcard = toConcreteWildcardKey(path);
@@ -312,9 +278,31 @@ export class EngineCompiler {
   }
 
   /** A single patch can also materialize the ancestor rows of a nested field. */
-  rebindAfterFieldDeclaration(declaredPath: string): string[] {
-    const first = rowSegments(declaredPath)[0];
+  rebindAfterFieldDeclaration(declaredPath: string, added: readonly string[]): string[] {
+    const rows = rowSegments(declaredPath);
+    const first = rows[0];
     const rowPrefix = first && declaredPath.slice(0, first.end + 1);
+    // Only the enclosing scopes can acquire a new local binding. Peers
+    // referencing a newly materialized path are found by their reverse edges.
+    if (rowPrefix && rows.every((row) => this.model.schema[row.collectionPath]?.collection)) {
+      const targets: string[] = [];
+      for (const row of rows) {
+        for (const path of collectCollectionRowPaths(
+          this.model.schema,
+          row.collectionPath,
+          row.index,
+          this.model.rowRegistry,
+          false,
+        )) {
+          if (path !== declaredPath) targets.push(path);
+        }
+      }
+      return this.rebindFieldDependencies({
+        targets,
+        rowPrefix,
+        declarations: [declaredPath, ...added],
+      });
+    }
     return this.rebindFieldDependencies(
       (path) => path !== declaredPath && (rowPrefix === undefined || path.startsWith(rowPrefix)),
     );
@@ -346,6 +334,7 @@ export class EngineCompiler {
     for (const [path, field] of this.model.relativeBindings.affected(
       this.model.compiledFields,
       affected,
+      (path) => graph.getDependents(path),
     )) {
       if (field.dependencies.length === 0) continue;
       const deps = new Set<string>();
@@ -365,6 +354,7 @@ export class EngineCompiler {
         field[key] = bindings;
         addDependencies(bindings, schema, deps);
       }
+      this.model.indexColumns(field);
       if (
         deps.size === field.dependencies.length &&
         field.dependencies.every((dep) => deps.has(dep))
@@ -372,7 +362,9 @@ export class EngineCompiler {
         if (bindingChanged) changed.push(path);
         continue;
       }
+      this.model.indexed.remove(field.dependencies);
       field.dependencies = [...deps];
+      this.model.indexed.add(field.dependencies, schema);
       graph.register(path, field.dependencies);
       graph.wireWildcardEdgesForTarget(path, wildcards);
       changed.push(path);
@@ -422,20 +414,13 @@ export class EngineCompiler {
         dependencyGraph.unregister(path);
         const wildcardPath = normalizeToWildcard(path);
         dependencyGraph.removeWildcardEdge(wildcardPath, path);
-        compiledFields.delete(path);
-        this.model.relativeBindings.delete(path);
+        this.model.removeField(path);
         delete schema[path];
         this.model.visibilityStore.deletePathIndexes(path);
-        unregisterWildcardConcretePath(wildcardConcretePaths, path);
         this.notifyLifecycleObservers((observer) => observer.onFieldRemoved?.(path));
       }
       if (op.didRegisterRow) {
-        this.model.rowRegistry.undoAppendRow(
-          op.collectionPath,
-          op.concreteIndex,
-          op.prevMaxIndex,
-          op.prevRowKeySeq,
-        );
+        this.model.rowRegistry.undoAppendRow(op.collectionPath, op.concreteIndex, op.prevRowKeySeq);
       }
       if (op.addedPaths.length > 0) {
         this.model.bumpSchemaRevision();
@@ -451,15 +436,16 @@ export class EngineCompiler {
       if (entry.compiled) {
         const cloned = cloneCompiledField(entry.compiled);
         compiledFields.set(entry.path, cloned);
-        this.model.indexRelativeBindings(cloned);
         if (cloned.dependencies.length > 0) {
           dependencyGraph.register(entry.path, cloned.dependencies);
         }
         this.model.visibilityStore.updateIndexes(entry.path, cloned);
       }
-      registerWildcardConcretePath(wildcardConcretePaths, entry.path);
     }
     for (const entry of op.removedEntries) {
+      const field = compiledFields.get(entry.path);
+      if (field) this.model.indexField(field);
+      this.model.rowRegistry.trackField(entry.path, schema);
       const wildcardPath = normalizeToWildcard(entry.path);
       dependencyGraph.addWildcardEdge(wildcardPath, entry.path);
       dependencyGraph.wireWildcardEdgesForTarget(entry.path, wildcardConcretePaths);
@@ -477,7 +463,6 @@ export class EngineCompiler {
       op.collectionPath,
       op.concreteIndex,
       op.removedRowKey,
-      op.prevMaxIndex,
       op.removedNestedRows,
     );
     if (op.removedEntries.length > 0)
@@ -492,6 +477,7 @@ export class EngineCompiler {
     explicitIndex?: number,
     applyDefaults = true,
   ): string[] {
+    if (this.tx.frameManager.hasDeletions()) this.model.beginReplacements();
     const schema = this.model.schema;
     const compiledFields = this.model.compiledFields;
     const dependencyGraph = this.model.dependencyGraph;
@@ -509,7 +495,6 @@ export class EngineCompiler {
       concreteIndex: nextIndex,
       addedPaths: [],
       prevRowKeySeq,
-      prevMaxIndex,
       didRegisterRow: false,
     };
     this.tx.frameManager.pushStructuralUndoOp(undoOp);
@@ -522,19 +507,12 @@ export class EngineCompiler {
       dependencyGraph,
       this.tx.transactionCoordinator,
       (p, f, initializeValue, initialOverride) => {
-        const compiled = this.compileField(
-          p,
-          f,
-          initializeValue,
-          initialOverride,
-          undefined,
-          rowScope,
-        );
-        rowScope ??= compiled.rowScope;
+        rowScope ??= rowScopeForPath(p);
+        this.compileField(p, f, initializeValue, initialOverride, undefined, rowScope);
       },
       (p) => this.evaluation.scheduleField(p),
       nextIndex,
-      { useIncrementalWildcards: true, applyDefaults },
+      applyDefaults,
       (materializedIndex) => {
         const addedKey = this.model.rowRegistry.registerRow(command.path, materializedIndex);
         if (addedKey !== undefined) {
@@ -566,7 +544,6 @@ export class EngineCompiler {
     const schema = this.model.schema;
     const compiledFields = this.model.compiledFields;
     const dependencyGraph = this.model.dependencyGraph;
-    const wildcardConcretePaths = this.model.wildcardConcretePaths;
     const collectionField = Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
     const rowPaths = collectionField?.collection?.itemSchema
       ? collectCollectionRowPaths(schema, command.path, command.index, this.model.rowRegistry)
@@ -588,25 +565,21 @@ export class EngineCompiler {
     }
 
     const removedRowKey = this.model.rowRegistry.getRowKey(command.path, command.index);
-    const prevMaxIndex = this.model.rowRegistry.getMaxIndex(command.path);
     const removedNestedRows = this.model.rowRegistry.captureNestedRows(command.path, command.index);
 
     const removedPaths = executeRemoveCollectionItem(
       command,
       schema,
-      compiledFields,
       dependencyGraph,
       this.tx.blackboard,
       this.tx.transactionCoordinator,
-      true,
       rowPaths,
     );
     if (removedPaths.length === 0 && removedRowKey === undefined) return removedPaths;
     for (const path of removedPaths) {
-      this.model.relativeBindings.delete(path);
+      this.model.removeField(path);
       this.evaluation.stagePendingDeletion(path);
       this.model.visibilityStore.deletePathIndexes(path);
-      unregisterWildcardConcretePath(wildcardConcretePaths, path);
       this.notifyLifecycleObservers((observer) => observer.onFieldRemoved?.(path));
     }
     if (removedRowKey !== undefined) {
@@ -624,7 +597,6 @@ export class EngineCompiler {
       concreteIndex: command.index,
       removedEntries,
       removedRowKey,
-      prevMaxIndex,
       removedNestedRows,
     });
     this.model.visibilityStore.clearTxCache();

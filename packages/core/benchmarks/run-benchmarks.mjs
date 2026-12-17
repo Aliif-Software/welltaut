@@ -10,7 +10,7 @@ import {
   HiddenValueBehavior,
   PrecisionMode,
 } from '../dist/index.mjs';
-import { benchmarkBulkCollections } from './bulk-collections.mjs';
+import { benchmarkBulkCollections, benchmarkCollectionPass } from './bulk-collections.mjs';
 
 const BENCHMARK_COMMAND = 'pnpm run benchmark:report';
 const BYTES_PER_MIB = 1024 * 1024;
@@ -627,6 +627,7 @@ function main() {
     benchmarkVisibilityAndPreview(10_000, 100),
   ];
   const bulkResults = benchmarkBulkCollections(7);
+  const collectionPass = benchmarkCollectionPass();
 
   const lines = [
     '# WellTaut Core Benchmarks',
@@ -732,6 +733,21 @@ function main() {
     ...bulkResults.map(
       ({ operation, rows, aggregate, times }) =>
         `| ${operation} | ${rows.toLocaleString()} | ${aggregate ? 'Yes' : 'No'} | ${times.length} | ${fmtMs(summarize(times).p50)} |`,
+    ),
+    '',
+    '## 10. Collection formulas, removals and nested imports',
+    '',
+    'Except for staged subtotals, rows compute `line = p * 2` for a shared sum. Nested',
+    'workloads use one child per parent. Replacement removes the highest row',
+    'and appends another in the same batch, once per original row.',
+    'The staged workload appends a parent and a Decimal child, then reads and',
+    'checks only that parent’s subtotal inside the batch. There is no shared sum.',
+    '',
+    '| Operation | Rows | Samples (n) | Median |',
+    '| --- | ---: | ---: | ---: |',
+    ...collectionPass.map(
+      ({ operation, rows, times }) =>
+        `| ${operation} | ${rows.toLocaleString()} | ${times.length} | ${fmtMs(summarize(times).p50)} |`,
     ),
     '',
   ];

@@ -1,6 +1,6 @@
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.2.0-rc.1` packages.
+This document outlines the technical scope and runtime constraints of the `0.2.0-rc.2` packages.
 
 ## Schema keys and validation expressions
 

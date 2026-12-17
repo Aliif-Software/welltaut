@@ -10,7 +10,7 @@ import {
   type ValueNode,
 } from './model';
 import {
-  normalizeToWildcard,
+  wildcardColumn,
   type RowScope,
   rowScopeForPath,
   type RowSegment,
@@ -88,7 +88,7 @@ export function buildScopedEvaluationContextForPath(params: {
     }
     if (rawDep.includes('[*]')) {
       const resolvedWildcard = resolved;
-      const normalizedWildcard = normalizeToWildcard(resolvedWildcard);
+      const normalizedWildcard = wildcardColumn(resolvedWildcard);
       const concretePaths = wildcardConcretePaths.get(normalizedWildcard);
       if (concretePaths) {
         const matcher =

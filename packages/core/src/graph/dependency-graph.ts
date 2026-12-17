@@ -1,6 +1,14 @@
 import { AstNodeType, ErrorCode } from '../constants';
 import { WtProtocolError } from '../core/errors';
-import { normalizeToWildcard, ROW_WILDCARD, wildcardPatternToRegex } from '../core/path';
+import {
+  normalizeToWildcard,
+  ROW_WILDCARD,
+  wildcardPatternToRegex,
+  wildcardColumn,
+  WildcardColumns,
+  PartialWildcards,
+} from '../core/path';
+import { RowMap, RowSet } from '../core/row-index';
 import { ASTNode } from '../parser/ast';
 
 export interface IDependencyGraph {
@@ -15,32 +23,26 @@ export interface IDependencyGraph {
 
 export { wildcardPatternToRegex };
 
-// Internal access for precision and template checks. Keep the graph's public entry point unchanged.
-export const INDEXED_DEPENDENCIES = Symbol('indexedDependencies');
-
 export class DependencyGraph implements IDependencyGraph {
   // Static dependencies (known at compile time): target -> static deps
-  private staticEdges = new Map<string, Set<string>>();
+  private staticEdges = new RowMap<string, Set<string>>();
 
   // Incremental reverse index for static edges: dep -> targets
-  private staticReverseEdges = new Map<string, Set<string>>();
+  private staticReverseEdges = new RowMap<string, Set<string>>();
   private wildcardStaticKeyCount = 0;
 
   // Only retain paths owned by a reverse edge. An arbitrary getDependents query must
   // not grow the index, and a partially concrete bucket need not be the canonical key.
-  private readonly normalizedPaths = new Map<string, string>();
+  private readonly normalizedPaths = new RowMap<string, string>();
 
   // Dynamic dependencies (runtime-expanded wildcards): target -> wildcardPath -> concretePaths
-  private dynamicEdges = new Map<string, Map<string, Set<string>>>();
+  private dynamicEdges = new Map<string, Map<string, RowSet>>();
 
   // Incremental reverse index for dynamic edges: concreteDep -> (target -> refCount across buckets)
-  private dynamicReverseEdges = new Map<string, Map<string, number>>();
-
-  // Includes explicit references to rows that have not been materialized yet.
-  private readonly indexedDependencies = new Set<string>();
+  private dynamicReverseEdges = new RowMap<string, Map<string, number>>();
 
   // Map fully-normalized wildcard keys (e.g. `groups[*].items[*].total`) to registered partially-concrete keys (e.g. `groups[0].items[*].total`)
-  private partialWildcardKeys = new Map<string, Set<string>>();
+  private readonly partialWildcardKeys = new PartialWildcards();
 
   register(target: string, dependencies: string[]): void {
     this.unregister(target);
@@ -140,9 +142,9 @@ export class DependencyGraph implements IDependencyGraph {
     for (const [path, key] of this.normalizedPaths) copy.normalizedPaths.set(path, key);
 
     for (const [target, buckets] of this.dynamicEdges) {
-      const copiedBuckets = new Map<string, Set<string>>();
+      const copiedBuckets = new Map<string, RowSet>();
       for (const [wildcardPath, concretePaths] of buckets) {
-        copiedBuckets.set(wildcardPath, new Set(concretePaths));
+        copiedBuckets.set(wildcardPath, new RowSet(concretePaths));
       }
       copy.dynamicEdges.set(target, copiedBuckets);
     }
@@ -151,12 +153,8 @@ export class DependencyGraph implements IDependencyGraph {
       copy.dynamicReverseEdges.set(dep, new Map(targetCounts));
     }
 
-    for (const dep of this.indexedDependencies) copy.indexedDependencies.add(dep);
-
-    for (const [normalized, partials] of this.partialWildcardKeys) {
-      copy.partialWildcardKeys.set(normalized, new Set(partials));
-    }
-
+    for (const pattern of this.partialWildcardKeys.patterns())
+      copy.partialWildcardKeys.update(pattern, true);
     return copy;
   }
 
@@ -205,20 +203,13 @@ export class DependencyGraph implements IDependencyGraph {
         if (wildcardTargets) {
           for (const target of wildcardTargets) dependents.add(target);
         }
-        if (this.partialWildcardKeys.size > 0) {
-          const partials = this.partialWildcardKeys.get(normalized);
-          if (partials) {
-            // Row membership has no concrete field suffix. Match its collection path.
-            const end = path.endsWith(ROW_WILDCARD) ? -ROW_WILDCARD.length : undefined;
-            const concrete = path.slice(0, end);
-            for (const partialKey of partials) {
-              if (wildcardPatternToRegex(partialKey.slice(0, end)).test(concrete) === false)
-                continue;
-              const partialTargets = this.staticReverseEdges.get(partialKey);
-              if (partialTargets) {
-                for (const target of partialTargets) dependents.add(target);
-              }
-            }
+        if (
+          !path.includes(ROW_WILDCARD) ||
+          path.indexOf(ROW_WILDCARD) === path.length - ROW_WILDCARD.length
+        ) {
+          for (const partialKey of this.partialWildcardKeys.matches(normalized, path)) {
+            const targets = this.staticReverseEdges.get(partialKey);
+            if (targets) for (const target of targets) dependents.add(target);
           }
         }
       }
@@ -227,17 +218,10 @@ export class DependencyGraph implements IDependencyGraph {
     return Array.from(dependents);
   }
 
-  [INDEXED_DEPENDENCIES](): Iterable<string> {
-    return this.indexedDependencies;
-  }
-
   // Dynamic expansion for wildcards: replace full concrete bucket for all subscribers.
   replaceWildcardEdges(wildcardPath: string, concretePaths: string[]): void {
     this.replaceWildcardBucket(wildcardPath, concretePaths);
-    if (this.partialWildcardKeys.size === 0) return;
-    const partials = this.partialWildcardKeys.get(wildcardPath);
-    if (!partials) return;
-    for (const partialKey of partials) {
+    for (const partialKey of this.partialWildcardKeys.patterns(wildcardPath)) {
       const matcher = wildcardPatternToRegex(partialKey);
       this.replaceWildcardBucket(
         partialKey,
@@ -249,26 +233,16 @@ export class DependencyGraph implements IDependencyGraph {
   // Incrementally add a single concrete wildcard edge in O(|subscribers|).
   addWildcardEdge(wildcardPath: string, concretePath: string): void {
     this.addWildcardEdgeForKey(wildcardPath, concretePath);
-    if (this.partialWildcardKeys.size === 0) return;
-    const partials = this.partialWildcardKeys.get(wildcardPath);
-    if (!partials) return;
-    for (const partialKey of partials) {
-      if (wildcardPatternToRegex(partialKey).test(concretePath)) {
-        this.addWildcardEdgeForKey(partialKey, concretePath);
-      }
+    for (const key of this.partialWildcardKeys.matches(wildcardPath, concretePath)) {
+      this.addWildcardEdgeForKey(key, concretePath);
     }
   }
 
   // Incrementally remove a single concrete wildcard edge in O(|subscribers|).
   removeWildcardEdge(wildcardPath: string, concretePath: string): void {
     this.removeWildcardEdgeForKey(wildcardPath, concretePath);
-    if (this.partialWildcardKeys.size === 0) return;
-    const partials = this.partialWildcardKeys.get(wildcardPath);
-    if (!partials) return;
-    for (const partialKey of partials) {
-      if (wildcardPatternToRegex(partialKey).test(concretePath)) {
-        this.removeWildcardEdgeForKey(partialKey, concretePath);
-      }
+    for (const key of this.partialWildcardKeys.matches(wildcardPath, concretePath)) {
+      this.removeWildcardEdgeForKey(key, concretePath);
     }
   }
 
@@ -297,10 +271,10 @@ export class DependencyGraph implements IDependencyGraph {
       }
 
       if (!buckets) {
-        buckets = new Map<string, Set<string>>();
+        buckets = new Map<string, RowSet>();
         this.dynamicEdges.set(target, buckets);
       }
-      const copied = new Set(nextConcrete);
+      const copied = new RowSet(nextConcrete);
       buckets.set(wildcardKey, copied);
       for (const dep of copied) {
         this.addDynamicReverseEdge(dep, target);
@@ -317,7 +291,10 @@ export class DependencyGraph implements IDependencyGraph {
     if (dependencies === undefined) return;
     for (const dep of dependencies) {
       if (!dep.includes('[*]')) continue;
-      const normalized = normalizeToWildcard(dep);
+      const normalized =
+        wildcardConcretePaths instanceof WildcardColumns
+          ? wildcardColumn(dep)
+          : normalizeToWildcard(dep);
       const concretePaths = wildcardConcretePaths.get(normalized);
       if (!concretePaths || concretePaths.size === 0) continue;
       const matcher = normalized === dep ? null : wildcardPatternToRegex(dep);
@@ -335,12 +312,12 @@ export class DependencyGraph implements IDependencyGraph {
   ): void {
     let buckets = this.dynamicEdges.get(target);
     if (!buckets) {
-      buckets = new Map<string, Set<string>>();
+      buckets = new Map<string, RowSet>();
       this.dynamicEdges.set(target, buckets);
     }
     let bucket = buckets.get(wildcardKey);
     if (!bucket) {
-      bucket = new Set<string>();
+      bucket = new RowSet();
       buckets.set(wildcardKey, bucket);
     }
     if (!bucket.has(concretePath)) {
@@ -484,18 +461,9 @@ export class DependencyGraph implements IDependencyGraph {
     if (!targets) {
       targets = new Set<string>();
       this.staticReverseEdges.set(dep, targets);
-      if (dep.includes('[')) this.indexedDependencies.add(dep);
       if (dep.includes('[*]')) {
         this.wildcardStaticKeyCount++;
-        const normalized = normalizeToWildcard(dep);
-        if (normalized !== dep) {
-          let partials = this.partialWildcardKeys.get(normalized);
-          if (!partials) {
-            partials = new Set<string>();
-            this.partialWildcardKeys.set(normalized, partials);
-          }
-          partials.add(dep);
-        }
+        this.partialWildcardKeys.update(dep, true);
       }
     }
     targets.add(target);
@@ -507,20 +475,10 @@ export class DependencyGraph implements IDependencyGraph {
     targets.delete(target);
     if (targets.size === 0) {
       this.staticReverseEdges.delete(dep);
-      this.indexedDependencies.delete(dep);
       if (!this.dynamicReverseEdges.has(dep)) this.normalizedPaths.delete(dep);
       if (dep.includes('[*]')) {
         this.wildcardStaticKeyCount--;
-        const normalized = normalizeToWildcard(dep);
-        if (normalized !== dep) {
-          const partials = this.partialWildcardKeys.get(normalized);
-          if (partials) {
-            partials.delete(dep);
-            if (partials.size === 0) {
-              this.partialWildcardKeys.delete(normalized);
-            }
-          }
-        }
+        this.partialWildcardKeys.update(dep, false);
       }
     }
   }

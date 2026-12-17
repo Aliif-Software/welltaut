@@ -1,3 +1,4 @@
+import { RowSet } from './row-index';
 /** Field declarations, expression templates and snapshot paths share a single grammar. */
 export type PathSegment =
   | { readonly kind: 'field'; readonly name: string }
@@ -223,4 +224,102 @@ export function compareWildcardPaths(left: string, right: string): number {
     offset = a + 1;
   }
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+// Each concrete prefix followed by a fully wildcarded suffix is a distinct
+// column. For a.b[1].c[2].x this yields a.b[*].c[*].x and a.b[1].c[*].x.
+export function columnKeys(
+  path: string,
+  rows: readonly TemplateRow[] = templateRows(path),
+): string[] {
+  const keys: string[] = [];
+  let suffix = path;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (!row) break;
+    suffix = path.slice(0, row.start) + ROW_WILDCARD + suffix.slice(row.end);
+    keys.push(suffix);
+  }
+  return keys;
+}
+
+export function addColumnPath(
+  columns: Map<string, Set<string>> | WildcardColumns,
+  key: string,
+  path: string,
+): void {
+  let bucket = columns.get(key);
+  if (!bucket) {
+    if (columns instanceof WildcardColumns) columns.set(key, (bucket = new RowSet()));
+    else columns.set(key, (bucket = new Set()));
+  }
+  bucket.add(path);
+}
+
+export function deleteColumnPath(
+  columns: Map<string, Set<string>> | WildcardColumns,
+  key: string,
+  path: string,
+): void {
+  const bucket = columns.get(key);
+  if (bucket?.delete(path) && !bucket.size) columns.delete(key);
+}
+
+// An index after a wildcard (e.g. orders[*].items[3].p) requires filtering.
+export function wildcardColumn(path: string): string {
+  const start = path.indexOf(ROW_WILDCARD);
+  return start >= 0 && /\[\d/.test(path.slice(start)) ? normalizeToWildcard(path) : path;
+}
+
+// Runtime columns include concrete prefixes. DependencyGraph also accepts
+// ordinary caller-supplied maps containing only fully normalized keys.
+export class WildcardColumns extends Map<string, RowSet> {}
+
+// Group partial patterns by which indices are fixed. For a given spelling
+// of the wildcards a concrete leaf matches at most one registered pattern.
+export class PartialWildcards {
+  private readonly groups = new Map<string, Map<string, Set<string>>>();
+
+  clear(): void {
+    this.groups.clear();
+  }
+
+  update(pattern: string, add: boolean): void {
+    const normalized = normalizeToWildcard(pattern);
+    if (normalized === pattern) return;
+    const mask = templateRows(pattern)
+      .map((row) => (row.index === '*' ? '*' : '#'))
+      .join('');
+    let group = this.groups.get(normalized);
+    if (add) {
+      if (!group) this.groups.set(normalized, (group = new Map()));
+      addColumnPath(group, mask, pattern);
+    } else if (group) {
+      deleteColumnPath(group, mask, pattern);
+      if (!group.size) this.groups.delete(normalized);
+    }
+  }
+
+  *patterns(normalized?: string): Iterable<string> {
+    const groups = normalized === undefined ? this.groups.values() : [this.groups.get(normalized)];
+    for (const group of groups) if (group) for (const patterns of group.values()) yield* patterns;
+  }
+
+  *matches(normalized: string, path: string): Iterable<string> {
+    const group = this.groups.get(normalized);
+    if (!group) return;
+    const rows = templateRows(path);
+    for (const [mask, patterns] of group) {
+      let candidate = '';
+      let offset = 0;
+      for (const [i, row] of rows.entries()) {
+        candidate +=
+          path.slice(offset, row.start) +
+          (mask[i] === '*' ? ROW_WILDCARD : path.slice(row.start, row.end));
+        offset = row.end;
+      }
+      candidate += path.slice(offset);
+      if (patterns.has(candidate)) yield candidate;
+    }
+  }
 }

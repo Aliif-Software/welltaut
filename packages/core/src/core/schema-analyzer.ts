@@ -24,6 +24,9 @@ import {
   itemPrefixForPath,
   nestingDepth,
   normalizeToWildcard,
+  columnKeys,
+  WildcardColumns,
+  addColumnPath,
   ROW_WILDCARD,
   rowScopeForPath,
   rowSegments,
@@ -524,14 +527,10 @@ export function analyzeSchema(
   const graph = new DependencyGraph();
   const overrides = declarations === schema ? undefined : collectOverrideIndices(schema);
   const pending = new Set<string>();
-  const columns = new Map<string, Set<string>>();
+  const columns = new WildcardColumns();
   if (overrides === undefined) {
     for (const path of Object.keys(schema)) {
-      const normalized = normalizeToWildcard(path);
-      if (normalized === path) continue;
-      const column = columns.get(normalized) ?? new Set<string>();
-      column.add(path);
-      columns.set(normalized, column);
+      for (const key of columnKeys(path)) addColumnPath(columns, key, path);
     }
   }
 

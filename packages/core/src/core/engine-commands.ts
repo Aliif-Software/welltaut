@@ -1,5 +1,4 @@
 import { CommandType, EvalPhase, ErrorCode, FieldMetadataKey } from '../constants';
-import { INDEXED_DEPENDENCIES } from '../graph/dependency-graph';
 import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
 import { EngineCompiler } from './engine-compiler';
 import type { EngineEvaluation } from './engine-evaluation';
@@ -47,7 +46,7 @@ export class EngineCommands {
       EngineEvaluation,
       | 'enrichEvalError'
       | 'flushDirty'
-      | 'hasDecimalEvaluator'
+      | 'captureCollectionPrecision'
       | 'markCollectionDependentsDirty'
       | 'markDirty'
       | 'precision'
@@ -132,13 +131,12 @@ export class EngineCommands {
     this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
     const fieldExists = Object.hasOwn(this.model.schema, command.path);
     const rows = rowSegments(command.path);
-    const previousPrecision =
+    const changesPrecision =
       !fieldExists ||
       rows.some(({ collectionPath }) => !Object.hasOwn(this.model.schema, collectionPath)) ||
       Object.hasOwn(command.payload, FieldMetadataKey.Rule) ||
-      Object.hasOwn(command.payload, FieldMetadataKey.Precision)
-        ? this.evaluation.precision.captureIndexedPrecision(this.events.lifecycleObservers)
-        : undefined;
+      Object.hasOwn(command.payload, FieldMetadataKey.Precision);
+    if (changesPrecision) this.evaluation.captureCollectionPrecision(true);
     const template =
       !fieldExists && rows.length > 0
         ? resolveWildcardTemplateField(this.model.schema, command.path, {
@@ -175,7 +173,11 @@ export class EngineCommands {
     if (decimal && command.payload.value !== undefined) {
       command = { ...command, payload: { ...command.payload, value: newField.value } };
     } else if (newField.rule === undefined && command.payload.value === undefined) {
-      this.evaluation.flushDirty(command.path);
+      // Removing a formula retains its staged result. Plain inputs already
+      // have their latest value and need no calculation or precision flush.
+      if (this.model.compiledFields.get(command.path)?.ruleAST?.ok) {
+        this.evaluation.flushDirty(command.path);
+      }
       const current = this.evaluation.readRawNode(command.path);
       if (current?.kind === 'error') {
         if (newField.value === undefined) {
@@ -203,17 +205,12 @@ export class EngineCommands {
     }
     const clonedField = cloneField(newField);
     setOwnProperty(this.model.schema, command.path, clonedField);
-    if (
-      command.path.includes('[') &&
-      (Object.hasOwn(command.payload, FieldMetadataKey.Precision) ||
-        Object.hasOwn(command.payload, FieldMetadataKey.Rule))
-    ) {
-      this.model.overriddenWildcardPaths.add(normalizeToWildcard(command.path));
-    }
     this.model.bumpSchemaRevision();
     this.compiler.recompileField(command.path, clonedField);
     const declared = !fieldExists || addedPaths.length > 0;
-    const reboundPaths = declared ? this.compiler.rebindAfterFieldDeclaration(command.path) : [];
+    const reboundPaths = declared
+      ? this.compiler.rebindAfterFieldDeclaration(command.path, addedPaths)
+      : [];
     if (declared && rows.length > 0) {
       const targets = new Set<string>();
       const collectMembership = (path: string) => {
@@ -232,7 +229,9 @@ export class EngineCommands {
       if (added !== command.path) reboundPaths.push(added);
     }
 
-    this.model.assertAcyclic();
+    // Only a changed reader or a new wildcard member can close a cycle.
+    const affected = [command.path, ...reboundPaths];
+    const plan = this.model.planReboundFields(affected, []);
 
     if (
       Object.hasOwn(command.payload, FieldMetadataKey.Value) &&
@@ -245,12 +244,8 @@ export class EngineCommands {
       });
     }
     this.tx.transactionCoordinator.applyCommand(command);
-    this.collectPrecisionChanges(previousPrecision, reboundPaths);
-    const affected = [command.path, ...reboundPaths];
     this.evaluation.markDirty(affected);
-    if (previousPrecision) {
-      this.notifyPrecisionChanged(this.model.dependencyGraph.getExecutionPlan(affected));
-    }
+    if (changesPrecision) this.notifyPrecisionChanged(plan);
     return command;
   }
 
@@ -297,30 +292,8 @@ export class EngineCommands {
           this.tx.frameManager.recordRowBaseline(collectionPath, addedKey, undefined);
         }
       }
-      const rowPrefix = `${collectionPath}[${index}].`;
-      this.model.rowRegistry.trackAdHocRowField(
-        path,
-        rowPrefix,
-        collectionField.collection.itemSchema,
-      );
     }
     return addedPaths;
-  }
-
-  private captureCollectionPrecision(): Map<string, boolean> | undefined {
-    return this.evaluation.hasDecimalEvaluator
-      ? this.evaluation.precision.captureIndexedPrecision(this.events.lifecycleObservers)
-      : undefined;
-  }
-
-  private collectPrecisionChanges(
-    previous: ReadonlyMap<string, boolean> | undefined,
-    affected: string[],
-  ): void {
-    if (!previous) return;
-    for (const [path, decimal] of previous) {
-      if (this.evaluation.precision.isEffectiveDecimalPath(path) !== decimal) affected.push(path);
-    }
   }
 
   private notifyPrecisionChanged(plan: readonly string[]): void {
@@ -331,13 +304,13 @@ export class EngineCommands {
   }
 
   private applyAppendItemCommand(command: AppendItemCommand): AppendItemCommand {
-    const previous = this.captureCollectionPrecision();
+    this.evaluation.captureCollectionPrecision();
     const addedPaths = this.compiler.handleAppendItem(command);
     if (this.tx.activeTrace !== null) {
       this.tx.activeTrace.triggeredPaths.add(command.path);
       for (const added of addedPaths) this.tx.activeTrace.triggeredPaths.add(added);
     }
-    this.recomputeCollectionDependents(command.path, addedPaths, previous);
+    this.recomputeCollectionDependents(command.path, addedPaths);
     if (!command.payload || !this.events.hasPlugins) return command;
     const entries = { ...command.payload };
     for (const path of addedPaths) {
@@ -353,7 +326,7 @@ export class EngineCommands {
 
   private applyRemoveItemCommand(command: RemoveItemCommand): void {
     const hadRowKey = this.model.rowRegistry.getRowKey(command.path, command.index) !== undefined;
-    const previous = this.captureCollectionPrecision();
+    const previous = this.evaluation.captureCollectionPrecision();
     const removedPaths = this.compiler.handleRemoveItem(
       command,
       previous
@@ -371,7 +344,7 @@ export class EngineCommands {
         this.tx.activeTrace.triggeredPaths.add(command.path);
         for (const removed of removedPaths) this.tx.activeTrace.triggeredPaths.add(removed);
       }
-      this.recomputeCollectionDependents(command.path, removedPaths, previous);
+      this.recomputeCollectionDependents(command.path, removedPaths);
     } else if (this.tx.activeTrace !== null) {
       this.tx.activeTrace.triggeredPaths.add(command.path);
       this.tx.activeTrace.skippedNoOpCount += 1;
@@ -413,21 +386,12 @@ export class EngineCommands {
   private recomputeCollectionDependents(
     collectionPath: string,
     touchedPaths: readonly string[] | undefined,
-    previous: ReadonlyMap<string, boolean> | undefined,
   ): void {
     if (touchedPaths?.length) {
       const rebound = this.compiler.rebindImplicitAncestors(collectionPath, touchedPaths);
       if (rebound) this.refreshReboundFields(rebound, touchedPaths);
     }
-    const changed: string[] = [];
-    this.collectPrecisionChanges(previous, changed);
-    if (changed.length > 0 && this.events.lifecycleObservers.size > 0) {
-      this.notifyPrecisionChanged(this.model.dependencyGraph.getExecutionPlan(changed));
-    }
-    this.evaluation.markCollectionDependentsDirty(
-      collectionPath,
-      changed.length === 0 ? touchedPaths : [...(touchedPaths ?? []), ...changed],
-    );
+    this.evaluation.markCollectionDependentsDirty(collectionPath, touchedPaths);
   }
 
   private syncPendingTransactionState(): string[] {
@@ -474,7 +438,6 @@ export class EngineCommands {
   ): ChangeSet {
     const runtimeSchema = checkpoint?.schema;
     const rebuild = runtimeSchema !== undefined && !valuesEqual(runtimeSchema, this.model.schema);
-    let previous: ReadonlyMap<string, boolean> | undefined;
     const partialRows = new Set<string>();
     return importEngineState(
       host,
@@ -494,7 +457,7 @@ export class EngineCommands {
               this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
             partialRows.add(`${collectionPath}[${index}].`);
           }
-          previous ??= this.captureCollectionPrecision();
+          this.evaluation.captureCollectionPrecision();
           return this.compiler.handleAppendItem(
             { type: CommandType.AppendItem, path: collectionPath, payload: {} },
             index,
@@ -502,8 +465,7 @@ export class EngineCommands {
           );
         },
         recomputeCollectionDependents: (collectionPath, touchedPaths) => {
-          this.recomputeCollectionDependents(collectionPath, touchedPaths, previous);
-          previous = undefined;
+          this.recomputeCollectionDependents(collectionPath, touchedPaths);
         },
         restoreCollectionRows: (rows) => {
           this.restoreCollectionRows(rows);
@@ -576,7 +538,7 @@ export class EngineCommands {
     this.model.rowRegistry.restoreRows(this.model.schema, rows);
     if (this.model.rowRegistry.hasSnapshotChanged(before)) {
       this.model.visibilityStore.clearTxCache();
-      const rowDeps = Array.from(this.model.dependencyGraph[INDEXED_DEPENDENCIES]()).filter((dep) =>
+      const rowDeps = Array.from(this.model.indexed.pending).filter((dep) =>
         dep.endsWith(ROW_WILDCARD),
       );
       if (rowDeps.length > 0) {

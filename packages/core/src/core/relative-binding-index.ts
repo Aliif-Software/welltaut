@@ -2,7 +2,14 @@ import { ROW_WILDCARD } from './path';
 
 // A metadata patch or partial restore can change a whole scope. Ordinary row
 // mutations supply the exact declarations that appeared or disappeared.
-export type BindingChange = ((target: string) => boolean) | readonly string[];
+export type BindingChange =
+  | ((target: string) => boolean)
+  | readonly string[]
+  | {
+      readonly targets: readonly string[];
+      readonly rowPrefix: string;
+      readonly declarations: readonly string[];
+    };
 
 /**
  * Index the possible local spelling even while a reference resolves to the root. For
@@ -58,9 +65,26 @@ export class RelativeBindingIndex {
     this.leavesByTarget.clear();
   }
 
-  *affected<T>(fields: ReadonlyMap<string, T>, change: BindingChange): Iterable<[string, T]> {
+  *affected<T>(
+    fields: ReadonlyMap<string, T>,
+    change: BindingChange,
+    readers: (path: string) => Iterable<string>,
+  ): Iterable<[string, T]> {
     if (typeof change === 'function') {
       for (const entry of fields) if (change(entry[0])) yield entry;
+      return;
+    }
+    if ('targets' in change) {
+      const targets = new Set(change.targets);
+      for (const path of change.declarations) {
+        for (const reader of readers(path)) {
+          if (reader.startsWith(change.rowPrefix)) targets.add(reader);
+        }
+      }
+      for (const path of targets) {
+        const field = fields.get(path);
+        if (field !== undefined) yield [path, field];
+      }
       return;
     }
     if (this.targetsByLeaf.size === 0) return;

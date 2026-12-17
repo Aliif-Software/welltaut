@@ -69,10 +69,6 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
   private readonly commands: EngineCommands;
   private readonly transactions: EngineTransactions;
 
-  private get overriddenWildcardPaths() {
-    return this.model.overriddenWildcardPaths;
-  }
-
   private get schema() {
     return this.model.schema;
   }
@@ -137,6 +133,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       this.model,
       this.tx,
       this.functionRegistry,
+      this.events.lifecycleObservers,
       limits.hiddenResetPasses,
       options.timeZone ?? TimeZone.Utc,
     );
@@ -253,7 +250,6 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
           schemaVersion: this.model.schemaVersion,
           schemaRevision: this.model.schemaRevision,
           hasDecimalEvaluator: this.evaluation.hasDecimalEvaluator,
-          overriddenWildcardPaths: new Set(this.overriddenWildcardPaths),
         }
       : null;
 
@@ -305,7 +301,6 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
         this.model.visibilityStore.restoreCommitted(priorState.committedVisibility);
         this.model.schemaVersion = priorState.schemaVersion;
         this.model.schemaRevision = priorState.schemaRevision;
-        this.model.overriddenWildcardPaths = new Set(priorState.overriddenWildcardPaths);
         this.evaluation.precision.clear();
         if (priorState.hasDecimalEvaluator) {
           this.evaluation.ensureDecimalEvaluator();

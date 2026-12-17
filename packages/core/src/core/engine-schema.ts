@@ -12,28 +12,41 @@ import {
 } from '../schema';
 import { CollectionRowRegistry } from './collection-runtime';
 import type { EngineLimits, EngineOptions } from './engine-options';
+import { differsFromColumn } from './engine-precision';
 import {
   type EngineStateBackup,
   createEngineStateBackup,
   restoreEngineStateBackup,
 } from './engine-state-io';
 import { WtProtocolError } from './errors';
-import { type CompileOptions, WtSchema, PrecisionMode } from './model';
-import { rowSegments } from './path';
+import { IndexedDependencies } from './indexed-dependencies';
+import { type CompileOptions, WtSchema, WtField, PrecisionMode } from './model';
+import {
+  type RowScope,
+  WildcardColumns,
+  columnKeys,
+  addColumnPath,
+  deleteColumnPath,
+  rowSegments,
+} from './path';
 import { RelativeBindingIndex } from './relative-binding-index';
+import { RowMap } from './row-index';
 import { cloneSchema, validateSchemaDefinition } from './schema-validator';
+import { setOwnProperty } from './transaction';
 import { type CompiledField, VisibilityStateStore } from './visibility-runtime';
 
 export class EngineSchema {
   readonly parser = new Parser();
   dependencyGraph = new DependencyGraph();
   schema: WtSchema = {};
+  private finishReplacements?: () => void;
   schemaVersion: string | undefined = undefined;
   compiled = false;
-  compiledFields: Map<string, CompiledField> = new Map();
+  compiledFields = new RowMap<string, CompiledField>();
   readonly relativeBindings = new RelativeBindingIndex();
-  wildcardConcretePaths = new Map<string, Set<string>>();
-  overriddenWildcardPaths = new Set<string>();
+  readonly wildcardConcretePaths = new WildcardColumns();
+  readonly indexed = new IndexedDependencies();
+  readonly divergent = new Map<string, Set<string>>();
   readonly visibilityStore = new VisibilityStateStore();
   readonly rowRegistry = new CollectionRowRegistry();
   schemaRevision = 0;
@@ -55,6 +68,59 @@ export class EngineSchema {
     this.hasCustomRegistry = options.registry !== undefined;
     this.defaultPrecision = options.defaultPrecision;
     this.decimalArithmetic = new DecimalArithmetic(options.decimal);
+  }
+
+  // Repeatedly deleting the same property in a large schema has the same
+  // collision cost as Map churn. Once an index is reused in a transaction,
+  // keep newly inserted fields separate until the outer frame finishes.
+  beginReplacements(): void {
+    if (this.finishReplacements) return;
+    const base = this.schema;
+    const added = new RowMap<string, WtField>();
+    const view = new Proxy(base, {
+      has(target, key) {
+        return (typeof key === 'string' && added.has(key)) || Reflect.has(target, key);
+      },
+      get(target, key) {
+        return typeof key === 'string' && added.has(key)
+          ? added.get(key)
+          : Reflect.get(target, key);
+      },
+      getOwnPropertyDescriptor(target, key) {
+        if (typeof key === 'string' && added.has(key)) {
+          return { value: added.get(key), writable: true, enumerable: true, configurable: true };
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      // setOwnProperty uses assignment for every valid schema path (__proto__ is forbidden).
+      // If schema writes ever use defineProperty, trap it too so a staged key can't also
+      // appear on the base object and be returned twice by ownKeys.
+      set(target, key, value: WtField) {
+        if (typeof key !== 'string' || Object.hasOwn(target, key))
+          return Reflect.set(target, key, value);
+        added.set(key, value);
+        return true;
+      },
+      deleteProperty(target, key) {
+        return (
+          (typeof key === 'string' && added.delete(key)) || Reflect.deleteProperty(target, key)
+        );
+      },
+      ownKeys(target) {
+        return [...Reflect.ownKeys(target), ...added.keys()];
+      },
+    });
+    this.schema = view;
+    this.finishReplacements = () => {
+      delete this.finishReplacements;
+      if (this.schema !== view) return;
+      for (const [path, field] of added) setOwnProperty(base, path, field);
+      this.schema = base;
+    };
+  }
+
+  finishRowChanges(): void {
+    this.finishReplacements?.();
   }
 
   // A custom lazy function can read ctx.scope directly. Avoid consulting a user's
@@ -91,6 +157,7 @@ export class EngineSchema {
 
   replaceRuntimeSchema(target: Readonly<WtSchema>): WtSchema {
     const previous = this.schema;
+    delete this.finishReplacements;
     this.schema = cloneSchema(target);
     this.bumpSchemaRevision();
     this.clearDependencyIndexes();
@@ -99,7 +166,10 @@ export class EngineSchema {
     return previous;
   }
 
-  indexRelativeBindings(field: CompiledField): void {
+  indexField(field: CompiledField, scope?: RowScope): void {
+    this.indexColumns(field, scope);
+    this.indexed.materialize(field.path);
+    this.indexed.add(field.dependencies, this.schema);
     const prefix = field.rowScope?.itemPrefix;
     if (!prefix) return;
     if (field.ruleBindings) this.relativeBindings.add(field.path, prefix, field.ruleBindings.names);
@@ -107,15 +177,42 @@ export class EngineSchema {
       this.relativeBindings.add(field.path, prefix, field.visibilityBindings.names);
   }
 
+  indexColumns(field: CompiledField, scope = field.rowScope): void {
+    if (!field.path.includes('[')) return;
+    for (const key of columnKeys(field.path, scope?.indices)) {
+      addColumnPath(this.wildcardConcretePaths, key, field.path);
+      if (differsFromColumn(this.schema, key, field))
+        addColumnPath(this.divergent, key, field.path);
+      else deleteColumnPath(this.divergent, key, field.path);
+    }
+  }
+
+  removeField(path: string, replacing = false): void {
+    const field = this.compiledFields.get(path);
+    if (field) this.indexed.remove(field.dependencies);
+    this.indexed.dematerialize(path);
+    this.compiledFields.delete(path);
+    this.relativeBindings.delete(path);
+    // Recompiling an existing member must preserve column iteration order.
+    if (replacing) return;
+    this.rowRegistry.trackField(path);
+    for (const key of columnKeys(path, field?.rowScope?.indices)) {
+      deleteColumnPath(this.wildcardConcretePaths, key, path);
+      deleteColumnPath(this.divergent, key, path);
+    }
+  }
+
   private clearDependencyIndexes(): void {
     this.compiledFields.clear();
     this.relativeBindings.clear();
-    this.overriddenWildcardPaths.clear();
+    this.indexed.clear();
+    this.divergent.clear();
     this.dependencyGraph = new DependencyGraph();
     this.wildcardConcretePaths.clear();
   }
 
   clearIndexes(): void {
+    delete this.finishReplacements;
     this.clearDependencyIndexes();
     this.invalidatePrecision();
     this.visibilityStore.clear();
@@ -124,23 +221,23 @@ export class EngineSchema {
 
   restore(backup: EngineStateBackup): void {
     const restored = restoreEngineStateBackup(backup, this.rowRegistry, this.visibilityStore);
+    delete this.finishReplacements;
     this.schema = restored.schema;
     this.compiledFields = restored.compiledFields;
     this.relativeBindings.clear();
-    for (const field of this.compiledFields.values()) this.indexRelativeBindings(field);
+    this.indexed.clear();
+    this.wildcardConcretePaths.clear();
+    this.divergent.clear();
+    for (const field of this.compiledFields.values()) this.indexField(field);
     this.dependencyGraph = restored.dependencyGraph;
-    this.wildcardConcretePaths = restored.wildcardConcretePaths;
-    this.overriddenWildcardPaths = restored.overriddenWildcardPaths;
   }
 
   savePreview(): () => void {
     const savedRowKeySeq = this.rowRegistry.getRowKeySeq();
     const savedSchemaRevision = this.schemaRevision;
-    const savedOverriddenWildcardPaths = new Set(this.overriddenWildcardPaths);
     return () => {
       this.rowRegistry.setRowKeySeq(savedRowKeySeq);
       this.schemaRevision = savedSchemaRevision;
-      this.overriddenWildcardPaths = savedOverriddenWildcardPaths;
       this.invalidatePrecision();
     };
   }
@@ -211,8 +308,6 @@ export class EngineSchema {
       dependencyGraph: this.dependencyGraph,
       rowRegistry: this.rowRegistry,
       visibilityStore: this.visibilityStore,
-      wildcardConcretePaths: this.wildcardConcretePaths,
-      overriddenWildcardPaths: this.overriddenWildcardPaths,
     });
   }
 

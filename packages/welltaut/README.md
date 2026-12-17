@@ -2,7 +2,7 @@
 
 Unscoped convenience package that re-exports [`@welltaut/core`](https://www.npmjs.com/package/@welltaut/core).
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/docs/LIMITATIONS.md)
 
 ## Install the release candidate
 

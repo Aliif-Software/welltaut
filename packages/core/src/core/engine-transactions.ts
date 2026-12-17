@@ -44,6 +44,7 @@ export class EngineTransactions {
       EngineSchema,
       | 'assertCompiled'
       | 'compiledFields'
+      | 'finishRowChanges'
       | 'restoreRevision'
       | 'rowRegistry'
       | 'savePreview'
@@ -283,6 +284,7 @@ export class EngineTransactions {
         return this.tx.emptyChangeSet();
       }
       if (isOutermost) {
+        this.model.finishRowChanges();
         this.evaluation.flushDirty();
         this.evaluation.applyHiddenResets();
       }
@@ -418,6 +420,7 @@ export class EngineTransactions {
       this.evaluation.precision.clear();
     }
     if (isOutermost) {
+      this.model.finishRowChanges();
       this.model.visibilityStore.endTransaction();
       if (!this.tx.inPreview) {
         for (const observer of Array.from(this.events.lifecycleObservers)) {

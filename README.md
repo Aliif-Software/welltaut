@@ -188,7 +188,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The [`0.2.0-rc.1` release candidate](./docs/changelog/0.2.0-rc.1.md) uses the `rc` npm dist-tag. The stable `0.1.0` packages use `latest`.
+- The [`0.2.0-rc.2` release candidate](./docs/changelog/0.2.0-rc.2.md) uses the `rc` npm dist-tag. The stable `0.1.0` packages use `latest`.
 - The compatibility target for `0.2.0` is to keep the documented contracts below through
   production use and graduation to `1.0.0`. See [upgrade notes](./CHANGELOG.md) for changes
   from earlier versions and prereleases.

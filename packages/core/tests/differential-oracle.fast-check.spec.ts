@@ -10,6 +10,7 @@ import { WtEngine } from '../src/core/engine';
 import { getEngineInternalHost } from '../src/core/engine-internal';
 import { EngineHistory } from '../src/core/history';
 import {
+  type ActionCommand,
   type CollectionRowEntry,
   type EngineValue,
   type ExportedEngineState,
@@ -19,11 +20,18 @@ import {
   type WtSchema,
 } from '../src/core/model';
 import { type CustomValidatorFn, WtValidation } from '../src/validation/wt-validation';
+import { referencePrecision, resolver } from './reference-precision';
 
 const visibleWhen = (rule: string) => ({ rule, onHide: HiddenValueBehavior.Preserve });
 const schema: WtSchema = {
   limit: { value: 1, validations: [{ rule: 'minimum', message: 'Below minimum' }] },
   price: { value: '2.5', precision: PrecisionMode.Decimal },
+  subtotal: { rule: 'SUM(groups[*].items[*].line)' },
+  first: {
+    rule: 'SUM(groups[0].items[*].line)',
+    visibility: visibleWhen('SUM(groups[0].items[*].line) >= 0'),
+    validations: [{ rule: 'SUM(groups[0].items[*].line) >= 0', message: 'Negative' }],
+  },
   rowCount: { rule: 'COUNT(groups[*].items[*])' },
   total: {
     rule: 'SUM(groups[*].items[*].qty) * price',
@@ -38,6 +46,7 @@ const schema: WtSchema = {
           collection: {
             itemSchema: {
               qty: { value: 0, validations: [{ rule: 'allowed', message: 'Rejected quantity' }] },
+              line: { rule: 'qty * $parent.weight' },
               ratio: { rule: '$parent.weight / qty' },
             },
           },
@@ -56,6 +65,7 @@ const operation = fc.record({
     'reset',
     'rule',
     'precision',
+    'parentPrecision',
     'validation',
     'visibility',
     'default',
@@ -88,9 +98,10 @@ interface Snapshot {
   rows: Record<string, readonly CollectionRowEntry[]>;
 }
 
-function runtime(schema: WtSchema, validators: Map<string, CustomValidatorFn>) {
+function runtime(schema: WtSchema, validators: Map<string, CustomValidatorFn>, fullScan = false) {
   let id = 0;
   const engine = new WtEngine({ clock: () => 1, idGenerator: () => String(++id) });
+  if (fullScan) resolver(engine).isEffectiveDecimalPath = referencePrecision(engine);
   const validation = new WtValidation(engine);
   validation.registerValidators([...validators]);
   engine.compile(schema);
@@ -107,7 +118,17 @@ function byPath<T extends { readonly path: string }>(entries: readonly T[]) {
 function observe({ engine, validation }: Runtime) {
   const declarations = engine.getSchema();
   const status = validation.getValidationStatus();
+  const precision = resolver(engine);
+  const paths = [
+    ...Object.keys(declarations),
+    'groups[*].items[*].line',
+    'groups[0].items[*].line',
+    'groups[*].items[*].qty',
+  ];
   return {
+    precision: Object.fromEntries(
+      paths.map((path) => [path, precision.isEffectiveDecimalPath(path)]),
+    ),
     schema: declarations,
     board: engine.getBlackboard().snapshot(),
     visibility: engine.evaluateVisibility(),
@@ -291,6 +312,16 @@ class OracleModel {
               : PrecisionMode.Decimal,
         });
         break;
+      case 'parentPrecision': {
+        if (!group) break;
+        const path = `groups[${group.index}].weight`;
+        const decimal = next.schema[path]?.precision !== PrecisionMode.Decimal;
+        patch(path, {
+          precision: decimal ? PrecisionMode.Decimal : PrecisionMode.Standard,
+          value: decimal ? String(amount) : amount,
+        });
+        break;
+      }
       case 'validation':
         patch('total', {
           validations: [{ rule: `value >= limit + ${slot}`, message: 'Low total' }],
@@ -412,11 +443,43 @@ class OracleModel {
         break;
       case 'preview':
         verifyUnchanged(live, history, () => {
-          engine.preview([
+          const commands: ActionCommand[] = [
             { type: CommandType.SetValue, path: 'limit', payload: amount },
             { type: CommandType.AppendItem, path: collection },
             { type: CommandType.PatchMetadata, path: 'total', payload: { rule: '1 / limit' } },
-          ]);
+          ];
+          const preview = engine.preview(commands);
+          const fresh = runtime(before.schema, this.validators, true);
+          try {
+            restoreOwnedState(fresh.engine, {
+              version: 1,
+              values: before.inputs,
+              errors: {},
+              rowKeys: before.rows,
+            });
+            fresh.engine.execute(commands);
+            engine.withPreview(commands, (view, changes) => {
+              deepStrictEqual(changes.changes, preview.changes);
+              deepStrictEqual(changes.errors, preview.errors);
+              for (const path of Object.keys(fresh.engine.getSchema())) {
+                const expected = fresh.engine.explain(path);
+                const actual = view.explain(path);
+                deepStrictEqual(actual.value, expected.value);
+                strictEqual(actual.error?.code, expected.error?.code);
+                strictEqual(actual.visible, expected.visible);
+                strictEqual(
+                  resolver(engine).isEffectiveDecimalPath(path),
+                  resolver(fresh.engine).isEffectiveDecimalPath(path),
+                );
+              }
+              deepStrictEqual(
+                view.getCollectionRows(collection).map((row) => row.index),
+                fresh.engine.getCollectionRows(collection).map((row) => row.index),
+              );
+            });
+          } finally {
+            fresh.engine.destroy();
+          }
         });
         break;
       case 'reject':
@@ -458,7 +521,7 @@ class OracleModel {
   }
 
   private compare(live: Runtime, expected: Snapshot) {
-    const reference = runtime(expected.schema, this.validators);
+    const reference = runtime(expected.schema, this.validators, true);
     try {
       restoreOwnedState(reference.engine, {
         version: 1,

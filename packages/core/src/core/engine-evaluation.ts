@@ -6,6 +6,7 @@ import { PrecisionPolicy } from '../precision';
 import { DecimalArithmetic, type DecimalOptions, DecimalError } from '../precision/big-decimal';
 import { isDecimalInput } from '../precision/decimal-input';
 import { collectCollectionWildcardKeys } from './collection-runtime';
+import type { EngineLifecycleObserver } from './engine-internal';
 import { PrecisionResolver, resolveFieldPrecision } from './engine-precision';
 import { EngineSchema } from './engine-schema';
 import {
@@ -102,9 +103,15 @@ export class EngineEvaluation {
     private readonly model: EngineSchema,
     private readonly tx: Pick<
       TransactionSession,
-      'activeTrace' | 'blackboard' | 'clockFn' | 'frameManager' | 'transactionCoordinator'
+      | 'activeTrace'
+      | 'blackboard'
+      | 'clockFn'
+      | 'frameManager'
+      | 'transactionCoordinator'
+      | 'inPreview'
     >,
     private readonly functionRegistry: IFunctionRegistry,
+    private readonly observers: ReadonlySet<EngineLifecycleObserver>,
     private readonly maxHiddenResetPasses: number,
     timeZone: string,
   ) {
@@ -442,8 +449,30 @@ export class EngineEvaluation {
     }
   }
 
+  // A row edit can change the type of an empty template without a graph
+  // edge. Keep the snapshot until a full read or commit. Targeted reads
+  // advance only the entries they observe.
+  captureCollectionPrecision(mayEnableDecimal = false): Map<string, boolean> | undefined {
+    const frame = this.tx.frameManager.currentFrame();
+    if (!frame || (!mayEnableDecimal && !this.hasDecimalEvaluator)) return;
+    return (frame.indexedPrecision ??= this.precision.captureIndexedPrecision(this.observers));
+  }
+
   flushDirty(target?: string): void {
-    const dirty = this.tx.frameManager.currentFrame()?.dirtyPaths;
+    const frame = this.tx.frameManager.currentFrame();
+    const previous = frame?.indexedPrecision;
+    if (frame && previous) {
+      const changed = this.precision.collectChanges(previous, target);
+      if (target === undefined) frame.indexedPrecision = undefined;
+      if (changed.length > 0) {
+        if (!this.tx.inPreview && this.observers.size) {
+          const plan = this.model.dependencyGraph.getExecutionPlan(changed);
+          for (const observer of Array.from(this.observers)) observer.onPrecisionChanged?.(plan);
+        }
+        for (const path of changed) this.markDirty(this.model.dependencyGraph.getDependents(path));
+      }
+    }
+    const dirty = frame?.dirtyPaths;
     if (dirty === undefined || dirty.size === 0) return;
     if (typeof target === 'string' && dirty.has(target) === false) return;
     const graph = this.model.dependencyGraph;

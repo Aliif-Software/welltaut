@@ -2,7 +2,7 @@
 
 React hooks, form context, pluggable field renderer registry, and headless collection primitives for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.2.0-rc.1/apps/react/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.2.0-rc.2/apps/react/invoice-demo)
 
 ## Install the release candidate
 

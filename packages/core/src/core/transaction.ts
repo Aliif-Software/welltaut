@@ -53,7 +53,6 @@ export type StructuralUndoOp =
       readonly collectionPath: string;
       readonly concreteIndex: number;
       readonly addedPaths: string[];
-      readonly prevMaxIndex: number | undefined;
       readonly prevRowKeySeq: number;
       didRegisterRow: boolean;
     }
@@ -63,7 +62,6 @@ export type StructuralUndoOp =
       readonly concreteIndex: number;
       readonly removedEntries: RemovedFieldSnapshot[];
       readonly removedRowKey: string | undefined;
-      readonly prevMaxIndex: number | undefined;
       readonly removedNestedRows: NestedCollectionRowBackup[];
     };
 
@@ -71,9 +69,11 @@ export interface TransactionFrameSavepoint {
   pendingContextUndo: Map<string, ValueNode | undefined>;
   pendingDeletedUndo: Map<string, boolean>;
   structuralUndoOps: StructuralUndoOp[];
+  hasFullBackup: boolean;
   collectionRowBaseline: Map<string, Map<string, number | undefined>>;
   initialCollectionRowsBackup: Map<string, Map<string, number>> | null;
   dirtyPaths: Set<string>;
+  indexedPrecision: Map<string, boolean> | undefined;
   affectedVisibilityPaths: Set<string>;
   importedState: boolean;
 }
@@ -83,9 +83,11 @@ export function createTransactionFrameSavepoint(): TransactionFrameSavepoint {
     pendingContextUndo: new Map(),
     pendingDeletedUndo: new Map(),
     structuralUndoOps: [],
+    hasFullBackup: false,
     collectionRowBaseline: new Map(),
     initialCollectionRowsBackup: null,
     dirtyPaths: new Set(),
+    indexedPrecision: undefined,
     affectedVisibilityPaths: new Set(),
     importedState: false,
   };
@@ -95,7 +97,9 @@ export function mergeChildFrameSavepoint(
   parent: TransactionFrameSavepoint,
   child: TransactionFrameSavepoint,
 ): void {
+  parent.hasFullBackup ||= child.hasFullBackup;
   parent.dirtyPaths = child.dirtyPaths;
+  parent.indexedPrecision = child.indexedPrecision;
   for (const [key, prev] of child.pendingContextUndo) {
     if (!parent.pendingContextUndo.has(key)) {
       parent.pendingContextUndo.set(key, prev);
@@ -176,6 +180,7 @@ export class TransactionFrameManager {
     const frame = createTransactionFrameSavepoint();
     const parent = this.currentFrame();
     if (parent) frame.dirtyPaths = new Set(parent.dirtyPaths);
+    if (parent?.indexedPrecision) frame.indexedPrecision = new Map(parent.indexedPrecision);
     this.frames.push(frame);
     return frame;
   }
@@ -201,6 +206,10 @@ export class TransactionFrameManager {
 
   hasPendingValue(path: string): boolean {
     return Object.hasOwn(this.pendingContext, path);
+  }
+
+  hasDeletions(): boolean {
+    return this.pendingDeletedPaths.size > 0;
   }
 
   isPendingDeleted(path: string): boolean {
@@ -266,8 +275,9 @@ export class TransactionFrameManager {
   ): void {
     const top = this.currentFrame();
     if (!top) return;
-    if (top.structuralUndoOps.some((op) => op.kind === 'fullBackup')) return;
+    if (top.hasFullBackup) return;
     const snapshot = createBackup();
+    top.hasFullBackup = true;
     top.structuralUndoOps.push({ kind: 'fullBackup', backup: snapshot });
     if (captureRowSnapshot && top.initialCollectionRowsBackup === null) {
       top.initialCollectionRowsBackup = snapshot.collectionRows;
