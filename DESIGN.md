@@ -519,7 +519,15 @@ lists. A same-rank command still reaches plugins. React and Angular observe orde
 through their existing engine revisions. Their collection helpers stay numeric.
 
 With `positionBindings` enabled, the analyzer checks row scope and field collisions
-in templates, concrete declarations and patches. `PositionReaders` indexes rules,
+in templates and concrete declarations. A `PatchMetadata` command checks changed
+expressions against the current schema and nearest template. `PositionDeclarations`
+indexes live bindings and dormant templates by the field each binding could shadow.
+A new declaration checks its exact target and matching wildcard targets. Preserve
+schema order across replacements and rollback so the first error names the same
+reader as full analysis. The first structural backup in a frame is shared by all
+metadata patches in that frame.
+
+`PositionReaders` indexes rules,
 visibility and validation by the actual row whose rank they read. A descendant can
 observe several ancestors. Subtree counts prune unmarked owners in the shifted
 interval. With n rows, interval width k and r observed owners, discovery costs
@@ -636,8 +644,10 @@ operations remain proposed for a later milestone.
   `buildScopedEvaluationContextForPath()` binds row indices and reads live values and wildcard
   members. For indexed names under an implicit collection ancestor, `RelativeBindingIndex`
   records the possible local path even while the name resolves to a root field. Append, removal
-  and structural rollback look up readers by the concrete paths added or removed. Metadata
-  patches and partial restores can still rebind a whole scope when they add declarations.
+  and structural rollback look up readers by the concrete paths added or removed.
+  Metadata patches also use reverse lookups for missing siblings, root fallbacks,
+  collection bases and validation `value` aliases. A partial restore can still
+  rebind a whole scope after all of its declarations are present.
 - Decimal expressions keep an integer coefficient and scale until the blackboard or JavaScript
   function boundary. Decimal value tags distinguish canonical strings from text within
   evaluation. The snapshot carries only the canonical value. Schema input types and recomputation

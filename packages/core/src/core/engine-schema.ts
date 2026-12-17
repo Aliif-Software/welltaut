@@ -35,6 +35,7 @@ import { PositionReaders } from './position-readers';
 import { RelativeBindingIndex } from './relative-binding-index';
 import { RowMap } from './row-index';
 import { assertCollection } from './row-order';
+import { PositionDeclarations } from './schema-analyzer';
 import { cloneSchema, validateSchemaDefinition } from './schema-validator';
 import { setOwnProperty } from './transaction';
 import { type CompiledField, VisibilityStateStore } from './visibility-runtime';
@@ -56,6 +57,7 @@ export class EngineSchema {
   readonly containers = new ContainerPresence();
   readonly rowRegistry = new CollectionRowRegistry();
   readonly positions = new PositionReaders(this.rowRegistry);
+  readonly positionDeclarations = new PositionDeclarations(this.parser);
   schemaRevision = 0;
   private readonly hasCustomRegistry: boolean;
   readonly defaultPrecision: PrecisionMode | undefined;
@@ -169,15 +171,19 @@ export class EngineSchema {
   }
 
   indexField(field: CompiledField, scope?: RowScope): void {
-    if (this.positionBindings) this.positions.index(field);
+    if (this.positionBindings) {
+      this.positions.index(field);
+      this.positionDeclarations.index(field);
+    }
     this.indexColumns(field, scope);
     this.indexed.materialize(field.path);
     this.indexed.add(field.dependencies, this.schema);
     const prefix = field.rowScope?.itemPrefix;
     if (!prefix) return;
-    if (field.ruleBindings) this.relativeBindings.add(field.path, prefix, field.ruleBindings.names);
+    if (field.ruleBindings)
+      this.relativeBindings.add(field.path, prefix, field.ruleBindings.names, this.schema);
     if (field.visibilityBindings)
-      this.relativeBindings.add(field.path, prefix, field.visibilityBindings.names);
+      this.relativeBindings.add(field.path, prefix, field.visibilityBindings.names, this.schema);
   }
 
   indexColumns(field: CompiledField, scope = field.rowScope): void {
@@ -192,13 +198,16 @@ export class EngineSchema {
 
   removeField(path: string, replacing = false): void {
     const field = this.compiledFields.get(path);
-    if (field && this.positionBindings) this.positions.index(field, true);
+    if (field && this.positionBindings) {
+      this.positions.index(field, true);
+      this.positionDeclarations.remove(path, replacing);
+    }
     if (field) this.indexed.remove(field.dependencies);
     this.indexed.dematerialize(path);
-    this.compiledFields.delete(path);
     this.relativeBindings.delete(path);
-    // Recompiling an existing member must preserve column iteration order.
+    // Preserve declaration and column order across recompilation and backup restoration.
     if (replacing) return;
+    this.compiledFields.delete(path);
     this.rowRegistry.trackField(path, undefined, field?.rowScope);
     const columns = columnKeys(path, field?.rowScope?.indices);
     const wildcard = columns.at(-1);
@@ -213,6 +222,7 @@ export class EngineSchema {
     this.compiledFields.clear();
     this.relativeBindings.clear();
     this.positions.clear();
+    this.positionDeclarations.clear();
     this.indexed.clear();
     this.divergent.clear();
     this.dependencyGraph = new DependencyGraph();
@@ -235,6 +245,7 @@ export class EngineSchema {
     this.compiledFields = restored.compiledFields;
     this.relativeBindings.clear();
     this.positions.clear();
+    this.positionDeclarations.clear();
     this.indexed.clear();
     this.wildcardConcretePaths.clear();
     this.divergent.clear();

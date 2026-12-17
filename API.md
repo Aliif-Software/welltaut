@@ -848,6 +848,15 @@ absent from the template still uses the supplied metadata.
 A patch to `orders[0].items[3].price` can also target a flat collection declaration
 named `orders[0].items`. A rejected path leaves the schema, values and row keys intact.
 
+With `positionBindings` enabled, a patch checks changed rules, visibility and validation
+expressions. A new field can also shadow a binding in a child template before any child
+exists. In that case `CompileInvalidMetadata` reports `positionCollision` and
+`details.path` identifies the first affected reader in schema order.
+
+For bulk metadata edits, use `execute(commands)` or the dispatcher passed to `batch()`.
+The first metadata edit in a transaction frame takes a structural backup. The remaining
+edits in that frame share it. Separate transactions and nested frames take their own backups.
+
 ### `ChangeSet`, `EvalError`, and `EvaluationTraceEvent`
 
 ```typescript

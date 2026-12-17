@@ -43,6 +43,7 @@ function counters() {
     presence: 0,
     presenceScans: 0,
     schema: 0,
+    schemaScans: 0,
     maps: 0,
     sets: 0,
     exports: 0,
@@ -88,6 +89,7 @@ export function measure(
   const historyTrees = new Set<unknown>();
   let range = false;
   let listing = false;
+  let backingUp = false;
   type Hook = (source: unknown, args: unknown[], value: unknown) => void;
   function wrap(target: object, name: string, counter: keyof Counts | Hook) {
     const original: unknown = Reflect.get(target, name);
@@ -99,6 +101,8 @@ export function measure(
     Reflect.set(target, name, function (this: unknown, ...args: unknown[]) {
       const previous = range;
       const previousListing = listing;
+      const previousBackup = backingUp;
+      if (name === 'createStateBackup') backingUp = true;
       if (name === 'visitReaders') range = true;
       if (name === 'forEach') listing = true;
       if (name === 'move' && this !== order && !historyTrees.has(this)) {
@@ -116,6 +120,7 @@ export function measure(
       } finally {
         range = previous;
         listing = previousListing;
+        backingUp = previousBackup;
       }
     });
   }
@@ -221,9 +226,14 @@ export function measure(
       for (const entries of Object.values((result as ReturnType<WtEngine['exportState']>).rowKeys))
         work.rowsOut += entries.length;
     });
+    // Count entries copied by the first structural savepoint, but distinguish
+    // an analysis pass over the live schema from that single copy.
+    wrap(model(engine), 'createStateBackup', () => {});
     for (const key of ['keys', 'entries', 'values']) {
       wrap(Object, key, (_, [source], values) => {
-        if (source === model(engine).schema && Array.isArray(values)) work.schema += values.length;
+        if (source !== model(engine).schema || !Array.isArray(values)) return;
+        work.schema += values.length;
+        if (!backingUp) work.schemaScans++;
       });
     }
     wrap(Object.getPrototypeOf(new Map().keys()), 'next', 'maps');

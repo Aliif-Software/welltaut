@@ -807,7 +807,15 @@ lists. A same-rank command still reaches plugins. React and Angular observe orde
 through their existing engine revisions. Their collection helpers stay numeric.
 
 With `positionBindings` enabled, the analyzer checks row scope and field collisions
-in templates, concrete declarations and patches. `PositionReaders` indexes rules,
+in templates and concrete declarations. A `PatchMetadata` command checks changed
+expressions against the current schema and nearest template. `PositionDeclarations`
+indexes live bindings and dormant templates by the field each binding could shadow.
+A new declaration checks its exact target and matching wildcard targets. Preserve
+schema order across replacements and rollback so the first error names the same
+reader as full analysis. The first structural backup in a frame is shared by all
+metadata patches in that frame.
+
+`PositionReaders` indexes rules,
 visibility and validation by the actual row whose rank they read. A descendant can
 observe several ancestors. Subtree counts prune unmarked owners in the shifted
 interval. With n rows, interval width k and r observed owners, discovery costs
@@ -924,8 +932,10 @@ operations remain proposed for a later milestone.
   `buildScopedEvaluationContextForPath()` binds row indices and reads live values and wildcard
   members. For indexed names under an implicit collection ancestor, `RelativeBindingIndex`
   records the possible local path even while the name resolves to a root field. Append, removal
-  and structural rollback look up readers by the concrete paths added or removed. Metadata
-  patches and partial restores can still rebind a whole scope when they add declarations.
+  and structural rollback look up readers by the concrete paths added or removed.
+  Metadata patches also use reverse lookups for missing siblings, root fallbacks,
+  collection bases and validation `value` aliases. A partial restore can still
+  rebind a whole scope after all of its declarations are present.
 - Decimal expressions keep an integer coefficient and scale until the blackboard or JavaScript
   function boundary. Decimal value tags distinguish canonical strings from text within
   evaluation. The snapshot carries only the canonical value. Schema input types and recomputation
@@ -1952,6 +1962,15 @@ without creating rows 0 through 2. Existing declarations and edits are preserved
 absent from the template still uses the supplied metadata.
 A patch to `orders[0].items[3].price` can also target a flat collection declaration
 named `orders[0].items`. A rejected path leaves the schema, values and row keys intact.
+
+With `positionBindings` enabled, a patch checks changed rules, visibility and validation
+expressions. A new field can also shadow a binding in a child template before any child
+exists. In that case `CompileInvalidMetadata` reports `positionCollision` and
+`details.path` identifies the first affected reader in schema order.
+
+For bulk metadata edits, use `execute(commands)` or the dispatcher passed to `batch()`.
+The first metadata edit in a transaction frame takes a structural backup. The remaining
+edits in that frame share it. Separate transactions and nested frames take their own backups.
 
 ### `ChangeSet`, `EvalError`, and `EvaluationTraceEvent`
 
@@ -3168,6 +3187,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Existing numeric slots, wildcard order and adapter row helpers keep their meaning.
 - Opt in to `$position` and ancestor ranks in calculations, visibility and
   validation. Undo and redo preserve display order and row identity.
+- Bulk `PatchMetadata` edits check changed position expressions and affected
+  readers without repeating full schema analysis for each field.
 - `exportState()` writes V2 with order and container presence. Readers still
   accept V1. V2 leaves missing inputs absent by default. Update exhaustive
   command maps, preview mocks, snapshot types and readers before rolling out

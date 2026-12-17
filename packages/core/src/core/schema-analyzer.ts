@@ -16,7 +16,7 @@ import {
   isValidEngineValue,
   isValidationRule,
 } from './field-guards';
-import type { WtField, WtSchema } from './model';
+import type { PatchMetadataPayload, WtField, WtSchema } from './model';
 import {
   hasForbiddenProtoSegment,
   indexedArrayBase,
@@ -35,6 +35,7 @@ import {
   type TemplateRow,
   type RowSegment,
 } from './path';
+import type { CompiledField } from './visibility-runtime';
 
 const PARENT_DEPENDENCY = /^\$parent([2-9]|[1-9]\d+)?\.(.+)$/;
 
@@ -429,28 +430,193 @@ function collectFields(
   return fields;
 }
 
+function positionTarget(dep: string, path: string, owner: TemplateRow): string {
+  return dep === POSITION ? POSITION : `${path.slice(0, owner.end)}.position`;
+}
+
 function checkPosition(
   dep: string,
   level: number,
   path: string,
   rows: readonly TemplateRow[],
   schema: Readonly<WtSchema>,
-  overrides: ReadonlySet<string>,
+  overrides: ReadonlySet<string> | undefined,
   report: Report,
 ): void {
   const row = rows[rows.length - 1 - level];
-  const target = level === 0 ? POSITION : row && `${path.slice(0, row.end)}.position`;
-  if (row && target && !declaredField(target, schema) && !overrides.has(target)) return;
-  const reason = row ? 'positionCollision' : 'positionScope';
+  const target = row && positionTarget(dep, path, row);
+  if (target && !declaredField(target, schema) && !overrides?.has(target)) return;
+  reportPositionError(dep, path, row !== undefined, report);
+}
+
+function reportPositionError(dep: string, path: string, inScope: boolean, report: Report): void {
+  const reason = inScope ? 'positionCollision' : 'positionScope';
   report({
     code: SchemaLintCode.InvalidFieldMetadata,
     error: ErrorCode.CompileInvalidMetadata,
     path,
     reason,
-    message: row
+    message: inScope
       ? `Position binding "${dep}" at "${path}" would shadow an existing field.`
       : `Position binding "${dep}" is out of scope at "${path}".`,
   });
+}
+
+interface PositionDeclarationReference {
+  readonly order: number;
+  readonly path: string;
+  readonly dependency: string;
+  readonly target: string;
+}
+
+interface PositionSources {
+  readonly order: number;
+  refs?: PositionDeclarationReference[];
+}
+
+/**
+ * The declaration-level collision index includes dormant templates as well as live readers. Runtime
+ * PositionReaders alone cannot detect a collision before a child row materializes.
+ */
+export class PositionDeclarations {
+  private nextOrder = 0;
+  private readonly byDeclaration = new Map<
+    string,
+    PositionSources & { templates?: PositionSources }
+  >();
+  private readonly byTarget = new Map<string, Set<PositionDeclarationReference>>();
+
+  constructor(private readonly parser: Parser) {}
+
+  clear(): void {
+    this.nextOrder = 0;
+    this.byDeclaration.clear();
+    this.byTarget.clear();
+  }
+
+  remove(path: string, replacing: boolean): void {
+    const declaration = this.byDeclaration.get(path);
+    if (!declaration) return;
+    this.unlink(declaration);
+    if (replacing) return;
+    if (declaration.templates) this.unlink(declaration.templates);
+    this.byDeclaration.delete(path);
+  }
+
+  private unlink(source: PositionSources): void {
+    if (!source.refs) return;
+    for (const ref of source.refs) {
+      const bucket = this.byTarget.get(ref.target);
+      if (bucket?.delete(ref) && !bucket.size) this.byTarget.delete(ref.target);
+    }
+    source.refs.length = 0;
+  }
+
+  private add(source: PositionSources, path: string, dependency: string, owner: TemplateRow): void {
+    const target = positionTarget(dependency, path, owner);
+    const ref = { order: source.order, path, dependency, target };
+    (source.refs ??= []).push(ref);
+    let bucket = this.byTarget.get(target);
+    if (!bucket) this.byTarget.set(target, (bucket = new Set()));
+    bucket.add(ref);
+  }
+
+  private visitExpressions(
+    field: PatchMetadataPayload,
+    visit: (dependency: string, level: number) => void,
+    previous?: WtField,
+  ): void {
+    const expression = (rule: string | undefined) => {
+      if (!rule?.includes('$')) return;
+      const parsed = this.parser.parse(rule);
+      if (!parsed.ok) return; // Syntax diagnostics belong to the compiler/command validator.
+      for (const dependency of extractDependencies(parsed.node)) {
+        const level = positionLevel(dependency);
+        if (level !== undefined) visit(dependency, level);
+      }
+    };
+    if (field.rule !== previous?.rule) expression(field.rule);
+    if (field.visibility?.rule !== previous?.visibility?.rule) expression(field.visibility?.rule);
+    if (field.validations?.length) {
+      const prior = previous?.validations && new Set(previous.validations.map(({ rule }) => rule));
+      for (const { rule } of field.validations) {
+        if (!prior?.has(rule)) expression(rule);
+      }
+    }
+  }
+
+  index(field: CompiledField): void {
+    const { path } = field;
+    if (!field.field.collection && !path.includes('[')) return;
+    // A field can become a reader long after it was declared. Keep the ordinal
+    // even for empty fields so the first diagnostic matches schema traversal.
+    let declaration = this.byDeclaration.get(path);
+    if (!declaration) {
+      declaration = { order: this.nextOrder++ };
+      this.byDeclaration.set(path, declaration);
+    }
+    // Live readers already have compiler bindings.
+    for (const bindings of [
+      field.ruleBindings?.positions,
+      field.visibilityBindings?.positions,
+      field.validationPositions,
+    ]) {
+      if (bindings)
+        for (const { name, owner } of bindings) this.add(declaration, path, name, owner);
+    }
+
+    // A metadata patch cannot change the item schema. Keep dormant readers
+    // across replacements, ordered after their container's own expressions.
+    if (!field.field.collection || declaration.templates) return;
+    const templates = { order: this.nextOrder++ };
+    declaration.templates = templates;
+    const visit = (parent: string, items: WtSchema) => {
+      for (const [name, child] of Object.entries(items)) {
+        const current = `${parent}${ROW_WILDCARD}.${name}`;
+        let rows: readonly TemplateRow[] | undefined;
+        this.visitExpressions(child, (dependency, level) => {
+          rows ??= templateRows(current);
+          const owner = rows[rows.length - 1 - level];
+          if (owner) this.add(templates, current, dependency, owner);
+        });
+        if (child.collection) visit(current, child.collection.itemSchema);
+      }
+    };
+    visit(path, field.field.collection.itemSchema);
+  }
+
+  /** A new concrete declaration can shadow an exact reader or a wildcard template reference. */
+  checkDeclaration(path: string, report: Report): void {
+    if (path !== POSITION && !path.endsWith('.position')) return;
+    let first: PositionDeclarationReference | undefined;
+    for (const target of [path, ...columnKeys(path)]) {
+      const bucket = this.byTarget.get(target);
+      if (!bucket) continue;
+      // Templates and concrete readers can be declared in either order.
+      for (const ref of bucket) if (!first || ref.order < first.order) first = ref;
+    }
+    if (first) reportPositionError(first.dependency, first.path, true, report);
+  }
+
+  // A patch can only supply concrete expressions. Template overrides were
+  // checked when they were declared.
+  checkExpressions(
+    path: string,
+    field: PatchMetadataPayload,
+    schema: Readonly<WtSchema>,
+    report: Report,
+    previous?: WtField,
+  ): void {
+    let rows: readonly TemplateRow[] | undefined;
+    this.visitExpressions(
+      field,
+      (dependency, level) => {
+        rows ??= templateRows(path);
+        checkPosition(dependency, level, path, rows, schema, undefined, report);
+      },
+      previous,
+    );
+  }
 }
 
 function resolveExpression(

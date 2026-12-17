@@ -5,6 +5,7 @@ import {
   CommandType,
   DependencyGraph,
   ErrorCode,
+  FieldMetadataKey,
   FunctionMode,
   FunctionRegistry,
   HiddenValueBehavior,
@@ -401,6 +402,77 @@ describe('relative indexed bindings across sparse structural edits', () => {
     expectFresh(engine, validation, 12, binding);
     engine.dispatch({ type: CommandType.SetValue, path: local, payload: 26 });
     expectFresh(engine, validation, 26, binding);
+    engine.destroy();
+  });
+});
+describe('incremental declaration rebinding', () => {
+  const declare = (path: string, value: number) =>
+    ({
+      type: CommandType.PatchMetadata,
+      path,
+      payload: { value },
+    }) as const;
+
+  it('follows an unresolved name through a new root and a shadowing implicit sibling', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const total = 'items[7].total';
+    const check = 'items[7].check';
+    const local = 'items[7].price';
+    engine.compile(
+      {
+        [total]: {
+          rule: 'price',
+          visibility: { rule: 'price > 0', onHide: HiddenValueBehavior.Preserve },
+        },
+        [check]: { value: true, validations: [{ rule: 'price > 0', message: 'Price' }] },
+      },
+      { allowUnresolvedDependencies: true, positionBindings: true },
+    );
+    expect(engine.explain(total).dependencies).toEqual([local, 'items']);
+    engine.dispatch(declare('price', 3));
+    expect(engine.explain(total)).toMatchObject({
+      dependencies: ['price'],
+      value: 3,
+      visible: true,
+    });
+    expect(validation.validateField(check).valid).toBe(true);
+    engine.withPreview([declare(local, -2)], (view) => {
+      expect(view.explain(total)).toMatchObject({
+        dependencies: [local],
+        value: -2,
+        visible: false,
+      });
+    });
+    expect(engine.explain(total).dependencies).toEqual(['price']);
+    engine.dispatch(declare(local, -1));
+    expect(engine.explain(total)).toMatchObject({
+      dependencies: [local],
+      value: -1,
+      visible: false,
+    });
+    expect(validation.validateField(check).valid).toBe(false);
+    engine.dispatch({ type: CommandType.SetValue, path: local, payload: 1 });
+    expect(validation.validateField(check).valid).toBe(true);
+    validation.destroy();
+    engine.destroy();
+  });
+
+  it('rebinds value aliases when root and sibling declarations create real fields', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const input = { value: 1, validations: [{ rule: 'value > 0', message: 'Value' }] };
+    const child = 'items[4].check';
+    engine.compile({ check: input, [child]: input });
+    const validity = () => ['check', child].map((path) => validation.validateField(path).valid);
+    expect(validity()).toEqual([true, true]);
+    engine.dispatch(declare(FieldMetadataKey.Value, -1));
+    expect(validity()).toEqual([false, false]);
+    engine.dispatch(declare('items[4].value', 2));
+    expect(validity()).toEqual([false, true]);
+    engine.dispatch({ type: CommandType.SetValue, path: FieldMetadataKey.Value, payload: 3 });
+    expect(validity()).toEqual([true, true]);
+    validation.destroy();
     engine.destroy();
   });
 });

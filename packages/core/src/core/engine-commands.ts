@@ -32,7 +32,7 @@ import {
   type RowSegment,
   ROW_WILDCARD,
 } from './path';
-import { analyzeSchema } from './schema-analyzer';
+import type { SchemaDiagnostic } from './schema-analyzer';
 import { cloneField, validateCommand } from './schema-validator';
 import { StateVersion } from './state-version';
 import { setOwnProperty, cloneValue, nodeEquals, valuesEqual } from './transaction';
@@ -138,6 +138,7 @@ export class EngineCommands {
     }
     this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
     const fieldExists = Object.hasOwn(this.model.schema, command.path);
+    const previousField = fieldExists ? this.model.schema[command.path] : undefined;
     const rows = rowSegments(command.path);
     const changesPrecision =
       !fieldExists ||
@@ -213,27 +214,22 @@ export class EngineCommands {
     }
     const clonedField = cloneField(newField);
     setOwnProperty(this.model.schema, command.path, clonedField);
-    if (
-      this.model.positionBindings &&
-      (command.path === '$position' ||
-        command.path.endsWith('.position') ||
-        clonedField.rule?.includes('$') ||
-        clonedField.visibility?.rule.includes('$') ||
-        clonedField.validations?.some(({ rule }) => rule.includes('$')))
-    ) {
-      analyzeSchema(
+    if (this.model.positionBindings) {
+      const report = ({ reason, path, error, message }: SchemaDiagnostic) => {
+        if (reason)
+          throw new WtProtocolError(error, message, {
+            operation: CommandType.PatchMetadata,
+            reason,
+            path,
+          });
+      };
+      if (!fieldExists) this.model.positionDeclarations.checkDeclaration(command.path, report);
+      this.model.positionDeclarations.checkExpressions(
+        command.path,
+        fieldExists ? command.payload : clonedField,
         this.model.schema,
-        this.model.parser,
-        true,
-        ({ reason, path, error, message }) => {
-          if (reason)
-            throw new WtProtocolError(error, message, {
-              operation: CommandType.PatchMetadata,
-              reason,
-              path,
-            });
-        },
-        true,
+        report,
+        previousField,
       );
     }
     this.model.bumpSchemaRevision();

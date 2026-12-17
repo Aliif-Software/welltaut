@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Existing numeric slots, wildcard order and adapter row helpers keep their meaning.
 - Opt in to `$position` and ancestor ranks in calculations, visibility and
   validation. Undo and redo preserve display order and row identity.
+- Bulk `PatchMetadata` edits check changed position expressions and affected
+  readers without repeating full schema analysis for each field.
 - `exportState()` writes V2 with order and container presence. Readers still
   accept V1. V2 leaves missing inputs absent by default. Update exhaustive
   command maps, preview mocks, snapshot types and readers before rolling out

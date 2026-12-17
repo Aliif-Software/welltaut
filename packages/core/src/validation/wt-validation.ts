@@ -5,7 +5,7 @@ import {
   SUBSCRIBE_DRAFTS,
   SUBSCRIBE_RESET,
 } from '../adapter-internal';
-import { ErrorCode, ValidationRuleName } from '../constants';
+import { ErrorCode, FieldMetadataKey, ValidationRuleName } from '../constants';
 import type { WtEngine } from '../core/engine';
 import {
   type EngineInternalHost,
@@ -1184,16 +1184,19 @@ export class WtValidation {
   ): boolean {
     const positionBindings = this.host.positionBindingsEnabled?.() === true;
     const bindValueAlias = bindsValidationValue(path, schema);
+    const alias = FieldMetadataKey.Value;
+    const scope = rowScopeForPath(path);
     const rawDeps: string[] = [];
     for (const rule of rules) {
       if (!rule.rawDependencies) continue;
       for (const dep of rule.rawDependencies) {
-        if (
-          ((dep === 'value' || indexedArrayBase(dep) === 'value') && bindValueAlias) ||
-          isRuntimeScopedBinding(dep, positionBindings)
-        ) {
+        if (bindValueAlias && (dep === alias || indexedArrayBase(dep) === alias)) {
+          // Validation aliases have no field edge until a root or sibling shadows them.
+          this.relativeBindings.watch(path, alias);
+          if (scope.itemPrefix) this.relativeBindings.watch(path, `${scope.itemPrefix}.${alias}`);
           continue;
         }
+        if (isRuntimeScopedBinding(dep, positionBindings)) continue;
         rawDeps.push(dep);
       }
     }
@@ -1207,8 +1210,7 @@ export class WtValidation {
       }
     }
 
-    const scope = rowScopeForPath(path);
-    this.relativeBindings.add(path, scope.itemPrefix, rawDeps);
+    this.relativeBindings.add(path, scope.itemPrefix, rawDeps, schema);
     const dependencies = new Set([path]);
     for (const resolved of bindExpression(path, rawDeps, schema, scope).paths) {
       dependencies.add(resolved);

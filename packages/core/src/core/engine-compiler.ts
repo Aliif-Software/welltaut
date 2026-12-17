@@ -26,6 +26,7 @@ import { normalizeToWildcard, type RowScope, rowScopeForPath, rowSegments } from
 import type { BindingChange } from './relative-binding-index';
 import {
   bindPositions,
+  type PositionBinding,
   type SchemaAnalysis,
   type AnalyzedExpression,
   type ExpressionBindings,
@@ -214,15 +215,16 @@ export class EngineCompiler {
     }
 
     if (this.model.positionBindings && field.validations?.length) {
+      const positions: PositionBinding[] = [];
       for (const { rule } of field.validations) {
         if (!rule.includes('position')) continue;
         const parsed = this.model.parser.parse(rule);
         if (!parsed.ok) continue;
         compiled.rowScope ??= rowScope ?? rowScopeForPath(path);
         const bindings = bindPositions(extractDependencies(parsed.node), compiled.rowScope.indices);
-        if (bindings.length)
-          compiled.validationPositions = [...(compiled.validationPositions ?? []), ...bindings];
+        for (const binding of bindings) positions.push(binding);
       }
+      if (positions.length) compiled.validationPositions = positions;
     }
 
     compiled.dependencies = [...dependencies];
@@ -294,33 +296,7 @@ export class EngineCompiler {
 
   /** A single patch can also materialize the ancestor rows of a nested field. */
   rebindAfterFieldDeclaration(declaredPath: string, added: readonly string[]): string[] {
-    const rows = rowSegments(declaredPath);
-    const first = rows[0];
-    const rowPrefix = first && declaredPath.slice(0, first.end + 1);
-    // Only the enclosing scopes can acquire a new local binding. Peers
-    // referencing a newly materialized path are found by their reverse edges.
-    if (rowPrefix && rows.every((row) => this.model.schema[row.collectionPath]?.collection)) {
-      const targets: string[] = [];
-      for (const row of rows) {
-        for (const path of collectCollectionRowPaths(
-          this.model.schema,
-          row.collectionPath,
-          row.index,
-          this.model.rowRegistry,
-          false,
-        )) {
-          if (path !== declaredPath) targets.push(path);
-        }
-      }
-      return this.rebindFieldDependencies({
-        targets,
-        rowPrefix,
-        declarations: [declaredPath, ...added],
-      });
-    }
-    return this.rebindFieldDependencies(
-      (path) => path !== declaredPath && (rowPrefix === undefined || path.startsWith(rowPrefix)),
-    );
+    return this.rebindFieldDependencies({ declaredPath, declarations: [declaredPath, ...added] });
   }
 
   /**
