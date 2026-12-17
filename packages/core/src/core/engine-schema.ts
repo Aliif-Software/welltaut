@@ -10,7 +10,9 @@ import {
   SchemaTransform,
   isAuthoringSchema,
 } from '../schema';
+import { type CollectionLimits, assertRowCounts, assertRowIndex } from './collection-limits';
 import { CollectionRowRegistry } from './collection-runtime';
+import { ContainerPresence } from './container-presence';
 import type { EngineLimits, EngineOptions } from './engine-options';
 import { differsFromColumn } from './engine-precision';
 import {
@@ -29,8 +31,10 @@ import {
   deleteColumnPath,
   rowSegments,
 } from './path';
+import { PositionReaders } from './position-readers';
 import { RelativeBindingIndex } from './relative-binding-index';
 import { RowMap } from './row-index';
+import { assertCollection } from './row-order';
 import { cloneSchema, validateSchemaDefinition } from './schema-validator';
 import { setOwnProperty } from './transaction';
 import { type CompiledField, VisibilityStateStore } from './visibility-runtime';
@@ -42,29 +46,26 @@ export class EngineSchema {
   private finishReplacements?: () => void;
   schemaVersion: string | undefined = undefined;
   compiled = false;
+  positionBindings = false;
   compiledFields = new RowMap<string, CompiledField>();
   readonly relativeBindings = new RelativeBindingIndex();
   readonly wildcardConcretePaths = new WildcardColumns();
   readonly indexed = new IndexedDependencies();
   readonly divergent = new Map<string, Set<string>>();
   readonly visibilityStore = new VisibilityStateStore();
+  readonly containers = new ContainerPresence();
   readonly rowRegistry = new CollectionRowRegistry();
+  readonly positions = new PositionReaders(this.rowRegistry);
   schemaRevision = 0;
-  private readonly maxCollectionRows: number;
-  private readonly maxTotalCollectionRows: number;
-  private readonly maxCollectionIndex: number;
   private readonly hasCustomRegistry: boolean;
   readonly defaultPrecision: PrecisionMode | undefined;
   readonly decimalArithmetic: DecimalArithmetic;
 
   constructor(
     options: EngineOptions,
-    limits: EngineLimits,
+    private readonly limits: EngineLimits,
     private readonly invalidatePrecision: () => void,
   ) {
-    this.maxCollectionRows = limits.maxCollectionRows;
-    this.maxTotalCollectionRows = limits.maxTotalCollectionRows;
-    this.maxCollectionIndex = limits.maxCollectionIndex;
     this.hasCustomRegistry = options.registry !== undefined;
     this.defaultPrecision = options.defaultPrecision;
     this.decimalArithmetic = new DecimalArithmetic(options.decimal);
@@ -149,6 +150,7 @@ export class EngineSchema {
       schema,
       this.parser,
       options?.allowUnresolvedDependencies === true,
+      options?.positionBindings,
     );
     const nextSchema = cloneSchema(schema);
     normalizeDecimalDefaults(nextSchema, this.defaultPrecision, this.decimalArithmetic);
@@ -167,6 +169,7 @@ export class EngineSchema {
   }
 
   indexField(field: CompiledField, scope?: RowScope): void {
+    if (this.positionBindings) this.positions.index(field);
     this.indexColumns(field, scope);
     this.indexed.materialize(field.path);
     this.indexed.add(field.dependencies, this.schema);
@@ -189,14 +192,18 @@ export class EngineSchema {
 
   removeField(path: string, replacing = false): void {
     const field = this.compiledFields.get(path);
+    if (field && this.positionBindings) this.positions.index(field, true);
     if (field) this.indexed.remove(field.dependencies);
     this.indexed.dematerialize(path);
     this.compiledFields.delete(path);
     this.relativeBindings.delete(path);
     // Recompiling an existing member must preserve column iteration order.
     if (replacing) return;
-    this.rowRegistry.trackField(path);
-    for (const key of columnKeys(path, field?.rowScope?.indices)) {
+    this.rowRegistry.trackField(path, undefined, field?.rowScope);
+    const columns = columnKeys(path, field?.rowScope?.indices);
+    const wildcard = columns.at(-1);
+    if (wildcard) this.dependencyGraph.removeWildcardEdge(wildcard, path);
+    for (const key of columns) {
       deleteColumnPath(this.wildcardConcretePaths, key, path);
       deleteColumnPath(this.divergent, key, path);
     }
@@ -205,6 +212,7 @@ export class EngineSchema {
   private clearDependencyIndexes(): void {
     this.compiledFields.clear();
     this.relativeBindings.clear();
+    this.positions.clear();
     this.indexed.clear();
     this.divergent.clear();
     this.dependencyGraph = new DependencyGraph();
@@ -217,6 +225,7 @@ export class EngineSchema {
     this.invalidatePrecision();
     this.visibilityStore.clear();
     this.rowRegistry.clear();
+    this.containers.replace(new Set());
   }
 
   restore(backup: EngineStateBackup): void {
@@ -225,6 +234,7 @@ export class EngineSchema {
     this.schema = restored.schema;
     this.compiledFields = restored.compiledFields;
     this.relativeBindings.clear();
+    this.positions.clear();
     this.indexed.clear();
     this.wildcardConcretePaths.clear();
     this.divergent.clear();
@@ -274,6 +284,11 @@ export class EngineSchema {
     }
   }
 
+  getPresentationRows(path: string) {
+    assertCollection(this.schema, path, 'getPresentationRows');
+    return this.rowRegistry.getPresentationRows(path);
+  }
+
   assertCompiled(): void {
     if (!this.compiled) {
       throw new WtProtocolError(
@@ -311,71 +326,36 @@ export class EngineSchema {
     });
   }
 
-  getCollectionLimits(): {
-    readonly maxCollectionRows: number;
-    readonly maxTotalCollectionRows: number;
-    readonly maxCollectionIndex: number;
-  } {
-    return {
-      maxCollectionRows: this.maxCollectionRows,
-      maxTotalCollectionRows: this.maxTotalCollectionRows,
-      maxCollectionIndex: this.maxCollectionIndex,
-    };
+  getCollectionLimits(): CollectionLimits {
+    const { maxCollectionRows, maxTotalCollectionRows, maxCollectionIndex } = this.limits;
+    return { maxCollectionRows, maxTotalCollectionRows, maxCollectionIndex };
   }
 
   assertRowCapacity(collectionPath: string): void {
-    if (this.rowRegistry.getRowCount(collectionPath) >= this.maxCollectionRows) {
-      throw new WtProtocolError(
-        ErrorCode.CollectionLimitExceeded,
-        `Collection "${collectionPath}" exceeds maximum rows (${this.maxCollectionRows})`,
-      );
-    }
-    if (this.rowRegistry.getTotalRowCount() >= this.maxTotalCollectionRows) {
-      throw new WtProtocolError(
-        ErrorCode.CollectionLimitExceeded,
-        `Engine total collection rows exceed maximum (${this.maxTotalCollectionRows})`,
-      );
-    }
+    assertRowCounts(
+      this.limits,
+      collectionPath,
+      this.rowRegistry.getRowCount(collectionPath) + 1,
+      this.rowRegistry.getTotalRowCount() + 1,
+    );
   }
 
   assertCollectionIndex(collectionPath: string, index: number): void {
-    if (!Number.isSafeInteger(index) || index < 0 || index > this.maxCollectionIndex) {
-      throw new WtProtocolError(
-        ErrorCode.CollectionLimitExceeded,
-        `Collection "${collectionPath}" index ${index} exceeds allowed range [0, ${this.maxCollectionIndex}]`,
-      );
-    }
+    assertRowIndex(collectionPath, index, this.limits.maxCollectionIndex);
   }
 
   assertCompiledCollectionLimits(): void {
     for (const schemaKey of Object.keys(this.schema)) {
-      for (const { collectionPath: prefix, index } of rowSegments(schemaKey)) {
-        if (index > this.maxCollectionIndex) {
-          throw new WtProtocolError(
-            ErrorCode.CollectionLimitExceeded,
-            `Collection "${prefix}" index "${index}" exceeds allowed range [0, ${this.maxCollectionIndex}]`,
-          );
-        }
-      }
+      for (const { collectionPath, index } of rowSegments(schemaKey))
+        this.assertCollectionIndex(collectionPath, index);
     }
     let totalRows = 0;
     for (const [collectionPath, rows] of this.rowRegistry.getTrackedCollections()) {
       for (const index of rows.values()) {
         this.assertCollectionIndex(collectionPath, index);
       }
-      if (rows.size > this.maxCollectionRows) {
-        throw new WtProtocolError(
-          ErrorCode.CollectionLimitExceeded,
-          `Collection "${collectionPath}" exceeds maximum rows (${this.maxCollectionRows})`,
-        );
-      }
       totalRows += rows.size;
-      if (totalRows > this.maxTotalCollectionRows) {
-        throw new WtProtocolError(
-          ErrorCode.CollectionLimitExceeded,
-          `Engine total collection rows exceed maximum (${this.maxTotalCollectionRows})`,
-        );
-      }
+      assertRowCounts(this.limits, collectionPath, rows.size, totalRows);
     }
   }
 }

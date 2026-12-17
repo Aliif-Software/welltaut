@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Collection ordering preview
+
+- Move stable row keys with `CommandType.MoveItem` or `moveItemByKey`.
+  Read immutable `getPresentationRows` snapshots and watch `orderChangedPaths`.
+  Existing numeric slots, wildcard order and adapter row helpers keep their meaning.
+- Opt in to `$position` and ancestor ranks in calculations, visibility and
+  validation. Undo and redo preserve display order and row identity.
+- `exportState()` writes V2 with order and container presence. Readers still
+  accept V1. V2 leaves missing inputs absent by default. Update exhaustive
+  command maps, preview mocks, snapshot types and readers before rolling out
+  writers. See the [0.3 migration guide](./docs/MIGRATION-0.3.md).
+
 ## Releases
 
 - [0.2.0](docs/changelog/0.2.0.md) (2026-12-17). Exact Decimal strings, scenario previews, faster collection updates and a guide to upgrading from 0.1.

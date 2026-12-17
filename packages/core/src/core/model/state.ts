@@ -1,3 +1,4 @@
+import type { StateVersion } from '../state-version';
 import type { ActionCommand } from './command';
 import type {
   WtSchema,
@@ -17,6 +18,8 @@ export interface ChangeSet {
   readonly timestamp: number;
   readonly changes: Readonly<Record<string, ReadonlyEngineValue>>;
   readonly errors: Readonly<Record<string, Readonly<EvalError>>>;
+  /** Concrete collections with changed keys, slots or presentation order. */
+  readonly orderChangedPaths?: readonly string[];
   readonly deletedPaths: readonly string[];
   readonly visibilityChanges: Readonly<Record<string, boolean>>;
   /** A visibility evaluation failed, changed its diagnostics, or recovered (null). */
@@ -46,6 +49,8 @@ export type WtPluginFactory = () => WtPlugin;
 export type WtPluginInput = WtPlugin | WtPluginFactory;
 
 export interface CompileOptions {
+  /** Reserve $position and ancestor positions in row expressions. Defaults to false. */
+  positionBindings?: boolean;
   /** Explicit schema version stamped onto ExportedEngineState. */
   schemaVersion?: string;
   /** Defer unresolved calculation, visibility and validation field references to runtime. */
@@ -59,18 +64,28 @@ export interface CollectionRowEntry {
 }
 
 /** Serialized engine state for persistence / rehydration after compile. */
-export interface ExportedEngineState {
-  version: 1;
+export interface EngineStateV1 {
+  version: typeof StateVersion.Legacy;
   schemaVersion?: string;
   values: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
   rowKeys?: Record<string, readonly CollectionRowEntry[]>;
 }
 
+/** Ordered snapshots require a complete row map, permutation and container list. */
+export interface EngineStateV2 extends Omit<EngineStateV1, 'version' | 'rowKeys'> {
+  version: typeof StateVersion.Ordered;
+  rowKeys: Record<string, readonly CollectionRowEntry[]>;
+  order: Record<string, readonly string[]>;
+  presentContainers: readonly string[];
+}
+
+export type ExportedEngineState = EngineStateV1 | EngineStateV2;
+
 /** Options for restoring exported engine state. */
 export interface ImportStateOptions {
   readonly allowSchemaVersionMismatch?: boolean;
-  /** Use schema defaults for missing input paths (defaults to true). */
+  /** Use schema defaults for missing input paths (true for v1, false for v2). */
   readonly applyDefaults?: boolean;
 }
 

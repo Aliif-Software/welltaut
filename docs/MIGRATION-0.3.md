@@ -1,0 +1,156 @@
+# Upgrading from WellTaut 0.2 to the 0.3 ordering preview
+
+These changes are unreleased. Upgrade snapshot readers before enabling a new
+writer. The new engine always exports V2, even when no one has moved a row.
+Keep an untouched V1 backup if an older client may need to reopen the file.
+
+## M1. Handle the move command
+
+Add `CommandType.MoveItem` to exhaustive switches, serializers and plugin
+handlers. Replay the same command. Removing a row and appending a replacement
+would lose its key, concrete paths, child rows and draft ownership.
+
+```ts
+import { CommandType, type MoveItemCommand, type WtEngine } from '@welltaut/core';
+
+function moveFirst(engine: WtEngine, rowKey: string) {
+  const command: MoveItemCommand = {
+    type: CommandType.MoveItem,
+    path: 'items',
+    rowKey,
+    toPosition: 0,
+  };
+  return engine.dispatch(command);
+}
+```
+
+`toPosition` is the final zero-based rank in the current concrete list.
+A stale key, a destination outside the list or an unknown collection throws
+`InvalidCommand`. Refresh the view when drag intent has gone stale. Calling
+`moveItemByKey` inside a subscriber throws `ReentrantTransaction`. Use
+`dispatch` for a queued edit. A valid same-rank command reaches plugins but
+produces no order event by itself.
+
+### Opt in to position rules
+
+Use `{ positionBindings: true }` for both `compile` and `lintSchema` and pass
+the same option to an adapter that owns compilation. `$position` reads the
+current row's rank. `$parent.position` and `$parent2.position` read the first
+and second enclosing rows. These are Standard integers. Existing `$index`,
+`$item.index` and ancestor indices keep their numeric slot meanings.
+
+With the option off, a child reading `$parent.position` can still read a field
+named `position`. With it on, a shadowed field produces `positionCollision`.
+Rename the field and migrate its data before opting in, or leave bindings off.
+Missing levels, `$item.position`, `$parent0`, `$parent1` and padded levels
+produce `positionScope`. Late-bound dependencies do not relax these checks.
+
+## M2. Render and observe the right list
+
+Use `getPresentationRows` to display rows. Take `row.index` from that
+snapshot when reading a field and `row.key` when moving it. For slots
+`0, 3, 8` in display order `8, 0, 3`, the first visible price has path
+`items[8].price`. The first numeric wildcard price is still `items[0].price`.
+
+```ts
+function observeLists(engine: WtEngine, invalidateList: (path: string) => void) {
+  return engine.subscribe(change => {
+    for (const path of change.orderChangedPaths ?? []) {
+      // A removed parent's old child path may no longer be a collection.
+      invalidateList(path);
+    }
+  });
+}
+```
+
+An order-only commit can have empty `changes` and the same schema revision.
+It can still change validation. Use the engine subscription for lists and
+the validation subscription for status. Reads of unchanged lists share a
+frozen snapshot. Preview views expose the staged order and expire when the
+projection returns. Give hand-built `PreviewView` mocks a real
+`getPresentationRows` implementation. On structural `IWtEngine` substitutes,
+check for both new methods before offering moves.
+
+React's `useWtCollection` and Angular's collection helpers continue to
+enumerate numeric rows. For display order, subscribe with `useEngineVersion`
+in React or read the engine service's `version()` in an Angular computation,
+then read the concrete engine's `getPresentationRows`. Track by key. A
+position-sensitive validation uses the same concrete path after a move.
+
+## M3. Persist both wire versions safely
+
+| Reader | V1 file | V2 file |
+| --- | --- | --- |
+| 0.2 | Existing behavior | Rejects with `UnsupportedStateVersion` before mutation |
+| 0.3 preview | Numeric order, defaults on | Saved order and presence, defaults off |
+
+Both formats accept an explicit `applyDefaults` option. Keep application
+`schemaVersion` separate from the file's `version`. Older files can omit
+`rowKeys` to permit inference. An explicit empty map preserves unkeyed
+ad hoc declarations. Compile the same runtime declarations and precision
+options before restoring. Calculated fields and diagnostics are recomputed.
+
+```ts
+import type { EngineStateV1, EngineStateV2, ExportedEngineState } from '@welltaut/core';
+
+interface LegacyBackup extends EngineStateV1 { savedAt: number }
+type SavedFile = ExportedEngineState & { savedAt: number };
+
+function saveAfterRestore(engine: WtEngine, file: ExportedEngineState): EngineStateV2 {
+  engine.importState(file);
+  return engine.exportState();
+}
+```
+
+`ExportedEngineState` is now a discriminated union. Narrow on `version` to
+read V2 properties. A TypeScript interface can extend one version. Use an
+intersection to attach metadata to either version.
+
+For each concrete list, including an empty one, `rowKeys` is sorted by slot
+and `order` contains each local key once. `presentContainers` is the sorted
+set of present object and collection paths. It omits the implicit root and
+row objects. A missing group, an empty group and a child set to `null` are
+distinct. A full V2 file for a reordered empty item template can look like this.
+
+```json
+{
+  "version": 2,
+  "values": {},
+  "errors": {},
+  "rowKeys": { "items": [{ "key": "A", "index": 0 }, { "key": "C", "index": 8 }] },
+  "order": { "items": ["C", "A"] },
+  "presentContainers": ["items"]
+}
+```
+
+Use `renamePath` to rename collection paths, including their order and
+presence paths. Choose a valid, unused destination. In V2 a value cannot
+replace a collection or an error at that path during migration. A path rename
+preserves row keys. If an offline sync step
+must replace an actual key, update the permutation too. Apply the same
+transform to retained history. A separate domain ID map leaves Core keys
+stable across server assignments.
+
+```ts
+function replaceKey(file: ExportedEngineState, oldKey: string, newKey: string): ExportedEngineState {
+  const rows = file.rowKeys?.materials;
+  if (!rows?.some(row => row.key === oldKey)) return file;
+  if (!newKey.trim() || rows.some(row => row.key === newKey)) throw new Error('Invalid key');
+  const materials = rows.map(row => row.key === oldKey ? { ...row, key: newKey } : row);
+  const rowKeys = { ...file.rowKeys, materials };
+  if (file.version === 1) return { ...file, rowKeys };
+  const keys = file.order.materials;
+  if (!keys) throw new Error('Missing materials order');
+  const order = { ...file.order, materials: keys.map(key => key === oldKey ? newKey : key) };
+  return { ...file, rowKeys, order };
+}
+```
+
+An inconsistent permutation fails with reason `stateOrder`. Impossible
+container membership fails with `statePresence`. Preserve the original file
+on failure. Changing the version number alone cannot make a V2 file safe
+for a V1 reader. V1 has no representation for a distinct display order or
+explicit empty groups.
+
+See [Ordering a collection](../API.md#ordering-a-collection) and
+[the presence rules](../DESIGN.md#state-v2-and-container-presence).

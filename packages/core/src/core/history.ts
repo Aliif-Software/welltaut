@@ -1,16 +1,24 @@
 import { MIGRATE_HISTORY, REBIND_HISTORY } from '../adapter-internal';
-import { EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
-import { ENGINE_INTERNAL_HOST, type EngineWithInternalHost, safeLogError } from './engine-internal';
+import { CommandType, EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
+import {
+  type MoveDelta,
+  ENGINE_INTERNAL_HOST,
+  type EngineWithInternalHost,
+  safeLogError,
+} from './engine-internal';
 import { isRestorableInput, resolveImportedCollectionRows } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import type {
+  ActionCommand,
   CollectionRowEntry,
   ExportedEngineState,
   IWtEngine,
   ValueNode,
   WtSchema,
 } from './model';
+import { RowOrder } from './row-order';
 import { collectAllPresentCollectionIndices } from './state-io';
+import { StateVersion } from './state-version';
 import { cloneNode, setOwnProperty, valuesEqual } from './transaction';
 
 const HistoryRebindMode = { Restore: 'restore', Replace: 'replace' } as const;
@@ -20,14 +28,33 @@ type ValueDelta = readonly (readonly [path: string, node: ValueNode | undefined]
 type FullCheckpoint = {
   readonly state: ExportedEngineState;
   readonly runtimeSchema?: Readonly<WtSchema>;
+  folded?: Map<string, RowOrder>;
+  diverged?: boolean;
 };
-type Checkpoint = FullCheckpoint | { readonly delta: ValueDelta };
+type DeltaCheckpoint = { readonly delta: ValueDelta; readonly moveDelta: MoveDelta | undefined };
+type Checkpoint = FullCheckpoint | DeltaCheckpoint;
 type MigrationRetry = {
   readonly undo: readonly Checkpoint[];
   readonly redo: readonly Checkpoint[];
 };
 
-function applyDelta(state: ExportedEngineState, delta: ValueDelta): void {
+function applyDelta(checkpoint: FullCheckpoint, { delta, moveDelta }: DeltaCheckpoint): void {
+  const { state } = checkpoint;
+  if (moveDelta && state.version === StateVersion.Ordered) {
+    for (const { collectionPath: path, rowKey, to } of moveDelta.moves) {
+      const keys = state.order[path];
+      if (!keys) continue;
+      // Build once per edited collection. Both depth eviction and bulk replay
+      // fold subsequent moves into the same sequence before listing any keys.
+      const orders = (checkpoint.folded ??= new Map());
+      let tree = orders.get(path);
+      if (!tree) {
+        tree = new RowOrder(new Map(keys.map((key, index) => [key, index])));
+        orders.set(path, tree);
+      }
+      tree.move(rowKey, to);
+    }
+  }
   for (const [path, node] of delta) {
     if (node?.kind === 'value') setOwnProperty(state.values, path, node.value);
     else delete state.values[path];
@@ -36,7 +63,26 @@ function applyDelta(state: ExportedEngineState, delta: ValueDelta): void {
   }
 }
 
+function materializedState(checkpoint: FullCheckpoint): ExportedEngineState {
+  const { state, folded } = checkpoint;
+  if (!folded || state.version !== StateVersion.Ordered) return state;
+  const order = { ...state.order };
+  for (const [path, tree] of folded) {
+    const keys: string[] = [];
+    tree.forEach((key) => keys.push(key));
+    setOwnProperty(order, path, keys);
+  }
+  return { ...state, order };
+}
+
 function copyStateRecords(state: ExportedEngineState): ExportedEngineState {
+  if (state.version === StateVersion.Ordered)
+    return {
+      ...state,
+      values: { ...state.values },
+      errors: { ...state.errors },
+      order: { ...state.order },
+    };
   return { ...state, values: { ...state.values }, errors: { ...state.errors } };
 }
 
@@ -57,12 +103,13 @@ function readCheckpoint(stack: readonly Checkpoint[]): ExportedEngineState | und
   const index = lastFullCheckpointIndex(stack);
   const baseline = stack[index];
   if (!baseline || !('state' in baseline)) return undefined;
-  if (index === stack.length - 1) return baseline.state;
-  const state = copyStateRecords(baseline.state);
+  const base = materializedState(baseline);
+  if (index === stack.length - 1) return base;
+  const current: FullCheckpoint = { state: copyStateRecords(base) };
   for (const checkpoint of stack.slice(index + 1)) {
-    if ('delta' in checkpoint) applyDelta(state, checkpoint.delta);
+    if ('delta' in checkpoint) applyDelta(current, checkpoint);
   }
-  return state;
+  return materializedState(current);
 }
 
 function areRowKeysEqual(
@@ -168,7 +215,8 @@ export class EngineHistory {
   private unsub: (() => void) | null = null;
   private unsubCompile: (() => void) | null = null;
   private unsubLifecycle: (() => void) | null = null;
-  private pendingDelta: ValueDelta | undefined;
+  private pendingDelta: DeltaCheckpoint | undefined;
+  private pendingPresence = false;
   private readonly listeners = new Set<() => void>();
   private snapshotVersion = 0;
   private snapshot: HistorySnapshot = Object.freeze({
@@ -276,7 +324,21 @@ export class EngineHistory {
   }
 
   private restorableStatesEqual(left: ExportedEngineState, right: ExportedEngineState): boolean {
-    if (left.version !== right.version || this.runtimeSchemaChanged()) return false;
+    if (this.runtimeSchemaChanged()) return false;
+    if (right.version === StateVersion.Ordered) {
+      if (left.version === StateVersion.Ordered) {
+        if (
+          !valuesEqual(left.order, right.order) ||
+          !valuesEqual(left.presentContainers, right.presentContainers)
+        )
+          return false;
+      } else {
+        // A v1 import resets display order to ascending slots.
+        for (const [path, rows] of Object.entries(right.rowKeys)) {
+          if (rows.some(({ key }, i) => right.order[path]?.[i] !== key)) return false;
+        }
+      }
+    }
     // An import restores inputs and row identities. Calculations regenerate their values and errors.
     const schema = this.host?.getReadonlySchema() ?? this.engine.getSchema();
     if (!restorableRowsEqual(left, right, schema)) return false;
@@ -313,6 +375,7 @@ export class EngineHistory {
     const host = this.host;
     this.unsubLifecycle =
       host?.attachLifecycleObserver({
+        recordMoves: true,
         onAfterSilentCommit: (_cs, _resets, _writes, schemaChanged) => {
           if (this.suppressNextEmit) {
             this.suppressNextEmit = false;
@@ -328,23 +391,35 @@ export class EngineHistory {
             this.refresh();
           }
         },
-        onBeforeEmit: (changeSet, _resetPaths, _unchangedWrites, valueOnly) => {
+        onBeforeEmit: (changeSet, _resetPaths, _unchangedWrites, valueOnly, details) => {
+          this.pendingPresence = details?.presenceChanged === true;
           // Capture from the committed blackboard before plugin and user observers receive ChangeSet.
-          this.pendingDelta = valueOnly
-            ? [
-                ...Object.keys(changeSet.changes),
-                ...Object.keys(changeSet.errors),
-                ...changeSet.deletedPaths,
-              ].map((path) => {
-                const node = host.getRawBlackboardNode(path);
-                return [path, node && cloneNode(node)] as const;
-              })
-            : undefined;
+          // A same-compile transform may have changed the saved state only.
+          // Rejoin the live state with one full boundary before recording deltas.
+          const tip = this.undoStack.at(-1);
+          this.pendingDelta =
+            valueOnly &&
+            tip &&
+            ('delta' in tip || (!tip.diverged && tip.state.version === StateVersion.Ordered))
+              ? {
+                  moveDelta: details?.moveDelta,
+                  delta: [
+                    ...Object.keys(changeSet.changes),
+                    ...Object.keys(changeSet.errors),
+                    ...changeSet.deletedPaths,
+                  ].map((path) => {
+                    const node = host.getRawBlackboardNode(path);
+                    return [path, node && cloneNode(node)] as const;
+                  }),
+                }
+              : undefined;
         },
       }) ?? null;
     this.unsub = this.engine.subscribe((cs) => {
       const delta = this.pendingDelta;
+      const presence = this.pendingPresence;
       this.pendingDelta = undefined;
+      this.pendingPresence = false;
       if (this.suppressNextEmit) {
         this.suppressNextEmit = false;
         return;
@@ -355,13 +430,15 @@ export class EngineHistory {
         return;
       }
       if (delta) {
-        if (delta.length > 0) {
-          this.pushCheckpoint({ delta });
+        if (delta.delta.length > 0 || delta.moveDelta) {
+          this.pushCheckpoint(delta);
           this.refresh();
         }
         return;
       }
       const hasPayloadChanges =
+        presence ||
+        cs.orderChangedPaths !== undefined ||
         Object.keys(cs.changes).length > 0 ||
         cs.deletedPaths.length > 0 ||
         Object.keys(cs.errors).length > 0;
@@ -432,16 +509,17 @@ export class EngineHistory {
     if (!this.canUndo()) return false;
     const current = this.undoStack[this.undoStack.length - 1];
     const nextUndo = this.undoStack.slice(0, -1);
-    const previous = readCheckpoint(nextUndo);
-    if (!current || !previous) return false;
-    this.assertVersion(previous);
+    if (!current) return false;
+    const previous = this.canReplayMove(current) ? undefined : readCheckpoint(nextUndo);
+    if (previous) this.assertVersion(previous);
 
     const priorUndo = this.undoStack;
     const priorRedo = this.redoStack;
     this.undoStack = nextUndo;
     this.redoStack = [...this.redoStack, current];
     try {
-      this.apply(previous);
+      if (previous) this.apply(previous);
+      else this.applyMoves(current, true);
     } catch (error) {
       this.undoStack = priorUndo;
       this.redoStack = priorRedo;
@@ -458,16 +536,16 @@ export class EngineHistory {
     const next = this.redoStack[this.redoStack.length - 1];
     if (!next) return false;
     const nextUndo = [...this.undoStack, next];
-    const state = readCheckpoint(nextUndo);
-    if (!state) return false;
-    this.assertVersion(state);
+    const state = this.canReplayMove(next) ? undefined : readCheckpoint(nextUndo);
+    if (state) this.assertVersion(state);
 
     const priorUndo = this.undoStack;
     const priorRedo = this.redoStack;
     this.redoStack = this.redoStack.slice(0, -1);
     this.undoStack = nextUndo;
     try {
-      this.apply(state);
+      if (state) this.apply(state);
+      else this.applyMoves(next, false);
     } catch (error) {
       this.undoStack = priorUndo;
       this.redoStack = priorRedo;
@@ -578,15 +656,15 @@ export class EngineHistory {
     const sameCompile = currentCompile && !this.migrationRetry;
     const undo = this.migrationRetry?.undo ?? this.undoStack;
     const redo = this.migrationRetry?.redo ?? this.redoStack;
-    let state: ExportedEngineState | undefined;
+    let state: FullCheckpoint | undefined;
     let schema: Readonly<WtSchema> | undefined;
     const materialize = (checkpoint: Checkpoint): FullCheckpoint => {
       if ('state' in checkpoint) {
-        state = copyStateRecords(checkpoint.state);
+        state = { state: copyStateRecords(materializedState(checkpoint)) };
         schema = sameCompile ? checkpoint.runtimeSchema : undefined;
-      } else if (state) applyDelta(state, checkpoint.delta);
+      } else if (state) applyDelta(state, checkpoint);
       if (!state) throw new Error('History delta is missing a baseline checkpoint');
-      const snapshot = copyStateRecords(state);
+      const snapshot = copyStateRecords(materializedState(state));
       return schema ? { state: snapshot, runtimeSchema: schema } : { state: snapshot };
     };
     const migrate = (checkpoint: FullCheckpoint): FullCheckpoint => {
@@ -604,7 +682,10 @@ export class EngineHistory {
     };
     const nextUndo = undo.map((checkpoint) => migrate(materialize(checkpoint)));
     const nextRedo = [...redo].reverse().map(materialize).reverse().map(migrate);
-    const tip = nextUndo.at(-1)?.state;
+    const latest = nextUndo.at(-1);
+    const tip = latest?.state;
+    if (sameCompile && latest && !valuesEqual(tip, this.engine.exportState()))
+      latest.diverged = true;
     const live =
       tip &&
       this.engine.isCompiled() &&
@@ -653,7 +734,7 @@ export class EngineHistory {
       const baseline = this.undoStack.shift();
       const first = this.undoStack[0];
       if (baseline && 'state' in baseline && first && 'delta' in first) {
-        applyDelta(baseline.state, first.delta);
+        applyDelta(baseline, first);
         this.undoStack[0] = baseline;
       }
     }
@@ -685,6 +766,39 @@ export class EngineHistory {
         ErrorCode.HistorySchemaVersionMismatch,
         ErrorCode.HistorySchemaVersionMismatch,
       );
+    }
+  }
+
+  private canReplayMove(step: Checkpoint): boolean {
+    return Boolean(
+      this.unsub && 'delta' in step && step.moveDelta && this.host?.replayHistoryCommands,
+    );
+  }
+
+  private applyMoves(step: Checkpoint, undo: boolean): void {
+    if (!('delta' in step) || !step.moveDelta || !this.host?.replayHistoryCommands)
+      throw new Error('Missing history move delta');
+    const { moves, before } = step.moveDelta;
+    const ordered = undo ? [...moves].reverse() : moves;
+    const commands: ActionCommand[] = ordered.map(({ collectionPath, rowKey, from, to }) => ({
+      type: CommandType.MoveItem,
+      path: collectionPath,
+      rowKey,
+      toPosition: undo ? from : to,
+    }));
+    for (const [path, node] of undo ? before : step.delta) {
+      if (!before.has(path)) continue;
+      commands.push(
+        node?.kind === 'value'
+          ? { type: CommandType.SetValue, path, payload: node.value }
+          : { type: CommandType.Delete, path },
+      );
+    }
+    this.suppressNextEmit = true;
+    try {
+      this.host.replayHistoryCommands(commands);
+    } finally {
+      this.suppressNextEmit = false;
     }
   }
 

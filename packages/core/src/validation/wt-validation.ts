@@ -305,12 +305,11 @@ export class WtValidation {
         const hadRules = this.validationRules.has(path);
         this.updateValidationRulesForPath(path, field, this.host.getReadonlySchema());
         const hasRules = this.validationRules.has(path);
-        this.syncResultCache.delete(path);
+        // Keep committed results until the frame is accepted. A rollback can
+        // rebuild rule membership without losing unaffected cached values.
         this.pendingCandidatePaths.add(path);
-        if (hasRules) {
-          this.pendingDirtyPaths.add(path);
-        }
         if (hadRules || hasRules) {
+          this.pendingDirtyPaths.add(path);
           this.hasPendingValidationChange = true;
         }
       },
@@ -359,10 +358,8 @@ export class WtValidation {
         this.relativeBindings.delete(path);
         this.validationRules.delete(path);
         this.unregisterValidationDependencies(path);
-        this.syncResultCache.delete(path);
         this.impureValidationPaths.delete(path);
-        this.fieldSliceCache.delete(path);
-        this.pendingDirtyPaths.delete(path);
+        if (hadRules || this.fieldSliceCache.has(path)) this.pendingDirtyPaths.add(path);
         this.pendingCandidatePaths.delete(path);
         if (hadRules) {
           this.hasPendingValidationChange = true;
@@ -371,14 +368,8 @@ export class WtValidation {
       onSchemaRestored: (schema, rollback) => {
         this.initializeValidationRules(schema, rollback === true);
         this.hasPendingValidationChange = false;
-        for (const cachedPath of this.fieldSliceCache.keys()) {
-          if (!Object.hasOwn(schema, cachedPath)) {
-            this.fieldSliceCache.delete(cachedPath);
-          }
-        }
       },
       onRollback: () => {
-        this.syncResultCache.clear();
         this.pendingDirtyPaths.clear();
         this.pendingCandidatePaths.clear();
         this.hasPendingValidationChange = false;
@@ -401,7 +392,9 @@ export class WtValidation {
         this.hasPendingValidationChange ||= hadDrafts || hadResolvedResults || hadPending;
         this.withoutValidationNotifications(() => source?.cancelAllPending?.());
       },
-      onBeforeEmit: (changeSet, resetPaths, unchangedWrites, valueOnly) => {
+      onBeforeEmit: (changeSet, resetPaths, unchangedWrites, valueOnly, details) => {
+        if (details?.positionValidations)
+          for (const path of details.positionValidations) this.pendingDirtyPaths.add(path);
         this.validatorsBeforeBatch = undefined;
         this.hasPendingValidationChange = false;
         const { reset } = this.clearCommittedDrafts(changeSet, resetPaths, unchangedWrites);
@@ -534,7 +527,7 @@ export class WtValidation {
     if (!rules || rules.length === 0) {
       return createValidResult(path);
     }
-    if (!this.impureValidationPaths.has(path)) {
+    if (!this.impureValidationPaths.has(path) && !this.engine.isInTransaction()) {
       const cached = this.syncResultCache.get(path);
       if (cached) {
         return cached;
@@ -1002,7 +995,7 @@ export class WtValidation {
       ...(evaluationError ? { evaluationError: freezeEvalError(evaluationError) } : {}),
       ...(draft ? { draft } : {}),
     });
-    this.fieldSliceCache.set(path, slice);
+    if (!this.engine.isInTransaction()) this.fieldSliceCache.set(path, slice);
     return slice;
   }
 
@@ -1098,12 +1091,23 @@ export class WtValidation {
     this.validationWildcardReverseDeps.clear();
     this.partials.clear();
     this.validationDepsByTarget.clear();
-    this.syncResultCache.clear();
+    if (!skipEvaluation) {
+      this.syncResultCache.clear();
+      this.fieldSliceCache.clear();
+    }
     this.impureValidationPaths.clear();
     this.pendingDirtyPaths.clear();
     this.pendingCandidatePaths.clear();
     for (const [path, field] of Object.entries(schema)) {
       this.updateValidationRulesForPath(path, field, schema);
+      // Opaque validators can depend on declarations outside their field.
+      // Keep the established lazy refresh after a full schema rollback.
+      if (
+        skipEvaluation &&
+        field.validations?.some(({ rule }) => this.customValidators.has(rule.trim()))
+      ) {
+        this.syncResultCache.delete(path);
+      }
     }
     if (!skipEvaluation && this.engine.isCompiled() && !this.engine.isInTransaction()) {
       for (const [path, rules] of this.validationRules) {
@@ -1178,6 +1182,7 @@ export class WtValidation {
     schema: Readonly<WtSchema>,
     rules: readonly ValidationRule[],
   ): boolean {
+    const positionBindings = this.host.positionBindingsEnabled?.() === true;
     const bindValueAlias = bindsValidationValue(path, schema);
     const rawDeps: string[] = [];
     for (const rule of rules) {
@@ -1185,7 +1190,7 @@ export class WtValidation {
       for (const dep of rule.rawDependencies) {
         if (
           ((dep === 'value' || indexedArrayBase(dep) === 'value') && bindValueAlias) ||
-          isRuntimeScopedBinding(dep)
+          isRuntimeScopedBinding(dep, positionBindings)
         ) {
           continue;
         }
@@ -1196,7 +1201,7 @@ export class WtValidation {
       const visAst = this.host.parseExpression(field.visibility.rule);
       if (visAst.ok) {
         for (const dep of extractDependencies(visAst.node)) {
-          if (isRuntimeScopedBinding(dep)) continue;
+          if (isRuntimeScopedBinding(dep, positionBindings)) continue;
           rawDeps.push(dep);
         }
       }
@@ -1308,6 +1313,7 @@ export class WtValidation {
       const rules = this.validationRules.get(path);
       if (!rules || rules.length === 0) {
         this.syncResultCache.delete(path);
+        if (!Object.hasOwn(this.host.getReadonlySchema(), path)) this.fieldSliceCache.delete(path);
         continue;
       }
       const result = this.computeSyncValidation(path, rules);

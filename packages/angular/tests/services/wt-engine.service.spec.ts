@@ -351,6 +351,92 @@ describe('WtEngineService', () => {
     expect(service.getValue('items[0].name')).toBeUndefined();
   });
 
+  it('updates a presentation computed signal once and leaves numeric row keys stable', () => {
+    service.compile({
+      items: { collection: { itemSchema: {} } },
+      other: { collection: { itemSchema: {} } },
+    });
+    service.importState({
+      version: 1,
+      values: {},
+      errors: {},
+      rowKeys: {
+        items: [
+          { key: 'a', index: 1 },
+          { key: 'b', index: 8 },
+        ],
+      },
+    });
+    const engine = service.getEngine();
+    assert.isOk(engine);
+    const display = (path: string) =>
+      computed(() => {
+        service.version();
+        return service.getEngine()?.getPresentationRows(path);
+      });
+    const displayed = display('items');
+    const sibling = display('other');
+    const before = displayed();
+    const other = sibling();
+    const numeric = service.collectionRowKeys('items');
+    const original = numeric();
+    const version = service.version();
+    const schemaRevision = engine.getSchemaRevision();
+    const state = vi.fn();
+    const stop = service.onStateChange(state);
+    const changes = vi.fn();
+    const subscription = service.changes$.subscribe(changes);
+    const move = { type: CommandType.MoveItem, path: 'items', rowKey: 'b', toPosition: 0 } as const;
+    const inverse = { ...move, toPosition: 1 };
+    expect(service.withPreview([move], (view) => view.getPresentationRows('items'))?.[0]?.key).toBe(
+      'b',
+    );
+    service.batch((send) => {
+      send(move);
+      send(inverse);
+    });
+    service.dispatch(inverse);
+    expect(displayed()).toBe(before);
+    expect(changes).not.toHaveBeenCalled();
+    expect(state).not.toHaveBeenCalled();
+    service.dispatch(move);
+    expect(displayed()?.map((r) => r.key)).toEqual(['b', 'a']);
+    expect(numeric()).toBe(original);
+    expect(numeric()).toEqual(['a', 'b']);
+    expect(sibling()).toBe(other);
+    expect(service.version()).toBe(version + 1);
+    expect(state).toHaveBeenCalledTimes(1);
+    expect(changes).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ changes: {}, orderChangedPaths: ['items'] }),
+    );
+    expect(engine.getSchemaRevision()).toBe(schemaRevision);
+    stop();
+    subscription.unsubscribe();
+  });
+
+  it('forwards opt-in positions through initial compile, reuse and replacement', () => {
+    const schema = { items: { collection: { itemSchema: { rank: { rule: '$position' } } } } };
+    const options = { positionBindings: true };
+    const check = () => {
+      service.appendItem('items');
+      service.appendItem('items');
+      const key = service.rowKeyAt('items', 1);
+      assert.isOk(key);
+      expect(service.getValue('items[1].rank')).toBe(1);
+      service.dispatch({ type: CommandType.MoveItem, path: 'items', rowKey: key, toPosition: 0 });
+      expect(service.getValue('items[1].rank')).toBe(0);
+    };
+    service.compile(schema, options);
+    const prior = service.getEngine();
+    check();
+    service.compile(schema, options);
+    expect(service.getEngine()).toBe(prior);
+    check();
+    service.compile(schema, { ...options, engineOptions: { maxCollectionRows: 5 } });
+    expect(service.getEngine()).not.toBe(prior);
+    check();
+  });
+
   it('should keep sparse-index-safe collection row keys across removal and export/import', () => {
     service.compile({
       items: { collection: { itemSchema: { name: { value: '' } } } },
@@ -527,9 +613,11 @@ describe('WtEngineService', () => {
     // Importing identical values with different rowKeys still updates cached signal
     const snapshot = service.exportState();
     assert.isOk(snapshot);
+    if (snapshot.version !== 2) throw new Error('Expected a V2 export');
     service.importState({
       ...snapshot,
       rowKeys: { items: [{ key: 'items#42', index: 1 }] },
+      order: { items: ['items#42'] },
     });
     expect(summary()).toBe('items#42');
     expect(recomputations).toBe(3);

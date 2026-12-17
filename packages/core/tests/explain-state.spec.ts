@@ -65,7 +65,7 @@ describe('WtEngine explain / export / import', () => {
   it('exports and imports editable state', () => {
     engine.dispatch({ type: 'SET_VALUE', path: 'price', payload: 50, origin: 'USER' });
     const state = engine.exportState();
-    expect(state.version).toBe(1);
+    expect(state.version).toBe(2);
     expect(state.values['price']).toBe(50);
 
     engine.dispatch({ type: 'SET_VALUE', path: 'price', payload: 1, origin: 'USER' });

@@ -10,6 +10,8 @@ import {
   TimeZone,
   type AuthoringSchema,
   type EngineOptions,
+  type EngineStateV1,
+  type EngineStateV2,
   type EngineValue,
   type EvalError,
   type ExportedEngineState,
@@ -133,9 +135,10 @@ export const INVOICE_CONFORMANCE_CASES: readonly InvoiceConformanceCase[] =
 export function loadMigratedInvoiceFixture() {
   // Exported by v0.1.0 after removing a line and two nested adjustments.
   const source = readFileSync(join(fixtureDirectory, 'legacy-invoice-state.fixture.json'), 'utf8');
-  const { legacy, schema, expectedValues } = JSON.parse(source) as {
+  const { legacy, schema, expectedValues, expectedV2 } = JSON.parse(source) as {
     expectedValues: ExportedEngineState['values'];
-    legacy: ExportedEngineState;
+    expectedV2: Pick<EngineStateV2, 'version' | 'order' | 'presentContainers'>;
+    legacy: EngineStateV1;
     schema: AuthoringSchema;
   };
   const invoiceDate = legacy.values['invoiceDate'];
@@ -149,5 +152,5 @@ export function loadMigratedInvoiceFixture() {
         migrateLegacyDecimalState(state, target, createConformanceEngineOptions()),
     },
   ]);
-  return { legacy, schema, migrated, invoiceDate, expectedValues };
+  return { legacy, schema, migrated, invoiceDate, expectedValues, expectedV2 };
 }

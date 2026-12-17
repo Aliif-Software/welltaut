@@ -300,7 +300,7 @@ if (report.ok) engine.compile(schema, { schemaVersion: '1.0' });`,
         paragraphs: [
           'Mutations go through typed ActionCommand objects. dispatch() runs a single command and batch() groups commands into one atomic transaction so subscribers receive a single ChangeSet. Nested batch() calls push savepoints: if an inner batch throws and the outer batch catches it, only the inner frame rolls back, and only the outermost batch commits and emits.',
           'SetValue suppresses no-op writes when the incoming value already matches the current value, and a batch with no value or schema changes leaves history alone. A schema-only edit can update history and field subscriptions without a state ChangeSet. A batch can update many prices and calculate the sum once at commit. Use explain(path) or the plugin view for staged results. The public blackboard shows committed values.',
-          'Calling dispatch() from a subscriber queues a separate transaction and returns an empty ChangeSet. The engine reports a failed queued command to onQueuedDispatchError(command, error) or the logger and runs the remaining commands in order. Calling batch(), execute(), preview(), withPreview(), compile(), importState(), removeItemByKey(), undo(), or redo() during emit() throws WtProtocolError with REENTRANT_TRANSACTION.',
+          'Calling dispatch() from a subscriber queues a separate transaction and returns an empty ChangeSet. The engine reports a failed queued command to onQueuedDispatchError(command, error) or the logger and runs the remaining commands in order. Calling batch(), execute(), preview(), withPreview(), compile(), importState(), removeItemByKey(), moveItemByKey(), undo(), or redo() during emit() throws WtProtocolError with REENTRANT_TRANSACTION.',
         ],
         bullets: [
           'dispatch(command): send one ActionCommand; queues in bounded FIFO order if called during emit().',
@@ -308,7 +308,7 @@ if (report.ok) engine.compile(schema, { schemaVersion: '1.0' });`,
           'preview(commands) returns a sparse ChangeSet and rolls back the scenario.',
           'withPreview(commands, project) reads unchanged fields, projected values and new rows before rollback.',
           'isInTransaction() and isEmitting(): inspect active transaction and subscriber emit state.',
-          'importState(snapshot, { applyDefaults: false }) keeps absent editable fields empty. The default import fills missing inputs from schema defaults.',
+          'The ordering preview writes V2 snapshots with row order and container presence. V2 keeps missing inputs absent. V1 applies defaults. Set applyDefaults explicitly to override either behavior.',
           'subscribe(listener): observe committed ChangeSets; returns an unsubscribe function.',
           'getBlackboard() returns ReadonlyBlackboard (get and snapshot), and explain(path) inspects raw value and error nodes, dependencies, visibility, and validations.',
         ],
@@ -461,7 +461,8 @@ const summary = await validation.getValidationSummary();`,
       {
         title: 'Collections',
         paragraphs: [
-          'A collection node owns an item schema and maintains transactional row identity inside core. Appending assigns a monotonic index and a stable row key; removing leaves sparse indices intact and keeps surviving row keys stable across rollback, undo, redo, and importState(). Rules aggregate items with wildcards.',
+          'A collection owns an item schema. Appending uses the next slot after the highest live index. Moving a stable key changes its display position. Numeric paths, wildcard order and the indices of surviving rows stay fixed.',
+          'Opt in with positionBindings: true to read $position or $parent.position in a rule. Observe orderChangedPaths even on a commit with no field changes.',
           'A row reads siblings by name and its own index through $index or $item.index. Use $parent.rate for the enclosing rate and $parent2.rate for the next ancestor. In a top-level row, $parent.rate can read the root rate.',
           'Declare price once in the item schema. Use SUM(items[*].price) in a rule. To introduce another row scope, declare a nested collection with its own item schema.',
           'Row indices require a real row at the requested level. $parent.index requires two nested collections and $parent2.index requires three. Compilation, metadata patches and linting reject out-of-scope indices.',
@@ -469,21 +470,25 @@ const summary = await validation.getValidationSummary();`,
         bullets: [
           'appendItem(collectionPath, overrides?): append a row and assign a stable row key.',
           'removeItem(collectionPath, index) and removeItemByKey(collectionPath, rowKey): delete a row by index or key.',
-          'getCollectionRows(collectionPath): return ordered { key, index } entries for all active rows.',
+          'getCollectionRows(collectionPath) returns rows in numeric index order.',
+          'getPresentationRows(collectionPath) returns a frozen snapshot in display order.',
+          'moveItemByKey(collectionPath, key, toPosition) moves a row to a final zero-based position.',
           'getCollectionRowKey(collectionPath, index) and resolveCollectionPath(collectionPath, rowKey, fieldName): resolve stable keys to concrete paths.',
         ],
         code: `engine.appendItem('items', { description: 'Consulting', amount: 400 });
 engine.appendItem('items', { description: 'Design', amount: 250 });
 
 const rows = engine.getCollectionRows('items');
-const descPath = engine.resolveCollectionPath('items', rows[0].key, 'description');
+engine.moveItemByKey('items', rows[1].key, 0);
+const display = engine.getPresentationRows('items');
+const descPath = engine.resolveCollectionPath('items', display[0].key, 'description');
 engine.getBlackboard().get(descPath);
 engine.removeItemByKey('items', rows[1].key);`,
       },
       {
         title: 'History',
         paragraphs: [
-          'EngineHistory stores compact deltas for value-only changes. Full checkpoints retain collection row keys and runtime declarations, so undo and redo also restore metadata patches and dynamically added fields. Attach history once or subscribe through an adapter.',
+          'EngineHistory stores compact deltas for values and moves. Full checkpoints retain collection row keys and runtime declarations, so undo and redo also restore metadata patches and dynamically added fields. Attach history once or subscribe through an adapter.',
           'Use history.migrate(policy, recompile?) for schema upgrades. Choose a clear policy for a new baseline or transform checkpoints to preserve undo and redo. The optional callback recompiles synchronously. Run undo and redo outside a batch.',
         ],
         code: `import { CommandOrigin, CommandType, EngineHistory } from '@welltaut/core';

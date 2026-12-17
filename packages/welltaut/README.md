@@ -15,6 +15,10 @@ Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Sof
 - Use `welltaut` for the core engine (`WtEngine`, `WtValidation`, `SchemaTransform`, `EngineHistory`, `ErrorCode`, `PrecisionMode`, `lintSchema`) without a `@welltaut/*` scope prefix.
 - Install [`@welltaut/react`](https://www.npmjs.com/package/@welltaut/react) or [`@welltaut/angular`](https://www.npmjs.com/package/@welltaut/angular) for framework adapters.
 
+The unreleased ordering preview includes `MoveItemCommand`, `EngineStateV1`
+and `EngineStateV2` under both package names. `WtEngine.exportState()` writes
+V2 with presentation order. Upgrade readers before sharing new files.
+
 ## Quick Start
 
 ```typescript

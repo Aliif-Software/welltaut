@@ -1,12 +1,12 @@
 import { ErrorCode } from '../constants';
 import { WtProtocolError } from './errors';
 import type {
-  CollectionRowEntry,
   WtField,
   WtSchema,
   EngineValue,
   EvalError,
   ExportedEngineState,
+  EngineStateV2,
   FieldExplanation,
   FieldValidationRule,
   ValueNode,
@@ -18,6 +18,7 @@ import {
   parseSnapshotRows,
   type RowSegment,
 } from './path';
+import { StateVersion } from './state-version';
 import { cloneEvalError, cloneValue, setOwnProperty } from './transaction';
 
 const MAX_ROW_KEY_DIGITS = String(Number.MAX_SAFE_INTEGER).length;
@@ -30,7 +31,8 @@ export function importedRowKeySequence(key: string): number {
   if (digits.length > MAX_ROW_KEY_DIGITS || Number.isSafeInteger(sequence) === false) {
     throw new WtProtocolError(
       ErrorCode.InvalidCommand,
-      `Imported rowKey "${key}" sequence exceeds safe integer range`,
+      'Imported row key sequence exceeds safe integer range.',
+      { operation: 'importState', reason: 'stateOrder' },
     );
   }
   return sequence;
@@ -40,8 +42,10 @@ export function importedRowKeySequence(key: string): number {
 export function buildExportedState(
   snapshot: Readonly<Record<string, ValueNode>>,
   schemaVersion?: string,
-  rowKeys?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
-): ExportedEngineState {
+  rowKeys: EngineStateV2['rowKeys'] = {},
+  order: EngineStateV2['order'] = {},
+  presentContainers: readonly string[] = [],
+): EngineStateV2 {
   const values: Record<string, EngineValue> = {};
   const errors: Record<string, EvalError> = {};
   for (const [path, node] of Object.entries(snapshot)) {
@@ -55,21 +59,15 @@ export function buildExportedState(
       setOwnProperty(errors, path, cloneEvalError(node.error));
     }
   }
-  const state: ExportedEngineState = { version: 1, values, errors };
-  if (schemaVersion !== undefined) {
-    state.schemaVersion = schemaVersion;
-  }
-  if (rowKeys && Object.keys(rowKeys).length > 0) {
-    const exportedRowKeys: Record<string, readonly CollectionRowEntry[]> = {};
-    for (const [path, entries] of Object.entries(rowKeys)) {
-      setOwnProperty(
-        exportedRowKeys,
-        path,
-        entries.map((entry) => ({ key: entry.key, index: entry.index })),
-      );
-    }
-    state.rowKeys = exportedRowKeys;
-  }
+  const state: EngineStateV2 = {
+    version: StateVersion.Ordered,
+    values,
+    errors,
+    rowKeys,
+    order,
+    presentContainers,
+  };
+  if (schemaVersion !== undefined) state.schemaVersion = schemaVersion;
   return state;
 }
 
@@ -170,10 +168,22 @@ export function presentCollectionIndices(state: ExportedEngineState): Map<string
 }
 
 /** One pass includes implicit parents as well as concrete nested collections. */
-export function schemaRowIndices(schema: Readonly<WtSchema>): Map<string, Set<number>> {
+export function schemaRowIndices(
+  schema: Readonly<WtSchema>,
+  roots?: Set<string>,
+  savedRows?: ExportedEngineState['rowKeys'],
+): Map<string, Set<number>> {
   const indices = new Map<string, Set<number>>();
   for (const path of Object.keys(schema)) {
-    for (const { collectionPath, index } of rowSegments(path)) {
+    const segments = rowSegments(path);
+    if (roots) {
+      if (schema[path]?.collection) roots.add(path);
+      // A flat declaration registers only its direct owner. A keyed
+      // snapshot can also distinguish unkeyed ad hoc paths.
+      const owner = segments.at(-1)?.collectionPath;
+      if (owner && (!savedRows || Object.hasOwn(savedRows, owner))) roots.add(owner);
+    }
+    for (const { collectionPath, index } of segments) {
       let rows = indices.get(collectionPath);
       if (!rows) indices.set(collectionPath, (rows = new Set()));
       rows.add(index);

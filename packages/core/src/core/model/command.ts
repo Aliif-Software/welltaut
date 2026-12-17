@@ -48,10 +48,18 @@ export interface RemoveItemCommand extends BaseCommand {
   index: number;
 }
 
+export interface MoveItemCommand extends BaseCommand {
+  type: typeof CommandType.MoveItem;
+  rowKey: string;
+  /** Final zero-based position within the concrete collection. */
+  toPosition: number;
+}
+
 export type ActionCommand =
   | SetValueCommand
   | DeleteCommand
   | ResetCommand
   | PatchMetadataCommand
   | AppendItemCommand
-  | RemoveItemCommand;
+  | RemoveItemCommand
+  | MoveItemCommand;

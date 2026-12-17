@@ -1,6 +1,7 @@
 import type { AdapterCompileOptions } from '../adapter';
 import type { ASTNode, ParseResult } from '../parser/ast';
 import type {
+  ActionCommand,
   ChangeSet,
   ExportedEngineState,
   ImportStateOptions,
@@ -13,6 +14,7 @@ import type {
   ValueNode,
 } from './model';
 import type { BindingChange } from './relative-binding-index';
+import type { RowMove } from './transaction';
 
 /**
  * Internal symbol seam for composed core runtimes (such as `WtValidation`) to observe engine
@@ -26,7 +28,19 @@ export const ENGINE_INTERNAL_HOST: typeof ENGINE_INTERNAL_HOST_BRAND = Symbol.fo
   ENGINE_INTERNAL_HOST_KEY,
 ) as typeof ENGINE_INTERNAL_HOST_BRAND;
 
+export interface MoveDelta {
+  readonly moves: readonly RowMove[];
+  readonly before: ReadonlyMap<string, ValueNode | undefined>;
+}
+
+export interface CommitDetails {
+  readonly positionValidations: ReadonlySet<string> | undefined;
+  readonly presenceChanged: boolean;
+  readonly moveDelta: MoveDelta | undefined;
+}
+
 export interface EngineLifecycleObserver {
+  readonly recordMoves?: boolean;
   onCompile?(schema: Readonly<WtSchema>): void;
   onFieldCompiled?(path: string, field: WtField): void;
   onFieldsDeclared?(affected: BindingChange): void;
@@ -43,6 +57,7 @@ export interface EngineLifecycleObserver {
     resetPaths?: ReadonlySet<string>,
     unchangedWrites?: ReadonlySet<string>,
     valueOnly?: boolean,
+    details?: CommitDetails,
   ): void;
   onAfterSilentCommit?(
     changeSet: ChangeSet,
@@ -68,11 +83,13 @@ export interface EngineInternalHost {
     rawDependencies: readonly string[],
     valueOverride?: EngineValue,
   ): EvalResult<EngineValue>;
+  positionBindingsEnabled?(): boolean;
   getRawBlackboardNode(path: string): ValueNode | undefined;
   getVisibilityError(path: string): EvalError | undefined;
   getVisibilityErrors(): Iterable<readonly [string, EvalError]>;
   getReadonlySchema(): Readonly<WtSchema>;
   captureRuntimeSchema?(): Readonly<WtSchema>;
+  replayHistoryCommands?(commands: readonly ActionCommand[]): void;
   restoreHistoryCheckpoint?(
     state: ExportedEngineState,
     runtimeSchema: Readonly<WtSchema> | undefined,

@@ -19,6 +19,14 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 [API reference](./API.md) | [Upgrading from 0.1](./docs/changelog/0.2.0.md#upgrading-from-01) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
+## Ordering preview
+
+This branch includes unreleased collection ordering. Move a stable row key
+with `moveItemByKey` and render `getPresentationRows`. Numeric field paths and
+wildcard order stay fixed. Enable `positionBindings` for rank-based rules.
+The preview writes V2 snapshots. Read the [0.3 migration guide](./docs/MIGRATION-0.3.md)
+before sharing data with a 0.2 client.
+
 ## Packages
 
 | Package | Description |
@@ -329,9 +337,9 @@ an entry here, update this table first.
 | --- | --- | --- |
 | Function registry | `FunctionRegistry.createWithBuiltins()` is constructed per engine instance, so there is no module global leakage. | `packages/core/src/core/engine.ts` (`FunctionRegistry.createWithBuiltins`) |
 | Async validation | 300 ms debounce plus `requestId`, `AbortController`, and `isCurrentRequest()` after each `await`. A stale response test exists. | `packages/core/src/validation/async-validation.ts` (`isCurrentRequest`), `packages/core/tests/validation.spec.ts` |
-| State import | `importEngineState()` prunes excess collections first, skips rule bearing fields, resets or deletes absent non-rule scalar and surviving collection fields, and recomputes dependents. Stale v1 computed values do not survive. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
+| State import | `importEngineState()` prunes excess collections first, skips rule bearing fields, resets or deletes absent non-rule scalar and surviving collection fields, and recomputes dependents. V1 and V2 recompute derived values. V2 validates order and presence before writes. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
 | Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine-evaluation.ts` |
-| Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine-transactions.ts`, `packages/core/src/core/engine-compiler.ts`, `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
+| Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM`, `REMOVE_ITEM` and `MOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine-transactions.ts`, `packages/core/src/core/engine-compiler.ts`, `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
 | Incremental DAG | `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and runs index-pointer Kahn topological sorting over affected nodes only. `explain()` reads `getDependents()` directly. | `packages/core/src/graph/dependency-graph.ts` (`getDependents`, `getExecutionPlan`), `packages/core/tests/dependency-graph.spec.ts` |
 | Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/wt-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
@@ -487,7 +495,7 @@ interface WtPlugin {
 - `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, `adHocRowPrefixes`, and `schemaVersion` if compilation throws.
 - `WtEngine.registerPlugin()` invokes `plugin.init()` before recording the plugin, and `WtEngine.destroy()` snapshots and clears observers and plugins before invoking teardown callbacks (preventing reentrant recursion) while aborting active transactions and isolating each `plugin.onDestroy()` call with non-throwing logger helpers (`safeLogError` / `safeLogWarn`).
 - Adapters accept `WtPluginInput` (`WtPlugin | WtPluginFactory`). Replacing `engineOptions` on a live engine or restoring after React 19 `<Activity mode="hidden">` teardown requires plugin factories (`() => WtPlugin`) so candidate engines compile losslessly before disposing the prior engine without sharing or reusing destroyed plugin state; raw `WtPlugin` instances fail fast with `ErrorCode.InvalidCommand`. Reusing the exact same custom `engineOptions.blackboard` or `engineOptions.registry` instance across a live `engineOptions` replacement also fails fast with `ErrorCode.InvalidCommand`.
-- `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, and `redo()` throw
+- `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
   exceeded. An accepted dispatch snapshots the command and its nested payload
@@ -717,12 +725,22 @@ plugins and deliver the current schema to that set alone.
 
 ### 4.9 History and migrations
 
-- Automatic history records committed values, errors, and deletions as deltas when schema metadata
-  and collection row identities are unchanged. Structural edits, imports, and manual checkpoints
-  keep full snapshots. Eviction folds the next delta into the retained baseline and preserves
-  its runtime schema.
+- Automatic history records committed values, errors and deletions as deltas when
+  membership, declarations and presence stay fixed. A move also records the key, old
+  and new ranks and any changed input preimages. Undo runs inverse moves in reverse
+  order. Redo runs the original sequence. Both replay accepted input edits without
+  repeating plugin derivations and retain unrelated drafts and async requests.
+- A structural edit, import, presence change or manual checkpoint captures a full
+  snapshot. A transform can leave the saved tip different from the live state.
+  The first subsequent edit then needs a full checkpoint to resume compact history.
+  Eviction folds deltas into the retained baseline. The first evicted move for a
+  collection builds one private rank tree from the baseline order. Later moves
+  update it incrementally. Listing, migration or a full restore materializes order.
+  Stack operations also depend on `maxDepth`. Snapshot cost scales with declarations,
+  keys, order and values. Removing n rows one at a time with automatic history
+  serializes n(n - 1)/2 surviving row entries, even with bounded depth.
 - Full `WtEngine` checkpoints privately clone the live declarations, including added fields
-  and patched row metadata. Replay uses the last full checkpoint before or at the target.
+  and patched row metadata. Full replay uses the last full checkpoint at or before the target.
   Schema restoration rebuilds field, dependency, wildcard, visibility and validation indexes
   inside the import transaction. Saved keys bind before input writes. Errors produced while
   materializing rows receive the restored innermost key before observers run.
@@ -732,7 +750,7 @@ plugins and deliver the current schema to that set alone.
 - Reusing an index within a transaction creates a new row. It cannot inherit pending deletions,
   values, visibility diagnostics or async checks from the prior row. Wildcard arrays and error
   selection follow numeric indices at each nesting level, independent of insertion order.
-- `ExportedEngineState` version 1 contains no runtime schema. A schema change drops old
+- Neither `EngineStateV1` nor `EngineStateV2` contains a runtime schema. A schema change drops old
   declarations during migration. Migrated checkpoints acquire the new declarations as their
   rows are restored. Value-only transforms within one compilation preserve each step's schema.
 - `applyMigrations()` stays pure. `EngineHistory.migrate(policy, recompile?)` accepts
@@ -757,6 +775,80 @@ plugins and deliver the current schema to that set alone.
 - `undo()` and `redo()` throw `HISTORY_SCHEMA_VERSION_MISMATCH` when a snapshot version differs
   from `engine.getSchemaVersion()`.
 
+#### Two orders for the same rows
+
+`CollectionRowRegistry` keeps numeric slots and stable keys independent of each
+collection's `RowOrder`. Numeric lookup, allocation, indices, wildcard projections,
+precision inference and first-error selection keep their original order. A new slot
+joins the display end. A move inserts its existing key at the final zero-based rank.
+Only a fresh compile or V1 load derives display order from numeric slots.
+Numeric listings walk the set bits of the existing sparse slot index from low
+to high. An export builds detached rows directly, without sorting display keys
+or creating a frozen numeric snapshot for each structural checkpoint.
+
+The implicit AVL tree stores a key map, parent links, subtree sizes, heights and
+reader counts. Bulk construction from a known permutation takes linear work.
+A local move detaches and reinserts one node in logarithmic time. It changes at
+most three predecessor links, those of the moved key and its old and new successors.
+An absent predecessor denotes the head. First-touch records include the slot and
+distinguish a new or removed key. Comparing these records suffices because each key
+and predecessor uniquely determines the sequence. Transaction frames merge the earliest
+records. Rollback applies inverse edits in reverse order and restores the allocator,
+rank readers and snapshot references. Rebalancing may choose another valid tree shape.
+
+`getPresentationRows()` builds a frozen list on demand. Each frame keeps the first
+prior cache entry per touched collection. A successful child transfers that
+entry even if it only read its parent's staged order. A rollback restores it.
+Inverse moves can produce different staged references, then recover the
+original committed one.
+A move keeps numeric and sibling snapshots. A net change publishes one frozen
+`orderChangedPaths` list in first-touch order, including removed nonempty child
+lists. A same-rank command still reaches plugins. React and Angular observe order
+through their existing engine revisions. Their collection helpers stay numeric.
+
+With `positionBindings` enabled, the analyzer checks row scope and field collisions
+in templates, concrete declarations and patches. `PositionReaders` indexes rules,
+visibility and validation by the actual row whose rank they read. A descendant can
+observe several ancestors. Subtree counts prune unmarked owners in the shifted
+interval. With n rows, interval width k and r observed owners, discovery costs
+`O(log(n + 1) + min(k, (r + 1) log(n + 1)))` plus the reader sites visited.
+Rank sources are Standard integers and never become field dependencies.
+
+Staged reads flush the required calculation closure. Dirty sites coalesce until
+the next read or commit. An unchanged value, error or omission mask can stop
+propagation. Numeric aggregates that consume changed rank-derived results still run.
+Each savepoint records the first observed rank of each validation owner.
+At commit, only owners whose final rank changed invalidate position validators,
+even when the public value maps are empty. An inverse move in a batch does
+not invalidate a sibling that returned to its initial rank. Subscribers requesting every result
+pay for that output. An async result cannot restore an obsolete sync verdict.
+Opaque callbacks must declare dependencies through ordinary fields or expressions.
+
+#### State V2 and container presence
+
+A snapshot lists every concrete collection, including empty ones. `rowKeys` gives numeric
+membership and `order` gives the permutation of those keys. `presentContainers` is a sorted
+set of concrete collection and object paths. An empty list can have a registry entry and
+still be absent. The root and registered rows have no separate bit. Dotted object prefixes
+count even without explicit group metadata.
+
+| Operation | Presence after success |
+| --- | --- |
+| Compile and V1 import | Include all nonempty row registries and declared live collections, even empty ones. Include object ancestors of those collections and of stored inputs, including null and applied defaults. A computed field alone adds nothing. |
+| V2 import | Use the recorded set, including empty objects and lists. Require every stored input, present child and nonempty collection to have its container ancestors. Require live row ancestry for declared collections. Flat paths may have inferred ancestors. |
+| Defaults | V1 applies defaults unless disabled. V2 leaves absent inputs missing unless explicitly enabled. Each actual default write marks its ancestors. No default creates a row. |
+| Append or materialize a new slot | Mark the owning collection and its ancestors. Include declared collections on the new row, even empty ones. Treat the new row's inputs as ordinary writes. |
+| Remove a row | Drop presence under that row. Keep the owning collection and its ancestors, including after the last removal. Slot reuse starts with a fresh key and fresh container membership. |
+| Write, reset or delete | A stored input, including null or a reset value, marks its ancestors. Deleting the last leaf preserves an empty parent. A missing input has no stored node. |
+| Metadata | Preserve existing bits on unrelated edits. Account for new declarations, their real input writes and retired paths. A migration renames corresponding presence and order paths together. |
+| Move | Preserve all bits. Apply any actual input changes induced by rules or visibility as usual. |
+| Hide or show | Visibility alone leaves membership intact. A reset on hide follows the same write and deletion rules as an explicit reset. |
+| Savepoint, preview and history | Restore the exact prior bits on rollback or preview exit. A net presence change requires a full history checkpoint, including when it changes no field values. |
+
+Keep presence separate from visibility, validation and calculated values. These rules
+describe flat commands and state persistence. Structured document replacement and patch
+operations remain proposed for a later milestone.
+
 ### 4.10 Collections and precision
 
 - A sparse patch to a declared scalar, group or collection materializes missing fields at each enclosing index.
@@ -768,7 +860,10 @@ plugins and deliver the current schema to that set alone.
   elements. Normalizing `items[0].matrix[0][1]` yields `items[*].matrix[0][1]`
   because only an index followed by a dot and field establishes a row owner.
 - Snapshot restoration validates the whole path before inferring rows. Flat collections
-  such as `orders[2].items` can have inferred parents. Decimal migration rejects
+  such as `orders[2].items` can have inferred parents. A numeric path prefix
+  alone never creates an additional key registry in a V2 import. A flat
+  declaration can share its prefix with a later unkeyed field. A declared
+  collection always requires membership at every live slot. Decimal migration rejects
   ambiguous target declarations before filtering malformed snapshot paths. Use
   `renamePath()` on legacy data first. Explicit empty `rowKeys` records survive migration.
   Import enforces unique keys and indices within each collection and checks collection
@@ -777,7 +872,11 @@ plugins and deliver the current schema to that set alone.
   staging default inputs. This keeps reset behavior intact and avoids synthetic deletions
   for missing values.
   For partially registered rows, explicit materialization fills gaps in the template while
-  preserving existing declarations and keys. Import rebinds calculations, visibility
+  preserving existing declarations and keys. A V2 partial flat row that has never
+  materialized its child registry can stay partial. A materialized child always
+  requires its own entry. V2 binds final keys in one pass. During a bulk prune,
+  shifted ranks can be rebound once unless a plugin can observe intermediate
+  commands. Import rebinds calculations, visibility
   and validation in those rows before restoring inputs. A cycle rolls back the import
   and restores the previous dependencies.
 - Decimal evaluation recognizes built-in callbacks by a shared symbol and function name
@@ -877,9 +976,13 @@ plugins and deliver the current schema to that set alone.
 - Value-only transactions (`SetValue`, `Delete`, `Reset`) do not deep-clone `schema`,
   `compiledFields`, `dependencyGraph`, or the full blackboard. Each active transaction frame records
   lightweight deltas for touched pending values and deleted paths.
-- Collection structural commands (`AppendItem`, `RemoveItem`) record lightweight LIFO structural
-  undo operations (`append` and `remove`) instead of cloning the full schema, keeping collection
-  mutations proportional to the touched row.
+- A top-level transaction or preview can discard the entire pending overlay on
+  rollback. Only nested frames save the overlay they will need to resume.
+  Order-only edits reuse frozen empty field maps.
+- Collection commands (`AppendItem`, `RemoveItem` and `MoveItem`) record inverse
+  operations in execution order. Rollback applies them in reverse. A move
+  preserves slots and declarations. Adding or removing a row also records
+  the affected fields and nested membership needed for rollback.
 - Full-schema mutations (`PatchMetadata` and `restoreCollectionRows`) lazily capture a structural
   backup (`schema`, `compiledFields`, `dependencyGraph`, `collectionRows`, visibility indexes, and
   validation rules) immediately before the first full structural mutation in a frame.
@@ -892,7 +995,7 @@ plugins and deliver the current schema to that set alone.
   hidden resets and visibility preparation, Core calls `project(view, changeSet)`
   before rollback. The callback receives the final sparse change set and a
   `PreviewView` with the read methods of `ReadonlyEngineView` plus
-  `getCollectionRows()`. It reads staged nodes and the current row registry.
+  `getCollectionRows()` and `getPresentationRows()`. It reads staged nodes and the current row registry.
   It never needs a full blackboard or schema copy to project a few values.
 - The projection blocks engine writes. On return or throw, the view releases
   its references to the engine and row registry. Every later read raises
@@ -952,7 +1055,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EVAL_NUMERIC_OVERFLOW` | Any evaluated node produces `NaN` or `Infinity`. |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH`. |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
 | `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
@@ -1002,6 +1105,9 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 
 # API Reference
 
+This reference includes the unreleased 0.3 ordering changes.
+See the [migration guide](./docs/MIGRATION-0.3.md) before writing new snapshots.
+
 ## `@welltaut/core`
 
 ### `WtEngine`
@@ -1015,6 +1121,7 @@ type BatchCallback<Result = unknown> = (
 
 interface PreviewView extends ReadonlyEngineView {
   getCollectionRows(collectionPath: string): readonly CollectionRowEntry[];
+  getPresentationRows(collectionPath: string): readonly CollectionRowEntry[];
 }
 
 type PreviewCallback<Result> = (
@@ -1066,12 +1173,14 @@ class WtEngine implements IWtEngine {
   appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet
   removeItem(collectionPath: string, index: number): ChangeSet
   removeItemByKey(collectionPath: string, rowKey: string): ChangeSet
+  moveItemByKey(collectionPath: string, rowKey: string, toPosition: number): ChangeSet
+  getPresentationRows(collectionPath: string): readonly CollectionRowEntry[]
   getCollectionRows(collectionPath: string): readonly CollectionRowEntry[]
   getCollectionRowKey(collectionPath: string, index: number): string | undefined
   resolveCollectionPath(collectionPath: string, rowKey: string, fieldName: string): string
   explain(path: string): FieldExplanation
   exportCollectionRows(): Record<string, readonly CollectionRowEntry[]>
-  exportState(): ExportedEngineState
+  exportState(): EngineStateV2
   importState(state: ExportedEngineState, options?: ImportStateOptions): ChangeSet
 }
 
@@ -1098,6 +1207,12 @@ interface EngineOptions {
   readonly onTrace?: (event: EvaluationTraceEvent) => void;
   readonly onQueuedDispatchError?: (command: ActionCommand, error: unknown) => void;
   readonly logger?: EngineLogger;
+}
+
+interface CompileOptions {
+  positionBindings?: boolean;
+  schemaVersion?: string;
+  allowUnresolvedDependencies?: boolean;
 }
 
 interface FunctionRegistrationOptions {
@@ -1134,11 +1249,73 @@ interface FunctionRegistrationOptions {
   to both `compile()` and `lintSchema()`. This defers unresolved field references to runtime.
   Syntax, metadata, row scope and cycles are still checked.
 - `importState(state, options?)` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
-- `importState()` restores collection rows and editable values, recomputes dependents, and fills missing inputs from schema defaults where available. Pass `{ applyDefaults: false }` to preserve missing inputs as absent. Undo and redo use this mode.
+- `importState()` restores collection rows and editable values, then recomputes dependents.
+  V1 applies schema defaults to missing inputs. V2 preserves missing inputs. Set
+  `applyDefaults` explicitly to override either policy. History uses `false`.
   Newly created rows keep defaults available for a later reset. Omitted inputs with no
   previous value produce no `DELETE` command or `deletedPaths` entry. Omitting a stored
   input still deletes its value.
-- An existing row key can identify a partially declared row. Import fills missing template fields and keeps existing metadata patches. Calculations, visibility and validation use the restored siblings before falling back to root fields. A new dependency cycle rolls back the import.
+- An existing row key can identify a partially declared row. Import fills missing template fields and keeps existing metadata patches. A V2 row already declared without its nested collection registry remains partial when the file also lacks that registry. Calculations, visibility and validation use the restored siblings before falling back to root fields. A new dependency cycle rolls back the import.
+
+### Ordering a collection
+
+Each row has a stable key, a numeric slot and a display position. Use the key
+as a UI identity. Use the slot in field paths. Use the position for display
+and rules that depend on rank. A move leaves numeric order, `$index`,
+`$item.index`, ancestor indices, wildcard projections and first-error selection intact.
+
+```typescript
+const engine = new WtEngine();
+engine.compile({
+  items: { collection: { itemSchema: {
+    price: {},
+    weighted: { rule: 'price * ($position + 1)' },
+  } } },
+  total: { rule: 'SUM(items[*].weighted)' },
+}, { positionBindings: true });
+engine.appendItem('items', { price: 10 });
+engine.appendItem('items', { price: 20 });
+const second = engine.getCollectionRowKey('items', 1);
+if (second !== undefined) engine.moveItemByKey('items', second, 0);
+// Numeric slots stay [0, 1]. Display slots become [1, 0]. The total falls from 50 to 40.
+const display = engine.getPresentationRows('items');
+```
+
+- A fresh compile or V1 load starts in ascending slot order. Appends use the
+  highest live slot plus one, or zero for an empty collection. A newly declared
+  sparse slot also goes to the display end. Removing a row closes the display
+  gap and retires its child lists. Reusing a slot gives it a fresh key.
+- `toPosition` is the final zero-based rank. It must be a safe integer
+  within the current list. `InvalidCommand` distinguishes a bad collection
+  (`collection`), a blank, foreign or stale key (`rowKey`) and an invalid
+  destination (`position`). The command checks the current transaction frame.
+  A same-rank request can trigger a plugin derivation. The move itself is silent.
+- `getPresentationRows()` returns a frozen list of frozen entries. Repeated reads
+  share the reference until that collection changes. Reading one list leaves
+  other lists alone. A pure move preserves the numeric list reference.
+  Staged reads see the current permutation. Rollback, preview exit and a net
+  inverse restore the original committed reference.
+- A committed reorder emits once even with empty `changes`. Read
+  `change.orderChangedPaths ?? []` for membership and order changes, including
+  removed nonempty descendant lists. Paths occur once in first-touch order.
+  A net inverse omits the property. Watch the engine subscription for order
+  changes because a move leaves `getSchemaRevision()` unchanged.
+- `positionBindings` defaults to `false`. Enable it consistently in compilation,
+  schema linting and owned adapter options. `$position` reads this row's rank,
+  `$parent.position` the enclosing row's rank and `$parent2.position` the next
+  ancestor. All use Standard integers. The opt-in rejects `$item.position`,
+  padded levels, `$parent0`, `$parent1`, missing scopes and collisions with
+  existing lookup targets. Compilation reports `CompileInvalidMetadata` with
+  `positionScope` or `positionCollision`. Lint reports `InvalidFieldMetadata`.
+  With the option off, `$parent.position` keeps its ordinary field meaning.
+- Every shifted rank can affect calculations, visibility and validation, including
+  child rules that read an ancestor. A validation can change with no input writes.
+  Rank alone keeps drafts and pending async requests on the same key. Use a
+  declared position expression for rank checks. Core cannot infer an opaque
+  callback's dependencies on external list order.
+- The concrete engine supplies both methods. Check for them before offering
+  moves through an older `IWtEngine` implementation. `PreviewView` requires
+  `getPresentationRows()` for the lifetime of the projection.
 
 ### Projecting a scenario
 
@@ -1175,8 +1352,8 @@ const scenario = engine.withPreview(
 `index` to read its fields, since a removal can leave gaps. Keys allocated
 only in a preview are provisional. Keep them out of persistent ID maps.
 
-- `PreviewView` provides `isCompiled`, `getValue()`, `explain()`, `isFieldVisible()`
-  and `getCollectionRows()`. Value nodes and explanations are detached. Row
+- `PreviewView` provides `isCompiled`, `getValue()`, `explain()`, `isFieldVisible()`,
+  `getCollectionRows()` and `getPresentationRows()`. Value nodes and explanations are detached. Row
   entries and the change set are frozen. Reading a field does not copy the
   full blackboard.
 - Return data synchronously. The view expires when the callback returns or
@@ -1461,6 +1638,7 @@ to history checkpoints. Persist the map alongside the state for offline use.
 
 ```typescript
 interface SchemaLintOptions {
+  readonly positionBindings?: boolean;
   readonly allowUnresolvedDependencies?: boolean;
   readonly registry?: IFunctionRegistryView;
   readonly defaultPrecision?: PrecisionMode;
@@ -1522,7 +1700,13 @@ interface IDependencyGraph {
 
 ### `EngineHistory` & Migrations
 
-Automatic history records value edits as compact deltas. Full checkpoints include a private copy
+Automatic history records value edits and moves as compact deltas. It stores the
+accepted move sequence and any input changes from plugins or visibility resets.
+Replay reverses moves in reverse command order on undo. When a migration changes
+the current checkpoint without changing the form, the next edit captures a complete
+checkpoint. Membership, metadata, import and presence changes also use full checkpoints.
+
+Full checkpoints include a private copy
 of the live schema. A `PATCH_METADATA` change can create a checkpoint even when values stay equal.
 For example, undoing a row deletion restores its patched calculation, validations, visibility,
 precision, defaults and added fields. Redo removes those fields along with the row. Manual
@@ -1531,7 +1715,8 @@ precision, defaults and added fields. Redo removes those fields along with the r
 Undo and redo restore the declarations, row keys and inputs in one transaction. They skip
 `deriveCommands` because saved inputs already contain the results of plugin writes and
 later edits. Public `importState()` still runs derivations. Undo and redo recompute
-outputs and visibility and clear drafts and pending validation on success. A failed restore leaves
+outputs and visibility. A full restore clears drafts and pending validation on success.
+Incremental move replay keeps unchanged fields' drafts and requests. A failed restore leaves
 the engine and both stacks intact. A migration to a new schema uses its compiled declarations.
 A value-only transform on the same compilation keeps each checkpoint's runtime declarations.
 
@@ -1547,7 +1732,21 @@ are unavailable until you retry with `history.migrate(correctedPolicy)` or make 
 Writing the same value leaves both old stacks available for retry. The first recorded edit
 starts fresh history and can be undone to the state just after recompilation.
 
-`exportState()` still returns `ExportedEngineState` version 1. It omits runtime declarations.
+`WtEngine.exportState()` writes `EngineStateV2`. Both wire versions omit runtime
+declarations. V2 requires numeric `rowKeys` and an exact `order` permutation per
+materialized collection, including empty lists. `presentContainers` contains sorted,
+unique paths of present objects and collections. Exclude the root and row objects.
+Nonempty collections and the ancestors of present children and stored inputs must
+be present. Removing the last row or deleting the last input keeps its parent present.
+An empty collection can be absent while its registry still exists. A stored `null`
+remains distinct from a missing input. Invalid permutations and impossible presence
+fail before mutation with `InvalidCommand` and reason `stateOrder` or `statePresence`.
+Other versions fail with `UnsupportedStateVersion`. `schemaVersion` identifies your
+application schema separately.
+
+V1 restores numeric display order. Nonempty row registries and declared
+live collections become present, including declared empty lists.
+It infers object presence from stored inputs and present children.
 A snapshot with standalone indexed fields and no collection rows includes `rowKeys: {}`.
 This preserves the absence of row identities. Older snapshots that omit `rowKeys` still
 allow Core to infer rows from a flat schema.
@@ -1595,14 +1794,18 @@ migration for that version.
 
 Before loading a legacy snapshot, rename literal bracketed keys in both the schema and
 the saved data. For example, use `renamePath(state, 'rates[USD].items', 'usdRates.items')`
-to move the collection, its descendant values, error paths and row key records. Choose
+to move the collection, its descendant values, error paths, row key records and any
+V2 order and presence paths. Keep the stable keys in each permutation. Choose
 an unused destination. For a renamed item field, migrate each concrete row path.
+V2 migrations reject collisions across values, diagnostics and row registries.
+Use `ensureDefault` on a missing input. Its default value makes the input's object
+ancestors present. Invalid destinations raise `MigrationError`.
 
 Run `migrateLegacyDecimalState()` with the renamed target schema and the same Decimal
 options as compilation. An ambiguous target declaration raises `WT_MIGRATION_ERROR`.
 The helper leaves the source intact and drops malformed, wildcard and noncanonical
-paths from the copied values, errors and row key records. Direct import skips those
-paths too. A malformed suffix such as `groups[0].items[01].price` cannot create
+paths from the copied values, errors and row key records. V1 import skips those
+paths. V2 rejects malformed paths. A malformed suffix such as `groups[0].items[01].price` cannot create
 `groups[0]`. Numeric indices in `rowKeys` must be nonnegative safe integers.
 Within each collection, both keys and indices must be unique. A duplicate causes
 `importState()` to throw `WT_INVALID_COMMAND` before changing engine state.
@@ -1727,7 +1930,14 @@ type ActionCommand =
   | ResetCommand         // RESET
   | PatchMetadataCommand // PATCH_METADATA
   | AppendItemCommand    // APPEND_ITEM
-  | RemoveItemCommand;   // REMOVE_ITEM
+  | RemoveItemCommand    // REMOVE_ITEM
+  | MoveItemCommand;     // MOVE_ITEM
+
+interface MoveItemCommand extends BaseCommand {
+  type: typeof CommandType.MoveItem;
+  rowKey: string;
+  toPosition: number;
+}
 ```
 
 - Every command entering `dispatch()`, `execute()`, `batch()`, `preview()`, `withPreview()`, or plugin `deriveCommands` is validated at runtime.
@@ -1765,6 +1975,7 @@ interface ChangeSet {
   readonly errors: Readonly<Record<string, Readonly<EvalError>>>;
   readonly deletedPaths: readonly string[];
   readonly visibilityChanges: Readonly<Record<string, boolean>>;
+  readonly orderChangedPaths?: readonly string[];
   readonly visibilityErrorChanges?: Readonly<Record<string, Readonly<EvalError> | null>>;
 }
 
@@ -1809,13 +2020,22 @@ interface FieldExplanation {
   validations: FieldValidationRule[];
 }
 
-interface ExportedEngineState {
+interface EngineStateV1 {
   version: 1;
   schemaVersion?: string;
   values: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
   rowKeys?: Record<string, readonly CollectionRowEntry[]>;
 }
+
+interface EngineStateV2 extends Omit<EngineStateV1, 'version' | 'rowKeys'> {
+  version: 2;
+  rowKeys: Record<string, readonly CollectionRowEntry[]>;
+  order: Record<string, readonly string[]>;
+  presentContainers: readonly string[];
+}
+
+type ExportedEngineState = EngineStateV1 | EngineStateV2;
 ```
 
 ### `WtPlugin`
@@ -1857,7 +2077,7 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   the engine logs the error. Later commands still run in order. If the callback
   itself throws, the engine logs that error and continues draining the queue.
   Direct dispatch failures still throw to the caller.
-- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
+- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
 - Collections enforce `maxCollectionRows` (`100_000`), `maxTotalCollectionRows` (`100_000`), and `maxCollectionIndex` (`1_000_000`) across `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()`, throwing `ErrorCode.CollectionLimitExceeded`. Configure tighter bounds via `EngineOptions` on untrusted endpoints.
 
 ---
@@ -2200,7 +2420,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `EVAL_NUMERIC_OVERFLOW` | A node produced `NaN` or `Infinity` |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH` |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | Undo or redo encountered a snapshot with a different schema version |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` was called while a `batch()` transaction was open |
 | `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` was called while a `batch()` transaction was open |
@@ -2620,14 +2840,24 @@ before loading saved data from 0.1.
 
 - Rename literal bracketed keys in old schemas and saved snapshots before importing or
   converting legacy Decimal inputs. For example, use `renamePath(state, 'rates[USD].items', 'usdRates.items')`
-  with an unused destination. Import skips malformed paths and cannot infer the intended name.
+  with an unused destination. V1 skips malformed paths. V2 rejects them.
 - **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
 - **Collection Rehydration:** `importState()` materializes the saved rows, prunes absent rows and preserves sparse indices. Row diagnostics use the saved key of the innermost collection.
 - **Collection Bounds:** `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()` enforce `EngineLimit.MaxCollectionRows` (`100_000`), `MaxTotalCollectionRows` (`100_000`), and `MaxCollectionIndex` (`1_000_000`), throwing `ErrorCode.CollectionLimitExceeded` with rollback. Configure tighter `EngineOptions` bounds on untrusted endpoints.
-- **Undo/Redo:** `EngineHistory` records compact deltas for value-only commits and keeps full
-  snapshots for structural edits and manual checkpoints. Runtime declarations are private to
-  history. Compile the equivalent schema before loading a version 1 state export into a fresh
-  engine. To preserve subscribed history, pass a synchronous compile callback to
+- In the ordering preview, `exportState()` writes V2. Older engines reject it.
+  Keep a V1 backup and upgrade readers first. V1 applies defaults for missing
+  inputs. V2 preserves absence by default. See [migration notes](./MIGRATION-0.3.md).
+- Presentation order leaves sparse paths and numeric wildcard order unchanged.
+  A move can invalidate every position reader between the two ranks. Reading
+  a changed list or subscribing to all validation results costs at least the
+  size of that output. Core cannot infer external order dependencies in
+  custom callbacks. Use a position expression on a declared field.
+- `EngineHistory` records compact value and move deltas. A membership,
+  declaration or presence change requires a full snapshot. Removing rows
+  one commit at a time with automatic checkpoints can copy a quadratic number
+  of entries in total. Batch related removals to capture one checkpoint.
+  Runtime declarations are private to history. Compile the equivalent
+  schema before loading either file format into a fresh engine. To preserve subscribed history, pass a synchronous compile callback to
   `history.migrate(policy, recompile)`. Undo and redo reject history whose version differs from the compiled schema.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 - **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
@@ -2700,9 +2930,179 @@ before loading saved data from 0.1.
 
 Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https://github.com/aliif-software/welltaut/issues).
 
+## Source: docs/MIGRATION-0.3.md
+
+# Upgrading from WellTaut 0.2 to the 0.3 ordering preview
+
+These changes are unreleased. Upgrade snapshot readers before enabling a new
+writer. The new engine always exports V2, even when no one has moved a row.
+Keep an untouched V1 backup if an older client may need to reopen the file.
+
+## M1. Handle the move command
+
+Add `CommandType.MoveItem` to exhaustive switches, serializers and plugin
+handlers. Replay the same command. Removing a row and appending a replacement
+would lose its key, concrete paths, child rows and draft ownership.
+
+```ts
+import { CommandType, type MoveItemCommand, type WtEngine } from '@welltaut/core';
+
+function moveFirst(engine: WtEngine, rowKey: string) {
+  const command: MoveItemCommand = {
+    type: CommandType.MoveItem,
+    path: 'items',
+    rowKey,
+    toPosition: 0,
+  };
+  return engine.dispatch(command);
+}
+```
+
+`toPosition` is the final zero-based rank in the current concrete list.
+A stale key, a destination outside the list or an unknown collection throws
+`InvalidCommand`. Refresh the view when drag intent has gone stale. Calling
+`moveItemByKey` inside a subscriber throws `ReentrantTransaction`. Use
+`dispatch` for a queued edit. A valid same-rank command reaches plugins but
+produces no order event by itself.
+
+### Opt in to position rules
+
+Use `{ positionBindings: true }` for both `compile` and `lintSchema` and pass
+the same option to an adapter that owns compilation. `$position` reads the
+current row's rank. `$parent.position` and `$parent2.position` read the first
+and second enclosing rows. These are Standard integers. Existing `$index`,
+`$item.index` and ancestor indices keep their numeric slot meanings.
+
+With the option off, a child reading `$parent.position` can still read a field
+named `position`. With it on, a shadowed field produces `positionCollision`.
+Rename the field and migrate its data before opting in, or leave bindings off.
+Missing levels, `$item.position`, `$parent0`, `$parent1` and padded levels
+produce `positionScope`. Late-bound dependencies do not relax these checks.
+
+## M2. Render and observe the right list
+
+Use `getPresentationRows` to display rows. Take `row.index` from that
+snapshot when reading a field and `row.key` when moving it. For slots
+`0, 3, 8` in display order `8, 0, 3`, the first visible price has path
+`items[8].price`. The first numeric wildcard price is still `items[0].price`.
+
+```ts
+function observeLists(engine: WtEngine, invalidateList: (path: string) => void) {
+  return engine.subscribe(change => {
+    for (const path of change.orderChangedPaths ?? []) {
+      // A removed parent's old child path may no longer be a collection.
+      invalidateList(path);
+    }
+  });
+}
+```
+
+An order-only commit can have empty `changes` and the same schema revision.
+It can still change validation. Use the engine subscription for lists and
+the validation subscription for status. Reads of unchanged lists share a
+frozen snapshot. Preview views expose the staged order and expire when the
+projection returns. Give hand-built `PreviewView` mocks a real
+`getPresentationRows` implementation. On structural `IWtEngine` substitutes,
+check for both new methods before offering moves.
+
+React's `useWtCollection` and Angular's collection helpers continue to
+enumerate numeric rows. For display order, subscribe with `useEngineVersion`
+in React or read the engine service's `version()` in an Angular computation,
+then read the concrete engine's `getPresentationRows`. Track by key. A
+position-sensitive validation uses the same concrete path after a move.
+
+## M3. Persist both wire versions safely
+
+| Reader | V1 file | V2 file |
+| --- | --- | --- |
+| 0.2 | Existing behavior | Rejects with `UnsupportedStateVersion` before mutation |
+| 0.3 preview | Numeric order, defaults on | Saved order and presence, defaults off |
+
+Both formats accept an explicit `applyDefaults` option. Keep application
+`schemaVersion` separate from the file's `version`. Older files can omit
+`rowKeys` to permit inference. An explicit empty map preserves unkeyed
+ad hoc declarations. Compile the same runtime declarations and precision
+options before restoring. Calculated fields and diagnostics are recomputed.
+
+```ts
+import type { EngineStateV1, EngineStateV2, ExportedEngineState } from '@welltaut/core';
+
+interface LegacyBackup extends EngineStateV1 { savedAt: number }
+type SavedFile = ExportedEngineState & { savedAt: number };
+
+function saveAfterRestore(engine: WtEngine, file: ExportedEngineState): EngineStateV2 {
+  engine.importState(file);
+  return engine.exportState();
+}
+```
+
+`ExportedEngineState` is now a discriminated union. Narrow on `version` to
+read V2 properties. A TypeScript interface can extend one version. Use an
+intersection to attach metadata to either version.
+
+For each concrete list, including an empty one, `rowKeys` is sorted by slot
+and `order` contains each local key once. `presentContainers` is the sorted
+set of present object and collection paths. It omits the implicit root and
+row objects. A missing group, an empty group and a child set to `null` are
+distinct. A full V2 file for a reordered empty item template can look like this.
+
+```json
+{
+  "version": 2,
+  "values": {},
+  "errors": {},
+  "rowKeys": { "items": [{ "key": "A", "index": 0 }, { "key": "C", "index": 8 }] },
+  "order": { "items": ["C", "A"] },
+  "presentContainers": ["items"]
+}
+```
+
+Use `renamePath` to rename collection paths, including their order and
+presence paths. Choose a valid, unused destination. In V2 a value cannot
+replace a collection or an error at that path during migration. A path rename
+preserves row keys. If an offline sync step
+must replace an actual key, update the permutation too. Apply the same
+transform to retained history. A separate domain ID map leaves Core keys
+stable across server assignments.
+
+```ts
+function replaceKey(file: ExportedEngineState, oldKey: string, newKey: string): ExportedEngineState {
+  const rows = file.rowKeys?.materials;
+  if (!rows?.some(row => row.key === oldKey)) return file;
+  if (!newKey.trim() || rows.some(row => row.key === newKey)) throw new Error('Invalid key');
+  const materials = rows.map(row => row.key === oldKey ? { ...row, key: newKey } : row);
+  const rowKeys = { ...file.rowKeys, materials };
+  if (file.version === 1) return { ...file, rowKeys };
+  const keys = file.order.materials;
+  if (!keys) throw new Error('Missing materials order');
+  const order = { ...file.order, materials: keys.map(key => key === oldKey ? newKey : key) };
+  return { ...file, rowKeys, order };
+}
+```
+
+An inconsistent permutation fails with reason `stateOrder`. Impossible
+container membership fails with `statePresence`. Preserve the original file
+on failure. Changing the version number alone cannot make a V2 file safe
+for a V1 reader. V1 has no representation for a distinct display order or
+explicit empty groups.
+
+See [Ordering a collection](../API.md#ordering-a-collection) and
+[the presence rules](../DESIGN.md#state-v2-and-container-presence).
+
 ## Source: ROADMAP.md
 
 # Roadmap
+
+## WellTaut `0.3` preview
+
+The unreleased ordering work covers stable presentation snapshots, moves by
+key, optional rank expressions and V2 persistence. Numeric row helpers keep
+their existing order. The [migration notes](./docs/MIGRATION-0.3.md) cover
+command handling, subscriptions and the reader rollout. This milestone is
+awaiting independent review.
+
+Structured data import and export, bounded matching, scoped validation,
+a JSON Schema compiler and a common adapter subscription API remain proposals.
 
 ## WellTaut `0.2.0`
 
@@ -2760,6 +3160,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Collection ordering preview
+
+- Move stable row keys with `CommandType.MoveItem` or `moveItemByKey`.
+  Read immutable `getPresentationRows` snapshots and watch `orderChangedPaths`.
+  Existing numeric slots, wildcard order and adapter row helpers keep their meaning.
+- Opt in to `$position` and ancestor ranks in calculations, visibility and
+  validation. Undo and redo preserve display order and row identity.
+- `exportState()` writes V2 with order and container presence. Readers still
+  accept V1. V2 leaves missing inputs absent by default. Update exhaustive
+  command maps, preview mocks, snapshot types and readers before rolling out
+  writers. See the [0.3 migration guide](./docs/MIGRATION-0.3.md).
 
 ## [0.2.0] - 2026-12-17
 

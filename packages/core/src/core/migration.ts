@@ -2,6 +2,7 @@ import { ErrorCode } from '../constants';
 import { DecimalArithmetic, type DecimalOptions } from '../precision/big-decimal';
 import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
 import { resolveSnapshotField } from './collection-template';
+import { eachParent } from './container-presence';
 import { resolveCollection } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import {
@@ -10,9 +11,10 @@ import {
   type EngineValue,
   type ExportedEngineState,
 } from './model';
-import { isDescendantPath, isValidDeclarationPath } from './path';
+import { hasForbiddenProtoSegment, isDescendantPath, isValidDeclarationPath } from './path';
 import { cloneSchema } from './schema-validator';
 import { snapshotRowSegments } from './state-io';
+import { StateVersion } from './state-version';
 import { cloneEvalError, setOwnProperty } from './transaction';
 
 export interface SchemaMigration {
@@ -117,12 +119,19 @@ export function applyMigrations(
   return { from: fromVersion, to: toVersion, steps, state: currentState };
 }
 
+function assertTarget(path: string): void {
+  if (!isValidDeclarationPath(path) || hasForbiddenProtoSegment(path)) {
+    throw new WtProtocolError(ErrorCode.MigrationError, 'Invalid migration target.', { path });
+  }
+}
+
 /** Rename a field or collection path, including its descendants, in exported state. */
 export function renamePath(
   state: ExportedEngineState,
   fromPath: string,
   toPath: string,
 ): ExportedEngineState {
+  assertTarget(toPath);
   const next = cloneState(state);
   if (fromPath === toPath) {
     return next;
@@ -131,9 +140,25 @@ export function renamePath(
     path === fromPath || isDescendantPath(path, fromPath)
       ? toPath + path.slice(fromPath.length)
       : path;
-  renameEntries(next.values, rename);
-  renameEntries(next.errors, rename);
-  if (next.rowKeys) renameEntries(next.rowKeys, rename);
+  const destination = (path: string): string => {
+    const target = rename(path);
+    if (target !== path) assertUnused(state, target);
+    return target;
+  };
+  renameEntries(next.values, destination);
+  renameEntries(next.errors, destination);
+  if (next.rowKeys) renameEntries(next.rowKeys, destination);
+  if (next.version === StateVersion.Ordered) {
+    renameEntries(next.order, rename);
+    const paths = new Set(next.presentContainers.map(destination));
+    if (paths.size !== next.presentContainers.length) conflict(toPath);
+    for (const path of paths) eachParent(path, (parent) => paths.add(parent));
+    for (const path of Object.keys(state.values)) {
+      const target = rename(path);
+      if (target !== path) eachParent(target, (parent) => paths.add(parent));
+    }
+    next.presentContainers = [...paths].sort();
+  }
   for (const error of Object.values(next.errors)) {
     if (error.path !== undefined) error.path = rename(error.path);
     if (error.dependencyPath !== undefined) error.dependencyPath = rename(error.dependencyPath);
@@ -141,6 +166,22 @@ export function renamePath(
       error.dependencyChain = error.dependencyChain.map(rename);
   }
   return next;
+}
+
+// V2 cannot represent a value, diagnostic or collection at the same
+// destination. Check the original records, independently of rename order.
+function assertUnused(state: ExportedEngineState, path: string): void {
+  if (
+    state.version === StateVersion.Ordered &&
+    (Object.hasOwn(state.values, path) ||
+      Object.hasOwn(state.errors, path) ||
+      Object.hasOwn(state.rowKeys, path))
+  )
+    conflict(path);
+}
+
+function conflict(path: string): never {
+  throw new WtProtocolError(ErrorCode.MigrationError, 'Migration target already exists.', { path });
 }
 
 function renameEntries<T>(record: Record<string, T>, rename: (path: string) => string): void {
@@ -151,7 +192,10 @@ function renameEntries<T>(record: Record<string, T>, rename: (path: string) => s
     moved.push([renamed, value]);
     delete record[path];
   }
-  for (const [path, value] of moved) setOwnProperty(record, path, value);
+  for (const [path, value] of moved) {
+    if (Object.hasOwn(record, path)) conflict(path);
+    setOwnProperty(record, path, value);
+  }
 }
 
 /** Inject a default when a path is missing. */
@@ -162,7 +206,14 @@ export function ensureDefault(
 ): ExportedEngineState {
   const next = cloneState(state);
   if (!Object.hasOwn(next.values, path)) {
+    assertTarget(path);
+    assertUnused(state, path);
     setOwnProperty(next.values, path, Array.isArray(value) ? structuredClone(value) : value);
+    if (next.version === StateVersion.Ordered) {
+      const present = new Set(next.presentContainers);
+      eachParent(path, (parent) => present.add(parent));
+      next.presentContainers = [...present].sort();
+    }
   }
   return next;
 }
@@ -237,11 +288,19 @@ function cloneState(state: ExportedEngineState): ExportedEngineState {
   for (const [key, err] of Object.entries(state.errors)) {
     setOwnProperty(errors, key, cloneEvalError(err));
   }
-  const cloned: ExportedEngineState = {
-    version: state.version,
-    values,
-    errors,
-  };
+  const cloned: ExportedEngineState =
+    state.version === StateVersion.Ordered
+      ? {
+          version: state.version,
+          values,
+          errors,
+          rowKeys: {},
+          order: Object.fromEntries(
+            Object.entries(state.order).map(([path, keys]) => [path, [...keys]]),
+          ),
+          presentContainers: [...state.presentContainers],
+        }
+      : { version: state.version, values, errors };
   if (state.schemaVersion !== undefined) {
     cloned.schemaVersion = state.schemaVersion;
   }

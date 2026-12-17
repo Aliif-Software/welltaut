@@ -59,6 +59,15 @@
       ]
     }
   },
+  "expectedV2": {
+    "version": 2,
+    "order": {
+      "items": ["items#1", "items#3"],
+      "items[0].adjustments": ["items[0].adjustments#4", "items[0].adjustments#6"],
+      "items[2].adjustments": ["items[2].adjustments#8"]
+    },
+    "presentContainers": ["items", "items[0].adjustments", "items[2].adjustments"]
+  },
   "expectedValues": {
     "customerName": "Acme Corporation",
     "customerEmail": "billing@acme.com",

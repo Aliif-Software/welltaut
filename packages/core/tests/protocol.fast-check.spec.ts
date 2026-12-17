@@ -519,6 +519,7 @@ describe('real WellTaut engine protocol invariants (fast-check)', () => {
     const renamedSnapshot = {
       ...exported,
       rowKeys: { items: [{ key: 'items#99', index: 1 }] },
+      order: { items: ['items#99'] },
     };
     const emissionsBefore = h.emissions;
     h.engine.importState(renamedSnapshot);

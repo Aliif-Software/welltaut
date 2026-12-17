@@ -1,5 +1,5 @@
 import { ErrorCode } from '../constants';
-import { type EngineLifecycleObserver, safeLogError } from './engine-internal';
+import { type CommitDetails, type EngineLifecycleObserver, safeLogError } from './engine-internal';
 import { type EngineOptions } from './engine-options';
 import { WtProtocolError } from './errors';
 import {
@@ -229,12 +229,13 @@ export class EngineEvents {
     resetPaths?: ReadonlySet<string>,
     unchangedWrites?: ReadonlySet<string>,
     valueOnly?: boolean,
+    details?: CommitDetails,
   ): void {
     const genAtStart = this.destroyGeneration;
     for (const observer of Array.from(this.lifecycleObservers)) {
       if (this.destroyGeneration !== genAtStart) return;
       try {
-        observer.onBeforeEmit?.(changeSet, resetPaths, unchangedWrites, valueOnly);
+        observer.onBeforeEmit?.(changeSet, resetPaths, unchangedWrites, valueOnly, details);
       } catch (error) {
         safeLogError(this.logger, 'Lifecycle observer onBeforeEmit error:', error);
       }

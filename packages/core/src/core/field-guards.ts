@@ -38,16 +38,20 @@ export function isValidationRule(value: unknown): value is FieldValidationRule {
 export function isValidEngineValue(
   value: unknown,
   ancestors?: Set<readonly unknown[]>,
+  checkArray?: (value: readonly unknown[]) => boolean,
 ): value is EngineValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
   if (typeof value === 'number') return Number.isFinite(value);
   if (Array.isArray(value) === false) return false;
   // Reusing the same array in separate branches is valid. Only reject ancestor references.
   const active = ancestors ?? new Set<readonly unknown[]>();
-  if (active.has(value)) return false;
+  if (active.has(value) || (checkArray && !checkArray(value))) return false;
   active.add(value);
   for (let i = 0; i < value.length; i++) {
-    if (Object.hasOwn(value, i) === false || isValidEngineValue(value[i], active) === false) {
+    if (
+      Object.hasOwn(value, i) === false ||
+      isValidEngineValue(value[i], active, checkArray) === false
+    ) {
       return false;
     }
   }

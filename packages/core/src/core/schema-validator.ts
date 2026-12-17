@@ -28,6 +28,7 @@ import type {
   ValueNode,
 } from './model';
 import { hasForbiddenProtoSegment, isValidDeclarationPath } from './path';
+import { assertCollection } from './row-order';
 import { analyzeSchema, scopedBindingError, type SchemaAnalysis } from './schema-analyzer';
 import { cloneEvalError, cloneValue } from './transaction';
 import type { CompiledField } from './visibility-runtime';
@@ -49,10 +50,21 @@ export function validateSchemaDefinition(
   schema: WtSchema,
   parser: Parser,
   allowUnresolvedDependencies = false,
+  positionBindings = false,
 ): SchemaAnalysis {
-  return analyzeSchema(schema, parser, allowUnresolvedDependencies, ({ error, message }) => {
-    throw new WtProtocolError(error, `${error}: ${message}`);
-  });
+  return analyzeSchema(
+    schema,
+    parser,
+    allowUnresolvedDependencies,
+    ({ error, message, reason, path }) => {
+      throw new WtProtocolError(
+        error,
+        `${error}: ${message}`,
+        reason ? { operation: 'compile', reason, path } : undefined,
+      );
+    },
+    positionBindings,
+  );
 }
 
 const VALID_COMMAND_TYPES = new Set<string>(Object.values(CommandType));
@@ -62,7 +74,12 @@ const VALID_RESET_MODES = new Set<string>(Object.values(ResetMode));
 const VALID_FIELD_METADATA_KEYS = new Set<string>(Object.values(FieldMetadataKey));
 
 /** Validate any runtime command entering WtEngine before staging or recomputation. */
-export function validateCommand(command: unknown, schema: WtSchema, parser: Parser): void {
+export function validateCommand(
+  command: unknown,
+  schema: WtSchema,
+  parser: Parser,
+  positionBindings = false,
+): void {
   if (!isPlainRecord(command)) {
     throw new WtProtocolError(ErrorCode.InvalidCommand, 'Command must be a plain object');
   }
@@ -76,6 +93,8 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
   }
 
   const path = command['path'];
+  if (commandType === CommandType.MoveItem)
+    assertCollection(schema, path as string, 'moveItemByKey');
   if (typeof path !== 'string' || path.trim().length === 0) {
     throw new WtProtocolError(
       ErrorCode.InvalidCommand,
@@ -267,7 +286,7 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
           `${kindLabel} field "${path}" cannot accept "${FieldMetadataKey.Value}" or "${FieldMetadataKey.Rule}" via ${CommandType.PatchMetadata}`,
         );
       }
-      const validationError = validatePatchMetadataCommand(typedCommand, parser);
+      const validationError = validatePatchMetadataCommand(typedCommand, parser, positionBindings);
       if (validationError) {
         throw new WtProtocolError(
           validationError.code,
@@ -296,6 +315,9 @@ export function validateCommand(command: unknown, schema: WtSchema, parser: Pars
       }
       return;
     }
+    case CommandType.MoveItem:
+      // Key membership and the final rank are checked against the active row registry.
+      break;
     case CommandType.RemoveItem: {
       const index = command['index'];
       if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
@@ -322,12 +344,14 @@ function compileMetadataError(path: string, message: string): EvalError {
 export function validatePatchMetadataCommand(
   command: PatchMetadataCommand,
   parser: Parser,
+  positionBindings = false,
 ): EvalError | null {
   const { payload } = command;
   const parseRule = (expression: string) => {
     const parsed = parser.parse(expression);
     if (parsed.ok && expression.includes('$')) {
       for (const dep of extractDependencies(parsed.node)) {
+        if (positionBindings && dep.endsWith('.position')) continue;
         const error = scopedBindingError(dep, command.path);
         if (error !== undefined) {
           throw new WtProtocolError(
@@ -466,6 +490,7 @@ export function cloneCompiledField(compiled: CompiledField): CompiledField {
     dependencies: [...compiled.dependencies],
   };
 
+  if (compiled.validationPositions) copy.validationPositions = compiled.validationPositions;
   if (compiled.rowScope !== undefined) copy.rowScope = compiled.rowScope;
   if (compiled.ruleAST !== undefined) {
     copy.ruleAST = compiled.ruleAST;

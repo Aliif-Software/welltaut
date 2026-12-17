@@ -67,7 +67,7 @@ function createSequentialIdGenerator(prefix: string): () => string {
 
 describe('Cross-runtime invoice conformance (Angular WtEngineService + WtFormService)', () => {
   it('rehydrates migrated decimal values and sparse row keys in the Angular form', async () => {
-    const { legacy, schema, expectedValues } = JSON.parse(
+    const { legacy, schema, expectedValues, expectedV2 } = JSON.parse(
       readFileSync(
         resolve(__dirname, '../../../../apps/shared/legacy-invoice-state.fixture.json'),
         'utf8',
@@ -76,6 +76,10 @@ describe('Cross-runtime invoice conformance (Angular WtEngineService + WtFormSer
       legacy: ExportedEngineState;
       schema: AuthoringSchema;
       expectedValues: ExportedEngineState['values'];
+      expectedV2: Pick<
+        Extract<ExportedEngineState, { version: 2 }>,
+        'version' | 'order' | 'presentContainers'
+      >;
     };
     const engineOptions = { defaultPrecision: PrecisionMode.Decimal };
     const { coreSchema, schemaVersion } = new SchemaTransform().transform(schema);
@@ -87,6 +91,7 @@ describe('Cross-runtime invoice conformance (Angular WtEngineService + WtFormSer
 
       expect(scope.engineService.exportState()).toEqual({
         ...legacy,
+        ...expectedV2,
         schemaVersion,
         values: expectedValues,
       });

@@ -151,7 +151,13 @@ throws `WtProtocolError` with `ErrorCode.InvalidCommand`.
 
 A `PATCH_METADATA` edit updates the editable controls, required indicators and validation rules
 even when the field value stays the same. Undo and redo restore those settings. Importing with
-`applyDefaults: false` leaves missing inputs empty until the user edits them.
+`applyDefaults: false` keeps missing inputs absent. The ordering preview writes V2
+snapshots and defaults to this behavior. V1 still applies defaults.
+
+`collectionRowKeys()` keeps numeric index order. For presentation order, read
+`service.version()` inside a `computed`, then return
+`service.getEngine()?.getPresentationRows(path)`. Track each row by `key`.
+Pass `positionBindings: true` in the compile options for rules that read ranks.
 
 `WtHistoryService.migrate(policy, recompile?)` keeps undo and redo during a synchronous
 schema upgrade. For example, call `history.migrate(policy, () => service.compile(nextSchema))`.

@@ -17,7 +17,8 @@ import {
   innermostRowOwner,
   ROW_WILDCARD,
 } from './path';
-import type { ExpressionBindings } from './schema-analyzer';
+import type { PositionReaders } from './position-readers';
+import type { ExpressionBindings, PositionBinding } from './schema-analyzer';
 import { canonicalizeSingleDependency, indexedArrayBase } from './schema-validator';
 import { cloneEvalError, evalErrorsEqual, setOwnProperty } from './transaction';
 
@@ -28,6 +29,7 @@ export interface CompiledField {
   ruleAST?: ParseResult;
   visibilityAST?: ParseResult;
   dependencies: string[];
+  validationPositions?: readonly PositionBinding[];
   ruleBindings?: ExpressionBindings;
   visibilityBindings?: ExpressionBindings;
 }
@@ -65,6 +67,7 @@ export function buildScopedEvaluationContextForPath(params: {
   readonly path: string;
   readonly scope: RowScope;
   readonly bindings: ExpressionBindings;
+  readonly positions?: PositionReaders;
   readonly schema: Readonly<WtSchema>;
   readonly wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>;
   readonly getRowKeys: (collectionPattern: string) => string[];
@@ -74,6 +77,12 @@ export function buildScopedEvaluationContextForPath(params: {
   const context: Record<string, ValueNode> = Object.create(null) as Record<string, ValueNode>;
   const { indices, itemPrefix } = params.scope;
   if (bindings.needsRowIndex) bindRowIndexAliases(indices, context);
+  if (bindings.positions) {
+    for (const { name, owner } of bindings.positions) {
+      const rank = params.positions?.position(owner);
+      if (rank !== undefined) context[name] = { kind: 'value', value: rank };
+    }
+  }
 
   for (let i = 0; i < bindings.names.length; i++) {
     const rawDep = bindings.names[i];

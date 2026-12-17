@@ -29,6 +29,7 @@ describe('published ChangeSet', () => {
       readonly changes: Readonly<Record<string, Value>>;
       readonly errors: Readonly<Record<string, Readonly<EvalError>>>;
       readonly deletedPaths: readonly string[];
+      readonly orderChangedPaths?: readonly string[];
       readonly visibilityChanges: Readonly<Record<string, boolean>>;
       readonly visibilityErrorChanges?: Readonly<Record<string, Readonly<EvalError> | null>>;
     }>();

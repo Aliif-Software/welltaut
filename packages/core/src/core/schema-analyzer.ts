@@ -33,9 +33,42 @@ import {
   templateRows,
   trailingCollection,
   type TemplateRow,
+  type RowSegment,
 } from './path';
 
 const PARENT_DEPENDENCY = /^\$parent([2-9]|[1-9]\d+)?\.(.+)$/;
+
+const POSITION = '$position';
+const POSITION_ALIAS = /^\$parent(\d*)\.position$/;
+
+function positionLevel(dep: string): number | undefined {
+  if (dep === POSITION) return 0;
+  if (dep === '$item.position') return -1;
+  const match = POSITION_ALIAS.exec(dep);
+  if (!match) return undefined;
+  const level = match[1];
+  if (!level) return 1;
+  return level === '1' || level.startsWith('0') ? -1 : Number(level);
+}
+
+export interface PositionBinding {
+  readonly name: string;
+  readonly owner: RowSegment;
+}
+
+export function bindPositions(
+  deps: readonly string[],
+  indices: readonly RowSegment[],
+): PositionBinding[] {
+  const positions: PositionBinding[] = [];
+  for (const name of deps) {
+    const level = positionLevel(name);
+    if (level === undefined) continue;
+    const owner = indices[indices.length - 1 - level];
+    if (owner) positions.push({ name, owner });
+  }
+  return positions;
+}
 
 /** Scope checks also apply to patches and schemas that allow late-bound dependencies. */
 export function scopedBindingError(dep: string, path: string): string | undefined {
@@ -54,8 +87,9 @@ export function scopedBindingError(dep: string, path: string): string | undefine
 }
 
 /** True when `dep` is a runtime-only scoped binding rather than a schema field path. */
-export function isRuntimeScopedBinding(dep: string): boolean {
+export function isRuntimeScopedBinding(dep: string, positionBindings = false): boolean {
   return (
+    (positionBindings && positionLevel(dep) !== undefined) ||
     dep === '$index' ||
     dep === '$item' ||
     dep.startsWith('$item.') ||
@@ -116,6 +150,7 @@ export interface ExpressionBindings {
   readonly names: readonly string[];
   readonly paths: readonly string[];
   readonly needsRowIndex: boolean;
+  readonly positions?: readonly PositionBinding[];
 }
 
 export function bindExpression(
@@ -124,16 +159,24 @@ export function bindExpression(
   schema: Readonly<WtSchema>,
   scope = rowScopeForPath(path),
   preserveRowIndex = false,
+  positionBindings = false,
 ): ExpressionBindings {
   const { indices, itemPrefix } = scope;
-  const names = dependencies.some(isRuntimeScopedBinding)
-    ? dependencies.filter((dep) => !isRuntimeScopedBinding(dep))
-    : dependencies;
+  const positions = positionBindings ? bindPositions(dependencies, indices) : undefined;
+  const names =
+    positions?.length || dependencies.some((dep) => isRuntimeScopedBinding(dep))
+      ? dependencies.filter((dep) => !isRuntimeScopedBinding(dep, positionBindings))
+      : dependencies;
   const paths =
     itemPrefix === undefined
       ? names
       : names.map((dep) => canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema));
-  return { names, paths, needsRowIndex: preserveRowIndex || names.length !== dependencies.length };
+  const result = {
+    names,
+    paths,
+    needsRowIndex: preserveRowIndex || names.length !== dependencies.length,
+  };
+  return positions?.length ? { ...result, positions } : result;
 }
 
 /** Find the field or collection that can invalidate an indexed path without its own schema entry. */
@@ -166,6 +209,7 @@ function resolvesDependency(dep: string, schema: Readonly<WtSchema>): boolean {
 }
 
 export interface SchemaDiagnostic {
+  readonly reason?: 'positionScope' | 'positionCollision' | 'options';
   readonly code: SchemaLintCode;
   readonly error: ErrorCode;
   readonly path: string;
@@ -205,6 +249,7 @@ export interface AnalyzedField {
 }
 
 export interface SchemaAnalysis {
+  readonly positionBindings: boolean;
   readonly fields: ReadonlyMap<string, AnalyzedField>;
   /** Graphs containing symbolic template nodes cannot be installed into the live engine. */
   readonly graph: DependencyGraph | undefined;
@@ -384,6 +429,30 @@ function collectFields(
   return fields;
 }
 
+function checkPosition(
+  dep: string,
+  level: number,
+  path: string,
+  rows: readonly TemplateRow[],
+  schema: Readonly<WtSchema>,
+  overrides: ReadonlySet<string>,
+  report: Report,
+): void {
+  const row = rows[rows.length - 1 - level];
+  const target = level === 0 ? POSITION : row && `${path.slice(0, row.end)}.position`;
+  if (row && target && !declaredField(target, schema) && !overrides.has(target)) return;
+  const reason = row ? 'positionCollision' : 'positionScope';
+  report({
+    code: SchemaLintCode.InvalidFieldMetadata,
+    error: ErrorCode.CompileInvalidMetadata,
+    path,
+    reason,
+    message: row
+      ? `Position binding "${dep}" at "${path}" would shadow an existing field.`
+      : `Position binding "${dep}" is out of scope at "${path}".`,
+  });
+}
+
 function resolveExpression(
   path: string,
   kind: keyof typeof expressionKinds,
@@ -391,6 +460,7 @@ function resolveExpression(
   schema: Readonly<WtSchema>,
   allowUnresolved: boolean,
   report: Report,
+  positionOverrides: ReadonlySet<string> | undefined,
   bindings?: TemplateBindings,
 ): void {
   const rows = templateRows(path);
@@ -398,6 +468,13 @@ function resolveExpression(
   const validation = kind === FieldMetadataKey.Validations;
   const projected = bindings && Object.hasOwn(schema, path) === false;
   for (const dep of expression.rawDependencies) {
+    if (positionOverrides && dep.startsWith('$')) {
+      const level = positionLevel(dep);
+      if (level !== undefined) {
+        checkPosition(dep, level, path, rows, schema, positionOverrides, report);
+        continue;
+      }
+    }
     const scopeError = scopedBindingError(dep, path);
     if (scopeError !== undefined) {
       report({
@@ -515,13 +592,32 @@ export function analyzeSchema(
   parser: Parser,
   allowUnresolved: boolean,
   report: Report,
+  positionBindings = false,
 ): SchemaAnalysis {
+  if (typeof positionBindings !== 'boolean')
+    report({
+      code: SchemaLintCode.InvalidFieldMetadata,
+      error: ErrorCode.CompileInvalidMetadata,
+      path: '',
+      reason: 'options',
+      message: 'positionBindings must be a boolean.',
+    });
   const fields = collectFields(schema, parser, report);
   let declarations = schema;
   for (const [path, { field }] of fields) {
     if (path.includes('[*]') === false) continue;
     if (declarations === schema) declarations = { ...schema };
     declarations[path] = field;
+  }
+
+  // An ancestor reference in a template must also reject a concrete override
+  // at a slot that has no child rows yet.
+  const positionOverrides = positionBindings ? new Set<string>() : undefined;
+  if (positionOverrides) {
+    for (const path of fields.keys()) {
+      if (!path.endsWith('.position')) continue;
+      for (const pattern of columnKeys(path)) positionOverrides.add(pattern);
+    }
   }
 
   const graph = new DependencyGraph();
@@ -549,6 +645,7 @@ export function analyzeSchema(
         declarations,
         allowUnresolved,
         reportIssue,
+        positionOverrides,
         bindings,
       );
     if (visibility)
@@ -559,6 +656,7 @@ export function analyzeSchema(
         declarations,
         allowUnresolved,
         reportIssue,
+        positionOverrides,
         bindings,
       );
     if (validations) {
@@ -571,6 +669,7 @@ export function analyzeSchema(
             declarations,
             allowUnresolved,
             reportIssue,
+            positionOverrides,
           );
       }
     }
@@ -614,5 +713,5 @@ export function analyzeSchema(
       message: `Cycles detected: ${cycle.join(' -> ')}`,
     });
   }
-  return { fields, graph: declarations === schema ? graph : undefined };
+  return { fields, positionBindings, graph: declarations === schema ? graph : undefined };
 }

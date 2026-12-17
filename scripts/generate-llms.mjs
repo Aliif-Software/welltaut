@@ -14,6 +14,7 @@ const allowedSources = [
   'docs/BENCHMARKS.md',
   'docs/COMPARISON.md',
   'docs/LIMITATIONS.md',
+  'docs/MIGRATION-0.3.md',
   'ROADMAP.md',
   'CHANGELOG.md',
   'CONTRIBUTING.md',

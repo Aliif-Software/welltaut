@@ -21,6 +21,7 @@ import {
   type EvalResult,
 } from './model';
 import { innermostRowOwner, normalizeToWildcard, ROW_WILDCARD, rowScopeForPath } from './path';
+import { PositionSite, type PositionReader } from './position-readers';
 import { IFunctionRegistry } from './registry';
 import { createEvalRuntimeContext } from './runtime-clock';
 import type { ExpressionBindings } from './schema-analyzer';
@@ -154,6 +155,9 @@ export class EngineEvaluation {
   }
 
   stagePendingValue(path: string, node: ValueNode): void {
+    if (node.kind === 'value' && path.includes('.') && !this.model.schema[path]?.rule) {
+      this.model.containers.include(path, this.tx.frameManager.currentFrame());
+    }
     this.tx.frameManager.stageValue(path, node);
     this.invalidateTxVisibilityCacheFor(path);
   }
@@ -310,6 +314,7 @@ export class EngineEvaluation {
       bindings,
       schema: this.model.schema,
       wildcardConcretePaths: this.model.wildcardConcretePaths,
+      positions: this.model.positions,
       getRowKeys: (pattern) => this.model.rowRegistry.getRowKeys(pattern),
       readNode: (concretePath) =>
         ownerOverride && concretePath === path
@@ -349,9 +354,9 @@ export class EngineEvaluation {
     };
   }
 
-  private recomputeField(path: string): void {
+  private recomputeField(path: string): boolean {
     const compiled = this.model.compiledFields.get(path);
-    if (!compiled?.ruleAST?.ok || !compiled.ruleBindings) return;
+    if (!compiled?.ruleAST?.ok || !compiled.ruleBindings) return false;
 
     const activeTrace = this.tx.activeTrace;
     if (activeTrace !== null) {
@@ -390,7 +395,7 @@ export class EngineEvaluation {
       if (activeTrace !== null) {
         activeTrace.skippedNoOpCount += 1;
       }
-      return;
+      return false;
     }
 
     if (this.tx.transactionCoordinator.isActive()) {
@@ -400,6 +405,7 @@ export class EngineEvaluation {
       this.tx.blackboard.set(path, node);
       this.invalidateTxVisibilityCacheFor(path);
     }
+    return true;
   }
 
   private runRecomputePlan(
@@ -409,6 +415,7 @@ export class EngineEvaluation {
   ): void {
     const activeTrace = this.tx.activeTrace;
     const compiledFields = this.model.compiledFields;
+    const frame = dirty && this.tx.frameManager.currentFrame();
     if (activeTrace !== null) {
       for (const path of plan) {
         if (path !== excludePath && compiledFields.get(path)?.ruleAST?.ok) {
@@ -417,11 +424,27 @@ export class EngineEvaluation {
       }
     }
     for (const path of plan) {
+      // A possible consumer becomes necessary only after an upstream change.
+      // A targeted read may leave other consumers pending for the next flush.
+      if (frame?.conditional?.delete(path)) {
+        dirty?.delete(path);
+        continue;
+      }
       if (compiledFields.get(path)?.visibilityAST?.ok) {
         this.tx.frameManager.markAffectedVisibility(path);
       }
       if (path !== excludePath) {
-        this.recomputeField(path);
+        let changed = this.recomputeField(path);
+        if (frame && this.model.positionBindings && this.model.visibilityStore.isOmitPath(path)) {
+          const prior = frame.masks?.get(path) ?? this.model.visibilityStore.getCommitted(path);
+          const visible = this.evaluateFieldVisibilityLive(path);
+          (frame.masks ??= new Map()).set(path, visible);
+          changed ||= visible !== prior;
+        }
+        if (changed && frame?.conditional?.size) {
+          for (const target of this.model.dependencyGraph.getDependents(path))
+            frame.conditional.delete(target);
+        }
         // A caught read failure must leave the failed path and its successors pending.
         dirty?.delete(path);
       }
@@ -437,13 +460,41 @@ export class EngineEvaluation {
     return plan;
   }
 
-  markDirty(paths: Iterable<string>): void {
+  readonly positionChanged: PositionReader = (path, sites, owner, before) => {
+    if (
+      sites & PositionSite.Rule ||
+      (sites & PositionSite.Visibility && this.model.visibilityStore.isOmitPath(path))
+    )
+      this.markDirty([path], true);
+    if (sites & PositionSite.Visibility) {
+      this.invalidateTxVisibilityCacheFor(path);
+      this.tx.frameManager.markAffectedVisibility(path);
+    }
+    if (sites & PositionSite.Validation) {
+      const frame = this.tx.frameManager.currentFrame();
+      if (!frame) return;
+      const baseline = (frame.validationRanks ??= new Map());
+      if (!baseline.has(owner)) baseline.set(owner, before);
+    }
+  };
+
+  markDirty(paths: Iterable<string>, position = false): void {
     const frame = this.tx.frameManager.currentFrame();
     if (!frame) return;
     const graph = this.model.dependencyGraph;
     const pending = Array.from(paths);
-    for (const path of pending) {
-      if (frame.dirtyPaths.has(path)) continue;
+    const direct = pending.length;
+    for (let i = 0; i < pending.length; i++) {
+      const path = pending[i];
+      if (path === undefined) continue;
+      if (frame.dirtyPaths.has(path)) {
+        if (position) {
+          if (i < direct) frame.conditional?.delete(path);
+          continue;
+        }
+        if (!frame.conditional?.delete(path)) continue;
+      }
+      if (position && i >= direct) (frame.conditional ??= new Set()).add(path);
       frame.dirtyPaths.add(path);
       for (const target of graph.getDependents(path)) pending.push(target);
     }
@@ -599,6 +650,7 @@ export class EngineEvaluation {
       schema,
       scope,
       scope.itemPrefix !== undefined && this.model.mayReadRowScope(ast),
+      this.model.positionBindings,
     );
     const context = this.buildScopedEvaluationContext(path, bindings, scope, true, ownerOverride);
     if (

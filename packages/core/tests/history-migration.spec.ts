@@ -17,9 +17,22 @@ import {
   migrateLegacyDecimalState,
   renamePath,
 } from '../src/core/migration';
-import { ArityKind, FunctionName, HiddenValueBehavior, PrecisionMode } from '../src/core/model';
+import {
+  type ExportedEngineState,
+  type EngineStateV1,
+  ArityKind,
+  FunctionName,
+  HiddenValueBehavior,
+  PrecisionMode,
+} from '../src/core/model';
 import { existingCollectionIndices } from '../src/core/state-io';
 import { WtValidation } from '../src/validation/wt-validation';
+
+// These migrations deliberately exercise the legacy reader, which infers
+// numeric order and accepts snapshots without keys.
+function legacySnapshot(state: ExportedEngineState, schemaVersion: string): EngineStateV1 {
+  return { version: 1, schemaVersion, values: state.values, errors: state.errors };
+}
 
 describe('EngineHistory', () => {
   let engine: WtEngine;
@@ -75,7 +88,7 @@ describe('EngineHistory', () => {
       next.compile({ amount: { value: 2 } }, { schemaVersion: '2' });
       const policy = {
         kind: MigrationPolicyKind.Transform,
-        transform: (state: ReturnType<WtEngine['exportState']>) => ({
+        transform: (state: ExportedEngineState) => ({
           ...renamePath(state, 'a', 'amount'),
           schemaVersion: '2',
         }),
@@ -115,7 +128,7 @@ describe('EngineHistory', () => {
 
   it('uses the new baseline when the first subscriber mounts during migration', () => {
     const fresh = new EngineHistory(engine);
-    const transform = vi.fn((state: ReturnType<WtEngine['exportState']>) => state);
+    const transform = vi.fn((state: ExportedEngineState) => state);
     let unsubscribe: (() => void) | undefined;
     fresh.migrate({ kind: MigrationPolicyKind.Transform, transform }, () => {
       engine.compile({ amount: { value: 5 } });
@@ -618,7 +631,11 @@ describe('EngineHistory', () => {
     const firstRow = e.getCollectionRows('items')[0];
     const snapshot = e.exportState();
     const exportState = vi.spyOn(e, 'exportState');
-    e.importState({ ...snapshot, rowKeys: { items: [{ key: 'restored-row', index: 0 }] } });
+    e.importState({
+      ...snapshot,
+      rowKeys: { items: [{ key: 'restored-row', index: 0 }] },
+      order: { items: ['restored-row'] },
+    });
     expect(exportState).toHaveBeenCalledTimes(1);
     e.dispatch({ type: CommandType.SetValue, path: 'items[0].value', payload: 2 });
     expect(exportState).toHaveBeenCalledTimes(1);
@@ -666,7 +683,7 @@ describe('EngineHistory', () => {
     const edit = (payload: number) =>
       e.dispatch({ type: CommandType.SetValue, path: 'a', payload });
     edit(2);
-    const migrate = vi.fn((snapshot: ReturnType<WtEngine['exportState']>) => snapshot);
+    const migrate = vi.fn((snapshot: ExportedEngineState) => snapshot);
     h.migrate({ kind: MigrationPolicyKind.Transform, transform: migrate });
     edit(3);
     edit(4);
@@ -876,7 +893,8 @@ describe('EngineHistory', () => {
       kind: MigrationPolicyKind.Transform,
       transform: (state) => {
         delete state.values['items[0].price'];
-        delete state.rowKeys;
+        state.rowKeys = { items: [] };
+        if (state.version === 2) state.order = { items: [] };
         return state;
       },
     });
@@ -1071,6 +1089,7 @@ describe('EngineHistory', () => {
     engine.importState({
       ...engine.exportState(),
       rowKeys: { items: [{ key: 'new-row', index: 0 }] },
+      order: { items: ['new-row'] },
     });
     history.migrate({
       kind: MigrationPolicyKind.Transform,
@@ -1105,10 +1124,11 @@ describe('EngineHistory', () => {
       history.migrate({
         kind: MigrationPolicyKind.Transform,
         transform: (state) => {
+          const legacy = legacySnapshot(state, '2');
           if (change === 'reordered row keys')
-            state.rowKeys = { items: [...(state.rowKeys?.['items'] ?? [])].reverse() };
-          if (change === 'inferred rows at the same indices') delete state.rowKeys;
-          return { ...state, schemaVersion: '2' };
+            legacy.rowKeys = { items: [...(state.rowKeys?.items ?? [])].reverse() };
+          if (change === 'a removed collection' && state.rowKeys) legacy.rowKeys = state.rowKeys;
+          return legacy;
         },
       });
 
@@ -1132,12 +1152,15 @@ describe('EngineHistory', () => {
       history.detach();
       engine.compile({ ...schema, a: { value: 2 } }, { schemaVersion: '2' });
       const rows = { items: [{ index: 3, key: 'retained' }] };
-      engine.importState({ ...engine.exportState(), rowKeys: rows });
+      engine.importState({
+        ...engine.exportState(),
+        rowKeys: rows,
+        order: { items: ['retained'] },
+      });
       history.migrate({
         kind: MigrationPolicyKind.Transform,
         transform: (state) => {
-          delete state.rowKeys;
-          return { ...state, schemaVersion: '2' };
+          return legacySnapshot(state, '2');
         },
       });
       for (const value of [1, 2, 1, 2]) {
@@ -1160,8 +1183,7 @@ describe('EngineHistory', () => {
     history.migrate({
       kind: MigrationPolicyKind.Transform,
       transform: (state) => {
-        delete state.rowKeys;
-        return { ...state, schemaVersion: '2' };
+        return legacySnapshot(state, '2');
       },
     });
 
@@ -1198,7 +1220,17 @@ describe('EngineHistory', () => {
     expect(history.undo()).toBe(true);
     const removedLogs = 'groups[0].kids[0].logs';
     const retainedLogs = 'groups[1].kids[0].logs';
-    const migrated = { ...engine.exportState(), schemaVersion: '2' };
+    const migrateLogs = (state: ExportedEngineState) => {
+      const next = { ...state, schemaVersion: '2' };
+      delete next.values[`${removedLogs}[0].message`];
+      if (next.rowKeys) delete next.rowKeys[removedLogs];
+      if (next.version === 2) {
+        delete next.order[removedLogs];
+        next.presentContainers = next.presentContainers.filter((path) => path !== removedLogs);
+      }
+      return next;
+    };
+    const migrated = migrateLogs(engine.exportState());
     const schema = engine.getSchema();
     schema['groups[0].kids'] = { collection: { itemSchema: { name: { value: 'Kid' } } } };
     delete schema[removedLogs];
@@ -1219,7 +1251,7 @@ describe('EngineHistory', () => {
 
     history.migrate({
       kind: MigrationPolicyKind.Transform,
-      transform: (state) => ({ ...state, schemaVersion: '2' }),
+      transform: migrateLogs,
     });
     const unsubscribe = history.subscribe(() => {});
     expect(history.redo()).toBe(true);

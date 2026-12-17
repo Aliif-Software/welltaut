@@ -216,6 +216,7 @@ export function hasChangeSetEntries(changeSet: ChangeSet | null): boolean {
   return (
     Object.keys(changeSet.changes).length > 0 ||
     changeSet.deletedPaths.length > 0 ||
+    (changeSet.orderChangedPaths?.length ?? 0) > 0 ||
     Object.keys(changeSet.errors).length > 0 ||
     changeSet.visibilityErrorChanges !== undefined ||
     Object.keys(changeSet.visibilityChanges).length > 0

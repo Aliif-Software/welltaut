@@ -119,7 +119,7 @@ it('rebinds a sparse line to a newly declared Decimal root and reverses the prom
   const saved = engine.exportState();
   const history = new EngineHistory(engine);
   history.attach();
-  engine.importState(saved);
+  engine.importState(saved, { applyDefaults: true });
   expect(engine.explain('items[0].line').dependencies).toEqual(['items[0].p']);
   expect(engine.explain('total').value).toBe(1);
   expect(history.undo()).toBe(true);

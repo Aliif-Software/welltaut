@@ -3,6 +3,7 @@ import { ATTACH_RESTORED_PLUGINS, RESTORE_OWNED_STATE } from '../adapter-interna
 import { CommandType, ErrorCode, TimeZone } from '../constants';
 import { type DecimalOptions } from '../precision/big-decimal';
 import { type AuthoringSchema, type SchemaTransformOptions } from '../schema';
+import { inferContainers } from './container-presence';
 import { EngineCommands } from './engine-commands';
 import { EngineCompiler } from './engine-compiler';
 import { EngineEvaluation } from './engine-evaluation';
@@ -40,6 +41,7 @@ import {
   IFunctionRegistryView,
   FieldExplanation,
   ExportedEngineState,
+  EngineStateV2,
   ReadonlyBlackboard,
 } from './model';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
@@ -173,11 +175,13 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
         this.evaluation.flushDirty();
         return this.evaluation.evaluateFieldExpression(path, ast, rawDependencies, valueOverride);
       },
+      positionBindingsEnabled: () => this.model.positionBindings,
       getRawBlackboardNode: (path) => this.blackboard.get(path),
       getVisibilityError: (path) => this.model.visibilityStore.getError(path),
       getVisibilityErrors: () => this.model.visibilityStore.getErrors(),
       getReadonlySchema: () => this.schema,
       captureRuntimeSchema: () => this.getSchema(),
+      replayHistoryCommands: (commands) => this.transactions.replay(commands),
       restoreHistoryCheckpoint: (state, schema, options) =>
         this.restoreState(state, options, { schema }),
       getCompileRevision: () => this.compileRevision,
@@ -244,20 +248,24 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
   ): void {
     const priorState = this.compiled
       ? {
+          containers: new Set(this.model.containers.export()),
           backup: this.model.createStateBackup(),
           blackboardSnapshot: this.blackboard.snapshot(),
           committedVisibility: this.model.visibilityStore.exportCommitted(),
+          positionBindings: this.model.positionBindings,
           schemaVersion: this.model.schemaVersion,
           schemaRevision: this.model.schemaRevision,
           hasDecimalEvaluator: this.evaluation.hasDecimalEvaluator,
         }
       : null;
 
+    const restoreSnapshots = this.model.rowRegistry.resetSnapshots();
     let undoFunctions: (() => void) | undefined;
     this.compiling = true;
     try {
       this.model.compiled = false;
       this.clearState();
+      this.model.positionBindings = analysis.positionBindings;
       this.model.schemaVersion = nextSchemaVersion;
       this.model.schema = nextSchema;
       this.model.bumpSchemaRevision();
@@ -265,6 +273,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       this.compiler.compileSchemaFields(true, analysis);
       this.model.rowRegistry.reconcileAll(this.schema);
       this.model.assertCompiledCollectionLimits();
+      if (this.model.positionBindings) this.model.positions.rebuild();
       // Let the configured registry apply its own lookup rules during initial evaluation.
       if (functions?.length) {
         undoFunctions = this.functionRegistry.captureRegistrationRollback?.();
@@ -280,6 +289,13 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       this.compiler.initializeComputedValues();
       this.model.compiled = true;
       this.evaluation.applyCompileHiddenResets();
+      this.model.containers.replace(
+        inferContainers(
+          this.schema,
+          (path) => this.blackboard.get(path) !== undefined,
+          this.model.rowRegistry.getTrackedCollections().keys(),
+        ),
+      );
       this.model.visibilityStore.initializeCommitted(this.compiledFields, (path) =>
         this.evaluation.resolveFieldVisibilityLive(path),
       );
@@ -294,7 +310,10 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       }
       this.clearState();
       if (priorState) {
+        this.model.positionBindings = priorState.positionBindings;
+        this.model.containers.replace(priorState.containers);
         this.model.restore(priorState.backup);
+        restoreSnapshots();
         for (const [path, node] of Object.entries(priorState.blackboardSnapshot)) {
           this.blackboard.set(path, cloneNode(node));
         }
@@ -392,6 +411,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     this.transactions.assertWritable();
     this.tx.cancel();
     this.events.destroy();
+    this.model.rowRegistry.resetSnapshots();
     this.model.compiled = false;
     this.model.schema = {};
     this.model.bumpSchemaRevision();
@@ -480,12 +500,13 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     });
   }
 
-  exportState(): ExportedEngineState {
-    const state = exportEngineState(this);
-    // An absent rowKeys record asks legacy importers to infer rows from indexed fields.
-    // Keep an explicit empty record when ad-hoc indexed declarations have no tracked collection.
-    if (!state.rowKeys && this.model.wildcardConcretePaths.size > 0) state.rowKeys = {};
-    return state;
+  exportState(): EngineStateV2 {
+    return exportEngineState(
+      this,
+      this.schema,
+      this.model.rowRegistry,
+      this.model.containers.export(),
+    );
   }
 
   importState(state: ExportedEngineState, options?: ImportStateOptions): ChangeSet {
@@ -510,6 +531,17 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     return this.execute([
       { type: CommandType.AppendItem, path: collectionPath, payload: overrides },
     ]);
+  }
+
+  /** Reorder a key without changing any concrete index or numeric wildcard. */
+  moveItemByKey(collectionPath: string, rowKey: string, toPosition: number): ChangeSet {
+    this.events.assertNotEmitting('moveItemByKey');
+    return this.execute([{ type: CommandType.MoveItem, path: collectionPath, rowKey, toPosition }]);
+  }
+
+  getPresentationRows(collectionPath: string): readonly CollectionRowEntry[] {
+    this.model.assertCompiled();
+    return this.model.getPresentationRows(collectionPath);
   }
 
   removeItem(collectionPath: string, index: number): ChangeSet {

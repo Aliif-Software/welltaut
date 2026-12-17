@@ -149,6 +149,7 @@ export const CommandType = {
   PatchMetadata: 'PATCH_METADATA',
   AppendItem: 'APPEND_ITEM',
   RemoveItem: 'REMOVE_ITEM',
+  MoveItem: 'MOVE_ITEM',
 } as const;
 
 export type CommandType = (typeof CommandType)[keyof typeof CommandType];

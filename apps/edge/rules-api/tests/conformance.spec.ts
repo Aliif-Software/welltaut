@@ -76,7 +76,8 @@ async function evaluateWithCore(testCase: InvoiceConformanceCase) {
 
 describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
   it('evaluates monetary inputs from a migrated sparse v0.1.0 snapshot', async () => {
-    const { legacy, schema, migrated, invoiceDate, expectedValues } = loadMigratedInvoiceFixture();
+    const { legacy, schema, migrated, invoiceDate, expectedValues, expectedV2 } =
+      loadMigratedInvoiceFixture();
     const engine = new WtEngine(createConformanceEngineOptions());
     const validation = new WtValidation(engine);
     try {
@@ -85,6 +86,7 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
       const restored = engine.exportState();
       expect(restored).toEqual({
         ...legacy,
+        ...expectedV2,
         schemaVersion: schema.version,
         values: expectedValues,
       });
@@ -120,9 +122,12 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
       expect(pickConformanceValues(body.values)).toEqual(pickConformanceValues(expectedValues));
       // The stateless endpoint allocates dense rows in request order.
       const rows = engine.getCollectionRows('items');
-      expect(body.state.rowKeys?.items).toHaveLength(rows.length);
+      if (body.state.version !== 2) throw new Error('Expected a V2 response');
+      expect(body.state.presentContainers).toEqual(['items']);
+      expect(body.state.order.items).toEqual(body.state.rowKeys.items?.map(({ key }) => key));
+      expect(body.state.rowKeys.items).toHaveLength(rows.length);
       for (const [position, row] of rows.entries()) {
-        expect(body.state.rowKeys?.items?.[position]?.index).toBe(position);
+        expect(body.state.rowKeys.items?.[position]?.index).toBe(position);
         for (const field of ['quantity', 'unitPrice', 'lineTotal']) {
           expect(body.values[`items[${position}].${field}`]).toBe(
             expectedValues[`items[${row.index}].${field}`],

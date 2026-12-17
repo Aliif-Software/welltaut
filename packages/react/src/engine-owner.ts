@@ -181,7 +181,16 @@ export class EngineOwner {
       nextPropOptions?.allowUnresolvedDependencies !== this.lastOptions?.allowUnresolvedDependencies
         ? nextPropOptions?.allowUnresolvedDependencies
         : this.lastCompileOptions?.allowUnresolvedDependencies;
-    return extractCompileOptions({ schemaVersion, schemaRegistry, allowUnresolvedDependencies });
+    const positionBindings =
+      nextPropOptions?.positionBindings !== this.lastOptions?.positionBindings
+        ? nextPropOptions?.positionBindings
+        : this.lastCompileOptions?.positionBindings;
+    return extractCompileOptions({
+      schemaVersion,
+      schemaRegistry,
+      allowUnresolvedDependencies,
+      positionBindings,
+    });
   }
 
   private registerPropValidators(entries: readonly (readonly [string, CustomValidatorFn])[]): void {
@@ -298,6 +307,7 @@ export class EngineOwner {
         engine.compile(saved.schema, {
           ...(schemaVersion === undefined ? {} : { schemaVersion }),
           allowUnresolvedDependencies: true,
+          positionBindings: this.lastCompileOptions?.positionBindings ?? false,
         });
         restoreOwnedState(engine, saved.state);
         for (const [path, draft] of saved.drafts) validation.setDraft(path, draft);

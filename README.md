@@ -13,6 +13,14 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 [API reference](./API.md) | [Upgrading from 0.1](./docs/changelog/0.2.0.md#upgrading-from-01) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
+## Ordering preview
+
+This branch includes unreleased collection ordering. Move a stable row key
+with `moveItemByKey` and render `getPresentationRows`. Numeric field paths and
+wildcard order stay fixed. Enable `positionBindings` for rank-based rules.
+The preview writes V2 snapshots. Read the [0.3 migration guide](./docs/MIGRATION-0.3.md)
+before sharing data with a 0.2 client.
+
 ## Packages
 
 | Package | Description |

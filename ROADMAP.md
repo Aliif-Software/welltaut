@@ -1,5 +1,16 @@
 # Roadmap
 
+## WellTaut `0.3` preview
+
+The unreleased ordering work covers stable presentation snapshots, moves by
+key, optional rank expressions and V2 persistence. Numeric row helpers keep
+their existing order. The [migration notes](./docs/MIGRATION-0.3.md) cover
+command handling, subscriptions and the reader rollout. This milestone is
+awaiting independent review.
+
+Structured data import and export, bounded matching, scoped validation,
+a JSON Schema compiler and a common adapter subscription API remain proposals.
+
 ## WellTaut `0.2.0`
 
 The [upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) covers the changes

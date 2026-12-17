@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -57,7 +57,33 @@ function checkErrorBranding(core, other) {
   }
 }
 
+function checkOrder(core, adapter) {
+  const engine = new core.WtEngine();
+  const validation = new core.WtValidation(engine);
+  adapter.compileWithExtensions(validation, {
+    items: { collection: { itemSchema: { rank: { rule: '$position' }, input: { value: 1 } } } },
+  }, { positionBindings: true });
+  const rows = [{ key: 'a', index: 0 }, { key: 'c', index: 8 }];
+  engine.importState({ version: 1, values: {}, errors: {}, rowKeys: { items: rows } });
+  const before = engine.getPresentationRows('items');
+  const cmd = { type: core.CommandType.MoveItem, path: 'items', rowKey: 'c', toPosition: 0 };
+  const keys = engine.withPreview([cmd], view => view.getPresentationRows('items').map(r => r.key));
+  if (keys.join() !== 'c,a' || before !== engine.getPresentationRows('items')) throw new Error('Preview leaked row order');
+  const result = engine.moveItemByKey('items', 'c', 0);
+  if (result.orderChangedPaths?.join() !== 'items') throw new Error('Missing order notification');
+  engine.dispatch({ type: core.CommandType.Delete, path: 'items[0].input' });
+  const saved = engine.exportState();
+  if (saved.version !== 2 || saved.order.items.join() !== 'c,a' || saved.rowKeys.items[0].index !== 0 ||
+      saved.presentContainers.join() !== 'items' || saved.values['items[8].rank'] !== 0) throw new Error('Invalid V2 snapshot');
+  engine.moveItemByKey('items', 'a', 0);
+  engine.importState(saved);
+  if (engine.getPresentationRows('items')[0].key !== 'c' || 'items[0].input' in engine.exportState().values)
+    throw new Error('V2 restore lost order or refilled a deleted input');
+  engine.destroy();
+}
+
 function checkAdapter(core, adapter) {
+  checkOrder(core, adapter);
   const schema = { amount: { value: 1, validations: [{ rule: 'positive', message: 'Positive' }] } };
   const engine = new core.WtEngine();
   const validation = new core.WtValidation(engine);
@@ -328,6 +354,76 @@ const consumerCjsSmokeScript = [
   "console.log('PASS');",
 ].join('\n');
 
+const oldLabels = `{
+  [CommandType.SetValue]: 'write', [CommandType.Delete]: 'delete',
+  [CommandType.Reset]: 'reset', [CommandType.PatchMetadata]: 'patch',
+  [CommandType.AppendItem]: 'append', [CommandType.RemoveItem]: 'remove',
+}`;
+
+const legacySource = `
+import { CommandType, type PreviewView, type ReadonlyEngineView, type ExportedEngineState } from '@welltaut/core';
+const labels: Record<CommandType, string> = ${oldLabels};
+declare const previous: ReadonlyEngineView & Pick<PreviewView, 'getCollectionRows'>;
+const mock: PreviewView = previous;
+interface LegacyFile extends ExportedEngineState { savedAt: number }
+`;
+
+function verifyMigrationDiagnostics(tempDir, tscBin, env) {
+  const files = ['legacy.mts', 'legacy.cts'];
+  for (const file of files) fs.writeFileSync(path.join(tempDir, file), legacySource);
+  const result = spawnSync(process.execPath, [
+    tscBin, '--ignoreConfig', '--noEmit', '--pretty', 'false', '--strict', '--skipLibCheck',
+    '--module', 'NodeNext', '--target', 'ES2022', ...files,
+  ], { cwd: tempDir, env, encoding: 'utf8' });
+  const errors = result.stdout?.split('\n').filter(line => line.includes('error TS')) ?? [];
+  const installed = createRequire(path.join(tempDir, 'package.json'))('@welltaut/core');
+  const expected = [installed.CommandType.MoveItem, 'getPresentationRows', 'TS2312'];
+  if ((result.status !== 2 && result.status !== 1) || errors.length !== files.length * expected.length ||
+      files.some(file => expected.some(fragment => !errors.some(line => line.startsWith(file) && line.includes(fragment))))) {
+    throw new Error('Unexpected legacy consumer diagnostics.\n' + (result.error ?? result.stdout + result.stderr));
+  }
+}
+
+const orderedConsumer = `
+import type { ActionCommand, MoveItemCommand, PreviewView, EngineStateV1, EngineStateV2, ExportedEngineState } from '@welltaut/core';
+import type { MoveItemCommand as Move, EngineStateV1 as Legacy, EngineStateV2 as Ordered } from 'welltaut';
+const labels: Record<CommandType, string> = { ...${oldLabels}, [CommandType.MoveItem]: 'move' };
+function label(command: ActionCommand): string {
+  switch (command.type) {
+    case CommandType.SetValue:
+    case CommandType.Delete:
+    case CommandType.Reset:
+    case CommandType.PatchMetadata:
+    case CommandType.AppendItem:
+    case CommandType.RemoveItem:
+    case CommandType.MoveItem: return labels[command.type];
+    default: { const exhausted: never = command; return exhausted; }
+  }
+}
+declare const oldEngine: Omit<IWtEngine, 'getPresentationRows' | 'moveItemByKey'>;
+const optional: IWtEngine = oldEngine;
+if (optional.getPresentationRows && optional.moveItemByKey) {
+  const key = optional.getPresentationRows('items')[0]?.key;
+  if (key) optional.moveItemByKey('items', key, 0);
+}
+const file: Legacy = { version: 1, values: {}, errors: {} };
+export function restore(candidate: ExportedEngineState = file): Ordered {
+  const older: EngineStateV1 | undefined = candidate.version === 1 ? candidate : undefined;
+  engine.importState(candidate, { applyDefaults: !!older });
+  const next: EngineStateV2 = engine.exportState();
+  return next;
+}
+const move: MoveItemCommand & Move = { type: CommandType.MoveItem, path: 'items', rowKey: 'c', toPosition: 0 };
+const original = [{key: 'a', index: 0}, {key: 'c', index: 8}];
+export const stagedKeys = engine.withPreview([move], (view, change) => {
+  const mock: PreviewView = { ...view, getCollectionRows: () => original, getPresentationRows: () => [...original].reverse() };
+  return change.orderChangedPaths?.map(path => mock.getPresentationRows(path)[0]?.key);
+});
+const angularOptions: Parameters<WtEngineService['compile']>[1] = { positionBindings: true };
+const reactOptions: Parameters<typeof useWtEngine>[1] = { positionBindings: true };
+void label(move); void reactOptions; void angularOptions;
+`;
+
 const consumerTsSource = [
   'import {',
   '  CommandOrigin,',
@@ -355,6 +451,7 @@ const consumerTsSource = [
   'const _checks: readonly [AssertNoSet, AssertEngineReadonly, AssertNgReadonly] = [true, true, true];',
   '',
   'const engine = new UnscopedWtEngine();',
+  orderedConsumer,
   'const validation = new WtValidation(engine);',
   'const publicEngine: IWtEngine = engine;',
   "export const projectedRows = engine.withPreview([], (view) => view.getCollectionRows('items'));",
@@ -519,6 +616,8 @@ function checkIsolatedConsumerInstall(packed) {
         );
       }
     }
+
+    verifyMigrationDiagnostics(tempDir, tscBin, cleanEnv);
 
     // Run ESM smoke strictly inside tempDir with zero NODE_PATH fallback.
     const esmScriptPath = path.join(tempDir, 'smoke-esm.mjs');

@@ -75,6 +75,9 @@ describe('exact decimal engine', () => {
     engine.importState(migrated);
     expect(engine.exportState()).toEqual({
       ...renamed,
+      version: 2,
+      order: { [collection]: ['rates[USD].items#1'] },
+      presentContainers: ['ratesUSD', collection],
       values: { 'ratesUSD.items[0].price': '12.5', 'ratesUSD.items[0].note': 'saved' },
       rowKeys: { [collection]: [{ key: 'rates[USD].items#1', index: 0 }] },
     });
@@ -147,7 +150,20 @@ describe('exact decimal engine', () => {
     const engine = new WtEngine();
     engine.compile(schema);
     engine.importState(migrated);
-    expect(engine.exportState()).toEqual({ ...migrated, errors: {} });
+    expect(engine.exportState()).toEqual({
+      ...migrated,
+      version: 2,
+      errors: {},
+      order: { groups: ['parent'], [collection]: ['saved'] },
+      presentContainers: [
+        'groups',
+        'groups[3].rates',
+        'groups[3].rates.USD',
+        collection,
+        collection + '[2].tax',
+        collection + '[2].tax.v1',
+      ],
+    });
     engine.destroy();
   });
 
@@ -404,7 +420,12 @@ describe('exact decimal engine', () => {
       expect.objectContaining({ code: ErrorCode.InvalidCommand }),
     );
     engine.importState(migrated);
-    expect(engine.exportState()).toEqual(migrated);
+    expect(engine.exportState()).toEqual({
+      ...migrated,
+      version: 2,
+      order: { items: ['saved'] },
+      presentContainers: ['items'],
+    });
     engine.destroy();
   });
 
@@ -696,7 +717,7 @@ describe('exact decimal engine', () => {
   });
 
   it('upgrades the complete 0.1.0 invoice with sparse nested keys and canonical amounts', async () => {
-    const { legacy, schema, expectedValues } = JSON.parse(
+    const { legacy, schema, expectedValues, expectedV2 } = JSON.parse(
       readFileSync(
         resolve(__dirname, '../../../apps/shared/legacy-invoice-state.fixture.json'),
         'utf8',
@@ -705,6 +726,10 @@ describe('exact decimal engine', () => {
       legacy: ExportedEngineState;
       schema: AuthoringSchema;
       expectedValues: ExportedEngineState['values'];
+      expectedV2: Pick<
+        Extract<ExportedEngineState, { version: 2 }>,
+        'version' | 'order' | 'presentContainers'
+      >;
     };
     const options = { defaultPrecision: precision };
     const { coreSchema, schemaVersion } = new SchemaTransform().transform(schema);
@@ -719,7 +744,12 @@ describe('exact decimal engine', () => {
     const validation = new WtValidation(engine);
     engine.compile(schema);
     engine.importState(state);
-    expect(engine.exportState()).toEqual({ ...legacy, schemaVersion, values: expectedValues });
+    expect(engine.exportState()).toEqual({
+      ...legacy,
+      ...expectedV2,
+      schemaVersion,
+      values: expectedValues,
+    });
     expect(engine.exportState().values.total).toBe('1878.85');
     expect((await validation.getValidationSummary()).ready).toBe(true);
     expect(legacy.values['items[0].unitPrice']).toBe(125.55);

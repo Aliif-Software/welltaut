@@ -21,7 +21,8 @@ import {
   ReadonlyEngineValue,
   WtSchema,
 } from './model';
-import { isDescendantPath } from './path';
+import { isDescendantPath, type RowSegment } from './path';
+import type { RowBaseline } from './row-order';
 import type { CompiledField } from './visibility-runtime';
 
 export function setOwnProperty<T>(target: Record<string, T>, key: string, value: T): void {
@@ -43,7 +44,16 @@ export interface RemovedFieldSnapshot {
   readonly compiled: CompiledField | undefined;
 }
 
+export interface RowMove {
+  readonly kind: 'move';
+  readonly collectionPath: string;
+  readonly rowKey: string;
+  readonly from: number;
+  readonly to: number;
+}
+
 export type StructuralUndoOp =
+  | RowMove
   | {
       readonly kind: 'fullBackup';
       readonly backup: EngineStateBackup;
@@ -60,6 +70,8 @@ export type StructuralUndoOp =
       readonly kind: 'remove';
       readonly collectionPath: string;
       readonly concreteIndex: number;
+      readonly removedPosition: number | undefined;
+      readonly grouped: boolean;
       readonly removedEntries: RemovedFieldSnapshot[];
       readonly removedRowKey: string | undefined;
       readonly removedNestedRows: NestedCollectionRowBackup[];
@@ -70,10 +82,13 @@ export interface TransactionFrameSavepoint {
   pendingDeletedUndo: Map<string, boolean>;
   structuralUndoOps: StructuralUndoOp[];
   hasFullBackup: boolean;
-  collectionRowBaseline: Map<string, Map<string, number | undefined>>;
-  initialCollectionRowsBackup: Map<string, Map<string, number>> | null;
+  collectionRowBaseline: Map<string, RowBaseline>;
   dirtyPaths: Set<string>;
+  conditional?: Set<string>;
+  masks?: Map<string, boolean>;
   indexedPrecision: Map<string, boolean> | undefined;
+  containers?: Map<string, boolean>;
+  validationRanks?: Map<RowSegment, number | undefined>;
   affectedVisibilityPaths: Set<string>;
   importedState: boolean;
 }
@@ -85,12 +100,17 @@ export function createTransactionFrameSavepoint(): TransactionFrameSavepoint {
     structuralUndoOps: [],
     hasFullBackup: false,
     collectionRowBaseline: new Map(),
-    initialCollectionRowsBackup: null,
     dirtyPaths: new Set(),
     indexedPrecision: undefined,
     affectedVisibilityPaths: new Set(),
     importedState: false,
   };
+}
+
+// The first value seen by the parent is also the rollback baseline
+// after any number of successful child transactions.
+function mergeBaseline<K, V>(target: Map<K, V>, child: ReadonlyMap<K, V>): void {
+  for (const [key, value] of child) if (!target.has(key)) target.set(key, value);
 }
 
 export function mergeChildFrameSavepoint(
@@ -99,57 +119,30 @@ export function mergeChildFrameSavepoint(
 ): void {
   parent.hasFullBackup ||= child.hasFullBackup;
   parent.dirtyPaths = child.dirtyPaths;
+  if (child.conditional) parent.conditional = child.conditional;
+  if (child.masks) parent.masks = child.masks;
   parent.indexedPrecision = child.indexedPrecision;
-  for (const [key, prev] of child.pendingContextUndo) {
-    if (!parent.pendingContextUndo.has(key)) {
-      parent.pendingContextUndo.set(key, prev);
-    }
-  }
-  for (const [key, wasDeleted] of child.pendingDeletedUndo) {
-    if (!parent.pendingDeletedUndo.has(key)) {
-      parent.pendingDeletedUndo.set(key, wasDeleted);
-    }
-  }
+  mergeBaseline(parent.pendingContextUndo, child.pendingContextUndo);
+  mergeBaseline(parent.pendingDeletedUndo, child.pendingDeletedUndo);
   for (const op of child.structuralUndoOps) {
     parent.structuralUndoOps.push(op);
   }
   for (const [collectionPath, keys] of child.collectionRowBaseline) {
     let parentCol = parent.collectionRowBaseline.get(collectionPath);
     if (!parentCol) {
-      parentCol = new Map<string, number | undefined>();
+      parentCol = new Map();
       parent.collectionRowBaseline.set(collectionPath, parentCol);
     }
-    for (const [rowKey, prevIndex] of keys) {
-      if (!parentCol.has(rowKey)) {
-        parentCol.set(rowKey, prevIndex);
-      }
-    }
-  }
-  if (parent.initialCollectionRowsBackup === null && child.initialCollectionRowsBackup !== null) {
-    parent.initialCollectionRowsBackup = child.initialCollectionRowsBackup;
+    mergeBaseline(parentCol, keys);
   }
   for (const path of child.affectedVisibilityPaths) {
     parent.affectedVisibilityPaths.add(path);
   }
+  if (child.containers) mergeBaseline((parent.containers ??= new Map()), child.containers);
+  if (child.validationRanks)
+    mergeBaseline((parent.validationRanks ??= new Map()), child.validationRanks);
   if (child.importedState) {
     parent.importedState = true;
-  }
-}
-
-export function recordFrameRowBaseline(
-  frame: TransactionFrameSavepoint | undefined,
-  collectionPath: string,
-  rowKey: string,
-  previousIndex: number | undefined,
-): void {
-  if (!frame) return;
-  let baseline = frame.collectionRowBaseline.get(collectionPath);
-  if (!baseline) {
-    baseline = new Map<string, number | undefined>();
-    frame.collectionRowBaseline.set(collectionPath, baseline);
-  }
-  if (!baseline.has(rowKey)) {
-    baseline.set(rowKey, previousIndex);
   }
 }
 
@@ -180,6 +173,8 @@ export class TransactionFrameManager {
     const frame = createTransactionFrameSavepoint();
     const parent = this.currentFrame();
     if (parent) frame.dirtyPaths = new Set(parent.dirtyPaths);
+    if (parent?.conditional) frame.conditional = new Set(parent.conditional);
+    if (parent?.masks) frame.masks = new Map(parent.masks);
     if (parent?.indexedPrecision) frame.indexedPrecision = new Map(parent.indexedPrecision);
     this.frames.push(frame);
     return frame;
@@ -269,27 +264,35 @@ export class TransactionFrameManager {
     this.currentFrame()?.structuralUndoOps.push(op);
   }
 
-  ensureFullBackup(
-    createBackup: () => EngineStateBackup,
-    captureRowSnapshot: boolean = false,
-  ): void {
+  ensureFullBackup(createBackup: () => EngineStateBackup): void {
     const top = this.currentFrame();
-    if (!top) return;
-    if (top.hasFullBackup) return;
-    const snapshot = createBackup();
+    if (!top || top.hasFullBackup) return;
+    const backup = createBackup();
     top.hasFullBackup = true;
-    top.structuralUndoOps.push({ kind: 'fullBackup', backup: snapshot });
-    if (captureRowSnapshot && top.initialCollectionRowsBackup === null) {
-      top.initialCollectionRowsBackup = snapshot.collectionRows;
-    }
+    top.structuralUndoOps.push({ kind: 'fullBackup', backup });
   }
 
-  recordRowBaseline(
-    collectionPath: string,
-    rowKey: string,
-    previousIndex: number | undefined,
-  ): void {
-    recordFrameRowBaseline(this.currentFrame(), collectionPath, rowKey, previousIndex);
+  rowBaseline(path: string): RowBaseline | undefined {
+    const frame = this.currentFrame();
+    if (!frame) return;
+    let links = frame.collectionRowBaseline.get(path);
+    if (!links) frame.collectionRowBaseline.set(path, (links = new Map()));
+    return links;
+  }
+
+  recordNewRow(path: string, key: string): void {
+    const links = this.rowBaseline(path);
+    if (links && !links.has(key)) links.set(key, undefined);
+  }
+
+  recordRows(path: string, rows: ReadonlyMap<string, number>): void {
+    const links = this.rowBaseline(path);
+    if (!links) return;
+    let previous: string | undefined;
+    for (const [key, index] of rows) {
+      if (!links.has(key)) links.set(key, { index, previous });
+      previous = key;
+    }
   }
 
   rollbackFrame(
@@ -388,10 +391,12 @@ export function withVisibilityChanges(
     readonly visibilityChanges: Record<string, boolean>;
     readonly visibilityErrorChanges: Record<string, EvalError | null>;
   },
+  orderChangedPaths: readonly string[] = [],
 ): ChangeSet {
   const { visibilityChanges, visibilityErrorChanges } = visibility;
   const hasErrors = Object.keys(visibilityErrorChanges).length > 0;
-  if (!hasErrors && Object.keys(visibilityChanges).length === 0) return changeSet;
+  if (!orderChangedPaths.length && !hasErrors && Object.keys(visibilityChanges).length === 0)
+    return changeSet;
   if (hasErrors) {
     for (const error of Object.values(visibilityErrorChanges)) {
       if (error) freezeDetachedError(error);
@@ -400,6 +405,7 @@ export function withVisibilityChanges(
   return Object.freeze({
     ...changeSet,
     visibilityChanges: Object.freeze(visibilityChanges),
+    ...(orderChangedPaths.length ? { orderChangedPaths: Object.freeze(orderChangedPaths) } : {}),
     ...(hasErrors ? { visibilityErrorChanges: Object.freeze(visibilityErrorChanges) } : {}),
   });
 }
@@ -544,34 +550,31 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     if (this.isActive()) {
       throw new WtProtocolError(ErrorCode.TransactionAlreadyActive, 'Transaction already active');
     }
+    this.openFrame(TransactionConstant.PreviewId);
+  }
+
+  private openFrame(transactionId: string): void {
     this.frame = {
       pendingChanges: new Map(),
       deletedPaths: new Set(),
       resetPaths: new Set(),
       unchangedWrites: new Set(),
       structuralPaths: new Set(),
-      transactionId: TransactionConstant.PreviewId,
+      transactionId,
       startTime: this.clock(),
     };
-    this.savepoints.push(snapshotFrame(this.frame));
     this.txDepth = 1;
   }
 
   /** Starts a nested frame; only the outermost caller should use begin(). */
   beginNested(): void {
     if (this.txDepth === 0) {
-      this.frame = {
-        pendingChanges: new Map(),
-        deletedPaths: new Set(),
-        resetPaths: new Set(),
-        unchangedWrites: new Set(),
-        structuralPaths: new Set(),
-        transactionId: this.generateId(),
-        startTime: this.clock(),
-      };
+      this.openFrame(this.generateId());
+      return;
     }
-    const frame = this.requireFrame();
-    this.savepoints.push(snapshotFrame(frame));
+    // Only nested rollback can resume an earlier overlay. A top-level
+    // move or preview discards its whole frame on failure.
+    this.savepoints.push(snapshotFrame(this.requireFrame()));
     this.txDepth += 1;
   }
 
@@ -580,9 +583,11 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction to commit');
     }
     const frame = this.requireFrame();
-    this.savepoints.pop();
     this.txDepth -= 1;
-    if (this.txDepth > 0) return emptyChangeSet(frame.transactionId, frame.startTime);
+    if (this.txDepth > 0) {
+      this.savepoints.pop();
+      return emptyChangeSet(frame.transactionId, frame.startTime);
+    }
 
     const changeSet = this.buildChangeSetFromFrame(frame, true);
     this.resetFrame();
@@ -598,6 +603,9 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   }
 
   private buildChangeSetFromFrame(frame: FrameState, applyToBlackboard: boolean): ChangeSet {
+    // An order-only edit can share the frozen empty field maps.
+    if (!frame.pendingChanges.size && !frame.deletedPaths.size)
+      return emptyChangeSet(frame.transactionId, frame.startTime);
     const changes: Record<string, ReadonlyEngineValue> = {};
     const errors: Record<string, Readonly<EvalError>> = {};
     for (const [path, node] of frame.pendingChanges) {
@@ -631,10 +639,9 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     if (this.txDepth === 0) {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction to rollback');
     }
-    const savepoint = this.savepoints.pop();
     this.txDepth -= 1;
-    if (savepoint && this.txDepth > 0) this.frame = savepoint;
     if (this.txDepth === 0) this.resetFrame();
+    else this.frame = this.savepoints.pop() ?? null;
   }
 
   isActive(): boolean {
@@ -701,6 +708,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
         break;
       case CommandType.AppendItem:
       case CommandType.RemoveItem:
+      case CommandType.MoveItem:
         break;
       default: {
         const unknownType = (command as { type?: unknown }).type;

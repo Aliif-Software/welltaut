@@ -2,11 +2,12 @@ import { ErrorCode } from '../constants';
 import { EngineCompiler } from './engine-compiler';
 import { type ActiveTransactionTrace, EngineEvaluation } from './engine-evaluation';
 import { EngineEvents } from './engine-events';
-import { safeLogError } from './engine-internal';
+import { type CommitDetails, type MoveDelta, safeLogError } from './engine-internal';
 import { EngineSchema } from './engine-schema';
 import { WtProtocolError } from './errors';
 import type {
   ActionCommand,
+  ValueNode,
   BatchCallback,
   ChangeSet,
   EvaluationTraceEvent,
@@ -18,6 +19,7 @@ import {
   withVisibilityChanges,
   type TransactionFrameSavepoint,
   cloneEvalError,
+  cloneNode,
 } from './transaction';
 import { TransactionSession } from './transaction-session';
 
@@ -44,8 +46,11 @@ export class EngineTransactions {
       EngineSchema,
       | 'assertCompiled'
       | 'compiledFields'
+      | 'containers'
+      | 'getPresentationRows'
       | 'finishRowChanges'
       | 'restoreRevision'
+      | 'positions'
       | 'rowRegistry'
       | 'savePreview'
       | 'schema'
@@ -159,6 +164,7 @@ export class EngineTransactions {
 
     const genAtStart = this.events.destroyGeneration;
     const frame = this.tx.frameManager.pushFrame();
+    this.model.rowRegistry.beginSnapshots();
     const restorePreview = this.model.savePreview();
     this.events.resetDerivations();
     try {
@@ -185,7 +191,11 @@ export class EngineTransactions {
         this.model.compiledFields,
         (path) => this.evaluation.resolveFieldVisibilityLive(path),
       );
-      const result = withVisibilityChanges(changeSet, visibility);
+      const result = withVisibilityChanges(
+        changeSet,
+        visibility,
+        this.model.rowRegistry.orderChanges(frame.collectionRowBaseline).paths,
+      );
       return project ? this.project<Result>(project, result) : result;
     } finally {
       if (this.events.destroyGeneration === genAtStart) {
@@ -210,9 +220,14 @@ export class EngineTransactions {
   }
 
   private project<Result>(project: PreviewCallback<Result>, changeSet: ChangeSet): Result {
-    let source: { reader: ReadonlyEngineView; rows: EngineSchema['rowRegistry'] } | undefined = {
+    let source:
+      | {
+          reader: ReadonlyEngineView;
+          model: Pick<EngineSchema, 'rowRegistry' | 'getPresentationRows'>;
+        }
+      | undefined = {
       reader: this.events.createView(),
-      rows: this.model.rowRegistry,
+      model: this.model,
     };
     function active() {
       if (source === undefined) {
@@ -227,7 +242,8 @@ export class EngineTransactions {
       getValue: (path) => active().reader.getValue(path),
       isFieldVisible: (path) => active().reader.isFieldVisible(path),
       explain: (path) => active().reader.explain(path),
-      getCollectionRows: (path) => active().rows.getRows(path),
+      getCollectionRows: (path) => active().model.rowRegistry.getRows(path),
+      getPresentationRows: (path) => active().model.getPresentationRows(path),
     });
     this.projecting = true;
     try {
@@ -241,17 +257,45 @@ export class EngineTransactions {
     }
   }
 
+  /** A history step already contains every accepted derivation, in order. */
+  replay(commands: readonly ActionCommand[]): void {
+    this.assertWritable();
+    this.events.assertNotEmitting('history');
+    this.model.assertCompiled();
+    this.runTransaction(() => {
+      for (const command of commands) this.apply(command);
+    });
+  }
+
+  private captureMoves(frame: TransactionFrameSavepoint): MoveDelta | undefined {
+    if (!Array.from(this.events.lifecycleObservers).some((observer) => observer.recordMoves))
+      return undefined;
+    const moves = frame.structuralUndoOps.filter((op) => op.kind === 'move');
+    if (!moves.length) return undefined;
+    const before = new Map<string, ValueNode | undefined>();
+    const capture = (path: string) => {
+      if (this.model.compiledFields.get(path)?.ruleAST) return;
+      const node = this.tx.blackboard.get(path);
+      before.set(path, node && cloneNode(node));
+    };
+    for (const path of this.tx.transactionCoordinator.getPendingChanges().keys()) capture(path);
+    for (const path of this.tx.transactionCoordinator.getDeletedPaths()) capture(path);
+    return { moves, before };
+  }
+
   private runTransaction(work: (frame: TransactionFrameSavepoint) => void): ChangeSet {
     const genAtStart = this.events.destroyGeneration;
     const schemaRevisionAtStart = this.model.schemaRevision;
     const isOutermost = !this.tx.transactionCoordinator.isActive();
     const frame = this.tx.frameManager.pushFrame();
+    this.model.rowRegistry.beginSnapshots();
 
     let restoreObservers: Array<() => void> | undefined;
     let committedChangeSet: ChangeSet;
     let completedTrace: ActiveTransactionTrace | null = null;
     let hasChanges = false;
     let valueOnly = false;
+    let details: CommitDetails | undefined;
     let resetPaths: ReadonlySet<string> | undefined;
     let unchangedWrites: ReadonlySet<string> | undefined;
     try {
@@ -301,7 +345,28 @@ export class EngineTransactions {
         resetPaths = this.tx.transactionCoordinator.getResetPaths();
         unchangedWrites = this.tx.transactionCoordinator.getUnchangedWrites();
       }
+      const order = this.model.rowRegistry.orderChanges(frame.collectionRowBaseline);
+      if (isOutermost) {
+        const presenceChanged = this.model.containers.changed(frame);
+        valueOnly =
+          !presenceChanged &&
+          !frame.importedState &&
+          !order.membership.size &&
+          schemaRevisionAtStart === this.model.schemaRevision &&
+          frame.structuralUndoOps.every((op) => op.kind === 'move');
+        if (order.paths.length || presenceChanged) {
+          details = {
+            positionValidations:
+              order.paths.length && frame.validationRanks
+                ? this.model.positions.validations(frame.validationRanks)
+                : undefined,
+            presenceChanged,
+            moveDelta: valueOnly ? this.captureMoves(frame) : undefined,
+          };
+        }
+      }
       let changeSet = this.tx.transactionCoordinator.commit();
+      this.model.rowRegistry.finishSnapshots(order);
       this.tx.frameManager.popFrame();
 
       if (!isOutermost) {
@@ -312,27 +377,19 @@ export class EngineTransactions {
       this.tx.frameManager.clearPending();
       this.events.resetDerivations();
       if (preparedVisibility !== null) {
-        changeSet = withVisibilityChanges(changeSet, preparedVisibility);
+        changeSet = withVisibilityChanges(changeSet, preparedVisibility, order.paths);
         preparedVisibility.apply();
       }
       this.model.visibilityStore.endTransaction();
       completedTrace = this.tx.activeTrace;
       this.tx.activeTrace = null;
-      const collectionRowsChanged =
-        this.model.rowRegistry.hasDeltasChanged(frame.collectionRowBaseline) ||
-        (frame.initialCollectionRowsBackup !== null &&
-          this.model.rowRegistry.hasSnapshotChanged(frame.initialCollectionRowsBackup));
-      valueOnly =
-        !frame.importedState &&
-        !collectionRowsChanged &&
-        schemaRevisionAtStart === this.model.schemaRevision;
       hasChanges =
         Object.keys(changeSet.changes).length > 0 ||
         changeSet.deletedPaths.length > 0 ||
         Object.keys(changeSet.errors).length > 0 ||
         Object.keys(changeSet.visibilityChanges).length > 0 ||
         changeSet.visibilityErrorChanges !== undefined ||
-        collectionRowsChanged;
+        details !== undefined;
       committedChangeSet = changeSet;
     } catch (error) {
       if (this.events.destroyGeneration === genAtStart) {
@@ -386,7 +443,7 @@ export class EngineTransactions {
       }
       if (this.events.destroyGeneration !== genAtStart) return;
       if (hasChanges) {
-        this.events.emit(committedChangeSet, resetPaths, unchangedWrites, valueOnly);
+        this.events.emit(committedChangeSet, resetPaths, unchangedWrites, valueOnly, details);
       } else {
         for (const observer of Array.from(this.events.lifecycleObservers)) {
           if (this.events.destroyGeneration !== genAtStart) return;
@@ -411,11 +468,16 @@ export class EngineTransactions {
   }
 
   private rollbackFrameSavepoint(frame: TransactionFrameSavepoint, isOutermost: boolean): void {
+    this.model.containers.rollback(frame);
     let hadStructuralUndo = false;
+    let grouped = false;
     this.tx.frameManager.rollbackFrame(frame, isOutermost, (op) => {
-      hadStructuralUndo = true;
+      if (op.kind !== 'move') hadStructuralUndo = true;
+      if (op.kind === 'remove' && op.grouped) grouped = true;
       this.compiler.applyStructuralUndoOp(op);
     });
+    if (grouped) this.model.positions.rebuild();
+    this.model.rowRegistry.finishSnapshots();
     if (hadStructuralUndo) {
       this.evaluation.precision.clear();
     }

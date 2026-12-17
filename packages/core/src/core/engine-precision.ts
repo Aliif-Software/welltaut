@@ -83,6 +83,7 @@ export class PrecisionResolver {
       | 'dependencyGraph'
       | 'wildcardConcretePaths'
       | 'divergent'
+      | 'positionBindings'
       | 'indexed'
     >,
     private readonly policy: PrecisionPolicy,
@@ -118,7 +119,7 @@ export class PrecisionResolver {
     const schema = this.model.schema;
     let complete = true;
     for (const dep of extractDependencies(parsed.node)) {
-      if (isRuntimeScopedBinding(dep)) continue;
+      if (isRuntimeScopedBinding(dep, this.model.positionBindings)) continue;
       const base = splitCollectionRow(indexedArrayBase(dep) ?? trailingCollection(dep) ?? dep)[0];
       const local = resolveWildcardTemplateField(schema, `${prefix}.${base}`, {
         stopAtNearestAncestor: true,

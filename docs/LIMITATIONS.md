@@ -37,14 +37,24 @@ before loading saved data from 0.1.
 
 - Rename literal bracketed keys in old schemas and saved snapshots before importing or
   converting legacy Decimal inputs. For example, use `renamePath(state, 'rates[USD].items', 'usdRates.items')`
-  with an unused destination. Import skips malformed paths and cannot infer the intended name.
+  with an unused destination. V1 skips malformed paths. V2 rejects them.
 - **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
 - **Collection Rehydration:** `importState()` materializes the saved rows, prunes absent rows and preserves sparse indices. Row diagnostics use the saved key of the innermost collection.
 - **Collection Bounds:** `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()` enforce `EngineLimit.MaxCollectionRows` (`100_000`), `MaxTotalCollectionRows` (`100_000`), and `MaxCollectionIndex` (`1_000_000`), throwing `ErrorCode.CollectionLimitExceeded` with rollback. Configure tighter `EngineOptions` bounds on untrusted endpoints.
-- **Undo/Redo:** `EngineHistory` records compact deltas for value-only commits and keeps full
-  snapshots for structural edits and manual checkpoints. Runtime declarations are private to
-  history. Compile the equivalent schema before loading a version 1 state export into a fresh
-  engine. To preserve subscribed history, pass a synchronous compile callback to
+- In the ordering preview, `exportState()` writes V2. Older engines reject it.
+  Keep a V1 backup and upgrade readers first. V1 applies defaults for missing
+  inputs. V2 preserves absence by default. See [migration notes](./MIGRATION-0.3.md).
+- Presentation order leaves sparse paths and numeric wildcard order unchanged.
+  A move can invalidate every position reader between the two ranks. Reading
+  a changed list or subscribing to all validation results costs at least the
+  size of that output. Core cannot infer external order dependencies in
+  custom callbacks. Use a position expression on a declared field.
+- `EngineHistory` records compact value and move deltas. A membership,
+  declaration or presence change requires a full snapshot. Removing rows
+  one commit at a time with automatic checkpoints can copy a quadratic number
+  of entries in total. Batch related removals to capture one checkpoint.
+  Runtime declarations are private to history. Compile the equivalent
+  schema before loading either file format into a fresh engine. To preserve subscribed history, pass a synchronous compile callback to
   `history.migrate(policy, recompile)`. Undo and redo reject history whose version differs from the compiled schema.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 - **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.

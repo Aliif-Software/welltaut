@@ -255,7 +255,9 @@ function rebind(size: number) {
   });
   if (engine.explain('total').value !== String(size) || !validation.getValidationStatus().ready)
     throw new Error('root');
-  engine.importState(engine.exportState());
+  // This workload installs the missing row-local defaults on restore.
+  // V2 otherwise preserves absent inputs.
+  engine.importState(engine.exportState(), { applyDefaults: true });
   if (engine.explain('total').value !== size) throw new Error('local');
   engine.destroy();
 }

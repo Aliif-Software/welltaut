@@ -413,6 +413,7 @@ describe('state-io helpers', () => {
     engine.importState({
       ...engine.exportState(),
       rowKeys: { items: [{ key: 'saved', index: 1 }] },
+      order: { items: ['saved'] },
     });
     expect(engine.getCollectionRowKey('items', 1)).toBe('saved');
     const { issues } = validation.getValidationStatus(['items[01].price']);
@@ -523,7 +524,11 @@ describe('state-io helpers', () => {
     });
     expect(engine.getCollectionRows('items')).toEqual([]);
     const snapshot = engine.exportState();
-    engine.importState({ ...snapshot, values: { ...snapshot.values, 'items[0].price': 4 } });
+    engine.importState({
+      version: 1,
+      errors: {},
+      values: { ...snapshot.values, 'items[0].price': 4 },
+    });
     expect(engine.getCollectionRows('items').map(({ index }) => index)).toEqual([0]);
     expect(engine.exportState().values).toEqual({ ...snapshot.values, 'items[0].price': 4 });
     engine.destroy();
@@ -533,7 +538,7 @@ describe('state-io helpers', () => {
     const engine = new WtEngine();
     const restored = new WtEngine();
     engine.compile({ base: { value: 1 } });
-    expect(engine.exportState().rowKeys).toBeUndefined();
+    expect(engine.exportState().rowKeys).toEqual({});
     const path = 'prices[2].rate';
     engine.dispatch({ type: CommandType.PatchMetadata, path, payload: { rule: '1 / 0' } });
     const state = engine.exportState();
@@ -542,8 +547,7 @@ describe('state-io helpers', () => {
     restored.importState(state, { applyDefaults: false });
     expect(restored.getCollectionRows('prices')).toEqual([]);
     expect(restored.exportState()).toEqual(state);
-    const legacy = { ...state };
-    delete legacy.rowKeys;
+    const legacy = { version: 1 as const, values: state.values, errors: state.errors };
     restored.importState(legacy);
     const key = restored.getCollectionRowKey('prices', 2);
     expect(key).toBeDefined();
@@ -585,6 +589,7 @@ describe('state-io helpers', () => {
     const change = engine.importState({
       ...engine.exportState(),
       rowKeys: { items: [{ key, index: 0 }] },
+      order: { items: [key] },
     });
     expect(engine.getCollectionRowKey('items', 0)).toBe(key);
     expect(change.errors['items[0].total']?.rowKey).toBe(key);
@@ -605,7 +610,7 @@ describe('state-io helpers', () => {
         error: { code: ErrorCode.EvalTypeMismatch, message: 'bad' },
       },
     });
-    expect(state.version).toBe(1);
+    expect(state.version).toBe(2);
     expect(state.values).toEqual({ a: 1 });
     expect(state.errors['b']?.message).toBe('bad');
   });

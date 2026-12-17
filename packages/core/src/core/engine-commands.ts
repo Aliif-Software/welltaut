@@ -1,5 +1,6 @@
 import { CommandType, EvalPhase, ErrorCode, FieldMetadataKey } from '../constants';
 import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
+import { inferContainers } from './container-presence';
 import { EngineCompiler } from './engine-compiler';
 import type { EngineEvaluation } from './engine-evaluation';
 import { EngineEvents } from './engine-events';
@@ -21,6 +22,7 @@ import {
   PatchMetadataCommand,
   AppendItemCommand,
   RemoveItemCommand,
+  MoveItemCommand,
   ExportedEngineState,
 } from './model';
 import {
@@ -30,7 +32,9 @@ import {
   type RowSegment,
   ROW_WILDCARD,
 } from './path';
+import { analyzeSchema } from './schema-analyzer';
 import { cloneField, validateCommand } from './schema-validator';
+import { StateVersion } from './state-version';
 import { setOwnProperty, cloneValue, nodeEquals, valuesEqual } from './transaction';
 import { TransactionSession } from './transaction-session';
 
@@ -49,6 +53,7 @@ export class EngineCommands {
       | 'captureCollectionPrecision'
       | 'markCollectionDependentsDirty'
       | 'markDirty'
+      | 'positionChanged'
       | 'precision'
       | 'readRawNode'
       | 'stagePendingDeletion'
@@ -85,6 +90,7 @@ export class EngineCommands {
     [CommandType.Reset]: (command) => this.applyResetCommand(command),
     [CommandType.PatchMetadata]: (command) => this.applyPatchMetadataCommand(command),
     [CommandType.AppendItem]: (command) => this.applyAppendItemCommand(command),
+    [CommandType.MoveItem]: (command) => this.applyMoveItemCommand(command),
     [CommandType.RemoveItem]: (command) => this.applyRemoveItemCommand(command),
   };
 
@@ -103,6 +109,8 @@ export class EngineCommands {
 
   private applySetValueCommand(command: SetValueCommand): void {
     if (this.isNoOpSetValue(command)) {
+      // A V2 import may have just restored an absent parent of the same default.
+      this.model.containers.include(command.path, this.tx.frameManager.currentFrame());
       this.tx.transactionCoordinator.recordUnchangedWrite(command.path);
       if (this.tx.activeTrace !== null) {
         this.tx.activeTrace.triggeredPaths.add(command.path);
@@ -205,8 +213,34 @@ export class EngineCommands {
     }
     const clonedField = cloneField(newField);
     setOwnProperty(this.model.schema, command.path, clonedField);
+    if (
+      this.model.positionBindings &&
+      (command.path === '$position' ||
+        command.path.endsWith('.position') ||
+        clonedField.rule?.includes('$') ||
+        clonedField.visibility?.rule.includes('$') ||
+        clonedField.validations?.some(({ rule }) => rule.includes('$')))
+    ) {
+      analyzeSchema(
+        this.model.schema,
+        this.model.parser,
+        true,
+        ({ reason, path, error, message }) => {
+          if (reason)
+            throw new WtProtocolError(error, message, {
+              operation: CommandType.PatchMetadata,
+              reason,
+              path,
+            });
+        },
+        true,
+      );
+    }
     this.model.bumpSchemaRevision();
     this.compiler.recompileField(command.path, clonedField);
+    if (!clonedField.rule && this.evaluation.readRawNode(command.path)?.kind === 'value') {
+      this.model.containers.include(command.path, this.tx.frameManager.currentFrame());
+    }
     const declared = !fieldExists || addedPaths.length > 0;
     const reboundPaths = declared
       ? this.compiler.rebindAfterFieldDeclaration(command.path, addedPaths)
@@ -270,6 +304,7 @@ export class EngineCommands {
           collectionField = cloneField(template);
           setOwnProperty(this.model.schema, collectionPath, collectionField);
           this.compiler.recompileField(collectionPath, collectionField);
+          this.model.containers.include(collectionPath, this.tx.frameManager.currentFrame(), true);
           addedPaths.push(collectionPath);
           if (collectionField.visibility)
             this.tx.frameManager.markAffectedVisibility(collectionPath);
@@ -289,7 +324,9 @@ export class EngineCommands {
         this.model.assertRowCapacity(collectionPath);
         const addedKey = this.model.rowRegistry.registerRow(collectionPath, index);
         if (addedKey !== undefined) {
-          this.tx.frameManager.recordRowBaseline(collectionPath, addedKey, undefined);
+          this.model.containers.include(collectionPath, this.tx.frameManager.currentFrame(), true);
+          if (this.model.positionBindings) this.model.positions.attach(collectionPath, index);
+          this.tx.frameManager.recordNewRow(collectionPath, addedKey);
         }
       }
     }
@@ -324,7 +361,60 @@ export class EngineCommands {
     return { ...command, payload: entries };
   }
 
-  private applyRemoveItemCommand(command: RemoveItemCommand): void {
+  private applyMoveItemCommand({ path, rowKey, toPosition }: MoveItemCommand): void {
+    const registry = this.model.rowRegistry;
+    const order = registry.order(path);
+    const operation = 'moveItemByKey';
+    if (
+      !order ||
+      typeof rowKey !== 'string' ||
+      !rowKey.trim() ||
+      registry.getConcreteIndex(path, rowKey) === undefined
+    ) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        'Expected a live row key in this collection.',
+        {
+          operation,
+          path,
+          rowKey,
+          reason: 'rowKey',
+        },
+      );
+    }
+    if (
+      !Number.isSafeInteger(toPosition) ||
+      toPosition < 0 ||
+      toPosition >= registry.getRowCount(path)
+    ) {
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Expected a valid final row position.', {
+        operation,
+        path,
+        rowKey,
+        reason: 'position',
+        actual: toPosition,
+      });
+    }
+    const from = order.move(rowKey, toPosition, this.tx.frameManager.rowBaseline(path));
+    if (from === undefined || from === toPosition) return;
+    registry.invalidateOrder(path);
+    this.tx.frameManager.pushStructuralUndoOp({
+      kind: 'move',
+      collectionPath: path,
+      rowKey,
+      from,
+      to: toPosition,
+    });
+    this.model.positions.shift(
+      path,
+      Math.min(from, toPosition),
+      Math.max(from, toPosition),
+      this.evaluation.positionChanged,
+    );
+    this.tx.activeTrace?.triggeredPaths.add(path);
+  }
+
+  private applyRemoveItemCommand(command: RemoveItemCommand, grouped = false): void {
     const hadRowKey = this.model.rowRegistry.getRowKey(command.path, command.index) !== undefined;
     const previous = this.evaluation.captureCollectionPrecision();
     const removedPaths = this.compiler.handleRemoveItem(
@@ -338,6 +428,7 @@ export class EngineCommands {
             }
           }
         : undefined,
+      grouped,
     );
     if (removedPaths.length > 0 || hadRowKey) {
       if (this.tx.activeTrace !== null) {
@@ -418,7 +509,7 @@ export class EngineCommands {
   }
 
   private assertValidCommand(command: ActionCommand): void {
-    validateCommand(command, this.model.schema, this.model.parser);
+    validateCommand(command, this.model.schema, this.model.parser, this.model.positionBindings);
   }
 
   private isNoOpSetValue(
@@ -446,6 +537,16 @@ export class EngineCommands {
         ...(checkpoint
           ? { replayCommand: (cmd: ActionCommand) => this.applyValidatedCommand(cmd) }
           : {}),
+        // A derivation can read the rank after each command. Only unobserved
+        // import pruning can defer shifted owners until the grouped rebind.
+        ...(this.model.positionBindings && (!this.events.hasPlugins || checkpoint)
+          ? {
+              prune: (command: RemoveItemCommand) => {
+                this.assertValidCommand(command);
+                this.applyRemoveItemCommand(command, true);
+              },
+            }
+          : {}),
         getReadonlySchema: () => this.model.schema,
         restoreRuntimeSchema: (schema) => {
           if (rebuild) this.restoreRuntimeSchema(schema);
@@ -462,16 +563,32 @@ export class EngineCommands {
             { type: CommandType.AppendItem, path: collectionPath, payload: {} },
             index,
             applyDefaults,
+            state.version === StateVersion.Ordered,
           );
         },
         recomputeCollectionDependents: (collectionPath, touchedPaths) => {
           this.recomputeCollectionDependents(collectionPath, touchedPaths);
         },
         restoreCollectionRows: (rows) => {
-          this.restoreCollectionRows(rows);
+          this.restoreCollectionRows(
+            rows,
+            state.version === StateVersion.Ordered ? state.order : undefined,
+          );
           if (partialRows.size > 0) this.rebindRestoredRows(partialRows);
         },
+        restorePresence: (containers) =>
+          this.model.containers.replace(containers, this.tx.frameManager.currentFrame()),
         markStateImported: () => {
+          if (state.version === StateVersion.Legacy) {
+            this.model.containers.replace(
+              inferContainers(
+                this.model.schema,
+                (path) => this.evaluation.readRawNode(path) !== undefined,
+                this.model.rowRegistry.getTrackedCollections().keys(),
+              ),
+              this.tx.frameManager.currentFrame(),
+            );
+          }
           if (rebuild) {
             this.model.visibilityStore.clearTxCache();
             this.compiler.initializeComputedValues();
@@ -532,10 +649,12 @@ export class EngineCommands {
   /** Restores exported row identity inside an importState() transaction, preventing phantom rows. */
   private restoreCollectionRows(
     rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
+    order?: Readonly<Record<string, readonly string[]>>,
   ): void {
     const before = this.model.rowRegistry.cloneRowsMap();
     this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
-    this.model.rowRegistry.restoreRows(this.model.schema, rows);
+    this.model.rowRegistry.restoreRows(this.model.schema, rows, order);
+    this.model.positions.rebuild(this.evaluation.positionChanged);
     if (this.model.rowRegistry.hasSnapshotChanged(before)) {
       this.model.visibilityStore.clearTxCache();
       const rowDeps = Array.from(this.model.indexed.pending).filter((dep) =>
@@ -557,15 +676,11 @@ export class EngineCommands {
         this.tx.transactionCoordinator.stageNode(path, node);
       }
     }
-    for (const [collectionPath, keyMap] of before) {
-      for (const [rowKey, prevIndex] of keyMap) {
-        this.tx.frameManager.recordRowBaseline(collectionPath, rowKey, prevIndex);
-      }
-    }
-    for (const [collectionPath, entries] of Object.entries(this.model.rowRegistry.exportRows())) {
-      const prevMap = before.get(collectionPath);
-      for (const entry of entries) {
-        this.tx.frameManager.recordRowBaseline(collectionPath, entry.key, prevMap?.get(entry.key));
+    for (const [path, rows] of before) this.tx.frameManager.recordRows(path, rows);
+    for (const [path, rows] of this.model.rowRegistry.getTrackedCollections()) {
+      const prior = before.get(path);
+      for (const key of rows.keys()) {
+        if (!prior?.has(key)) this.tx.frameManager.recordNewRow(path, key);
       }
     }
   }

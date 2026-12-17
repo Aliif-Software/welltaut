@@ -30,6 +30,7 @@ export interface SchemaLintResult {
 }
 
 export interface SchemaLintOptions {
+  readonly positionBindings?: boolean;
   readonly registry?: IFunctionRegistryView;
   readonly defaultPrecision?: PrecisionMode;
   readonly allowUnresolvedDependencies?: boolean;
@@ -56,6 +57,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
     parser,
     options?.allowUnresolvedDependencies === true,
     ({ code, path, message }) => issues.push({ severity: 'error', code, path, message }),
+    options?.positionBindings,
   );
   const referenced = new Set<string>();
   const precisionFields = new Map<string, PrecisionField>();

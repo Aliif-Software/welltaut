@@ -29,6 +29,7 @@ export type BatchCallback<Result = unknown> = (
 
 /** Staged reads are valid only during the synchronous projection callback. */
 export interface PreviewView extends ReadonlyEngineView {
+  getPresentationRows(collectionPath: string): readonly CollectionRowEntry[];
   getCollectionRows(collectionPath: string): readonly CollectionRowEntry[];
 }
 
@@ -83,6 +84,8 @@ export interface IWtEngine extends IExecutionEngine {
   getVisibilityError(path: string): Readonly<EvalError> | undefined;
   appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet;
   removeItem(collectionPath: string, index: number): ChangeSet;
+  moveItemByKey?(collectionPath: string, rowKey: string, toPosition: number): ChangeSet;
+  getPresentationRows?(collectionPath: string): readonly CollectionRowEntry[];
   removeItemByKey(collectionPath: string, rowKey: string): ChangeSet;
   getCollectionRows(collectionPath: string): readonly CollectionRowEntry[];
   getCollectionRowKey(collectionPath: string, index: number): string | undefined;

@@ -25,6 +25,7 @@ import {
 import { normalizeToWildcard, type RowScope, rowScopeForPath, rowSegments } from './path';
 import type { BindingChange } from './relative-binding-index';
 import {
+  bindPositions,
   type SchemaAnalysis,
   type AnalyzedExpression,
   type ExpressionBindings,
@@ -90,6 +91,7 @@ export class EngineCompiler {
       | 'clearDecimalEvaluator'
       | 'ensureDecimalEvaluator'
       | 'scheduleField'
+      | 'positionChanged'
       | 'stagePendingDeletion'
       | 'stagePendingValue'
     >,
@@ -158,6 +160,7 @@ export class EngineCompiler {
       this.model.schema,
       compiled.rowScope,
       compiled.rowScope !== undefined && this.model.mayReadRowScope(parseResult.node),
+      this.model.positionBindings,
     );
     if (analyzed) {
       for (const dep of analyzed.dependencies) dependencies.add(dep);
@@ -210,6 +213,18 @@ export class EngineCompiler {
       compiled.visibilityBindings = parsed.bindings;
     }
 
+    if (this.model.positionBindings && field.validations?.length) {
+      for (const { rule } of field.validations) {
+        if (!rule.includes('position')) continue;
+        const parsed = this.model.parser.parse(rule);
+        if (!parsed.ok) continue;
+        compiled.rowScope ??= rowScope ?? rowScopeForPath(path);
+        const bindings = bindPositions(extractDependencies(parsed.node), compiled.rowScope.indices);
+        if (bindings.length)
+          compiled.validationPositions = [...(compiled.validationPositions ?? []), ...bindings];
+      }
+    }
+
     compiled.dependencies = [...dependencies];
     if (compiled.dependencies.length > 0 && analysis?.graph === undefined) {
       this.model.dependencyGraph.register(path, compiled.dependencies);
@@ -218,7 +233,7 @@ export class EngineCompiler {
     this.model.compiledFields.set(path, compiled);
     // A direct template append cannot introduce ad-hoc fields.
     if (this.model.compiled && path.includes('[') && rowScope?.indices.length !== 1)
-      this.model.rowRegistry.trackField(path, this.model.schema);
+      this.model.rowRegistry.trackField(path, this.model.schema, rowScope);
     this.model.indexField(compiled, rowScope);
     if (resolveFieldPrecision(field, this.model.defaultPrecision) === PrecisionMode.Decimal) {
       this.evaluation.ensureDecimalEvaluator();
@@ -351,7 +366,7 @@ export class EngineCompiler {
           previous.needsRowIndex,
         );
         bindingChanged ||= bindings.paths.some((dep, i) => dep !== previous.paths[i]);
-        field[key] = bindings;
+        field[key] = previous.positions ? { ...bindings, positions: previous.positions } : bindings;
         addDependencies(bindings, schema, deps);
       }
       this.model.indexColumns(field);
@@ -399,6 +414,15 @@ export class EngineCompiler {
   }
 
   applyStructuralUndoOp(op: StructuralUndoOp): void {
+    if (op.kind === 'move') {
+      this.model.rowRegistry.order(op.collectionPath)?.move(op.rowKey, op.from);
+      this.model.positions.shift(
+        op.collectionPath,
+        Math.min(op.from, op.to),
+        Math.max(op.from, op.to),
+      );
+      return;
+    }
     if (op.kind === 'fullBackup') {
       this.restoreStateBackup(op.backup);
       return;
@@ -412,8 +436,6 @@ export class EngineCompiler {
     if (op.kind === 'append') {
       for (const path of op.addedPaths) {
         dependencyGraph.unregister(path);
-        const wildcardPath = normalizeToWildcard(path);
-        dependencyGraph.removeWildcardEdge(wildcardPath, path);
         this.model.removeField(path);
         delete schema[path];
         this.model.visibilityStore.deletePathIndexes(path);
@@ -429,6 +451,19 @@ export class EngineCompiler {
       return;
     }
 
+    this.model.rowRegistry.undoRemoveRow(
+      op.collectionPath,
+      op.concreteIndex,
+      op.removedRowKey,
+      op.removedNestedRows,
+      op.removedPosition,
+    );
+    if (!op.grouped && op.removedPosition !== undefined)
+      this.model.positions.shift(
+        op.collectionPath,
+        op.removedPosition,
+        this.model.rowRegistry.getRowCount(op.collectionPath) - 1,
+      );
     // Pass 1 restores all schema entries and static dependency edges before Pass 2 rewires dynamic
     // wildcard edges in both directions and Pass 3 notifies observers with sibling schema entries intact.
     for (const entry of op.removedEntries) {
@@ -459,12 +494,6 @@ export class EngineCompiler {
     if (op.removedEntries.length > 0) {
       this.model.bumpSchemaRevision();
     }
-    this.model.rowRegistry.undoRemoveRow(
-      op.collectionPath,
-      op.concreteIndex,
-      op.removedRowKey,
-      op.removedNestedRows,
-    );
     if (op.removedEntries.length > 0)
       this.rebindImplicitAncestors(
         op.collectionPath,
@@ -476,6 +505,7 @@ export class EngineCompiler {
     command: AppendItemCommand,
     explicitIndex?: number,
     applyDefaults = true,
+    restoreKeys = false,
   ): string[] {
     if (this.tx.frameManager.hasDeletions()) this.model.beginReplacements();
     const schema = this.model.schema;
@@ -509,15 +539,22 @@ export class EngineCompiler {
       (p, f, initializeValue, initialOverride) => {
         rowScope ??= rowScopeForPath(p);
         this.compileField(p, f, initializeValue, initialOverride, undefined, rowScope);
+        if (f.collection)
+          this.model.containers.include(p, this.tx.frameManager.currentFrame(), true);
       },
       (p) => this.evaluation.scheduleField(p),
       nextIndex,
       applyDefaults,
       (materializedIndex) => {
+        // An ordered import will bind every key in one pass, before evaluation.
+        if (restoreKeys) return;
         const addedKey = this.model.rowRegistry.registerRow(command.path, materializedIndex);
         if (addedKey !== undefined) {
           undoOp.didRegisterRow = true;
-          this.tx.frameManager.recordRowBaseline(command.path, addedKey, undefined);
+          this.model.containers.include(command.path, this.tx.frameManager.currentFrame(), true);
+          if (this.model.positionBindings)
+            this.model.positions.attach(command.path, materializedIndex);
+          this.tx.frameManager.recordNewRow(command.path, addedKey);
         }
       },
       this.model.wildcardConcretePaths,
@@ -540,6 +577,7 @@ export class EngineCompiler {
   handleRemoveItem(
     command: RemoveItemCommand,
     onBeforeRemove?: (rowPaths: readonly string[]) => void,
+    grouped = false,
   ): string[] {
     const schema = this.model.schema;
     const compiledFields = this.model.compiledFields;
@@ -582,23 +620,35 @@ export class EngineCompiler {
       this.model.visibilityStore.deletePathIndexes(path);
       this.notifyLifecycleObservers((observer) => observer.onFieldRemoved?.(path));
     }
-    if (removedRowKey !== undefined) {
-      this.tx.frameManager.recordRowBaseline(command.path, removedRowKey, command.index);
-    }
-    for (const nested of removedNestedRows) {
-      for (const [nestedKey, nestedIndex] of nested.rows) {
-        this.tx.frameManager.recordRowBaseline(nested.path, nestedKey, nestedIndex);
-      }
-    }
-    this.model.rowRegistry.unregisterRow(command.path, command.index);
+    this.model.containers.removeRow(
+      `${command.path}[${command.index}].`,
+      removedPaths,
+      this.tx.frameManager.currentFrame(),
+    );
+    const removedPosition = this.model.rowRegistry.unregisterRow(
+      command.path,
+      command.index,
+      this.tx.frameManager.rowBaseline(command.path),
+    );
+    for (const nested of removedNestedRows)
+      this.tx.frameManager.recordRows(nested.path, nested.rows);
     this.tx.frameManager.pushStructuralUndoOp({
       kind: 'remove',
       collectionPath: command.path,
       concreteIndex: command.index,
       removedEntries,
+      removedPosition,
+      grouped,
       removedRowKey,
       removedNestedRows,
     });
+    if (!grouped && removedPosition !== undefined)
+      this.model.positions.shift(
+        command.path,
+        removedPosition,
+        this.model.rowRegistry.getRowCount(command.path) - 1,
+        this.evaluation.positionChanged,
+      );
     this.model.visibilityStore.clearTxCache();
     if (removedPaths.length > 0) {
       this.model.bumpSchemaRevision();

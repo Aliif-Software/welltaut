@@ -22,6 +22,7 @@ interface NullableCompileOptionsInput {
   readonly schemaVersion?: string | undefined;
   readonly schemaRegistry?: Record<string, AuthoringSchema> | undefined;
   readonly allowUnresolvedDependencies?: boolean | undefined;
+  readonly positionBindings?: boolean | undefined;
 }
 
 export function serializeSchemaSignature(
@@ -117,11 +118,12 @@ export function extractCompileOptions(
   options?: NullableCompileOptionsInput,
 ): OwnedCompileOptions | undefined {
   if (!options) return undefined;
-  const { schemaVersion, schemaRegistry, allowUnresolvedDependencies } = options;
+  const { schemaVersion, schemaRegistry, allowUnresolvedDependencies, positionBindings } = options;
   if (
     schemaVersion === undefined &&
     schemaRegistry === undefined &&
-    allowUnresolvedDependencies === undefined
+    allowUnresolvedDependencies === undefined &&
+    positionBindings === undefined
   ) {
     return undefined;
   }
@@ -129,6 +131,7 @@ export function extractCompileOptions(
     ...(schemaVersion !== undefined ? { schemaVersion } : {}),
     ...(schemaRegistry !== undefined ? { schemaRegistry } : {}),
     ...(allowUnresolvedDependencies !== undefined ? { allowUnresolvedDependencies } : {}),
+    ...(positionBindings !== undefined ? { positionBindings } : {}),
   };
 }
 
@@ -148,6 +151,7 @@ export function haveCompileOptionsChanged(
 ): boolean {
   if (prev === next) return false;
   if (prev?.schemaVersion !== next?.schemaVersion) return true;
+  if (prev?.positionBindings !== next?.positionBindings) return true;
   if (prev?.allowUnresolvedDependencies !== next?.allowUnresolvedDependencies) return true;
   return haveSchemaRegistryChanged(prev?.schemaRegistry, next?.schemaRegistry);
 }

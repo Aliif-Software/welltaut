@@ -184,11 +184,27 @@ to restore inputs and row keys without running plugin derivations again. Use
 `attachRestoredPlugins(engine, plugins)` to initialize the new plugins and deliver
 the compiled schema to them.
 
+## Collection ordering preview
+
+On this development branch, `getPresentationRows('items')` returns an immutable
+display list. Use each entry's `key` with `moveItemByKey('items', key, 0)` to
+move it to the front. Its `index` still identifies the field path. Numeric
+`getCollectionRows` and wildcards keep their order. Watch `orderChangedPaths`
+even when the change has no value entries.
+
+Use `{ positionBindings: true }` with both `compile` and `lintSchema` for
+`$position`, `$parent.position` and higher ancestors. Leave it off when
+`$parent.position` should continue to read an ordinary parent field.
+
 ## State Persistence and Migrations
+
+This preview writes V2 snapshots with numeric `rowKeys`, display `order` and
+`presentContainers`. Upgrade V1 readers first. Preserve a separate V1 backup.
+When remapping a saved key, update both the row map and its order permutation.
 
 When upgrading legacy field names, rename literal bracketed keys in the schema and
 snapshot before Decimal conversion or import. For example, `renamePath(state, 'rates[USD].items', 'usdRates.items')`
-moves a collection and its rows to an unused path. Import skips malformed paths.
+moves a collection and its rows to an unused path. V1 skips malformed paths. V2 rejects them.
 
 1. Persist your schema version alongside `engine.exportState()`.
 2. On load, compile the target schema, run `applyMigrations(savedState, targetSchema, targetVersion, steps)` (or the 5-argument overload `applyMigrations(savedState, targetSchema, fromVersion, targetVersion, steps)`) if the saved state came from an older schema version, and call `engine.importState(migrated.state)`.
@@ -198,10 +214,11 @@ moves a collection and its rows to an unused path. Import skips malformed paths.
    If the transform fails after compilation, retry with `history.migrate(correctedPolicy)`.
    The first new edit starts fresh history and can be undone to the recompiled state.
 
-Pass `{ applyDefaults: false }` to `importState()` when missing input values should stay absent.
+V1 applies defaults to missing inputs. V2 keeps them absent. Pass `applyDefaults`
+to `importState()` to override the default for either format.
 
 `EngineHistory` restores runtime `PATCH_METADATA` changes, including added fields and the rules
-and validators on a deleted row. These declarations live in memory. Version 1 exports contain
+and validators on a deleted row. These declarations live in memory. Both file formats contain
 only state, so compile the same field definitions when loading a snapshot in a fresh engine.
 Transforming history across schema versions discards the old definitions.
 
