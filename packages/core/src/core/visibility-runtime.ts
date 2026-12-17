@@ -1,5 +1,5 @@
 import { ErrorCode } from '../constants';
-import { wildcardPatternToRegex } from '../graph/dependency-graph';
+import { wildcardMatcher } from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
 import {
@@ -11,6 +11,7 @@ import {
 } from './model';
 import {
   wildcardColumn,
+  selectedWildcard,
   type RowScope,
   rowScopeForPath,
   type RowSegment,
@@ -69,6 +70,7 @@ export function buildScopedEvaluationContextForPath(params: {
   readonly bindings: ExpressionBindings;
   readonly positions?: PositionReaders;
   readonly schema: Readonly<WtSchema>;
+  readonly hasCustomRegistry: boolean;
   readonly wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>;
   readonly getRowKeys: (collectionPattern: string) => string[];
   readonly readNode: (concretePath: string) => ValueNode | undefined;
@@ -101,7 +103,7 @@ export function buildScopedEvaluationContextForPath(params: {
       const concretePaths = wildcardConcretePaths.get(normalizedWildcard);
       if (concretePaths) {
         const matcher =
-          normalizedWildcard === resolvedWildcard ? null : wildcardPatternToRegex(resolvedWildcard);
+          normalizedWildcard === resolvedWildcard ? null : wildcardMatcher(resolvedWildcard);
         const parentMatch =
           resolvedWildcard !== rawDep ? rawDep.match(/^(\$parent\d*\.)(.+)$/) : null;
         let aliasPrefix: string | null = null;
@@ -121,17 +123,25 @@ export function buildScopedEvaluationContextForPath(params: {
           stripPrefix = `${itemPrefix}.`;
           aliasPrefix = '';
         }
+        // Custom lazy evaluators can provide their own scope. Keep those on
+        // the same explicit matching path as standalone evaluation.
+        const selected: string[] | undefined =
+          !params.hasCustomRegistry && bindings.names.length === 1 && resolvedWildcard === rawDep
+            ? []
+            : undefined;
         for (const concretePath of concretePaths) {
-          if (matcher !== null && !matcher.test(concretePath)) continue;
+          if (matcher !== null && !matcher(concretePath)) continue;
           const node = readNode(concretePath);
           if (node !== undefined) {
             if (aliasPrefix !== null && concretePath.startsWith(stripPrefix)) {
               context[`${aliasPrefix}${concretePath.slice(stripPrefix.length)}`] = node;
             } else {
               context[concretePath] = node;
+              selected?.push(concretePath);
             }
           }
         }
+        if (selected) selectedWildcard.set(context, { name: rawDep, paths: selected });
       }
       continue;
     }

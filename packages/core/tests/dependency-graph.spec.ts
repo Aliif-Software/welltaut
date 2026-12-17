@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   DependencyGraph,
   extractDependencies,
-  wildcardPatternToRegex,
+  wildcardMatcher,
 } from '../src/graph/dependency-graph';
 import { Parser } from '../src/parser/parser';
 
@@ -356,15 +356,25 @@ describe('extractDependencies', () => {
   });
 
   it('matches canonical indices in trailing and nested wildcard patterns while rejecting padded indices', () => {
-    const trailing = wildcardPatternToRegex('groups[0].items[*]');
-    expect(trailing.test('groups[0].items[0]')).toBe(true);
-    expect(trailing.test('groups[0].items[2]')).toBe(true);
-    expect(trailing.test('groups[0].items[02]')).toBe(false);
-    expect(trailing.test('groups[1].items[2]')).toBe(false);
+    const special = wildcardMatcher('x+(a)[*].literal?$');
+    expect(special('x+(a)[9].literal?$')).toBe(true);
+    expect(special('xa[9].literal')).toBe(false);
+    const trailing = wildcardMatcher('groups[0].items[*]');
+    expect(trailing('groups[0].items[0]')).toBe(true);
+    expect(trailing('groups[0].items[2]')).toBe(true);
+    expect(trailing('groups[0].items[02]')).toBe(false);
+    expect(trailing('groups[1].items[2]')).toBe(false);
 
-    const nested = wildcardPatternToRegex('groups[*].items[*].price');
-    expect(nested.test('groups[0].items[12].price')).toBe(true);
-    expect(nested.test('groups[01].items[12].price')).toBe(false);
-    expect(nested.test('groups[0].items[02].price')).toBe(false);
+    const nested = wildcardMatcher('groups[*].items[*].price');
+    expect(nested('groups[0].items[12].price')).toBe(true);
+    expect(nested('groups[01].items[12].price')).toBe(false);
+    expect(nested('groups[0].items[02].price')).toBe(false);
+    for (const invalid of ['', '-1', '1e2', '٣', '01', '2\n', '2.1', '1][2']) {
+      expect(nested(`groups[0].items[${invalid}].price`)).toBe(false);
+    }
+    expect(nested('groups[2].items[3].price\n')).toBe(false);
+    expect(nested('groups[2].items[3')).toBe(false);
+    expect(wildcardMatcher('[*][*]')('[0][27]')).toBe(true);
+    expect(wildcardMatcher('x.+')('x+y')).toBe(false);
   });
 });

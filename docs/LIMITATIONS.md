@@ -34,6 +34,30 @@ saved data from 0.1.
 - **No Wall-Clock Subscriptions:** `TODAY()` does not react to midnight rollovers. Bind an explicit date input (such as `effectiveDate`) for reactive updates, and use `lintSchema()` to flag impure calls.
 - **Async Validation Timeout:** `AsyncValidationService` defaults `timeoutMs` to `EngineLimit.AsyncValidationTimeoutMs` (`5000`) once debounce elapses (`0` disables timeout). Timed-out validators abort `AbortSignal`, resolve `getValidationSummary()` with `valid: false` / `ready: false` (`'Async validation timed out'`), and discard late completions.
 
+### Bounded patterns in the 0.3 preview
+
+`MATCH` and `testPattern` search UTF-16 units. A single dot skips line
+terminators and cannot consume a surrogate pair. Use absolute anchors
+for a whole value. There are no flags, lookarounds, named groups,
+backreferences, Unicode properties or lazy or possessive quantifiers.
+Invalid literals fail compilation or metadata patching, including in
+dead branches and empty row templates. See the [syntax table](../API.md#syntax)
+and [M4 migration guide](./MIGRATION-0.3.md#m4-audit-patterns).
+
+| Limit | Maximum |
+| --- | --- |
+| Source length, group depth, finite repeat count | 200 UTF-16 units, 16, 100 |
+| Expanded nodes, instructions, intervals per class | 1,024, 512, 256 |
+| Encoded program and transient typed arrays | 32 KiB and 128 KiB |
+| Subject length and work | 16,384 UTF-16 units and 1,048,576 work units |
+| Encoded cache per engine, including speculative records | 128 entries and 512 KiB |
+
+A valid pattern can still fail with `input` or `steps`. Handle a failed
+`EvalResult` before reading its boolean. The work and workspace budgets
+apply per invocation. Hosts must independently restrict rule evaluations,
+rows and requests when running untrusted rules. No aggregate transaction
+or HTTP request budget is implied.
+
 ## State Export, Import, and History
 
 - Rename literal bracketed keys in old schemas and saved snapshots before importing or

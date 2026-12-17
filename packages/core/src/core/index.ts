@@ -1,6 +1,10 @@
 // Core types and interfaces
 export * from './model';
 
+export type { PatternProblem, PatternCheck } from './pattern-limits';
+export { checkPattern } from './pattern-parser';
+export { testPattern } from './pattern-engine';
+
 // Core implementations
 export { InMemoryBlackboard } from './blackboard';
 export { TransactionCoordinator } from './transaction';

@@ -57,6 +57,40 @@ function checkErrorBranding(core, other) {
   }
 }
 
+function checkPatterns(core, api) {
+  const assert = require('node:assert/strict');
+  const registry = api.FunctionRegistry.createWithBuiltins();
+  const match = registry.get(api.FunctionName.Match);
+  registry.register({ ...match, name: 'RX' });
+  const engine = new core.WtEngine({ registry });
+  const original = globalThis.RegExp;
+  let calls = 0;
+  function reject() {
+    calls++;
+    throw new Error('Unexpected native RegExp while matching');
+  }
+  try {
+    globalThis.RegExp = new Proxy(original, { apply: reject, construct: reject });
+    assert.deepEqual(api.checkPattern('['), { ok: false, reason: 'syntax', offset: 1 });
+    assert.deepEqual(api.testPattern('aa', 'a*a+'), { ok: true, value: true });
+    assert.deepEqual(match.evaluate(['aa', '(a|aa)+b']), { ok: true, value: false });
+    assert.equal(api.testPattern('a'.repeat(16385), '').error.patternProblem, 'input');
+    const schema = { result: { rule: "true || RX('a', '(?=a)')" } };
+    const lint = core.lintSchema(schema, { registry });
+    assert(lint.issues.some(issue => issue.code === api.SchemaLintCode.PatternInvalid));
+    assert.throws(() => engine.compile(schema), error =>
+      error.code === api.ErrorCode.CompileInvalidSyntax && error.details.reason === 'unsupported');
+    engine.compile({ p: { value: '[' }, result: { rule: "RX('aa', p)" } });
+    assert.equal(engine.exportState().errors.result.patternProblem, 'syntax');
+    engine.dispatch({ type: api.CommandType.SetValue, path: 'p', payload: '(a?)*b' });
+    assert.equal(engine.exportState().values.result, false);
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.RegExp = original;
+    engine.destroy();
+  }
+}
+
 function checkStructured(core, api) {
   const assert = require('node:assert/strict');
   const engine = new core.WtEngine();
@@ -116,6 +150,7 @@ function checkOrder(core, adapter) {
 }
 
 function checkAdapter(core, adapter) {
+  checkPatterns(core, core);
   checkStructured(core, core);
   checkOrder(core, adapter);
   const schema = { amount: { value: 1, validations: [{ rule: 'positive', message: 'Positive' }] } };
@@ -196,6 +231,8 @@ const consumerEsmSmokeScript = [
   '',
   'const require = createRequire(import.meta.url);',
   adapterSmokeScript,
+  "checkPatterns(coreEsm, require('welltaut'));",
+  "checkPatterns(require('@welltaut/core'), unscopedEsm);",
   "checkStructured(coreEsm, require('welltaut'));",
   "checkStructured(require('@welltaut/core'), unscopedEsm);",
   'checkAdapter(coreEsm, adapterEsm);',
@@ -488,6 +525,24 @@ export function domain(engine: WtEngine, options: umbrella.StructuredImportOptio
 }
 `;
 
+const patternConsumer = `
+import { checkPattern, testPattern, type PatternProblem, type PatternCheck,
+  type EvalError, type EvalResult } from '@welltaut/core';
+type PatternContracts = [
+  Check<Equal<PatternProblem, 'syntax' | 'unsupported' | 'length' | 'depth' | 'repeat'
+    | 'expansion' | 'states' | 'input' | 'steps' | 'storage'>>,
+  Check<Equal<PatternCheck, {readonly ok: true} |
+    {readonly ok: false; readonly reason: PatternProblem; readonly offset: number}>>,
+  Check<Equal<typeof checkPattern, (pattern: string) => PatternCheck>>,
+  Check<Equal<typeof testPattern, (input: string, pattern: string) => EvalResult<boolean>>>,
+  Check<Equal<Pick<EvalError, 'patternProblem'>, {patternProblem?: PatternProblem}>>,
+  Check<Equal<umbrella.PatternProblem, PatternProblem>>,
+  Check<Equal<umbrella.PatternCheck, PatternCheck>>,
+  Check<Equal<typeof umbrella.checkPattern, typeof checkPattern>>,
+  Check<Equal<typeof umbrella.testPattern, typeof testPattern>>
+];
+`;
+
 const consumerTsSource = [
   'import {',
   '  CommandOrigin,',
@@ -517,6 +572,7 @@ const consumerTsSource = [
   'const engine = new UnscopedWtEngine();',
   orderedConsumer,
   structuredConsumer,
+  patternConsumer,
   'const validation = new WtValidation(engine);',
   'const publicEngine: IWtEngine = engine;',
   "export const projectedRows = engine.withPreview([], (view) => view.getCollectionRows('items'));",
@@ -625,6 +681,12 @@ function checkIsolatedConsumerInstall(packed) {
       // Package builds exclude sources and disable declaration maps in both formats.
       for (const file of fs.readdirSync(installedPath, { recursive: true })) {
         if (/^node_modules[\\/]/.test(file)) continue;
+        if (name === '@welltaut/core' && /\.[cm]?js$/.test(file)) {
+          const code = fs.readFileSync(path.join(installedPath, file), 'utf8');
+          if (/\bRegExp\s*\(/.test(code)) {
+            throw new Error(`[verify-pack] Unexpected RegExp constructor in ${file}`);
+          }
+        }
         if (/\.d\.[cm]?ts\.map$/.test(file)) {
           throw new Error(`[verify-pack] ${name} ships an unexpected declaration map: ${file}`);
         }

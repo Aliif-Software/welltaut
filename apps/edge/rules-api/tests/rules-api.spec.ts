@@ -499,6 +499,19 @@ describe('Cloudflare Workers Hono rules API', () => {
     expect(splitBody.values['items[0].description']).toBe('Café \u{1F4C4}');
   });
 
+  it('bundles Core for workers without a runtime regular expression constructor', async () => {
+    // The HTTP router generates its own route expressions. Inspect just Core.
+    const bundle = await rolldown({ input: CORE_ENTRY_PATH, platform: 'neutral' });
+    try {
+      const { output } = await bundle.generate({ format: 'esm' });
+      const chunks = output.filter((item) => item.type === 'chunk');
+      expect(chunks.some((chunk) => chunk.exports.includes('testPattern'))).toBe(true);
+      for (const chunk of chunks) expect(/\bRegExp\s*\(/.test(chunk.code)).toBe(false);
+    } finally {
+      await bundle.close();
+    }
+  });
+
   it('bundles as a platform-neutral ESM Worker with zero node:* imports and zero DOM globals', async () => {
     expect('window' in globalThis).toBe(false);
     expect('document' in globalThis).toBe(false);

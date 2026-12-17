@@ -4,6 +4,7 @@ import { CommandOrigin, CommandType, ErrorCode } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
 import { HiddenValueBehavior, PrecisionMode, type WtSchema } from '../src/core/model';
+import { FunctionRegistry } from '../src/core/registry';
 import type { DependencyGraph } from '../src/graph/dependency-graph';
 import { WtValidation } from '../src/validation/wt-validation';
 
@@ -16,6 +17,82 @@ function getDependencyGraph(engine: WtEngine): DependencyGraph {
 }
 
 describe('nested collections', () => {
+  it.each([false, true])(
+    'preserves wildcard columns in sparse, mixed and relative scopes with a supplied registry %s',
+    (supplied) => {
+      const engine = new WtEngine(
+        supplied ? { registry: FunctionRegistry.createWithBuiltins() } : {},
+      );
+      engine.compile({
+        groups: {
+          collection: {
+            itemSchema: {
+              items: { collection: { itemSchema: { amount: {}, extra: { value: 1 } } } },
+              relative: { rule: 'SUM(items[*].amount)' },
+            },
+          },
+        },
+        all: { rule: 'groups[*].items[*].amount' },
+        mixed: { rule: 'SUM(groups[*].items[*].amount) + SUM(groups[*].items[*].extra)' },
+        partial: { rule: 'groups[*].items[2].amount' },
+        repeated: { rule: 'SUM(groups[*].items[*].amount) + COUNT(groups[*].items[*].amount)' },
+      });
+      engine.importState({
+        version: 1,
+        values: {
+          'groups[3].items[10].amount': 10,
+          'groups[3].items[2].amount': 2,
+          'groups[8].items[2].amount': 30,
+        },
+        errors: {},
+        rowKeys: {
+          groups: [
+            { key: 'g', index: 3 },
+            { key: 'h', index: 8 },
+          ],
+          'groups[3].items': [
+            { key: 'a', index: 2 },
+            { key: 'b', index: 10 },
+          ],
+          'groups[8].items': [
+            { key: 'c', index: 2 },
+            { key: 'd', index: 4 },
+          ],
+        },
+      });
+      const expected = {
+        all: [2, 10, 30],
+        partial: [2, 30],
+        mixed: 46,
+        repeated: 45,
+        'groups[3].relative': 12,
+        'groups[8].relative': 30,
+      };
+      expect(engine.exportState().values).toMatchObject(expected);
+      engine.moveItemByKey('groups', 'h', 0);
+      expect(engine.exportState().values).toMatchObject(expected);
+      const edit = {
+        type: CommandType.SetValue,
+        path: 'groups[8].items[4].amount',
+        payload: 7,
+      } as const;
+      engine.withPreview([edit], (view) => {
+        expect(view.explain('all').value).toEqual([2, 10, 30, 7]);
+        expect(view.explain('partial').value).toEqual([2, 30]);
+        expect(view.explain('mixed').value).toBe(53);
+      });
+      expect(engine.exportState().values).toMatchObject(expected);
+      engine.dispatch(edit);
+      expect(engine.exportState().values).toMatchObject({
+        all: [2, 10, 30, 7],
+        partial: [2, 30],
+        mixed: 53,
+        repeated: 53,
+      });
+      engine.destroy();
+    },
+  );
+
   it('rejects a cycle through a relative aggregate and a concrete nested price before append', () => {
     const itemSchema = {
       items: { collection: { itemSchema: { price: { value: 1 } } } },

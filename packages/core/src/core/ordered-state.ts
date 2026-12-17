@@ -6,6 +6,7 @@ import { WtProtocolError } from './errors';
 import { isPlainRecord, isValidEngineValue } from './field-guards';
 import type { EngineStateV2, WtField, WtSchema } from './model';
 import { hasForbiddenProtoSegment, parseSnapshotRows } from './path';
+import { patternProblems } from './pattern-limits';
 import { importedRowKeySequence, schemaRowIndices } from './state-io';
 
 type Reason = 'stateOrder' | 'statePresence';
@@ -186,7 +187,9 @@ export function validateOrderedState(
       Object.hasOwn(state.values, path) ||
       !record(error) ||
       typeof error.code !== 'string' ||
-      typeof error.message !== 'string'
+      typeof error.message !== 'string' ||
+      (Object.hasOwn(error, 'patternProblem') &&
+        !patternProblems.some((reason) => reason === error.patternProblem))
     )
       reject('stateOrder', path);
   }

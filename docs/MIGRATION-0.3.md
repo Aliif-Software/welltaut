@@ -193,3 +193,50 @@ explicit empty groups.
 
 See [Ordering a collection](../API.md#ordering-a-collection) and
 [the presence rules](../DESIGN.md#state-v2-and-container-presence).
+
+## M4. Audit patterns
+
+Run `lintSchema` with the same function registry as the engine. Check
+stored and generated patterns with `checkPattern`. Audit calculation,
+visibility and validation expressions, including templates with no rows,
+patches and schemas saved for replay. Test real subjects as well. A
+source can compile and still exceed the runtime budget.
+
+| Existing pattern or use | 0.3 behavior | Migration |
+| --- | --- | --- |
+| `^[A-Z][A-Z0-9]*-[A-Z0-9]+$` | Continues to accept `HW-01`. | Keep both anchors for a complete SKU. |
+| `^-?(0\|[1-9][0-9]*)(\.[0-9]+)?$` | Continues to accept `10.50` and reject `01`. | Preserve the escaped decimal point. |
+| `^.$` on a surrogate pair | Still false. A lone surrogate can match. | Count UTF-16 units. |
+| `a*a+`, `(a\|aa)+b` | Former overlap rejections now have bounded boolean results. | Review code that expected an error. |
+| `a(?=b)`, `(?<=a)b` | Lookaround is unsupported. | For these two boolean searches use `ab`. Review other assertions individually. |
+| `(?<part>a)`, `a+?` | Named groups and lazy repetition are unsupported. | Use `(a)` and `a+` for these boolean cases. |
+| `[]`, `[^]`, `\0`, stray `{` | Empty classes and stray braces are syntax errors. The zero escape is unsupported. | Use `[\s\S]` for any unit, `\x00` for NUL and `\{` for a literal brace. |
+| `MATCH(text, '[')` | Invalid string literals fail even in dead branches. | Handle `COMPILE_INVALID_SYNTAX` on compile, patch and schema restore. Inspect `details.reason` and `details.offset`. |
+| `MATCH(text, source)` with `source` equal to `[` | The dynamic call reports `EVAL_INVALID_ARGUMENT` and `patternProblem` equal to `syntax`. | Keep failures distinct from a successful false result. |
+| Subject longer than 16,384 units | Even an empty pattern fails with `input`. | Validate size before evaluation. Truncation can change a match. |
+
+```ts
+import { checkPattern, testPattern } from '@welltaut/core';
+
+function checkCode(text: string, source: string) {
+  const check = checkPattern(source);
+  if (!check.ok) return { problem: check.reason, offset: check.offset };
+  const result = testPattern(text, source);
+  if (!result.ok) return { problem: result.error.patternProblem ?? result.error.code };
+  return { matched: result.value };
+}
+```
+
+Add `PATTERN_INVALID` and `PATTERN_LIMIT` to exhaustive lint handlers.
+Keep `patternProblem` when copying errors or persisting V2 state. Update
+subscribers that compare diagnostics. A failing visibility expression
+hides its field. A failing validation expression reports an error even
+if its ordinary failed predicate would be a warning.
+
+Review the [full syntax and resource table](../API.md#bounded-patterns).
+Source length stays at 200 UTF-16 units and finite counts at 100. Check
+group depth 16, expansion 1,024, instructions 512, merged class intervals
+256 and encoded program size 32 KiB. Each invocation allows 1,048,576
+work units and 128 KiB of transient typed arrays. Each engine owns up to
+128 cache entries in 512 KiB. Limit total rule evaluations, collection
+rows and request volume independently.

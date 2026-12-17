@@ -92,6 +92,8 @@ export const SchemaLintCode = {
   CycleDetected: 'CYCLE_DETECTED',
   UnusedComputed: 'UNUSED_COMPUTED',
   EmptyRule: 'EMPTY_RULE',
+  PatternInvalid: 'PATTERN_INVALID',
+  PatternLimit: 'PATTERN_LIMIT',
   InvalidRuleSyntax: 'INVALID_RULE_SYNTAX',
   UndefinedDependency: 'UNDEFINED_DEPENDENCY',
   EmptyVisibility: 'EMPTY_VISIBILITY',

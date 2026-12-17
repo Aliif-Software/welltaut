@@ -8,7 +8,7 @@ import {
   trailingCollection,
   splitCollectionRow,
   ROW_WILDCARD,
-  wildcardPatternToRegex,
+  wildcardMatcher,
 } from '../src/core/path';
 import {
   bindExpression,
@@ -35,8 +35,8 @@ export function referencePrecision(engine: WtEngine, defaultPrecision?: Precisio
       seen.add(path);
       const wildcard = path.includes(ROW_WILDCARD);
       if (wildcard) {
-        const matcher = wildcardPatternToRegex(path);
-        const members = Object.keys(schema).filter((key) => matcher.test(key));
+        const matcher = wildcardMatcher(path);
+        const members = Object.keys(schema).filter(matcher);
         if (members.length) return members.some(decimal);
       }
       const concrete = Object.hasOwn(schema, path);

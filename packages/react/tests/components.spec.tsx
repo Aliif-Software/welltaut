@@ -6,6 +6,7 @@ import {
   CommandOrigin,
   CommandType,
   WtEngine,
+  testPattern,
   WtValidation,
   EngineHistory,
   ErrorCode,
@@ -29,6 +30,37 @@ import { useWtField } from '../src/use-wt-field';
 import { useWtValidationStatus } from '../src/use-wt-validation-status';
 
 afterEach(cleanup);
+
+it('refreshes a bare field when only its pattern diagnostic changes', () => {
+  const engine = new WtEngine();
+  engine.registerFunction('CHECK_CODE', { kind: ArityKind.Exact, count: 1 }, ([source]) => {
+    const result = testPattern('a', String(source));
+    return result.ok ? result : { ok: false, error: { ...result.error, message: 'Invalid code' } };
+  });
+  engine.compile({
+    source: { value: '[' },
+    field: {
+      value: 5,
+      visibility: { rule: 'CHECK_CODE(source)', onHide: HiddenValueBehavior.Preserve },
+    },
+  });
+  function Probe() {
+    const field = useWtField(engine, 'field');
+    return <output>{field.evaluationError?.patternProblem ?? 'clear'}</output>;
+  }
+  const { unmount } = render(<Probe />);
+  expect(screen.getByText('syntax')).toBeTruthy();
+  act(() => {
+    engine.dispatch({ type: CommandType.SetValue, path: 'source', payload: '(?=a)' });
+  });
+  expect(screen.getByText('unsupported')).toBeTruthy();
+  act(() => {
+    engine.dispatch({ type: CommandType.SetValue, path: 'source', payload: 'a' });
+  });
+  expect(screen.getByText('clear')).toBeTruthy();
+  unmount();
+  engine.destroy();
+});
 
 it('updates a bare React field when a visibility diagnostic changes', () => {
   const engine = new WtEngine();

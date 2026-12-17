@@ -49,6 +49,14 @@ order and discards their keys and slots. Use `exportState()` for a saved
 session. Watch `presenceChangedPaths` to distinguish a missing container
 from an empty one.
 
+## Pattern preview
+
+Check a pattern with `checkPattern(source)` and search with
+`testPattern(text, source)`. Both use the same [bounded language](./API.md#bounded-patterns)
+as `MATCH`. Invalid literal patterns now fail compilation or metadata
+patching. Review [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns)
+before upgrading saved expressions.
+
 ## Packages
 
 | Package | Description |
@@ -456,17 +464,57 @@ type FunctionDefinition =
   Runtime index bindings never contribute schema dependencies or Decimal precision.
 - `cloneValue()` normalizes negative zero recursively. The evaluator copies custom function
   arrays before initial compilation can write them directly to the blackboard.
-- `MATCH` checks the first and last reachable variable atoms, including optional atoms,
-  for overlap using flagless JavaScript regular expression semantics over UTF-16 code units.
-  Each branch allows three variable repetitions with a maximum above one. Alternatives add
-  possible paths, sequential groups multiply them and an optional group adds a skip path.
-  An optional group with no inner repeats participates in the overlap check as a single
-  parsed atom when possible. A multi-atom optional group preserves its literal
-  separators and counts its skip path once.
-  A branch with more than 256 combinations fails even inside a lookaround. A 256-entry FIFO
-  cache reuses the compiled expression or rejection without rescanning the alphabet.
+- In the 0.3 preview, `MATCH` and the two root helpers use the
+  [bounded pattern language](./API.md#bounded-patterns). Resolve the built-in
+  evaluator by identity. Check literal second arguments in every expression
+  at compile, lint, patch and restore time, including dead branches and
+  dormant templates. Preserve `patternProblem` when comparing, copying,
+  publishing and restoring diagnostics.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
 - Schema lint rejects visibility and value feedback cycles in addition to `field.rule` cycles.
+
+#### Bounded pattern execution
+
+Parse at most 200 UTF-16 units with an explicit stack of at most 16 groups.
+Accumulate each finite count only up to the first value over 100. Size
+the tree from its leaves before emitting any repetition. Count atoms,
+empty jumps, group wrappers, concatenations, choices, repeat copies and
+split nodes. A zero count emits one empty jump. Reject more than 1,024
+expanded nodes or 512 instructions including accept.
+
+The compiler emits Thompson instructions backwards into a typed array.
+A continuation identifies the next instruction. Only loop splits need
+a later fixup. Store one sorted, merged table per class site, with at
+most 256 intervals. Four 16-bit words encode the header and four encode
+each instruction. Each interval uses two words. The program limit is
+32 KiB. Sorting and emission take `O(p log(p + 1) + e)` work for source
+length `p` and expansion size `e`.
+
+For `n` input units and `s` instructions, inject one start into the current
+frontier at each of `n + 1` boundaries, including the end. Mark before
+enqueueing. A state can enter each boundary once, even through nullable
+cycles. The two queues and two generation tables use `8(s + 1)` bytes.
+The largest generation is 16,385. The input limit is 16,384 UTF-16 units.
+
+Charge before each operation. Each boundary costs one reset and one
+injection. A visit costs one, plus at most two epsilon edges. An assertion
+costs one test and at most one edge after its visit. A consuming visit
+costs at most 12 units including the visit, one test, nine interval
+comparisons and one edge. Every edge includes its generation probe, even
+when the destination is a duplicate. Thus `2 + 12s <= 1 + 13s` for
+`s >= 1`. Refuse the next unit after 1,048,576. That budget and the
+128 KiB transient typed array ceiling apply per invocation. Hosts must
+limit total rule evaluations, rows and requests.
+
+The engine owns a FIFO arena allocated on first insertion. A record contains
+its length, source length, rejection identifier, offset, UTF-16 key and
+optional program. Committed and speculative records share 128 slots and
+512 KiB. Reserve one slot and space for a maximum record on commit. A
+full speculative suffix skips further inserts. Each savepoint stores
+only its start index. A successful nested frame keeps its suffix for
+the parent. Aborts, previews and recompilation discard it. Eviction waits
+for outer commit. Destroy releases the arena. Registry sharing never
+shares cache ownership. Standalone helpers run uncached.
 
 ### 4.4 Plugins: read only observers and explicit derivations
 
@@ -2237,6 +2285,7 @@ edits in that frame share it. Separate transactions and nested frames take their
 ```typescript
 interface EvalError {
   code: ErrorCode;
+  patternProblem?: PatternProblem;
   message: string;
   path?: string;
   dependencyPath?: string;
@@ -2387,15 +2436,6 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 | `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
 | `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
 
-- `MATCH` returns `EVAL_INVALID_ARGUMENT` for patterns over 200 characters, brace bounds over 100,
-  backreferences, quantified lookarounds and repeated groups containing quantifiers or alternatives.
-  Each branch allows up to three variable repetitions with a maximum above one and up to
-  256 combinations of optional atoms or groups and grouped alternatives, including lookarounds.
-  Adjacent variable atoms, including `?` and `{0,1}`, must be disjoint even across nullable
-  separators. Grouping an optional atom keeps this check. Patterns such as `a+b?a+`,
-  `(a)?a+` and `a+(a)?` are rejected. Optional prefixes and suffixes such as
-  `^(pre)?\w+$` and `^\d+(px)?$` are allowed and count toward the combination limit.
-  The module caches up to 256 compiled expressions or rejections. See [the matching limits](SECURITY.md).
 - Standard numbers use positive zero in defaults, writes, imports and calculations, including
   nested array elements. JSON round trips preserve that sign.
 - Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`.
@@ -2432,6 +2472,108 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - `CONTAINS(haystack, needle)` supports `(string, string)` substring checks and `(array, value)` membership. A string haystack with a non-string needle fails with `EVAL_TYPE_MISMATCH`.
 
 ---
+
+### Bounded patterns
+
+In the unreleased 0.3 preview, `MATCH(input, pattern)`, `checkPattern` and
+`testPattern` share one pattern language. The helpers are available from
+`@welltaut/core` and `welltaut`. Both run without a registry or engine.
+
+```ts
+import { checkPattern, testPattern } from '@welltaut/core';
+
+const sku = '^[A-Z][A-Z0-9]*-[A-Z0-9]+$';
+checkPattern(sku);                 // { ok: true }
+testPattern('HW-01', sku);         // { ok: true, value: true }
+testPattern('hw-01', sku);         // { ok: true, value: false }
+checkPattern('a(?=b)');            // { ok: false, reason: 'unsupported', offset: 1 }
+const price = String.raw`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`;
+testPattern('10.50', price);       // { ok: true, value: true }
+```
+
+```ts
+type PatternProblem =
+  | 'syntax' | 'unsupported' | 'length' | 'depth' | 'repeat'
+  | 'expansion' | 'states' | 'input' | 'steps' | 'storage';
+
+type PatternCheck =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: PatternProblem; readonly offset: number };
+
+declare function checkPattern(pattern: string): PatternCheck;
+declare function testPattern(input: string, pattern: string): EvalResult<boolean>;
+```
+
+`checkPattern` parses and sizes the source without running a search.
+A nonstring JavaScript argument returns `syntax` at offset zero.
+`MATCH` and `testPattern` require two strings. A wrong type gives
+`EVAL_TYPE_MISMATCH`. A successful search returns a boolean. An invalid
+dynamic pattern or a resource limit gives `EVAL_INVALID_ARGUMENT` with
+`EvalError.patternProblem`. Negating that expression propagates the error.
+Validation expressions report the code and include the problem in their
+message. Visibility fails closed and retains the diagnostic.
+
+#### Syntax
+
+The table describes the actual pattern string after any outer string
+literal has been decoded. Escape backslashes at each surrounding string
+layer. A slash is a literal. There are no delimiters, flags, captures,
+case folding or normalization.
+
+| Construct | Meaning |
+| --- | --- |
+| Search | Find any matching substring. An empty pattern matches every allowed input. Use `^` and `$` for absolute start and end. |
+| Text | One literal per UTF-16 code unit, including lone surrogates. A surrogate pair takes two units. Dot excludes LF, CR, U+2028 and U+2029. |
+| Grouping | `(...)` and `(?:...)` group expressions. Concatenation binds more tightly than alternation (`\|`). Empty groups and empty branches match the empty string. |
+| Escaped literals | A backslash escapes `^`, `$`, `\`, `.`, `*`, `+`, `?`, `(`, `)`, `[`, `]`, `{`, `}`, `\|` or `/`. Inside a class it also escapes `-`. |
+| Controls | `\n`, `\r`, `\t`, `\f`, `\v`. Use exactly two hex digits in `\xHH` or four in `\uHHHH`. |
+| Shorthands | `\d` matches ASCII digits. `\w` adds ASCII letters and underscore. `\s` matches the whitespace below. `\D`, `\W` and `\S` are their complements. |
+| Classes | A nonempty union such as `[A-Z0-9_]`. Leading `^` negates it. Ranges are inclusive and ascending with single-unit endpoints. Escape literal brackets. Put a literal hyphen first or last, or escape it. |
+| Repetition | Apply `?`, `*`, `+`, `{m}`, `{m,}` or `{m,n}` to one atom or group. Use unsigned ASCII digits without leading zeros except `0`. Require `m <= n`. Greedy repetition accepts nullable bodies. |
+| `syntax` | Malformed escapes, empty classes (`[]` and `[^]`), missing or stray delimiters, reversed ranges or bounds, stray braces, quantified anchors and successive quantifiers such as `a**`. |
+| `unsupported` | Lookaround, named groups, inline flags, lazy or possessive modifiers, backreferences, `\0`, octal or identity escapes, word boundaries, Unicode properties, `\u{...}`, nested classes, class operators `&&` and `--`, and shorthand range endpoints. |
+
+Whitespace comprises U+0009 through U+000D, U+0020, U+00A0, U+1680,
+U+2000 through U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF.
+
+#### Limits and diagnostics
+
+| Resource | Inclusive maximum | Problem |
+| --- | ---: | --- |
+| Pattern source | 200 UTF-16 units | `length` |
+| Group depth | 16 | `depth` |
+| Each finite repeat bound | 100 | `repeat` |
+| Expanded syntax nodes | 1,024 | `expansion` |
+| Instructions including accept | 512 | `states` |
+| Merged intervals per class | 256 | `storage` |
+| Encoded program including tables | 32 KiB | `storage` |
+| Transient typed array workspace | 128 KiB | `storage` |
+| Input, including an empty-pattern search | 16,384 UTF-16 units | `input` |
+| Execution work | 1,048,576 units | `steps` |
+| Engine FIFO including staged writes | 128 entries and 512 KiB encoded | Evict on commit or skip caching |
+
+Offsets start at zero in the decoded pattern and count UTF-16 units.
+Syntax and unsupported constructs identify the offending token, or the
+source length at unexpected end. Excess source length reports 200.
+Depth points at the excess opening parenthesis. Repeat points at the
+opening brace. Expansion, instruction and storage failures point at the
+contributing token, class or quantifier. Input and step limits occur
+only at runtime and have no source location.
+
+A string literal in the second argument to the resolved built-in matcher
+is checked during compilation, `PatchMetadata` and schema restoration.
+This includes aliases, dead branches, visibility, validation and nested
+templates with no rows. `COMPILE_INVALID_SYNTAX` includes `path`, `reason`
+and `offset` in `details`. `lintSchema` reports `PATTERN_INVALID` for
+`syntax` or `unsupported` and `PATTERN_LIMIT` for static resource limits.
+Supply the same registry to lint and compile. A custom function named
+`MATCH` keeps its own semantics. Other argument expressions are checked
+when evaluated. See [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns).
+
+The step and workspace limits apply per invocation. A transaction or
+HTTP request can run the matcher many times. Hosts that accept untrusted
+rules must bound total rule evaluations, collection rows and requests
+independently. See [the security notes](./SECURITY.md#bounded-patterns).
 
 ## `@welltaut/angular`
 
@@ -3124,6 +3266,30 @@ saved data from 0.1.
 - **No Wall-Clock Subscriptions:** `TODAY()` does not react to midnight rollovers. Bind an explicit date input (such as `effectiveDate`) for reactive updates, and use `lintSchema()` to flag impure calls.
 - **Async Validation Timeout:** `AsyncValidationService` defaults `timeoutMs` to `EngineLimit.AsyncValidationTimeoutMs` (`5000`) once debounce elapses (`0` disables timeout). Timed-out validators abort `AbortSignal`, resolve `getValidationSummary()` with `valid: false` / `ready: false` (`'Async validation timed out'`), and discard late completions.
 
+### Bounded patterns in the 0.3 preview
+
+`MATCH` and `testPattern` search UTF-16 units. A single dot skips line
+terminators and cannot consume a surrogate pair. Use absolute anchors
+for a whole value. There are no flags, lookarounds, named groups,
+backreferences, Unicode properties or lazy or possessive quantifiers.
+Invalid literals fail compilation or metadata patching, including in
+dead branches and empty row templates. See the [syntax table](../API.md#syntax)
+and [M4 migration guide](./MIGRATION-0.3.md#m4-audit-patterns).
+
+| Limit | Maximum |
+| --- | --- |
+| Source length, group depth, finite repeat count | 200 UTF-16 units, 16, 100 |
+| Expanded nodes, instructions, intervals per class | 1,024, 512, 256 |
+| Encoded program and transient typed arrays | 32 KiB and 128 KiB |
+| Subject length and work | 16,384 UTF-16 units and 1,048,576 work units |
+| Encoded cache per engine, including speculative records | 128 entries and 512 KiB |
+
+A valid pattern can still fail with `input` or `steps`. Handle a failed
+`EvalResult` before reading its boolean. The work and workspace budgets
+apply per invocation. Hosts must independently restrict rule evaluations,
+rows and requests when running untrusted rules. No aggregate transaction
+or HTTP request budget is implied.
+
 ## State Export, Import, and History
 
 - Rename literal bracketed keys in old schemas and saved snapshots before importing or
@@ -3446,6 +3612,53 @@ explicit empty groups.
 See [Ordering a collection](../API.md#ordering-a-collection) and
 [the presence rules](../DESIGN.md#state-v2-and-container-presence).
 
+## M4. Audit patterns
+
+Run `lintSchema` with the same function registry as the engine. Check
+stored and generated patterns with `checkPattern`. Audit calculation,
+visibility and validation expressions, including templates with no rows,
+patches and schemas saved for replay. Test real subjects as well. A
+source can compile and still exceed the runtime budget.
+
+| Existing pattern or use | 0.3 behavior | Migration |
+| --- | --- | --- |
+| `^[A-Z][A-Z0-9]*-[A-Z0-9]+$` | Continues to accept `HW-01`. | Keep both anchors for a complete SKU. |
+| `^-?(0\|[1-9][0-9]*)(\.[0-9]+)?$` | Continues to accept `10.50` and reject `01`. | Preserve the escaped decimal point. |
+| `^.$` on a surrogate pair | Still false. A lone surrogate can match. | Count UTF-16 units. |
+| `a*a+`, `(a\|aa)+b` | Former overlap rejections now have bounded boolean results. | Review code that expected an error. |
+| `a(?=b)`, `(?<=a)b` | Lookaround is unsupported. | For these two boolean searches use `ab`. Review other assertions individually. |
+| `(?<part>a)`, `a+?` | Named groups and lazy repetition are unsupported. | Use `(a)` and `a+` for these boolean cases. |
+| `[]`, `[^]`, `\0`, stray `{` | Empty classes and stray braces are syntax errors. The zero escape is unsupported. | Use `[\s\S]` for any unit, `\x00` for NUL and `\{` for a literal brace. |
+| `MATCH(text, '[')` | Invalid string literals fail even in dead branches. | Handle `COMPILE_INVALID_SYNTAX` on compile, patch and schema restore. Inspect `details.reason` and `details.offset`. |
+| `MATCH(text, source)` with `source` equal to `[` | The dynamic call reports `EVAL_INVALID_ARGUMENT` and `patternProblem` equal to `syntax`. | Keep failures distinct from a successful false result. |
+| Subject longer than 16,384 units | Even an empty pattern fails with `input`. | Validate size before evaluation. Truncation can change a match. |
+
+```ts
+import { checkPattern, testPattern } from '@welltaut/core';
+
+function checkCode(text: string, source: string) {
+  const check = checkPattern(source);
+  if (!check.ok) return { problem: check.reason, offset: check.offset };
+  const result = testPattern(text, source);
+  if (!result.ok) return { problem: result.error.patternProblem ?? result.error.code };
+  return { matched: result.value };
+}
+```
+
+Add `PATTERN_INVALID` and `PATTERN_LIMIT` to exhaustive lint handlers.
+Keep `patternProblem` when copying errors or persisting V2 state. Update
+subscribers that compare diagnostics. A failing visibility expression
+hides its field. A failing validation expression reports an error even
+if its ordinary failed predicate would be a warning.
+
+Review the [full syntax and resource table](../API.md#bounded-patterns).
+Source length stays at 200 UTF-16 units and finite counts at 100. Check
+group depth 16, expansion 1,024, instructions 512, merged class intervals
+256 and encoded program size 32 KiB. Each invocation allows 1,048,576
+work units and 128 KiB of transient typed arrays. Each engine owns up to
+128 cache entries in 512 KiB. Limit total rule evaluations, collection
+rows and request volume independently.
+
 ## Source: ROADMAP.md
 
 # Roadmap
@@ -3495,8 +3708,8 @@ lists the application, extension and framework contracts.
   reproducible fixtures.
 - Benchmark pre-resolved wildcard arrays against full recomputation. Check sparse row order,
   missing values, Decimal promotion and error propagation before adopting an optimization.
-- Evaluate a bounded, linear-time matcher for `MATCH`. Document the effects on existing
-  patterns, especially named groups and lookarounds, before changing the syntax.
+- Independently review the bounded `MATCH` implementation and its work limits.
+  Check production patterns against [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns).
 - Define how adapters should observe schema, state, validation and draft revisions
   across silent edits, engine replacement and rollback before exposing shared counters.
 - Try existing form renderers with nested invoice data. Check whether the application can
@@ -3521,6 +3734,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Bounded pattern preview
+
+- `MATCH` now shares a bounded pattern language with `checkPattern` and
+  `testPattern` in both Core package names. Overlapping repetitions such
+  as `a*a+` can match. Lookaround, named groups and lazy quantifiers fail.
+- Invalid literals fail compilation or `PatchMetadata` even in dead branches
+  and dormant templates. Handle `EvalError.patternProblem` on dynamic
+  failures. Lint reports `PATTERN_INVALID` or `PATTERN_LIMIT`.
+- Check [the syntax and limits](./API.md#bounded-patterns) and
+  [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns). Inputs may
+  contain up to 16,384 UTF-16 units. Each invocation has a 1,048,576 unit
+  work budget and 128 KiB of transient typed array workspace. Bound total
+  rule evaluations, rows and requests separately.
 
 ### Structured data preview
 
@@ -4674,18 +4901,37 @@ runtime guards enabled:
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
   If you configure `onQueuedDispatchError`, avoid recording raw command payloads
   in logs. They may contain user input.
-- `MATCH` limits patterns to 200 characters, brace bounds to 100 and each branch to three
-  variable repetitions with a maximum above one. It rejects backreferences, quantified
-  lookarounds and repeating groups that contain quantifiers or alternatives. Within a branch,
-  optional atoms (`?` and `{0,1}`) and grouped alternatives may produce at most 256 combinations,
-  including choices inside lookarounds. Eight independent binary choices reach this limit.
-  Optional separators, empty alternatives and assertions can leave two repeats adjacent.
-  The guard checks optional atoms for overlap and requires disjoint character sets
-  at those boundaries, including literals, classes, negated classes and shorthands such as
-  `\d` and `\w`. It treats repeated groups conservatively. A rejected pattern returns
-  `EVAL_INVALID_ARGUMENT`. A FIFO cache stores up to 256 compiled patterns or rejections per
-  module instance. Oversized patterns bypass the cache. These checks provide no general runtime bound for JavaScript
-  regular expressions. Review patterns from untrusted sources and limit input length.
+
+## Bounded patterns
+
+The unreleased 0.3 matcher implements the [pattern grammar](./API.md#bounded-patterns)
+with an iterative Thompson machine. It never gives input patterns to a
+native regex engine. Literal patterns are checked at compile, patch, lint
+and schema restore time, even inside dead branches and empty templates.
+An invalid dynamic pattern or exhausted budget fails with
+`EVAL_INVALID_ARGUMENT` and `patternProblem`. Handle the error explicitly.
+
+| Per invocation | Maximum |
+| --- | --- |
+| Source, nesting, finite repeat bound | 200 UTF-16 units, 16 groups deep, 100 |
+| Expanded nodes, instructions, merged intervals per class | 1,024, 512, 256 |
+| Encoded program, transient typed array workspace | 32 KiB, 128 KiB |
+| Subject and execution | 16,384 UTF-16 units and 1,048,576 work units |
+
+The work and workspace ceilings apply per invocation. A transaction or
+HTTP request can trigger many calls, including on cache hits. Independently
+cap total rule evaluations, collection rows, request volume and concurrency
+for untrusted workloads. Bound the size of the enclosing expression and
+document before decoding. Custom functions and validators are application
+code and require separate controls.
+
+Each engine can retain a 512 KiB encoded arena with at most 128 positive
+and negative records combined, including staged records. Oversized keys,
+subject failures and execution failures never populate it. A key may
+contain sensitive input. Destroy unused engines. The encoded limits
+exclude JavaScript object overhead and the caller's strings. See the
+[execution bound](./DESIGN.md#bounded-pattern-execution) and
+[migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns).
 
 General bugs that are not security issues belong in the public issue tracker.
 

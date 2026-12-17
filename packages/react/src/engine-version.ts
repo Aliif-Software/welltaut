@@ -175,6 +175,7 @@ export function getEngineFieldSlice(
         cached.evaluationError &&
         evaluationError.code === cached.evaluationError.code &&
         evaluationError.message === cached.evaluationError.message &&
+        evaluationError.patternProblem === cached.evaluationError.patternProblem &&
         evaluationError.path === cached.evaluationError.path &&
         evaluationError.phase === cached.evaluationError.phase &&
         evaluationError.dependencyPath === cached.evaluationError.dependencyPath &&

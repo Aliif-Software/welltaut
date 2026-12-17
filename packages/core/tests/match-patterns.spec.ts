@@ -12,7 +12,8 @@ import {
   WtValidation,
   type EngineValue,
 } from '../src';
-
+import { PatternCache } from '../src/core/pattern-cache';
+import { PatternReason } from '../src/core/pattern-limits';
 describe('match patterns', () => {
   it.each([
     ['DE89370400440532013000', String.raw`^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$`],
@@ -72,7 +73,8 @@ describe('match patterns', () => {
     engine.destroy();
   });
 
-  it('reuses the checked pattern and its disjoint class scan across input edits', () => {
+  it('reuses programs across edits and evicts in FIFO order without native compilation', () => {
+    const writes = vi.spyOn(PatternCache.prototype, 'put');
     const engine = new WtEngine();
     const pattern = String.raw`^[A-Q]{1,3}\d{1,4}$`;
     const compiled: unknown[] = [];
@@ -95,95 +97,102 @@ describe('match patterns', () => {
         engine.dispatch({ type: CommandType.SetValue, path: 'input', payload });
         expect(engine.exportState().values.matched).toBe(payload !== 'XYZ');
       }
-      expect(compiled.filter((source) => source === pattern)).toHaveLength(1);
-      expect(compiled.filter((source) => source === String.raw`(?=[A-Q])\d`)).toHaveLength(1);
+      expect(writes.mock.calls.filter(([source]) => source === pattern)).toHaveLength(1);
       const setPattern = (payload: string) =>
         engine.dispatch({ type: CommandType.SetValue, path: 'pattern', payload });
       for (let i = 0; i < 256; i += 1) setPattern(`^unique${i}$`);
       setPattern(pattern);
-      expect(compiled.filter((source) => source === pattern)).toHaveLength(2);
       expect(engine.exportState().values.matched).toBe(true);
+      expect(writes.mock.calls.filter(([source]) => source === pattern)).toHaveLength(2);
+      expect(compiled).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
+      writes.mockRestore();
       engine.destroy();
     }
   });
 
   it.each([
-    '(a|aa)'.repeat(26) + '!',
-    'a?'.repeat(26) + 'a'.repeat(26),
-    'a{0,1}'.repeat(26) + 'a'.repeat(26),
-    '(?=' + '(a|aa)'.repeat(26) + '!)',
-    '(a|aa|aaa)'.repeat(6) + '!',
-    '(ab)?'.repeat(9) + '!',
-    '(a)?a+',
-    'a+(a)?',
-    String.raw`^(\d)?\d+$`,
-    String.raw`^\d+([0-9])?$`,
-    'a+(bc)?a+',
-    'a+(?:[a-z]){0,1}',
-    '(?:a)??a+',
-    '.*x(x)?(x)?(x)?(x)?(x)?(x)?(x)?y',
-    '^(a)?(b)?(c)?(d)?(e)?(f)?(g)?(h)?(i)?$',
-    'a?b?c?d?e?f?g?h?i?!',
-    'a?a+!',
-    'a+[a-z]{0,1}!',
-    'a+(a+){1}(a+){1}$',
-    'a+(a+)?(a+)?$',
-    '(a+)?a+b',
-    'a+(?:)a+(?:)a+$',
-    'a+b?a+b?a+$',
-    'a+aa+$',
-    '[A-Z]+AB[A-Z]+$',
-    '[A-Z]+(?:A)[A-Z]+$',
-    '[A-Z]+(?:-|A)[A-Z]+$',
-    'a+(?:(?=a)a+)(?:(?=a)a+)$',
-    '[a-z]+[a-z0-9]+[a-z0-9_]+$',
-    'a+(b|)a+$',
-    'a+(?:b|a+){0,1}$',
-    'a+b{0,3}a+$',
-    'a+b*a+$',
-    'a+(?:b?a+)$',
-    'a+(?!b)a+$',
-    'a+(?<=a)a+$',
-    'a+(?<!b)a+$',
-    String.raw`\d+\w+!`,
-    String.raw`\w+[^0-9]+!`,
-    String.raw`\W+\s+!`,
-    String.raw`\S+\D+!`,
-    String.raw`a+\x61+!`,
-    '.*a+!',
-    'a+.*!',
-    '.*(a+)!',
-    'a+(.*)!',
-    '(.*)a+!',
-    '.*(?:a+)!',
-    '.*((a+))!',
-    '.*(a+b)!',
-    'a+(?:.*b)!',
-    '.*(?:x|a+)!',
-    '(?:a+|x).*!',
-    'a+(?:x|(?:.*))!',
-    '(?:(?:.*)|x)a+!',
-    'a+a{1,100}a+a{1,100}a+$',
-    'a{1,100}a{1,100}$',
-    `${'a{1,100}'.repeat(10)}$`,
-    `${'a{0,100}'.repeat(10)}$`,
-    'a{1,100}.a{1,100}.a{1,100}.a{1,100}$',
-    '(ab){1,10}(ab){1,10}$',
-    '^([A-Z])+([A-F])+$',
-  ])('rejects overlapping wildcard repeats in %s', (pattern) => {
+    ['(a|aa)'.repeat(26) + '!', false],
+    ['a?'.repeat(26) + 'a'.repeat(26), false],
+    ['a{0,1}'.repeat(26) + 'a'.repeat(26), false],
+    ['(?=' + '(a|aa)'.repeat(26) + '!)', PatternReason.Unsupported],
+    ['(a|aa|aaa)'.repeat(6) + '!', false],
+    ['(ab)?'.repeat(9) + '!', true],
+    ['(a)?a+', true],
+    ['a+(a)?', true],
+    [String.raw`^(\d)?\d+$`, false],
+    [String.raw`^\d+([0-9])?$`, false],
+    ['a+(bc)?a+', true],
+    ['a+(?:[a-z]){0,1}', true],
+    ['(?:a)??a+', PatternReason.Unsupported],
+    ['.*x(x)?(x)?(x)?(x)?(x)?(x)?(x)?y', false],
+    ['^(a)?(b)?(c)?(d)?(e)?(f)?(g)?(h)?(i)?$', false],
+    ['a?b?c?d?e?f?g?h?i?!', true],
+    ['a?a+!', true],
+    ['a+[a-z]{0,1}!', true],
+    ['a+(a+){1}(a+){1}$', false],
+    ['a+(a+)?(a+)?$', false],
+    ['(a+)?a+b', false],
+    ['a+(?:)a+(?:)a+$', false],
+    ['a+b?a+b?a+$', false],
+    ['a+aa+$', false],
+    ['[A-Z]+AB[A-Z]+$', false],
+    ['[A-Z]+(?:A)[A-Z]+$', false],
+    ['[A-Z]+(?:-|A)[A-Z]+$', false],
+    ['a+(?:(?=a)a+)(?:(?=a)a+)$', PatternReason.Unsupported],
+    ['[a-z]+[a-z0-9]+[a-z0-9_]+$', false],
+    ['a+(b|)a+$', false],
+    ['a+(?:b|a+){0,1}$', false],
+    ['a+b{0,3}a+$', false],
+    ['a+b*a+$', false],
+    ['a+(?:b?a+)$', false],
+    ['a+(?!b)a+$', PatternReason.Unsupported],
+    ['a+(?<=a)a+$', PatternReason.Unsupported],
+    ['a+(?<!b)a+$', PatternReason.Unsupported],
+    [String.raw`\d+\w+!`, false],
+    [String.raw`\w+[^0-9]+!`, true],
+    [String.raw`\W+\s+!`, false],
+    [String.raw`\S+\D+!`, true],
+    [String.raw`a+\x61+!`, true],
+    ['.*a+!', true],
+    ['a+.*!', true],
+    ['.*(a+)!', true],
+    ['a+(.*)!', true],
+    ['(.*)a+!', true],
+    ['.*(?:a+)!', true],
+    ['.*((a+))!', true],
+    ['.*(a+b)!', false],
+    ['a+(?:.*b)!', false],
+    ['.*(?:x|a+)!', true],
+    ['(?:a+|x).*!', true],
+    ['a+(?:x|(?:.*))!', true],
+    ['(?:(?:.*)|x)a+!', true],
+    ['a+a{1,100}a+a{1,100}a+$', false],
+    ['a{1,100}a{1,100}$', false],
+    [`${'a{1,100}'.repeat(10)}$`, PatternReason.States],
+    [`${'a{0,100}'.repeat(10)}$`, PatternReason.States],
+    ['a{1,100}.a{1,100}.a{1,100}.a{1,100}$', PatternReason.States],
+    ['(ab){1,10}(ab){1,10}$', false],
+    ['^([A-Z])+([A-F])+$', false],
+  ] as const)('evaluates a former overlap rejection %s', (pattern, expected) => {
     const engine = new WtEngine();
     engine.compile({
       input: { value: 'aaa!' },
       pattern: { value: pattern },
       matched: { rule: 'MATCH(input, pattern)' },
     });
-    expect(engine.exportState().errors.matched?.code).toBe(ErrorCode.EvalInvalidArgument);
+    const state = engine.exportState();
+    if (typeof expected === 'boolean') expect(state.values.matched).toBe(expected);
+    else
+      expect(state.errors.matched).toMatchObject({
+        code: ErrorCode.EvalInvalidArgument,
+        patternProblem: expected,
+      });
     engine.destroy();
   });
 
-  it('rejects chains of repeating MATCH tokens while retaining bounded formats', () => {
+  it('evaluates chains of repeating MATCH tokens and bounded formats', () => {
     const engine = new WtEngine();
     engine.compile({
       input: { value: '2026-12-15' },
@@ -200,7 +209,7 @@ describe('match patterns', () => {
       'a+b+c+d+!',
     ]) {
       setPattern(pattern);
-      expect(engine.exportState().errors.matched?.code).toBe(ErrorCode.EvalInvalidArgument);
+      expect(engine.exportState().values.matched).toBe(false);
     }
     for (const pattern of [
       String.raw`^\d{4}-\d{2}-\d{2}$`,
@@ -222,16 +231,31 @@ describe('match patterns', () => {
     expect(engine.exportState().values.matched).toBe(true);
   });
 
-  it('rejects ReDoS patterns in MATCH, validates emails in linear time, and bounds recursion/depth', () => {
+  it.each([
+    [String.raw`(a+)\1`, PatternReason.Unsupported],
+    ['a{101,}', PatternReason.Repeat],
+    ['a{999999999,}', PatternReason.Repeat],
+    ['((a{100}){1}){100}', PatternReason.Expansion],
+    [String.raw`^(?<num>\d{2})$`, PatternReason.Unsupported],
+  ] as const)('rejects literal %s during compilation', (source, reason) => {
+    const engine = new WtEngine();
+    expect(() =>
+      engine.compile({ bad: { rule: 'MATCH("a", ' + JSON.stringify(source) + ')' } }),
+    ).toThrowError(
+      expect.objectContaining({
+        code: ErrorCode.CompileInvalidSyntax,
+        details: expect.objectContaining({ reason, path: 'bad' }),
+      }),
+    );
+  });
+  it('handles overlapping MATCH without backtracking and preserves email and depth guards', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);
     engine.compile({
       nested: { rule: 'MATCH("aaaaaaaaaaaaaaaaaaaaaaaaa!", "((a)+)+$")' },
       alt: { rule: 'MATCH("aaaaaaaaaaaaaaaaaaaaaaaaa!", "(a|a)+$")' },
       brace: { rule: 'MATCH("aaaaaaaaaaaaaaaaaaaaaaaaa!", "(a+){20}$")' },
-      backref: { rule: 'MATCH("aa", "(a+)\\\\1")' },
-      openOver: { rule: 'MATCH("a", "a{101,}")' },
-      openHuge: { rule: 'MATCH("a", "a{999999999,}")' },
+
       openMinOk: { rule: 'MATCH("aa", "a{1,}")' },
       openEdgeOk: { rule: `MATCH("${'a'.repeat(100)}", "a{100,}")` },
       safe: { rule: 'MATCH("DE89370400440532013000", "^[A-Z]{2}\\\\d{2}[A-Z0-9]{11,30}$")' },
@@ -254,13 +278,7 @@ describe('match patterns', () => {
       arr: { value: [] },
     });
 
-    for (const key of ['nested', 'alt', 'brace', 'backref', 'openOver', 'openHuge']) {
-      const node = engine.getBlackboard().get(key);
-      expect(node?.kind).toBe('error');
-      if (node?.kind === 'error') {
-        expect(node.error.code).toBe(ErrorCode.EvalInvalidArgument);
-      }
-    }
+    expect(engine.exportState().values).toMatchObject({ nested: false, alt: false, brace: false });
     expect(engine.getBlackboard().get('openMinOk')).toEqual({ kind: 'value', value: true });
     expect(engine.getBlackboard().get('openEdgeOk')).toEqual({ kind: 'value', value: true });
     expect(engine.getBlackboard().get('safe')).toEqual({ kind: 'value', value: true });
@@ -309,37 +327,30 @@ describe('match patterns', () => {
     ).toThrowError(WtProtocolError);
   });
 
-  it('rejects nested alternation, non-repeating wrapper, and optional quantifier ReDoS patterns in MATCH()', () => {
+  it('handles nested nullable repetitions and non-capturing alternatives', () => {
     const engine = new WtEngine();
     engine.compile({
       wrappedAlt: { rule: 'MATCH("a!", "^((a|aa))+$")' },
       optionalPlus: { rule: 'MATCH("a!", "((a+)?)+$")' },
       exactOnePlus: { rule: 'MATCH("a!", "((a+){1})+$")' },
       optionalAlt: { rule: 'MATCH("a!", "((a|aa)?)+$")' },
-      chainedBrace: { rule: 'MATCH("a", "((a{100}){1}){100}")' },
+
       optionalInsidePlus: { rule: 'MATCH("a!", "^(a?a)+$")' },
       braceOptInsidePlus: { rule: 'MATCH("a!", "^(a{0,1}a)+$")' },
       nonCaptureSafe: { rule: 'MATCH("ab", "^(?:ab)+$")' },
-      namedSafe: { rule: 'MATCH("12", "^(?<num>\\\\d{2})$")' },
+
       optionalGroupSafe: { rule: 'MATCH("+12345678901", "^(\\\\+1)?\\\\d{10}$")' },
     });
-    for (const bad of [
-      'wrappedAlt',
-      'optionalPlus',
-      'exactOnePlus',
-      'optionalAlt',
-      'chainedBrace',
-      'optionalInsidePlus',
-      'braceOptInsidePlus',
-    ]) {
-      const node = engine.getBlackboard().get(bad);
-      expect(node?.kind).toBe('error');
-      if (node?.kind === 'error') {
-        expect(node.error.code).toBe(ErrorCode.EvalInvalidArgument);
-      }
-    }
-    expect(engine.getBlackboard().get('nonCaptureSafe')).toEqual({ kind: 'value', value: true });
-    expect(engine.getBlackboard().get('namedSafe')).toEqual({ kind: 'value', value: true });
-    expect(engine.getBlackboard().get('optionalGroupSafe')).toEqual({ kind: 'value', value: true });
+    expect(engine.exportState().values).toMatchObject({
+      wrappedAlt: false,
+      optionalPlus: true,
+      exactOnePlus: false,
+      optionalAlt: true,
+      optionalInsidePlus: false,
+      braceOptInsidePlus: false,
+      nonCaptureSafe: true,
+      optionalGroupSafe: true,
+    });
+    engine.destroy();
   });
 });

@@ -1,7 +1,7 @@
 import { EvalPhase } from '../constants';
 import { getTargetedExecutionPlan } from '../graph/dependency-graph';
 import { type ASTNode } from '../parser/ast';
-import { Evaluator } from '../parser/evaluator';
+import { Evaluator, patternCaches } from '../parser/evaluator';
 import { PrecisionPolicy } from '../precision';
 import { DecimalArithmetic, type DecimalOptions, DecimalError } from '../precision/big-decimal';
 import { isDecimalInput } from '../precision/decimal-input';
@@ -110,6 +110,7 @@ export class EngineEvaluation {
       | 'frameManager'
       | 'transactionCoordinator'
       | 'inPreview'
+      | 'patterns'
     >,
     private readonly functionRegistry: IFunctionRegistry,
     private readonly observers: ReadonlySet<EngineLifecycleObserver>,
@@ -119,6 +120,7 @@ export class EngineEvaluation {
     this.precision = new PrecisionResolver(model, this.precisionContext.policy);
     this.evalRuntime = createEvalRuntimeContext({ clock: this.tx.clockFn, timeZone });
     this.evaluator = new Evaluator(this.functionRegistry, this.precisionContext, this.evalRuntime);
+    patternCaches.set(this.evaluator, this.tx.patterns);
     this.resolveVisibilityEvaluator = this.createVisibilityEvaluatorResolver();
   }
 
@@ -199,6 +201,7 @@ export class EngineEvaluation {
         this.evalRuntime,
         this.model.decimalArithmetic,
       );
+      patternCaches.set(this.decimalEvaluator, this.tx.patterns);
     }
     return this.decimalEvaluator;
   }
@@ -314,6 +317,7 @@ export class EngineEvaluation {
       bindings,
       schema: this.model.schema,
       wildcardConcretePaths: this.model.wildcardConcretePaths,
+      hasCustomRegistry: this.model.hasCustomRegistry,
       positions: this.model.positions,
       getRowKeys: (pattern) => this.model.rowRegistry.getRowKeys(pattern),
       readNode: (concretePath) =>
@@ -346,6 +350,7 @@ export class EngineEvaluation {
     return {
       code: rawError.code,
       message: rawError.message,
+      ...(rawError.patternProblem !== undefined ? { patternProblem: rawError.patternProblem } : {}),
       path,
       phase,
       dependencyChain: chain,

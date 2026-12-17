@@ -358,7 +358,8 @@ const scenario = engine.withPreview(
         title: 'Rules and functions',
         paragraphs: [
           'Rules are expressions over paths. They support arithmetic, comparisons, boolean operators, string literals, strict boolean ternary cond ? a : b conditionals, and a fixed set of built-in functions. Custom functions must be registered before compile().',
-          'MATCH(text, pattern) limits patterns to 200 characters and brace bounds to 100. Each branch allows three variable repeats with a maximum above one and 256 combinations of optional choices and grouped alternatives. Overlapping adjacent variable repeats, backreferences, quantified lookarounds and repeated groups with alternatives or quantifiers fail with EVAL_INVALID_ARGUMENT. Core caches up to 256 patterns, including rejections.',
+          'In the 0.3 preview, MATCH(text, pattern) uses the same bounded search as testPattern. Check stored patterns with checkPattern. Lookaround and lazy quantifiers are unsupported. Invalid literals fail compilation or patching. Dynamic errors include patternProblem.',
+          'Patterns allow 200 UTF-16 units, 16 nested groups and repeat bounds up to 100. Each search allows 16,384 input units and 1,048,576 work units. Limit rows, rule evaluations and requests separately.',
         ],
         table: {
           columns: ['Function', 'Arity', 'Purpose'],

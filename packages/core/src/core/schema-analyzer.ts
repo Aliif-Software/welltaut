@@ -5,9 +5,10 @@ import {
   SchemaLintCode,
   ValidationRuleName,
 } from '../constants';
-import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
+import { DependencyGraph, extractDependencies, visitCalls } from '../graph/dependency-graph';
 import type { ASTNode } from '../parser/ast';
 import type { Parser } from '../parser/parser';
+import { isBuiltinEvaluator } from './builtins';
 import { findWildcardTemplateField } from './collection-template';
 import {
   isHiddenValueBehavior,
@@ -16,7 +17,13 @@ import {
   isValidEngineValue,
   isValidationRule,
 } from './field-guards';
-import type { PatchMetadataPayload, WtField, WtSchema } from './model';
+import {
+  FunctionName,
+  type IFunctionRegistryView,
+  type PatchMetadataPayload,
+  type WtField,
+  type WtSchema,
+} from './model';
 import {
   hasForbiddenProtoSegment,
   indexedArrayBase,
@@ -35,6 +42,8 @@ import {
   type TemplateRow,
   type RowSegment,
 } from './path';
+import { PatternReason, type PatternProblem } from './pattern-limits';
+import { checkPattern } from './pattern-parser';
 import type { CompiledField } from './visibility-runtime';
 
 const PARENT_DEPENDENCY = /^\$parent([2-9]|[1-9]\d+)?\.(.+)$/;
@@ -210,7 +219,8 @@ function resolvesDependency(dep: string, schema: Readonly<WtSchema>): boolean {
 }
 
 export interface SchemaDiagnostic {
-  readonly reason?: 'positionScope' | 'positionCollision' | 'options';
+  readonly reason?: 'positionScope' | 'positionCollision' | 'options' | PatternProblem;
+  readonly offset?: number;
   readonly code: SchemaLintCode;
   readonly error: ErrorCode;
   readonly path: string;
@@ -256,12 +266,45 @@ export interface SchemaAnalysis {
   readonly graph: DependencyGraph | undefined;
 }
 
+/** Visit every call, including dead branches, without evaluating an argument or callback. */
+export function checkPatternLiterals(
+  ast: ASTNode,
+  path: string,
+  registry: Pick<IFunctionRegistryView, 'get'>,
+  report: Report,
+): void {
+  visitCalls(ast, ({ callee, args }) => {
+    const pattern = args[1];
+    if (
+      pattern?.type !== AstNodeType.Literal ||
+      typeof pattern.value !== 'string' ||
+      !isBuiltinEvaluator(FunctionName.Match, registry.get(callee)?.evaluate)
+    )
+      return;
+    const result = checkPattern(pattern.value);
+    if (result.ok) return;
+    const { reason, offset } = result;
+    report({
+      path,
+      reason,
+      offset,
+      code:
+        reason === PatternReason.Syntax || reason === PatternReason.Unsupported
+          ? SchemaLintCode.PatternInvalid
+          : SchemaLintCode.PatternLimit,
+      error: ErrorCode.CompileInvalidSyntax,
+      message: `Invalid MATCH pattern at "${path}" (${reason}, offset ${offset}).`,
+    });
+  });
+}
+
 function parseExpression(
   parser: Parser,
   kind: keyof typeof expressionKinds,
   expression: string,
   path: string,
   report: Report,
+  registry: IFunctionRegistryView,
 ): AnalyzedExpression | undefined {
   const [label, empty, invalid] = expressionKinds[kind];
   const trimmed = typeof expression === 'string' ? expression.trim() : '';
@@ -292,6 +335,7 @@ function parseExpression(
     });
     return undefined;
   }
+  if (expression.includes('(')) checkPatternLiterals(parsed.node, path, registry, report);
   return { node: parsed.node, rawDependencies: extractDependencies(parsed.node), dependencies: [] };
 }
 
@@ -348,7 +392,13 @@ function checkDeclaration(
   }
 }
 
-function parseValidations(field: WtField, path: string, parser: Parser, report: Report) {
+function parseValidations(
+  field: WtField,
+  path: string,
+  parser: Parser,
+  report: Report,
+  registry: IFunctionRegistryView,
+) {
   const entries = field.validations;
   if (entries === undefined) return undefined;
   const invalid = () =>
@@ -367,7 +417,14 @@ function parseValidations(field: WtField, path: string, parser: Parser, report: 
       invalid();
       return undefined;
     }
-    return parseExpression(parser, FieldMetadataKey.Validations, entry.rule, path, report);
+    return parseExpression(
+      parser,
+      FieldMetadataKey.Validations,
+      entry.rule,
+      path,
+      report,
+      registry,
+    );
   });
 }
 
@@ -375,10 +432,11 @@ function parseValidations(field: WtField, path: string, parser: Parser, report: 
  * Collect every declaration first, including templates. Reusing an item schema is legal across
  * siblings, but a reference back to an ancestor would never finish expanding.
  */
-function collectFields(
+export function collectFields(
   schema: WtSchema,
   parser: Parser,
   report: Report,
+  registry: IFunctionRegistryView,
 ): Map<string, AnalyzedField> {
   const fields = new Map<string, AnalyzedField>();
   const ancestors = new Set<WtSchema>();
@@ -399,11 +457,18 @@ function collectFields(
       const rule =
         field.rule === undefined
           ? undefined
-          : parseExpression(parser, FieldMetadataKey.Rule, field.rule, path, report);
+          : parseExpression(parser, FieldMetadataKey.Rule, field.rule, path, report, registry);
       const visibility = isPlainRecord(field.visibility)
-        ? parseExpression(parser, FieldMetadataKey.Visibility, field.visibility.rule, path, report)
+        ? parseExpression(
+            parser,
+            FieldMetadataKey.Visibility,
+            field.visibility.rule,
+            path,
+            report,
+            registry,
+          )
         : undefined;
-      const validations = parseValidations(field, path, parser, report);
+      const validations = parseValidations(field, path, parser, report, registry);
       fields.set(path, {
         field,
         ...(rule ? { rule } : {}),
@@ -758,6 +823,7 @@ export function analyzeSchema(
   parser: Parser,
   allowUnresolved: boolean,
   report: Report,
+  registry: IFunctionRegistryView,
   positionBindings = false,
 ): SchemaAnalysis {
   if (typeof positionBindings !== 'boolean')
@@ -768,7 +834,7 @@ export function analyzeSchema(
       reason: 'options',
       message: 'positionBindings must be a boolean.',
     });
-  const fields = collectFields(schema, parser, report);
+  const fields = collectFields(schema, parser, report, registry);
   let declarations = schema;
   for (const [path, { field }] of fields) {
     if (path.includes('[*]') === false) continue;

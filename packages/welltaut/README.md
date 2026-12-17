@@ -25,6 +25,11 @@ for input documents and choose `mode: 'replace'` or `mode: 'patch'` explicitly
 on import. Supplied lists get fresh keys in both modes. Check the optional
 `ChangeSet.presenceChangedPaths` even when no value changed.
 
+The 0.3 preview also exports `checkPattern`, `testPattern`, `PatternCheck`
+and `PatternProblem`. Built-in `MATCH` uses the same bounded search.
+Review invalid literals before compilation. Handle `error.patternProblem`
+for dynamic pattern failures.
+
 ## Quick Start
 
 ```typescript

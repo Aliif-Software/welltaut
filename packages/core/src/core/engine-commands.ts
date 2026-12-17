@@ -32,8 +32,8 @@ import {
   type RowSegment,
   ROW_WILDCARD,
 } from './path';
-import type { SchemaDiagnostic } from './schema-analyzer';
-import { cloneField, validateCommand } from './schema-validator';
+import { collectFields, type SchemaDiagnostic } from './schema-analyzer';
+import { cloneField, validateCommand, rejectDiagnostic } from './schema-validator';
 import { StateVersion } from './state-version';
 import type { StructuredImport } from './structured-import';
 import { setOwnProperty, cloneValue, nodeEquals, valuesEqual } from './transaction';
@@ -528,7 +528,13 @@ export class EngineCommands {
   }
 
   private assertValidCommand(command: ActionCommand): void {
-    validateCommand(command, this.model.schema, this.model.parser, this.model.positionBindings);
+    validateCommand(
+      command,
+      this.model.schema,
+      this.model.parser,
+      this.model.registry,
+      this.model.positionBindings,
+    );
   }
 
   private isNoOpSetValue(
@@ -646,6 +652,12 @@ export class EngineCommands {
   /** Rebuild derived indexes inside the import frame without firing compile or resetting history. */
   private restoreRuntimeSchema(target: Readonly<WtSchema>): void {
     this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
+    collectFields(
+      target,
+      this.model.parser,
+      (issue) => rejectDiagnostic(issue, 'importState'),
+      this.model.registry,
+    );
     const previous = this.model.replaceRuntimeSchema(target);
     for (const [path, field] of Object.entries(previous)) {
       const removed = !Object.hasOwn(target, path);

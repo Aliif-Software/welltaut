@@ -166,6 +166,7 @@ export class EngineTransactions {
     const frame = this.tx.frameManager.pushFrame();
     this.model.rowRegistry.beginSnapshots();
     const restorePreview = this.model.savePreview();
+    const cacheMark = this.tx.patterns.begin();
     this.events.resetDerivations();
     try {
       this.tx.transactionCoordinator.beginPreview();
@@ -200,14 +201,16 @@ export class EngineTransactions {
       return project ? this.project<Result>(project, result) : result;
     } finally {
       if (this.events.destroyGeneration === genAtStart) {
-        if (this.tx.transactionCoordinator.isActive()) {
-          this.tx.transactionCoordinator.rollback();
+        try {
+          if (this.tx.transactionCoordinator.isActive()) this.tx.transactionCoordinator.rollback();
+          this.tx.frameManager.popFrame();
+          this.rollbackFrameSavepoint(frame, true);
+          restorePreview();
+          this.events.resetDerivations();
+        } finally {
+          this.tx.patterns.end(cacheMark, false);
+          this.tx.inPreview = false;
         }
-        this.tx.frameManager.popFrame();
-        this.rollbackFrameSavepoint(frame, true);
-        restorePreview();
-        this.events.resetDerivations();
-        this.tx.inPreview = false;
         for (const observer of Array.from(this.events.lifecycleObservers)) {
           if (this.events.destroyGeneration !== genAtStart) break;
           try {
@@ -291,6 +294,7 @@ export class EngineTransactions {
     const frame = this.tx.frameManager.pushFrame();
     this.model.rowRegistry.beginSnapshots();
 
+    const cacheMark = this.tx.patterns.begin();
     let restoreObservers: Array<() => void> | undefined;
     let committedChangeSet: ChangeSet;
     let completedTrace: ActiveTransactionTrace | null = null;
@@ -370,6 +374,7 @@ export class EngineTransactions {
 
       if (!isOutermost) {
         this.tx.frameManager.mergeIntoCurrentParent(frame);
+        this.tx.patterns.end(cacheMark, true);
         return changeSet;
       }
 
@@ -391,15 +396,18 @@ export class EngineTransactions {
         changeSet.presenceChangedPaths !== undefined ||
         changeSet.orderChangedPaths !== undefined;
       committedChangeSet = changeSet;
+      this.tx.patterns.end(cacheMark, true);
     } catch (error) {
       if (this.events.destroyGeneration === genAtStart) {
-        if (this.tx.transactionCoordinator.isActive()) {
-          this.tx.transactionCoordinator.rollback();
+        try {
+          if (this.tx.transactionCoordinator.isActive()) this.tx.transactionCoordinator.rollback();
+          this.tx.frameManager.popFrame();
+          this.rollbackFrameSavepoint(frame, isOutermost);
+          this.model.restoreRevision(schemaRevisionAtStart);
+          for (const restore of restoreObservers ?? []) restore();
+        } finally {
+          this.tx.patterns.end(cacheMark, false);
         }
-        this.tx.frameManager.popFrame();
-        this.rollbackFrameSavepoint(frame, isOutermost);
-        this.model.restoreRevision(schemaRevisionAtStart);
-        for (const restore of restoreObservers ?? []) restore();
         if (isOutermost) {
           this.events.resetDerivations();
           this.tx.activeTrace = null;

@@ -1054,6 +1054,7 @@ edits in that frame share it. Separate transactions and nested frames take their
 ```typescript
 interface EvalError {
   code: ErrorCode;
+  patternProblem?: PatternProblem;
   message: string;
   path?: string;
   dependencyPath?: string;
@@ -1204,15 +1205,6 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 | `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
 | `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
 
-- `MATCH` returns `EVAL_INVALID_ARGUMENT` for patterns over 200 characters, brace bounds over 100,
-  backreferences, quantified lookarounds and repeated groups containing quantifiers or alternatives.
-  Each branch allows up to three variable repetitions with a maximum above one and up to
-  256 combinations of optional atoms or groups and grouped alternatives, including lookarounds.
-  Adjacent variable atoms, including `?` and `{0,1}`, must be disjoint even across nullable
-  separators. Grouping an optional atom keeps this check. Patterns such as `a+b?a+`,
-  `(a)?a+` and `a+(a)?` are rejected. Optional prefixes and suffixes such as
-  `^(pre)?\w+$` and `^\d+(px)?$` are allowed and count toward the combination limit.
-  The module caches up to 256 compiled expressions or rejections. See [the matching limits](SECURITY.md).
 - Standard numbers use positive zero in defaults, writes, imports and calculations, including
   nested array elements. JSON round trips preserve that sign.
 - Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`.
@@ -1249,6 +1241,108 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - `CONTAINS(haystack, needle)` supports `(string, string)` substring checks and `(array, value)` membership. A string haystack with a non-string needle fails with `EVAL_TYPE_MISMATCH`.
 
 ---
+
+### Bounded patterns
+
+In the unreleased 0.3 preview, `MATCH(input, pattern)`, `checkPattern` and
+`testPattern` share one pattern language. The helpers are available from
+`@welltaut/core` and `welltaut`. Both run without a registry or engine.
+
+```ts
+import { checkPattern, testPattern } from '@welltaut/core';
+
+const sku = '^[A-Z][A-Z0-9]*-[A-Z0-9]+$';
+checkPattern(sku);                 // { ok: true }
+testPattern('HW-01', sku);         // { ok: true, value: true }
+testPattern('hw-01', sku);         // { ok: true, value: false }
+checkPattern('a(?=b)');            // { ok: false, reason: 'unsupported', offset: 1 }
+const price = String.raw`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`;
+testPattern('10.50', price);       // { ok: true, value: true }
+```
+
+```ts
+type PatternProblem =
+  | 'syntax' | 'unsupported' | 'length' | 'depth' | 'repeat'
+  | 'expansion' | 'states' | 'input' | 'steps' | 'storage';
+
+type PatternCheck =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: PatternProblem; readonly offset: number };
+
+declare function checkPattern(pattern: string): PatternCheck;
+declare function testPattern(input: string, pattern: string): EvalResult<boolean>;
+```
+
+`checkPattern` parses and sizes the source without running a search.
+A nonstring JavaScript argument returns `syntax` at offset zero.
+`MATCH` and `testPattern` require two strings. A wrong type gives
+`EVAL_TYPE_MISMATCH`. A successful search returns a boolean. An invalid
+dynamic pattern or a resource limit gives `EVAL_INVALID_ARGUMENT` with
+`EvalError.patternProblem`. Negating that expression propagates the error.
+Validation expressions report the code and include the problem in their
+message. Visibility fails closed and retains the diagnostic.
+
+#### Syntax
+
+The table describes the actual pattern string after any outer string
+literal has been decoded. Escape backslashes at each surrounding string
+layer. A slash is a literal. There are no delimiters, flags, captures,
+case folding or normalization.
+
+| Construct | Meaning |
+| --- | --- |
+| Search | Find any matching substring. An empty pattern matches every allowed input. Use `^` and `$` for absolute start and end. |
+| Text | One literal per UTF-16 code unit, including lone surrogates. A surrogate pair takes two units. Dot excludes LF, CR, U+2028 and U+2029. |
+| Grouping | `(...)` and `(?:...)` group expressions. Concatenation binds more tightly than alternation (`\|`). Empty groups and empty branches match the empty string. |
+| Escaped literals | A backslash escapes `^`, `$`, `\`, `.`, `*`, `+`, `?`, `(`, `)`, `[`, `]`, `{`, `}`, `\|` or `/`. Inside a class it also escapes `-`. |
+| Controls | `\n`, `\r`, `\t`, `\f`, `\v`. Use exactly two hex digits in `\xHH` or four in `\uHHHH`. |
+| Shorthands | `\d` matches ASCII digits. `\w` adds ASCII letters and underscore. `\s` matches the whitespace below. `\D`, `\W` and `\S` are their complements. |
+| Classes | A nonempty union such as `[A-Z0-9_]`. Leading `^` negates it. Ranges are inclusive and ascending with single-unit endpoints. Escape literal brackets. Put a literal hyphen first or last, or escape it. |
+| Repetition | Apply `?`, `*`, `+`, `{m}`, `{m,}` or `{m,n}` to one atom or group. Use unsigned ASCII digits without leading zeros except `0`. Require `m <= n`. Greedy repetition accepts nullable bodies. |
+| `syntax` | Malformed escapes, empty classes (`[]` and `[^]`), missing or stray delimiters, reversed ranges or bounds, stray braces, quantified anchors and successive quantifiers such as `a**`. |
+| `unsupported` | Lookaround, named groups, inline flags, lazy or possessive modifiers, backreferences, `\0`, octal or identity escapes, word boundaries, Unicode properties, `\u{...}`, nested classes, class operators `&&` and `--`, and shorthand range endpoints. |
+
+Whitespace comprises U+0009 through U+000D, U+0020, U+00A0, U+1680,
+U+2000 through U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF.
+
+#### Limits and diagnostics
+
+| Resource | Inclusive maximum | Problem |
+| --- | ---: | --- |
+| Pattern source | 200 UTF-16 units | `length` |
+| Group depth | 16 | `depth` |
+| Each finite repeat bound | 100 | `repeat` |
+| Expanded syntax nodes | 1,024 | `expansion` |
+| Instructions including accept | 512 | `states` |
+| Merged intervals per class | 256 | `storage` |
+| Encoded program including tables | 32 KiB | `storage` |
+| Transient typed array workspace | 128 KiB | `storage` |
+| Input, including an empty-pattern search | 16,384 UTF-16 units | `input` |
+| Execution work | 1,048,576 units | `steps` |
+| Engine FIFO including staged writes | 128 entries and 512 KiB encoded | Evict on commit or skip caching |
+
+Offsets start at zero in the decoded pattern and count UTF-16 units.
+Syntax and unsupported constructs identify the offending token, or the
+source length at unexpected end. Excess source length reports 200.
+Depth points at the excess opening parenthesis. Repeat points at the
+opening brace. Expansion, instruction and storage failures point at the
+contributing token, class or quantifier. Input and step limits occur
+only at runtime and have no source location.
+
+A string literal in the second argument to the resolved built-in matcher
+is checked during compilation, `PatchMetadata` and schema restoration.
+This includes aliases, dead branches, visibility, validation and nested
+templates with no rows. `COMPILE_INVALID_SYNTAX` includes `path`, `reason`
+and `offset` in `details`. `lintSchema` reports `PATTERN_INVALID` for
+`syntax` or `unsupported` and `PATTERN_LIMIT` for static resource limits.
+Supply the same registry to lint and compile. A custom function named
+`MATCH` keeps its own semantics. Other argument expressions are checked
+when evaluated. See [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns).
+
+The step and workspace limits apply per invocation. A transaction or
+HTTP request can run the matcher many times. Hosts that accept untrusted
+rules must bound total rule evaluations, collection rows and requests
+independently. See [the security notes](./SECURITY.md#bounded-patterns).
 
 ## `@welltaut/angular`
 

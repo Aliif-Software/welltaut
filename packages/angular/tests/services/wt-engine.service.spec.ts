@@ -50,6 +50,24 @@ describe('WtEngineService', () => {
     service.ngOnDestroy();
   });
 
+  it('publishes matcher diagnostics and recovery through the validation status signal', () => {
+    service.compile({
+      source: { value: '[' },
+      result: { rule: "MATCH('a', source)" },
+      code: { value: 'a', validations: [{ rule: 'MATCH(code, source)', message: 'Unmatched' }] },
+    });
+    const status = service.selectValidationStatus();
+    expect(status()?.evaluationErrors.result?.patternProblem).toBe('syntax');
+    service.setValue('source', '(?=a)');
+    expect(status()?.evaluationErrors.result?.patternProblem).toBe('unsupported');
+    expect(service.validateField('code')?.errors).toMatchObject([
+      { code: ErrorCode.EvalInvalidArgument, message: expect.stringContaining('unsupported') },
+    ]);
+    service.setValue('source', 'a');
+    expect(status()?.evaluationErrors).toEqual({});
+    expect(service.validateField('code')?.valid).toBe(true);
+  });
+
   it('should start in an uncompiled state and guard methods before compile()', () => {
     expect(service.isCompiled()).toBe(false);
     expect(service.getBlackboard()).toBeNull();

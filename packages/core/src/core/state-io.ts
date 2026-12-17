@@ -56,6 +56,7 @@ export function buildExportedState(
         Array.isArray(node.value) ? structuredClone(node.value) : node.value,
       );
     } else {
+      // Keep the complete diagnostic, including patternProblem. Restore reevaluates rules.
       setOwnProperty(errors, path, cloneEvalError(node.error));
     }
   }

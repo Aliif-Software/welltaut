@@ -2,11 +2,13 @@ import { InMemoryBlackboard } from './blackboard';
 import type { ActiveTransactionTrace } from './engine-evaluation';
 import { type EngineOptions } from './engine-options';
 import { WtSchema, ChangeSet, IBlackboard } from './model';
+import { PatternCache } from './pattern-cache';
 import { TransactionCoordinator, TransactionFrameManager, emptyChangeSet } from './transaction';
 
 export class TransactionSession {
   readonly transactionCoordinator: TransactionCoordinator;
   readonly blackboard: IBlackboard;
+  readonly patterns = new PatternCache();
   readonly frameManager = new TransactionFrameManager();
   inPreview = false;
   private clock: EngineOptions['clock'];

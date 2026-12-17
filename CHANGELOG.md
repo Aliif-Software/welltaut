@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Bounded pattern preview
+
+- `MATCH` now shares a bounded pattern language with `checkPattern` and
+  `testPattern` in both Core package names. Overlapping repetitions such
+  as `a*a+` can match. Lookaround, named groups and lazy quantifiers fail.
+- Invalid literals fail compilation or `PatchMetadata` even in dead branches
+  and dormant templates. Handle `EvalError.patternProblem` on dynamic
+  failures. Lint reports `PATTERN_INVALID` or `PATTERN_LIMIT`.
+- Check [the syntax and limits](./API.md#bounded-patterns) and
+  [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns). Inputs may
+  contain up to 16,384 UTF-16 units. Each invocation has a 1,048,576 unit
+  work budget and 128 KiB of transient typed array workspace. Bound total
+  rule evaluations, rows and requests separately.
+
 ### Structured data preview
 
 - Project committed values as frozen domain JSON with `toStructuredData`.

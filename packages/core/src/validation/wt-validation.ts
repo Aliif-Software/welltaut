@@ -1334,12 +1334,14 @@ export class WtValidation {
     rules: readonly ValidationRule[],
     validators: ReadonlyMap<string, CustomValidatorFn> = this.customValidators,
   ): ValidationResult {
-    const errors: Array<{ message: string; rule: string }> = [];
-    const warnings: Array<{ message: string; rule: string }> = [];
+    const errors: ValidationMessage[] = [];
+    const warnings: ValidationMessage[] = [];
 
     for (const rule of rules) {
       const outcome = this.evaluateValidationRule(rule, value, validators);
-      if (outcome === 'exception') {
+      if (typeof outcome === 'object') {
+        errors.push(outcome);
+      } else if (outcome === 'exception') {
         errors.push({
           message: `Validation rule "${rule.rule}" threw an unexpected error`,
           rule: rule.rule,
@@ -1366,7 +1368,7 @@ export class WtValidation {
     rule: ValidationRule,
     value: EngineValue | undefined,
     validators: ReadonlyMap<string, CustomValidatorFn>,
-  ): 'valid' | 'failed' | 'exception' {
+  ): 'valid' | 'failed' | 'exception' | ValidationMessage {
     const customValidator = validators.get(rule.rule.trim());
     if (customValidator) {
       const validatorValue = Array.isArray(value) ? cloneValue(value) : value;
@@ -1415,6 +1417,12 @@ export class WtValidation {
       return 'exception';
     }
     if (!result.ok) {
+      if (result.error.patternProblem !== undefined)
+        return {
+          code: ErrorCode.EvalInvalidArgument,
+          message: result.error.message,
+          rule: rule.rule,
+        };
       return 'failed';
     }
 

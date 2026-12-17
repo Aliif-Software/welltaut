@@ -146,17 +146,57 @@ type FunctionDefinition =
   Runtime index bindings never contribute schema dependencies or Decimal precision.
 - `cloneValue()` normalizes negative zero recursively. The evaluator copies custom function
   arrays before initial compilation can write them directly to the blackboard.
-- `MATCH` checks the first and last reachable variable atoms, including optional atoms,
-  for overlap using flagless JavaScript regular expression semantics over UTF-16 code units.
-  Each branch allows three variable repetitions with a maximum above one. Alternatives add
-  possible paths, sequential groups multiply them and an optional group adds a skip path.
-  An optional group with no inner repeats participates in the overlap check as a single
-  parsed atom when possible. A multi-atom optional group preserves its literal
-  separators and counts its skip path once.
-  A branch with more than 256 combinations fails even inside a lookaround. A 256-entry FIFO
-  cache reuses the compiled expression or rejection without rescanning the alphabet.
+- In the 0.3 preview, `MATCH` and the two root helpers use the
+  [bounded pattern language](./API.md#bounded-patterns). Resolve the built-in
+  evaluator by identity. Check literal second arguments in every expression
+  at compile, lint, patch and restore time, including dead branches and
+  dormant templates. Preserve `patternProblem` when comparing, copying,
+  publishing and restoring diagnostics.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
 - Schema lint rejects visibility and value feedback cycles in addition to `field.rule` cycles.
+
+#### Bounded pattern execution
+
+Parse at most 200 UTF-16 units with an explicit stack of at most 16 groups.
+Accumulate each finite count only up to the first value over 100. Size
+the tree from its leaves before emitting any repetition. Count atoms,
+empty jumps, group wrappers, concatenations, choices, repeat copies and
+split nodes. A zero count emits one empty jump. Reject more than 1,024
+expanded nodes or 512 instructions including accept.
+
+The compiler emits Thompson instructions backwards into a typed array.
+A continuation identifies the next instruction. Only loop splits need
+a later fixup. Store one sorted, merged table per class site, with at
+most 256 intervals. Four 16-bit words encode the header and four encode
+each instruction. Each interval uses two words. The program limit is
+32 KiB. Sorting and emission take `O(p log(p + 1) + e)` work for source
+length `p` and expansion size `e`.
+
+For `n` input units and `s` instructions, inject one start into the current
+frontier at each of `n + 1` boundaries, including the end. Mark before
+enqueueing. A state can enter each boundary once, even through nullable
+cycles. The two queues and two generation tables use `8(s + 1)` bytes.
+The largest generation is 16,385. The input limit is 16,384 UTF-16 units.
+
+Charge before each operation. Each boundary costs one reset and one
+injection. A visit costs one, plus at most two epsilon edges. An assertion
+costs one test and at most one edge after its visit. A consuming visit
+costs at most 12 units including the visit, one test, nine interval
+comparisons and one edge. Every edge includes its generation probe, even
+when the destination is a duplicate. Thus `2 + 12s <= 1 + 13s` for
+`s >= 1`. Refuse the next unit after 1,048,576. That budget and the
+128 KiB transient typed array ceiling apply per invocation. Hosts must
+limit total rule evaluations, rows and requests.
+
+The engine owns a FIFO arena allocated on first insertion. A record contains
+its length, source length, rejection identifier, offset, UTF-16 key and
+optional program. Committed and speculative records share 128 slots and
+512 KiB. Reserve one slot and space for a maximum record on commit. A
+full speculative suffix skips further inserts. Each savepoint stores
+only its start index. A successful nested frame keeps its suffix for
+the parent. Aborts, previews and recompilation discard it. Eviction waits
+for outer commit. Destroy releases the arena. Registry sharing never
+shares cache ownership. Standalone helpers run uncached.
 
 ### 4.4 Plugins: read only observers and explicit derivations
 

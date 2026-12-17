@@ -1,8 +1,9 @@
 import { ErrorCode } from '../constants';
-import { allBuiltins } from './builtins';
+import { allBuiltins, isBuiltinEvaluator, matchDefinition } from './builtins';
 import { WtProtocolError } from './errors';
 import {
   FunctionMode,
+  FunctionName,
   type FunctionArity,
   type FunctionCallback,
   type FunctionDefinition,
@@ -68,7 +69,10 @@ export class FunctionRegistry implements IFunctionRegistry {
       arity,
       mode: FunctionMode.Eager,
       ...(options?.pure !== undefined ? { pure: options.pure } : {}),
-      evaluate: (args) => normalizeFunctionResult(evaluate(args.map((arg) => cloneValue(arg)))),
+      // A callback wrapper would erase the built-in identity used for literal checks.
+      evaluate: isBuiltinEvaluator(FunctionName.Match, evaluate)
+        ? matchDefinition.evaluate
+        : (args) => normalizeFunctionResult(evaluate(args.map((arg) => cloneValue(arg)))),
     });
   }
 

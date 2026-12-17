@@ -3,13 +3,13 @@ import { WtProtocolError } from '../core/errors';
 import {
   normalizeToWildcard,
   ROW_WILDCARD,
-  wildcardPatternToRegex,
+  wildcardMatcher,
   wildcardColumn,
   WildcardColumns,
   PartialWildcards,
 } from '../core/path';
 import { RowMap, RowSet } from '../core/row-index';
-import { ASTNode } from '../parser/ast';
+import type { ASTNode, CallExpressionNode } from '../parser/ast';
 
 export interface IDependencyGraph {
   register(target: string, dependencies: string[]): void;
@@ -21,7 +21,7 @@ export interface IDependencyGraph {
   getDependents(path: string): string[];
 }
 
-export { wildcardPatternToRegex };
+export { wildcardMatcher };
 
 export class DependencyGraph implements IDependencyGraph {
   // Static dependencies (known at compile time): target -> static deps
@@ -222,10 +222,10 @@ export class DependencyGraph implements IDependencyGraph {
   replaceWildcardEdges(wildcardPath: string, concretePaths: string[]): void {
     this.replaceWildcardBucket(wildcardPath, concretePaths);
     for (const partialKey of this.partialWildcardKeys.patterns(wildcardPath)) {
-      const matcher = wildcardPatternToRegex(partialKey);
+      const matcher = wildcardMatcher(partialKey);
       this.replaceWildcardBucket(
         partialKey,
-        concretePaths.filter((concretePath) => matcher.test(concretePath)),
+        concretePaths.filter((concretePath) => matcher(concretePath)),
       );
     }
   }
@@ -297,9 +297,9 @@ export class DependencyGraph implements IDependencyGraph {
           : normalizeToWildcard(dep);
       const concretePaths = wildcardConcretePaths.get(normalized);
       if (!concretePaths || concretePaths.size === 0) continue;
-      const matcher = normalized === dep ? null : wildcardPatternToRegex(dep);
+      const matcher = normalized === dep ? null : wildcardMatcher(dep);
       for (const concretePath of concretePaths) {
-        if (matcher !== null && !matcher.test(concretePath)) continue;
+        if (matcher !== null && !matcher(concretePath)) continue;
         this.addWildcardEdgeForTarget(target, dep, concretePath);
       }
     }
@@ -697,7 +697,11 @@ export function extractDependencies(ast: ASTNode): string[] {
 
 export function extractCalledFunctions(ast: ASTNode): string[] {
   const callees = new Set<string>();
+  visitCalls(ast, (node) => callees.add(node.callee));
+  return Array.from(callees);
+}
 
+export function visitCalls(ast: ASTNode, onCall: (call: CallExpressionNode) => void): void {
   const visit = (node: ASTNode): void => {
     switch (node.type) {
       case AstNodeType.Literal:
@@ -721,7 +725,7 @@ export function extractCalledFunctions(ast: ASTNode): string[] {
         visit(node.object);
         break;
       case AstNodeType.CallExpression:
-        callees.add(node.callee);
+        onCall(node);
         for (const arg of node.args) {
           visit(arg);
         }
@@ -730,5 +734,4 @@ export function extractCalledFunctions(ast: ASTNode): string[] {
   };
 
   visit(ast);
-  return Array.from(callees);
 }

@@ -356,6 +356,7 @@ interface FrameState {
 
 export function cloneEvalError(error: EvalError): EvalError {
   return {
+    // Scalar diagnostics, including patternProblem, travel with every detached copy.
     ...error,
     ...(error.dependencyChain !== undefined ? { dependencyChain: [...error.dependencyChain] } : {}),
   };
@@ -489,6 +490,7 @@ export function evalErrorsEqual(
       right !== undefined &&
       left.code === right.code &&
       left.message === right.message &&
+      left.patternProblem === right.patternProblem &&
       left.path === right.path &&
       left.dependencyPath === right.dependencyPath &&
       left.phase === right.phase &&

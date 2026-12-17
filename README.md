@@ -43,6 +43,14 @@ order and discards their keys and slots. Use `exportState()` for a saved
 session. Watch `presenceChangedPaths` to distinguish a missing container
 from an empty one.
 
+## Pattern preview
+
+Check a pattern with `checkPattern(source)` and search with
+`testPattern(text, source)`. Both use the same [bounded language](./API.md#bounded-patterns)
+as `MATCH`. Invalid literal patterns now fail compilation or metadata
+patching. Review [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns)
+before upgrading saved expressions.
+
 ## Packages
 
 | Package | Description |

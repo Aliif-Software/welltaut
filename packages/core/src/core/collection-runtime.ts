@@ -1,5 +1,5 @@
 import { ErrorCode } from '../constants';
-import { type DependencyGraph, wildcardPatternToRegex } from '../graph/dependency-graph';
+import { type DependencyGraph, wildcardMatcher } from '../graph/dependency-graph';
 import { WtProtocolError } from './errors';
 import type {
   AppendItemCommand,
@@ -483,13 +483,13 @@ export class CollectionRowRegistry {
     if (collectionPattern.includes(ROW_WILDCARD) === false) {
       return this.getRows(collectionPattern).map((row) => row.key);
     }
-    const matcher = wildcardPatternToRegex(collectionPattern);
+    const matcher = wildcardMatcher(collectionPattern);
     const first = templateRows(collectionPattern)[0];
     const candidates =
       first && first.index !== '*'
         ? (this.descendants.get(collectionPattern.slice(0, first.end + 1)) ?? [])
         : this.rows.keys();
-    const paths = Array.from(candidates).filter((path) => matcher.test(path));
+    const paths = Array.from(candidates).filter(matcher);
     return paths
       .sort(compareWildcardPaths)
       .flatMap((path) => this.getRows(path).map((row) => row.key));

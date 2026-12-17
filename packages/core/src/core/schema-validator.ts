@@ -23,13 +23,21 @@ import type {
   WtSchema,
   EvalError,
   IBlackboard,
+  IFunctionRegistryView,
   PatchMetadataCommand,
   ReadonlyBlackboard,
   ValueNode,
 } from './model';
 import { hasForbiddenProtoSegment, isValidDeclarationPath } from './path';
+import { FunctionRegistry } from './registry';
 import { assertCollection } from './row-order';
-import { analyzeSchema, scopedBindingError, type SchemaAnalysis } from './schema-analyzer';
+import {
+  analyzeSchema,
+  checkPatternLiterals,
+  scopedBindingError,
+  type SchemaAnalysis,
+  type SchemaDiagnostic,
+} from './schema-analyzer';
 import { cloneEvalError, cloneValue } from './transaction';
 import type { CompiledField } from './visibility-runtime';
 
@@ -45,10 +53,37 @@ export {
 
 const FORBIDDEN_PROTO_KEY = '__proto__';
 
+export function rejectDiagnostic(
+  { error, message, reason, path, offset }: SchemaDiagnostic,
+  operation: string,
+): never {
+  throw new WtProtocolError(
+    error,
+    `${error}: ${message}`,
+    reason ? { operation, reason, path, ...(offset === undefined ? {} : { offset }) } : undefined,
+  );
+}
+
+/** Reuse parsed declarations when an adapter supplies new function bindings. */
+export function validateRegisteredPatterns(
+  analysis: SchemaAnalysis,
+  registry: Pick<IFunctionRegistryView, 'get'>,
+): void {
+  const check = (issue: SchemaDiagnostic) => rejectDiagnostic(issue, EvalPhase.Compile);
+  for (const [path, field] of analysis.fields) {
+    if (field.rule) checkPatternLiterals(field.rule.node, path, registry, check);
+    if (field.visibility) checkPatternLiterals(field.visibility.node, path, registry, check);
+    for (const item of field.validations ?? []) {
+      if (item) checkPatternLiterals(item.node, path, registry, check);
+    }
+  }
+}
+
 /** Validate all static expressions before installing plugins or mutating live engine state. */
 export function validateSchemaDefinition(
   schema: WtSchema,
   parser: Parser,
+  registry: IFunctionRegistryView,
   allowUnresolvedDependencies = false,
   positionBindings = false,
 ): SchemaAnalysis {
@@ -56,13 +91,8 @@ export function validateSchemaDefinition(
     schema,
     parser,
     allowUnresolvedDependencies,
-    ({ error, message, reason, path }) => {
-      throw new WtProtocolError(
-        error,
-        `${error}: ${message}`,
-        reason ? { operation: 'compile', reason, path } : undefined,
-      );
-    },
+    (issue) => rejectDiagnostic(issue, EvalPhase.Compile),
+    registry,
     positionBindings,
   );
 }
@@ -78,6 +108,7 @@ export function validateCommand(
   command: unknown,
   schema: WtSchema,
   parser: Parser,
+  registry: IFunctionRegistryView,
   positionBindings = false,
 ): void {
   if (!isPlainRecord(command)) {
@@ -286,7 +317,12 @@ export function validateCommand(
           `${kindLabel} field "${path}" cannot accept "${FieldMetadataKey.Value}" or "${FieldMetadataKey.Rule}" via ${CommandType.PatchMetadata}`,
         );
       }
-      const validationError = validatePatchMetadataCommand(typedCommand, parser, positionBindings);
+      const validationError = validatePatchMetadataCommand(
+        typedCommand,
+        parser,
+        positionBindings,
+        registry,
+      );
       if (validationError) {
         throw new WtProtocolError(
           validationError.code,
@@ -345,10 +381,15 @@ export function validatePatchMetadataCommand(
   command: PatchMetadataCommand,
   parser: Parser,
   positionBindings = false,
+  registry: IFunctionRegistryView = FunctionRegistry.createWithBuiltins(),
 ): EvalError | null {
   const { payload } = command;
   const parseRule = (expression: string) => {
     const parsed = parser.parse(expression);
+    if (parsed.ok && expression.includes('('))
+      checkPatternLiterals(parsed.node, command.path, registry, (issue) =>
+        rejectDiagnostic(issue, CommandType.PatchMetadata),
+      );
     if (parsed.ok && expression.includes('$')) {
       for (const dep of extractDependencies(parsed.node)) {
         if (positionBindings && dep.endsWith('.position')) continue;

@@ -1,4 +1,4 @@
-import { extractDependencies, wildcardPatternToRegex } from '../graph/dependency-graph';
+import { extractDependencies, wildcardMatcher } from '../graph/dependency-graph';
 import { PrecisionPolicy } from '../precision';
 import { findWildcardTemplateField } from './collection-template';
 import { type EngineLifecycleObserver } from './engine-internal';
@@ -184,7 +184,7 @@ export class PrecisionResolver {
     const key = wildcardColumn(path);
     const paths = this.model.wildcardConcretePaths.get(key);
     if (paths?.size) {
-      const matcher = key === path ? undefined : wildcardPatternToRegex(path);
+      const matcher = key === path ? undefined : wildcardMatcher(path);
       if (!matcher && paths.size > 1) {
         let complete = true;
         for (const candidate of this.representatives(key, paths)) {
@@ -197,7 +197,7 @@ export class PrecisionResolver {
       let matched = false;
       let complete = true;
       for (const concrete of paths) {
-        if (matcher && !matcher.test(concrete)) continue;
+        if (matcher && !matcher(concrete)) continue;
         matched = true;
         const outcome = this.evaluateEffectiveDecimalPath(concrete, visiting);
         if (outcome.value) return outcome;

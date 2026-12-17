@@ -18,9 +18,8 @@ export interface RowSegment extends TemplateRow {
 }
 
 export const ROW_WILDCARD = '[*]';
-const INDEX_SOURCE = '(?:0|[1-9][0-9]*)';
 const PART = /^([^[\]]+)((?:\[[^[\]]+\])*)$/;
-const INDEX = new RegExp('^' + INDEX_SOURCE + '$');
+const INDEX = /^(?:0|[1-9][0-9]*)$/;
 
 export function parseRowIndex(token: string): number | undefined {
   if (INDEX.test(token) === false) return undefined;
@@ -197,12 +196,34 @@ export function isDescendantPath(path: string, root: string): boolean {
   );
 }
 
-/** Match canonical concrete indices, escaping all other characters as literals. */
-export function wildcardPatternToRegex(path: string): RegExp {
-  const escaped = path
-    .split(ROW_WILDCARD)
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return new RegExp('^' + escaped.join('\\[' + INDEX_SOURCE + '\\]') + '$');
+// An engine scope containing a single wildcard already selects these concrete
+// paths while reading their values. Never attach this hint to caller scopes.
+export const selectedWildcard = new WeakMap<object, { name: string; paths: string[] }>();
+
+/** Compare literal path segments and canonical row indices without compiling property names. */
+export function wildcardMatcher(path: string): (candidate: string) => boolean {
+  const parts = path.split(ROW_WILDCARD);
+  if (parts.length === 1) return (candidate) => candidate === path;
+  // This predicate runs for each row of an aggregate. Read the index in place
+  // to avoid allocating a substring and iterator pairs per row.
+  return (candidate) => {
+    let offset = 0;
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) {
+        if (candidate[offset++] !== '[') return false;
+        const first = candidate.charCodeAt(offset++);
+        if (!(first >= 48 && first <= 57)) return false;
+        if (first !== 48) {
+          while (candidate.charCodeAt(offset) >= 48 && candidate.charCodeAt(offset) <= 57) offset++;
+        }
+        if (candidate[offset++] !== ']') return false;
+      }
+      const literal = parts[i] as string;
+      if (!candidate.startsWith(literal, offset)) return false;
+      offset += literal.length;
+    }
+    return offset === candidate.length;
+  };
 }
 
 /** Restore numeric row order even after rollback changes map insertion order. */

@@ -1,4 +1,5 @@
 import type { ErrorCode, EvalPhase } from '../../constants';
+import type { PatternProblem } from '../pattern-limits';
 
 export type Primitive = number | string | boolean | null;
 export type EngineValue = Primitive | EngineValue[];
@@ -22,6 +23,7 @@ export interface EvalError {
   message: string;
   path?: string;
   dependencyPath?: string;
+  patternProblem?: PatternProblem;
   phase?: EvalPhase;
   rowKey?: string;
   dependencyChain?: readonly string[];

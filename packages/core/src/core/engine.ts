@@ -3,6 +3,7 @@ import { ATTACH_RESTORED_PLUGINS, RESTORE_OWNED_STATE } from '../adapter-interna
 import { CommandType, ErrorCode, TimeZone } from '../constants';
 import { type DecimalOptions } from '../precision/big-decimal';
 import { type AuthoringSchema, type SchemaTransformOptions } from '../schema';
+import { isBuiltinEvaluator, matchDefinition } from './builtins';
 import { inferContainers } from './container-presence';
 import { EngineCommands } from './engine-commands';
 import { EngineCompiler } from './engine-compiler';
@@ -35,6 +36,7 @@ import {
   EvalError,
   EngineValue,
   FunctionArity,
+  FunctionName,
   FunctionCallback,
   WtFunctionRegistration,
   FunctionRegistrationOptions,
@@ -46,7 +48,12 @@ import {
 } from './model';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
 import { type SchemaAnalysis } from './schema-analyzer';
-import { cloneSchema, cloneValueNode, createReadOnlyBlackboardView } from './schema-validator';
+import {
+  cloneSchema,
+  cloneValueNode,
+  createReadOnlyBlackboardView,
+  validateRegisteredPatterns,
+} from './schema-validator';
 import { buildFieldExplanation } from './state-io';
 import { projectStructuredData } from './structured-data';
 import { StructuredImport } from './structured-import';
@@ -117,7 +124,12 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       isFrozen: () => this.functionRegistry.isFrozen(),
     });
 
-    this.model = new EngineSchema(options, limits, () => this.evaluation.precision.clear());
+    this.model = new EngineSchema(
+      options,
+      limits,
+      () => this.evaluation.precision.clear(),
+      this.functionRegistryView,
+    );
     this.tx = new TransactionSession(options, () => this.schema);
     this.events = new EngineEvents(
       options.logger ?? console,
@@ -237,6 +249,17 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     installValidators: () => void,
   ): void {
     const { schema, schemaVersion, analysis } = this.prepareSchema(schemaInput, options);
+    // Adapter callbacks have not been installed yet. Check direct aliases
+    // before invoking any plugin factory, including those in dormant rows.
+    const aliases = options.functions?.filter((fn) =>
+      isBuiltinEvaluator(FunctionName.Match, fn.evaluate),
+    );
+    if (aliases?.length) {
+      const names = new Set(aliases.map((fn) => fn.name));
+      validateRegisteredPatterns(analysis, {
+        get: (name) => (names.has(name) ? matchDefinition : undefined),
+      });
+    }
     this.events.withPlugins(options.plugins ?? [], () => {
       this.compileSchema(schema, schemaVersion, analysis, options.functions, installValidators);
     });
@@ -279,6 +302,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
 
     const restoreSnapshots = this.model.rowRegistry.resetSnapshots();
     let undoFunctions: (() => void) | undefined;
+    const cacheMark = this.tx.patterns.begin();
     this.compiling = true;
     try {
       this.model.compiled = false;
@@ -303,6 +327,9 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
             fn.pure === undefined ? undefined : { pure: fn.pure },
           );
         }
+        // Custom registries may normalize names or substitute definitions.
+        if (this.model.hasCustomRegistry)
+          validateRegisteredPatterns(analysis, this.functionRegistryView);
       }
       this.compiler.initializeComputedValues();
       this.model.compiled = true;
@@ -320,7 +347,10 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       if (!this.functionRegistry.isFrozen()) {
         this.functionRegistry.freeze();
       }
+      // Replacing a schema cannot displace the previous committed FIFO during compilation.
+      this.tx.patterns.end(cacheMark, priorState === null);
     } catch (error) {
+      this.tx.patterns.end(cacheMark, false);
       try {
         undoFunctions?.();
       } catch (rollbackError) {
@@ -429,6 +459,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     this.transactions.assertWritable();
     this.tx.cancel();
     this.events.destroy();
+    this.tx.patterns.clear();
     this.model.rowRegistry.resetSnapshots();
     this.model.compiled = false;
     this.model.schema = {};

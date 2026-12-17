@@ -32,17 +32,36 @@ runtime guards enabled:
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
   If you configure `onQueuedDispatchError`, avoid recording raw command payloads
   in logs. They may contain user input.
-- `MATCH` limits patterns to 200 characters, brace bounds to 100 and each branch to three
-  variable repetitions with a maximum above one. It rejects backreferences, quantified
-  lookarounds and repeating groups that contain quantifiers or alternatives. Within a branch,
-  optional atoms (`?` and `{0,1}`) and grouped alternatives may produce at most 256 combinations,
-  including choices inside lookarounds. Eight independent binary choices reach this limit.
-  Optional separators, empty alternatives and assertions can leave two repeats adjacent.
-  The guard checks optional atoms for overlap and requires disjoint character sets
-  at those boundaries, including literals, classes, negated classes and shorthands such as
-  `\d` and `\w`. It treats repeated groups conservatively. A rejected pattern returns
-  `EVAL_INVALID_ARGUMENT`. A FIFO cache stores up to 256 compiled patterns or rejections per
-  module instance. Oversized patterns bypass the cache. These checks provide no general runtime bound for JavaScript
-  regular expressions. Review patterns from untrusted sources and limit input length.
+
+## Bounded patterns
+
+The unreleased 0.3 matcher implements the [pattern grammar](./API.md#bounded-patterns)
+with an iterative Thompson machine. It never gives input patterns to a
+native regex engine. Literal patterns are checked at compile, patch, lint
+and schema restore time, even inside dead branches and empty templates.
+An invalid dynamic pattern or exhausted budget fails with
+`EVAL_INVALID_ARGUMENT` and `patternProblem`. Handle the error explicitly.
+
+| Per invocation | Maximum |
+| --- | --- |
+| Source, nesting, finite repeat bound | 200 UTF-16 units, 16 groups deep, 100 |
+| Expanded nodes, instructions, merged intervals per class | 1,024, 512, 256 |
+| Encoded program, transient typed array workspace | 32 KiB, 128 KiB |
+| Subject and execution | 16,384 UTF-16 units and 1,048,576 work units |
+
+The work and workspace ceilings apply per invocation. A transaction or
+HTTP request can trigger many calls, including on cache hits. Independently
+cap total rule evaluations, collection rows, request volume and concurrency
+for untrusted workloads. Bound the size of the enclosing expression and
+document before decoding. Custom functions and validators are application
+code and require separate controls.
+
+Each engine can retain a 512 KiB encoded arena with at most 128 positive
+and negative records combined, including staged records. Oversized keys,
+subject failures and execution failures never populate it. A key may
+contain sensitive input. Destroy unused engines. The encoded limits
+exclude JavaScript object overhead and the caller's strings. See the
+[execution bound](./DESIGN.md#bounded-pattern-execution) and
+[migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns).
 
 General bugs that are not security issues belong in the public issue tracker.

@@ -8,7 +8,7 @@ import {
   type WtSchema,
   type IFunctionRegistryView,
 } from '../core/model';
-import { normalizeToWildcard, wildcardPatternToRegex } from '../core/path';
+import { normalizeToWildcard, wildcardMatcher } from '../core/path';
 import { FunctionRegistry } from '../core/registry';
 import { analyzeSchema } from '../core/schema-analyzer';
 import { extractCalledFunctions } from '../graph/dependency-graph';
@@ -57,6 +57,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
     parser,
     options?.allowUnresolvedDependencies === true,
     ({ code, path, message }) => issues.push({ severity: 'error', code, path, message }),
+    registry,
     options?.positionBindings,
   );
   const referenced = new Set<string>();
@@ -251,8 +252,8 @@ function resolveDecimalLintPaths(
     for (const dependency of dependencies) {
       const wildcard = normalizeToWildcard(dependency);
       const column = dependency.includes('[*]') ? concreteColumns.get(wildcard) : undefined;
-      const matcher = column && wildcard !== dependency ? wildcardPatternToRegex(dependency) : null;
-      const matches = matcher ? column?.filter((row) => matcher.test(row)) : column;
+      const matcher = column && wildcard !== dependency ? wildcardMatcher(dependency) : null;
+      const matches = matcher ? column?.filter(matcher) : column;
       // A template may promote an aggregate as soon as its first matching row is added.
       const sources = matches?.length ? matches : [fields.has(dependency) ? dependency : wildcard];
       for (const source of sources) {

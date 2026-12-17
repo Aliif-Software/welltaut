@@ -12,10 +12,12 @@ import {
   type IFunctionRegistryView,
   type ValueNode,
 } from '../core/model';
-import { compareWildcardPaths } from '../core/path';
+import { compareWildcardPaths, selectedWildcard } from '../core/path';
+import type { PatternCache } from '../core/pattern-cache';
+import { matchPattern } from '../core/pattern-engine';
 import { createEvalRuntimeContext } from '../core/runtime-clock';
 import { cloneValue } from '../core/transaction';
-import { wildcardPatternToRegex } from '../graph/dependency-graph';
+import { wildcardMatcher } from '../graph/dependency-graph';
 import {
   BigDecimal,
   DecimalArithmetic,
@@ -38,6 +40,10 @@ import type {
   CallExpressionNode,
   ConditionalExpressionNode,
 } from './ast';
+
+// Only engine-owned evaluators receive a cache. No callback or shared
+// registry can retain cache access through a public runtime context.
+export const patternCaches = new WeakMap<Evaluator, PatternCache>();
 
 export interface IEvaluator {
   evaluate(ast: ASTNode, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
@@ -823,10 +829,12 @@ export class Evaluator implements IEvaluator {
     // A terminal collection wildcard is already bound to row keys by the engine.
     const rows = context[wildcardPath];
     if (rows?.kind === 'value' && Array.isArray(rows.value)) return { ok: true, value: rows.value };
-    const regex = wildcardPatternToRegex(wildcardPath);
-
+    const selected = selectedWildcard.get(context);
     const values: RuntimeValue[] = [];
-    const paths = Object.keys(context).filter((path) => regex.test(path));
+    const paths =
+      selected?.name === wildcardPath
+        ? selected.paths
+        : Object.keys(context).filter(wildcardMatcher(wildcardPath));
     paths.sort(compareWildcardPaths);
     for (const path of paths) {
       const valueNode = context[path];
@@ -1032,7 +1040,13 @@ export class Evaluator implements IEvaluator {
             this.encodeFunctionArgument(node.callee, value, index, builtin),
           )
         : (argsResult.value as EngineValue[]);
-      result = func.evaluate(args, this.runtime);
+      // A branded alias or a registry from the other module format must use this engine's cache.
+      const match = builtin
+        ? node.callee === FunctionName.Match
+        : isBuiltinEvaluator(FunctionName.Match, func.evaluate);
+      result = match
+        ? matchPattern(args[0], args[1], patternCaches.get(this))
+        : func.evaluate(args, this.runtime);
     }
 
     // Initial compilation writes results directly. Normalize and detach callback-owned arrays here.

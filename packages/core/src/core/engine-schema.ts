@@ -22,7 +22,13 @@ import {
 } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import { IndexedDependencies } from './indexed-dependencies';
-import { type CompileOptions, WtSchema, WtField, PrecisionMode } from './model';
+import {
+  type IFunctionRegistryView,
+  type CompileOptions,
+  WtSchema,
+  WtField,
+  PrecisionMode,
+} from './model';
 import {
   type RowScope,
   WildcardColumns,
@@ -61,7 +67,7 @@ export class EngineSchema {
   readonly positions = new PositionReaders(this.rowRegistry);
   readonly positionDeclarations = new PositionDeclarations(this.parser);
   schemaRevision = 0;
-  private readonly hasCustomRegistry: boolean;
+  readonly hasCustomRegistry: boolean;
   readonly defaultPrecision: PrecisionMode | undefined;
   readonly decimalArithmetic: DecimalArithmetic;
 
@@ -69,6 +75,7 @@ export class EngineSchema {
     options: EngineOptions,
     private readonly limits: EngineLimits,
     private readonly invalidatePrecision: () => void,
+    readonly registry: IFunctionRegistryView,
   ) {
     this.hasCustomRegistry = options.registry !== undefined;
     this.defaultPrecision = options.defaultPrecision;
@@ -153,6 +160,7 @@ export class EngineSchema {
     const analysis = validateSchemaDefinition(
       schema,
       this.parser,
+      this.registry,
       options?.allowUnresolvedDependencies === true,
       options?.positionBindings,
     );

@@ -184,6 +184,17 @@ to restore inputs and row keys without running plugin derivations again. Use
 `attachRestoredPlugins(engine, plugins)` to initialize the new plugins and deliver
 the compiled schema to them.
 
+## Pattern preview
+
+`checkPattern(source)` checks syntax and size. `testPattern(text, source)`
+returns an `EvalResult<boolean>` using the same bounded search as `MATCH`.
+For example, `testPattern('HW-01', '^[A-Z]+-[0-9]+$')` returns
+`{ ok: true, value: true }`. The matcher counts UTF-16 units. It accepts
+up to 200 units of source and 16,384 units of input. Lookaround and lazy
+repetition are unsupported. Invalid literals fail compilation or patching
+even in unused branches. Inspect `error.patternProblem` on a dynamic
+failure. Bound total rule evaluations, rows and requests separately.
+
 ## Collection ordering preview
 
 On this development branch, `getPresentationRows('items')` returns an immutable

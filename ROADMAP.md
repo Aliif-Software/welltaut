@@ -45,8 +45,8 @@ lists the application, extension and framework contracts.
   reproducible fixtures.
 - Benchmark pre-resolved wildcard arrays against full recomputation. Check sparse row order,
   missing values, Decimal promotion and error propagation before adopting an optimization.
-- Evaluate a bounded, linear-time matcher for `MATCH`. Document the effects on existing
-  patterns, especially named groups and lookarounds, before changing the syntax.
+- Independently review the bounded `MATCH` implementation and its work limits.
+  Check production patterns against [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns).
 - Define how adapters should observe schema, state, validation and draft revisions
   across silent edits, engine replacement and rollback before exposing shared counters.
 - Try existing form renderers with nested invoice data. Check whether the application can
