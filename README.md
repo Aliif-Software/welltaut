@@ -1,13 +1,17 @@
 # WellTaut
 
-Deterministic calculation, validation, and visibility for schema-driven forms and APIs.
+WellTaut is a deterministic calculation and rules engine for forms and APIs.
+Define calculations, validation and visibility once and run them in a browser,
+a Node.js service or an edge worker.
 
 [![CI](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml)
 
-- Evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor).
-- Runs with zero runtime dependencies in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat` (`@welltaut/core` and `welltaut`).
-- Uses uniform `Wt*`, `wt-*`, and `WT_*` naming across code symbols, component selectors, CSS custom properties, DOM attributes, and protocol error codes in `@welltaut/core`, `welltaut`, `@welltaut/react`, and `@welltaut/angular`.
-- Compares against `json-logic-js`, `expr-eval`, `HyperFormula`, and plain form libraries in [Comparison with Alternatives](./docs/COMPARISON.md).
+WellTaut tracks which rules depend on each input. Edit a line item and the
+engine recalculates its subtotal and the invoice total. You can preview a
+different quantity without changing the saved order. Core has no runtime
+dependencies and parses expressions without `eval` or the `Function` constructor.
+
+[API reference](./API.md) | [Upgrading from 0.1](./docs/changelog/0.2.0.md#upgrading-from-01) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
 ## Packages
 
@@ -20,46 +24,43 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 ## Quick Start (`@welltaut/core`)
 
-To try the release candidate, install Core with the `rc` tag. Use the same
-tag for the React or Angular adapter.
+Install Core on its own or add the React or Angular adapter at the same version.
 
 ```bash
-npm install @welltaut/core@rc
+npm install @welltaut/core
 ```
 
+This quote starts with two units at 19.95 each. Preview a larger order,
+then commit the change.
+
 ```typescript
-import { CommandOrigin, CommandType, WtEngine, TimeZone } from '@welltaut/core';
+import { CommandType, PrecisionMode, WtEngine } from '@welltaut/core';
 
-const engine = new WtEngine({
-  clock: () => Date.UTC(2026, 2, 15, 12, 0, 0),
-  timeZone: TimeZone.Utc,
-  idGenerator: () => 'tx-1',
-});
-
+const engine = new WtEngine();
 engine.compile({
-  price: { value: 100 },
+  price: { precision: PrecisionMode.Decimal, value: '19.95' },
   qty: { value: 2 },
   total: { rule: 'price * qty' },
 });
 
-engine.subscribe((cs) => console.log(cs.changes));
-engine.dispatch({
-  type: CommandType.SetValue,
-  path: 'qty',
-  payload: 5,
-  origin: CommandOrigin.User,
-});
-// cs.changes.total === 500
+const edit = { type: CommandType.SetValue, path: 'qty', payload: 3 } as const;
+const quote = engine.withPreview([edit], (view) => view.explain('total').value);
+
+console.log(quote);                               // '59.85'
+console.log(engine.explain('total').value);       // '39.9'
+console.log(engine.dispatch(edit).changes.total); // '59.85'
 ```
 
-Custom functions must be registered before calling `compile()`.
+Decimal results are canonical strings. Format `'39.9'` as `39.90` when displaying
+the total.
 
 ## Check a schema before use
 
 Run `lintSchema(schema)` on a flat `WtSchema` to see errors and warnings together.
 `compile()` stops at the first error. Both check paths, expression syntax, field
 references and calculation and visibility cycles, even in collections with no rows.
-Named validators can still be registered after compilation.
+Register custom functions before calling `compile()`. Named validators can
+still be registered after compilation.
 
 Use `items[0].price` for a concrete field and `SUM(items[*].price)` for a total.
 Inside `itemSchema`, declare `price` once. If you used literal brackets in field
@@ -188,10 +189,10 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The [`0.2.0-rc.2` release candidate](./docs/changelog/0.2.0-rc.2.md) uses the `rc` npm dist-tag. The stable `0.1.0` packages use `latest`.
-- The compatibility target for `0.2.0` is to keep the documented contracts below through
-  production use and graduation to `1.0.0`. See [upgrade notes](./CHANGELOG.md) for changes
-  from earlier versions and prereleases.
+- The four `0.2.0` packages use the `latest` npm tag. Before importing saved data
+  from 0.1, follow the [upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01).
+- We aim to keep the documented contracts below through `1.0.0`.
+  The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 
 ### API Stability Tiers
 

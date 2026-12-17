@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Releases
 
+- [0.2.0](docs/changelog/0.2.0.md) (2026-12-17). Exact Decimal strings, scenario previews, faster collection updates and a guide to upgrading from 0.1.
 - [0.2.0-rc.2](docs/changelog/0.2.0-rc.2.md) (2026-12-17). Faster Decimal collection updates, nested imports, and high-index removal.
 - [0.2.0-rc.1](docs/changelog/0.2.0-rc.1.md) (2026-12-17). Node 22 support, read-only scenario projections, queued command snapshots and faster nested collection edits.
 - [0.2.0-beta.4](docs/changelog/0.2.0-beta.4.md) (2026-12-16). Faster bulk edits, appends and imports, queued dispatch error reporting, and adapter initialization fixes.

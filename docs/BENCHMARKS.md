@@ -1,16 +1,31 @@
 # WellTaut Core Benchmarks
 
-On 2026-12-17 the [4,096-row comparison](#10-collection-formulas-removals-and-nested-imports)
-showed a 2.69× speedup for Decimal appends and a 19.87× speedup for nested
-imports in `0.2.0-rc.2`. Flat Standard workloads took longer, including a 2.7%
-increase for the same append with Standard arithmetic. The
-[implementation report](#11-collection-implementation-report) covers the
-trade-offs and the deterministic scaling checks.
+In the local `0.2.0` release build, a batch of 4,000 price edits with a
+shared sum took 4.886 ms at the median. The engine can evaluate the sum
+once at commit. Reading it after every edit adds a scan of the column
+each time.
 
 Run `pnpm run benchmark:report` to measure the current checkout. The
 [Linux benchmark workflow](../.github/workflows/benchmarks.yml) also records
 measurements on release tags and weekly runs. Hardware, runtime and system load
 affect timings.
+
+## 0.2.0 release measurements
+
+These medians come from the December 17, 2026 release build. The runtime
+source matches `v0.2.0-rc.2` (`6d2abb4`). Sections 1 through 11 retain the
+original candidate measurements, including the
+[cost of extra indexes on flat collections](#9-bulk-collection-operations)
+and [nested collection results](#10-collection-formulas-removals-and-nested-imports).
+
+| Operation | Rows | Samples | Median |
+| --- | ---: | ---: | ---: |
+| Edit all prices with a shared sum | 4,000 | 7 | 4.886 ms |
+| Append in one batch with a shared sum | 16,000 | 7 | 89.523 ms |
+| Import with a shared sum | 16,000 | 7 | 159.410 ms |
+| Append Decimal rows with a calculated line total | 4,096 | 3 | 65.117 ms |
+| Import nested rows | 4,096 | 3 | 179.558 ms |
+| Read each staged parent subtotal | 4,096 | 3 | 167.398 ms |
 
 ## Environment
 

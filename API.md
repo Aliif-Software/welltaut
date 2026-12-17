@@ -584,6 +584,13 @@ const migrated = applyMigrations(state, targetSchema, '2.0', [
 engine.importState(migrated.state);
 ```
 
+#### Migrating 0.1 snapshots
+
+For an unchanged application schema version, see the
+[0.1 upgrade example](./docs/changelog/0.2.0.md#decimal-inputs-and-saved-state).
+If your schema version also changes, include the Decimal conversion in the
+migration for that version.
+
 Before loading a legacy snapshot, rename literal bracketed keys in both the schema and
 the saved data. For example, use `renamePath(state, 'rates[USD].items', 'usdRates.items')`
 to move the collection, its descendant values, error paths and row key records. Choose

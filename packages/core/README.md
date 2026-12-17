@@ -2,13 +2,15 @@
 
 Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/LIMITATIONS.md)
 
-## Install the release candidate
+## Installation
 
 ```bash
-pnpm add @welltaut/core@rc
+pnpm add @welltaut/core
 ```
+
+Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/changelog/0.2.0.md#upgrading-from-01).
 
 Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
 

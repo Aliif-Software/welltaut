@@ -2,14 +2,16 @@
 
 Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.2.0-rc.2/apps/angular/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.2.0/apps/angular/invoice-demo)
 
-## Install the release candidate
+## Installation
 
 ```bash
-pnpm add @welltaut/angular@rc @welltaut/core@rc
+pnpm add @welltaut/angular @welltaut/core
 # peerDependencies: @angular/core @angular/common @angular/forms (^22.0.0), rxjs (^7.8.0)
 ```
+
+Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/changelog/0.2.0.md#upgrading-from-01).
 
 ## Entrypoints
 

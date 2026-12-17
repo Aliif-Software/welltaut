@@ -165,16 +165,16 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
       {
         title: 'Install the core',
         paragraphs: [
-          'Use the rc tag for the release candidate. Install Core and your framework adapter from the same release.',
+          'Install Core on its own for a server or a worker. For a React or Angular app, use the same version of Core and the adapter.',
         ],
         code: `# pnpm
-pnpm add @welltaut/core@rc
+pnpm add @welltaut/core
 
 # npm
-npm install @welltaut/core@rc
+npm install @welltaut/core
 
 # yarn
-yarn add @welltaut/core@rc`,
+yarn add @welltaut/core`,
       },
       {
         title: 'Add an adapter',
@@ -611,13 +611,13 @@ unsubscribe();`,
         title: 'Install',
         paragraphs: ['Install the engine and the Angular adapter.'],
         code: `# pnpm
-pnpm add @welltaut/core@rc @welltaut/angular@rc
+pnpm add @welltaut/core @welltaut/angular
 
 # npm
-npm install @welltaut/core@rc @welltaut/angular@rc
+npm install @welltaut/core @welltaut/angular
 
 # yarn
-yarn add @welltaut/core@rc @welltaut/angular@rc`,
+yarn add @welltaut/core @welltaut/angular`,
       },
       {
         title: 'Provide the form',
@@ -771,13 +771,13 @@ export class OrderFormComponent {}`,
         title: 'Install',
         paragraphs: ['Install the engine and the React adapter.'],
         code: `# pnpm
-pnpm add @welltaut/core@rc @welltaut/react@rc
+pnpm add @welltaut/core @welltaut/react
 
 # npm
-npm install @welltaut/core@rc @welltaut/react@rc
+npm install @welltaut/core @welltaut/react
 
 # yarn
-yarn add @welltaut/core@rc @welltaut/react@rc`,
+yarn add @welltaut/core @welltaut/react`,
       },
       {
         title: 'Form setup',

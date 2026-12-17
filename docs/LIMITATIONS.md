@@ -1,6 +1,7 @@
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.2.0-rc.2` packages.
+These limits apply to WellTaut `0.2.0`. See the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01)
+before loading saved data from 0.1.
 
 ## Schema keys and validation expressions
 

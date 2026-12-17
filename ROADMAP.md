@@ -1,9 +1,9 @@
 # Roadmap
 
-## The `0.2.0` milestone
+## WellTaut `0.2.0`
 
-The current release candidate is `0.2.0-rc.2`. The goal for `0.2.0` is a public API that can
-stay in use through the move to `1.0.0`. The [compatibility table](./README.md#api-stability-and-compatibility)
+The [upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) covers the changes
+from 0.1. The [compatibility table](./README.md#api-stability-and-compatibility)
 lists the application, extension and framework contracts.
 
 - Decimal inputs and results use canonical strings. Exact calculations have explicit
@@ -23,10 +23,7 @@ lists the application, extension and framework contracts.
   third-party integrations. CI checks all four tarballs for type resolution and runs
   isolated consumers in ESM, CommonJS and mixed module formats.
 
-Before the final release, run the release candidate against existing schemas, saved states
-and both invoice demos. Verify the upgrade notes against applications built on earlier versions.
-
-## Production use after `0.2.0`
+## Next steps
 
 - Collect production feedback on validation latency, large collections, exact calculations,
   schema upgrades, history memory use and adapter teardown. Turn reported failures into
@@ -37,8 +34,9 @@ and both invoice demos. Verify the upgrade notes against applications built on e
   patterns, especially named groups and lookarounds, before changing the syntax.
 - Define how adapters should observe schema, state, validation and draft revisions
   across silent edits, engine replacement and rollback before exposing shared counters.
-- Exercise the adapter contract with additional frameworks such as Vue, Svelte and Solid.
-  Add fixtures for tax tiers, mortgage schedules and multi-step conditional forms.
+- Try existing form renderers with nested invoice data. Check whether the application can
+  keep row identities, edited values and validation messages aligned when it sorts rows
+  or loads new data. Use the results to guide API changes.
 
 ## Graduation to `1.0.0`
 

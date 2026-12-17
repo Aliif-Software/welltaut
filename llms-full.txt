@@ -6,14 +6,18 @@ This file concatenates the public documentation of this repository. It is genera
 
 # WellTaut
 
-Deterministic calculation, validation, and visibility for schema-driven forms and APIs.
+WellTaut is a deterministic calculation and rules engine for forms and APIs.
+Define calculations, validation and visibility once and run them in a browser,
+a Node.js service or an edge worker.
 
 [![CI](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml)
 
-- Evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor).
-- Runs with zero runtime dependencies in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat` (`@welltaut/core` and `welltaut`).
-- Uses uniform `Wt*`, `wt-*`, and `WT_*` naming across code symbols, component selectors, CSS custom properties, DOM attributes, and protocol error codes in `@welltaut/core`, `welltaut`, `@welltaut/react`, and `@welltaut/angular`.
-- Compares against `json-logic-js`, `expr-eval`, `HyperFormula`, and plain form libraries in [Comparison with Alternatives](./docs/COMPARISON.md).
+WellTaut tracks which rules depend on each input. Edit a line item and the
+engine recalculates its subtotal and the invoice total. You can preview a
+different quantity without changing the saved order. Core has no runtime
+dependencies and parses expressions without `eval` or the `Function` constructor.
+
+[API reference](./API.md) | [Upgrading from 0.1](./docs/changelog/0.2.0.md#upgrading-from-01) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
 ## Packages
 
@@ -26,46 +30,43 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 ## Quick Start (`@welltaut/core`)
 
-To try the release candidate, install Core with the `rc` tag. Use the same
-tag for the React or Angular adapter.
+Install Core on its own or add the React or Angular adapter at the same version.
 
 ```bash
-npm install @welltaut/core@rc
+npm install @welltaut/core
 ```
 
+This quote starts with two units at 19.95 each. Preview a larger order,
+then commit the change.
+
 ```typescript
-import { CommandOrigin, CommandType, WtEngine, TimeZone } from '@welltaut/core';
+import { CommandType, PrecisionMode, WtEngine } from '@welltaut/core';
 
-const engine = new WtEngine({
-  clock: () => Date.UTC(2026, 2, 15, 12, 0, 0),
-  timeZone: TimeZone.Utc,
-  idGenerator: () => 'tx-1',
-});
-
+const engine = new WtEngine();
 engine.compile({
-  price: { value: 100 },
+  price: { precision: PrecisionMode.Decimal, value: '19.95' },
   qty: { value: 2 },
   total: { rule: 'price * qty' },
 });
 
-engine.subscribe((cs) => console.log(cs.changes));
-engine.dispatch({
-  type: CommandType.SetValue,
-  path: 'qty',
-  payload: 5,
-  origin: CommandOrigin.User,
-});
-// cs.changes.total === 500
+const edit = { type: CommandType.SetValue, path: 'qty', payload: 3 } as const;
+const quote = engine.withPreview([edit], (view) => view.explain('total').value);
+
+console.log(quote);                               // '59.85'
+console.log(engine.explain('total').value);       // '39.9'
+console.log(engine.dispatch(edit).changes.total); // '59.85'
 ```
 
-Custom functions must be registered before calling `compile()`.
+Decimal results are canonical strings. Format `'39.9'` as `39.90` when displaying
+the total.
 
 ## Check a schema before use
 
 Run `lintSchema(schema)` on a flat `WtSchema` to see errors and warnings together.
 `compile()` stops at the first error. Both check paths, expression syntax, field
 references and calculation and visibility cycles, even in collections with no rows.
-Named validators can still be registered after compilation.
+Register custom functions before calling `compile()`. Named validators can
+still be registered after compilation.
 
 Use `items[0].price` for a concrete field and `SUM(items[*].price)` for a total.
 Inside `itemSchema`, declare `price` once. If you used literal brackets in field
@@ -194,10 +195,10 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The [`0.2.0-rc.2` release candidate](./docs/changelog/0.2.0-rc.2.md) uses the `rc` npm dist-tag. The stable `0.1.0` packages use `latest`.
-- The compatibility target for `0.2.0` is to keep the documented contracts below through
-  production use and graduation to `1.0.0`. See [upgrade notes](./CHANGELOG.md) for changes
-  from earlier versions and prereleases.
+- The four `0.2.0` packages use the `latest` npm tag. Before importing saved data
+  from 0.1, follow the [upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01).
+- We aim to keep the documented contracts below through `1.0.0`.
+  The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 
 ### API Stability Tiers
 
@@ -1585,6 +1586,13 @@ const migrated = applyMigrations(state, targetSchema, '2.0', [
 engine.importState(migrated.state);
 ```
 
+#### Migrating 0.1 snapshots
+
+For an unchanged application schema version, see the
+[0.1 upgrade example](./docs/changelog/0.2.0.md#decimal-inputs-and-saved-state).
+If your schema version also changes, include the Decimal conversion in the
+migration for that version.
+
 Before loading a legacy snapshot, rename literal bracketed keys in both the schema and
 the saved data. For example, use `renamePath(state, 'rates[USD].items', 'usdRates.items')`
 to move the collection, its descendant values, error paths and row key records. Choose
@@ -2218,17 +2226,32 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 
 # WellTaut Core Benchmarks
 
-On 2026-12-17 the [4,096-row comparison](#10-collection-formulas-removals-and-nested-imports)
-showed a 2.69× speedup for Decimal appends and a 19.87× speedup for nested
-imports in `0.2.0-rc.2`. Flat Standard workloads took longer, including a 2.7%
-increase for the same append with Standard arithmetic. The
-[implementation report](#11-collection-implementation-report) covers the
-trade-offs and the deterministic scaling checks.
+In the local `0.2.0` release build, a batch of 4,000 price edits with a
+shared sum took 4.886 ms at the median. The engine can evaluate the sum
+once at commit. Reading it after every edit adds a scan of the column
+each time.
 
 Run `pnpm run benchmark:report` to measure the current checkout. The
 [Linux benchmark workflow](../.github/workflows/benchmarks.yml) also records
 measurements on release tags and weekly runs. Hardware, runtime and system load
 affect timings.
+
+## 0.2.0 release measurements
+
+These medians come from the December 17, 2026 release build. The runtime
+source matches `v0.2.0-rc.2` (`6d2abb4`). Sections 1 through 11 retain the
+original candidate measurements, including the
+[cost of extra indexes on flat collections](#9-bulk-collection-operations)
+and [nested collection results](#10-collection-formulas-removals-and-nested-imports).
+
+| Operation | Rows | Samples | Median |
+| --- | ---: | ---: | ---: |
+| Edit all prices with a shared sum | 4,000 | 7 | 4.886 ms |
+| Append in one batch with a shared sum | 16,000 | 7 | 89.523 ms |
+| Import with a shared sum | 16,000 | 7 | 159.410 ms |
+| Append Decimal rows with a calculated line total | 4,096 | 3 | 65.117 ms |
+| Import nested rows | 4,096 | 3 | 179.558 ms |
+| Read each staged parent subtotal | 4,096 | 3 | 167.398 ms |
 
 ## Environment
 
@@ -2560,7 +2583,8 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.2.0-rc.2` packages.
+These limits apply to WellTaut `0.2.0`. See the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01)
+before loading saved data from 0.1.
 
 ## Schema keys and validation expressions
 
@@ -2680,10 +2704,10 @@ Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https:/
 
 # Roadmap
 
-## The `0.2.0` milestone
+## WellTaut `0.2.0`
 
-The current release candidate is `0.2.0-rc.2`. The goal for `0.2.0` is a public API that can
-stay in use through the move to `1.0.0`. The [compatibility table](./README.md#api-stability-and-compatibility)
+The [upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) covers the changes
+from 0.1. The [compatibility table](./README.md#api-stability-and-compatibility)
 lists the application, extension and framework contracts.
 
 - Decimal inputs and results use canonical strings. Exact calculations have explicit
@@ -2703,10 +2727,7 @@ lists the application, extension and framework contracts.
   third-party integrations. CI checks all four tarballs for type resolution and runs
   isolated consumers in ESM, CommonJS and mixed module formats.
 
-Before the final release, run the release candidate against existing schemas, saved states
-and both invoice demos. Verify the upgrade notes against applications built on earlier versions.
-
-## Production use after `0.2.0`
+## Next steps
 
 - Collect production feedback on validation latency, large collections, exact calculations,
   schema upgrades, history memory use and adapter teardown. Turn reported failures into
@@ -2717,8 +2738,9 @@ and both invoice demos. Verify the upgrade notes against applications built on e
   patterns, especially named groups and lookarounds, before changing the syntax.
 - Define how adapters should observe schema, state, validation and draft revisions
   across silent edits, engine replacement and rollback before exposing shared counters.
-- Exercise the adapter contract with additional frameworks such as Vue, Svelte and Solid.
-  Add fixtures for tax tiers, mortgage schedules and multi-step conditional forms.
+- Try existing form renderers with nested invoice data. Check whether the application can
+  keep row identities, edited values and validation messages aligned when it sorts rows
+  or loads new data. Use the results to guide API changes.
 
 ## Graduation to `1.0.0`
 
@@ -2738,6 +2760,101 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-12-17
+
+WellTaut 0.2.0 adds exact Decimal strings, read-only scenario previews and
+faster updates to large collections. Use the same version of `@welltaut/core`,
+`welltaut`, `@welltaut/react` and `@welltaut/angular` wherever you use them.
+If you already use RC.2, update the package versions. The runtime, public
+API and snapshot format are unchanged from that candidate.
+
+### Upgrading from 0.1
+
+#### Decimal inputs and saved state
+
+1. Change Decimal defaults and writes from numbers to strings. Use `'10.50'`
+   for a price and `null` for an empty field. Expect the canonical result
+   `'10.5'`. Update custom functions, API clients and tests that expect numbers.
+   Standard arithmetic still uses JavaScript numbers.
+2. Rename literal brackets in field names before migrating. For example,
+   rename `rates[USD].items` to `usdRates.items` in the schema and call
+   `renamePath(state, 'rates[USD].items', 'usdRates.items')` on the snapshot.
+   Keep concrete row paths such as `items[2].price`.
+3. Run `migrateLegacyDecimalState` against the target schema with the same
+   precision options as the engine. Compile that schema, including any
+   dynamic fields, before import. Snapshots still use format version 1.
+   If the application schema version changed, use
+   [applyMigrations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/API.md#migrating-01-snapshots).
+
+For a snapshot with the same application schema version, convert the saved
+input and let the engine recompute the total.
+
+```typescript
+import { PrecisionMode, WtEngine, migrateLegacyDecimalState } from '@welltaut/core';
+
+const schema = {
+  price: { precision: PrecisionMode.Decimal, value: '0' },
+  quantity: { value: 1 },
+  total: { rule: 'price * quantity' },
+};
+const saved = { version: 1, values: { price: 10.5, quantity: 3 }, errors: {} } as const;
+const engine = new WtEngine();
+engine.compile(schema);
+engine.importState(migrateLegacyDecimalState(saved, schema));
+engine.explain('total').value; // '31.5'
+```
+
+Migration can only convert the digits still present in the saved number.
+For new data, send the original digits as a string. Use `TO_NUMBER()` only
+where the rule needs a JavaScript number. Use `EngineOptions.decimal` for
+limits and division rounding in place of the old numeric adapters.
+
+#### Schemas and transactions
+
+- Run `lintSchema()` on existing schemas. Fix invalid expressions, missing
+  dependencies and cycles, including in empty collection templates. Use
+  `allowUnresolvedDependencies` when fields will be declared later.
+- Use sibling names in the current row, `$parent` for its parent and
+  `$parent2` for the next ancestor. `COUNT` skips nulls. Use
+  `COUNT(items[*])` to count all rows, including those with missing prices.
+- Recheck `MATCH` expressions with overlapping repeats or many optional
+  branches. Rejected patterns produce `EVAL_INVALID_ARGUMENT`.
+- Finish asynchronous work before calling `batch()`. A promise or a failed
+  dispatch rolls back that batch, even if the callback catches the dispatch
+  error. Isolate optional work in a nested batch and catch its failure outside
+  that nested call. Copy a `ChangeSet` and any nested values before editing them.
+
+#### React, Angular and custom integrations
+
+- Update numeric input selectors to target text inputs with
+  `inputmode="numeric"` or `inputmode="decimal"`. Incomplete edits stay in
+  `FieldSlice.draft` and block submission. Custom editors can call
+  `validation.setDraft(path, { text, message })` and pass `undefined` to clear it.
+- React activates plugins on the first visible layout commit. In Angular,
+  check `error.fieldTree` before reading the field from `getErrors()`.
+- Use [Core adapter helpers](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/API.md#welltautcoreadapter)
+  for draft subscriptions and history rebinding. Custom `IWtEngine`
+  implementations need `isComputedField` and `updateRuntimeCallbacks`.
+  Review the [TypeScript changes](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/changelog/0.2.0-beta.3.md#typescript-and-adapter-apis)
+  for removed exports and replacement signatures.
+- On Node 22, use 22.12.0 or later for Core, `welltaut` and React. Angular
+  requires at least 22.22.3 on that line.
+
+### New workflows
+
+- Use [withPreview](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/API.md#projecting-a-scenario)
+  to read projected totals and rows in a synchronous callback. The engine
+  rolls back the scenario on return or throw.
+- Group price edits in `execute()` or `batch()` to share an aggregate
+  calculation at commit. Reading a changed total after each write still
+  scans the column. The [benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/BENCHMARKS.md)
+  cover flat and nested collections, including the cost of extra indexes.
+- Use `onQueuedDispatchError` to handle writes rejected after a subscriber
+  queues them. A queued `dispatch()` returns an empty change set immediately.
+- Use `history.migrate(policy, recompile)` to preserve undo and redo during
+  a schema upgrade. Use `importState(state, { applyDefaults: false })` to
+  keep omitted inputs absent when restoring a snapshot.
 
 ## [0.2.0-rc.2] - 2026-12-17
 
@@ -3743,7 +3860,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-The supported stable version is `0.1.0`. The release candidate is `0.2.0-rc.2`.
+The supported stable version is `0.2.0`.
 We release fixes in a new version and record them in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas

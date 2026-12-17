@@ -18,8 +18,7 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 ## Project records
 
-- [0.2.0-rc.1 release notes](docs/changelog/0.2.0-rc.1.md) cover Node 22 support, scenario projections, queued commands and nested collection performance.
-
+- [0.2.0 release notes](docs/changelog/0.2.0.md) cover exact Decimal strings, scenario previews, collection performance and migration from 0.1.
 - [Changelog](CHANGELOG.md): notable changes and breaking changes.
 - [Contributing](CONTRIBUTING.md): development workflow and checks.
 - [Security](SECURITY.md): reporting policy.

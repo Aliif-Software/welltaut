@@ -2,13 +2,15 @@
 
 Unscoped convenience package that re-exports [`@welltaut/core`](https://www.npmjs.com/package/@welltaut/core).
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.2/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/LIMITATIONS.md)
 
-## Install the release candidate
+## Installation
 
 ```bash
-pnpm add welltaut@rc
+pnpm add welltaut
 ```
+
+Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/changelog/0.2.0.md#upgrading-from-01).
 
 - Use `welltaut` for the core engine (`WtEngine`, `WtValidation`, `SchemaTransform`, `EngineHistory`, `ErrorCode`, `PrecisionMode`, `lintSchema`) without a `@welltaut/*` scope prefix.
 - Install [`@welltaut/react`](https://www.npmjs.com/package/@welltaut/react) or [`@welltaut/angular`](https://www.npmjs.com/package/@welltaut/angular) for framework adapters.
