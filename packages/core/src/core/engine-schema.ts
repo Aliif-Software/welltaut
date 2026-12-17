@@ -37,6 +37,7 @@ import { RowMap } from './row-index';
 import { assertCollection } from './row-order';
 import { PositionDeclarations } from './schema-analyzer';
 import { cloneSchema, validateSchemaDefinition } from './schema-validator';
+import { StructuredShape } from './structured-shape';
 import { setOwnProperty } from './transaction';
 import { type CompiledField, VisibilityStateStore } from './visibility-runtime';
 
@@ -55,6 +56,7 @@ export class EngineSchema {
   readonly divergent = new Map<string, Set<string>>();
   readonly visibilityStore = new VisibilityStateStore();
   readonly containers = new ContainerPresence();
+  readonly shape = new StructuredShape();
   readonly rowRegistry = new CollectionRowRegistry();
   readonly positions = new PositionReaders(this.rowRegistry);
   readonly positionDeclarations = new PositionDeclarations(this.parser);
@@ -175,6 +177,13 @@ export class EngineSchema {
       this.positions.index(field);
       this.positionDeclarations.index(field);
     }
+    // Backup restoration clones compiled fields and declarations independently.
+    this.shape.add(
+      field.path,
+      scope ? field.field : (this.schema[field.path] ?? field.field),
+      this.schema,
+      scope,
+    );
     this.indexColumns(field, scope);
     this.indexed.materialize(field.path);
     this.indexed.add(field.dependencies, this.schema);
@@ -223,6 +232,7 @@ export class EngineSchema {
     this.relativeBindings.clear();
     this.positions.clear();
     this.positionDeclarations.clear();
+    this.shape.clear();
     this.indexed.clear();
     this.divergent.clear();
     this.dependencyGraph = new DependencyGraph();
@@ -246,6 +256,7 @@ export class EngineSchema {
     this.relativeBindings.clear();
     this.positions.clear();
     this.positionDeclarations.clear();
+    this.shape.clear();
     this.indexed.clear();
     this.wildcardConcretePaths.clear();
     this.divergent.clear();

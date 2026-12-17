@@ -19,6 +19,12 @@ The unreleased ordering preview includes `MoveItemCommand`, `EngineStateV1`
 and `EngineStateV2` under both package names. `WtEngine.exportState()` writes
 V2 with presentation order. Upgrade readers before sharing new files.
 
+Both package names also export the preview functions `toStructuredData` and
+`importStructuredData`. Pass a concrete `WtEngine`. Use `includeComputed: false`
+for input documents and choose `mode: 'replace'` or `mode: 'patch'` explicitly
+on import. Supplied lists get fresh keys in both modes. Check the optional
+`ChangeSet.presenceChangedPaths` even when no value changed.
+
 ## Quick Start
 
 ```typescript

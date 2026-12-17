@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 
 import '@angular/compiler';
 import {
+  importStructuredData,
+  toStructuredData,
   CommandOrigin,
   CommandType,
   migrateLegacyDecimalState,
@@ -66,6 +68,46 @@ function createSequentialIdGenerator(prefix: string): () => string {
 }
 
 describe('Cross-runtime invoice conformance (Angular WtEngineService + WtFormService)', () => {
+  it('preserves canonical amounts after structured replacement, patch, move and V2 restore', async () => {
+    const fixture = loadFixture();
+    const testCase = fixture.cases[0];
+    if (!testCase) throw new Error('Missing invoice fixture');
+    const scope = createFormScope([
+      { provide: WT_ENGINE_OPTIONS, useValue: { defaultPrecision: PrecisionMode.Decimal } },
+    ]);
+    try {
+      scope.formService.createForm(fixture.schema);
+      const engine = scope.engineService.getEngine();
+      if (!engine) throw new Error('Expected Angular engine');
+
+      importStructuredData(
+        engine,
+        { invoiceDate: testCase.invoiceDate, items: testCase.items },
+        { mode: 'replace', applyDefaults: true },
+      );
+      const last = engine.getPresentationRows('items').at(-1);
+      if (!last) throw new Error('Expected invoice lines');
+      importStructuredData(engine, testCase.inputs, { mode: 'patch' });
+      engine.moveItemByKey('items', last.key, 0);
+      const saved = engine.exportState();
+      importStructuredData(engine, { items: [] }, { mode: 'patch' });
+      scope.engineService.importState(saved);
+
+      const moved = [testCase.items.at(-1), ...testCase.items.slice(0, -1)];
+      expect(toStructuredData(engine, { includeComputed: false })).toMatchObject({
+        items: moved,
+        ...testCase.inputs,
+      });
+      expect(toStructuredData(engine)).toMatchObject(testCase.expected.values);
+      expect(scope.formService.getField('items[2].unitPrice')?.().value()).toBe('0.2');
+      expect(scope.engineService.getValue('items[2].lineTotal')).toBe('0.2');
+      expect(scope.engineService.getValue('total')).toBe(testCase.expected.values.total);
+      expect((await scope.engineService.getValidationSummary())?.ready).toBe(true);
+    } finally {
+      scope.destroy();
+    }
+  });
+
   it('rehydrates migrated decimal values and sparse row keys in the Angular form', async () => {
     const { legacy, schema, expectedValues, expectedV2 } = JSON.parse(
       readFileSync(

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Structured data preview
+
+- Project committed values as frozen domain JSON with `toStructuredData`.
+  Use `includeComputed: false` to omit calculated fields. Included errors
+  fail the read. Collections follow display order. Shared arrays export as
+  independent frozen copies.
+- Use `importStructuredData` to replace or patch inputs atomically. Both modes
+  replace supplied lists with fresh identities. Decimal inputs require text or
+  null. Use V2 snapshots to preserve keys and sparse slots.
+- Observe `ChangeSet.presenceChangedPaths` for empty objects and collections.
+  Presence-only commits reach history and both adapters. See the
+  [migration guide](./docs/MIGRATION-0.3.md#domain-documents).
+
 ### Collection ordering preview
 
 - Move stable row keys with `CommandType.MoveItem` or `moveItemByKey`.

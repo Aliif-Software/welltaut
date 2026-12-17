@@ -37,7 +37,11 @@ export class ContainerPresence {
     return [...this.paths].sort();
   }
 
-  private set(path: string, present: boolean, frame: TransactionFrameSavepoint | undefined): void {
+  has(path: string): boolean {
+    return this.paths.has(path);
+  }
+
+  set(path: string, present: boolean, frame: TransactionFrameSavepoint | undefined): void {
     if (this.paths.has(path) === present) return;
     if (frame) {
       const before = (frame.containers ??= new Map());
@@ -70,12 +74,13 @@ export class ContainerPresence {
     for (const path of next) this.set(path, true, frame);
   }
 
-  changed(frame: TransactionFrameSavepoint): boolean {
+  changes(frame: TransactionFrameSavepoint): string[] {
+    const changed: string[] = [];
     if (frame.containers) {
       for (const [path, initial] of frame.containers)
-        if (this.paths.has(path) !== initial) return true;
+        if (this.paths.has(path) !== initial) changed.push(path);
     }
-    return false;
+    return changed;
   }
 
   rollback(frame: TransactionFrameSavepoint): void {

@@ -195,6 +195,7 @@ export class EngineTransactions {
         changeSet,
         visibility,
         this.model.rowRegistry.orderChanges(frame.collectionRowBaseline).paths,
+        this.model.containers.changes(frame),
       );
       return project ? this.project<Result>(project, result) : result;
     } finally {
@@ -346,21 +347,19 @@ export class EngineTransactions {
         unchangedWrites = this.tx.transactionCoordinator.getUnchangedWrites();
       }
       const order = this.model.rowRegistry.orderChanges(frame.collectionRowBaseline);
+      const presence = isOutermost ? this.model.containers.changes(frame) : [];
       if (isOutermost) {
-        const presenceChanged = this.model.containers.changed(frame);
         valueOnly =
-          !presenceChanged &&
+          !presence.length &&
           !frame.importedState &&
           !order.membership.size &&
           schemaRevisionAtStart === this.model.schemaRevision &&
           frame.structuralUndoOps.every((op) => op.kind === 'move');
-        if (order.paths.length || presenceChanged) {
+        if (order.paths.length) {
           details = {
-            positionValidations:
-              order.paths.length && frame.validationRanks
-                ? this.model.positions.validations(frame.validationRanks)
-                : undefined,
-            presenceChanged,
+            positionValidations: frame.validationRanks
+              ? this.model.positions.validations(frame.validationRanks)
+              : undefined,
             moveDelta: valueOnly ? this.captureMoves(frame) : undefined,
           };
         }
@@ -377,7 +376,7 @@ export class EngineTransactions {
       this.tx.frameManager.clearPending();
       this.events.resetDerivations();
       if (preparedVisibility !== null) {
-        changeSet = withVisibilityChanges(changeSet, preparedVisibility, order.paths);
+        changeSet = withVisibilityChanges(changeSet, preparedVisibility, order.paths, presence);
         preparedVisibility.apply();
       }
       this.model.visibilityStore.endTransaction();
@@ -389,7 +388,8 @@ export class EngineTransactions {
         Object.keys(changeSet.errors).length > 0 ||
         Object.keys(changeSet.visibilityChanges).length > 0 ||
         changeSet.visibilityErrorChanges !== undefined ||
-        details !== undefined;
+        changeSet.presenceChangedPaths !== undefined ||
+        changeSet.orderChangedPaths !== undefined;
       committedChangeSet = changeSet;
     } catch (error) {
       if (this.events.destroyGeneration === genAtStart) {

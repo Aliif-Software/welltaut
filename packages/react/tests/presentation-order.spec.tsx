@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { CommandType, WtEngine, type MoveItemCommand } from '@welltaut/core';
+import { CommandType, importStructuredData, WtEngine, type MoveItemCommand } from '@welltaut/core';
 import { useSyncExternalStore } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -88,6 +88,29 @@ it('publishes an unobserved order change exactly once', () => {
   publishIfUnpublishedChange(engine, result);
   expect(getEngineSnapshot(engine)).toBe(start + 1);
   engine.destroy();
+});
+
+it('publishes presence alone once for owned and unobserved engines', () => {
+  const owner = renderHook(() => useWtEngine({ 'q.name': {} }));
+  const { engine } = owner.result.current;
+  const version = renderHook(() => useEngineVersion(engine));
+  const start = version.result.current;
+  act(() => {
+    importStructuredData(engine, { q: {} }, { mode: 'patch' });
+  });
+  expect(version.result.current).toBe(start + 1);
+  expect(owner.result.current.changeSet).toMatchObject({
+    changes: {},
+    presenceChangedPaths: ['q'],
+  });
+  const bare = new WtEngine();
+  bare.compile({ 'q.name': {} });
+  const previous = getEngineSnapshot(bare);
+  const result = importStructuredData(bare, { q: {} }, { mode: 'patch' });
+  publishIfUnpublishedChange(bare, result);
+  publishIfUnpublishedChange(bare, result);
+  expect(getEngineSnapshot(bare)).toBe(previous + 1);
+  bare.destroy();
 });
 
 it('forwards the opt-in on initial, replacement, prop and imperative compiles', () => {

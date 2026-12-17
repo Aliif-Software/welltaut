@@ -1,4 +1,6 @@
 import {
+  importStructuredData,
+  toStructuredData,
   CommandOrigin,
   CommandType,
   WtEngine,
@@ -75,6 +77,58 @@ async function evaluateWithCore(testCase: InvoiceConformanceCase) {
 }
 
 describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
+  it('accepts the dense projection of a reordered, restored invoice', async () => {
+    const fixture = loadInvoiceConformanceFixture();
+    const testCase = fixture.cases[0];
+    if (!testCase) throw new Error('Missing invoice fixture');
+    const engine = new WtEngine(createConformanceEngineOptions());
+    const copy = new WtEngine(createConformanceEngineOptions());
+    try {
+      const schema = createInvoiceSchema(testCase.invoiceDate);
+      engine.compile(schema);
+      copy.compile(schema);
+
+      importStructuredData(
+        engine,
+        { invoiceDate: testCase.invoiceDate, items: testCase.items },
+        { mode: 'replace', applyDefaults: true },
+      );
+      const last = engine.getPresentationRows('items').at(-1);
+      if (!last) throw new Error('Expected invoice lines');
+      importStructuredData(engine, testCase.inputs, { mode: 'patch' });
+      engine.moveItemByKey('items', last.key, 0);
+      const saved = engine.exportState();
+      importStructuredData(engine, { items: [] }, { mode: 'patch' });
+      engine.importState(saved);
+
+      const moved = [testCase.items.at(-1), ...testCase.items.slice(0, -1)];
+      expect(toStructuredData(engine, { includeComputed: false })).toMatchObject({
+        items: moved,
+        ...testCase.inputs,
+      });
+      expect(toStructuredData(engine)).toMatchObject(testCase.expected.values);
+      const { items, invoiceDate, ...inputs } = toStructuredData(engine, {
+        includeComputed: false,
+      });
+      const response = await app.request('/evaluate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ invoiceDate, items, inputs, clock: CONFORMANCE_CLOCK_MS }),
+      });
+      expect(response.status).toBe(HttpStatus.Ok);
+      const body = (await response.json()) as {
+        state: ExportedEngineState;
+        values: Record<string, EngineValue>;
+      };
+      expect(pickConformanceValues(body.values)).toEqual(testCase.expected.values);
+      copy.importState(body.state);
+      expect(toStructuredData(copy)).toStrictEqual(toStructuredData(engine));
+    } finally {
+      engine.destroy();
+      copy.destroy();
+    }
+  });
+
   it('evaluates monetary inputs from a migrated sparse v0.1.0 snapshot', async () => {
     const { legacy, schema, migrated, invoiceDate, expectedValues, expectedV2 } =
       loadMigratedInvoiceFixture();

@@ -1,7 +1,8 @@
 # Known Limitations
 
-These limits apply to WellTaut `0.2.0`. See the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01)
-before loading saved data from 0.1.
+These limits cover `0.2.0` and the unreleased 0.3 preview where indicated.
+See the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
+saved data from 0.1.
 
 ## Schema keys and validation expressions
 
@@ -58,6 +59,36 @@ before loading saved data from 0.1.
   `history.migrate(policy, recompile)`. Undo and redo reject history whose version differs from the compiled schema.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 - **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
+
+## Structured data in the 0.3 preview
+
+- [Domain documents](../API.md#structured-domain-data) require an unambiguous
+  object shape. Flat paths that overlap a leaf and a container or index a
+  missing collection owner cannot be projected or imported. Leaf arrays can
+  nest primitives. Object rows require a collection declaration.
+- Projection uses committed results. A hidden `omit` removes a whole branch.
+  A visited visibility error or included error fails the read. Use
+  `includeComputed: false` to skip calculated fields and their errors.
+  Input-only output can still lose hidden values, concrete overrides and
+  slot-dependent behavior. Store V2 snapshots for sparse identity and order.
+- Both import modes replace every supplied collection. Even identical rows
+  get fresh keys. Replaced drafts and pending checks retire on success.
+  Keep external IDs in your domain model or maintain a separate mapping.
+  A plugin can change other inputs. Engine rollback cannot undo external
+  side effects. Use the ordinary submission checks after a successful import.
+- Use decoded JSON. Reject duplicate keys upstream if relevant. Ordinary
+  getters are rejected without invocation. A Proxy can run traps during
+  reflection. Import rejects shared references. Export copies and counts each
+  occurrence of a shared array separately. Cycles, sparse arrays, ambiguous
+  keys and custom prototypes fail. Decimal inputs require text or null. Standard
+  fractions retain JavaScript precision. Unsafe integers fail in either
+  direction, including on export from an existing flat engine.
+- Limits apply to the input and to the emitted tree. Root depth is zero,
+  maximum depth is 64 and the tree can contain 1,000,000 nodes including
+  the root. Keys and string values share 16,777,216 UTF-16 code units.
+  Each property name allows 256 units and each concrete path 4,096.
+  Bound transport size separately in bytes. Configured engine limits
+  still apply, including aggregate row capacity across untouched lists.
 
 ## Numeric Precision
 

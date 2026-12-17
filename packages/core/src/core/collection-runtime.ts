@@ -596,6 +596,14 @@ export class CollectionRowRegistry {
     this.totalRows += rows.size;
   }
 
+  /** Every live descendant collection is indexed once under this row. */
+  subtreeRowCount(collectionPath: string, index: number): number {
+    let count = 1;
+    for (const path of this.descendants.get(`${collectionPath}[${index}].`) ?? [])
+      count += this.getRowCount(path);
+    return count;
+  }
+
   captureNestedRows(collectionPath: string, concreteIndex: number): NestedCollectionRowBackup[] {
     const captured: NestedCollectionRowBackup[] = [];
     for (const path of this.descendants.get(`${collectionPath}[${concreteIndex}].`) ?? []) {

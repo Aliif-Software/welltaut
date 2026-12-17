@@ -20,6 +20,8 @@ export interface ChangeSet {
   readonly errors: Readonly<Record<string, Readonly<EvalError>>>;
   /** Concrete collections with changed keys, slots or presentation order. */
   readonly orderChangedPaths?: readonly string[];
+  /** Concrete object and collection paths whose presence changed, in first-touch order. */
+  readonly presenceChangedPaths?: readonly string[];
   readonly deletedPaths: readonly string[];
   readonly visibilityChanges: Readonly<Record<string, boolean>>;
   /** A visibility evaluation failed, changed its diagnostics, or recovered (null). */

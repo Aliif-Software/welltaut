@@ -35,6 +35,7 @@ import {
 import type { SchemaDiagnostic } from './schema-analyzer';
 import { cloneField, validateCommand } from './schema-validator';
 import { StateVersion } from './state-version';
+import type { StructuredImport } from './structured-import';
 import { setOwnProperty, cloneValue, nodeEquals, valuesEqual } from './transaction';
 import { TransactionSession } from './transaction-session';
 
@@ -62,8 +63,27 @@ export class EngineCommands {
     private readonly events: Pick<EngineEvents, 'lifecycleObservers' | 'hasPlugins'>,
   ) {}
 
+  private structured?: StructuredImport;
+
+  assertCanImport(): void {
+    // A restore can replace keys directly, bypassing the normal command checks.
+    this.structured?.conflict('');
+  }
+
+  runStructured(plan: StructuredImport, send: (command: ActionCommand) => void): void {
+    this.structured = plan;
+    try {
+      plan.apply(send, this.tx.frameManager.currentFrame());
+    } finally {
+      delete this.structured;
+    }
+  }
+
   applyValidatedCommand(command: ActionCommand): ActionCommand {
+    const planned = this.structured?.checkCommand(command);
     this.assertValidCommand(command);
+    if (planned && command.type === CommandType.AppendItem)
+      return this.applyAppendItemCommand(command, false);
     if (
       command.type === CommandType.SetValue &&
       isDecimalInput(this.model.schema[command.path], this.model.defaultPrecision)
@@ -336,9 +356,12 @@ export class EngineCommands {
       observer.onPrecisionChanged?.(plan);
   }
 
-  private applyAppendItemCommand(command: AppendItemCommand): AppendItemCommand {
+  private applyAppendItemCommand(
+    command: AppendItemCommand,
+    applyDefaults = true,
+  ): AppendItemCommand {
     this.evaluation.captureCollectionPrecision();
-    const addedPaths = this.compiler.handleAppendItem(command);
+    const addedPaths = this.compiler.handleAppendItem(command, undefined, applyDefaults);
     if (this.tx.activeTrace !== null) {
       this.tx.activeTrace.triggeredPaths.add(command.path);
       for (const added of addedPaths) this.tx.activeTrace.triggeredPaths.add(added);
@@ -523,6 +546,7 @@ export class EngineCommands {
     options?: ImportStateOptions,
     checkpoint?: { readonly schema: Readonly<WtSchema> | undefined },
   ): ChangeSet {
+    this.assertCanImport();
     const runtimeSchema = checkpoint?.schema;
     const rebuild = runtimeSchema !== undefined && !valuesEqual(runtimeSchema, this.model.schema);
     const partialRows = new Set<string>();

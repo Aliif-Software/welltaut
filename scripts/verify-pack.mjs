@@ -57,6 +57,39 @@ function checkErrorBranding(core, other) {
   }
 }
 
+function checkStructured(core, api) {
+  const assert = require('node:assert/strict');
+  const engine = new core.WtEngine();
+  engine.compile({
+    'group.name': {},
+    items: { collection: { itemSchema: {
+      amount: { precision: core.PrecisionMode.Decimal },
+      twice: { rule: 'amount * 2' },
+    } } },
+  });
+  const input = { items: [{ amount: '10.50' }, { amount: '2' }] };
+  api.importStructuredData(engine, input, { mode: 'replace' });
+  const [a, b] = engine.getPresentationRows('items');
+  engine.moveItemByKey('items', b.key, 0);
+  const full = api.toStructuredData(engine);
+  assert.deepEqual(full, { items: [{ amount: '2', twice: '4' }, { amount: '10.5', twice: '21' }] });
+  assert(Object.isFrozen(full.items[0]));
+  assert.throws(() => api.importStructuredData(engine, full, { mode: 'replace' }),
+    error => error instanceof api.WtProtocolError &&
+      error.code === core.ErrorCode.ReadOnlyComputedField && error.details.pointer === '/items/0/twice');
+  const snapshot = engine.exportState();
+  const change = api.importStructuredData(engine, { group: {} }, { mode: 'patch' });
+  assert.deepEqual(change.presenceChangedPaths, ['group']);
+  assert(Object.isFrozen(change.presenceChangedPaths));
+  const inputs = core.toStructuredData(engine, { includeComputed: false });
+  assert.deepEqual(inputs, { group: {}, items: [{ amount: '2' }, { amount: '10.5' }] });
+  api.importStructuredData(engine, inputs, { mode: 'replace' });
+  assert(engine.getCollectionRows('items').every(row => row.key !== a.key && row.key !== b.key));
+  engine.importState(snapshot);
+  assert.deepEqual(api.toStructuredData(engine), full);
+  engine.destroy();
+}
+
 function checkOrder(core, adapter) {
   const engine = new core.WtEngine();
   const validation = new core.WtValidation(engine);
@@ -83,6 +116,7 @@ function checkOrder(core, adapter) {
 }
 
 function checkAdapter(core, adapter) {
+  checkStructured(core, core);
   checkOrder(core, adapter);
   const schema = { amount: { value: 1, validations: [{ rule: 'positive', message: 'Positive' }] } };
   const engine = new core.WtEngine();
@@ -162,6 +196,8 @@ const consumerEsmSmokeScript = [
   '',
   'const require = createRequire(import.meta.url);',
   adapterSmokeScript,
+  "checkStructured(coreEsm, require('welltaut'));",
+  "checkStructured(require('@welltaut/core'), unscopedEsm);",
   'checkAdapter(coreEsm, adapterEsm);',
   'checkAdapter(unscopedEsm, unscopedAdapterEsm);',
   "checkAdapter(unscopedEsm, require('welltaut/adapter'));",
@@ -424,6 +460,34 @@ const reactOptions: Parameters<typeof useWtEngine>[1] = { positionBindings: true
 void label(move); void reactOptions; void angularOptions;
 `;
 
+const structuredConsumer = `
+import { toStructuredData, importStructuredData, type ChangeSet, type Primitive,
+  type StructuredData, type StructuredValue, type StructuredExportOptions, type StructuredImportOptions } from '@welltaut/core';
+import * as umbrella from 'welltaut';
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+type Check<T extends true> = T;
+type StructuredContracts = [
+  Check<Equal<StructuredData, { readonly [key: string]: StructuredValue }>>,
+  Check<Equal<StructuredValue, Primitive | readonly StructuredValue[] | StructuredData>>,
+  Check<Equal<StructuredImportOptions, { readonly mode: 'replace' | 'patch'; readonly applyDefaults?: boolean }>>,
+  Check<Equal<StructuredExportOptions, { readonly includeComputed?: boolean }>>,
+  Check<Equal<typeof importStructuredData, (engine: WtEngine, data: unknown, options: StructuredImportOptions) => ChangeSet>>,
+  Check<Equal<typeof toStructuredData, (engine: WtEngine, options?: StructuredExportOptions) => StructuredData>>,
+  Check<Equal<Pick<ChangeSet, 'presenceChangedPaths'>, { readonly presenceChangedPaths?: readonly string[] }>>,
+  Check<Equal<Extract<keyof IWtEngine, 'importStructuredData' | 'toStructuredData'>, never>>,
+  Check<Equal<StructuredData, umbrella.StructuredData>>,
+  Check<Equal<StructuredValue, umbrella.StructuredValue>>,
+  Check<Equal<StructuredImportOptions, umbrella.StructuredImportOptions>>,
+  Check<Equal<StructuredExportOptions, umbrella.StructuredExportOptions>>,
+  Check<Equal<typeof importStructuredData, typeof umbrella.importStructuredData>>,
+  Check<Equal<typeof toStructuredData, typeof umbrella.toStructuredData>>
+];
+export function domain(engine: WtEngine, options: umbrella.StructuredImportOptions) {
+  const data: StructuredData = toStructuredData(engine, { includeComputed: false });
+  return umbrella.importStructuredData(engine, data, options).presenceChangedPaths;
+}
+`;
+
 const consumerTsSource = [
   'import {',
   '  CommandOrigin,',
@@ -452,6 +516,7 @@ const consumerTsSource = [
   '',
   'const engine = new UnscopedWtEngine();',
   orderedConsumer,
+  structuredConsumer,
   'const validation = new WtValidation(engine);',
   'const publicEngine: IWtEngine = engine;',
   "export const projectedRows = engine.withPreview([], (view) => view.getCollectionRows('items'));",

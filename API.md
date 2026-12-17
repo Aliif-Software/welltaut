@@ -212,6 +212,198 @@ const display = engine.getPresentationRows('items');
   moves through an older `IWtEngine` implementation. `PreviewView` requires
   `getPresentationRows()` for the lifetime of the projection.
 
+### Structured domain data
+
+Use these functions from `@welltaut/core` or `welltaut` with a compiled
+`WtEngine`. They add no methods to `IWtEngine`.
+
+```ts
+type StructuredValue = Primitive | readonly StructuredValue[] | StructuredData;
+
+interface StructuredData {
+  readonly [key: string]: StructuredValue;
+}
+
+interface StructuredExportOptions {
+  readonly includeComputed?: boolean;
+}
+
+interface StructuredImportOptions {
+  readonly mode: 'replace' | 'patch';
+  readonly applyDefaults?: boolean;
+}
+
+declare function toStructuredData(
+  engine: WtEngine,
+  options?: StructuredExportOptions,
+): StructuredData;
+
+declare function importStructuredData(
+  engine: WtEngine,
+  data: unknown,
+  options: StructuredImportOptions,
+): ChangeSet;
+```
+
+#### Export a document
+
+```ts
+import { WtEngine, PrecisionMode, importStructuredData, toStructuredData } from '@welltaut/core';
+
+const engine = new WtEngine();
+engine.compile({
+  'quote.note': {},
+  'quote.lines': {
+    collection: {
+      itemSchema: {
+        amount: { precision: PrecisionMode.Decimal },
+        double: { rule: 'amount * 2' },
+      },
+    },
+  },
+});
+
+importStructuredData(
+  engine,
+  { quote: { lines: [{ amount: '10.50' }] } },
+  { mode: 'replace' },
+);
+importStructuredData(engine, { quote: { note: null } }, { mode: 'patch' });
+
+const display = toStructuredData(engine);
+// { quote: { lines: [{ amount: '10.5', double: '21' }], note: null } }
+const inputs = toStructuredData(engine, { includeComputed: false });
+// { quote: { lines: [{ amount: '10.5' }], note: null } }
+```
+
+`toStructuredData` returns a detached, deeply frozen tree of ordinary objects,
+arrays and primitives. It reads committed results without evaluating rules,
+calling validators or plugins, starting requests or publishing changes. It
+throws `TransactionAlreadyActive` inside an active frame. Use `withPreview`
+for staged reads.
+
+When an input and a calculated field share an array, each occurrence gets
+its own frozen copy. The same applies to shared nested arrays. Each copy
+counts toward the output limits. A cycle fails the projection.
+
+Dotted prefixes form objects. Only live collection rows appear, in presentation
+order. A row at `quote.lines[8]` can be the first object in `quote.lines`.
+An empty row stays `{}`. No placeholders, sparse slots, keys, errors or
+metadata travel in the document.
+
+- Computed fields are included by default. With `includeComputed: false`,
+  skip those fields and their diagnostics. Skip absent containers and all
+  descendants of a pruned ancestor. A calculation alone cannot create a group.
+- For each visited field, check visibility errors before applying `onHide`.
+  Hidden `omit` cuts off the whole projected branch. Hidden `preserve` and
+  `reset` expose stored values, including null after a reset. A group policy
+  leaves the flat visibility of its descendants unchanged.
+- Omit missing values. Keep stored `null`, `false`, zero and empty strings.
+  Present containers with no included children stay `{}` or `[]`. An included
+  calculation error or visited visibility error fails the entire projection.
+
+#### Import a document
+
+Supply an explicit mode. Core rejects unknown keys and any computed input,
+including null or the current result. Passing `display` from the example
+fails at `/quote/lines/0/double`. Pass `inputs` to write only inputs.
+
+| Payload | `replace` | `patch` |
+| --- | --- | --- |
+| Missing input | Delete the stored node. | Keep it. |
+| Explicit null | Store null at a leaf. Reject null for a container. | Same. |
+| Missing group or collection | Remove its inputs and rows. Clear presence. | Keep the entire subtree. |
+| Empty object | Mark present and clear omitted inputs and containers. | Mark present and keep omitted children. A root `{}` does nothing. |
+| Empty collection | Mark present and remove all rows. | Same. |
+| Nonempty collection | Replace all rows and descendants in payload order. | Same, including omissions within each new row. |
+
+`applyDefaults` defaults to `false`. With `true`, fill omitted inputs with
+declared defaults in a replacement region at its root, in present objects and
+in new rows. A patch applies defaults only inside supplied collection rows.
+Explicit null wins. Defaults never create a missing parent or row.
+
+Every supplied collection receives new keys and slots starting at zero,
+even for equal contents. The item template governs new rows, including
+Decimal precision. Existing slot overrides retire with their row. Use keyed
+edits and moves to retain identity. Replacement discards affected drafts and
+pending checks at commit. Patching elsewhere preserves them unless a normal
+rule or command affects them. Hidden input writes follow the usual visibility
+and reset pass. A successful import can leave calculation errors. Check
+validation readiness before submission.
+
+#### Transactions and plugins
+
+Core validates and copies the payload and options before sending commands.
+It counts final rows including untouched collections. It visits object keys
+in ascending UTF-16 order and arrays in ascending index order. All planned
+removals run first, from the end of each display list. Appends and scalar
+writes follow in traversal order. Plugins receive the usual commands with
+`CommandOrigin.System`. Presence changes alone produce no command.
+
+Derivations can write other inputs and affect unrelated regions. They cannot
+overwrite or delete an explicit input, write or reset a field under an
+omitted replacement parent, reset a targeted subtree, redefine a target,
+change a replacement list, or restore another document or snapshot mid-import. This applies to earlier and later targets. Normal calculations
+and visibility resets still run. A conflict aborts the operation with
+`targetChanged`. Plugins must manage their own external side effects.
+
+A standalone call returns the frozen commit result. Inside `batch` it runs
+as a savepoint and returns the usual empty nested change set. Only the outer
+commit publishes. A failed import rolls back its own work even if the caller
+catches the error and continues the batch. Import is unavailable during
+emission, preview and preview projection.
+
+#### Values, limits and diagnostics
+
+For import, use a decoded object with ordinary or null prototype and only enumerable
+own string data properties. Arrays must be dense standard arrays with only
+indices and length. Core rejects accessors without reading ordinary getters.
+It rejects cycles, shared objects or arrays, symbols, custom prototypes and
+`undefined`. Options follow the same rules. Unknown options and non-boolean
+flags fail. Core accepts no raw JSON text. Use a trusted decoder and reject
+duplicate names upstream when needed. A decoder can already have collapsed
+duplicates. JavaScript reflection can run Proxy traps.
+
+- Keys must be nonblank and contain no dots or brackets. `__proto__`,
+  `prototype` and `constructor` are reserved. Ambiguous flat declarations
+  such as both `a` and `a.b`, or numeric paths with no real collection
+  owner, fail on structured use.
+- A Standard leaf accepts primitives and nested arrays of primitives.
+  Objects in arrays require a declared collection. Numbers must be finite
+  and integral values must be safe integers. Fractions use JavaScript
+  precision. Both directions normalize negative zero to zero.
+- A Decimal input accepts null or text accepted by the engine's Decimal
+  parser with its configured digit, scale and exponent limits. Number
+  inputs fail. Decimal results and stored amounts keep canonical text.
+- Both directions limit depth to 64 (root zero), nodes to 1,000,000
+  including the root, and keys plus string values to 16,777,216 UTF-16
+  code units. Each name allows 256 units and each concrete path 4,096.
+  Projection checks the emitted tree. Even a legal flat value can fail.
+  Configured collection and slot limits still apply.
+
+For document errors, inspect `WtProtocolError.details` for `operation`,
+`reason`, a JSON Pointer (`pointer`) and the resolved concrete `path` when
+available. A pointer uses dense offsets and escapes `~` as `~0` and `/` as
+`~1`. For example, `/quote/lines/0/amount` may refer to
+`quote.lines[8].amount` on export. The root pointer is the empty string.
+
+| `ErrorCode` | `details.reason` |
+| --- | --- |
+| `InvalidCommand` | `mode`, `options`, `json`, `key`, `shape`, `unknownKey`, `number`, `decimal`, `resource` or `targetChanged` |
+| `ReadOnlyComputedField` | `computed` |
+| `CollectionLimitExceeded` | `resource` for a planned row, slot or row key limit |
+| Original evaluation code | `evaluation` with a detached `details.error` |
+
+Resource diagnostics include `actual`, `limit` and `units`. Normal command
+and transaction guards keep their own error contracts.
+
+Use `exportState()` and `importState()` with equivalent declarations to
+preserve sparse keys, slots, display order, container presence and hidden
+inputs. An input-only document can reproduce its canonical projection with
+equivalent templates, stable visibility, deterministic rules and defaults
+off. Hidden omissions, concrete overrides, slot-sensitive rules, new keys
+and resets can all change a round trip.
+
 ### Projecting a scenario
 
 Use `preview(commands)` for a sparse `ChangeSet`. Use `withPreview(commands, project)`
@@ -880,6 +1072,7 @@ interface ChangeSet {
   readonly deletedPaths: readonly string[];
   readonly visibilityChanges: Readonly<Record<string, boolean>>;
   readonly orderChangedPaths?: readonly string[];
+  readonly presenceChangedPaths?: readonly string[];
   readonly visibilityErrorChanges?: Readonly<Record<string, Readonly<EvalError> | null>>;
 }
 
@@ -896,17 +1089,24 @@ interface EvaluationTraceEvent {
 
 Every `ChangeSet` is deeply readonly and frozen at runtime. This includes the
 change set passed to `withPreview()` callbacks and results from `dispatch()`,
-`execute()`, `batch()`, `preview()`, `importState()`, collection operations and
-no-ops. Plugins, subscribers and the caller share one result for
+`execute()`, `batch()`, `preview()`, `importState()`, `importStructuredData()`,
+collection operations and no-ops. Plugins, subscribers and the caller share one result for
 a commit. Make a deep copy before editing nested arrays or diagnostics. Command
 inputs and stored values retain their own ownership.
 
+- `presenceChangedPaths` lists concrete object and collection paths whose presence
+  flipped, once each in first-touch order. The property is absent on a net
+  inverse or when no bit changed. An empty object appearing or disappearing
+  can emit a commit and enter history with no writes or schema revision.
+  Check `orderChangedPaths` for row identities even if presence stayed the same.
 - `EvalError.path` holds the owning field path matching `ChangeSet.errors[path]`.
 - `EvalError.dependencyPath` records failing identifier, property, index, or callee references.
 - `EvalPhase` defines `compile`, `visibility`, `evaluate`, and `derive`.
 - For collection row fields, `EvalError.rowKey` holds the innermost row key and `dependencyChain` traces upstream propagation.
 - Evaluation and validation issues use a row key only for a canonical index followed by a dot and field name. Standalone `items[0]` and padded `items[01].price` do not acquire a key from `items`.
-- Visibility errors stay non-throwing (`false`) and appear on `EvaluationTraceEvent.visibilityErrors` when `onTrace` is active.
+- Ordinary visibility reads return `false` on error. Tracing exposes the error
+  in `EvaluationTraceEvent.visibilityErrors`. Structured projection throws on
+  a visited visibility error.
 
 ### `FieldExplanation` & `ExportedEngineState`
 
@@ -981,8 +1181,8 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   the engine logs the error. Later commands still run in order. If the callback
   itself throws, the engine logs that error and continues draining the queue.
   Direct dispatch failures still throw to the caller.
-- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
-- Collections enforce `maxCollectionRows` (`100_000`), `maxTotalCollectionRows` (`100_000`), and `maxCollectionIndex` (`1_000_000`) across `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()`, throwing `ErrorCode.CollectionLimitExceeded`. Configure tighter bounds via `EngineOptions` on untrusted endpoints.
+- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `importStructuredData()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
+- Collections enforce `maxCollectionRows` (`100_000`), `maxTotalCollectionRows` (`100_000`), and `maxCollectionIndex` (`1_000_000`) across `compile()`, `AppendItem`, `PATCH_METADATA`, `importState()` and `importStructuredData()`, throwing `ErrorCode.CollectionLimitExceeded`. Configure tighter bounds via `EngineOptions` on untrusted endpoints.
 
 ---
 
@@ -1324,7 +1524,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `EVAL_NUMERIC_OVERFLOW` | A node produced `NaN` or `Infinity` |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH` |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `importStructuredData()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | Undo or redo encountered a snapshot with a different schema version |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` was called while a `batch()` transaction was open |
 | `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` was called while a `batch()` transaction was open |
@@ -1332,7 +1532,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_ENGINE_NOT_COMPILED` | Engine or history operation was called before `compile()` |
 | `WT_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
 | `WT_SCHEMA_VERSION_MISMATCH` | `importState()` received a snapshot whose defined `schemaVersion` differs from the compiled schema without `{ allowSchemaVersionMismatch: true }` |
-| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or either preview method was called while a transaction was active |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, `toStructuredData()` or either preview method was called while a transaction was active |
 | `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, a batch dispatcher was used outside its frame, or a preview view expired |
 | `WT_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
 | `WT_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
@@ -1341,7 +1541,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration or an invalid Decimal input |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option |
-| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, a batch or preview callback returned a thenable, or a projection attempted a write |
-| `WT_READONLY_COMPUTED_FIELD` | Direct `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeted a rule-bearing computed field |
-| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, or a concrete index exceeded `[0, maxCollectionIndex]` |
+| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, a batch or preview callback returned a thenable, a projection attempted a write or a structured document violated its contract |
+| `WT_READONLY_COMPUTED_FIELD` | A direct write, delete, path reset or structured import targeted a computed field |
+| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, a concrete index exceeded `[0, maxCollectionIndex]` or a structured import would exhaust the safe key range |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or either preview method |

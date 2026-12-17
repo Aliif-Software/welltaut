@@ -5,11 +5,15 @@
 The unreleased ordering work covers stable presentation snapshots, moves by
 key, optional rank expressions and V2 persistence. Numeric row helpers keep
 their existing order. The [migration notes](./docs/MIGRATION-0.3.md) cover
-command handling, subscriptions and the reader rollout. This milestone is
-awaiting independent review.
+command handling, subscriptions and the reader rollout. The ordering work is the
+baseline for structured data.
 
-Structured data import and export, bounded matching, scoped validation,
-a JSON Schema compiler and a common adapter subscription API remain proposals.
+The [structured data preview](./API.md#structured-domain-data) projects committed
+domain JSON and imports input documents in replace or patch mode. It reports
+container presence changes alongside order changes. This work awaits review.
+
+Bounded matching, scoped validation, a JSON Schema compiler and a common
+adapter subscription API remain proposals.
 
 ## WellTaut `0.2.0`
 

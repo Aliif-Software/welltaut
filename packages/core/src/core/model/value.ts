@@ -3,6 +3,20 @@ import type { ErrorCode, EvalPhase } from '../../constants';
 export type Primitive = number | string | boolean | null;
 export type EngineValue = Primitive | EngineValue[];
 
+export type StructuredValue = Primitive | readonly StructuredValue[] | StructuredData;
+export interface StructuredData {
+  readonly [key: string]: StructuredValue;
+}
+
+export interface StructuredExportOptions {
+  readonly includeComputed?: boolean;
+}
+
+export interface StructuredImportOptions {
+  readonly mode: 'replace' | 'patch';
+  readonly applyDefaults?: boolean;
+}
+
 export interface EvalError {
   code: ErrorCode;
   message: string;

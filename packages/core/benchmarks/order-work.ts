@@ -80,6 +80,7 @@ export function measure(
   n: number,
   run: () => void,
   treeDetail = false,
+  allTrees = false,
 ): Counts {
   const work = counters();
   const initialHeight = height(engine);
@@ -170,14 +171,19 @@ export function measure(
     };
   }
   try {
-    if (order) for (const node of sequence(order).nodes.values()) observeNode(node);
+    if (allTrees) {
+      for (const path of registry.getTrackedCollections().keys()) {
+        const tree = registry.order(path);
+        if (tree) for (const node of sequence(tree).nodes.values()) observeNode(node);
+      }
+    } else if (order) for (const node of sequence(order).nodes.values()) observeNode(node);
     wrap(RowOrder.prototype, 'move', (source) => {
       if (source === order) work.moves++;
       else work.folds++;
     });
     wrap(RowOrder.prototype, 'add', (source, [key]) => {
       work.adds++;
-      if (source === order && typeof key === 'string') {
+      if ((allTrees || source === order) && typeof key === 'string') {
         const node = sequence(source as RowOrder).nodes.get(key);
         if (node) observeNode(node);
       }

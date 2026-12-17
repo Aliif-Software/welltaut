@@ -196,6 +196,43 @@ Use `{ positionBindings: true }` with both `compile` and `lintSchema` for
 `$position`, `$parent.position` and higher ancestors. Leave it off when
 `$parent.position` should continue to read an ordinary parent field.
 
+## Structured data preview
+
+Use a compiled `WtEngine` to read or write domain JSON on this branch.
+
+```ts
+import { WtEngine, importStructuredData, toStructuredData } from '@welltaut/core';
+
+const engine = new WtEngine();
+engine.compile({
+  'customer.name': {},
+  items: { collection: { itemSchema: { qty: {}, total: { rule: 'qty * 5' } } } },
+});
+importStructuredData(engine, { items: [{ qty: 2 }] }, { mode: 'replace' });
+const change = importStructuredData(engine, { customer: {} }, { mode: 'patch' });
+// change.presenceChangedPaths contains 'customer'
+const inputs = toStructuredData(engine, { includeComputed: false });
+// { customer: {}, items: [{ qty: 2 }] }
+```
+
+`toStructuredData` reads committed state. Its frozen output includes computed
+values by default. An included error fails the read. Hidden `omit` cuts a
+branch. Empty groups and lists remain distinct from absent ones. A full
+display document may contain computed fields that import will reject.
+
+`replace` clears omitted inputs and containers. `patch` keeps them. Either
+mode replaces each supplied list with fresh keys in dense slots, even for
+equal data. Use keyed edits to preserve drafts and pending checks.
+`applyDefaults: true` fills omitted inputs inside a replacement, including
+new rows. It never creates missing parents. Explicit null wins.
+
+Use parsed JSON with declared inputs and canonical Decimal strings. Core
+rejects unknown names, computed writes, unsafe integers, shared containers
+and ordinary accessors. Proxy traps can run during reflection. Check
+`presenceChangedPaths` and `orderChangedPaths` even when `changes` is empty.
+Import participates in a batch as a savepoint. Only the outer commit emits.
+Use V2 snapshots to preserve row identity, hidden inputs and sparse order.
+
 ## State Persistence and Migrations
 
 This preview writes V2 snapshots with numeric `rowKeys`, display `order` and

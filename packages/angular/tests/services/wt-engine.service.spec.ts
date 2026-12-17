@@ -16,6 +16,8 @@ import {
   ExportedEngineState,
   FunctionName,
   FunctionRegistry,
+  importStructuredData,
+  toStructuredData,
   HiddenValueBehavior,
   PrecisionMode,
   TimeZone,
@@ -410,6 +412,32 @@ describe('WtEngineService', () => {
       expect.objectContaining({ changes: {}, orderChangedPaths: ['items'] }),
     );
     expect(engine.getSchemaRevision()).toBe(schemaRevision);
+    stop();
+    subscription.unsubscribe();
+  });
+
+  it('signals a single presence-only commit to adapter readers', () => {
+    service.compile({ 'q.name': {} });
+    const engine = service.getEngine();
+    assert.isOk(engine);
+    const state = vi.fn();
+    const stop = service.onStateChange(state);
+    const changes = vi.fn();
+    const subscription = service.changes$.subscribe(changes);
+    const projection = computed(() => {
+      service.version();
+      return toStructuredData(engine);
+    });
+    const version = service.version();
+    expect(projection()).toEqual({});
+    importStructuredData(engine, { q: {} }, { mode: 'patch' });
+    importStructuredData(engine, { q: {} }, { mode: 'patch' });
+    expect(projection()).toEqual({ q: {} });
+    expect(service.version()).toBe(version + 1);
+    expect(state).toHaveBeenCalledTimes(1);
+    expect(changes).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ changes: {}, presenceChangedPaths: ['q'] }),
+    );
     stop();
     subscription.unsubscribe();
   });

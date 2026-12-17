@@ -21,6 +21,28 @@ wildcard order stay fixed. Enable `positionBindings` for rank-based rules.
 The preview writes V2 snapshots. Read the [0.3 migration guide](./docs/MIGRATION-0.3.md)
 before sharing data with a 0.2 client.
 
+## Structured data preview
+
+Exchange [domain JSON](./API.md#structured-domain-data) with a compiled engine
+on this development branch. A patch keeps omitted fields and replaces every
+collection it supplies.
+
+```ts
+import { WtEngine, importStructuredData, toStructuredData } from '@welltaut/core';
+
+const engine = new WtEngine();
+engine.compile({ 'quote.qty': {}, 'quote.total': { rule: 'quote.qty * 5' } });
+importStructuredData(engine, { quote: { qty: 3 } }, { mode: 'replace' });
+
+const display = toStructuredData(engine); // { quote: { qty: 3, total: 15 } }
+const inputs = toStructuredData(engine, { includeComputed: false });
+```
+
+Send `inputs` to a matching schema. A document lists live rows in display
+order and discards their keys and slots. Use `exportState()` for a saved
+session. Watch `presenceChangedPaths` to distinguish a missing container
+from an empty one.
+
 ## Packages
 
 | Package | Description |

@@ -3,6 +3,9 @@ import type { ASTNode, ParseResult } from '../parser/ast';
 import type {
   ActionCommand,
   ChangeSet,
+  StructuredData,
+  StructuredImportOptions,
+  StructuredExportOptions,
   ExportedEngineState,
   ImportStateOptions,
   WtField,
@@ -35,7 +38,6 @@ export interface MoveDelta {
 
 export interface CommitDetails {
   readonly positionValidations: ReadonlySet<string> | undefined;
-  readonly presenceChanged: boolean;
   readonly moveDelta: MoveDelta | undefined;
 }
 
@@ -69,6 +71,8 @@ export interface EngineLifecycleObserver {
 }
 
 export interface EngineInternalHost {
+  toStructuredData(options?: StructuredExportOptions): StructuredData;
+  importStructuredData(data: unknown, options: StructuredImportOptions): ChangeSet;
   compileWithExtensions(
     schema: WtSchema,
     options: AdapterCompileOptions,

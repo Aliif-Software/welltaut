@@ -216,7 +216,6 @@ export class EngineHistory {
   private unsubCompile: (() => void) | null = null;
   private unsubLifecycle: (() => void) | null = null;
   private pendingDelta: DeltaCheckpoint | undefined;
-  private pendingPresence = false;
   private readonly listeners = new Set<() => void>();
   private snapshotVersion = 0;
   private snapshot: HistorySnapshot = Object.freeze({
@@ -392,7 +391,6 @@ export class EngineHistory {
           }
         },
         onBeforeEmit: (changeSet, _resetPaths, _unchangedWrites, valueOnly, details) => {
-          this.pendingPresence = details?.presenceChanged === true;
           // Capture from the committed blackboard before plugin and user observers receive ChangeSet.
           // A same-compile transform may have changed the saved state only.
           // Rejoin the live state with one full boundary before recording deltas.
@@ -417,9 +415,7 @@ export class EngineHistory {
       }) ?? null;
     this.unsub = this.engine.subscribe((cs) => {
       const delta = this.pendingDelta;
-      const presence = this.pendingPresence;
       this.pendingDelta = undefined;
-      this.pendingPresence = false;
       if (this.suppressNextEmit) {
         this.suppressNextEmit = false;
         return;
@@ -437,7 +433,7 @@ export class EngineHistory {
         return;
       }
       const hasPayloadChanges =
-        presence ||
+        cs.presenceChangedPaths !== undefined ||
         cs.orderChangedPaths !== undefined ||
         Object.keys(cs.changes).length > 0 ||
         cs.deletedPaths.length > 0 ||

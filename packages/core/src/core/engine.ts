@@ -48,6 +48,9 @@ import { FunctionRegistry, IFunctionRegistry } from './registry';
 import { type SchemaAnalysis } from './schema-analyzer';
 import { cloneSchema, cloneValueNode, createReadOnlyBlackboardView } from './schema-validator';
 import { buildFieldExplanation } from './state-io';
+import { projectStructuredData } from './structured-data';
+import { StructuredImport } from './structured-import';
+import { StructuredOperation } from './structured-json';
 import { cloneEvalError, cloneNode } from './transaction';
 import { TransactionSession } from './transaction-session';
 import { type CompiledField } from './visibility-runtime';
@@ -162,6 +165,21 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     );
     this[ENGINE_INTERNAL_HOST] = {
       isInPreview: () => this.tx.inPreview,
+      toStructuredData: (options) =>
+        projectStructuredData(this.model, this.blackboard, this.isInTransaction(), options),
+      importStructuredData: (data, options) => {
+        this.events.assertNotEmitting(StructuredOperation.Import);
+        this.transactions.assertWritable();
+        this.model.assertCompiled();
+        this.commands.assertCanImport();
+        if (this.tx.inPreview)
+          throw new WtProtocolError(
+            ErrorCode.InvalidCommand,
+            'Cannot import structured data during preview.',
+          );
+        const plan = new StructuredImport(this.model, this.evaluation, data, options);
+        return this.transactions.batch((send) => this.commands.runStructured(plan, send));
+      },
       attachLifecycleObserver: (observer) => {
         this.events.lifecycleObservers.add(observer);
         return () => {

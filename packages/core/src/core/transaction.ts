@@ -392,10 +392,16 @@ export function withVisibilityChanges(
     readonly visibilityErrorChanges: Record<string, EvalError | null>;
   },
   orderChangedPaths: readonly string[] = [],
+  presenceChangedPaths: readonly string[] = [],
 ): ChangeSet {
   const { visibilityChanges, visibilityErrorChanges } = visibility;
   const hasErrors = Object.keys(visibilityErrorChanges).length > 0;
-  if (!orderChangedPaths.length && !hasErrors && Object.keys(visibilityChanges).length === 0)
+  if (
+    !orderChangedPaths.length &&
+    !presenceChangedPaths.length &&
+    !hasErrors &&
+    Object.keys(visibilityChanges).length === 0
+  )
     return changeSet;
   if (hasErrors) {
     for (const error of Object.values(visibilityErrorChanges)) {
@@ -406,6 +412,9 @@ export function withVisibilityChanges(
     ...changeSet,
     visibilityChanges: Object.freeze(visibilityChanges),
     ...(orderChangedPaths.length ? { orderChangedPaths: Object.freeze(orderChangedPaths) } : {}),
+    ...(presenceChangedPaths.length
+      ? { presenceChangedPaths: Object.freeze(presenceChangedPaths) }
+      : {}),
     ...(hasErrors ? { visibilityErrorChanges: Object.freeze(visibilityErrorChanges) } : {}),
   });
 }

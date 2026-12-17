@@ -1,4 +1,4 @@
-# Upgrading from WellTaut 0.2 to the 0.3 ordering preview
+# Upgrading from WellTaut 0.2 to the 0.3 preview
 
 These changes are unreleased. Upgrade snapshot readers before enabling a new
 writer. The new engine always exports V2, even when no one has moved a row.
@@ -45,7 +45,7 @@ Rename the field and migrate its data before opting in, or leave bindings off.
 Missing levels, `$item.position`, `$parent0`, `$parent1` and padded levels
 produce `positionScope`. Late-bound dependencies do not relax these checks.
 
-## M2. Render and observe the right list
+## M2. Observe order and container presence
 
 Use `getPresentationRows` to display rows. Take `row.index` from that
 snapshot when reading a field and `row.key` when moving it. For slots
@@ -53,15 +53,28 @@ snapshot when reading a field and `row.key` when moving it. For slots
 `items[8].price`. The first numeric wildcard price is still `items[0].price`.
 
 ```ts
-function observeLists(engine: WtEngine, invalidateList: (path: string) => void) {
+function observeLists(
+  engine: WtEngine,
+  invalidateList: (path: string) => void,
+  invalidateContainer: (path: string) => void,
+) {
   return engine.subscribe(change => {
     for (const path of change.orderChangedPaths ?? []) {
       // A removed parent's old child path may no longer be a collection.
       invalidateList(path);
     }
+    for (const path of change.presenceChangedPaths ?? []) {
+      invalidateContainer(path);
+    }
   });
 }
 ```
+
+Both lists are optional, frozen and unique in first-touch order. An absent
+group becoming `{}` is a commit, even with empty value maps and no schema
+revision. It enters history. Inverse flips in one batch cancel. Replacing
+a row at the same slot can keep its container bits and change its key.
+Read both lists and avoid skipping commits based on `changes` alone.
 
 An order-only commit can have empty `changes` and the same schema revision.
 It can still change validation. Use the engine subscription for lists and
@@ -76,6 +89,32 @@ enumerate numeric rows. For display order, subscribe with `useEngineVersion`
 in React or read the engine service's `version()` in an Angular computation,
 then read the concrete engine's `getPresentationRows`. Track by key. A
 position-sensitive validation uses the same concrete path after a move.
+
+## Domain documents
+
+Keep your V2 save and restore path. Use [structured data](../API.md#structured-domain-data)
+when a form or service needs nested inputs in display order. Both package names
+expose the functions on a concrete `WtEngine`. Existing `IWtEngine` implementors
+need no new methods.
+
+```ts
+const document = toStructuredData(source, { includeComputed: false });
+importStructuredData(target, document, { mode: 'replace' });
+importStructuredData(target, { quote: { note: null } }, { mode: 'patch' });
+```
+
+Compile equivalent declarations on both engines first. The example assumes
+a declared `quote.note`. Send Decimal values as strings or null. Remove
+unknown and calculated keys at the producer. A replacement deletes omitted
+inputs. A patch keeps them. Defaults are opt-in. Both modes retire every
+supplied list and recreate its rows from the template, starting at slot
+zero. Use keyed edits for existing rows with drafts or in-flight validation.
+
+A dense offset cannot identify a sparse row. Keep external IDs in a declared
+input or map them to the new keys after a successful import. A document
+omits engine keys, diagnostics and hidden `omit` branches. Visibility and
+index-dependent rules can change after import. Use V2 to preserve the
+original engine identities. The remapping rule below applies to snapshots.
 
 ## M3. Persist both wire versions safely
 

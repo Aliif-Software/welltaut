@@ -410,6 +410,12 @@ export class EngineCompiler {
     const wildcardConcretePaths = this.model.wildcardConcretePaths;
 
     if (op.kind === 'append') {
+      this.model.shape.removeRow(
+        op.collectionPath,
+        op.concreteIndex,
+        op.addedPaths,
+        op.didRegisterRow,
+      );
       for (const path of op.addedPaths) {
         dependencyGraph.unregister(path);
         this.model.removeField(path);
@@ -515,7 +521,9 @@ export class EngineCompiler {
       (p, f, initializeValue, initialOverride) => {
         rowScope ??= rowScopeForPath(p);
         this.compileField(p, f, initializeValue, initialOverride, undefined, rowScope);
-        if (f.collection)
+        // A structured row has explicit child presence. Snapshot imports
+        // restore their own bits after materialization at an explicit slot.
+        if (f.collection && (applyDefaults || explicitIndex !== undefined))
           this.model.containers.include(p, this.tx.frameManager.currentFrame(), true);
       },
       (p) => this.evaluation.scheduleField(p),
@@ -590,6 +598,7 @@ export class EngineCompiler {
       rowPaths,
     );
     if (removedPaths.length === 0 && removedRowKey === undefined) return removedPaths;
+    this.model.shape.removeRow(command.path, command.index, removedPaths);
     for (const path of removedPaths) {
       this.model.removeField(path);
       this.evaluation.stagePendingDeletion(path);

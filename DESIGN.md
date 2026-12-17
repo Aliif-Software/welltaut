@@ -565,9 +565,55 @@ count even without explicit group metadata.
 | Hide or show | Visibility alone leaves membership intact. A reset on hide follows the same write and deletion rules as an explicit reset. |
 | Savepoint, preview and history | Restore the exact prior bits on rollback or preview exit. A net presence change requires a full history checkpoint, including when it changes no field values. |
 
-Keep presence separate from visibility, validation and calculated values. These rules
-describe flat commands and state persistence. Structured document replacement and patch
-operations remain proposed for a later milestone.
+Keep presence separate from visibility, validation and calculated values.
+`ContainerPresence` journals the earliest bit in each frame. Merge child journals on
+success and restore them on rollback. `ChangeSet.presenceChangedPaths` lists unique net
+flips in first-touch order. Omit the property when no bit differs. A presence-only
+change publishes once, invalidates adapter versions and records a history checkpoint.
+A new key at a reused path can change membership without flipping presence.
+
+#### Structured domain data
+
+The two [structured functions](./API.md#structured-domain-data) use a private host
+on the concrete engine. `IWtEngine` stays unchanged. The flat blackboard, row registry
+and container bits remain authoritative. `StructuredShape` indexes the declared field
+segments, concrete row branches and independent item templates. Maintain it with
+field compilation, row retirement and structural undo. A partial append rolls back
+only its added declarations. Rebuild on schema restore. Record incompatible flat
+declarations so a structured operation can reject an ambiguous shape without
+enumerating the schema.
+
+Projection visits committed branches in UTF-16 name order and rows in display order.
+Skip excluded rule fields and absent containers first. For a visited field check
+its visibility error before pruning hidden `omit` branches. Fail on any included
+error. Read no live expressions. Copy and freeze the emitted tree. Reject array
+cycles on the active path. Copy and count each occurrence of a shared array.
+An output row may be empty. Its dense offset is independent of its sparse slot and key.
+
+Import validates ordinary data descriptors, copies the document and options and
+resolves input precision before mutation. Reject repeated object and array references
+anywhere in the input document. Import plans against the current declaration
+for a patch and the item template for new rows. A supplied collection always replaces
+its rows. Count unaffected rows once from the registry total, subtracting each
+retired subtree once. Retire planned regions in name order and each list in reverse
+display order before allocating any rows. Append in payload order, suppress automatic
+defaults and nested list presence, then apply the planned presence and writes.
+
+Run the plan in a batch or nested savepoint. Derive from `CommandOrigin.System`
+commands, never from presence bits. Protect explicit inputs, absent parents,
+declarations and replacement identities throughout derivation, including completed
+targets. A derived write to an omitted leaf in a present object is allowed. Check
+final keys, slots, shapes, presence and capacity before returning. An unrelated
+write still participates in normal evaluation. Hidden resets and validation use
+the existing outer commit. Retired keys lose drafts and pending work on success.
+Keep snapshot restoration separate from domain import.
+
+Charge traversal to inspected nodes, path units, replacement declarations and
+affected rows. Sorting costs the sum of `k log k` comparisons across sibling lists
+plus inspected string units. Count AVL edits, dependency and validation fan-out,
+emitted data and structural history checkpoints separately. A local scalar patch
+does no unrelated row enumeration. A subscriber requesting a complete projection
+pays for that traversal.
 
 ### 4.10 Collections and precision
 

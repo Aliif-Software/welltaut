@@ -9,6 +9,7 @@ export { FunctionRegistry } from './registry';
 export type { IFunctionRegistry } from './registry';
 export { allBuiltins } from './builtins';
 export { WtEngine } from './engine';
+export { toStructuredData, importStructuredData } from './structured-data';
 export type { EngineOptions } from './engine';
 export { WtProtocolError } from './errors';
 export type { EngineErrorCode } from './errors';
