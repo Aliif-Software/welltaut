@@ -7,33 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `WtEngine.withPreview(commands, project)` reads staged totals, unchanged values
-  and collection rows before rollback. The read-only view expires when the
-  synchronous callback ends. Projections cannot add or remove engine listeners.
-  Angular exposes the method on `WtEngineService`.
-  React callers use `wt.engine.withPreview()`.
-- Node 22 support starts at 22.12.0 for Core, `welltaut` and React, and at
-  22.22.3 for Angular. CI tests packed ESM and CommonJS consumers on Node 22.
-  The development toolchain still uses Node 24 or 26.
-
-### Documentation
-
-- Added examples for offline row IDs and lazy calculations with hidden inputs.
-  Documented the cost of dense updates across many rows.
-
-### Fixed
-
-- Appending or removing a nested row now updates relative references that switch
-  between local and root fields. Batches that change many such references avoid
-  repeated scans of the full dependency graph and shared aggregate inputs.
-- Queued dispatches now copy each command and its nested payload when submitted.
-  Reusing or editing a command can no longer change an earlier queued write.
-  The engine still validates each command against the schema in effect when it runs.
-
 ## Releases
 
+- [0.2.0-rc.1](docs/changelog/0.2.0-rc.1.md) (2026-12-17). Node 22 support, read-only scenario projections, queued command snapshots and faster nested collection edits.
 - [0.2.0-beta.4](docs/changelog/0.2.0-beta.4.md) (2026-12-16). Faster bulk edits, appends and imports, queued dispatch error reporting, and adapter initialization fixes.
 - [0.2.0-beta.3](docs/changelog/0.2.0-beta.3.md) (2026-12-16). Synchronous batches, immutable change sets, stricter schema checks and adapter fixes.
 - [0.2.0-beta.2](docs/changelog/0.2.0-beta.2.md) (2026-12-15). History recovery, sparse row validation, Decimal migration, and MATCH hardening.

@@ -20,6 +20,13 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 ## Quick Start (`@welltaut/core`)
 
+To try the release candidate, install Core with the `rc` tag. Use the same
+tag for the React or Angular adapter.
+
+```bash
+npm install @welltaut/core@rc
+```
+
 ```typescript
 import { CommandOrigin, CommandType, WtEngine, TimeZone } from '@welltaut/core';
 
@@ -65,6 +72,11 @@ Group related writes in `engine.execute(commands)` or a synchronous `engine.batc
 If you update 100 prices, the engine can calculate the total once at commit. To read
 the staged total inside a batch, use `engine.explain('total').value`. Each read after
 a new write can trigger another calculation.
+
+To try a change without committing it, use
+[`engine.withPreview(commands, project)`](./API.md#projecting-a-scenario).
+The synchronous callback can read projected totals, unchanged fields and
+new rows. Return the data you need before the view expires.
 
 Calling `engine.dispatch()` from a commit subscriber queues a separate transaction
 and returns an empty `ChangeSet`. Set `onQueuedDispatchError(command, error)` to
@@ -176,7 +188,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The [`0.2.0-beta.4` release](./docs/changelog/0.2.0-beta.4.md) uses the `beta` npm dist-tag. The stable `0.1.0` packages are available under the `latest` dist-tag.
+- The [`0.2.0-rc.1` release candidate](./docs/changelog/0.2.0-rc.1.md) uses the `rc` npm dist-tag. The stable `0.1.0` packages use `latest`.
 - The compatibility target for `0.2.0` is to keep the documented contracts below through
   production use and graduation to `1.0.0`. See [upgrade notes](./CHANGELOG.md) for changes
   from earlier versions and prereleases.

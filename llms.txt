@@ -18,7 +18,7 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 ## Project records
 
-- [0.2.0-beta.4 release notes](docs/changelog/0.2.0-beta.4.md) cover bulk calculations, queued dispatch failures, adapter initialization and upgrade guidance.
+- [0.2.0-rc.1 release notes](docs/changelog/0.2.0-rc.1.md) cover Node 22 support, scenario projections, queued commands and nested collection performance.
 
 - [Changelog](CHANGELOG.md): notable changes and breaking changes.
 - [Contributing](CONTRIBUTING.md): development workflow and checks.

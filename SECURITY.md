@@ -6,8 +6,8 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0` packages. The development prerelease is `0.2.0-beta.4`. Fixes are released as a new
-version and recorded in `CHANGELOG.md`.
+The supported stable version is `0.1.0`. The release candidate is `0.2.0-rc.1`.
+We release fixes in a new version and record them in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
 

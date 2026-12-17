@@ -2,12 +2,12 @@
 
 React hooks, form context, pluggable field renderer registry, and headless collection primitives for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/main/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/main/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/main/apps/react/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.2.0-rc.1/apps/react/invoice-demo)
 
-## Installation
+## Install the release candidate
 
 ```bash
-pnpm add @welltaut/react @welltaut/core
+pnpm add @welltaut/react@rc @welltaut/core@rc
 # peerDependencies: react (^18.0.0 || ^19.0.0)
 ```
 
@@ -62,6 +62,9 @@ export function PriceCalculator() {
 - Prop-driven `options.validators` updates and imperative `api.registerValidator()` apply in place by normalized trimmed name without recompiling or losing edits, history, row keys, or `PATCH_METADATA` rules, notifying subscribers only when observable `ValidationResult` entries change (omitting a key does not unregister it; memoize prop validator callbacks when mixing with imperative `registerValidator()` on the same key). On `engineOptions` swaps, changed prop validators are staged until compilation succeeds.
 - Direct registrations against raw `wt.engine` or `wt.validation` bypass adapter-managed replay.
 - `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `onQueuedDispatchError`) and custom extensions apply before `compile()` freezes the function registry. Imperative `wt.registerFunction()` is also available before `compile()`.
+- Use `wt.engine.withPreview(commands, project)` to read projected values and rows
+  without publishing a React update. Return data from the synchronous callback.
+  The view expires when the callback finishes.
 - A queued `wt.dispatch()` returns an empty `ChangeSet`. Pass
   `engineOptions.onQueuedDispatchError(command, error)` to handle failures.
   The engine logs failures by default and continues with later commands.

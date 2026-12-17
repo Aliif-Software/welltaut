@@ -2,12 +2,12 @@
 
 Unscoped convenience package that re-exports [`@welltaut/core`](https://www.npmjs.com/package/@welltaut/core).
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/main/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/main/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/main/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/docs/LIMITATIONS.md)
 
-## Installation
+## Install the release candidate
 
 ```bash
-pnpm add welltaut
+pnpm add welltaut@rc
 ```
 
 - Use `welltaut` for the core engine (`WtEngine`, `WtValidation`, `SchemaTransform`, `EngineHistory`, `ErrorCode`, `PrecisionMode`, `lintSchema`) without a `@welltaut/*` scope prefix.

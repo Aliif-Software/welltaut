@@ -2,12 +2,12 @@
 
 Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/main/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/main/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/main/apps/angular/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0-rc.1/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.2.0-rc.1/apps/angular/invoice-demo)
 
-## Installation
+## Install the release candidate
 
 ```bash
-pnpm add @welltaut/angular @welltaut/core
+pnpm add @welltaut/angular@rc @welltaut/core@rc
 # peerDependencies: @angular/core @angular/common @angular/forms (^22.0.0), rxjs (^7.8.0)
 ```
 
@@ -57,6 +57,10 @@ export class PricePageComponent {
 ```
 
 ## Engine Selectors and Collection Helpers
+
+Use `WtEngineService.withPreview(commands, project)` to read projected values
+and rows without updating signals or emitting changes. Return data from the
+synchronous callback. The view expires when the callback finishes.
 
 `WtEngineService.batch(callback)` is strictly synchronous and returns `void`.
 Await external work before calling it. Use the dispatcher only inside its own
