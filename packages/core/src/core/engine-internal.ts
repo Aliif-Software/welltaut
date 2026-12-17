@@ -12,6 +12,7 @@ import type {
   EvalError,
   ValueNode,
 } from './model';
+import type { BindingChange } from './relative-binding-index';
 
 /**
  * Internal symbol seam for composed core runtimes (such as `WtValidation`) to observe engine
@@ -28,7 +29,7 @@ export const ENGINE_INTERNAL_HOST: typeof ENGINE_INTERNAL_HOST_BRAND = Symbol.fo
 export interface EngineLifecycleObserver {
   onCompile?(schema: Readonly<WtSchema>): void;
   onFieldCompiled?(path: string, field: WtField): void;
-  onFieldsDeclared?(affected: (path: string) => boolean): void;
+  onFieldsDeclared?(affected: BindingChange): void;
   onFieldRemoved?(path: string): void;
   getValidationIndexedDependencies?(): Iterable<string>;
   captureNestedRollback?(): () => void;

@@ -25,6 +25,7 @@ import {
   nestingDepth,
   normalizeToWildcard,
   ROW_WILDCARD,
+  rowScopeForPath,
   rowSegments,
   templateRows,
   trailingCollection,
@@ -107,18 +108,29 @@ export function canonicalizeSingleDependency(
   return siblingPath;
 }
 
-/** Canonicalize relative sibling dependencies for concrete collection item paths (`col[0].field`). */
-export function canonicalizeItemDependencies(
-  path: string,
-  dependencies: string[],
-  schema?: Readonly<WtSchema>,
-): string[] {
-  const indices = rowSegments(path);
-  const itemPrefix = itemPrefixForPath(path, indices);
+// The two lists have matching positions. Runtime aliases never become graph edges.
+export interface ExpressionBindings {
+  readonly names: readonly string[];
+  readonly paths: readonly string[];
+  readonly needsRowIndex: boolean;
+}
 
-  return dependencies
-    .filter((dep) => !isRuntimeScopedBinding(dep))
-    .map((dep) => canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema));
+export function bindExpression(
+  path: string,
+  dependencies: readonly string[],
+  schema: Readonly<WtSchema>,
+  scope = rowScopeForPath(path),
+  preserveRowIndex = false,
+): ExpressionBindings {
+  const { indices, itemPrefix } = scope;
+  const names = dependencies.some(isRuntimeScopedBinding)
+    ? dependencies.filter((dep) => !isRuntimeScopedBinding(dep))
+    : dependencies;
+  const paths =
+    itemPrefix === undefined
+      ? names
+      : names.map((dep) => canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema));
+  return { names, paths, needsRowIndex: preserveRowIndex || names.length !== dependencies.length };
 }
 
 /** Find the field or collection that can invalidate an indexed path without its own schema entry. */

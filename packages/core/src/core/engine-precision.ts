@@ -10,7 +10,6 @@ import { EngineSchema } from './engine-schema';
 import { WtSchema, WtField, PrecisionMode } from './model';
 import { normalizeToWildcard, splitCollectionRow, templateRows, trailingCollection } from './path';
 import {
-  canonicalizeItemDependencies,
   canonicalizeSingleDependency,
   indexedArrayBase,
   isRuntimeScopedBinding,
@@ -201,12 +200,7 @@ export class PrecisionResolver {
         this.cache.set(path, false);
         return { value: false, complete: true };
       }
-      const rawDeps = compiled.rawRuleDependencies ?? [];
-      if (rawDeps.length === 0) {
-        this.cache.set(path, false);
-        return { value: false, complete: true };
-      }
-      const deps = canonicalizeItemDependencies(path, [...rawDeps], this.model.schema);
+      const deps = compiled.ruleBindings?.paths ?? [];
       let complete = true;
       for (const dep of deps) {
         const outcome = this.evaluateEffectiveDecimalPath(dep, visiting);

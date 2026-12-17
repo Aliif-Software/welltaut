@@ -124,6 +124,19 @@ export function itemPrefixForPath(path: string, rows: readonly TemplateRow[]): s
   return row && path.slice(0, row.end);
 }
 
+export interface RowScope {
+  readonly indices: readonly RowSegment[];
+  readonly itemPrefix: string | undefined;
+}
+
+const rootScope: RowScope = { indices: [], itemPrefix: undefined };
+
+export function rowScopeForPath(path: string): RowScope {
+  if (!path.includes('[')) return rootScope;
+  const indices = rowSegments(path);
+  return { indices, itemPrefix: itemPrefixForPath(path, indices) };
+}
+
 export function nestingDepth(path: string): number {
   return templateRows(path).length;
 }

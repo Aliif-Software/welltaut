@@ -19,11 +19,13 @@ import {
   normalizeToWildcard,
   innermostRowOwner,
   rowSegments,
+  rowScopeForPath,
   ROW_WILDCARD,
 } from '../core/path';
+import { RelativeBindingIndex } from '../core/relative-binding-index';
 import {
   bindsValidationValue,
-  canonicalizeItemDependencies,
+  bindExpression,
   indexedArrayBase,
   indexedDependencySource,
   isRuntimeScopedBinding,
@@ -262,6 +264,7 @@ export class WtValidation {
   private readonly fieldSliceCache = new Map<string, FieldSlice>();
   private readonly syncResultCache = new Map<string, ValidationResult>();
   private readonly impureValidationPaths = new Set<string>();
+  private readonly relativeBindings = new RelativeBindingIndex();
   private readonly validationReverseDeps = new Map<string, Set<string>>();
   private readonly validationWildcardReverseDeps = new Map<
     string,
@@ -316,8 +319,10 @@ export class WtValidation {
         // A scoped status can now resolve this field, even without a value or validators.
         this.hasPendingValidationChange = true;
         const schema = this.host.getReadonlySchema();
-        for (const [path, rules] of this.validationRules) {
-          if (!affected(path)) continue;
+        for (const [path, rules] of this.relativeBindings.affected(
+          this.validationRules,
+          affected,
+        )) {
           const field = schema[path];
           if (field && this.updateValidationDependenciesForField(path, field, schema, rules)) {
             this.pendingDirtyPaths.add(path);
@@ -353,6 +358,7 @@ export class WtValidation {
       },
       onFieldRemoved: (path) => {
         const hadRules = this.validationRules.has(path);
+        this.relativeBindings.delete(path);
         this.validationRules.delete(path);
         this.unregisterValidationDependencies(path);
         this.syncResultCache.delete(path);
@@ -1041,6 +1047,7 @@ export class WtValidation {
     this.fieldSliceCache.clear();
     this.syncResultCache.clear();
     this.impureValidationPaths.clear();
+    this.relativeBindings.clear();
     this.validationReverseDeps.clear();
     this.validationWildcardReverseDeps.clear();
     this.validationDepsByTarget.clear();
@@ -1085,6 +1092,7 @@ export class WtValidation {
 
   private initializeValidationRules(schema: Readonly<WtSchema>, skipEvaluation = false): void {
     this.validationRules.clear();
+    this.relativeBindings.clear();
     this.validationReverseDeps.clear();
     this.validationWildcardReverseDeps.clear();
     this.validationDepsByTarget.clear();
@@ -1120,6 +1128,7 @@ export class WtValidation {
     field: WtField,
     schema: Readonly<WtSchema>,
   ): void {
+    this.relativeBindings.delete(path);
     this.impureValidationPaths.delete(path);
     if (!field.validations || field.validations.length === 0) {
       this.validationRules.delete(path);
@@ -1191,8 +1200,10 @@ export class WtValidation {
       }
     }
 
+    const scope = rowScopeForPath(path);
+    this.relativeBindings.add(path, scope.itemPrefix, rawDeps);
     const dependencies = new Set([path]);
-    for (const resolved of canonicalizeItemDependencies(path, rawDeps, schema)) {
+    for (const resolved of bindExpression(path, rawDeps, schema, scope).paths) {
       dependencies.add(resolved);
       const source = indexedDependencySource(resolved, schema);
       if (source !== undefined) dependencies.add(source);

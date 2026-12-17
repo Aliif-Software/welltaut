@@ -24,6 +24,11 @@ export class DependencyGraph implements IDependencyGraph {
 
   // Incremental reverse index for static edges: dep -> targets
   private staticReverseEdges = new Map<string, Set<string>>();
+  private wildcardStaticKeyCount = 0;
+
+  // Only retain paths owned by a reverse edge. An arbitrary getDependents query must
+  // not grow the index, and a partially concrete bucket need not be the canonical key.
+  private readonly normalizedPaths = new Map<string, string>();
 
   // Dynamic dependencies (runtime-expanded wildcards): target -> wildcardPath -> concretePaths
   private dynamicEdges = new Map<string, Map<string, Set<string>>>();
@@ -59,48 +64,47 @@ export class DependencyGraph implements IDependencyGraph {
   }
 
   getExecutionPlan(changedPaths: string[]): string[] {
-    // Traverse only the affected subgraph using incremental reverse indexes.
-    const affected = new Set<string>();
+    const inDegree = new Map<string, number>();
     const stack: string[] = [];
 
     for (const path of changedPaths) {
-      if (!affected.has(path)) {
-        affected.add(path);
+      if (!inDegree.has(path)) {
+        inDegree.set(path, 0);
         stack.push(path);
       }
     }
 
+    // Count incoming edges during discovery so a shared aggregate never scans
+    // its entire wildcard column to find the inputs affected by this edit.
+    const visitEdge = (target: string) => {
+      const degree = inDegree.get(target);
+      if (degree === undefined) stack.push(target);
+      inDegree.set(target, (degree ?? 0) + 1);
+    };
     while (stack.length > 0) {
       const current = stack.pop();
       if (current === undefined) break;
 
       const staticTargets = this.staticReverseEdges.get(current);
       if (staticTargets) {
-        for (const target of staticTargets) {
-          if (!affected.has(target)) {
-            affected.add(target);
-            stack.push(target);
-          }
-        }
+        for (const target of staticTargets) visitEdge(target);
       }
 
       const dynamicTargets = this.dynamicReverseEdges.get(current);
       if (dynamicTargets) {
         for (const target of dynamicTargets.keys()) {
-          if (!affected.has(target)) {
-            affected.add(target);
-            stack.push(target);
-          }
+          if (!staticTargets?.has(target)) visitEdge(target);
         }
       }
     }
 
-    return this.topologicalSort(affected);
+    return sortByInDegree(inDegree, this.staticReverseEdges, this.dynamicReverseEdges);
   }
 
   resetDynamic(): void {
     this.dynamicEdges.clear();
     this.dynamicReverseEdges.clear();
+    this.normalizedPaths.clear();
   }
 
   clearDynamicEdgesForPrefix(prefix: string): void {
@@ -132,6 +136,8 @@ export class DependencyGraph implements IDependencyGraph {
     for (const [dep, targets] of this.staticReverseEdges) {
       copy.staticReverseEdges.set(dep, new Set(targets));
     }
+    copy.wildcardStaticKeyCount = this.wildcardStaticKeyCount;
+    for (const [path, key] of this.normalizedPaths) copy.normalizedPaths.set(path, key);
 
     for (const [target, buckets] of this.dynamicEdges) {
       const copiedBuckets = new Map<string, Set<string>>();
@@ -188,8 +194,12 @@ export class DependencyGraph implements IDependencyGraph {
       for (const target of dynamicTargets.keys()) dependents.add(target);
     }
 
-    if (path.includes('[')) {
-      const normalized = normalizeToWildcard(path);
+    if (this.wildcardStaticKeyCount > 0 && path.includes('[')) {
+      let normalized = this.normalizedPaths.get(path);
+      if (normalized === undefined) {
+        normalized = normalizeToWildcard(path);
+        if (staticTargets) this.normalizedPaths.set(path, normalized);
+      }
       if (normalized !== path) {
         const wildcardTargets = this.staticReverseEdges.get(normalized);
         if (wildcardTargets) {
@@ -476,6 +486,7 @@ export class DependencyGraph implements IDependencyGraph {
       this.staticReverseEdges.set(dep, targets);
       if (dep.includes('[')) this.indexedDependencies.add(dep);
       if (dep.includes('[*]')) {
+        this.wildcardStaticKeyCount++;
         const normalized = normalizeToWildcard(dep);
         if (normalized !== dep) {
           let partials = this.partialWildcardKeys.get(normalized);
@@ -497,7 +508,9 @@ export class DependencyGraph implements IDependencyGraph {
     if (targets.size === 0) {
       this.staticReverseEdges.delete(dep);
       this.indexedDependencies.delete(dep);
+      if (!this.dynamicReverseEdges.has(dep)) this.normalizedPaths.delete(dep);
       if (dep.includes('[*]')) {
+        this.wildcardStaticKeyCount--;
         const normalized = normalizeToWildcard(dep);
         if (normalized !== dep) {
           const partials = this.partialWildcardKeys.get(normalized);
@@ -517,6 +530,8 @@ export class DependencyGraph implements IDependencyGraph {
     if (!targetCounts) {
       targetCounts = new Map<string, number>();
       this.dynamicReverseEdges.set(dep, targetCounts);
+      // Incremental adds, bucket replacement and wiring an existing column all land here.
+      this.normalizedPaths.set(dep, normalizeToWildcard(dep));
     }
     targetCounts.set(target, (targetCounts.get(target) ?? 0) + 1);
   }
@@ -530,6 +545,7 @@ export class DependencyGraph implements IDependencyGraph {
       targetCounts.delete(target);
       if (targetCounts.size === 0) {
         this.dynamicReverseEdges.delete(dep);
+        this.normalizedPaths.delete(dep);
       }
     } else {
       targetCounts.set(target, count - 1);
@@ -545,46 +561,6 @@ export class DependencyGraph implements IDependencyGraph {
       }
     }
     this.dynamicEdges.delete(target);
-  }
-
-  private topologicalSort(affected: ReadonlySet<string>): string[] {
-    const inDegree = new Map<string, number>();
-
-    for (const node of affected) {
-      const staticDeps = this.staticEdges.get(node);
-      const dynamicBuckets = this.dynamicEdges.get(node);
-      let degree = 0;
-
-      if (!dynamicBuckets) {
-        if (staticDeps) {
-          for (const dep of staticDeps) {
-            if (affected.has(dep)) degree += 1;
-          }
-        }
-      } else {
-        const seen = new Set<string>();
-        if (staticDeps) {
-          for (const dep of staticDeps) {
-            if (affected.has(dep)) {
-              seen.add(dep);
-              degree += 1;
-            }
-          }
-        }
-        for (const concretePaths of dynamicBuckets.values()) {
-          for (const dep of concretePaths) {
-            if (affected.has(dep) && !seen.has(dep)) {
-              seen.add(dep);
-              degree += 1;
-            }
-          }
-        }
-      }
-
-      inDegree.set(node, degree);
-    }
-
-    return sortByInDegree(inDegree, this.staticReverseEdges, this.dynamicReverseEdges);
   }
 }
 

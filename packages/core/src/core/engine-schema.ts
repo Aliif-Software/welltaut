@@ -1,5 +1,6 @@
 import { ErrorCode } from '../constants';
-import { DependencyGraph } from '../graph/dependency-graph';
+import { DependencyGraph, extractCalledFunctions } from '../graph/dependency-graph';
+import type { ASTNode } from '../parser/ast';
 import { Parser } from '../parser/parser';
 import { DecimalArithmetic } from '../precision/big-decimal';
 import { normalizeDecimalDefaults, isDecimalInput } from '../precision/decimal-input';
@@ -19,6 +20,7 @@ import {
 import { WtProtocolError } from './errors';
 import { type CompileOptions, WtSchema, PrecisionMode } from './model';
 import { rowSegments } from './path';
+import { RelativeBindingIndex } from './relative-binding-index';
 import { cloneSchema, validateSchemaDefinition } from './schema-validator';
 import { type CompiledField, VisibilityStateStore } from './visibility-runtime';
 
@@ -29,6 +31,7 @@ export class EngineSchema {
   schemaVersion: string | undefined = undefined;
   compiled = false;
   compiledFields: Map<string, CompiledField> = new Map();
+  readonly relativeBindings = new RelativeBindingIndex();
   wildcardConcretePaths = new Map<string, Set<string>>();
   overriddenWildcardPaths = new Set<string>();
   readonly visibilityStore = new VisibilityStateStore();
@@ -37,6 +40,7 @@ export class EngineSchema {
   private readonly maxCollectionRows: number;
   private readonly maxTotalCollectionRows: number;
   private readonly maxCollectionIndex: number;
+  private readonly hasCustomRegistry: boolean;
   readonly defaultPrecision: PrecisionMode | undefined;
   readonly decimalArithmetic: DecimalArithmetic;
 
@@ -48,8 +52,15 @@ export class EngineSchema {
     this.maxCollectionRows = limits.maxCollectionRows;
     this.maxTotalCollectionRows = limits.maxTotalCollectionRows;
     this.maxCollectionIndex = limits.maxCollectionIndex;
+    this.hasCustomRegistry = options.registry !== undefined;
     this.defaultPrecision = options.defaultPrecision;
     this.decimalArithmetic = new DecimalArithmetic(options.decimal);
+  }
+
+  // A custom lazy function can read ctx.scope directly. Avoid consulting a user's
+  // registry ahead of evaluation, including for calls in branches that never run.
+  mayReadRowScope(node: ASTNode): boolean {
+    return this.hasCustomRegistry && extractCalledFunctions(node).length > 0;
   }
 
   prepareSchema(
@@ -88,8 +99,17 @@ export class EngineSchema {
     return previous;
   }
 
+  indexRelativeBindings(field: CompiledField): void {
+    const prefix = field.rowScope?.itemPrefix;
+    if (!prefix) return;
+    if (field.ruleBindings) this.relativeBindings.add(field.path, prefix, field.ruleBindings.names);
+    if (field.visibilityBindings)
+      this.relativeBindings.add(field.path, prefix, field.visibilityBindings.names);
+  }
+
   private clearDependencyIndexes(): void {
     this.compiledFields.clear();
+    this.relativeBindings.clear();
     this.overriddenWildcardPaths.clear();
     this.dependencyGraph = new DependencyGraph();
     this.wildcardConcretePaths.clear();
@@ -106,6 +126,8 @@ export class EngineSchema {
     const restored = restoreEngineStateBackup(backup, this.rowRegistry, this.visibilityStore);
     this.schema = restored.schema;
     this.compiledFields = restored.compiledFields;
+    this.relativeBindings.clear();
+    for (const field of this.compiledFields.values()) this.indexRelativeBindings(field);
     this.dependencyGraph = restored.dependencyGraph;
     this.wildcardConcretePaths = restored.wildcardConcretePaths;
     this.overriddenWildcardPaths = restored.overriddenWildcardPaths;
@@ -130,6 +152,28 @@ export class EngineSchema {
         ErrorCode.CompileCycleDetected,
         `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map((c) => c.join(' -> ')).join(', ')}`,
       );
+    }
+  }
+
+  planReboundFields(changed: string[], touchedPaths?: readonly string[]): string[] {
+    if (!touchedPaths) {
+      // A partial restore can add declarations across multiple collections.
+      this.assertAcyclic();
+      return this.dependencyGraph.getExecutionPlan(changed);
+    }
+
+    try {
+      // A new row formula can close a separate cycle. Keep it out of the
+      // rebound readers' plan so validation receives the same invalidations.
+      const added = touchedPaths.filter((path) => this.dependencyGraph.hasPath(path));
+      if (added.length > 0) this.dependencyGraph.getExecutionPlan(added);
+      return this.dependencyGraph.getExecutionPlan(changed);
+    } catch (error) {
+      // The topological sort detects the cycle. Only failures need the full diagnostic.
+      if (error instanceof WtProtocolError && error.code === ErrorCode.CompileCycleDetected) {
+        this.assertAcyclic();
+      }
+      throw error;
     }
   }
 

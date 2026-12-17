@@ -10,39 +10,36 @@ import {
   type ValueNode,
 } from './model';
 import {
-  itemPrefixForPath,
   normalizeToWildcard,
-  rowSegments,
+  type RowScope,
+  rowScopeForPath,
   type RowSegment,
   innermostRowOwner,
   ROW_WILDCARD,
 } from './path';
-import {
-  canonicalizeSingleDependency,
-  indexedArrayBase,
-  isRuntimeScopedBinding,
-} from './schema-validator';
+import type { ExpressionBindings } from './schema-analyzer';
+import { canonicalizeSingleDependency, indexedArrayBase } from './schema-validator';
 import { cloneEvalError, evalErrorsEqual, setOwnProperty } from './transaction';
 
 export interface CompiledField {
   path: string;
+  rowScope?: RowScope;
   field: WtField;
   ruleAST?: ParseResult;
   visibilityAST?: ParseResult;
   dependencies: string[];
-  rawRuleDependencies?: string[];
-  rawVisibilityDependencies?: string[];
+  ruleBindings?: ExpressionBindings;
+  visibilityBindings?: ExpressionBindings;
 }
 
 export type VisibilityEvaluatorResolver = (compiled: CompiledField) => Evaluator;
 
 /** Bind `$index`, `$item.index`, and ancestor `$parent*.index` entries for a concrete item path. */
 export function bindRowIndexAliases(
-  path: string,
+  indexMatches: readonly RowSegment[],
   context: Record<string, ValueNode>,
-): RowSegment[] {
-  const indexMatches = rowSegments(path);
-  if (indexMatches.length === 0) return indexMatches;
+): void {
+  if (indexMatches.length === 0) return;
 
   for (let level = indexMatches.length - 2; level >= 0; level--) {
     const match = indexMatches[level];
@@ -58,8 +55,6 @@ export function bindRowIndexAliases(
     context['$index'] = { kind: 'value', value: idx };
     context['$item.index'] = { kind: 'value', value: idx };
   }
-
-  return indexMatches;
 }
 
 /**
@@ -68,23 +63,22 @@ export function bindRowIndexAliases(
  */
 export function buildScopedEvaluationContextForPath(params: {
   readonly path: string;
-  readonly rawDeps: readonly string[];
+  readonly scope: RowScope;
+  readonly bindings: ExpressionBindings;
   readonly schema: Readonly<WtSchema>;
   readonly wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>;
   readonly getRowKeys: (collectionPattern: string) => string[];
   readonly readNode: (concretePath: string) => ValueNode | undefined;
 }): Record<string, ValueNode> {
-  const { path, rawDeps, schema, wildcardConcretePaths, readNode } = params;
+  const { path, bindings, schema, wildcardConcretePaths, readNode } = params;
   const context: Record<string, ValueNode> = Object.create(null) as Record<string, ValueNode>;
-  const indices = bindRowIndexAliases(path, context);
-  const itemPrefix = itemPrefixForPath(path, indices);
+  const { indices, itemPrefix } = params.scope;
+  if (bindings.needsRowIndex) bindRowIndexAliases(indices, context);
 
-  for (const rawDep of rawDeps) {
-    if (isRuntimeScopedBinding(rawDep)) continue;
-    const resolved =
-      itemPrefix !== undefined
-        ? canonicalizeSingleDependency(path, rawDep, indices, itemPrefix, schema)
-        : rawDep;
+  for (let i = 0; i < bindings.names.length; i++) {
+    const rawDep = bindings.names[i];
+    const resolved = bindings.paths[i];
+    if (rawDep === undefined || resolved === undefined) continue;
     if (resolved.endsWith(ROW_WILDCARD)) {
       context[rawDep] = {
         kind: 'value',
@@ -200,9 +194,9 @@ export function buildEvaluationContextForPath(
     Object.assign(context, pendingContext);
   }
 
-  const indexMatches = bindRowIndexAliases(path, context);
+  const { indices: indexMatches, itemPrefix } = rowScopeForPath(path);
+  bindRowIndexAliases(indexMatches, context);
   if (indexMatches.length > 0) {
-    const itemPrefix = itemPrefixForPath(path, indexMatches);
     if (itemPrefix) {
       const siblingPrefix = `${itemPrefix}.`;
       for (const [fullPath, node] of Object.entries(context)) {
@@ -379,6 +373,10 @@ export class VisibilityStateStore {
 
   setTxCached(path: string, result: VisibilityEvaluation): void {
     this.txCache?.set(path, result);
+  }
+
+  hasTxCache(): boolean {
+    return Boolean(this.txCache && this.txCache.size > 0);
   }
 
   invalidateTxFor(changedPath: string, dependents: Iterable<string>): void {

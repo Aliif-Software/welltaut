@@ -611,9 +611,13 @@ interface FieldVisibilityRule {
   `clearDynamicEdgesForPrefix()`, `resetDynamic()`, and `clone()`.
 - `IDependencyGraph` requires `getDependents(path: string): string[]`. `WtEngine.explain(path)`
   uses the graph reverse index instead of scanning all `compiledFields`.
-- `getExecutionPlan(changedPaths)` traverses only the affected subgraph and runs Kahn topological
-  sort with an index pointer instead of `Array.prototype.shift()`, keeping execution planning
-  proportional to affected nodes and edges.
+- `getExecutionPlan(changedPaths)` counts incoming edges as it discovers affected nodes
+  through the reverse indexes. A static reference and a wildcard that reach the same
+  field count once. Kahn's algorithm sorts these nodes without scanning other inputs
+  to a shared aggregate.
+- When a row edit changes a relative binding, the planner checks the affected readers
+  and any new row formulas for cycles. A failed sort triggers a full graph check to
+  report the fields in each cycle before rollback.
 - `replaceWildcardEdges()` replaces a bucket. `clearDynamicEdgesForPrefix(prefix)` removes stale
   buckets. One `syncCollectionWildcards(collectionPath)` helper serves append, remove, and
   `importEngineState()`.
@@ -804,8 +808,12 @@ plugins and deliver the current schema to that set alone.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
-  `buildEvaluationContextForPath()` binds `$parent` and `$index`; `canonicalizeItemDependencies()`
-  resolves those scoped names to concrete paths.
+  `bindExpression()` resolves relative names and `$parent` references at compile time.
+  `buildScopedEvaluationContextForPath()` binds row indices and reads live values and wildcard
+  members. For indexed names under an implicit collection ancestor, `RelativeBindingIndex`
+  records the possible local path even while the name resolves to a root field. Append, removal
+  and structural rollback look up readers by the concrete paths added or removed. Metadata
+  patches and partial restores can still rebind a whole scope when they add declarations.
 - Decimal expressions keep an integer coefficient and scale until the blackboard or JavaScript
   function boundary. Decimal value tags distinguish canonical strings from text within
   evaluation. The snapshot carries only the canonical value. Schema input types and recomputation
@@ -2590,6 +2598,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Appending or removing a nested row now updates relative references that switch
+  between local and root fields. Batches that change many such references avoid
+  repeated scans of the full dependency graph and shared aggregate inputs.
 - Queued dispatches now copy each command and its nested payload when submitted.
   Reusing or editing a command can no longer change an earlier queued write.
   The engine still validates each command against the schema in effect when it runs.

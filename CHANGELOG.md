@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Appending or removing a nested row now updates relative references that switch
+  between local and root fields. Batches that change many such references avoid
+  repeated scans of the full dependency graph and shared aggregate inputs.
 - Queued dispatches now copy each command and its nested payload when submitted.
   Reusing or editing a command can no longer change an earlier queued write.
   The engine still validates each command against the schema in effect when it runs.

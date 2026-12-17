@@ -36,7 +36,7 @@ export { isPlainRecord } from './field-guards';
 export { indexedArrayBase } from './path';
 export {
   bindsValidationValue,
-  canonicalizeItemDependencies,
+  bindExpression,
   canonicalizeSingleDependency,
   indexedDependencySource,
   isRuntimeScopedBinding,
@@ -466,18 +466,16 @@ export function cloneCompiledField(compiled: CompiledField): CompiledField {
     dependencies: [...compiled.dependencies],
   };
 
+  if (compiled.rowScope !== undefined) copy.rowScope = compiled.rowScope;
   if (compiled.ruleAST !== undefined) {
     copy.ruleAST = compiled.ruleAST;
   }
   if (compiled.visibilityAST !== undefined) {
     copy.visibilityAST = compiled.visibilityAST;
   }
-  if (compiled.rawRuleDependencies !== undefined) {
-    copy.rawRuleDependencies = [...compiled.rawRuleDependencies];
-  }
-  if (compiled.rawVisibilityDependencies !== undefined) {
-    copy.rawVisibilityDependencies = [...compiled.rawVisibilityDependencies];
-  }
+  // Rebinding replaces these immutable plans, so a backup keeps its original paths.
+  if (compiled.ruleBindings) copy.ruleBindings = compiled.ruleBindings;
+  if (compiled.visibilityBindings) copy.visibilityBindings = compiled.visibilityBindings;
 
   return copy;
 }

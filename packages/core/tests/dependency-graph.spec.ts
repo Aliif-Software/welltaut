@@ -92,6 +92,24 @@ describe('DependencyGraph', () => {
       expect(plan).toContain('A');
       expect(plan).not.toContain('B');
     });
+
+    it('counts a shared static and wildcard edge once when planning multiple changes', () => {
+      const price = 'orders[0].lines[0].price';
+      const other = 'orders[1].lines[0].price';
+      const all = 'orders[*].lines[*].price';
+      const local = 'orders[0].lines[*].price';
+      graph.register('total', [all, local, price]);
+      graph.register('net', ['total', other]);
+      graph.replaceWildcardEdges(all, [price, other]);
+
+      expect(graph.getExecutionPlan(['net', price, other, price])).toEqual([
+        price,
+        other,
+        'total',
+        'net',
+      ]);
+      expect(graph.getExecutionPlan([price])).toEqual([price, 'total', 'net']);
+    });
   });
 
   describe('cycle detection', () => {

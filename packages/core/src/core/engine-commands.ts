@@ -24,7 +24,13 @@ import {
   RemoveItemCommand,
   ExportedEngineState,
 } from './model';
-import { innermostRowOwner, normalizeToWildcard, rowSegments, ROW_WILDCARD } from './path';
+import {
+  innermostRowOwner,
+  normalizeToWildcard,
+  rowSegments,
+  type RowSegment,
+  ROW_WILDCARD,
+} from './path';
 import { cloneField, validateCommand } from './schema-validator';
 import { setOwnProperty, cloneValue, nodeEquals, valuesEqual } from './transaction';
 import { TransactionSession } from './transaction-session';
@@ -125,14 +131,16 @@ export class EngineCommands {
     }
     this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
     const fieldExists = Object.hasOwn(this.model.schema, command.path);
+    const rows = rowSegments(command.path);
     const previousPrecision =
       !fieldExists ||
+      rows.some(({ collectionPath }) => !Object.hasOwn(this.model.schema, collectionPath)) ||
       Object.hasOwn(command.payload, FieldMetadataKey.Rule) ||
       Object.hasOwn(command.payload, FieldMetadataKey.Precision)
         ? this.evaluation.precision.captureIndexedPrecision(this.events.lifecycleObservers)
         : undefined;
     const template =
-      !fieldExists && command.path.includes('[')
+      !fieldExists && rows.length > 0
         ? resolveWildcardTemplateField(this.model.schema, command.path, {
             stopAtNearestAncestor: true,
           })
@@ -146,7 +154,7 @@ export class EngineCommands {
         `Cannot define a value or rule on container "${command.path}".`,
       );
     }
-    const addedPaths = this.enforceAndTrackPatchedCollectionPath(command.path, template);
+    const addedPaths = this.enforceAndTrackPatchedCollectionPath(command.path, rows, template);
     this.tx.frameManager.markAffectedVisibility(command.path);
     const newField = cloneField((fieldExists ? this.model.schema[command.path] : template) ?? {});
     for (const [key, entry] of Object.entries(command.payload)) {
@@ -204,15 +212,16 @@ export class EngineCommands {
     }
     this.model.bumpSchemaRevision();
     this.compiler.recompileField(command.path, clonedField);
-    const reboundPaths = fieldExists ? [] : this.compiler.rebindAfterFieldDeclaration(command.path);
-    if (fieldExists === false && command.path.includes('[')) {
+    const declared = !fieldExists || addedPaths.length > 0;
+    const reboundPaths = declared ? this.compiler.rebindAfterFieldDeclaration(command.path) : [];
+    if (declared && rows.length > 0) {
       const targets = new Set<string>();
       const collectMembership = (path: string) => {
         for (const target of this.model.dependencyGraph.getDependents(path + ROW_WILDCARD)) {
           targets.add(target);
         }
       };
-      for (const { collectionPath } of rowSegments(command.path)) {
+      for (const { collectionPath } of rows) {
         collectMembership(collectionPath);
         const normalized = normalizeToWildcard(collectionPath);
         if (normalized !== collectionPath) collectMembership(normalized);
@@ -245,10 +254,13 @@ export class EngineCommands {
     return command;
   }
 
-  private enforceAndTrackPatchedCollectionPath(path: string, template?: WtField): string[] {
+  private enforceAndTrackPatchedCollectionPath(
+    path: string,
+    rows: readonly RowSegment[],
+    template?: WtField,
+  ): string[] {
     const addedPaths: string[] = [];
-    if (!path.includes('[')) return addedPaths;
-    for (const { collectionPath, index } of rowSegments(path)) {
+    for (const { collectionPath, index } of rows) {
       this.model.assertCollectionIndex(collectionPath, index);
       let collectionField = Object.hasOwn(this.model.schema, collectionPath)
         ? this.model.schema[collectionPath]
@@ -263,6 +275,7 @@ export class EngineCommands {
           collectionField = cloneField(template);
           setOwnProperty(this.model.schema, collectionPath, collectionField);
           this.compiler.recompileField(collectionPath, collectionField);
+          addedPaths.push(collectionPath);
           if (collectionField.visibility)
             this.tx.frameManager.markAffectedVisibility(collectionPath);
         }
@@ -402,6 +415,10 @@ export class EngineCommands {
     touchedPaths: readonly string[] | undefined,
     previous: ReadonlyMap<string, boolean> | undefined,
   ): void {
+    if (touchedPaths?.length) {
+      const rebound = this.compiler.rebindImplicitAncestors(collectionPath, touchedPaths);
+      if (rebound) this.refreshReboundFields(rebound, touchedPaths);
+    }
     const changed: string[] = [];
     this.collectPrecisionChanges(previous, changed);
     if (changed.length > 0 && this.events.lifecycleObservers.size > 0) {
@@ -515,11 +532,14 @@ export class EngineCommands {
       const prefix = row && path.slice(0, row.end + 1);
       return prefix !== undefined && prefixes.has(prefix);
     });
+    this.refreshReboundFields(changed);
+  }
+
+  private refreshReboundFields(changed: string[], touchedPaths?: readonly string[]): void {
     if (changed.length === 0) return;
-    this.model.assertAcyclic();
+    const plan = this.model.planReboundFields(changed, touchedPaths);
     this.evaluation.precision.clear();
     this.model.visibilityStore.clearTxCache();
-    const plan = this.model.dependencyGraph.getExecutionPlan(changed);
     this.evaluation.markDirty(plan);
     this.notifyPrecisionChanged(plan);
   }

@@ -1,5 +1,5 @@
 import { EvalPhase } from '../constants';
-import { extractDependencies, getTargetedExecutionPlan } from '../graph/dependency-graph';
+import { getTargetedExecutionPlan } from '../graph/dependency-graph';
 import { type ASTNode } from '../parser/ast';
 import { Evaluator } from '../parser/evaluator';
 import { PrecisionPolicy } from '../precision';
@@ -19,13 +19,14 @@ import {
   type DecimalShape,
   type EvalResult,
 } from './model';
-import { innermostRowOwner, normalizeToWildcard, ROW_WILDCARD } from './path';
+import { innermostRowOwner, normalizeToWildcard, ROW_WILDCARD, rowScopeForPath } from './path';
 import { IFunctionRegistry } from './registry';
 import { createEvalRuntimeContext } from './runtime-clock';
+import type { ExpressionBindings } from './schema-analyzer';
 import {
   cloneValueNode,
   bindsValidationValue,
-  canonicalizeItemDependencies,
+  bindExpression,
   indexedArrayBase,
 } from './schema-validator';
 import { nodeEquals } from './transaction';
@@ -84,12 +85,11 @@ export class EngineEvaluation {
   private readonly resolveVisibilityEvaluator: VisibilityEvaluatorResolver;
   private readonly precisionContext = {
     policy: new PrecisionPolicy(true),
-    ownerPath: undefined as string | undefined,
+    itemPrefix: undefined as string | undefined,
     getPrecision: (path: string) => {
-      const owner = this.precisionContext.ownerPath;
-      const itemMatch = owner && innermostRowOwner(owner);
-      if (owner && itemMatch) {
-        const local = this.model.compiledFields.get(`${owner.slice(0, itemMatch.end)}.${path}`);
+      const prefix = this.precisionContext.itemPrefix;
+      if (prefix !== undefined) {
+        const local = this.model.compiledFields.get(`${prefix}.${path}`);
         if (local) return this.resolveFieldPrecision(local.field);
       }
       const direct = this.model.compiledFields.get(path);
@@ -193,6 +193,7 @@ export class EngineEvaluation {
   }
 
   private invalidateTxVisibilityCacheFor(changedPath: string): void {
+    if (!this.model.visibilityStore.hasTxCache()) return;
     this.model.visibilityStore.invalidateTxFor(
       changedPath,
       this.model.dependencyGraph.getDependents(changedPath),
@@ -204,19 +205,10 @@ export class EngineEvaluation {
     return this.tx.frameManager.readPendingNode(path) ?? this.tx.blackboard.get(path);
   }
 
-  private hasDecimalDependency(path: string, rawDeps: readonly string[]): boolean {
-    if (rawDeps.length === 0) return false;
-    const deps = canonicalizeItemDependencies(path, [...rawDeps], this.model.schema);
-    for (const dep of deps) {
-      if (this.precision.isEffectiveDecimalPath(dep)) return true;
-    }
-    return false;
-  }
-
   private resolveEvaluatorForDependencies(
     path: string,
     field: WtField | undefined,
-    rawDeps: readonly string[],
+    bindings: ExpressionBindings,
   ): Evaluator {
     const decimalEvaluator = this.decimalEvaluator;
     if (!decimalEvaluator) return this.evaluator;
@@ -226,21 +218,20 @@ export class EngineEvaluation {
     ) {
       return decimalEvaluator;
     }
-    return this.hasDecimalDependency(path, rawDeps) ? decimalEvaluator : this.evaluator;
+    for (const dep of bindings.paths) {
+      if (this.precision.isEffectiveDecimalPath(dep)) return decimalEvaluator;
+    }
+    return this.evaluator;
   }
 
   private createVisibilityEvaluatorResolver(): VisibilityEvaluatorResolver {
     return (compiled) => {
-      if (!this.decimalEvaluator) return this.evaluator;
-      if (
-        resolveFieldPrecision(compiled.field, this.model.defaultPrecision) === PrecisionMode.Decimal
-      ) {
-        return this.decimalEvaluator ?? this.evaluator;
-      }
-      if (!compiled.visibilityAST?.ok) return this.evaluator;
-      const rawDeps =
-        compiled.rawVisibilityDependencies ?? extractDependencies(compiled.visibilityAST.node);
-      return this.resolveEvaluatorForDependencies(compiled.path, compiled.field, rawDeps);
+      if (!compiled.visibilityBindings) return this.evaluator;
+      return this.resolveEvaluatorForDependencies(
+        compiled.path,
+        compiled.field,
+        compiled.visibilityBindings,
+      );
     };
   }
 
@@ -254,13 +245,14 @@ export class EngineEvaluation {
 
     const field = this.model.schema[path];
     const compiled = this.model.compiledFields.get(path);
-    if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok) {
+    if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok || !compiled.visibilityBindings) {
       return { visible: !field?.visibility?.rule };
     }
 
     const context = this.buildScopedEvaluationContext(
       path,
-      compiled.rawVisibilityDependencies ?? [],
+      compiled.visibilityBindings,
+      compiled.rowScope,
       false,
     );
     let error: EvalError | undefined;
@@ -300,13 +292,15 @@ export class EngineEvaluation {
 
   private buildScopedEvaluationContext(
     path: string,
-    rawDeps: readonly string[],
+    bindings: ExpressionBindings,
+    scope = rowScopeForPath(path),
     useEffectiveValues: boolean = true,
     ownerOverride?: ValueNode,
   ): Record<string, ValueNode> {
     return buildScopedEvaluationContextForPath({
       path,
-      rawDeps,
+      scope,
+      bindings,
       schema: this.model.schema,
       wildcardConcretePaths: this.model.wildcardConcretePaths,
       getRowKeys: (pattern) => this.model.rowRegistry.getRowKeys(pattern),
@@ -319,7 +313,8 @@ export class EngineEvaluation {
 
   private resolveRowKeyForPath(path: string): string | undefined {
     if (!path.includes('[')) return undefined;
-    const owner = innermostRowOwner(path);
+    const owner =
+      this.model.compiledFields.get(path)?.rowScope?.indices.at(-1) ?? innermostRowOwner(path);
     return owner && this.model.rowRegistry.getRowKey(owner.collectionPath, owner.index);
   }
 
@@ -349,7 +344,7 @@ export class EngineEvaluation {
 
   private recomputeField(path: string): void {
     const compiled = this.model.compiledFields.get(path);
-    if (!compiled?.ruleAST?.ok) return;
+    if (!compiled?.ruleAST?.ok || !compiled.ruleBindings) return;
 
     const activeTrace = this.tx.activeTrace;
     if (activeTrace !== null) {
@@ -358,11 +353,11 @@ export class EngineEvaluation {
 
     const context = this.buildScopedEvaluationContext(
       path,
-      compiled.rawRuleDependencies ?? [],
-      true,
+      compiled.ruleBindings,
+      compiled.rowScope,
     );
-    const previousOwner = this.precisionContext.ownerPath;
-    this.precisionContext.ownerPath = path;
+    const previousPrefix = this.precisionContext.itemPrefix;
+    this.precisionContext.itemPrefix = compiled.rowScope?.itemPrefix;
     let result: EvalResult<EngineValue> & { readonly decimal?: DecimalShape };
     try {
       const decimalEvaluator = this.decimalEvaluator;
@@ -372,7 +367,7 @@ export class EngineEvaluation {
           : this.evaluator;
       result = selectedEvaluator.evaluate(compiled.ruleAST.node, context);
     } finally {
-      this.precisionContext.ownerPath = previousOwner;
+      this.precisionContext.itemPrefix = previousPrefix;
     }
 
     const node: ValueNode = result.ok
@@ -567,7 +562,16 @@ export class EngineEvaluation {
       };
     }
     // The owning path is already absolute. Resolve only the names in the expression.
-    const context = this.buildScopedEvaluationContext(path, rawDependencies, true, ownerOverride);
+    const compiled = this.model.compiledFields.get(path);
+    const scope = compiled?.rowScope ?? rowScopeForPath(path);
+    const bindings = bindExpression(
+      path,
+      rawDependencies,
+      schema,
+      scope,
+      scope.itemPrefix !== undefined && this.model.mayReadRowScope(ast),
+    );
+    const context = this.buildScopedEvaluationContext(path, bindings, scope, true, ownerOverride);
     if (
       bindsValidationValue(path, schema) &&
       rawDependencies.some((dep) => dep === 'value' || indexedArrayBase(dep) === 'value')
@@ -575,12 +579,7 @@ export class EngineEvaluation {
       const value = ownerOverride ?? this.readNodeForEvaluation(path, true);
       if (value?.kind === 'value') context['value'] = value;
     }
-    const compiledField = this.model.compiledFields.get(path)?.field;
-    const selectedEvaluator = this.resolveEvaluatorForDependencies(
-      path,
-      compiledField,
-      rawDependencies,
-    );
+    const selectedEvaluator = this.resolveEvaluatorForDependencies(path, compiled?.field, bindings);
     return selectedEvaluator.evaluate(ast, context);
   }
 }

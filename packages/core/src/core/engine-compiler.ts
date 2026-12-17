@@ -22,11 +22,16 @@ import {
   RemoveItemCommand,
   PrecisionMode,
 } from './model';
-import { normalizeToWildcard, rowSegments } from './path';
-import { type SchemaAnalysis, type AnalyzedExpression } from './schema-analyzer';
+import { normalizeToWildcard, type RowScope, rowScopeForPath, rowSegments } from './path';
+import type { BindingChange } from './relative-binding-index';
+import {
+  type SchemaAnalysis,
+  type AnalyzedExpression,
+  type ExpressionBindings,
+} from './schema-analyzer';
 import {
   cloneField,
-  canonicalizeItemDependencies,
+  bindExpression,
   cloneCompiledField,
   indexedDependencySource,
 } from './schema-validator';
@@ -48,7 +53,7 @@ function toConcreteWildcardKey(path: string): string | undefined {
 export function registerWildcardConcretePath(
   wildcardConcretePaths: Map<string, Set<string>>,
   path: string,
-): void {
+): string | undefined {
   const normalized = toConcreteWildcardKey(path);
   if (!normalized) return;
   let bucket = wildcardConcretePaths.get(normalized);
@@ -57,6 +62,7 @@ export function registerWildcardConcretePath(
     wildcardConcretePaths.set(normalized, bucket);
   }
   bucket.add(path);
+  return normalized;
 }
 
 export function unregisterWildcardConcretePath(
@@ -74,12 +80,11 @@ export function unregisterWildcardConcretePath(
 }
 
 function addDependencies(
-  path: string,
-  rawDeps: string[],
+  bindings: ExpressionBindings,
   schema: Readonly<WtSchema>,
   dependencies: Set<string>,
 ): void {
-  for (const dep of canonicalizeItemDependencies(path, rawDeps, schema)) {
+  for (const dep of bindings.paths) {
     dependencies.add(dep);
     const source = indexedDependencySource(dep, schema);
     if (source !== undefined) dependencies.add(source);
@@ -154,26 +159,38 @@ export class EngineCompiler {
   }
 
   private parseAndCollectDependencies(
-    path: string,
+    compiled: CompiledField,
     expression: string,
     kind: typeof FieldMetadataKey.Rule | typeof FieldMetadataKey.Visibility,
     dependencies: Set<string>,
     analyzed?: AnalyzedExpression,
-  ): { parseResult: Extract<ReturnType<Parser['parse']>, { ok: true }>; rawDeps: string[] } {
-    if (analyzed) {
-      for (const dep of analyzed.dependencies) dependencies.add(dep);
-      return { parseResult: { ok: true, node: analyzed.node }, rawDeps: analyzed.rawDependencies };
-    }
-    const parseResult = this.model.parser.parse(expression);
+  ): {
+    parseResult: Extract<ReturnType<Parser['parse']>, { ok: true }>;
+    bindings: ExpressionBindings;
+  } {
+    const parseResult = analyzed
+      ? { ok: true as const, node: analyzed.node }
+      : this.model.parser.parse(expression);
     if (!parseResult.ok) {
       throw new WtProtocolError(
         ErrorCode.CompileInvalidSyntax,
-        `COMPILE_INVALID_SYNTAX: Failed to parse ${kind} at "${path}": ${parseResult.error.message}`,
+        `COMPILE_INVALID_SYNTAX: Failed to parse ${kind} at "${compiled.path}": ${parseResult.error.message}`,
       );
     }
-    const rawDeps = extractDependencies(parseResult.node);
-    addDependencies(path, rawDeps, this.model.schema, dependencies);
-    return { parseResult, rawDeps };
+    const rawDeps = analyzed?.rawDependencies ?? extractDependencies(parseResult.node);
+    const bindings = bindExpression(
+      compiled.path,
+      rawDeps,
+      this.model.schema,
+      compiled.rowScope,
+      compiled.rowScope !== undefined && this.model.mayReadRowScope(parseResult.node),
+    );
+    if (analyzed) {
+      for (const dep of analyzed.dependencies) dependencies.add(dep);
+    } else {
+      addDependencies(bindings, this.model.schema, dependencies);
+    }
+    return { parseResult, bindings };
   }
 
   private compileField(
@@ -182,39 +199,41 @@ export class EngineCompiler {
     initializeValue: boolean = true,
     initialValueOverride?: EngineValue,
     analysis?: SchemaAnalysis,
-  ): void {
+    rowScope?: RowScope,
+  ): CompiledField {
     const analyzed = analysis?.fields.get(path);
     const compiled: CompiledField = {
       path,
       field,
       dependencies: [],
-      rawRuleDependencies: [],
-      rawVisibilityDependencies: [],
     };
     const dependencies = new Set<string>();
+    if ((field.rule || field.visibility?.rule) && path.includes('[')) {
+      compiled.rowScope = rowScope ?? rowScopeForPath(path);
+    }
 
     if (field.rule) {
       const parsed = this.parseAndCollectDependencies(
-        path,
+        compiled,
         field.rule,
         FieldMetadataKey.Rule,
         dependencies,
         analyzed?.rule,
       );
       compiled.ruleAST = parsed.parseResult;
-      compiled.rawRuleDependencies = parsed.rawDeps;
+      compiled.ruleBindings = parsed.bindings;
     }
 
     if (field.visibility?.rule) {
       const parsed = this.parseAndCollectDependencies(
-        path,
+        compiled,
         field.visibility.rule,
         FieldMetadataKey.Visibility,
         dependencies,
         analyzed?.visibility,
       );
       compiled.visibilityAST = parsed.parseResult;
-      compiled.rawVisibilityDependencies = parsed.rawDeps;
+      compiled.visibilityBindings = parsed.bindings;
     }
 
     compiled.dependencies = [...dependencies];
@@ -223,10 +242,14 @@ export class EngineCompiler {
     }
 
     this.model.compiledFields.set(path, compiled);
+    this.model.indexRelativeBindings(compiled);
     if (resolveFieldPrecision(field, this.model.defaultPrecision) === PrecisionMode.Decimal) {
       this.evaluation.ensureDecimalEvaluator();
     }
-    const normalizedOverrideKey = toConcreteWildcardKey(path);
+    const normalizedOverrideKey = registerWildcardConcretePath(
+      this.model.wildcardConcretePaths,
+      path,
+    );
     if (
       normalizedOverrideKey !== undefined &&
       hasConcreteRowPrecisionOverride(this.model.schema, path, field)
@@ -234,7 +257,6 @@ export class EngineCompiler {
       this.model.overriddenWildcardPaths.add(normalizedOverrideKey);
     }
     this.model.visibilityStore.updateIndexes(path, compiled);
-    registerWildcardConcretePath(this.model.wildcardConcretePaths, path);
 
     const decimal = isDecimalInput(field, this.model.defaultPrecision);
     if (decimal && field.value !== undefined) {
@@ -267,6 +289,7 @@ export class EngineCompiler {
     if (this.model.compiled) {
       this.notifyLifecycleObservers((observer) => observer.onFieldCompiled?.(path, field));
     }
+    return compiled;
   }
 
   recompileField(path: string, field: WtField): void {
@@ -274,6 +297,7 @@ export class EngineCompiler {
     const wildcardConcretePaths = this.model.wildcardConcretePaths;
     dependencyGraph.unregister(path);
     this.model.compiledFields.delete(path);
+    this.model.relativeBindings.delete(path);
     this.model.visibilityStore.updateIndexes(path, undefined);
     this.compileField(path, field, false);
     const normalizedWildcard = toConcreteWildcardKey(path);
@@ -296,21 +320,56 @@ export class EngineCompiler {
     );
   }
 
+  /**
+   * An explicit collection base always shadows its root counterpart, even when empty. With an
+   * implicit base (e.g. an order declares groups[0].lines but no groups), the presence of the exact
+   * local leaf decides how an indexed name resolves.
+   */
+  rebindImplicitAncestors(
+    collectionPath: string,
+    touchedPaths: readonly string[],
+  ): string[] | undefined {
+    // A row scope and an intervening indexed ancestor require at least two indices.
+    if (collectionPath.indexOf('[') === collectionPath.lastIndexOf('[')) return;
+    const rows = rowSegments(collectionPath);
+    if (rows.some((row, i) => i > 0 && !Object.hasOwn(this.model.schema, row.collectionPath))) {
+      return this.rebindFieldDependencies(touchedPaths);
+    }
+  }
+
   /** Rebind calculations, visibility and validation against the same set of declarations. */
-  rebindFieldDependencies(affected: (path: string) => boolean): string[] {
+  rebindFieldDependencies(affected: BindingChange): string[] {
     const schema = this.model.schema;
     const graph = this.model.dependencyGraph;
     const wildcards = this.model.wildcardConcretePaths;
     const changed: string[] = [];
-    for (const [path, field] of this.model.compiledFields) {
-      if (field.dependencies.length === 0 || !affected(path)) continue;
+    for (const [path, field] of this.model.relativeBindings.affected(
+      this.model.compiledFields,
+      affected,
+    )) {
+      if (field.dependencies.length === 0) continue;
       const deps = new Set<string>();
-      addDependencies(path, field.rawRuleDependencies ?? [], schema, deps);
-      addDependencies(path, field.rawVisibilityDependencies ?? [], schema, deps);
+      let bindingChanged = false;
+      // A name can change its binding even when the union of graph edges is unchanged.
+      for (const key of ['ruleBindings', 'visibilityBindings'] as const) {
+        const previous = field[key];
+        if (!previous) continue;
+        const bindings = bindExpression(
+          path,
+          previous.names,
+          schema,
+          field.rowScope,
+          previous.needsRowIndex,
+        );
+        bindingChanged ||= bindings.paths.some((dep, i) => dep !== previous.paths[i]);
+        field[key] = bindings;
+        addDependencies(bindings, schema, deps);
+      }
       if (
         deps.size === field.dependencies.length &&
         field.dependencies.every((dep) => deps.has(dep))
       ) {
+        if (bindingChanged) changed.push(path);
         continue;
       }
       field.dependencies = [...deps];
@@ -364,6 +423,7 @@ export class EngineCompiler {
         const wildcardPath = normalizeToWildcard(path);
         dependencyGraph.removeWildcardEdge(wildcardPath, path);
         compiledFields.delete(path);
+        this.model.relativeBindings.delete(path);
         delete schema[path];
         this.model.visibilityStore.deletePathIndexes(path);
         unregisterWildcardConcretePath(wildcardConcretePaths, path);
@@ -379,6 +439,7 @@ export class EngineCompiler {
       }
       if (op.addedPaths.length > 0) {
         this.model.bumpSchemaRevision();
+        this.rebindImplicitAncestors(op.collectionPath, op.addedPaths);
       }
       return;
     }
@@ -390,6 +451,7 @@ export class EngineCompiler {
       if (entry.compiled) {
         const cloned = cloneCompiledField(entry.compiled);
         compiledFields.set(entry.path, cloned);
+        this.model.indexRelativeBindings(cloned);
         if (cloned.dependencies.length > 0) {
           dependencyGraph.register(entry.path, cloned.dependencies);
         }
@@ -418,6 +480,11 @@ export class EngineCompiler {
       op.prevMaxIndex,
       op.removedNestedRows,
     );
+    if (op.removedEntries.length > 0)
+      this.rebindImplicitAncestors(
+        op.collectionPath,
+        op.removedEntries.map((entry) => entry.path),
+      );
   }
 
   handleAppendItem(
@@ -446,14 +513,25 @@ export class EngineCompiler {
       didRegisterRow: false,
     };
     this.tx.frameManager.pushStructuralUndoOp(undoOp);
+    // Every field materialized by this append belongs to the same concrete row.
+    let rowScope: RowScope | undefined;
     const result = executeAppendCollectionItem(
       command,
       schema,
       compiledFields,
       dependencyGraph,
       this.tx.transactionCoordinator,
-      (p, f, initializeValue, initialOverride) =>
-        this.compileField(p, f, initializeValue, initialOverride),
+      (p, f, initializeValue, initialOverride) => {
+        const compiled = this.compileField(
+          p,
+          f,
+          initializeValue,
+          initialOverride,
+          undefined,
+          rowScope,
+        );
+        rowScope ??= compiled.rowScope;
+      },
       (p) => this.evaluation.scheduleField(p),
       nextIndex,
       { useIncrementalWildcards: true, applyDefaults },
@@ -525,6 +603,7 @@ export class EngineCompiler {
     );
     if (removedPaths.length === 0 && removedRowKey === undefined) return removedPaths;
     for (const path of removedPaths) {
+      this.model.relativeBindings.delete(path);
       this.evaluation.stagePendingDeletion(path);
       this.model.visibilityStore.deletePathIndexes(path);
       unregisterWildcardConcretePath(wildcardConcretePaths, path);
