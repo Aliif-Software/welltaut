@@ -1,5 +1,5 @@
 import '@angular/compiler';
-import { computed, isSignal, isWritableSignal } from '@angular/core';
+import { computed, isSignal, isWritableSignal, signal } from '@angular/core';
 import {
   CommandType,
   ErrorCode,
@@ -318,6 +318,46 @@ describe('Angular committed adapter', () => {
       expect(service.fieldPathForRowKey(path, 'b', 'price')).toBe(path + '[7].price');
       service.removeItem(path, 2);
       expect(parts()).toEqual(['b']);
+      service.removeItem('items', 8);
+      expect(parts()).toEqual([]);
+      service.compile({ only: { value: 1 } });
+      expect(parts()).toEqual([]);
+    } finally {
+      service.ngOnDestroy();
+    }
+
+    const uncompiled = new WtEngineService();
+    expect(uncompiled.collectionRowKeys('items', 'presentation')()).toEqual([]);
+    uncompiled.ngOnDestroy();
+  });
+
+  it('invalidates committed signal caches on dynamic path or scope changes and writable validation writes', () => {
+    const service = new WtEngineService();
+    service.compile({ a: { value: 1 }, b: { value: 2 } });
+    try {
+      const path = signal('a');
+      const scope = signal<readonly string[]>(['a']);
+      const slice = service.selectFieldSlice(path);
+      const status = service.selectValidationStatus(() => scope());
+      expect(slice().value).toBe(1);
+      expect(status()?.ready).toBe(true);
+      const custom = Object.freeze([
+        { path: 'a', valid: false, errors: [{ rule: 'custom', message: 'Custom' }], warnings: [] },
+      ]);
+      service.validations.set(custom);
+      expect(service.validations()).toBe(custom);
+
+      path.set('b');
+      scope.set(['b']);
+      service.batch(() => {
+        expect(() => slice()).toThrow(
+          expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }),
+        );
+        expect(() => status()).toThrow(
+          expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }),
+        );
+        expect(service.validations()).toBe(custom);
+      });
     } finally {
       service.ngOnDestroy();
     }

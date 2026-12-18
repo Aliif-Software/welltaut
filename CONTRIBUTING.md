@@ -18,6 +18,7 @@ pnpm run check
 ## Layout
 
 - `packages/core`: engine, parser, dependency graph, schema transform, validation, history, and migrations.
+- `packages/json-schema`: closed JSON Schema compiler and bounded instance checker.
 - `packages/welltaut`: unscoped convenience package re-exporting `@welltaut/core`.
 - `packages/angular` and `packages/react`: thin framework adapters.
 - `apps/`: Angular and React invoice demos plus the Cloudflare Workers rules API.

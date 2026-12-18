@@ -1,6 +1,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 import {
   ArityKind,
+  CommandType,
   ErrorCode,
   FunctionRegistry,
   PrecisionMode,
@@ -418,6 +419,49 @@ describe('activity restoration', () => {
     });
     expect(apiRef.current?.getValue('fromOpt')).toBe(8);
     expect(apiRef.current?.getValue('fromImp')).toBe(5);
+
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('keeps changeSet null after Activity restoration when saved inputs differ from defaults', async () => {
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    const schema = { x: { value: 1 } };
+
+    function EditedChild() {
+      const wt = useWtEngine(schema);
+      apiRef.current = wt;
+      return <span>{String(wt.getValue('x'))}</span>;
+    }
+
+    const view = render(
+      <Activity mode="visible">
+        <EditedChild />
+      </Activity>,
+    );
+    act(() => {
+      apiRef.current?.dispatch({
+        type: CommandType.SetValue,
+        path: 'x',
+        payload: 42,
+      });
+    });
+    expect(apiRef.current?.changeSet).not.toBeNull();
+
+    view.rerender(
+      <Activity mode="hidden">
+        <EditedChild />
+      </Activity>,
+    );
+    await flushMicrotasks();
+
+    view.rerender(
+      <Activity mode="visible">
+        <EditedChild />
+      </Activity>,
+    );
+    expect(apiRef.current?.getValue('x')).toBe(42);
+    expect(apiRef.current?.changeSet).toBeNull();
 
     view.unmount();
     await flushMicrotasks();

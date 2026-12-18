@@ -17,7 +17,7 @@ import {
 } from '@welltaut/core';
 
 import { extension } from './extensions';
-import type { Node, Use } from './graph';
+import { use, type Node, type Use } from './graph';
 import { child, fail, root, type Site } from './issue';
 
 const { Rule, Validations, Visibility } = FieldMetadataKey;
@@ -66,6 +66,15 @@ function expressions(field: WtField, site: Site): Expression[] {
       visibility: true,
     });
   return entries;
+}
+
+function isItemIndex(node: ASTNode): boolean {
+  return (
+    node.type === AstNodeType.MemberExpression &&
+    node.object.type === AstNodeType.Identifier &&
+    node.object.name === '$item' &&
+    node.property === 'index'
+  );
 }
 
 function calls(node: ASTNode, site: Site, registry: FunctionRegistry, bound = false) {
@@ -117,18 +126,55 @@ function calls(node: ASTNode, site: Site, registry: FunctionRegistry, bound = fa
       break;
     case AstNodeType.MemberExpression:
       if (node.object.type === AstNodeType.Identifier && node.object.name === '$item') {
-        // Core's iterator values are primitives or arrays. The index alias
-        // is resolved separately by the declaration's own row scope.
-        if (node.property !== 'index') fail('expression', Rule, site);
+        // Core's iterator values are primitives. Outside an iterator, only the
+        // row index alias is valid and it is checked against the row scope.
+        if (bound || node.property !== 'index') fail('expression', Rule, site);
         break;
       }
+      if (isItemIndex(node.object)) fail('expression', Rule, site);
       inspect(node.object);
       break;
     case AstNodeType.IndexExpression:
     case AstNodeType.WildcardExpression:
+      if (isItemIndex(node.object)) fail('expression', Rule, site);
       inspect(node.object);
       break;
   }
+}
+
+function resolvePathAccess(ast: ASTNode): string | undefined {
+  switch (ast.type) {
+    case AstNodeType.Identifier:
+      return ast.name;
+    case AstNodeType.MemberExpression: {
+      const base = resolvePathAccess(ast.object);
+      return base === undefined ? undefined : `${base}.${ast.property}`;
+    }
+    case AstNodeType.IndexExpression: {
+      if (!Number.isSafeInteger(ast.index) || ast.index < 0) return undefined;
+      const base = resolvePathAccess(ast.object);
+      return base === undefined ? undefined : `${base}[${ast.index}]`;
+    }
+    default:
+      return undefined;
+  }
+}
+
+function resolveFieldKey(name: string, ownerPath: string, paths: ReadonlyMap<string, Use>): string {
+  const key = name.replace(/\[\d+\]\./g, '[*].');
+  const parent = /^\$parent(\d*)\.(.+)$/.exec(key);
+  const scopes = ownerPath.split('[*].');
+  scopes.pop();
+  if (parent) {
+    const level = Number(parent[1] || 1);
+    const owner = scopes.slice(0, Math.max(0, scopes.length - level));
+    return [...owner, parent[2]].join('[*].');
+  }
+  if (scopes.length) {
+    const local = [...scopes, key].join('[*].');
+    if (paths.has(local)) return local;
+  }
+  return key;
 }
 
 // Core leaves bare validator names open for application registration. This profile
@@ -138,8 +184,9 @@ function predicate(
   path: string,
   paths: ReadonlyMap<string, Use>,
   self: Node,
+  allowValue: boolean,
 ): boolean {
-  const test = (arg: ASTNode) => predicate(arg, path, paths, self);
+  const test = (arg: ASTNode) => predicate(arg, path, paths, self, allowValue);
   switch (ast.type) {
     case AstNodeType.Literal:
       return typeof ast.value === 'boolean';
@@ -154,21 +201,18 @@ function predicate(
       if (ast.callee === FunctionName.Coalesce) return ast.args.every(test);
       return predicates.has(ast.callee);
     default: {
-      const [name] = extractDependencies(ast);
-      if (!name || name.includes('[*]')) return false;
-      const key = name.replace(/\[\d+\]/g, '[*]');
-      const parent = /^\$parent(\d*)\.(.+)$/.exec(key);
-      const scopes = path.split('[*].');
-      scopes.pop();
-      if (parent) {
-        const level = Number(parent[1] || 1);
-        const owner = scopes.slice(0, Math.max(0, scopes.length - level));
-        return paths.get([...owner, parent[2]].join('[*].'))?.node.kind === 'boolean';
-      }
-      const local = scopes.length ? paths.get([...scopes, key].join('[*].')) : undefined;
+      const name = resolvePathAccess(ast);
+      if (!name) return false;
+      const trailing = /^(.+)\[\d+\]$/.exec(name);
+      const target = trailing?.[1] ?? name;
+      const resolved = resolveFieldKey(target, path, paths);
       const field =
-        local?.node ?? paths.get(key)?.node ?? (key === FieldMetadataKey.Value ? self : undefined);
-      return field?.kind === 'boolean';
+        paths.get(resolved)?.node ??
+        (allowValue && target === FieldMetadataKey.Value ? self : undefined);
+      if (!field) return false;
+      if (trailing)
+        return field.kind === 'array' && !!field.item && use(field.item).node.kind === 'boolean';
+      return field.kind === 'boolean';
     }
   }
 }
@@ -191,7 +235,10 @@ export function analyze(schema: WtSchema, paths: ReadonlyMap<string, Use>) {
     if (!node.field) continue;
     for (const entry of expressions(node.field, site)) {
       const ast = parse(entry);
-      if ((entry.validation || entry.visibility) && !predicate(ast, path, paths, node))
+      if (
+        (entry.validation || entry.visibility) &&
+        !predicate(ast, path, paths, node, !!entry.validation)
+      )
         fail('expression', Rule, entry.site);
     }
   }
@@ -201,9 +248,20 @@ export function analyze(schema: WtSchema, paths: ReadonlyMap<string, Use>) {
   const result = lintSchema(schema, { registry, allowUnresolvedDependencies: false });
   const problem = result.issues.find((issue) => issue.severity === 'error');
   if (!problem) return;
-  const owner = paths.get(problem.path ?? '');
+  const rawPath = problem.path ?? '';
+  const ownerPath = paths.has(rawPath) ? rawPath : rawPath.replace(/\[\d+\]\./g, '[*].');
+  const owner = paths.get(ownerPath);
   if (!owner?.node.field) fail('expression', Rule, owner?.site ?? root);
   const entries = expressions(owner.node.field, owner.site);
+  const cycle =
+    problem.code === SchemaLintCode.CycleDetected
+      ? new Set(
+          problem.message
+            .replace(/^Cycles detected:\s*/, '')
+            .split(' -> ')
+            .map((part) => part.replace(/\[\d+\]\./g, '[*].')),
+        )
+      : undefined;
   // Core reports a field path. Disambiguate multiple rules on that field
   // without rerunning whole-schema analysis for each validation.
   const found = entries.find((entry) => {
@@ -213,10 +271,21 @@ export function analyze(schema: WtSchema, paths: ReadonlyMap<string, Use>) {
         entry.validation &&
         extractDependencies(parse(entry)).some((dep) => problem.message.endsWith('"' + dep + '"'))
       );
-    if (problem.code === SchemaLintCode.UndefinedDependency)
-      return extractDependencies(parse(entry)).some((dep) =>
-        problem.message.includes('"' + dep + '"'),
-      );
+    if (problem.message.startsWith('Rule')) return !entry.validation && !entry.visibility;
+    if (problem.code === SchemaLintCode.UndefinedDependency) {
+      const binding = /^[^"]*"([^"]+)"/.exec(problem.message)?.[1];
+      const deps = extractDependencies(parse(entry));
+      return binding !== undefined
+        ? deps.includes(binding)
+        : deps.some((dep) => problem.message.includes('"' + dep + '"'));
+    }
+    if (cycle) {
+      if (entry.validation) return false;
+      return extractDependencies(parse(entry)).some((dep) => {
+        const base = dep.replace(/\[\d+\]$/, '');
+        return cycle.has(resolveFieldKey(base, ownerPath, paths));
+      });
+    }
     return !entry.validation;
   });
   fail(

@@ -34,6 +34,7 @@ import { assertCollection } from './row-order';
 import {
   analyzeSchema,
   checkPatternLiterals,
+  positionLevel,
   scopedBindingError,
   type SchemaAnalysis,
   type SchemaDiagnostic,
@@ -392,7 +393,7 @@ export function validatePatchMetadataCommand(
       );
     if (parsed.ok && expression.includes('$')) {
       for (const dep of extractDependencies(parsed.node)) {
-        if (positionBindings && dep.endsWith('.position')) continue;
+        if (positionBindings && positionLevel(dep) !== undefined) continue;
         const error = scopedBindingError(dep, command.path);
         if (error !== undefined) {
           throw new WtProtocolError(

@@ -8,7 +8,7 @@ import {
   type WtSchema,
   type IFunctionRegistryView,
 } from '../core/model';
-import { normalizeToWildcard, wildcardMatcher } from '../core/path';
+import { ROW_WILDCARD, normalizeToWildcard, wildcardMatcher } from '../core/path';
 import { FunctionRegistry } from '../core/registry';
 import { analyzeSchema } from '../core/schema-analyzer';
 import { extractCalledFunctions } from '../graph/dependency-graph';
@@ -240,7 +240,7 @@ function resolveDecimalLintPaths(
       decimalPaths.add(path);
     }
     const wildcard = normalizeToWildcard(path);
-    if (wildcard === path || path.includes('[*]')) continue;
+    if (wildcard === path || path.includes(ROW_WILDCARD)) continue;
     const column = concreteColumns.get(wildcard) ?? [];
     column.push(path);
     concreteColumns.set(wildcard, column);
@@ -251,7 +251,7 @@ function resolveDecimalLintPaths(
     if (!dependencies || field.precision === PrecisionMode.Standard) continue;
     for (const dependency of dependencies) {
       const wildcard = normalizeToWildcard(dependency);
-      const column = dependency.includes('[*]') ? concreteColumns.get(wildcard) : undefined;
+      const column = dependency.includes(ROW_WILDCARD) ? concreteColumns.get(wildcard) : undefined;
       const matcher = column && wildcard !== dependency ? wildcardMatcher(dependency) : null;
       const matches = matcher ? column?.filter(matcher) : column;
       // A template may promote an aggregate as soon as its first matching row is added.

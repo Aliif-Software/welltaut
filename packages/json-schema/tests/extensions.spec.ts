@@ -439,4 +439,170 @@ describe('closed WellTaut extension', () => {
       engine.destroy();
     }
   });
+
+  it('checks predicate path chains, primitive boolean arrays, $item.index scope, lint pointers, unused refs, and default data', () => {
+    for (const rule of [
+      '(show ? 1 : 2)[0]',
+      '(show ? 1 : 2)[*]',
+      '(show ? 1 : 2).foo',
+      'ABS(show)[0]',
+    ]) {
+      rejects(
+        record({
+          show: { type: 'boolean' },
+          x: extended({ visibility: { rule, onHide: HiddenValueBehavior.Preserve } }),
+        }),
+        'expression',
+        FieldMetadataKey.Rule,
+        at + '/visibility/rule',
+      );
+      rejects(
+        record({
+          show: { type: 'boolean' },
+          x: extended({ validations: [{ rule, message: 'Bad' }] }),
+        }),
+        'expression',
+        FieldMetadataKey.Rule,
+        at + '/validations/0/rule',
+      );
+    }
+
+    expect(
+      compile(
+        record({
+          flags: list({ type: 'boolean' }),
+          x: extended({
+            visibility: { rule: 'flags[0]', onHide: HiddenValueBehavior.Preserve },
+            validations: [{ rule: 'flags[0]', message: 'Flag required' }],
+          }),
+          items: list(
+            record({
+              flags: list({ type: 'boolean' }),
+              note: extended({
+                visibility: { rule: 'flags[0]', onHide: HiddenValueBehavior.Preserve },
+              }),
+            }),
+          ),
+        }),
+      ).coreSchema.x,
+    ).toBeDefined();
+
+    rejects(
+      record({
+        x: extended(
+          { visibility: { rule: 'value', onHide: HiddenValueBehavior.Preserve } },
+          'boolean',
+        ),
+      }),
+      'expression',
+      FieldMetadataKey.Rule,
+      at + '/visibility/rule',
+    );
+
+    for (const badRule of ['$item.index.foo', '$item.index[0]']) {
+      rejects(
+        field(extended({ rule: badRule }, 'number')),
+        'expression',
+        FieldMetadataKey.Rule,
+        at + '/rule',
+      );
+    }
+
+    rejects(
+      record({
+        items: list(
+          record({
+            scores: list({ type: 'number' }),
+            ok: extended({ rule: 'ANY(scores, $item.index == 0)' }, 'boolean'),
+          }),
+        ),
+      }),
+      'expression',
+      FieldMetadataKey.Rule,
+      '/properties/items/items/properties/ok/x-welltaut/rule',
+    );
+
+    // Concrete-index cycle preserves template schema pointer and refTrace.
+    rejects(
+      {
+        ...record({ items: list(ref('Row')) }),
+        $defs: {
+          Row: record({
+            a: extended({ rule: 'items[0].b' }, 'number'),
+            b: extended({ rule: 'items[0].a' }, 'number'),
+          }),
+        },
+      },
+      'expression',
+      FieldMetadataKey.Rule,
+      '/$defs/Row/properties/a/x-welltaut/rule',
+      ['/properties/items/items/$ref'],
+    );
+
+    // Scope errors attribute to the expression that referenced the out-of-scope binding.
+    rejects(
+      record({
+        qty: extended(
+          {
+            validations: [{ rule: 'qty > 0', message: 'Positive' }],
+            visibility: { rule: '$index > 0', onHide: HiddenValueBehavior.Preserve },
+          },
+          'number',
+        ),
+      }),
+      'expression',
+      FieldMetadataKey.Rule,
+      '/properties/qty/x-welltaut/visibility/rule',
+    );
+
+    // Visibility cycle on a rule-bearing field attributes to visibility/rule.
+    rejects(
+      record({
+        a: extended(
+          {
+            rule: '1',
+            visibility: { rule: 'a > 0', onHide: HiddenValueBehavior.Preserve },
+          },
+          'number',
+        ),
+      }),
+      'expression',
+      FieldMetadataKey.Rule,
+      '/properties/a/x-welltaut/visibility/rule',
+    );
+
+    // Unused definition referencing a reachable expression-bearing definition still gets analyzed.
+    rejects(
+      {
+        ...record({
+          items: list(
+            record({
+              active: { type: 'boolean' },
+              used: ref('Choice'),
+            }),
+          ),
+        }),
+        $defs: {
+          Choice: extended({ validations: [{ rule: 'active', message: 'Req' }] }, 'boolean'),
+          UnusedBad: record({
+            nested: ref('Choice'),
+          }),
+        },
+      },
+      'expression',
+      FieldMetadataKey.Rule,
+      '/$defs/Choice/x-welltaut/validations/0/rule',
+      ['/$defs/UnusedBad/properties/nested/$ref'],
+    );
+
+    // Non-JSON value inside default annotation with key 'x-welltaut' classifies as 'schema'.
+    rejects(
+      record({
+        x: { type: 'string', default: { 'x-welltaut': () => true } },
+      }),
+      'schema',
+      'x-welltaut',
+      x + '/default/x-welltaut',
+    );
+  });
 });

@@ -1,7 +1,7 @@
 import type { Primitive, StructuredData, StructuredValue } from '@welltaut/core';
 
 import { child, fail, root, type Site } from './issue';
-import { Limit } from './limits';
+import { Limit, extension as extensionKey } from './limits';
 
 export function object(value: unknown): value is StructuredData {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -27,6 +27,7 @@ export interface Visit {
   keyword: string;
   instance?: string;
   extension?: boolean;
+  data?: boolean;
 }
 
 interface Container {
@@ -122,21 +123,23 @@ export function snapshot(schema: unknown): StructuredValue {
     if (node === null || typeof node !== 'object') return node;
     try {
       const { input, keys, size } = node;
-      const { site, keyword, extension } = visit;
+      const { site, keyword, extension, data } = visit;
       if (!keys) {
         const array: StructuredValue[] = [];
         for (let i = 0; i < size; i++) {
-          const at = { site: child(site, i), keyword, extension: !!extension };
+          const at = { site: child(site, i), keyword, extension: !!extension, data: !!data };
           array.push(copy(own(input, i, at), at, depth + 1));
         }
         return Object.freeze(array);
       }
       const output: Record<string, StructuredValue> = Object.create(null);
       for (const key of keys) {
+        const isData = !!data || key === 'default';
         const at = {
           site: child(site, key),
           keyword: key,
-          extension: extension || key === 'x-welltaut',
+          extension: extension || (!isData && key === extensionKey),
+          data: isData,
         };
         if (key === 'constructor' || key === 'prototype' || key === '__proto__')
           fail('path', key, at.site);

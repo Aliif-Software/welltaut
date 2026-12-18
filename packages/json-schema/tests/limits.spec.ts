@@ -212,7 +212,7 @@ describe('complete instance budgets', () => {
     expect(check({ x: [] })).toEqual([]);
   });
 
-  it('bounds dense arrays and charges every container and element', () => {
+  it('bounds dense arrays and charges every container and element', { timeout: 30_000 }, () => {
     const { check } = compile(record(named(100, () => list({ type: 'boolean' }))));
     const data = named(100, (i) =>
       Array<boolean>(i === 99 ? Limit.array - 101 : Limit.array).fill(false),

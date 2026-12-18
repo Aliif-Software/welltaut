@@ -1,7 +1,7 @@
 # WellTaut Benchmarks
 
-In the local `0.2.0` release build, a batch of 4,000 price edits with a
-shared sum took 4.886 ms at the median. The engine can evaluate the sum
+In the local `0.3.0-alpha.1` build, a batch of 4,000 price edits with a
+shared sum took 4.892 ms at the median. The engine can evaluate the sum
 once at commit. Reading it after every edit adds a scan of the column
 each time.
 
@@ -29,6 +29,12 @@ receive one shared frozen event and snapshot. No edit copies the
 blackboard or scans the schema. Rollback produces zero events. A separate
 50,000-field edit still affects two fields. The framework tests count
 unrelated field and collection callbacks separately from renders.
+
+A bare engine with 256, 1,024 or 4,096 field subscriptions routes a
+single validation metadata patch with one path lookup, one callback and
+zero unrelated callbacks at each size. The [React regression](../packages/react/tests/adapter-subscriptions.spec.tsx)
+also exercises 4,096 actual subscriptions. These counts measure delivery.
+The transaction still saves a structural backup for metadata rollback.
 
 Run `pnpm --filter @welltaut/core run benchmark adapter-work`. Set
 `WT_ADAPTER_COUNTS` to an empty file path for the per-case JSON records.
@@ -69,22 +75,43 @@ and range for elapsed time and post-GC heap changes, plus process peak RSS.
 Set `WT_JSON_SAMPLES` to a file path to keep individual samples. Treat
 heap changes near zero as noisy. No timing threshold replaces a work test.
 
-## 0.2.0 release measurements
+## `0.3.0-alpha.1` release measurements
 
-These medians come from the December 17, 2026 release build. The runtime
-source matches `v0.2.0-rc.2` (`6d2abb4`). Sections 1 through 11 retain the
-original candidate measurements, including the
+These medians come from the December 18, 2026 `0.3.0-alpha.1` build on the
+machine listed under [Environment](#environment). Sections 9 through 11 retain
+the `0.2.0` RC1 vs RC2 comparison, including the
 [cost of extra indexes on flat collections](#9-bulk-collection-operations)
 and [nested collection results](#10-collection-formulas-removals-and-nested-imports).
 
 | Operation | Rows | Samples | Median |
 | --- | ---: | ---: | ---: |
-| Edit all prices with a shared sum | 4,000 | 7 | 4.886 ms |
-| Append in one batch with a shared sum | 16,000 | 7 | 89.523 ms |
-| Import with a shared sum | 16,000 | 7 | 159.410 ms |
-| Append Decimal rows with a calculated line total | 4,096 | 3 | 65.117 ms |
-| Import nested rows | 4,096 | 3 | 179.558 ms |
-| Read each staged parent subtotal | 4,096 | 3 | 167.398 ms |
+| Edit all prices with a shared sum | 4,000 | 7 | 4.892 ms |
+| Append in one batch with a shared sum | 16,000 | 7 | 96.474 ms |
+| Import with a shared sum | 16,000 | 7 | 139.392 ms |
+| Append Decimal rows with a calculated line total | 4,096 | 3 | 68.097 ms |
+| Import nested rows | 4,096 | 3 | 188.343 ms |
+| Read each staged parent subtotal | 4,096 | 3 | 187.447 ms |
+
+### JSON Schema production entry (`0.3.0-alpha.1`)
+
+One 256-unit warmup and 7 fresh samples per case. Compile includes Core
+analysis; check reuses a compiled plan. Times and post-GC heap changes show
+median / min / max.
+
+| Operation | Units | Time (ms) | Retained (KiB) | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Compile source nodes | 256 | 1.24 / 1.20 / 1.56 | 1.59 / -2.04 / 8.96 | 64,608 |
+| Compile source nodes | 1,024 | 4.92 / 4.42 / 5.72 | -19.77 / -31.17 / 88.15 | 79,552 |
+| Compile source nodes | 4,096 | 20.06 / 18.75 / 22.44 | 8.79 / -38.25 / 95.38 | 132,464 |
+| Compile nested collections | 64 | 1.61 / 1.55 / 1.81 | 10.12 / -66.31 / 34.54 | 132,464 |
+| Compile nested collections | 256 | 5.44 / 5.18 / 5.61 | 9.98 / 4.04 / 17.19 | 132,464 |
+| Compile nested collections | 1,024 | 20.48 / 19.32 / 23.31 | 36.95 / 3.91 / 92.28 | 144,720 |
+| Compile expanded nodes | 1,025 | 2.70 / 2.55 / 2.91 | 1.65 / -52.08 / 36.12 | 145,728 |
+| Compile expanded nodes | 4,097 | 9.13 / 7.85 / 9.99 | 12.24 / -37.29 / 81.50 | 146,208 |
+| Compile expanded nodes | 16,257 | 31.47 / 27.67 / 38.62 | 66.59 / -37.83 / 91.34 | 206,592 |
+| Check unique strings | 256 | 0.47 / 0.45 / 0.50 | 68.12 / 62.40 / 97.12 | 206,592 |
+| Check unique strings | 1,024 | 1.73 / 1.69 / 1.84 | 277.95 / 250.16 / 284.09 | 206,592 |
+| Check unique strings | 4,096 | 6.54 / 6.26 / 6.78 | 1,027.05 / 994.10 / 1,036.20 | 206,592 |
 
 ## Environment
 
@@ -99,8 +126,8 @@ and [nested collection results](#10-collection-formulas-removals-and-nested-impo
 - `Samples (n)` counts timed operations. `p50` is the median, and `p95` and `p99` are the 95th and 99th percentiles. Compile times are individual measurements.
 - `Setup Heap Delta` measures changes in V8 heap usage across schema compilation, collection materialization or history setup. It can include objects awaiting garbage collection.
 
-Sections 1 through 8 show RC2. Sections 9 and 10 compare separate runs on
-the same machine with identical scripts and production builds. To reproduce
+Sections 1 through 8 show `0.3.0-alpha.1`. Sections 9 and 10 retain the `0.2.0`
+RC1 vs RC2 comparison on the same machine with identical scripts and production builds. To reproduce
 the RC1 column, use another checkout at `575b442` with its locked dependencies.
 Copy `packages/core/benchmarks/{bulk-collections,run-benchmarks}.mjs` from RC2
 into that checkout, then run `pnpm run benchmark:report` there as well. The
@@ -117,88 +144,93 @@ shared symbols file once per module format. Add that file once when estimating t
 
 | Package Entrypoint | Minified | Gzipped |
 | --- | --- | --- |
-| `@welltaut/core` (ESM, `dist/index.mjs`) | 249.54 kB | 65.00 kB |
-| `@welltaut/core` (CJS, `dist/index.js`) | 249.70 kB | 65.17 kB |
-| `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.56 kB | 0.32 kB |
-| `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.60 kB | 0.31 kB |
-| Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.45 kB | 0.20 kB |
-| Core shared symbols (CJS, `dist/adapter-internal.js`) | 0.99 kB | 0.26 kB |
-| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 152.61 kB | 27.27 kB |
-| `@welltaut/react` (ESM, `dist/index.mjs`) | 37.78 kB | 11.52 kB |
+| `@welltaut/core` (ESM, `dist/index.mjs`) | 311.26 kB | 84.69 kB |
+| `@welltaut/core` (CJS, `dist/index.js`) | 311.42 kB | 84.95 kB |
+| `@welltaut/json-schema` (ESM, `dist/index.mjs`) | 23.38 kB | 8.51 kB |
+| `@welltaut/json-schema` (CJS, `dist/index.js`) | 24.08 kB | 8.58 kB |
+| `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.71 kB | 0.37 kB |
+| `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.75 kB | 0.35 kB |
+| Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.50 kB | 0.21 kB |
+| Core shared symbols (CJS, `dist/adapter-internal.js`) | 1.10 kB | 0.27 kB |
+| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 154.57 kB | 28.03 kB |
+| `@welltaut/react` (ESM, `dist/index.mjs`) | 36.00 kB | 11.18 kB |
 
-The Core ESM entry grew from 64,959 to 66,560 bytes gzipped, an increase of
-1,601 bytes (2.46%). The full-scan test oracle lives under `packages/core/tests`
-and is absent from the production build.
+Compared with `0.2.0`, `@welltaut/core` (ESM) grew from 65.00 kB to 84.69 kB
+gzipped across row ordering, V2 snapshots, structured data, the Thompson NFA
+matcher, indexed/staged validation, and unified adapter publication. `@welltaut/react`
+(ESM) fell from 11.52 kB to 11.18 kB gzipped after moving snapshot tracking into Core.
+The full-scan test oracle lives under `packages/core/tests` and is absent from the
+production build.
 
 ## 1. Flat Dependency Graph (Single-Field Update vs Compile)
 
 | Scale | Samples (n) | Compile | Single Edit p50 | Single Edit p95 | Single Edit p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1,000 fields | 200 | 12.718 ms | 8.54 us | 0.015 ms | 0.018 ms | 1 | 3.94 MB |
-| 10,000 fields | 200 | 61.255 ms | 9.25 us | 0.014 ms | 0.021 ms | 1 | 15.01 MB |
-| 50,000 fields | 100 | 259.738 ms | 0.010 ms | 0.021 ms | 0.075 ms | 1 | 123.54 MB |
+| 1,000 fields | 200 | 11.615 ms | 9.04 us | 0.015 ms | 0.021 ms | 1 | 4.25 MB |
+| 10,000 fields | 200 | 63.018 ms | 0.010 ms | 0.014 ms | 0.022 ms | 1 | 11.87 MB |
+| 50,000 fields | 100 | 247.192 ms | 8.38 us | 0.012 ms | 0.014 ms | 1 | 106.10 MB |
 
 ## 2. Deep Dependency Chain
 
 | Depth | Samples (n) | Compile | Cascade p50 | Cascade p95 | Cascade p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 100 levels | 100 | 1.403 ms | 0.122 ms | 0.153 ms | 0.167 ms | 100 | 1.30 MB |
-| 1,000 levels | 100 | 8.934 ms | 0.849 ms | 2.223 ms | 2.487 ms | 1000 | 11.19 MB |
-| 5,000 levels | 50 | 38.601 ms | 4.936 ms | 5.810 ms | 5.931 ms | 5000 | 54.17 MB |
+| 100 levels | 100 | 1.282 ms | 0.117 ms | 0.152 ms | 0.182 ms | 100 | 1.34 MB |
+| 1,000 levels | 100 | 7.288 ms | 0.757 ms | 0.985 ms | 1.225 ms | 1000 | 11.45 MB |
+| 5,000 levels | 50 | 35.442 ms | 4.498 ms | 5.353 ms | 6.433 ms | 5000 | 55.41 MB |
 
 ## 3. Collections (`SUM(items[*].lineTotal)`)
 
 | Rows | Operation | Samples (n) | p50 | p95 | p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 100 | Single row edit | 100 | 0.028 ms | 0.053 ms | 0.097 ms | 2 | 5.20 MB |
-| 100 | `appendItem` | 100 | 0.065 ms | 0.102 ms | 0.159 ms | 2 | n/a |
-| 100 | `removeItemByKey` | 100 | 0.052 ms | 0.074 ms | 0.100 ms | 1 | n/a |
-| 1,000 | Single row edit | 100 | 0.163 ms | 0.202 ms | 0.227 ms | 2 | 44.99 MB |
-| 1,000 | `appendItem` | 100 | 0.202 ms | 0.254 ms | 0.335 ms | 2 | n/a |
-| 1,000 | `removeItemByKey` | 100 | 0.172 ms | 0.193 ms | 0.322 ms | 1 | n/a |
-| 10,000 | Single row edit | 50 | 1.791 ms | 1.947 ms | 2.736 ms | 2 | 106.65 MB |
-| 10,000 | `appendItem` | 50 | 2.365 ms | 2.741 ms | 3.034 ms | 2 | n/a |
-| 10,000 | `removeItemByKey` | 50 | 2.131 ms | 2.400 ms | 2.744 ms | 1 | n/a |
+| 100 | Single row edit | 100 | 0.025 ms | 0.035 ms | 0.037 ms | 2 | 5.03 MB |
+| 100 | `appendItem` | 100 | 0.060 ms | 0.087 ms | 0.092 ms | 2 | n/a |
+| 100 | `removeItemByKey` | 100 | 0.050 ms | 0.068 ms | 0.083 ms | 1 | n/a |
+| 1,000 | Single row edit | 100 | 0.135 ms | 0.162 ms | 0.181 ms | 2 | 42.27 MB |
+| 1,000 | `appendItem` | 100 | 0.187 ms | 0.236 ms | 0.257 ms | 2 | n/a |
+| 1,000 | `removeItemByKey` | 100 | 0.158 ms | 0.189 ms | 0.200 ms | 1 | n/a |
+| 10,000 | Single row edit | 50 | 1.187 ms | 1.268 ms | 2.895 ms | 2 | 90.21 MB |
+| 10,000 | `appendItem` | 50 | 1.515 ms | 2.218 ms | 3.192 ms | 2 | n/a |
+| 10,000 | `removeItemByKey` | 50 | 1.243 ms | 1.295 ms | 1.387 ms | 1 | n/a |
 
 ## 4. Nested Collections with Aggregates and `$parent` Scope (20 Groups x 50 Items = 1,000 Rows)
 
 | Operation | Samples (n) | p50 | p95 | p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- |
-| Leaf row edit | 100 | 0.189 ms | 0.243 ms | 0.270 ms | 2 | 22.54 MB |
-| Parent rate edit (50 child rows + aggregate) | 100 | 0.276 ms | 0.330 ms | 0.404 ms | 51 | n/a |
+| Leaf row edit | 100 | 0.146 ms | 0.176 ms | 0.185 ms | 2 | 21.86 MB |
+| Parent rate edit (50 child rows + aggregate) | 100 | 0.241 ms | 0.277 ms | 0.306 ms | 51 | n/a |
 
 ## 5. Batch Updates vs Individual Dispatches
 
 | Commands | Samples (n) | Individual p50 | Individual p95 | Individual p99 | Batch p50 | Batch p95 | Batch p99 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | 100 | 0.033 ms | 0.056 ms | 0.083 ms | 0.022 ms | 0.032 ms | 0.036 ms |
-| 100 | 100 | 0.263 ms | 0.317 ms | 0.347 ms | 0.143 ms | 0.182 ms | 0.234 ms |
-| 1,000 | 50 | 2.475 ms | 2.913 ms | 2.998 ms | 1.604 ms | 2.067 ms | 2.437 ms |
+| 10 | 100 | 0.036 ms | 0.058 ms | 0.087 ms | 0.023 ms | 0.032 ms | 0.042 ms |
+| 100 | 100 | 0.240 ms | 0.290 ms | 0.568 ms | 0.140 ms | 0.183 ms | 0.197 ms |
+| 1,000 | 50 | 2.218 ms | 2.517 ms | 3.079 ms | 1.511 ms | 1.822 ms | 2.025 ms |
 
 ## 6. `EngineHistory` Checkpoints (100-Field Engine)
 
 | Checkpoints | Operation | Samples (n) | p50 | p95 | p99 | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100 | Record | 100 | 4.33 us | 9.25 us | 0.015 ms | 1.14 MB |
-| 100 | Undo | 100 | 0.118 ms | 0.150 ms | 0.204 ms | n/a |
-| 1,000 | Record | 1000 | 2.88 us | 4.67 us | 8.87 us | 8.92 MB |
-| 1,000 | Undo | 100 | 0.208 ms | 0.237 ms | 0.251 ms | n/a |
+| 100 | Record | 100 | 4.63 us | 8.54 us | 0.019 ms | 0.88 MB |
+| 100 | Undo | 100 | 0.129 ms | 0.193 ms | 0.277 ms | n/a |
+| 1,000 | Record | 1000 | 2.79 us | 4.62 us | 8.83 us | 8.20 MB |
+| 1,000 | Undo | 100 | 0.215 ms | 0.273 ms | 0.379 ms | n/a |
 
 ## 7. Decimal Collection Edits (10,000 rows)
 
 | Checkpoint mode | Samples (n) | p50 | p95 | p99 |
 | --- | --- | --- | --- | --- |
-| No history | 50 | 3.829 ms | 4.968 ms | 5.998 ms |
-| Automatic checkpoints | 50 | 3.530 ms | 4.618 ms | 6.370 ms |
+| No history | 50 | 2.716 ms | 3.342 ms | 4.799 ms |
+| Automatic checkpoints | 50 | 2.687 ms | 3.650 ms | 4.930 ms |
 
 ## 8. Incremental Visibility and Transactional `preview()`
 
 | Visibility Rules | Operation | Samples (n) | p50 | p95 | p99 | Visibility Flips | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1,000 | Single toggle `dispatch` | 100 | 7.04 us | 0.012 ms | 0.016 ms | 1 | 16.73 MB |
-| 1,000 | Single toggle `preview` | 100 | 8.46 us | 0.011 ms | 0.017 ms | 1 | n/a |
-| 10,000 | Single toggle `dispatch` | 100 | 6.42 us | 9.13 us | 0.014 ms | 1 | 33.62 MB |
-| 10,000 | Single toggle `preview` | 100 | 8.17 us | 9.50 us | 0.013 ms | 1 | n/a |
+| 1,000 | Single toggle `dispatch` | 100 | 7.46 us | 0.011 ms | 0.016 ms | 1 | 17.29 MB |
+| 1,000 | Single toggle `preview` | 100 | 8.04 us | 9.13 us | 0.015 ms | 1 | n/a |
+| 10,000 | Single toggle `dispatch` | 100 | 7.17 us | 0.012 ms | 0.013 ms | 1 | 40.57 MB |
+| 10,000 | Single toggle `preview` | 100 | 8.21 us | 0.011 ms | 0.015 ms | 1 | n/a |
 
 ## 9. Bulk collection operations
 
@@ -349,7 +381,7 @@ They cover Standard, Decimal, mixed and single-override inputs, edits, imports,
 replacements, reverse removals, partial wildcard validations and rebinding.
 
 The [differential tests](../packages/core/tests/differential-oracle.fast-check.spec.ts)
-run 100 seeded sequences of 25–40 operations against fresh engines with a
+run 100 seeded sequences of 25-40 operations against fresh engines with a
 [test-only precision resolver](../packages/core/tests/reference-precision.ts).
 Checks include values, errors, effective precision, visibility, validation and
 row identities after successful and failed commands, nested rollback, both

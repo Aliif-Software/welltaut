@@ -4,7 +4,13 @@ import { findWildcardTemplateField } from './collection-template';
 import { type EngineLifecycleObserver } from './engine-internal';
 import type { EngineSchema } from './engine-schema';
 import { WtSchema, WtField, PrecisionMode } from './model';
-import { wildcardColumn, splitCollectionRow, templateRows, trailingCollection } from './path';
+import {
+  ROW_WILDCARD,
+  wildcardColumn,
+  splitCollectionRow,
+  templateRows,
+  trailingCollection,
+} from './path';
 import {
   canonicalizeSingleDependency,
   indexedArrayBase,
@@ -18,8 +24,6 @@ export function resolveFieldPrecision(
 ): PrecisionMode | undefined {
   return field?.precision ?? defaultPrecision;
 }
-
-const WILDCARD_INDEX_TOKEN = '[*]';
 
 export function resolveWildcardTemplateField(
   schema: Readonly<WtSchema>,
@@ -37,8 +41,8 @@ export function differsFromColumn(
   column: string,
   compiled: CompiledField,
 ): boolean {
-  const start = column.lastIndexOf(WILDCARD_INDEX_TOKEN);
-  const prefix = column.slice(0, start + WILDCARD_INDEX_TOKEN.length + 1);
+  const start = column.lastIndexOf(ROW_WILDCARD);
+  const prefix = column.slice(0, start + ROW_WILDCARD.length + 1);
   const owner = column.slice(0, start);
   const fields = Object.hasOwn(schema, owner) ? schema[owner]?.collection?.itemSchema : undefined;
   const lookup = (name: string) =>
@@ -60,7 +64,7 @@ export function differsFromColumn(
         undefined,
         schema,
       );
-      return target.includes(WILDCARD_INDEX_TOKEN) || target !== ruleBindings.paths[i];
+      return target.includes(ROW_WILDCARD) || target !== ruleBindings.paths[i];
     }
     if (name.includes('[')) return ruleBindings.paths[i] !== name;
     const bound = ruleBindings.paths[i];
@@ -231,7 +235,7 @@ export class PrecisionResolver {
     }
     visiting.add(path);
     try {
-      if (path.includes(WILDCARD_INDEX_TOKEN)) {
+      if (path.includes(ROW_WILDCARD)) {
         const outcome = this.resolveWildcardEffectiveDecimal(path, visiting);
         if (outcome.complete) {
           this.cache.set(path, outcome.value);

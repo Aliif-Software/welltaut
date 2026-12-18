@@ -291,6 +291,7 @@ export class WtEngineService implements OnDestroy {
         },
         { equal: Object.is },
       ),
+      () => this.readPath(path),
     );
   }
 
@@ -436,6 +437,13 @@ export class WtEngineService implements OnDestroy {
         this.signals.validationStatusVersion();
         return this.getValidationStatus(typeof paths === 'function' ? paths() : paths);
       }),
+      typeof paths === 'function' ? paths : undefined,
+      (a, b) =>
+        a === b ||
+        (Array.isArray(a) &&
+          Array.isArray(b) &&
+          a.length === b.length &&
+          a.every((entry, index) => entry === b[index])),
     );
   }
 

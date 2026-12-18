@@ -53,6 +53,7 @@ export interface RemovedFieldSnapshot {
   readonly path: string;
   readonly field: WtField;
   readonly compiled: CompiledField | undefined;
+  readonly positionOrder: number | undefined;
 }
 
 export interface RowMove {
@@ -100,7 +101,7 @@ export interface TransactionFrameSavepoint {
   indexedPrecision: Map<string, boolean> | undefined;
   containers?: Map<string, boolean>;
   validationRanks?: Map<RowSegment, number | undefined>;
-  previewCompiled?: Set<string>;
+  patchedPaths?: Set<string>;
   projectingValidation?: boolean;
   affectedVisibilityPaths: Set<string>;
   importedState: boolean;
@@ -134,6 +135,10 @@ export function mergeChildFrameSavepoint(
 ): void {
   parent.hasFullBackup ||= child.hasFullBackup;
   parent.unchangedMetadataWrites += child.unchangedMetadataWrites;
+  if (child.patchedPaths) {
+    if (!parent.patchedPaths) parent.patchedPaths = child.patchedPaths;
+    else for (const path of child.patchedPaths) parent.patchedPaths.add(path);
+  }
   parent.dirtyPaths = child.dirtyPaths;
   if (child.conditional) parent.conditional = child.conditional;
   if (child.masks) parent.masks = child.masks;
@@ -267,6 +272,11 @@ export class TransactionFrameManager {
 
   markAffectedVisibility(path: string): void {
     this.currentFrame()?.affectedVisibilityPaths.add(path);
+  }
+
+  markPatched(path: string): void {
+    const frame = this.currentFrame();
+    if (frame) (frame.patchedPaths ??= new Set()).add(path);
   }
 
   markImportedState(): void {

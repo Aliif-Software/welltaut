@@ -1,3 +1,5 @@
+export const extension = 'x-welltaut';
+
 export const Limit = {
   jsonDepth: 64,
   key: 256,

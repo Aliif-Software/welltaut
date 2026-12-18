@@ -5,6 +5,7 @@ import { assertNotPreview, WtProtocolError } from './errors';
 import type { ChangeSet } from './model';
 
 type Listener = (event: AdapterEvent) => void;
+type DeclarationPaths = ReadonlySet<string> | 'all';
 
 class Channel {
   validation = 0;
@@ -23,6 +24,7 @@ interface Registration {
 interface Notice {
   readonly status: boolean;
   readonly draft: FieldDraftChange | undefined;
+  readonly draftUpdated?: boolean;
   readonly paths: Iterable<string> | undefined;
   readonly notify: () => void;
 }
@@ -68,10 +70,20 @@ function freezeDraft(change: FieldDraftChange): FieldDraftChange {
   });
 }
 
-function selectPaths(changeSet: ChangeSet | undefined, notice: Notice | undefined) {
+function selectPaths(
+  changeSet: ChangeSet | undefined,
+  notice: Notice | undefined,
+  declarations?: DeclarationPaths,
+) {
   const draft = notice?.draft;
-  if ((notice && !notice.paths) || (draft?.kind === 'reset' && !draft.paths)) return;
+  if (
+    declarations === 'all' ||
+    (notice && !notice.paths) ||
+    (draft?.kind === 'reset' && !draft.paths)
+  )
+    return;
   const paths = new Set(notice?.paths);
+  if (declarations) for (const path of declarations) paths.add(path);
   if (changeSet) {
     for (const path of Object.keys(changeSet.changes)) paths.add(path);
     for (const path of Object.keys(changeSet.errors)) paths.add(path);
@@ -188,6 +200,7 @@ export class AdapterPublisher {
     schema: boolean,
     compiled: boolean,
     prepare: () => void,
+    getDeclarations?: () => DeclarationPaths | undefined,
   ): void {
     if (compiled) this.bare.disposed = false;
     const publication: Publication = { notices: new Map(), deferred: [] };
@@ -197,7 +210,15 @@ export class AdapterPublisher {
     } finally {
       this.preparing = undefined;
     }
-    this.flush(publication, changeSet, schema, compiled);
+    const declarations = this.listeners.size ? getDeclarations?.() : undefined;
+    // Without a concrete declaration list a schema change invalidates every field.
+    this.flush(
+      publication,
+      changeSet,
+      schema,
+      compiled,
+      declarations ?? (schema ? 'all' : undefined),
+    );
   }
 
   afterPreparation(run: () => void): void {
@@ -217,6 +238,7 @@ export class AdapterPublisher {
     changeSet?: ChangeSet,
     schema = false,
     compiled = false,
+    declarations?: DeclarationPaths,
   ): void {
     if (this.bare.disposed) return;
     const all = compiled || schema || !!changeSet;
@@ -225,7 +247,7 @@ export class AdapterPublisher {
     if (schema) this.schema++;
     for (const [channel, notice] of notices) {
       if (notice.status) channel.validation++;
-      if (notice.draft) channel.draft++;
+      if (notice.draft || notice.draftUpdated) channel.draft++;
     }
     if (this.listeners.size && (all || notices.size)) {
       // Standalone edits visit only the selected owner. A multi-owner silent
@@ -248,7 +270,9 @@ export class AdapterPublisher {
               ...(notice?.draft ? { draftChange: freezeDraft(notice.draft) } : {}),
             };
             if (!compiled)
-              Object.defineProperty(event, fields, { value: selectPaths(changeSet, notice) });
+              Object.defineProperty(event, fields, {
+                value: selectPaths(changeSet, notice, declarations),
+              });
             Object.freeze(event);
             events.set(channel, event);
           }

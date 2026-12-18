@@ -35,6 +35,7 @@ import {
   restoreUiSchema,
   type PendingRegistry,
 } from './engine-pair';
+import { clearEngineChangeSet } from './engine-version';
 import { rebindSharedHistory } from './shared-history';
 
 function resolvePluginInput(entry: WtPluginInput): WtPlugin {
@@ -310,6 +311,7 @@ export class EngineOwner {
         });
         restoreOwnedState(engine, saved.state);
         for (const [path, draft] of saved.drafts) validation.setDraft(path, draft);
+        clearEngineChangeSet(engine);
       }
 
       rebindSharedHistory(previous, engine, 'restore');

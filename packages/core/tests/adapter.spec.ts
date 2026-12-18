@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  AsyncValidationService,
   CommandType,
   EngineHistory,
   ErrorCode,
+  HiddenValueBehavior,
   ValidationRuleName,
   WtEngine,
   WtValidation,
@@ -27,8 +29,133 @@ const required = { rule: ValidationRuleName.Required, message: 'Missing' };
 const schema = { x: { value: 1, validations: [required] }, y: { value: 5 } };
 const draft = { text: '0.', message: 'Incomplete' };
 const zero = { version: 0, state: 0, schema: 0, validation: 0, draft: 0 };
+const fieldPaths = Symbol.for('welltaut.adapter.fields.v1');
 
 describe('committed adapter snapshots', () => {
+  it('routes bare metadata edits by declaration, including mixed commits and nested savepoints', () => {
+    const engine = setup({ x: { value: 1 }, y: { value: 2 }, z: { value: 3 }, other: {} });
+    const events: AdapterEvent[] = [];
+    const stop = subscribeAdapter(engine, (event) => events.push(event));
+    const values = vi.fn();
+    engine.subscribe(values);
+    try {
+      engine.dispatch(metadata('x', { validations: [required] }));
+      expect(values).not.toHaveBeenCalled();
+      expect(events).toHaveLength(1);
+      const selected = Reflect.get(events[0] ?? {}, fieldPaths);
+      expect(selected).toEqual(['x']);
+      expect(Object.isFrozen(selected)).toBe(true);
+
+      engine.batch((send) => {
+        send(metadata('x', { validations: [] }));
+        engine.batch((inner) => inner(metadata('y', { rule: 'x + 1' })));
+        expect(() =>
+          engine.batch((inner) => {
+            inner(metadata('other', { validations: [required] }));
+            throw new Error('discard inner');
+          }),
+        ).toThrow('discard inner');
+        send(metadata('x', { validations: [required] }));
+        send(set('z', 4));
+        expect(events).toHaveLength(1);
+      });
+      expect(values).toHaveBeenCalledTimes(1);
+      expect(events).toHaveLength(2);
+      expect(Reflect.get(events[1] ?? {}, fieldPaths)).toEqual(['x', 'y', 'z']);
+      expect(selected).toEqual(['x']);
+
+      expect(() =>
+        engine.batch((send) => {
+          send(metadata('other', { validations: [required] }));
+          throw new Error('discard outer');
+        }),
+      ).toThrow('discard outer');
+      engine.dispatch(metadata('z', { validations: [required] }));
+      expect(events).toHaveLength(3);
+      expect(Reflect.get(events[2] ?? {}, fieldPaths)).toEqual(['z']);
+    } finally {
+      stop();
+      engine.destroy();
+    }
+  });
+
+  it('includes valueless row declarations for a bare subscriber added mid-batch', () => {
+    const engine = setup({ x: {}, items: { collection: { itemSchema: { note: {} } } } });
+    const paths: unknown[] = [];
+    let stop: (() => void) | undefined;
+    try {
+      engine.batch((send) => {
+        send(metadata('x', { validations: [required] }));
+        engine.batch((inner) => inner({ type: CommandType.AppendItem, path: 'items' }));
+        expect(() =>
+          engine.batch((inner) => {
+            inner({ type: CommandType.AppendItem, path: 'items' });
+            throw new Error('discard row');
+          }),
+        ).toThrow('discard row');
+        stop = subscribeAdapter(engine, (event) => paths.push(Reflect.get(event, fieldPaths)));
+      });
+      expect(paths).toEqual([['x', 'items[0].note']]);
+      engine.dispatch({ type: CommandType.RemoveItem, path: 'items', index: 0 });
+      expect(paths).toEqual([['x', 'items[0].note'], ['items[0].note']]);
+    } finally {
+      stop?.();
+      engine.destroy();
+    }
+  });
+
+  it('keeps whole-form invalidation for bare compilation and full state restore', () => {
+    const engine = setup(schema);
+    const saved = engine.exportState();
+    const paths: unknown[] = [];
+    const stop = subscribeAdapter(engine, (event) => paths.push(Reflect.get(event, fieldPaths)));
+    try {
+      engine.compile(schema);
+      engine.dispatch(set('x', 2));
+      engine.importState(saved);
+      expect(paths).toEqual([undefined, ['x'], undefined]);
+    } finally {
+      stop();
+      engine.destroy();
+    }
+  });
+
+  it.each([true, false])(
+    'only publishes surviving validators that change the restored result (valid before rollback: %s)',
+    (valid) => {
+      const engine = setup({ x: { value: 1, validations: [{ rule: 'check', message: 'Bad' }] } });
+      const validation = new WtValidation(engine);
+      validation.registerValidator('check', () => valid);
+      const bare = getAdapterSnapshot(engine);
+      const paired = getAdapterSnapshot(engine, validation);
+      const log: string[] = [];
+      subscribeAdapter(engine, () => log.push('bare'));
+      subscribeAdapter(engine, () => log.push('paired'), validation);
+      validation.subscribeToValidations(() => log.push('results'));
+      validation.subscribeToValidationStatus(() => log.push('status'));
+      engine.subscribe(() => log.push('engine'));
+      try {
+        expect(() =>
+          engine.batch((send) => {
+            send(set('x', 2));
+            validation.registerValidator('check', (value) => value === 1);
+            expect(log).toEqual([]);
+            throw new Error('abort');
+          }),
+        ).toThrow('abort');
+        expect(validation.validateField('x').valid).toBe(true);
+        expect(validation.validateFieldValue('x', 2).valid).toBe(false);
+        expect(log).toEqual(valid ? [] : ['paired', 'results', 'status']);
+        expect(getAdapterSnapshot(engine)).toBe(bare);
+        const after = getAdapterSnapshot(engine, validation);
+        if (valid) expect(after).toBe(paired);
+        else expect(after).toEqual({ ...paired, validation: paired.validation + 1 });
+      } finally {
+        engine.destroy();
+      }
+    },
+  );
+
   it('tracks unobserved publications and closes a read/subscribe gap by rereading', () => {
     const engine = new WtEngine();
     const first = new WtValidation(engine);
@@ -464,5 +591,88 @@ describe('adapter delivery', () => {
     expect(queued).toHaveBeenCalledTimes(1);
     expect(error).toHaveBeenCalledTimes(1);
     expect(validation.getFieldSlice('x').value).toBe(4);
+  });
+
+  it('restores schemaRevision before rollback observers fire, isolates batched drafts, and defers async destroy in a batch', () => {
+    const engine = setup({
+      show: { value: false },
+      x: { value: 1, visibility: { rule: 'show', onHide: HiddenValueBehavior.Preserve } },
+      y: { value: 2, validations: [{ rule: 'check', message: 'Bad' }] },
+      z: { value: 3 },
+    });
+    const validation = new WtValidation(engine);
+    const service = new AsyncValidationService(validation, { debounceMs: 0 });
+    service.registerAsyncValidator('z', async ({ path }) => ({ path, valid: true }));
+    validation.registerValidator('check', () => true);
+
+    const events: AdapterEvent[] = [];
+    subscribeAdapter(engine, (event) => events.push(event), validation);
+
+    // Batched multi-path draft edits and value + draft edits must not falsely reset draft-edited paths.
+    engine.batch((dispatch) => {
+      dispatch(set('y', 10));
+      validation.setDraft('z', draft);
+    });
+    expect(events.at(-1)?.draftChange).toMatchObject({ kind: 'reset' });
+    const resetEvent = events.at(-1)?.draftChange;
+    if (resetEvent?.kind === 'reset' && resetEvent.paths) {
+      expect(resetEvent.paths.has('y')).toBe(true);
+      expect(resetEvent.paths.has('z')).toBe(false);
+    }
+    expect(validation.getFieldSlice('z').draft).toEqual(draft);
+
+    events.length = 0;
+    engine.batch(() => {
+      validation.setDraft('y', draft);
+      validation.setDraft('z', { text: '2.', message: 'Still incomplete' });
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0]?.draftChange).toBeUndefined();
+    expect(validation.getFieldSlice('y').draft).toEqual(draft);
+    expect(validation.getFieldSlice('z').draft?.text).toBe('2.');
+
+    // Staged draft on a field that flips visible -> hidden within one batch must not commit.
+    engine.batch((dispatch) => {
+      dispatch(set('show', true));
+      validation.setDraft('x', draft);
+      dispatch(set('show', false));
+    });
+    expect(validation.getDrafts().has('x')).toBe(false);
+    engine.dispatch(set('show', true));
+    expect(validation.getFieldSlice('x').draft).toBeUndefined();
+
+    // AsyncValidationService.destroy() inside a rolled-back batch keeps the service intact.
+    expect(() =>
+      engine.batch(() => {
+        service.destroy();
+        throw new Error('rollback-destroy');
+      }),
+    ).toThrow('rollback-destroy');
+    expect(validation.getValidationStatus({}).ready).toBe(false);
+
+    // Rollback restores schemaRevision before onRollback observers run.
+    const revBefore = engine.getSchemaRevision();
+    let queuedPatch = false;
+    const stop = subscribeAdapter(
+      engine,
+      () => {
+        if (!queuedPatch) {
+          queuedPatch = true;
+          engine.dispatch(metadata('z', { value: 99 }));
+        }
+      },
+      validation,
+    );
+    expect(() =>
+      engine.batch((dispatch) => {
+        dispatch(metadata('y', { value: 20 }));
+        validation.registerValidator('check', () => false);
+        throw new Error('rollback-validator');
+      }),
+    ).toThrow('rollback-validator');
+    stop();
+    expect(queuedPatch).toBe(true);
+    expect(engine.getSchemaRevision()).toBe(revBefore + 1);
+    engine.destroy();
   });
 });

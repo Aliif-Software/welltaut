@@ -1,10 +1,12 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import {
+  ArityKind,
   AsyncValidationService,
   CommandType,
   EngineHistory,
   ErrorCode,
+  WtEngine,
   WtValidation,
   type ActionCommand,
   type ValidationPreviewCallback,
@@ -15,13 +17,14 @@ import {
   subscribeToDraftChanges,
   subscribeToEditReset,
 } from '../src/adapter';
+import { previewMutation } from '../src/core/errors';
 import { PreviewCommandLimit } from '../src/validation/validation-preview';
 import { metadata, rejected, rows, setup } from './structured-fixtures';
 
 const edit = { type: CommandType.SetValue, path: 'x', payload: 'Z' } as const;
 const oversized = { ...edit, payload: 'x'.repeat(PreviewCommandLimit.Units) };
 const draft = { text: '?', message: 'Fix' };
-const mutation = 'previewMutation';
+const mutation = previewMutation;
 const invalid = expect.objectContaining({ code: ErrorCode.InvalidCommand });
 
 function expired(view: ValidationPreviewView) {
@@ -390,5 +393,42 @@ describe('M5 preview mutation guards', () => {
     expect(engine.explain('y').value).toBe('');
     expect(validation.hasValidator('late')).toBe(false);
     expect(validation.getDrafts().size).toBe(0);
+  });
+
+  it('propagates previewMutation from custom functions in validation expressions and rejects before snapshotting uncompiled or emitting calls', () => {
+    const uncompiled = new WtEngine();
+    const uncompiledValidation = new WtValidation(uncompiled);
+    expect(() => uncompiledValidation.withPreview([oversized], () => {})).toThrow(
+      expect.objectContaining({ code: ErrorCode.EngineNotCompiled }),
+    );
+    uncompiled.destroy();
+
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    let mutateDuringExpr = false;
+    engine.registerFunction('CHECK_EXPR', { kind: ArityKind.Exact, count: 1 }, ([v]) => {
+      if (mutateDuringExpr) validation.setDraft('x', draft);
+      return v === 'Z';
+    });
+    engine.compile({
+      x: { value: 'A', validations: [{ rule: 'CHECK_EXPR(value)', message: 'Bad' }] },
+    });
+    mutateDuringExpr = true;
+    expect(() => validation.withPreview([edit], (view) => view.getValidationStatus())).toThrow(
+      rejected(mutation),
+    );
+    mutateDuringExpr = false;
+
+    let emittingError: unknown;
+    engine.subscribe(() => {
+      try {
+        validation.withPreview([oversized], () => {});
+      } catch (error) {
+        emittingError = error;
+      }
+    });
+    engine.dispatch(edit);
+    expect(emittingError).toMatchObject({ code: ErrorCode.ReentrantTransaction });
+    engine.destroy();
   });
 });

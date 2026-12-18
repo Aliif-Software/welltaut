@@ -97,7 +97,7 @@ export function buildScopedEvaluationContextForPath(params: {
       };
       continue;
     }
-    if (rawDep.includes('[*]')) {
+    if (rawDep.includes(ROW_WILDCARD)) {
       const resolvedWildcard = resolved;
       const normalizedWildcard = wildcardColumn(resolvedWildcard);
       const concretePaths = wildcardConcretePaths.get(normalizedWildcard);

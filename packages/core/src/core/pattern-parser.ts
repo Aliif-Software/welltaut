@@ -64,6 +64,7 @@ function combine(
 
 interface Group {
   start: number;
+  intervalStart: number;
   alternatives?: PatternNode;
   sequence?: PatternNode;
 }
@@ -135,7 +136,7 @@ function repeat(source: PatternSource, child: PatternNode, assertion: boolean): 
 function parse(source: PatternSource): PatternPlan {
   const parents: Group[] = [];
   const intervals: number[] = [];
-  let group: Group = { start: 0 };
+  let group: Group = { start: 0, intervalStart: 0 };
   while (source.peek()) {
     let start = source.pos;
     if (source.take('(')) {
@@ -145,7 +146,7 @@ function parse(source: PatternSource): PatternPlan {
         rejectPattern(PatternReason.Unsupported, start);
       }
       parents.push(group);
-      group = { start };
+      group = { start, intervalStart: intervals.length };
       continue;
     }
     if (source.take('|')) {
@@ -157,12 +158,14 @@ function parse(source: PatternSource): PatternPlan {
     }
     let node: PatternNode;
     let assertion = false;
+    let intervalStart = intervals.length;
     if (source.take(')')) {
       const parent = parents.pop();
       if (!parent) rejectPattern(PatternReason.Syntax, start);
       const body = finish(group);
       node = { ...body, nodes: body.nodes + 1 };
       start = group.start;
+      intervalStart = group.intervalStart;
       group = parent;
     } else if (source.take('^')) {
       assertion = true;
@@ -186,7 +189,9 @@ function parse(source: PatternSource): PatternPlan {
     const repeated = repeat(source, node, assertion);
     // Distinguish an overflowing atom from an overflowing quantifier.
     // {0} replaces the atom with a jump, so only the jump contributes.
-    if (node !== repeated && repeated.kind === 'repeat') {
+    if (node !== repeated && repeated.kind === 'atom' && repeated.op === Op.Jump) {
+      intervals.length = intervalStart;
+    } else if (node !== repeated && repeated.kind === 'repeat') {
       const base = combine('concat', group.sequence, node);
       checkSize(combine('choice', group.alternatives, base), intervals.length, start);
     }

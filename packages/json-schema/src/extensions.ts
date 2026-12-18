@@ -11,11 +11,11 @@ import {
 import type { Node, Use } from './graph';
 import { child, fail, invalid, type Site } from './issue';
 import { compare, object } from './json';
-import { Limit } from './limits';
+import { Limit, extension } from './limits';
 import { addBound, bounds } from './numbers';
 import type { JsonSchemaAnnotations } from './types';
 
-export const extension = 'x-welltaut';
+export { extension };
 const { Rule, Visibility, Precision, Validations } = FieldMetadataKey;
 
 function members(

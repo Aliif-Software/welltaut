@@ -1,6 +1,6 @@
 {
 	"name": "@welltaut/json-schema",
-	"version": "0.2.0",
+	"version": "0.3.0-alpha.1",
 	"description": "Compile closed JSON Schema records into WellTaut declarations and bounded instance checks",
 	"sideEffects": false,
 	"main": "./dist/index.js",
@@ -88,6 +88,6 @@
 	"homepage": "https://github.com/Aliif-Software/welltaut#readme",
 	"publishConfig": {
 		"access": "public",
-		"tag": "latest"
+		"tag": "next"
 	}
 }

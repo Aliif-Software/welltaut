@@ -526,3 +526,19 @@ it('checks the captured array value even when the caller or validator changes it
   expect(engine.exportState().values.tags).toEqual(['X']);
   engine.destroy();
 });
+
+it('deduplicates missing non-row scopes for the same absent path', () => {
+  const engine = setup({ a: { value: 1 } });
+  const validation = new WtValidation(engine);
+  const status = validation.getValidationStatus({
+    scopes: [
+      { kind: 'field', path: 'missing' },
+      { kind: 'object', path: 'missing' },
+      { kind: 'collection', path: 'missing' },
+    ],
+  });
+  expect(status.results).toHaveLength(1);
+  expect(status.errorsByPath.missing).toHaveLength(1);
+  expect(status.issues).toHaveLength(1);
+  engine.destroy();
+});

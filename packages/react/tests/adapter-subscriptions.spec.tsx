@@ -3,6 +3,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import {
   AsyncValidationService,
   CommandType,
+  FieldMetadataKey,
   WtEngine,
   WtValidation,
   type WtSchema,
@@ -19,9 +20,74 @@ import {
   useWtEngine,
   useWtField,
 } from '../src';
-import { subscribeCollection, subscribeEngineField } from '../src/engine-version';
+import {
+  getEngineStoreSnapshot,
+  subscribeCollection,
+  subscribeEngineField,
+} from '../src/engine-version';
 
 afterEach(cleanup);
+
+const subscriptionCount = 4096;
+
+it('wakes only the patched bare field among 4,096 subscriptions', () => {
+  const engine = new WtEngine();
+  const paths = Array.from({ length: subscriptionCount }, (_, index) => 'field' + index);
+  engine.compile(Object.fromEntries(paths.map((path) => [path, { value: 1 }])));
+  const calls: string[] = [];
+  const stops = paths.map((path) => subscribeEngineField(engine, path, () => calls.push(path)));
+  try {
+    const target = 'field17';
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: target,
+      payload: { validations: [] },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls).toEqual([target]);
+  } finally {
+    for (const stop of stops) stop();
+    engine.destroy();
+  }
+});
+
+it('keeps lazy validation results off retained store snapshots across commits and drafts', () => {
+  const schema = { x: { value: 1, validations: [{ rule: 'value > 0', message: 'Positive' }] } };
+  const hook = renderHook(() => useWtEngine(schema), { wrapper: StrictMode });
+  const { engine, validation } = hook.result.current;
+  const scans = vi.spyOn(validation, 'getValidationResults');
+  try {
+    const first = getEngineStoreSnapshot(engine);
+    expect(getEngineStoreSnapshot(engine)).toBe(first);
+    expect(Object.isFrozen(first)).toBe(true);
+    act(() => hook.result.current.setValue('x', 0));
+    const second = getEngineStoreSnapshot(engine);
+    expect(second.version).toBe(first.version + 1);
+    expect(scans).not.toHaveBeenCalled();
+    expect(Reflect.get(first, FieldMetadataKey.Validations)).toBeUndefined();
+    const invalid = hook.result.current.validations;
+    expect(invalid[0]?.valid).toBe(false);
+    expect(hook.result.current.validations).toBe(invalid);
+    expect(scans).toHaveBeenCalledTimes(1);
+    act(() => hook.result.current.setValue('x', 2));
+    const third = getEngineStoreSnapshot(engine);
+    expect(scans).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.validations[0]?.valid).toBe(true);
+    expect(invalid[0]?.valid).toBe(false);
+    act(() => validation.setDraft('x', { text: '-', message: 'Incomplete' }));
+    const fourth = getEngineStoreSnapshot(engine);
+    expect(fourth).not.toBe(third);
+    expect(fourth.version).toBe(third.version);
+    expect(third).not.toHaveProperty(FieldMetadataKey.Validations);
+    expect(scans).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.validations[0]?.valid).toBe(false);
+    expect(getEngineStoreSnapshot(engine)).toBe(fourth);
+    expect(scans).toHaveBeenCalledTimes(3);
+  } finally {
+    scans.mockRestore();
+    hook.unmount();
+  }
+});
 
 it('closes a bare schema subscription gap in Strict Mode and catches up across unmounted writes', () => {
   const engine = new WtEngine();
@@ -103,7 +169,7 @@ it('visits exactly the changed values and dependent validators among 4,096 field
     total: { rule: 'threshold * 2' },
     amount: { value: 1, validations: [{ rule: 'value > threshold', message: 'Low' }] },
   };
-  for (let i = 0; i < 4096; i++) fields['other' + i] = { value: i };
+  for (let i = 0; i < subscriptionCount; i++) fields['other' + i] = { value: i };
   engine.compile(fields);
   const validation = new WtValidation(engine);
   const all = vi.spyOn(validation, 'getValidationResults');
@@ -162,7 +228,7 @@ it('skips unrelated collection listeners on scalar edits and changes to other ro
   const engine = new WtEngine();
   engine.compile({ items: { collection: { itemSchema: { qty: {} } } }, flag: { value: 0 } });
   const visits: string[] = [];
-  const stops = Array.from({ length: 4096 }, (_, i) => {
+  const stops = Array.from({ length: subscriptionCount }, (_, i) => {
     const path = 'other' + i;
     return subscribeCollection(engine, path, () => visits.push(path));
   });
@@ -254,5 +320,54 @@ it('invalidates a custom validator that reads the engine and preserves unrelated
   expect(stop).not.toHaveBeenCalled();
   detach();
   hook.unmount();
+  engine.destroy();
+});
+
+it('keeps presentation collection hooks safe before compile, after parent row removal, and on bare metadata patches', () => {
+  const uncompiled = new WtEngine();
+  const initial = renderHook(() => useWtCollection(uncompiled, 'items', 'presentation'));
+  expect(initial.result.current.rows).toEqual([]);
+  initial.unmount();
+  uncompiled.destroy();
+
+  const engine = new WtEngine();
+  engine.compile({
+    qty: { value: 1 },
+    items: {
+      collection: {
+        itemSchema: {
+          parts: { collection: { itemSchema: { price: { value: 1 } } } },
+        },
+      },
+    },
+  });
+  engine.appendItem('items');
+  engine.appendItem('items[0].parts', { price: 5 });
+
+  const nested = renderHook(() => useWtCollection(engine, 'items[0].parts', 'presentation'));
+  expect(nested.result.current.rows).toHaveLength(1);
+  act(() => {
+    engine.removeItem('items', 0);
+  });
+  expect(nested.result.current.rows).toEqual([]);
+  act(() => {
+    engine.compile({ qty: { value: 2 } });
+  });
+  expect(nested.result.current.rows).toEqual([]);
+  nested.unmount();
+
+  const bareField = vi.fn();
+  const unsub1 = subscribeEngineField(engine, 'qty', bareField);
+  const unsub2 = subscribeEngineField(engine, 'qty', bareField);
+  engine.dispatch({
+    type: CommandType.PatchMetadata,
+    path: 'qty',
+    payload: { validations: [] },
+  });
+  expect(bareField).toHaveBeenCalledTimes(1);
+  unsub1();
+  engine.dispatch({ type: CommandType.SetValue, path: 'qty', payload: 3 });
+  expect(bareField).toHaveBeenCalledTimes(2);
+  unsub2();
   engine.destroy();
 });

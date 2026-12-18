@@ -24,6 +24,20 @@ import {
 } from './transaction';
 import { TransactionSession } from './transaction-session';
 
+// The undo log already holds row declarations. Collect them only when a
+// validation preview or a subscribed adapter needs the affected paths.
+function declarationPaths(frame: TransactionFrameSavepoint): ReadonlySet<string> | undefined {
+  let paths = frame.patchedPaths;
+  for (const op of frame.structuralUndoOps) {
+    if (op.kind === 'append') {
+      for (const path of op.addedPaths) (paths ??= new Set()).add(path);
+    } else if (op.kind === 'remove') {
+      for (const entry of op.removedEntries) (paths ??= new Set()).add(entry.path);
+    }
+  }
+  return paths;
+}
+
 function assertSynchronous(result: unknown, operation: 'batch' | 'withPreview'): void {
   if (!observeThenable(result)) return;
   throw new WtProtocolError(
@@ -85,7 +99,7 @@ export class EngineTransactions {
     }
     frame.projectingValidation = true;
     return new Set([
-      ...(frame.previewCompiled ?? []),
+      ...(declarationPaths(frame) ?? []),
       ...this.tx.transactionCoordinator.getResetPaths(),
       ...this.tx.transactionCoordinator.getUnchangedWrites(),
     ]);
@@ -265,8 +279,7 @@ export class EngineTransactions {
     this.assertWritable();
     this.events.assertNotEmitting('history');
     this.model.assertCompiled();
-    this.runTransaction((frame) => {
-      frame.importedState = true;
+    this.runTransaction(() => {
       for (const command of commands) this.apply(command);
     });
   }
@@ -414,6 +427,11 @@ export class EngineTransactions {
         if (isOutermost) {
           this.events.resetDerivations();
           this.tx.activeTrace = null;
+          if (!this.tx.inPreview && this.events.destroyGeneration === genAtStart) {
+            for (const observer of Array.from(this.events.lifecycleObservers)) {
+              observer.onRollback?.();
+            }
+          }
         }
       }
       throw error;
@@ -469,6 +487,9 @@ export class EngineTransactions {
             }
           }
         },
+        schemaChanged || frame.importedState
+          ? () => (frame.importedState ? 'all' : declarationPaths(frame))
+          : undefined,
       );
       if (this.events.destroyGeneration !== genAtStart) return;
       if (completedTrace !== null && this.tx.onTraceFn !== undefined) {
@@ -513,11 +534,6 @@ export class EngineTransactions {
     if (isOutermost) {
       this.model.finishRowChanges();
       this.model.visibilityStore.endTransaction();
-      if (!this.tx.inPreview) {
-        for (const observer of Array.from(this.events.lifecycleObservers)) {
-          observer.onRollback?.();
-        }
-      }
     } else {
       this.model.visibilityStore.clearTxCache();
     }

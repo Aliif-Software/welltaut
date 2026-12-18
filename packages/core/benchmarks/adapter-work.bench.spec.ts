@@ -12,6 +12,7 @@ import { measure } from './order-work';
 const sizes = [256, 1024, 4096];
 const subscribers = [1, 32, 1024];
 const timeout = 30_000;
+const fieldPaths = Symbol.for('welltaut.adapter.fields.v1');
 
 function report(record: object) {
   if (process.env.WT_ADAPTER_COUNTS)
@@ -108,10 +109,7 @@ function count(
     });
     const changes = Object.keys(previous?.changeSet?.changes ?? {});
     const affected =
-      previous &&
-      (Reflect.get(previous, Symbol.for('welltaut.adapter.fields.v1')) as
-        | readonly string[]
-        | undefined);
+      previous && (Reflect.get(previous, fieldPaths) as readonly string[] | undefined);
     const record = {
       kind,
       n,
@@ -135,6 +133,48 @@ function count(
 }
 
 describe('committed adapter work', () => {
+  it.each(sizes)('routes a bare metadata edit to one of %i field subscriptions', (n) => {
+    const engine = new WtEngine();
+    const schema: WtSchema = {};
+    const listeners = new Map<string, () => void>();
+    const target = 'field' + (n - 1);
+    let events = 0;
+    let lookups = 0;
+    let calls = 0;
+    let unrelated = 0;
+    for (let i = 0; i < n; i++) {
+      const path = 'field' + i;
+      schema[path] = { value: i };
+      listeners.set(path, () => {
+        calls++;
+        if (path !== target) unrelated++;
+      });
+    }
+    engine.compile(schema);
+    // Mirror the field subscription hub. An absent path list means refresh all.
+    const stop = subscribeAdapter(engine, (event) => {
+      events++;
+      const affected = Reflect.get(event, fieldPaths) as readonly string[] | undefined;
+      for (const path of affected ?? listeners.keys()) {
+        lookups++;
+        listeners.get(path)?.();
+      }
+    });
+    try {
+      engine.dispatch({
+        type: CommandType.PatchMetadata,
+        path: target,
+        payload: { validations: [] },
+      });
+      const counts = { events, lookups, calls, unrelated };
+      report({ kind: 'bare-metadata', n, ...counts });
+      expect(counts).toEqual({ events: 1, lookups: 1, calls: 1, unrelated: 0 });
+    } finally {
+      stop();
+      engine.destroy();
+    }
+  });
+
   it.each(subscribers)(
     'scales with the changed fields and %i live registrations',
     (listeners) => {
@@ -212,10 +252,7 @@ describe('committed adapter work', () => {
         engine,
         (event) => {
           calls++;
-          const fields = Reflect.get(
-            event,
-            Symbol.for('welltaut.adapter.fields.v1'),
-          ) as readonly string[];
+          const fields = Reflect.get(event, fieldPaths) as readonly string[];
           affected += fields.length;
         },
         validation,

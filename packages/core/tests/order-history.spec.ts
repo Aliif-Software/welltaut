@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  AsyncValidationService,
   CommandType,
   EngineHistory,
   ErrorCode,
   HiddenValueBehavior,
   MigrationPolicyKind,
   WtEngine,
+  WtValidation,
   renamePath,
   type MoveItemCommand,
   type EngineStateV2,
@@ -289,5 +291,36 @@ describe('ordered history and command lifecycle', () => {
       ['b', 'c', 'a'],
     ]);
     expect(history.depth()).toEqual({ undo: 3, redo: 0 });
+  });
+
+  it('retains unrelated drafts and pending async checks across incremental move undo and redo', async () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    const service = new AsyncValidationService(validation, { debounceMs: 0 });
+    let resolvePending: ((result: { path: string; valid: boolean }) => void) | undefined;
+    service.registerAsyncValidator(
+      'counter',
+      () =>
+        new Promise((resolve) => {
+          resolvePending = resolve;
+        }),
+    );
+    load(engine);
+    const history = new EngineHistory(engine);
+    history.attach();
+    engine.moveItemByKey('items', 'c', 0);
+    validation.setDraft('counter', { text: '1.', message: 'Incomplete' });
+    const pending = service.validateAsync('counter', 0);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(service.getPendingPaths()).toEqual(['counter']);
+    expect(history.undo()).toBe(true);
+    expect(validation.getFieldSlice('counter').draft?.text).toBe('1.');
+    expect(service.getPendingPaths()).toEqual(['counter']);
+    expect(history.redo()).toBe(true);
+    expect(validation.getFieldSlice('counter').draft?.text).toBe('1.');
+    expect(service.getPendingPaths()).toEqual(['counter']);
+    resolvePending?.({ path: 'counter', valid: true });
+    await pending;
+    engine.destroy();
   });
 });

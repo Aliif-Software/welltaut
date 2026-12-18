@@ -2,16 +2,16 @@
 
 Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.2.0/apps/angular/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0-alpha.1/apps/angular/invoice-demo)
 
-## Installation
+## Install the alpha prerelease
 
 ```bash
-pnpm add @welltaut/angular @welltaut/core
+pnpm add @welltaut/angular@next @welltaut/core@next
 # peerDependencies: @angular/core @angular/common @angular/forms (^22.0.0), rxjs (^7.8.0)
 ```
 
-Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/changelog/0.2.0.md#upgrading-from-01).
 
 ## Entrypoints
 
@@ -154,7 +154,7 @@ throws `WtProtocolError` with `ErrorCode.InvalidCommand`.
 
 A `PATCH_METADATA` edit updates the editable controls, required indicators and validation rules
 even when the field value stays the same. Undo and redo restore those settings. Importing with
-`applyDefaults: false` keeps missing inputs absent. The ordering preview writes V2
+`applyDefaults: false` keeps missing inputs absent. `0.3.0-alpha.1` writes V2
 snapshots and defaults to this behavior. V1 still applies defaults.
 
 Use `service.collectionRowKeys('items', 'presentation')` to display a

@@ -1,8 +1,9 @@
-# Upgrading from WellTaut 0.2 to the 0.3 preview
+# Upgrading from WellTaut 0.2 to `0.3.0-alpha.1`
 
-These changes are unreleased. Upgrade snapshot readers before enabling a new
-writer. The new engine always exports V2, even when no one has moved a row.
-Keep an untouched V1 backup if an older client may need to reopen the file.
+This guide covers the `0.3.0-alpha.1` prerelease. Upgrade snapshot readers
+before enabling a new writer. The new engine always exports V2, even when no one
+has moved a row. Keep an untouched V1 backup if an older client may need to
+reopen the file.
 
 | Change | Check your application | Action |
 | --- | --- | --- |

@@ -1,7 +1,8 @@
 # Known Limitations
 
-These limits cover `0.2.0` and the unreleased 0.3 preview where indicated.
-See the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
+These limits cover `0.3.0-alpha.1` and the stable `0.2.0` line where noted.
+See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
+the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
 
 ## Schema keys and validation expressions
@@ -203,6 +204,12 @@ or HTTP request budget is implied.
   an input and require another evaluation.
 - Use `engine.explain(path)` or the plugin view for staged values. The public
   blackboard shows committed values during a batch.
+- Named validators registered in a batch stay installed after rollback.
+  A nested rollback waits for the outer batch to finish. On outer rollback,
+  Core compares the old and new callbacks on the restored fields. Only
+  changed results trigger a validation-only adapter event, followed by
+  result and status notifications. The bare engine emits no value change.
+  If a registration depends on a successful batch, install it after the batch returns.
 - A custom rule function can run fewer times than the number of commands.
   Keep side effects out of calculations. Use `deriveCommands` to inspect each
   command or a subscription to observe committed changes.

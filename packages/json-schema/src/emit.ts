@@ -5,7 +5,7 @@ import { fail, invalid, root, type Site } from './issue';
 import { Limit } from './limits';
 import type { JsonSchemaAnnotations } from './types';
 
-// Preflight uses lengths only. In particular a reused definition cannot allocate
+// Preflight uses lengths only. A reused definition cannot allocate
 // its strings, field objects or template paths until the entire output fits.
 function preflight(top: Node, detached?: Node) {
   let units = 0;
@@ -48,20 +48,19 @@ function detachedRules(definitions: ReadonlyMap<string, Node>, nodes: readonly N
   for (const node of nodes) if (node.target) targets.add(node.target);
   const checked = new Map<Node, boolean>();
   function needsAnalysis(node: Node): boolean {
-    if (node.site.trace) return false;
     const prior = checked.get(node);
     if (prior !== undefined) return prior;
     const field = node.field;
     let needed = !!(field?.rule || field?.visibility || field?.validations?.length);
-    if (node.target) needed = needsAnalysis(node.target);
-    if (node.item) needed = needsAnalysis(node.item);
+    if (node.target) needed ||= needsAnalysis(node.target);
+    if (node.item) needed ||= needsAnalysis(node.item);
     for (const child of node.properties.values()) needed ||= needsAnalysis(child);
     checked.set(node, needed);
     return needed;
   }
   let detached: Node | undefined;
   for (const [name, source] of definitions) {
-    if (targets.has(source) || !needsAnalysis(source)) continue;
+    if (source.site.trace || targets.has(source) || !needsAnalysis(source)) continue;
     detached ??= new Node({}, root);
     let entry = source;
     if (use(source).node.kind === 'object') {

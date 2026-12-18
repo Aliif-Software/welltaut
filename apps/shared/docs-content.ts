@@ -107,6 +107,12 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
             description: 'Unscoped convenience package re-exporting @welltaut/core.',
           },
           {
+            label: '@welltaut/json-schema',
+            href: npm('json-schema'),
+            description:
+              'Closed Draft 2020-12 JSON Schema compiler and bounded complete-instance checker.',
+          },
+          {
             label: '@welltaut/angular',
             href: npm('angular'),
             description:
@@ -157,7 +163,7 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
       {
         title: 'Requirements',
         bullets: [
-          'Core, welltaut and React support Node.js ^22.12.0, ^24.15.0 or ^26.0.0. Angular requires at least 22.22.3 on the Node 22 line.',
+          'Core, welltaut, @welltaut/json-schema, and React support Node.js ^22.12.0, ^24.15.0 or ^26.0.0. Angular requires at least 22.22.3 on the Node 22 line.',
           'Use Node.js 24 or 26 and pnpm 11 for the workspace. npm and yarn work for consuming the published packages.',
           'Angular 22 (^22.0.0) for the Angular adapter, React 18 or 19 (^18.0.0 || ^19.0.0) for the React adapter.',
         ],
@@ -165,16 +171,16 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
       {
         title: 'Install the core',
         paragraphs: [
-          'Install Core on its own for a server or a worker. For a React or Angular app, use the same version of Core and the adapter.',
+          'Use the next tag for the 0.3 alpha prerelease. Install Core and any companion packages from the same release.',
         ],
         code: `# pnpm
-pnpm add @welltaut/core
+pnpm add @welltaut/core@next
 
 # npm
-npm install @welltaut/core
+npm install @welltaut/core@next
 
 # yarn
-yarn add @welltaut/core`,
+yarn add @welltaut/core@next`,
       },
       {
         title: 'Add an adapter',
@@ -308,7 +314,7 @@ if (report.ok) engine.compile(schema, { schemaVersion: '1.0' });`,
           'preview(commands) returns a sparse ChangeSet and rolls back the scenario.',
           'withPreview(commands, project) reads unchanged fields, projected values and new rows before rollback.',
           'isInTransaction() and isEmitting(): inspect active transaction and subscriber emit state.',
-          'The ordering preview writes V2 snapshots with row order and container presence. V2 keeps missing inputs absent. V1 applies defaults. Set applyDefaults explicitly to override either behavior.',
+          '0.3.0-alpha.1 writes V2 snapshots with row order and container presence. V2 keeps missing inputs absent. V1 applies defaults. Set applyDefaults explicitly to override either behavior.',
           'subscribe(listener): observe committed ChangeSets; returns an unsubscribe function.',
           'getBlackboard() returns ReadonlyBlackboard (get and snapshot), and explain(path) inspects raw value and error nodes, dependencies, visibility, and validations.',
         ],
@@ -358,7 +364,7 @@ const scenario = engine.withPreview(
         title: 'Rules and functions',
         paragraphs: [
           'Rules are expressions over paths. They support arithmetic, comparisons, boolean operators, string literals, strict boolean ternary cond ? a : b conditionals, and a fixed set of built-in functions. Custom functions must be registered before compile().',
-          'In the 0.3 preview, MATCH(text, pattern) uses the same bounded search as testPattern. Check stored patterns with checkPattern. Lookaround and lazy quantifiers are unsupported. Invalid literals fail compilation or patching. Dynamic errors include patternProblem.',
+          'In 0.3.0-alpha.1, MATCH(text, pattern) uses the same bounded search as testPattern. Check stored patterns with checkPattern. Lookaround and lazy quantifiers are unsupported. Invalid literals fail compilation or patching. Dynamic errors include patternProblem.',
           'Patterns allow 200 UTF-16 units, 16 nested groups and repeat bounds up to 100. Each search allows 16,384 input units and 1,048,576 work units. Limit rows, rule evaluations and requests separately.',
         ],
         table: {
@@ -521,6 +527,7 @@ engine.importState(result.state);`,
         title: 'Building a framework adapter',
         paragraphs: [
           'Import the typed adapter contract from @welltaut/core/adapter. The same helpers serve React, Angular and custom integrations such as Vue, Svelte or Solid.',
+          'getAdapterSnapshot(engine, validation?) and subscribeAdapter(engine, listener, validation?) observe committed state, schema, validation and draft counters in one frozen snapshot. Previews and rolled-back batches leave it intact.',
           'subscribeToDraftChanges(validation, listener) emits FieldDraftChange edits and resets. A reset with schemaOnly marks a silent schema change. subscribeToEditReset(validation, path, listener) clears local formatting for one editor. Both return unsubscribe functions.',
           'Read live validator membership through hasValidationRule(). Use rebindOwnedHistory() after an exact restore or an engine replacement. Use migrateHistoryToEngine() when a synchronous migration can return a new engine.',
         ],
@@ -599,6 +606,10 @@ unsubscribe();`,
             ['WT_INVALID_TIME_ZONE', 'Invalid IANA time zone passed in EngineOptions.timeZone'],
             ['WT_INVALID_COMMAND', 'Invalid command path, payload, value or imported state structure'],
             [
+              'WT_PREVIEW_VALIDATOR',
+              'Staged custom validator threw, returned a thenable, or accessed the live engine during preview',
+            ],
+            [
               'WT_READONLY_COMPUTED_FIELD',
               'Attempted to write or mutate a rule-bearing computed field',
             ],
@@ -615,15 +626,15 @@ unsubscribe();`,
     sections: [
       {
         title: 'Install',
-        paragraphs: ['Install the engine and the Angular adapter.'],
+        paragraphs: ['Install the engine and the Angular adapter from the next tag.'],
         code: `# pnpm
-pnpm add @welltaut/core @welltaut/angular
+pnpm add @welltaut/core@next @welltaut/angular@next
 
 # npm
-npm install @welltaut/core @welltaut/angular
+npm install @welltaut/core@next @welltaut/angular@next
 
 # yarn
-yarn add @welltaut/core @welltaut/angular`,
+yarn add @welltaut/core@next @welltaut/angular@next`,
       },
       {
         title: 'Provide the form',
@@ -775,15 +786,15 @@ export class OrderFormComponent {}`,
     sections: [
       {
         title: 'Install',
-        paragraphs: ['Install the engine and the React adapter.'],
+        paragraphs: ['Install the engine and the React adapter from the next tag.'],
         code: `# pnpm
-pnpm add @welltaut/core @welltaut/react
+pnpm add @welltaut/core@next @welltaut/react@next
 
 # npm
-npm install @welltaut/core @welltaut/react
+npm install @welltaut/core@next @welltaut/react@next
 
 # yarn
-yarn add @welltaut/core @welltaut/react`,
+yarn add @welltaut/core@next @welltaut/react@next`,
       },
       {
         title: 'Form setup',
@@ -902,14 +913,22 @@ function useInvoice() {
             ],
             [
               'WtValidation',
-              'Register rules with registerValidators(), record rejected edits with setDraft(), and read merged results via getFieldSlice(), getValidationStatus(), getValidationSummary() or withValidationSummary()',
+              'Register rules with registerValidators(), record rejected edits with setDraft(), check indexed ValidationQuery scopes, project staged validation with withPreview(), and read merged results via getFieldSlice(), getValidationStatus(), getValidationSummary() or withValidationSummary()',
             ],
+            [
+              'toStructuredData / importStructuredData',
+              'Project committed values as frozen domain JSON and import replace or patch documents atomically',
+            ],
+            ['checkPattern / testPattern', 'Validate and execute bounded Thompson NFA patterns shared with MATCH'],
             ['WtProtocolError', 'Typed protocol error thrown with a documented ErrorCode'],
             ['Evaluator / PrecisionPolicy', 'Evaluate parsed expressions with Standard or exact Decimal arithmetic and check precision across arithmetic chains'],
             ['canonicalDecimal / DecimalOptions / DecimalError', 'Normalize decimal strings, configure arithmetic limits and identify failures'],
             ['parseNumericDraft / normalizeNumericText', 'Classify draft edits and normalize localized digits and separators'],
             ['migrateLegacyDecimalState', 'Upgrade numeric Decimal inputs in a copied snapshot before import'],
-            ['@welltaut/core/adapter', 'Typed draft, editor reset, rule membership and history helpers for framework integrations'],
+            [
+              '@welltaut/core/adapter',
+              'Committed AdapterSnapshot subscriptions (getAdapterSnapshot, subscribeAdapter), draft/reset hooks, rule membership, and history helpers for framework integrations',
+            ],
             [
               'roundFixed / roundSignificant / RoundingMode',
               'Deterministic BigInt decimal and significant-figure rounding helpers',
@@ -941,7 +960,7 @@ function useInvoice() {
         bullets: [
           'Services: WtEngineService, WtFormService, WtHistoryService (supports headless new WtHistoryService(engineService)), WtFieldRegistryService.',
           'Use WtHistoryService.migrate(policy, recompile?) to upgrade checkpoints. Read visibility failures through WtFormService.hasError() and getErrors().',
-          'Engine helpers: withPreview(), registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), selectValidationStatus(), getValidationSummary(), withValidationSummary(), collectionRowKeys(), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
+          'Engine helpers: withPreview(), moveItemByKey(), registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), selectValidationStatus(), getValidationSummary(), withValidationSummary(), collectionRowKeys(path, order?), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
           'Components and directives: WtFormComponent, WtNodeComponent, WtFieldComponent, WtFieldShellComponent, WtCollectionComponent, WtVisibilityDirective.',
           'Providers and tokens: provideWtForm(), provideWtEngine(schema, options), provideWtEngineOptions(engineOptions), provideWtHistory(), provideWtFunctions(), provideWtValidators(), provideWtPlugins(), provideWtTextResolver(), WT_SCHEMA, WT_COMPILE_OPTIONS, WT_ENGINE_OPTIONS, WT_FUNCTIONS, WT_VALIDATORS, WT_PLUGINS, WT_TEXT_RESOLVER, provideWtFieldRenderers().',
         ],
@@ -1057,6 +1076,10 @@ function useInvoice() {
             ['WT_INVALID_SCHEMA_VERSION', 'Authoring schema version is missing or blank'],
             ['WT_INVALID_TIME_ZONE', 'Invalid IANA time zone passed in EngineOptions.timeZone'],
             ['WT_INVALID_COMMAND', 'Invalid command path, payload, value or imported state structure'],
+            [
+              'WT_PREVIEW_VALIDATOR',
+              'Staged custom validator threw, returned a thenable, or accessed the live engine during preview',
+            ],
             [
               'WT_READONLY_COMPUTED_FIELD',
               'Attempted to write or mutate a rule-bearing computed field',

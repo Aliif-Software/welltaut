@@ -180,10 +180,14 @@ export class EngineSchema {
     return previous;
   }
 
-  indexField(field: CompiledField, scope?: RowScope): void {
+  positionOrderOf(path: string): number | undefined {
+    return this.positionBindings ? this.positionDeclarations.orderOf(path) : undefined;
+  }
+
+  indexField(field: CompiledField, scope?: RowScope, positionOrder?: number): void {
     if (this.positionBindings) {
       this.positions.index(field);
-      this.positionDeclarations.index(field);
+      this.positionDeclarations.index(field, positionOrder);
     }
     // Backup restoration clones compiled fields and declarations independently.
     this.shape.add(

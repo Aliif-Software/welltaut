@@ -511,6 +511,10 @@ export class AsyncValidationService {
   destroy(): void {
     this.assertWritable();
     if (this.destroyed) return;
+    if (this.engine.isInTransaction()) {
+      this.validation[STAGE_ASYNC](() => this.destroy());
+      return;
+    }
     this.destroyed = true;
     this.validation.clearAsyncValidationSource(this);
     this.cancelAllPending(false);

@@ -1,5 +1,5 @@
 import type { WtField, WtSchema } from './model';
-import { parseFieldPath, type RowScope } from './path';
+import { ROW_WILDCARD, parseFieldPath, type RowScope } from './path';
 import { RowMap } from './row-index';
 
 /**
@@ -144,7 +144,9 @@ export class StructuredShape {
         (node.rows?.size && !node.field?.collection && !node.item);
       if (incompatible) {
         const prefix = path.slice(0, end);
-        const invalid = node.item?.invalid ? prefix + '[*].' + node.item.invalid : prefix;
+        const invalid = node.item?.invalid
+          ? prefix + ROW_WILDCARD + '.' + node.item.invalid
+          : prefix;
         if (root === this.root) this.issues.set(node, invalid);
         else root.invalid ??= invalid;
       } else if (this.issues.size) this.issues.delete(node);

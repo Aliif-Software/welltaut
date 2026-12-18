@@ -51,6 +51,24 @@ function current<T>(subject: Subject<T>, read: Signal<T>): Observable<T> {
   });
 }
 
+function readPresentationRows(
+  engine: WtEngine | null,
+  path: string,
+): readonly CollectionRowEntry[] | undefined {
+  if (!engine?.isCompiled()) return undefined;
+  try {
+    return engine.getPresentationRows(path);
+  } catch (error) {
+    if (
+      error instanceof WtProtocolError &&
+      error.code === ErrorCode.InvalidCommand &&
+      error.details?.reason === 'collection'
+    )
+      return undefined;
+    throw error;
+  }
+}
+
 export class EngineSignals {
   private readonly stateSubject = new Subject<Readonly<Record<string, unknown>>>();
   private readonly validationSubject = new Subject<readonly ValidationResult[]>();
@@ -140,22 +158,42 @@ export class EngineSignals {
 
   // Angular caches both values and errors produced inside a computation. Guard
   // the call before entering it so a discarded frame can leave neither behind.
-  committed<S extends Signal<unknown>>(source: S): S {
+  committed<S extends Signal<unknown>>(
+    source: S,
+    key?: () => unknown,
+    equal: (a: unknown, b: unknown) => boolean = Object.is,
+  ): S {
     let at: AdapterSnapshot | undefined;
+    let lastKey: unknown;
     let value: unknown;
     const guarded = Object.assign(() => {
+      const currentKey = key?.();
       if (this.getEngine()?.isInTransaction()) {
-        if (at && at === this.snapshot()) return value;
+        if (at && at === this.snapshot() && (!key || equal(lastKey, currentKey))) return value;
         throw new WtProtocolError(
           ErrorCode.TransactionAlreadyActive,
           'Read this signal in committed state before the batch or preview.',
         );
       }
       value = source();
+      lastKey = currentKey;
       at = untracked(this.snapshot);
       return value;
     }, source);
-    if (isWritableSignal(guarded)) {
+    if (isWritableSignal(source) && isWritableSignal(guarded)) {
+      const baseSet = source.set.bind(source);
+      const baseUpdate = source.update.bind(source);
+      guarded.set = (next) => {
+        baseSet(next);
+        value = next;
+        at = untracked(this.snapshot);
+      };
+      guarded.update = (updater) => {
+        let updated: unknown;
+        baseUpdate((prev) => (updated = updater(prev)));
+        value = updated;
+        at = untracked(this.snapshot);
+      };
       const readonly = Object.assign(() => guarded(), guarded.asReadonly());
       guarded.asReadonly = () => readonly;
     }
@@ -173,7 +211,7 @@ export class EngineSignals {
         const engine = this.getEngine();
         const rows =
           order === 'presentation'
-            ? engine?.getPresentationRows(path)
+            ? readPresentationRows(engine, path)
             : engine?.getCollectionRows(path);
         if (source !== rows) {
           source = rows;

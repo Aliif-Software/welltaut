@@ -7,6 +7,7 @@ import {
 } from '@welltaut/core';
 
 import { child, fail, invalid, type Site } from './issue';
+import { extension } from './limits';
 
 export const bounds = [
   'exclusiveMaximum',
@@ -73,7 +74,7 @@ export function checkNumber(
   instance: string,
 ) {
   const key = rules.decimal ? FieldMetadataKey.Precision : 'type';
-  const at = rules.decimal ? child(site, 'x-welltaut') : site;
+  const at = rules.decimal ? child(site, extension) : site;
   const value = exact(input, child(at, key), key, instance);
   const parent = rules.decimal ? child(at, key) : at;
   if (rules.integer && value.scale !== 0) invalid('precision', 'integer', parent, instance);

@@ -6,6 +6,14 @@ instance checker. This package implements a restricted profile of
 Use it when a form and a service share the same input contract. It uses
 the matching version of `@welltaut/core`. It has no renderer or Ajv runtime.
 
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/LIMITATIONS.md)
+
+## Install the alpha prerelease
+
+```bash
+pnpm add @welltaut/json-schema@next @welltaut/core@next
+```
+
 ```typescript
 import { WtEngine, WtValidation, importStructuredData, toStructuredData } from '@welltaut/core';
 import { compileJsonSchema } from '@welltaut/json-schema';

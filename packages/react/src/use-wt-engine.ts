@@ -36,6 +36,7 @@ import { type UseWtEngineOptions } from './engine-options';
 import { EngineOwner } from './engine-owner';
 import { getUiSchema } from './engine-pair';
 import {
+  getCurrentValidations,
   getEngineSnapshot,
   getEngineStoreSnapshot,
   getLastEngineChangeSet,
@@ -353,7 +354,7 @@ export function useWtEngineSubscription(lifecycle: UseWtEngineResult): UseWtEngi
         return getCachedEngineVisibility(engine, storeSnapshot.version);
       },
       get validations() {
-        return getEngineStoreSnapshot(engine).validations;
+        return getCurrentValidations(engine);
       },
       explain: lifecycle.explain,
       exportState: lifecycle.exportState,

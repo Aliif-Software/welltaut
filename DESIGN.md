@@ -58,7 +58,7 @@ an entry here, update this table first.
 | React number draft | `WtInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/wt-input-field.tsx` (`rawDraft`) |
 | Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys (no `0..length-1` holes) and propagates the first errored item node (`EvalError`), matching direct identifier lookups. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
 | UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/wt-collection.component.ts`, `packages/react/src/use-wt-collection.ts` |
-| React version bump | Per-engine WeakMaps deduplicate value commits by `ChangeSet` identity and compile notifications by schema revision. | `packages/react/src/engine-version.ts` (`bumpEngineVersion`) |
+| Adapter snapshots | Core owns committed `AdapterSnapshot` counters (`version`, `state`, `schema`, `validation`, `draft`) via `AdapterPublisher` in `@welltaut/core/adapter`, deduplicating reads and routing field/collection invalidations across React and Angular. | `packages/core/src/core/adapter-publication.ts`, `packages/react/src/engine-version.ts`, `packages/angular/src/services/engine-signals.ts` |
 
 ## 4. Settled contracts
 
@@ -362,8 +362,11 @@ interface FieldVisibilityRule {
 - Schema restoration inside a transaction rebuilds validation indexes without populating the
   result cache. Validator registrations refresh affected rules and invalidate their cached
   results. Core tracks the original callbacks separately from schema and draft changes.
-  After a validator-only commit or rollback, Core compares the original and final callbacks
-  on committed values and publishes only changed results. Results precede status notifications.
+  Registrations survive inner and outer rollback. Only the outer boundary publishes.
+  After a validator-only commit or an outer rollback, Core compares the original and
+  final callbacks on committed values. A changed result advances only the owner's
+  validation clock, then notifies adapter, result and status listeners in that order.
+  Equal results preserve the snapshot and produce no notifications.
 - Outside a transaction, replacing a named validator compares results for every affected path.
   Only a change in the observable result advances the validation status revision. Angular publishes
   changed results immediately to its signal and observable. React keys a status scope by its ordered
@@ -374,7 +377,8 @@ interface FieldVisibilityRule {
 - Rejected numeric edits are atomic `FieldDraft` records on `FieldSlice`. The issue in validation
   results derives from the record. Draft-only text changes notify the affected path and never emit
   a state ChangeSet or enter history. Same-value writes and resets discard the affected edit.
-  Successful import, undo, and redo discard all drafts and focused formatting. A draft follows
+  Successful full import, undo, and redo discard all drafts and focused formatting; incremental
+  move replay clears only affected fields. A draft follows
   its sparse collection path, and committed removal or schema hide clears it.
 - Angular reads draft text as well as the validation message. A dirty invalid numeric edit
   takes precedence over required errors. An incomplete edit shows the draft error on touch.
@@ -438,11 +442,18 @@ listeners. A throw discards that callback's queued writes. Legacy notifications 
 adapter callbacks, then the queue drains. [The event rules](./API.md#committed-adapter-snapshots)
 distinguish a silent schema change, an editor reset and a real no-op.
 
-Both frameworks route invalidations by concrete field and collection path. A private
-immutable path list includes reverse validation dependencies and custom rules that
-read the engine. Compilation, a complete restore or an opaque source can invalidate
-all selected fields. A local edit visits the affected selectors. Requesting a complete
-blackboard or a merged result list still costs the size of that projection.
+Both frameworks route invalidations by concrete field and collection path. A frame
+records patched declarations, including silent metadata edits on bare engines.
+The undo log already records added and removed row fields. Successful child frames
+merge both records. Rollback discards them. A private
+immutable list combines those paths with value changes, reverse validation dependencies
+and custom rules that read the engine. Compilation, a complete restore or an opaque
+source can invalidate all selected fields. Requesting a complete blackboard or a
+merged result list still costs the size of that projection.
+
+React's external store snapshot holds a version and change set. The hook reads
+validation results on demand from the current owner and caches them against the
+full adapter snapshot. A retained store snapshot cannot acquire newer results.
 
 Angular binds one subscription to the active engine and validation pair. It prepares
 and subscribes a candidate before replacing the old binding. The owner advances
@@ -602,8 +613,8 @@ Inverse moves can produce different staged references, then recover the
 original committed one.
 A move keeps numeric and sibling snapshots. A net change publishes one frozen
 `orderChangedPaths` list in first-touch order, including removed nonempty child
-lists. A same-rank command still reaches plugins. React and Angular observe order
-through their existing engine revisions. Their collection helpers stay numeric.
+lists. A same-rank command still reaches plugins. React `useWtCollection` and Angular
+`collectionRowKeys` default to numeric order and accept `'presentation'` for display order.
 
 With `positionBindings` enabled, the analyzer checks row scope and field collisions
 in templates and concrete declarations. A `PatchMetadata` command checks changed

@@ -1,7 +1,7 @@
 # API Reference
 
-This reference includes the unreleased 0.3 previews.
-See the [migration guide](./docs/MIGRATION-0.3.md) before writing new snapshots.
+This reference covers `0.3.0-alpha.1`.
+See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
 
@@ -769,12 +769,15 @@ can still return derived commands. See [migration M5](./docs/MIGRATION-0.3.md#m5
 | Expression | Any valid WellTaut expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
 - `validateField()` and `validateAll()` skip hidden paths.
-- Outside a transaction, replacing a named validator publishes changed results before status
-  notifications. Equivalent results produce no notification. Inside `engine.batch()`, registration
-  takes effect immediately. The outer commit combines validation updates. If only validators
-  changed and every result is equal, subscribers receive no update. Registrations survive
-  rollback and publish only if validation of the restored state changes. Preview plugin
-  derivations reject registration immediately with `reason: 'previewMutation'`.
+- Replacing a named validator publishes changed results before status notifications.
+  Equivalent results produce no notification. Inside `engine.batch()`, `registerValidator`
+  and `registerValidators` take effect immediately and survive rollback. An inner rollback
+  defers notifications until the outer batch ends. A successful commit combines the updates.
+- On outer rollback, Core restores the schema and values before comparing the original
+  and final validators on the restored fields. If a result differs, the affected owner's
+  `validation` counter advances once. Its adapter listeners run first, then result listeners,
+  then status listeners. Equal results leave all three silent. The rolled-back writes
+  produce no `ChangeSet`. Preview derivations reject registration with `reason: 'previewMutation'`.
 - Validation follows precision changes even through calculations whose value stays `null`.
 - Expression validation rules and custom named validators require strict boolean `=== true` outcomes. Truthy non-boolean values (`"false"`, `[false]`, `1`) fail validation.
 - Empty or malformed rules in `rule`, `visibility.rule` or `validations[].rule` fail compilation
@@ -1194,7 +1197,9 @@ last two counters. Core tracks changes even with no listeners. Repeated
 reads return the same frozen object until a selected counter advances.
 A batch or either preview exposes the previous committed object. A
 caught inner rollback leaves only the outer delta to publish. Failed
-operations, true no-ops and obsolete async completions publish nothing.
+writes, true no-ops and obsolete async completions publish nothing.
+Named validators installed during a batch survive rollback and can
+produce a separate validation-only event on the restored state.
 
 A frozen event has `snapshot` and `compiled`. Only compilation sets
 `compiled` to true. Only a value emission supplies `changeSet`, the
@@ -1536,7 +1541,7 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 ### Bounded patterns
 
-In the unreleased 0.3 preview, `MATCH(input, pattern)`, `checkPattern` and
+In `0.3.0-alpha.1`, `MATCH(input, pattern)`, `checkPattern` and
 `testPattern` share one pattern language. The helpers are available from
 `@welltaut/core` and `welltaut`. Both run without a registry or engine.
 

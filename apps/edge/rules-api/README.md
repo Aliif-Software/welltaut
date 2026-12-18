@@ -11,7 +11,7 @@ It executes the shared invoice schema in `apps/shared/invoice-schema.ts`, the sa
 - `POST /explain`: evaluates the same request with tracing enabled and returns `{ explanation, trace }` for the requested field `path`.
 - Unexpected runtime errors return a sanitized JSON `500` response with `ApiErrorCode.InternalError` (`INTERNAL_ERROR`).
 
-In the unreleased 0.3 changes, `/evaluate` returns a V2 `state`. The endpoint
+In `0.3.0-alpha.1`, `/evaluate` returns a V2 `state`. The endpoint
 still assigns dense slots in request order. The keys in `state.order.items`
 follow that order. Upgrade snapshot readers before storing these responses
 for replay. See the [migration guide](../../../docs/MIGRATION-0.3.md).

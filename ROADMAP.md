@@ -1,23 +1,23 @@
 # Roadmap
 
-## WellTaut `0.3` preview
+## WellTaut `0.3.0-alpha.1`
 
-The unreleased ordering work covers stable presentation snapshots, moves by
-key, optional rank expressions and V2 persistence. Numeric row helpers keep
-their existing order. The [migration notes](./docs/MIGRATION-0.3.md) cover
-command handling, subscriptions and the reader rollout. The ordering work is the
-baseline for structured data.
+The `0.3.0-alpha.1` prerelease adds stable presentation snapshots, moves by key,
+optional rank expressions, and V2 persistence. Numeric row helpers keep their
+existing order. The [migration notes](./docs/MIGRATION-0.3.md) cover command
+handling, subscriptions, and the reader rollout. Ordering is the baseline for
+structured data.
 
-The [structured data preview](./API.md#structured-domain-data) projects committed
+The [structured data API](./API.md#structured-domain-data) projects committed
 domain JSON and imports input documents in replace or patch mode. It reports
-container presence changes alongside order changes. This work awaits review.
+container presence changes alongside order changes.
 
-The branch also includes bounded matching, validation scopes and isolated
+This alpha also ships bounded matching, indexed validation scopes, and isolated
 validation previews. The [JSON Schema compiler](./packages/json-schema/README.md)
-checks closed records before import and after calculation. These changes
-await review. [Committed adapter snapshots](./API.md#committed-adapter-snapshots)
-now drive React and Angular. The [migration guide](./docs/MIGRATION-0.3.md)
-covers all six changes in the preview.
+checks closed records before import and after calculation.
+[Committed adapter snapshots](./API.md#committed-adapter-snapshots) now drive
+React and Angular. The [migration guide](./docs/MIGRATION-0.3.md) covers all
+six breaking changes in `0.3.0-alpha.1`.
 
 ## WellTaut `0.2.0`
 

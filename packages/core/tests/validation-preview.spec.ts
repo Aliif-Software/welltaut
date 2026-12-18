@@ -212,7 +212,7 @@ describe('validation projections', () => {
     expect(validation.getValidationStatus({})).toStrictEqual(status);
   });
 
-  it('evaluates only this owner’s rules against staged sibling, parent, visibility and position bindings', () => {
+  it("evaluates only this owner's rules against staged sibling, parent, visibility and position bindings", () => {
     const engine = setup({
       limits: { value: 10 },
       show: { value: false },

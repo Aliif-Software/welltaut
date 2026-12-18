@@ -214,4 +214,20 @@ describe('bounded pattern language', () => {
     for (const pattern of ['(a*)*b', '(a+)+$', '((a?)*)*b', '(a|aa)+b', '(|a?)*b'])
       expect(testPattern(subject, pattern)).toStrictEqual({ ok: true, value: false });
   });
+
+  it('drops dead character class intervals when a {0} quantifier replaces the node', () => {
+    const compileProgram = (source: string) => {
+      const planned = planPattern(source);
+      assert.equal('root' in planned, true);
+      if (!('root' in planned)) throw new Error('Expected compiled pattern plan');
+      return emitPattern(planned);
+    };
+    const empty = compileProgram('');
+    const zeroClass = compileProgram('[a-z0-9]{0}');
+    const zeroGroup = compileProgram('([a-z]|[0-9]){0}');
+    expect(zeroClass.length).toBe(empty.length);
+    expect(zeroGroup.length).toBe(empty.length);
+    expect(testPattern('abc', '[a-z0-9]{0}[0-9]+')).toStrictEqual({ ok: true, value: false });
+    expect(testPattern('123', '[a-z0-9]{0}[0-9]+')).toStrictEqual({ ok: true, value: true });
+  });
 });

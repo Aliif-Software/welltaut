@@ -4,7 +4,10 @@ import {
   CommandType,
   EngineHistory,
   ErrorCode,
+  MigrationPolicyKind,
   WtEngine,
+  ensureDefault,
+  migrateLegacyDecimalState,
   renamePath,
   type EngineStateV1,
   type EngineStateV2,
@@ -383,5 +386,78 @@ describe('ordered state', () => {
     expect(restored.exportState()).toEqual(renamed);
     expect(restored.exportState().order.entries).toEqual(['B', 'A']);
     expect(engine.exportState()).toEqual(state);
+  });
+
+  it('rejects absent template object containers for partial flat rows and present-container migration collisions', () => {
+    const partialSchema = {
+      orders: {
+        collection: {
+          itemSchema: {
+            name: {},
+            'meta.tag': {},
+            items: { collection: { itemSchema: { sku: {} } } },
+          },
+        },
+      },
+      'orders[0].name': { value: 'keep' },
+    };
+    const engine = new WtEngine();
+    engine.compile(partialSchema);
+    const invalidPartial: EngineStateV2 = {
+      version: 2,
+      values: { 'orders[0].name': 'keep' },
+      errors: {},
+      rowKeys: { orders: [{ key: 'o0', index: 0 }] },
+      order: { orders: ['o0'] },
+      presentContainers: ['orders', 'orders[0].meta'],
+    };
+    expect(() => engine.importState(invalidPartial)).toThrow(
+      expect.objectContaining({
+        code: ErrorCode.InvalidCommand,
+        details: expect.objectContaining({ reason: 'statePresence', path: 'orders[0].meta' }),
+      }),
+    );
+
+    const v2: EngineStateV2 = {
+      version: 2,
+      values: { old: 1 },
+      errors: {},
+      rowKeys: { items: [] },
+      order: { items: [] },
+      presentContainers: ['dest', 'items'],
+    };
+    const migrationError = expect.objectContaining({ code: ErrorCode.MigrationError });
+    expect(() => renamePath(v2, 'old', 'dest')).toThrow(migrationError);
+    expect(() => ensureDefault(v2, 'dest', 2)).toThrow(migrationError);
+
+    const malformed: EngineStateV2 = {
+      version: 2,
+      values: {},
+      errors: {},
+      rowKeys: { 'bad[01]': [{ key: 'k', index: 0 }] },
+      order: { 'bad[01]': ['k'] },
+      presentContainers: ['bad[01]'],
+    };
+    const cleaned = migrateLegacyDecimalState(malformed, { x: { value: 1 } });
+    expect(cleaned.rowKeys).toEqual({});
+    if (cleaned.version === 2) {
+      expect(cleaned.order).toEqual({});
+      expect(cleaned.presentContainers).toEqual([]);
+    }
+
+    const histEngine = new WtEngine();
+    histEngine.compile({ 'meta.note': {} });
+    const history = new EngineHistory(histEngine);
+    const stop = history.subscribe(() => {});
+    histEngine.dispatch({ type: CommandType.SetValue, path: 'meta.note', payload: 'hi' });
+    histEngine.dispatch({ type: CommandType.Delete, path: 'meta.note' });
+    stop();
+    const v1Base: EngineStateV1 = { version: 1, values: {}, errors: {} };
+    history.migrate({ kind: MigrationPolicyKind.Transform, transform: () => v1Base });
+    const stop2 = history.subscribe(() => {});
+    expect(history.canUndo()).toBe(true);
+    stop2();
+    histEngine.destroy();
+    engine.destroy();
   });
 });

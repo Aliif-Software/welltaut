@@ -1,5 +1,6 @@
 import { MIGRATE_HISTORY, REBIND_HISTORY } from '../adapter-internal';
 import { CommandType, EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
+import { inferContainers } from './container-presence';
 import {
   type MoveDelta,
   ENGINE_INTERNAL_HOST,
@@ -321,6 +322,8 @@ export class EngineHistory {
 
   private restorableStatesEqual(left: ExportedEngineState, right: ExportedEngineState): boolean {
     if (this.runtimeSchemaChanged()) return false;
+    // An import restores inputs and row identities. Calculations regenerate their values and errors.
+    const schema = this.host?.getReadonlySchema() ?? this.engine.getSchema();
     if (right.version === StateVersion.Ordered) {
       if (left.version === StateVersion.Ordered) {
         if (
@@ -329,14 +332,18 @@ export class EngineHistory {
         )
           return false;
       } else {
-        // A v1 import resets display order to ascending slots.
+        // A v1 import resets display order to ascending slots and infers containers from schema and inputs.
+        const nonEmptyRoots: string[] = [];
         for (const [path, rows] of Object.entries(right.rowKeys)) {
           if (rows.some(({ key }, i) => right.order[path]?.[i] !== key)) return false;
+          if (rows.length > 0) nonEmptyRoots.push(path);
         }
+        const inferred = [
+          ...inferContainers(schema, (path) => Object.hasOwn(left.values, path), nonEmptyRoots),
+        ].sort();
+        if (!valuesEqual(inferred, right.presentContainers)) return false;
       }
     }
-    // An import restores inputs and row identities. Calculations regenerate their values and errors.
-    const schema = this.host?.getReadonlySchema() ?? this.engine.getSchema();
     if (!restorableRowsEqual(left, right, schema)) return false;
     for (const [path, field] of Object.entries(schema)) {
       if (!isRestorableInput(field)) continue;

@@ -135,16 +135,21 @@ export function validateOrderedState(
         // A flat row can predate its template's child registries. It can remain
         // partial only if no missing field was persisted in this snapshot.
         const prefix = `${root}[${index}].`;
+        const isPartial =
+          (implicit ??= schemaRowIndices(schema, concrete)).get(root)?.has(index) === true &&
+          fields.some(
+            ([name, field]) =>
+              !Object.hasOwn(schema, prefix + name) &&
+              field.collection !== undefined &&
+              !Object.hasOwn(state.rowKeys, prefix + name),
+          );
+        if (isPartial) {
+          partial.add(prefix);
+          continue;
+        }
         for (const [name, field] of fields) {
           const path = prefix + name;
-          if (Object.hasOwn(schema, path)) continue;
-          if (
-            field.collection &&
-            !Object.hasOwn(state.rowKeys, path) &&
-            (implicit ??= schemaRowIndices(schema, concrete)).get(root)?.has(index)
-          ) {
-            partial.add(prefix);
-          } else declare(path, field);
+          if (!Object.hasOwn(schema, path)) declare(path, field);
         }
       }
     }

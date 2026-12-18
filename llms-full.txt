@@ -17,21 +17,22 @@ engine recalculates its subtotal and the invoice total. You can preview a
 different quantity without changing the saved order. Core has no runtime
 dependencies and parses expressions without `eval` or the `Function` constructor.
 
-[API reference](./API.md) | [Upgrading from 0.1](./docs/changelog/0.2.0.md#upgrading-from-01) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
+[API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
-## Ordering preview
+## Ordering in `0.3.0-alpha.1`
 
-This branch includes unreleased collection ordering. Move a stable row key
-with `moveItemByKey` and render `getPresentationRows`. Numeric field paths and
-wildcard order stay fixed. Enable `positionBindings` for rank-based rules.
-The preview writes V2 snapshots. Read the [0.3 migration guide](./docs/MIGRATION-0.3.md)
-before sharing data with a 0.2 client.
+The `0.3.0-alpha.1` alpha adds transactional collection ordering. Move a stable
+row key with `moveItemByKey` and render `getPresentationRows`. Numeric field
+paths and wildcard order stay fixed. Enable `positionBindings` for rank-based
+rules. This alpha writes V2 snapshots. Read the
+[0.3 migration guide](./docs/MIGRATION-0.3.md) before sharing data with a 0.2
+client.
 
-## Structured data preview
+## Structured data
 
 Exchange [domain JSON](./API.md#structured-domain-data) with a compiled engine
-on this development branch. A patch keeps omitted fields and replaces every
-collection it supplies.
+in `0.3.0-alpha.1`. A patch keeps omitted fields and replaces every collection
+it supplies.
 
 ```ts
 import { WtEngine, importStructuredData, toStructuredData } from '@welltaut/core';
@@ -77,10 +78,11 @@ constraints that a Core declaration alone cannot express.
 
 ## Quick Start (`@welltaut/core`)
 
-Install Core on its own or add the React or Angular adapter at the same version.
+To try the `0.3.0-alpha.1` alpha, install Core with the `next` tag. Use the same
+tag for `@welltaut/json-schema`, `@welltaut/react`, or `@welltaut/angular`.
 
 ```bash
-npm install @welltaut/core
+npm install @welltaut/core@next
 ```
 
 This quote starts with two units at 19.95 each. Preview a larger order,
@@ -176,7 +178,10 @@ engine.exportState().values.total; // '0.3'
 
 ## Benchmarks and Scale
 
-- Keeps single-field updates proportional to affected nodes rather than total schema size through incremental reverse-edge tracking, indexed visibility (`HiddenValueBehavior.Omit` and `Reset`), scoped dependency evaluation, and two-tier transaction savepoints.
+- A single-field edit reevaluates affected rules. Collection aggregates such
+  as `SUM`, `COUNT` and `AVG` scan their contributing rows on each unbatched
+  edit that affects them. Group edits in `batch()` or `execute()` and read the
+  total after commit to share one evaluation.
 - Run `pnpm run benchmark:report` to measure edits on graphs up to 50,000 fields,
   compare 4,000 price updates with and without a sum, and measure appends and
   state imports at 4,000 and 16,000 rows.
@@ -242,8 +247,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The four `0.2.0` packages use the `latest` npm tag. Before importing saved data
-  from 0.1, follow the [upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01).
+- The five [`0.3.0-alpha.1` prerelease](./docs/changelog/0.3.0-alpha.1.md) packages use the `next` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 
@@ -386,7 +390,7 @@ an entry here, update this table first.
 | React number draft | `WtInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/wt-input-field.tsx` (`rawDraft`) |
 | Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys (no `0..length-1` holes) and propagates the first errored item node (`EvalError`), matching direct identifier lookups. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
 | UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/wt-collection.component.ts`, `packages/react/src/use-wt-collection.ts` |
-| React version bump | Per-engine WeakMaps deduplicate value commits by `ChangeSet` identity and compile notifications by schema revision. | `packages/react/src/engine-version.ts` (`bumpEngineVersion`) |
+| Adapter snapshots | Core owns committed `AdapterSnapshot` counters (`version`, `state`, `schema`, `validation`, `draft`) via `AdapterPublisher` in `@welltaut/core/adapter`, deduplicating reads and routing field/collection invalidations across React and Angular. | `packages/core/src/core/adapter-publication.ts`, `packages/react/src/engine-version.ts`, `packages/angular/src/services/engine-signals.ts` |
 
 ## 4. Settled contracts
 
@@ -690,8 +694,11 @@ interface FieldVisibilityRule {
 - Schema restoration inside a transaction rebuilds validation indexes without populating the
   result cache. Validator registrations refresh affected rules and invalidate their cached
   results. Core tracks the original callbacks separately from schema and draft changes.
-  After a validator-only commit or rollback, Core compares the original and final callbacks
-  on committed values and publishes only changed results. Results precede status notifications.
+  Registrations survive inner and outer rollback. Only the outer boundary publishes.
+  After a validator-only commit or an outer rollback, Core compares the original and
+  final callbacks on committed values. A changed result advances only the owner's
+  validation clock, then notifies adapter, result and status listeners in that order.
+  Equal results preserve the snapshot and produce no notifications.
 - Outside a transaction, replacing a named validator compares results for every affected path.
   Only a change in the observable result advances the validation status revision. Angular publishes
   changed results immediately to its signal and observable. React keys a status scope by its ordered
@@ -702,7 +709,8 @@ interface FieldVisibilityRule {
 - Rejected numeric edits are atomic `FieldDraft` records on `FieldSlice`. The issue in validation
   results derives from the record. Draft-only text changes notify the affected path and never emit
   a state ChangeSet or enter history. Same-value writes and resets discard the affected edit.
-  Successful import, undo, and redo discard all drafts and focused formatting. A draft follows
+  Successful full import, undo, and redo discard all drafts and focused formatting; incremental
+  move replay clears only affected fields. A draft follows
   its sparse collection path, and committed removal or schema hide clears it.
 - Angular reads draft text as well as the validation message. A dirty invalid numeric edit
   takes precedence over required errors. An incomplete edit shows the draft error on touch.
@@ -766,11 +774,18 @@ listeners. A throw discards that callback's queued writes. Legacy notifications 
 adapter callbacks, then the queue drains. [The event rules](./API.md#committed-adapter-snapshots)
 distinguish a silent schema change, an editor reset and a real no-op.
 
-Both frameworks route invalidations by concrete field and collection path. A private
-immutable path list includes reverse validation dependencies and custom rules that
-read the engine. Compilation, a complete restore or an opaque source can invalidate
-all selected fields. A local edit visits the affected selectors. Requesting a complete
-blackboard or a merged result list still costs the size of that projection.
+Both frameworks route invalidations by concrete field and collection path. A frame
+records patched declarations, including silent metadata edits on bare engines.
+The undo log already records added and removed row fields. Successful child frames
+merge both records. Rollback discards them. A private
+immutable list combines those paths with value changes, reverse validation dependencies
+and custom rules that read the engine. Compilation, a complete restore or an opaque
+source can invalidate all selected fields. Requesting a complete blackboard or a
+merged result list still costs the size of that projection.
+
+React's external store snapshot holds a version and change set. The hook reads
+validation results on demand from the current owner and caches them against the
+full adapter snapshot. A retained store snapshot cannot acquire newer results.
 
 Angular binds one subscription to the active engine and validation pair. It prepares
 and subscribes a candidate before replacing the old binding. The owner advances
@@ -930,8 +945,8 @@ Inverse moves can produce different staged references, then recover the
 original committed one.
 A move keeps numeric and sibling snapshots. A net change publishes one frozen
 `orderChangedPaths` list in first-touch order, including removed nonempty child
-lists. A same-rank command still reaches plugins. React and Angular observe order
-through their existing engine revisions. Their collection helpers stay numeric.
+lists. A same-rank command still reaches plugins. React `useWtCollection` and Angular
+`collectionRowKeys` default to numeric order and accept `'presentation'` for display order.
 
 With `positionBindings` enabled, the analyzer checks row scope and field collisions
 in templates and concrete declarations. A `PatchMetadata` command checks changed
@@ -1338,8 +1353,8 @@ Ajv, Decimal.js and JSON Forms serve as independent checks in tests.
 
 # API Reference
 
-This reference includes the unreleased 0.3 previews.
-See the [migration guide](./docs/MIGRATION-0.3.md) before writing new snapshots.
+This reference covers `0.3.0-alpha.1`.
+See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
 
@@ -2107,12 +2122,15 @@ can still return derived commands. See [migration M5](./docs/MIGRATION-0.3.md#m5
 | Expression | Any valid WellTaut expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
 - `validateField()` and `validateAll()` skip hidden paths.
-- Outside a transaction, replacing a named validator publishes changed results before status
-  notifications. Equivalent results produce no notification. Inside `engine.batch()`, registration
-  takes effect immediately. The outer commit combines validation updates. If only validators
-  changed and every result is equal, subscribers receive no update. Registrations survive
-  rollback and publish only if validation of the restored state changes. Preview plugin
-  derivations reject registration immediately with `reason: 'previewMutation'`.
+- Replacing a named validator publishes changed results before status notifications.
+  Equivalent results produce no notification. Inside `engine.batch()`, `registerValidator`
+  and `registerValidators` take effect immediately and survive rollback. An inner rollback
+  defers notifications until the outer batch ends. A successful commit combines the updates.
+- On outer rollback, Core restores the schema and values before comparing the original
+  and final validators on the restored fields. If a result differs, the affected owner's
+  `validation` counter advances once. Its adapter listeners run first, then result listeners,
+  then status listeners. Equal results leave all three silent. The rolled-back writes
+  produce no `ChangeSet`. Preview derivations reject registration with `reason: 'previewMutation'`.
 - Validation follows precision changes even through calculations whose value stays `null`.
 - Expression validation rules and custom named validators require strict boolean `=== true` outcomes. Truthy non-boolean values (`"false"`, `[false]`, `1`) fail validation.
 - Empty or malformed rules in `rule`, `visibility.rule` or `validations[].rule` fail compilation
@@ -2532,7 +2550,9 @@ last two counters. Core tracks changes even with no listeners. Repeated
 reads return the same frozen object until a selected counter advances.
 A batch or either preview exposes the previous committed object. A
 caught inner rollback leaves only the outer delta to publish. Failed
-operations, true no-ops and obsolete async completions publish nothing.
+writes, true no-ops and obsolete async completions publish nothing.
+Named validators installed during a batch survive rollback and can
+produce a separate validation-only event on the restored state.
 
 A frozen event has `snapshot` and `compiled`. Only compilation sets
 `compiled` to true. Only a value emission supplies `changeSet`, the
@@ -2874,7 +2894,7 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 ### Bounded patterns
 
-In the unreleased 0.3 preview, `MATCH(input, pattern)`, `checkPattern` and
+In `0.3.0-alpha.1`, `MATCH(input, pattern)`, `checkPattern` and
 `testPattern` share one pattern language. The helpers are available from
 `@welltaut/core` and `welltaut`. Both run without a registry or engine.
 
@@ -3295,6 +3315,14 @@ instance checker. This package implements a restricted profile of
 Use it when a form and a service share the same input contract. It uses
 the matching version of `@welltaut/core`. It has no renderer or Ajv runtime.
 
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/LIMITATIONS.md)
+
+## Install the alpha prerelease
+
+```bash
+pnpm add @welltaut/json-schema@next @welltaut/core@next
+```
+
 ```typescript
 import { WtEngine, WtValidation, importStructuredData, toStructuredData } from '@welltaut/core';
 import { compileJsonSchema } from '@welltaut/json-schema';
@@ -3437,8 +3465,8 @@ expressions as application logic and review them before use.
 
 # WellTaut Benchmarks
 
-In the local `0.2.0` release build, a batch of 4,000 price edits with a
-shared sum took 4.886 ms at the median. The engine can evaluate the sum
+In the local `0.3.0-alpha.1` build, a batch of 4,000 price edits with a
+shared sum took 4.892 ms at the median. The engine can evaluate the sum
 once at commit. Reading it after every edit adds a scan of the column
 each time.
 
@@ -3466,6 +3494,12 @@ receive one shared frozen event and snapshot. No edit copies the
 blackboard or scans the schema. Rollback produces zero events. A separate
 50,000-field edit still affects two fields. The framework tests count
 unrelated field and collection callbacks separately from renders.
+
+A bare engine with 256, 1,024 or 4,096 field subscriptions routes a
+single validation metadata patch with one path lookup, one callback and
+zero unrelated callbacks at each size. The [React regression](../packages/react/tests/adapter-subscriptions.spec.tsx)
+also exercises 4,096 actual subscriptions. These counts measure delivery.
+The transaction still saves a structural backup for metadata rollback.
 
 Run `pnpm --filter @welltaut/core run benchmark adapter-work`. Set
 `WT_ADAPTER_COUNTS` to an empty file path for the per-case JSON records.
@@ -3506,22 +3540,43 @@ and range for elapsed time and post-GC heap changes, plus process peak RSS.
 Set `WT_JSON_SAMPLES` to a file path to keep individual samples. Treat
 heap changes near zero as noisy. No timing threshold replaces a work test.
 
-## 0.2.0 release measurements
+## `0.3.0-alpha.1` release measurements
 
-These medians come from the December 17, 2026 release build. The runtime
-source matches `v0.2.0-rc.2` (`6d2abb4`). Sections 1 through 11 retain the
-original candidate measurements, including the
+These medians come from the December 18, 2026 `0.3.0-alpha.1` build on the
+machine listed under [Environment](#environment). Sections 9 through 11 retain
+the `0.2.0` RC1 vs RC2 comparison, including the
 [cost of extra indexes on flat collections](#9-bulk-collection-operations)
 and [nested collection results](#10-collection-formulas-removals-and-nested-imports).
 
 | Operation | Rows | Samples | Median |
 | --- | ---: | ---: | ---: |
-| Edit all prices with a shared sum | 4,000 | 7 | 4.886 ms |
-| Append in one batch with a shared sum | 16,000 | 7 | 89.523 ms |
-| Import with a shared sum | 16,000 | 7 | 159.410 ms |
-| Append Decimal rows with a calculated line total | 4,096 | 3 | 65.117 ms |
-| Import nested rows | 4,096 | 3 | 179.558 ms |
-| Read each staged parent subtotal | 4,096 | 3 | 167.398 ms |
+| Edit all prices with a shared sum | 4,000 | 7 | 4.892 ms |
+| Append in one batch with a shared sum | 16,000 | 7 | 96.474 ms |
+| Import with a shared sum | 16,000 | 7 | 139.392 ms |
+| Append Decimal rows with a calculated line total | 4,096 | 3 | 68.097 ms |
+| Import nested rows | 4,096 | 3 | 188.343 ms |
+| Read each staged parent subtotal | 4,096 | 3 | 187.447 ms |
+
+### JSON Schema production entry (`0.3.0-alpha.1`)
+
+One 256-unit warmup and 7 fresh samples per case. Compile includes Core
+analysis; check reuses a compiled plan. Times and post-GC heap changes show
+median / min / max.
+
+| Operation | Units | Time (ms) | Retained (KiB) | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Compile source nodes | 256 | 1.24 / 1.20 / 1.56 | 1.59 / -2.04 / 8.96 | 64,608 |
+| Compile source nodes | 1,024 | 4.92 / 4.42 / 5.72 | -19.77 / -31.17 / 88.15 | 79,552 |
+| Compile source nodes | 4,096 | 20.06 / 18.75 / 22.44 | 8.79 / -38.25 / 95.38 | 132,464 |
+| Compile nested collections | 64 | 1.61 / 1.55 / 1.81 | 10.12 / -66.31 / 34.54 | 132,464 |
+| Compile nested collections | 256 | 5.44 / 5.18 / 5.61 | 9.98 / 4.04 / 17.19 | 132,464 |
+| Compile nested collections | 1,024 | 20.48 / 19.32 / 23.31 | 36.95 / 3.91 / 92.28 | 144,720 |
+| Compile expanded nodes | 1,025 | 2.70 / 2.55 / 2.91 | 1.65 / -52.08 / 36.12 | 145,728 |
+| Compile expanded nodes | 4,097 | 9.13 / 7.85 / 9.99 | 12.24 / -37.29 / 81.50 | 146,208 |
+| Compile expanded nodes | 16,257 | 31.47 / 27.67 / 38.62 | 66.59 / -37.83 / 91.34 | 206,592 |
+| Check unique strings | 256 | 0.47 / 0.45 / 0.50 | 68.12 / 62.40 / 97.12 | 206,592 |
+| Check unique strings | 1,024 | 1.73 / 1.69 / 1.84 | 277.95 / 250.16 / 284.09 | 206,592 |
+| Check unique strings | 4,096 | 6.54 / 6.26 / 6.78 | 1,027.05 / 994.10 / 1,036.20 | 206,592 |
 
 ## Environment
 
@@ -3536,8 +3591,8 @@ and [nested collection results](#10-collection-formulas-removals-and-nested-impo
 - `Samples (n)` counts timed operations. `p50` is the median, and `p95` and `p99` are the 95th and 99th percentiles. Compile times are individual measurements.
 - `Setup Heap Delta` measures changes in V8 heap usage across schema compilation, collection materialization or history setup. It can include objects awaiting garbage collection.
 
-Sections 1 through 8 show RC2. Sections 9 and 10 compare separate runs on
-the same machine with identical scripts and production builds. To reproduce
+Sections 1 through 8 show `0.3.0-alpha.1`. Sections 9 and 10 retain the `0.2.0`
+RC1 vs RC2 comparison on the same machine with identical scripts and production builds. To reproduce
 the RC1 column, use another checkout at `575b442` with its locked dependencies.
 Copy `packages/core/benchmarks/{bulk-collections,run-benchmarks}.mjs` from RC2
 into that checkout, then run `pnpm run benchmark:report` there as well. The
@@ -3554,88 +3609,93 @@ shared symbols file once per module format. Add that file once when estimating t
 
 | Package Entrypoint | Minified | Gzipped |
 | --- | --- | --- |
-| `@welltaut/core` (ESM, `dist/index.mjs`) | 249.54 kB | 65.00 kB |
-| `@welltaut/core` (CJS, `dist/index.js`) | 249.70 kB | 65.17 kB |
-| `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.56 kB | 0.32 kB |
-| `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.60 kB | 0.31 kB |
-| Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.45 kB | 0.20 kB |
-| Core shared symbols (CJS, `dist/adapter-internal.js`) | 0.99 kB | 0.26 kB |
-| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 152.61 kB | 27.27 kB |
-| `@welltaut/react` (ESM, `dist/index.mjs`) | 37.78 kB | 11.52 kB |
+| `@welltaut/core` (ESM, `dist/index.mjs`) | 311.26 kB | 84.69 kB |
+| `@welltaut/core` (CJS, `dist/index.js`) | 311.42 kB | 84.95 kB |
+| `@welltaut/json-schema` (ESM, `dist/index.mjs`) | 23.38 kB | 8.51 kB |
+| `@welltaut/json-schema` (CJS, `dist/index.js`) | 24.08 kB | 8.58 kB |
+| `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.71 kB | 0.37 kB |
+| `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.75 kB | 0.35 kB |
+| Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.50 kB | 0.21 kB |
+| Core shared symbols (CJS, `dist/adapter-internal.js`) | 1.10 kB | 0.27 kB |
+| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 154.57 kB | 28.03 kB |
+| `@welltaut/react` (ESM, `dist/index.mjs`) | 36.00 kB | 11.18 kB |
 
-The Core ESM entry grew from 64,959 to 66,560 bytes gzipped, an increase of
-1,601 bytes (2.46%). The full-scan test oracle lives under `packages/core/tests`
-and is absent from the production build.
+Compared with `0.2.0`, `@welltaut/core` (ESM) grew from 65.00 kB to 84.69 kB
+gzipped across row ordering, V2 snapshots, structured data, the Thompson NFA
+matcher, indexed/staged validation, and unified adapter publication. `@welltaut/react`
+(ESM) fell from 11.52 kB to 11.18 kB gzipped after moving snapshot tracking into Core.
+The full-scan test oracle lives under `packages/core/tests` and is absent from the
+production build.
 
 ## 1. Flat Dependency Graph (Single-Field Update vs Compile)
 
 | Scale | Samples (n) | Compile | Single Edit p50 | Single Edit p95 | Single Edit p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1,000 fields | 200 | 12.718 ms | 8.54 us | 0.015 ms | 0.018 ms | 1 | 3.94 MB |
-| 10,000 fields | 200 | 61.255 ms | 9.25 us | 0.014 ms | 0.021 ms | 1 | 15.01 MB |
-| 50,000 fields | 100 | 259.738 ms | 0.010 ms | 0.021 ms | 0.075 ms | 1 | 123.54 MB |
+| 1,000 fields | 200 | 11.615 ms | 9.04 us | 0.015 ms | 0.021 ms | 1 | 4.25 MB |
+| 10,000 fields | 200 | 63.018 ms | 0.010 ms | 0.014 ms | 0.022 ms | 1 | 11.87 MB |
+| 50,000 fields | 100 | 247.192 ms | 8.38 us | 0.012 ms | 0.014 ms | 1 | 106.10 MB |
 
 ## 2. Deep Dependency Chain
 
 | Depth | Samples (n) | Compile | Cascade p50 | Cascade p95 | Cascade p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 100 levels | 100 | 1.403 ms | 0.122 ms | 0.153 ms | 0.167 ms | 100 | 1.30 MB |
-| 1,000 levels | 100 | 8.934 ms | 0.849 ms | 2.223 ms | 2.487 ms | 1000 | 11.19 MB |
-| 5,000 levels | 50 | 38.601 ms | 4.936 ms | 5.810 ms | 5.931 ms | 5000 | 54.17 MB |
+| 100 levels | 100 | 1.282 ms | 0.117 ms | 0.152 ms | 0.182 ms | 100 | 1.34 MB |
+| 1,000 levels | 100 | 7.288 ms | 0.757 ms | 0.985 ms | 1.225 ms | 1000 | 11.45 MB |
+| 5,000 levels | 50 | 35.442 ms | 4.498 ms | 5.353 ms | 6.433 ms | 5000 | 55.41 MB |
 
 ## 3. Collections (`SUM(items[*].lineTotal)`)
 
 | Rows | Operation | Samples (n) | p50 | p95 | p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 100 | Single row edit | 100 | 0.028 ms | 0.053 ms | 0.097 ms | 2 | 5.20 MB |
-| 100 | `appendItem` | 100 | 0.065 ms | 0.102 ms | 0.159 ms | 2 | n/a |
-| 100 | `removeItemByKey` | 100 | 0.052 ms | 0.074 ms | 0.100 ms | 1 | n/a |
-| 1,000 | Single row edit | 100 | 0.163 ms | 0.202 ms | 0.227 ms | 2 | 44.99 MB |
-| 1,000 | `appendItem` | 100 | 0.202 ms | 0.254 ms | 0.335 ms | 2 | n/a |
-| 1,000 | `removeItemByKey` | 100 | 0.172 ms | 0.193 ms | 0.322 ms | 1 | n/a |
-| 10,000 | Single row edit | 50 | 1.791 ms | 1.947 ms | 2.736 ms | 2 | 106.65 MB |
-| 10,000 | `appendItem` | 50 | 2.365 ms | 2.741 ms | 3.034 ms | 2 | n/a |
-| 10,000 | `removeItemByKey` | 50 | 2.131 ms | 2.400 ms | 2.744 ms | 1 | n/a |
+| 100 | Single row edit | 100 | 0.025 ms | 0.035 ms | 0.037 ms | 2 | 5.03 MB |
+| 100 | `appendItem` | 100 | 0.060 ms | 0.087 ms | 0.092 ms | 2 | n/a |
+| 100 | `removeItemByKey` | 100 | 0.050 ms | 0.068 ms | 0.083 ms | 1 | n/a |
+| 1,000 | Single row edit | 100 | 0.135 ms | 0.162 ms | 0.181 ms | 2 | 42.27 MB |
+| 1,000 | `appendItem` | 100 | 0.187 ms | 0.236 ms | 0.257 ms | 2 | n/a |
+| 1,000 | `removeItemByKey` | 100 | 0.158 ms | 0.189 ms | 0.200 ms | 1 | n/a |
+| 10,000 | Single row edit | 50 | 1.187 ms | 1.268 ms | 2.895 ms | 2 | 90.21 MB |
+| 10,000 | `appendItem` | 50 | 1.515 ms | 2.218 ms | 3.192 ms | 2 | n/a |
+| 10,000 | `removeItemByKey` | 50 | 1.243 ms | 1.295 ms | 1.387 ms | 1 | n/a |
 
 ## 4. Nested Collections with Aggregates and `$parent` Scope (20 Groups x 50 Items = 1,000 Rows)
 
 | Operation | Samples (n) | p50 | p95 | p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- |
-| Leaf row edit | 100 | 0.189 ms | 0.243 ms | 0.270 ms | 2 | 22.54 MB |
-| Parent rate edit (50 child rows + aggregate) | 100 | 0.276 ms | 0.330 ms | 0.404 ms | 51 | n/a |
+| Leaf row edit | 100 | 0.146 ms | 0.176 ms | 0.185 ms | 2 | 21.86 MB |
+| Parent rate edit (50 child rows + aggregate) | 100 | 0.241 ms | 0.277 ms | 0.306 ms | 51 | n/a |
 
 ## 5. Batch Updates vs Individual Dispatches
 
 | Commands | Samples (n) | Individual p50 | Individual p95 | Individual p99 | Batch p50 | Batch p95 | Batch p99 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | 100 | 0.033 ms | 0.056 ms | 0.083 ms | 0.022 ms | 0.032 ms | 0.036 ms |
-| 100 | 100 | 0.263 ms | 0.317 ms | 0.347 ms | 0.143 ms | 0.182 ms | 0.234 ms |
-| 1,000 | 50 | 2.475 ms | 2.913 ms | 2.998 ms | 1.604 ms | 2.067 ms | 2.437 ms |
+| 10 | 100 | 0.036 ms | 0.058 ms | 0.087 ms | 0.023 ms | 0.032 ms | 0.042 ms |
+| 100 | 100 | 0.240 ms | 0.290 ms | 0.568 ms | 0.140 ms | 0.183 ms | 0.197 ms |
+| 1,000 | 50 | 2.218 ms | 2.517 ms | 3.079 ms | 1.511 ms | 1.822 ms | 2.025 ms |
 
 ## 6. `EngineHistory` Checkpoints (100-Field Engine)
 
 | Checkpoints | Operation | Samples (n) | p50 | p95 | p99 | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100 | Record | 100 | 4.33 us | 9.25 us | 0.015 ms | 1.14 MB |
-| 100 | Undo | 100 | 0.118 ms | 0.150 ms | 0.204 ms | n/a |
-| 1,000 | Record | 1000 | 2.88 us | 4.67 us | 8.87 us | 8.92 MB |
-| 1,000 | Undo | 100 | 0.208 ms | 0.237 ms | 0.251 ms | n/a |
+| 100 | Record | 100 | 4.63 us | 8.54 us | 0.019 ms | 0.88 MB |
+| 100 | Undo | 100 | 0.129 ms | 0.193 ms | 0.277 ms | n/a |
+| 1,000 | Record | 1000 | 2.79 us | 4.62 us | 8.83 us | 8.20 MB |
+| 1,000 | Undo | 100 | 0.215 ms | 0.273 ms | 0.379 ms | n/a |
 
 ## 7. Decimal Collection Edits (10,000 rows)
 
 | Checkpoint mode | Samples (n) | p50 | p95 | p99 |
 | --- | --- | --- | --- | --- |
-| No history | 50 | 3.829 ms | 4.968 ms | 5.998 ms |
-| Automatic checkpoints | 50 | 3.530 ms | 4.618 ms | 6.370 ms |
+| No history | 50 | 2.716 ms | 3.342 ms | 4.799 ms |
+| Automatic checkpoints | 50 | 2.687 ms | 3.650 ms | 4.930 ms |
 
 ## 8. Incremental Visibility and Transactional `preview()`
 
 | Visibility Rules | Operation | Samples (n) | p50 | p95 | p99 | Visibility Flips | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1,000 | Single toggle `dispatch` | 100 | 7.04 us | 0.012 ms | 0.016 ms | 1 | 16.73 MB |
-| 1,000 | Single toggle `preview` | 100 | 8.46 us | 0.011 ms | 0.017 ms | 1 | n/a |
-| 10,000 | Single toggle `dispatch` | 100 | 6.42 us | 9.13 us | 0.014 ms | 1 | 33.62 MB |
-| 10,000 | Single toggle `preview` | 100 | 8.17 us | 9.50 us | 0.013 ms | 1 | n/a |
+| 1,000 | Single toggle `dispatch` | 100 | 7.46 us | 0.011 ms | 0.016 ms | 1 | 17.29 MB |
+| 1,000 | Single toggle `preview` | 100 | 8.04 us | 9.13 us | 0.015 ms | 1 | n/a |
+| 10,000 | Single toggle `dispatch` | 100 | 7.17 us | 0.012 ms | 0.013 ms | 1 | 40.57 MB |
+| 10,000 | Single toggle `preview` | 100 | 8.21 us | 0.011 ms | 0.015 ms | 1 | n/a |
 
 ## 9. Bulk collection operations
 
@@ -3786,7 +3846,7 @@ They cover Standard, Decimal, mixed and single-override inputs, edits, imports,
 replacements, reverse removals, partial wildcard validations and rebinding.
 
 The [differential tests](../packages/core/tests/differential-oracle.fast-check.spec.ts)
-run 100 seeded sequences of 25–40 operations against fresh engines with a
+run 100 seeded sequences of 25-40 operations against fresh engines with a
 [test-only precision resolver](../packages/core/tests/reference-precision.ts).
 Checks include values, errors, effective precision, visibility, validation and
 row identities after successful and failed commands, nested rollback, both
@@ -3853,8 +3913,9 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-These limits cover `0.2.0` and the unreleased 0.3 preview where indicated.
-See the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
+These limits cover `0.3.0-alpha.1` and the stable `0.2.0` line where noted.
+See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
+the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
 
 ## Schema keys and validation expressions
@@ -4056,6 +4117,12 @@ or HTTP request budget is implied.
   an input and require another evaluation.
 - Use `engine.explain(path)` or the plugin view for staged values. The public
   blackboard shows committed values during a batch.
+- Named validators registered in a batch stay installed after rollback.
+  A nested rollback waits for the outer batch to finish. On outer rollback,
+  Core compares the old and new callbacks on the restored fields. Only
+  changed results trigger a validation-only adapter event, followed by
+  result and status notifications. The bare engine emits no value change.
+  If a registration depends on a successful batch, install it after the batch returns.
 - A custom rule function can run fewer times than the number of commands.
   Keep side effects out of calculations. Use `deriveCommands` to inspect each
   command or a subscription to observe committed changes.
@@ -4123,11 +4190,12 @@ Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https:/
 
 ## Source: docs/MIGRATION-0.3.md
 
-# Upgrading from WellTaut 0.2 to the 0.3 preview
+# Upgrading from WellTaut 0.2 to `0.3.0-alpha.1`
 
-These changes are unreleased. Upgrade snapshot readers before enabling a new
-writer. The new engine always exports V2, even when no one has moved a row.
-Keep an untouched V1 backup if an older client may need to reopen the file.
+This guide covers the `0.3.0-alpha.1` prerelease. Upgrade snapshot readers
+before enabling a new writer. The new engine always exports V2, even when no one
+has moved a row. Keep an untouched V1 backup if an older client may need to
+reopen the file.
 
 | Change | Check your application | Action |
 | --- | --- | --- |
@@ -4486,24 +4554,24 @@ for silent operations, callback order and preview restrictions.
 
 # Roadmap
 
-## WellTaut `0.3` preview
+## WellTaut `0.3.0-alpha.1`
 
-The unreleased ordering work covers stable presentation snapshots, moves by
-key, optional rank expressions and V2 persistence. Numeric row helpers keep
-their existing order. The [migration notes](./docs/MIGRATION-0.3.md) cover
-command handling, subscriptions and the reader rollout. The ordering work is the
-baseline for structured data.
+The `0.3.0-alpha.1` prerelease adds stable presentation snapshots, moves by key,
+optional rank expressions, and V2 persistence. Numeric row helpers keep their
+existing order. The [migration notes](./docs/MIGRATION-0.3.md) cover command
+handling, subscriptions, and the reader rollout. Ordering is the baseline for
+structured data.
 
-The [structured data preview](./API.md#structured-domain-data) projects committed
+The [structured data API](./API.md#structured-domain-data) projects committed
 domain JSON and imports input documents in replace or patch mode. It reports
-container presence changes alongside order changes. This work awaits review.
+container presence changes alongside order changes.
 
-The branch also includes bounded matching, validation scopes and isolated
+This alpha also ships bounded matching, indexed validation scopes, and isolated
 validation previews. The [JSON Schema compiler](./packages/json-schema/README.md)
-checks closed records before import and after calculation. These changes
-await review. [Committed adapter snapshots](./API.md#committed-adapter-snapshots)
-now drive React and Angular. The [migration guide](./docs/MIGRATION-0.3.md)
-covers all six changes in the preview.
+checks closed records before import and after calculation.
+[Committed adapter snapshots](./API.md#committed-adapter-snapshots) now drive
+React and Angular. The [migration guide](./docs/MIGRATION-0.3.md) covers all
+six breaking changes in `0.3.0-alpha.1`.
 
 ## WellTaut `0.2.0`
 
@@ -4563,94 +4631,158 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0-alpha.1] - 2026-12-18
+
+WellTaut 0.3.0-alpha.1 is the first alpha prerelease of the 0.3 line. It adds
+transactional collection ordering, V2 snapshots with container presence,
+structured domain JSON import and projection, bounded Thompson NFA pattern
+matching, indexed validation scopes, isolated staged validation previews,
+the `@welltaut/json-schema` compiler package, and unified committed adapter
+snapshots across React and Angular.
+
+Review the
+[0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/MIGRATION-0.3.md)
+before upgrading from 0.2.
+
+### Try the alpha
+
+```bash
+npm install @welltaut/core@0.3.0-alpha.1
+```
+
+Use the same version for `welltaut`, `@welltaut/json-schema`, `@welltaut/react`,
+and `@welltaut/angular`. The npm dist-tag for this prerelease is `next`. The
+stable `0.2.0` packages remain on `latest`. On Node 22, Core, `welltaut`,
+`@welltaut/json-schema`, and React require 22.12.0 or later. Angular requires
+22.22.3 or later.
+
+### Breaking changes
+
+- **M1. `CommandType.MoveItem`:** Add `MoveItem` to exhaustive command switches,
+  serializers, and plugin handlers. Enable `{ positionBindings: true }` only for
+  schemas that opt in to `$position` and ancestor ranks.
+- **M2. Order and presence changes:** Observe `ChangeSet.orderChangedPaths` and
+  `ChangeSet.presenceChangedPaths` even when `changes` is empty. Supply
+  `getPresentationRows` on hand-built `PreviewView` mocks.
+- **M3. V2 snapshots:** `WtEngine.exportState()` now writes `EngineStateV2` with
+  display `order` and `presentContainers`. Readers still accept V1. V2 keeps
+  missing inputs absent by default, while V1 applies defaults unless
+  `applyDefaults` is set explicitly. Upgrade snapshot readers before enabling
+  V2 writers.
+- **M4. Bounded `MATCH`:** `MATCH` uses a bounded Thompson NFA matcher instead
+  of a native regex engine. Lookaround, named groups, backreferences, and lazy
+  or possessive quantifiers fail. Invalid literal patterns fail at compile,
+  `PatchMetadata`, lint, and schema restore time, including in dead branches and
+  dormant templates. Handle `EvalError.patternProblem` on dynamic failures and
+  add `PATTERN_INVALID` and `PATTERN_LIMIT` to exhaustive lint handlers.
+- **M5. Read-only previews:** Persistent mutations of validators, drafts,
+  subscriptions, async checks, history, or engine lifetime during any preview
+  fail with `ErrorCode.InvalidCommand` and `details.reason: 'previewMutation'`.
+  Move plugin validator registrations to setup or a real transaction. Read staged
+  validation only through the preview view.
+- **M6. Committed bare-engine snapshots:** React `getEngineSnapshot` and
+  `subscribeEngine` now observe silent schema edits on bare engines and catch up
+  across subscription gaps. Filter `engine.subscribe` for value-only persistence.
+
+### Collection ordering and V2 snapshots
+
+- Move stable row keys with `CommandType.MoveItem` or `moveItemByKey`. Read
+  immutable `getPresentationRows` snapshots and watch `orderChangedPaths`.
+  Existing numeric slots, wildcard order, and default adapter helpers keep
+  their numeric order.
+- Opt in to `$position` and ancestor ranks (`$parent.position`, `$parent2.position`)
+  in calculations, visibility, and validation. Undo and redo replay move deltas
+  without repeating plugin derivations while retaining unrelated drafts and
+  pending async requests.
+- Bulk `PatchMetadata` edits check changed position expressions and affected
+  readers incrementally without repeating full schema analysis per field.
+
+### Structured domain data
+
+- Project committed values as frozen domain JSON with `toStructuredData`. Pass
+  `includeComputed: false` to omit calculated fields. Included errors fail the
+  read, collections follow display order, and shared arrays export as
+  independent frozen copies.
+- Use `importStructuredData` in `'replace'` or `'patch'` mode to write inputs
+  atomically. Both modes replace supplied collections with fresh row keys.
+  Decimal inputs require canonical strings or `null`.
+- Observe `ChangeSet.presenceChangedPaths` for empty objects and collections.
+  Presence-only commits reach history and both framework adapters.
+
+### Bounded patterns
+
+- `MATCH`, `checkPattern`, and `testPattern` share one iterative Thompson NFA
+  language in both `@welltaut/core` and `welltaut`. Overlapping repetitions such
+  as `a*a+` execute in bounded linear time.
+- Source patterns allow up to 200 UTF-16 units, 16 nested groups, repeat bounds
+  up to 100, 1,024 expanded nodes, 512 instructions, and 256 merged intervals
+  per class. Each search allows up to 16,384 UTF-16 input units, 1,048,576 work
+  units, and 128 KiB of transient workspace. Each engine owns a transactional
+  FIFO cache of up to 128 entries in 512 KiB. See
+  [bounded patterns](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md#bounded-patterns).
+
+### Scoped and staged validation
+
+- Check fields, object prefixes, collections, and stable row keys together with
+  [`ValidationQuery`](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md#scoped-validation-in-the-03-preview).
+  Overlapping scopes report each declaration once in presentation order, and
+  scoped readiness requires current async evidence. Bulk value edits defer
+  affected validators until their first read when no full-result listener is
+  attached.
+- Use
+  [`WtValidation.withPreview`](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md#staged-validation)
+  to check hypothetical edits, rows, metadata, and visible drafts without
+  mutating committed state. Visible async registrations appear in
+  `unverifiedPaths` and block preview readiness. Staged custom validator errors
+  report `ErrorCode.PreviewValidator` (`WT_PREVIEW_VALIDATOR`).
+
+### JSON Schema compiler (`@welltaut/json-schema`)
+
+- [`@welltaut/json-schema`](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/packages/json-schema/README.md)
+  compiles closed Draft 2020-12 records, local `$defs` / `$ref` graphs, typed
+  leaves, and collections. Its only runtime dependency is the exact matching
+  `@welltaut/core` version.
+- `compileJsonSchema(schema)` returns frozen Core declarations, source
+  annotations, and a complete-instance `check(data)` function using exact scaled
+  numeric comparisons, Unicode code point lengths, and Core's bounded matcher.
+  Unsupported keywords and over-budget inputs fail with a single diagnostic and
+  JSON Pointer.
+
 ### Committed adapter snapshots
 
 - `@welltaut/core/adapter` and `welltaut/adapter` add `getAdapterSnapshot`,
-  `subscribeAdapter`, `AdapterSnapshot` and `AdapterEvent`. One frozen
-  snapshot represents committed state, schema, validation and draft changes.
-  Previews and aborted transactions leave it intact.
-- React's `getEngineSnapshot` and `subscribeEngine` now cover silent schema
-  edits on bare engines and catch up after a gap in observation. See
-  [M6](./docs/MIGRATION-0.3.md#m6-observe-committed-changes) for value-only consumers.
-- React's `useWtCollection` and Angular's `collectionRowKeys` accept
-  `'presentation'` for display order. Numeric index order remains the default.
-  Angular's `WtEngineService` also exposes `moveItemByKey`. The service
-  updates signals before RxJS callbacks and keeps schema-only edits off `changes$`.
+  `subscribeAdapter`, `AdapterSnapshot`, and `AdapterEvent`. One frozen snapshot
+  tracks committed state, schema, validation, and draft counters across both ESM
+  and CommonJS while leaving previews and aborted transactions isolated.
+- React `useWtCollection` and Angular `collectionRowKeys` accept `'presentation'`
+  for display order while keeping `'numeric'` as the default. Angular
+  `WtEngineService` adds `moveItemByKey`, updates signals before synchronous RxJS
+  delivery, and keeps schema-only edits off `changes$`.
 
-### JSON Schema preview
+### Pre-release fixes
 
-- [`@welltaut/json-schema`](./packages/json-schema/README.md) compiles
-  closed Draft 2020-12 records, local definitions, typed leaves and
-  collections. Its only runtime dependency is the matching Core version.
-- Use `compileJsonSchema(schema)` to obtain frozen Core declarations,
-  source annotations and a complete-instance checker. Check before
-  import and after evaluation. Required keys test presence. Defaults,
-  `readOnly` and email format remain annotations.
-- The [keyword matrix](./packages/json-schema/README.md#keyword-matrix)
-  defines exact numeric comparisons, Unicode lengths, bounded patterns
-  and the `x-welltaut` extension. Unsupported keywords and over-budget
-  inputs stop with one diagnostic and a JSON Pointer.
-
-### Staged validation and preview isolation
-
-- Use [`WtValidation.withPreview`](./API.md#staged-validation) to check
-  hypothetical edits, rows, metadata and visible drafts. Visible async
-  registrations appear in `unverifiedPaths` and block readiness.
-- The owner's typed query requires committed state. Use the validation
-  view for staged results.
-- Breaking change under [M5](./docs/MIGRATION-0.3.md#m5-keep-previews-read-only).
-  Persistent writes during a preview now fail with `previewMutation`.
-  Move plugin validator registration to setup or a real transaction.
-
-### Scoped validation preview
-
-- Check fields, object prefixes, collections and stable row keys together
-  with [`ValidationQuery`](./API.md#scoped-validation-in-the-03-preview).
-  Overlapping scopes report each declaration once in presentation order.
-- Scoped readiness requires current async evidence. A bulk value edit can
-  leave affected validators for their first read. Existing exact-path
-  arrays and unscoped summaries retain their behavior.
-
-### Bounded pattern preview
-
-- `MATCH` now shares a bounded pattern language with `checkPattern` and
-  `testPattern` in both Core package names. Overlapping repetitions such
-  as `a*a+` can match. Lookaround, named groups and lazy quantifiers fail.
-- Invalid literals fail compilation or `PatchMetadata` even in dead branches
-  and dormant templates. Handle `EvalError.patternProblem` on dynamic
-  failures. Lint reports `PATTERN_INVALID` or `PATTERN_LIMIT`.
-- Check [the syntax and limits](./API.md#bounded-patterns) and
-  [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns). Inputs may
-  contain up to 16,384 UTF-16 units. Each invocation has a 1,048,576 unit
-  work budget and 128 KiB of transient typed array workspace. Bound total
-  rule evaluations, rows and requests separately.
-
-### Structured data preview
-
-- Project committed values as frozen domain JSON with `toStructuredData`.
-  Use `includeComputed: false` to omit calculated fields. Included errors
-  fail the read. Collections follow display order. Shared arrays export as
-  independent frozen copies.
-- Use `importStructuredData` to replace or patch inputs atomically. Both modes
-  replace supplied lists with fresh identities. Decimal inputs require text or
-  null. Use V2 snapshots to preserve keys and sparse slots.
-- Observe `ChangeSet.presenceChangedPaths` for empty objects and collections.
-  Presence-only commits reach history and both adapters. See the
-  [migration guide](./docs/MIGRATION-0.3.md#domain-documents).
-
-### Collection ordering preview
-
-- Move stable row keys with `CommandType.MoveItem` or `moveItemByKey`.
-  Read immutable `getPresentationRows` snapshots and watch `orderChangedPaths`.
-  Existing numeric slots, wildcard order and adapter row helpers keep their meaning.
-- Opt in to `$position` and ancestor ranks in calculations, visibility and
-  validation. Undo and redo preserve display order and row identity.
-- Bulk `PatchMetadata` edits check changed position expressions and affected
-  readers without repeating full schema analysis for each field.
-- `exportState()` writes V2 with order and container presence. Readers still
-  accept V1. V2 leaves missing inputs absent by default. Update exhaustive
-  command maps, preview mocks, snapshot types and readers before rolling out
-  writers. See the [0.3 migration guide](./docs/MIGRATION-0.3.md).
+- Limit bare-engine metadata notifications to affected fields, including
+  silent schema changes in a batch. Keep live validation reads separate
+  from React's frozen store snapshots so an older snapshot cannot pick up
+  a later commit's results.
+- Keep incremental move undo and redo from clearing unrelated drafts and pending
+  async validations, and restore `schemaRevision`, pattern cache frames, and
+  derivation state before invoking rollback observers.
+- Keep presentation-order collection selectors in React and Angular safe before
+  compilation, after removing a parent row owning a nested collection, and after
+  recompiling without the collection.
+- Keep batched `setDraft` edits from triggering false editor resets or committing
+  onto fields hidden before commit, propagate `previewMutation` from validation
+  expression functions, and validate uncompiled or emitting `WtValidation.withPreview`
+  calls before snapshotting commands.
+- Reject non-boolean compound member/index predicates and chained or in-iterator
+  `$item.index` reads in `@welltaut/json-schema`, accept primitive boolean array
+  indexing such as `flags[0]`, preserve template pointers on concrete-index
+  cycles, and analyze unused definitions that reference reachable definitions.
+- Reject unmaterialized template object containers on partial flat rows in V2
+  snapshots, guard `renamePath` and `ensureDefault` against `presentContainers`
+  collisions, preserve `PositionDeclarations` order across `RemoveItem` rollback,
+  and keep React `<Activity>` restoration `changeSet` as `null`.
 
 ## [0.2.0] - 2026-12-17
 
@@ -5703,6 +5835,7 @@ pnpm run check
 ## Layout
 
 - `packages/core`: engine, parser, dependency graph, schema transform, validation, history, and migrations.
+- `packages/json-schema`: closed JSON Schema compiler and bounded instance checker.
 - `packages/welltaut`: unscoped convenience package re-exporting `@welltaut/core`.
 - `packages/angular` and `packages/react`: thin framework adapters.
 - `apps/`: Angular and React invoice demos plus the Cloudflare Workers rules API.
@@ -5751,7 +5884,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-The supported stable version is `0.2.0`.
+The supported stable version is `0.2.0`. The development prerelease is `0.3.0-alpha.1`.
 We release fixes in a new version and record them in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
@@ -5805,7 +5938,7 @@ independent engine evaluations or the cost of a renderer.
 
 ## Bounded patterns
 
-The unreleased 0.3 matcher implements the [pattern grammar](./API.md#bounded-patterns)
+The `0.3.0-alpha.1` matcher implements the [pattern grammar](./API.md#bounded-patterns)
 with an iterative Thompson machine. It never gives input patterns to a
 native regex engine. Literal patterns are checked at compile, patch, lint
 and schema restore time, even inside dead branches and empty templates.

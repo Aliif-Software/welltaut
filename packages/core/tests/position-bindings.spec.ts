@@ -431,4 +431,56 @@ describe('incremental position declaration checks', () => {
     expect(engine.explain(declaration.path).value).toBe(1);
     expect(() => engine.dispatch(reader)).toThrowError(collision);
   });
+
+  it('rejects malformed parent position aliases in PatchMetadata and preserves reader order across RemoveItem preview', () => {
+    const engine = new WtEngine();
+    engine.compile(
+      {
+        root: { value: 1 },
+        items: {
+          collection: {
+            itemSchema: {
+              a: { value: 0 },
+            },
+          },
+        },
+      },
+      { positionBindings: true },
+    );
+    engine.appendItem('items');
+    engine.appendItem('items');
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'items[0].a',
+      payload: { rule: '$position' },
+    });
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'items[1].a',
+      payload: { rule: '$position' },
+    });
+    for (const rule of ['$parent0.foo.position', '$parent1.foo.position', '$parent.foo.position']) {
+      expect(() =>
+        engine.dispatch({
+          type: CommandType.PatchMetadata,
+          path: 'root',
+          payload: { rule },
+        }),
+      ).toThrow(ErrorCode.CompileUndefinedIdentifier);
+    }
+
+    const collide = {
+      type: CommandType.PatchMetadata,
+      path: '$position',
+      payload: { value: 1 },
+    } as const;
+    const expected = expect.objectContaining({
+      code: ErrorCode.CompileInvalidMetadata,
+      details: expect.objectContaining({ reason: 'positionCollision', path: 'items[0].a' }),
+    });
+    expect(() => engine.dispatch(collide)).toThrowError(expected);
+    engine.preview([{ type: CommandType.RemoveItem, path: 'items', index: 0 }]);
+    expect(() => engine.dispatch(collide)).toThrowError(expected);
+    engine.destroy();
+  });
 });

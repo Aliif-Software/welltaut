@@ -175,7 +175,8 @@ function assertUnused(state: ExportedEngineState, path: string): void {
     state.version === StateVersion.Ordered &&
     (Object.hasOwn(state.values, path) ||
       Object.hasOwn(state.errors, path) ||
-      Object.hasOwn(state.rowKeys, path))
+      Object.hasOwn(state.rowKeys, path) ||
+      state.presentContainers.includes(path))
   )
     conflict(path);
 }
@@ -245,7 +246,13 @@ export function migrateLegacyDecimalState(
   for (const record of [next.errors, next.rowKeys]) {
     if (!record) continue;
     for (const path of Object.keys(record)) {
-      if (!snapshotRowSegments(schema, path)) delete record[path];
+      if (!snapshotRowSegments(schema, path)) {
+        delete record[path];
+        if (record === next.rowKeys && next.version === StateVersion.Ordered) {
+          delete next.order[path];
+          next.presentContainers = next.presentContainers.filter((container) => container !== path);
+        }
+      }
     }
   }
   for (const [path, value] of Object.entries(next.values)) {

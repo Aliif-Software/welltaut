@@ -1,11 +1,13 @@
-import type {
-  ChangeSet,
-  CollectionRowEntry,
-  WtEngine,
-  WtValidation,
-  EngineValue,
-  FieldSlice,
-  ValidationResult,
+import {
+  ErrorCode,
+  WtProtocolError,
+  type ChangeSet,
+  type CollectionRowEntry,
+  type WtEngine,
+  type WtValidation,
+  type EngineValue,
+  type FieldSlice,
+  type ValidationResult,
 } from '@welltaut/core';
 import {
   getAdapterSnapshot,
@@ -18,7 +20,6 @@ import {
 export interface EngineStoreSnapshot {
   readonly version: number;
   readonly changeSet: ChangeSet | null;
-  readonly validations: readonly ValidationResult[];
 }
 
 export interface WtCollectionRow {
@@ -30,13 +31,20 @@ export interface WtCollectionRow {
 const EMPTY_STORE_SNAPSHOT: EngineStoreSnapshot = Object.freeze({
   version: 0,
   changeSet: null,
-  validations: Object.freeze([]),
 });
+const EMPTY_VALIDATIONS: readonly ValidationResult[] = Object.freeze([]);
+const EMPTY_COLLECTION_ROWS: readonly WtCollectionRow[] = Object.freeze([]);
+
+interface StoreEntry {
+  readonly clocks: AdapterSnapshot;
+  readonly store: EngineStoreSnapshot;
+  validations?: readonly ValidationResult[];
+}
 
 interface EngineStore {
   readonly validation: WtValidation;
   changeSet: ChangeSet | null;
-  snapshot?: { readonly clocks: AdapterSnapshot; readonly store: EngineStoreSnapshot };
+  snapshot?: StoreEntry;
 }
 
 const stores = new WeakMap<WtEngine, EngineStore>();
@@ -46,7 +54,7 @@ const numericEditResets = new WeakMap<
   { allResetRevision: number; readonly byPath: Map<string, number> }
 >();
 
-type Subscriptions = Map<string, Set<() => void>>;
+type Subscriptions = Map<string, Map<() => void, number>>;
 interface FieldSubscriptionHub {
   readonly byPath: Subscriptions;
   readonly collections: Subscriptions;
@@ -68,6 +76,13 @@ export function registerEngineValidation(engine: WtEngine, validation: WtValidat
     },
     validation,
   );
+}
+
+export function clearEngineChangeSet(engine: WtEngine): void {
+  const store = stores.get(engine);
+  if (!store) return;
+  store.changeSet = null;
+  delete store.snapshot;
 }
 
 function recordEditorReset(
@@ -220,7 +235,7 @@ export function getEngineSnapshot(engine: WtEngine): number {
 function notifyPaths(subscriptions: Subscriptions, paths: readonly string[] | undefined): void {
   for (const key of paths ?? Array.from(subscriptions.keys())) {
     const listeners = subscriptions.get(key);
-    if (listeners) for (const listener of Array.from(listeners)) listener();
+    if (listeners) for (const listener of Array.from(listeners.keys())) listener();
   }
 }
 
@@ -269,12 +284,19 @@ function subscribePath(
     fieldSubscriptionHubs.set(owner, hub);
   }
   const subscriptions = collection ? hub.collections : hub.byPath;
-  const listeners = subscriptions.get(path) ?? new Set<() => void>();
-  if (listeners.has(onStoreChange)) return () => {};
-  listeners.add(onStoreChange);
+  const listeners = subscriptions.get(path) ?? new Map<() => void, number>();
+  listeners.set(onStoreChange, (listeners.get(onStoreChange) ?? 0) + 1);
   subscriptions.set(path, listeners);
+  let active = true;
   return () => {
-    if (!listeners.delete(onStoreChange)) return;
+    if (!active) return;
+    active = false;
+    const remaining = (listeners.get(onStoreChange) ?? 0) - 1;
+    if (remaining > 0) {
+      listeners.set(onStoreChange, remaining);
+      return;
+    }
+    listeners.delete(onStoreChange);
     if (!listeners.size) subscriptions.delete(path);
     if (!hub.byPath.size && !hub.collections.size) {
       hub.stop();
@@ -283,24 +305,27 @@ function subscribePath(
   };
 }
 
+function currentEntry(engine: WtEngine, owner: EngineStore): StoreEntry {
+  const clocks = getAdapterSnapshot(engine, owner.validation);
+  if (owner.snapshot?.clocks === clocks) return owner.snapshot;
+  const store = Object.freeze({ version: clocks.version, changeSet: owner.changeSet });
+  return (owner.snapshot = { clocks, store });
+}
+
 export function getEngineStoreSnapshot(engine: WtEngine): EngineStoreSnapshot {
   const owner = stores.get(engine);
-  if (!owner) return EMPTY_STORE_SNAPSHOT;
-  const clocks = getAdapterSnapshot(engine, owner.validation);
-  if (owner.snapshot?.clocks === clocks) return owner.snapshot.store;
-  let results: readonly ValidationResult[] | undefined;
-  const store: EngineStoreSnapshot = Object.freeze({
-    version: clocks.version,
-    changeSet: owner.changeSet,
-    get validations() {
-      if (results) return results;
-      const current = owner.validation.getValidationResults();
-      if (!engine.isInTransaction()) results = current;
-      return current;
-    },
-  });
-  owner.snapshot = { clocks, store };
-  return store;
+  return owner ? currentEntry(engine, owner).store : EMPTY_STORE_SNAPSHOT;
+}
+
+// Keep live reads on the current owner. A retained React snapshot has no lazy getters.
+export function getCurrentValidations(engine: WtEngine): readonly ValidationResult[] {
+  const owner = stores.get(engine);
+  if (!owner) return EMPTY_VALIDATIONS;
+  const entry = currentEntry(engine, owner);
+  if (entry.validations) return entry.validations;
+  const results = owner.validation.getValidationResults();
+  if (!engine.isInTransaction()) entry.validations = results;
+  return results;
 }
 
 export function getLastEngineChangeSet(engine: WtEngine): ChangeSet | null {
@@ -326,9 +351,23 @@ export function getCachedCollectionRows(
 ): readonly WtCollectionRow[] {
   const ordered = order === 'presentation';
   const collectionRowSnapshots = ordered ? presentation : numeric;
-  const coreRows = ordered
-    ? engine.getPresentationRows(collectionPath)
-    : engine.getCollectionRows(collectionPath);
+  let coreRows: readonly CollectionRowEntry[];
+  if (ordered) {
+    if (!engine.isCompiled()) return EMPTY_COLLECTION_ROWS;
+    try {
+      coreRows = engine.getPresentationRows(collectionPath);
+    } catch (error) {
+      if (
+        error instanceof WtProtocolError &&
+        error.code === ErrorCode.InvalidCommand &&
+        error.details?.reason === 'collection'
+      )
+        return EMPTY_COLLECTION_ROWS;
+      throw error;
+    }
+  } else {
+    coreRows = engine.getCollectionRows(collectionPath);
+  }
   let byPath = collectionRowSnapshots.get(engine);
   if (!byPath) {
     byPath = new Map();

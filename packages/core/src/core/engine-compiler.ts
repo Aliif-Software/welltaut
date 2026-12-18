@@ -270,11 +270,7 @@ export class EngineCompiler {
       }
     }
 
-    if (this.model.compiled && this.tx.inPreview) {
-      // Preview compiles bypass observers. Mirror the editor reset on the active frame.
-      const frame = this.tx.frameManager.currentFrame();
-      if (frame) (frame.previewCompiled ??= new Set()).add(path);
-    } else if (this.model.compiled) {
+    if (this.model.compiled) {
       this.notifyLifecycleObservers((observer) => observer.onFieldCompiled?.(path, field));
     }
     return compiled;
@@ -287,6 +283,7 @@ export class EngineCompiler {
     this.model.removeField(path, true);
     this.model.visibilityStore.updateIndexes(path, undefined);
     this.compileField(path, field, false);
+    this.tx.frameManager.markPatched(path);
     const normalizedWildcard = toConcreteWildcardKey(path);
     if (normalizedWildcard !== undefined) {
       dependencyGraph.addWildcardEdge(normalizedWildcard, path);
@@ -465,7 +462,7 @@ export class EngineCompiler {
     }
     for (const entry of op.removedEntries) {
       const field = compiledFields.get(entry.path);
-      if (field) this.model.indexField(field);
+      if (field) this.model.indexField(field, undefined, entry.positionOrder);
       this.model.rowRegistry.trackField(entry.path, schema);
       const wildcardPath = normalizeToWildcard(entry.path);
       dependencyGraph.addWildcardEdge(wildcardPath, entry.path);
@@ -587,6 +584,7 @@ export class EngineCompiler {
         path: itemPath,
         field: cloneField(existingField),
         compiled: existingCompiled ? cloneCompiledField(existingCompiled) : undefined,
+        positionOrder: this.model.positionOrderOf(itemPath),
       });
     }
 

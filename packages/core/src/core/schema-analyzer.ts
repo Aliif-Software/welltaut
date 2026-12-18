@@ -51,7 +51,7 @@ const PARENT_DEPENDENCY = /^\$parent([2-9]|[1-9]\d+)?\.(.+)$/;
 const POSITION = '$position';
 const POSITION_ALIAS = /^\$parent(\d*)\.position$/;
 
-function positionLevel(dep: string): number | undefined {
+export function positionLevel(dep: string): number | undefined {
   if (dep === POSITION) return 0;
   if (dep === '$item.position') return -1;
   const match = POSITION_ALIAS.exec(dep);
@@ -195,7 +195,7 @@ export function indexedDependencySource(
   schema: Readonly<WtSchema>,
 ): string | undefined {
   const bracket = path.indexOf('[');
-  if (bracket < 0 || path.includes('[*]') || Object.hasOwn(schema, path)) return undefined;
+  if (bracket < 0 || path.includes(ROW_WILDCARD) || Object.hasOwn(schema, path)) return undefined;
   return indexedArrayBase(path) ?? path.slice(0, bracket);
 }
 
@@ -559,6 +559,10 @@ export class PositionDeclarations {
     this.byTarget.clear();
   }
 
+  orderOf(path: string): number | undefined {
+    return this.byDeclaration.get(path)?.order;
+  }
+
   remove(path: string, replacing: boolean): void {
     const declaration = this.byDeclaration.get(path);
     if (!declaration) return;
@@ -610,14 +614,14 @@ export class PositionDeclarations {
     }
   }
 
-  index(field: CompiledField): void {
+  index(field: CompiledField, order?: number): void {
     const { path } = field;
     if (!field.field.collection && !path.includes('[')) return;
     // A field can become a reader long after it was declared. Keep the ordinal
     // even for empty fields so the first diagnostic matches schema traversal.
     let declaration = this.byDeclaration.get(path);
     if (!declaration) {
-      declaration = { order: this.nextOrder++ };
+      declaration = { order: order ?? this.nextOrder++ };
       this.byDeclaration.set(path, declaration);
     }
     // Live readers already have compiler bindings.
@@ -756,7 +760,7 @@ function resolveExpression(
     }
     const source =
       indexedDependencySource(resolved, schema) ??
-      (resolved.includes('[*]') && dep.includes('[*]') === false
+      (resolved.includes(ROW_WILDCARD) && dep.includes(ROW_WILDCARD) === false
         ? indexedArrayBase(resolved)
         : undefined);
     if (source !== undefined) expression.dependencies.push(source);
@@ -837,7 +841,7 @@ export function analyzeSchema(
   const fields = collectFields(schema, parser, report, registry);
   let declarations = schema;
   for (const [path, { field }] of fields) {
-    if (path.includes('[*]') === false) continue;
+    if (path.includes(ROW_WILDCARD) === false) continue;
     if (declarations === schema) declarations = { ...schema };
     declarations[path] = field;
   }

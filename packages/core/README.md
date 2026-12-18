@@ -2,15 +2,15 @@
 
 Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/LIMITATIONS.md)
 
-## Installation
+## Install the alpha prerelease
 
 ```bash
-pnpm add @welltaut/core
+pnpm add @welltaut/core@next
 ```
 
-Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.2.0/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/changelog/0.2.0.md#upgrading-from-01).
 
 Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
 
@@ -195,9 +195,9 @@ repetition are unsupported. Invalid literals fail compilation or patching
 even in unused branches. Inspect `error.patternProblem` on a dynamic
 failure. Bound total rule evaluations, rows and requests separately.
 
-## Collection ordering preview
+## Collection ordering
 
-On this development branch, `getPresentationRows('items')` returns an immutable
+`getPresentationRows('items')` returns an immutable
 display list. Use each entry's `key` with `moveItemByKey('items', key, 0)` to
 move it to the front. Its `index` still identifies the field path. Numeric
 `getCollectionRows` and wildcards keep their order. Watch `orderChangedPaths`
@@ -207,9 +207,9 @@ Use `{ positionBindings: true }` with both `compile` and `lintSchema` for
 `$position`, `$parent.position` and higher ancestors. Leave it off when
 `$parent.position` should continue to read an ordinary parent field.
 
-## Structured data preview
+## Structured data
 
-Use a compiled `WtEngine` to read or write domain JSON on this branch.
+Use a compiled `WtEngine` to read or write domain JSON.
 
 ```ts
 import { WtEngine, importStructuredData, toStructuredData } from '@welltaut/core';
@@ -246,7 +246,7 @@ Use V2 snapshots to preserve row identity, hidden inputs and sparse order.
 
 ## State Persistence and Migrations
 
-This preview writes V2 snapshots with numeric `rowKeys`, display `order` and
+`0.3.0-alpha.1` writes V2 snapshots with numeric `rowKeys`, display `order` and
 `presentContainers`. Upgrade V1 readers first. Preserve a separate V1 backup.
 When remapping a saved key, update both the row map and its order permutation.
 

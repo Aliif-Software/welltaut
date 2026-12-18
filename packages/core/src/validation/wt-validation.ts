@@ -452,7 +452,7 @@ export class WtValidation {
       },
       onPrecisionChanged: (paths) => {
         for (const path of paths) {
-          if (!path.includes('[*]')) {
+          if (!path.includes(ROW_WILDCARD)) {
             this.collectAffectedValidationPaths(path, this.pendingDirtyPaths);
             continue;
           }
@@ -910,10 +910,22 @@ export class WtValidation {
     if (typeof project !== 'function') {
       throw new WtProtocolError(ErrorCode.InvalidCommand, 'withPreview() requires a callback.');
     }
+    if (this.engine.isEmitting()) {
+      throw new WtProtocolError(
+        ErrorCode.ReentrantTransaction,
+        'Cannot call withPreview() while commit listeners are emitting.',
+      );
+    }
     if (this.engine.isInTransaction() || this.host.isInPreview?.()) {
       throw new WtProtocolError(
         ErrorCode.TransactionAlreadyActive,
         'Cannot call withPreview() while inside an active transaction.',
+      );
+    }
+    if (!this.engine.isCompiled()) {
+      throw new WtProtocolError(
+        ErrorCode.EngineNotCompiled,
+        'Engine has not been compiled yet. Call compile() first.',
       );
     }
     return this.engine.withPreview<Result>(previewCommands(commands), (view, changes) => {
@@ -1328,8 +1340,15 @@ export class WtValidation {
     const edits = this.stagedDrafts;
     this.stagedDrafts = undefined;
     if (edits) {
+      const schema = this.host.getReadonlySchema();
       for (const [path, next] of edits) {
-        if (draft?.kind === 'reset' && (!draft.paths || draft.paths.has(path))) {
+        if (
+          (draft?.kind === 'reset' && (!draft.paths || draft.paths.has(path))) ||
+          (next !== undefined &&
+            (!this.engine.isCompiled() ||
+              !Object.hasOwn(schema, path) ||
+              !this.engine.isFieldVisible(path)))
+        ) {
           edits.delete(path);
           continue;
         }
@@ -1339,21 +1358,15 @@ export class WtValidation {
       }
     }
     const legacyReset = draft;
+    const draftUpdated = Boolean(edits?.size);
     if (edits?.size) {
-      const [path] = edits.keys();
-      draft =
-        !draft && edits.size === 1 && path !== undefined
-          ? { kind: 'edit', path }
-          : {
-              ...draft,
-              kind: 'reset',
-              paths: new Set([
-                ...(draft?.kind === 'reset' ? (draft.paths ?? []) : []),
-                ...edits.keys(),
-              ]),
-            };
+      if (!draft && edits.size === 1) {
+        const [path] = edits.keys();
+        if (path !== undefined) draft = { kind: 'edit', path };
+      }
+      if (paths) paths = [...paths, ...edits.keys()];
     }
-    if (!status && !draft && !results) return;
+    if (!status && !draft && !results && !draftUpdated) return;
     if (status) this.statusRevision++;
     // Engine-reading custom validators do not have a static dependency list.
     if (results && paths && this.impureValidationPaths.size)
@@ -1361,6 +1374,7 @@ export class WtValidation {
     this.host.adapters.validation(this, {
       status,
       draft,
+      draftUpdated,
       paths,
       notify: () => {
         if (results) {
@@ -1702,7 +1716,7 @@ export class WtValidation {
 
     this.indexed.remove(tracked);
     for (const dependency of tracked) {
-      const wildcard = dependency.includes('[*]');
+      const wildcard = dependency.includes(ROW_WILDCARD);
       const index = wildcard ? this.validationWildcardReverseDeps : this.validationReverseDeps;
       const targets = index.get(dependency);
       if (targets?.delete(targetPath) && targets.size === 0) {
@@ -1874,6 +1888,8 @@ export class WtValidation {
     try {
       result = this.host.evaluateFieldExpression(rule.path, parseResult.node, rawDeps, value);
     } catch (error) {
+      if (error instanceof WtProtocolError && error.details?.reason === previewMutation)
+        throw error;
       safeLogError(
         this.host.getLogger(),
         `Validation rule "${rule.rule}" threw at path "${rule.path}":`,

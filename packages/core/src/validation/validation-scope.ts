@@ -80,8 +80,8 @@ class Selection {
     this.declarations.push({ path, field });
   }
 
-  private unavailable(kind: string, path: string, rowKey?: string): void {
-    const id = JSON.stringify([kind, path, rowKey]);
+  private unavailable(path: string, rowKey?: string): void {
+    const id = JSON.stringify([rowKey !== undefined, path, rowKey]);
     if (this.missing.has(id)) return;
     this.missing.add(id);
     this.declarations.push(rowKey === undefined ? { path } : { path, rowKey });
@@ -105,12 +105,12 @@ class Selection {
       const key = own(value, 'rowKey', offset);
       if (typeof key !== 'string' || !key.trim() || (node && !collection)) invalid(offset);
       const slot = this.index.rows.getConcreteIndex(path, key);
-      if (slot === undefined || !node) return this.unavailable(kind, path, key);
+      if (slot === undefined || !node) return this.unavailable(path, key);
       const row = node.rows?.get(slot);
       if (row) this.walk(path + '[' + slot + ']', row);
       return;
     }
-    if (!node) return this.unavailable(kind, path);
+    if (!node) return this.unavailable(path);
     if (kind === 'field') {
       if (!node.field) invalid(offset);
       this.add(path, node.field);

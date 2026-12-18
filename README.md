@@ -11,21 +11,22 @@ engine recalculates its subtotal and the invoice total. You can preview a
 different quantity without changing the saved order. Core has no runtime
 dependencies and parses expressions without `eval` or the `Function` constructor.
 
-[API reference](./API.md) | [Upgrading from 0.1](./docs/changelog/0.2.0.md#upgrading-from-01) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
+[API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
-## Ordering preview
+## Ordering in `0.3.0-alpha.1`
 
-This branch includes unreleased collection ordering. Move a stable row key
-with `moveItemByKey` and render `getPresentationRows`. Numeric field paths and
-wildcard order stay fixed. Enable `positionBindings` for rank-based rules.
-The preview writes V2 snapshots. Read the [0.3 migration guide](./docs/MIGRATION-0.3.md)
-before sharing data with a 0.2 client.
+The `0.3.0-alpha.1` alpha adds transactional collection ordering. Move a stable
+row key with `moveItemByKey` and render `getPresentationRows`. Numeric field
+paths and wildcard order stay fixed. Enable `positionBindings` for rank-based
+rules. This alpha writes V2 snapshots. Read the
+[0.3 migration guide](./docs/MIGRATION-0.3.md) before sharing data with a 0.2
+client.
 
-## Structured data preview
+## Structured data
 
 Exchange [domain JSON](./API.md#structured-domain-data) with a compiled engine
-on this development branch. A patch keeps omitted fields and replaces every
-collection it supplies.
+in `0.3.0-alpha.1`. A patch keeps omitted fields and replaces every collection
+it supplies.
 
 ```ts
 import { WtEngine, importStructuredData, toStructuredData } from '@welltaut/core';
@@ -71,10 +72,11 @@ constraints that a Core declaration alone cannot express.
 
 ## Quick Start (`@welltaut/core`)
 
-Install Core on its own or add the React or Angular adapter at the same version.
+To try the `0.3.0-alpha.1` alpha, install Core with the `next` tag. Use the same
+tag for `@welltaut/json-schema`, `@welltaut/react`, or `@welltaut/angular`.
 
 ```bash
-npm install @welltaut/core
+npm install @welltaut/core@next
 ```
 
 This quote starts with two units at 19.95 each. Preview a larger order,
@@ -170,7 +172,10 @@ engine.exportState().values.total; // '0.3'
 
 ## Benchmarks and Scale
 
-- Keeps single-field updates proportional to affected nodes rather than total schema size through incremental reverse-edge tracking, indexed visibility (`HiddenValueBehavior.Omit` and `Reset`), scoped dependency evaluation, and two-tier transaction savepoints.
+- A single-field edit reevaluates affected rules. Collection aggregates such
+  as `SUM`, `COUNT` and `AVG` scan their contributing rows on each unbatched
+  edit that affects them. Group edits in `batch()` or `execute()` and read the
+  total after commit to share one evaluation.
 - Run `pnpm run benchmark:report` to measure edits on graphs up to 50,000 fields,
   compare 4,000 price updates with and without a sum, and measure appends and
   state imports at 4,000 and 16,000 rows.
@@ -236,8 +241,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The four `0.2.0` packages use the `latest` npm tag. Before importing saved data
-  from 0.1, follow the [upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01).
+- The five [`0.3.0-alpha.1` prerelease](./docs/changelog/0.3.0-alpha.1.md) packages use the `next` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 
