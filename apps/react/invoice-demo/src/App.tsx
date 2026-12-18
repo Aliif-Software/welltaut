@@ -56,21 +56,39 @@ export function App() {
                 to="/"
                 end
                 data-cy="view-demo"
-                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                className={({ isActive }) =>
+                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
+                    isActive
+                      ? 'border-brand text-foreground'
+                      : 'border-transparent text-muted hover:text-foreground'
+                  }`
+                }
               >
                 Demo
               </NavLink>
               <NavLink
                 to="/playground"
                 data-cy="view-playground"
-                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                className={({ isActive }) =>
+                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
+                    isActive
+                      ? 'border-brand text-foreground'
+                      : 'border-transparent text-muted hover:text-foreground'
+                  }`
+                }
               >
                 Playground
               </NavLink>
               <NavLink
                 to="/docs"
                 data-cy="view-docs"
-                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                className={({ isActive }) =>
+                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
+                    isActive
+                      ? 'border-brand text-foreground'
+                      : 'border-transparent text-muted hover:text-foreground'
+                  }`
+                }
               >
                 Docs
               </NavLink>

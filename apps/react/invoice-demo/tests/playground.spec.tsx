@@ -10,6 +10,7 @@ import {
 import { compileJsonSchema } from '@welltaut/json-schema';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { createInvoiceSchema } from '../../../shared/invoice-schema';
 import {
   PresetId,
   SHARE_MAX_COMPRESSED_BYTES,
@@ -216,6 +217,21 @@ describe('PlaygroundWorkspace integration', () => {
     );
   });
 
+  it('reorders collection rows in presentation order when clicking Up and Down', () => {
+    render(<PlaygroundWorkspace initialPresetId={PresetId.DecimalInvoice} />);
+
+    const getDescriptions = () =>
+      screen.getAllByLabelText(/^Description/).map((input) => (input as HTMLInputElement).value);
+
+    expect(getDescriptions()).toEqual(['Decimal dime item', 'Decimal twenty-cent item']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move row 1 down' }));
+    expect(getDescriptions()).toEqual(['Decimal twenty-cent item', 'Decimal dime item']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move row 2 up' }));
+    expect(getDescriptions()).toEqual(['Decimal dime item', 'Decimal twenty-cent item']);
+  });
+
   it('displays separate JSON Schema check() and WtValidation panels', () => {
     render(<PlaygroundWorkspace initialPresetId={PresetId.BoundedMatch} />);
 
@@ -243,6 +259,64 @@ describe('PlaygroundWorkspace integration', () => {
     fireEvent.click(screen.getByTestId('preview-apply'));
     expect(screen.getByTestId('preview-apply')).toHaveProperty('disabled', true);
     expect(screen.getByText(/Order estimate exceeds billing budget/)).toBeTruthy();
+  });
+
+  it('round-trips the full native invoiceSchema payload without stream deadlock', async () => {
+    const schema = createInvoiceSchema('2026-01-15');
+    const encoded = await encodeSharePayload({
+      v: SHARE_PAYLOAD_VERSION,
+      mode: ShareMode.Inputs,
+      schemaFormat: SchemaFormat.WellTaut,
+      preset: PresetId.NativeInvoice,
+      schema: schema as unknown as Record<string, unknown>,
+      data: {
+        customerName: 'Acme Corporation',
+        customerEmail: 'billing@acme.com',
+        invoiceDate: '2026-01-15',
+        discountRate: '0',
+        taxExempt: false,
+        taxRate: '0.08',
+        notes: 'Test note',
+        items: [{ description: 'Web Dev', quantity: 10, unitPrice: '150' }],
+      },
+    });
+    expect(encoded.ok).toBe(true);
+    if (!encoded.ok) return;
+
+    const decoded = await decodeShareHash(encoded.hash);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(decoded.payload.schemaFormat).toBe(SchemaFormat.WellTaut);
+  });
+
+  it('round-trips a 24-row table using columnar compaction', async () => {
+    const preset = getPresetById(PresetId.DecimalInvoice);
+    const items = Array.from({ length: 24 }, (_, idx) => ({
+      description: `Line item #${idx + 1}`,
+      unitPrice: String((idx + 1) * 10),
+      qty: (idx % 5) + 1,
+    }));
+    const data = {
+      invoiceNumber: 'INV-BULK-24',
+      taxRate: '0.08',
+      discount: '0',
+      items,
+    };
+    const encoded = await encodeSharePayload({
+      v: SHARE_PAYLOAD_VERSION,
+      mode: ShareMode.Inputs,
+      schemaFormat: SchemaFormat.JsonSchema,
+      preset: preset.id,
+      schema: preset.schema,
+      data,
+    });
+    expect(encoded.ok).toBe(true);
+    if (!encoded.ok) return;
+
+    const decoded = await decodeShareHash(encoded.hash);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok || decoded.payload.mode !== ShareMode.Inputs) return;
+    expect(decoded.payload.data).toEqual(data);
   });
 
   it('round-trips inputs mode payload with welltaut schemaFormat', async () => {

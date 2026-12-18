@@ -33,6 +33,7 @@ import type { FinalizedInvoice } from './invoice.models';
                 <th class="px-4 py-2.5 text-right text-xs font-semibold text-muted">Subtotal</th>
                 <th class="px-4 py-2.5 text-right text-xs font-semibold text-muted">Total</th>
                 <th class="px-4 py-2.5 text-right text-xs font-semibold text-muted">Finalized</th>
+                <th class="px-4 py-2.5 text-right text-xs font-semibold text-muted">Actions</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-line">
@@ -51,6 +52,15 @@ import type { FinalizedInvoice } from './invoice.models';
                   </td>
                   <td class="px-4 py-3 text-right text-xs text-muted">
                     {{ invoice.finalizedAt | date: 'short' }}
+                  </td>
+                  <td class="px-4 py-3 text-right">
+                    <button
+                      type="button"
+                      (click)="duplicate.emit(invoice)"
+                      class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors"
+                    >
+                      Duplicate
+                    </button>
                   </td>
                 </tr>
               }
@@ -114,4 +124,5 @@ export class InvoiceHistoryTableComponent {
   readonly previous = output<void>();
   readonly next = output<void>();
   readonly newInvoice = output<void>();
+  readonly duplicate = output<FinalizedInvoice>();
 }

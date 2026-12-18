@@ -10,6 +10,7 @@ export interface FinalizedInvoice {
   taxAmount: string;
   total: string;
   finalizedAt: Date;
+  draft: Record<string, unknown>;
 }
 
-export type InvoiceSummary = Omit<FinalizedInvoice, 'id' | 'finalizedAt'>;
+export type InvoiceSummary = Omit<FinalizedInvoice, 'id' | 'finalizedAt' | 'draft'>;

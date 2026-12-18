@@ -60,9 +60,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
           <fieldset class="rounded border border-line bg-page p-3 space-y-2">
             <legend class="px-1.5 text-xs font-semibold text-foreground">
               {{ entry.label }}
-              <span class="ml-2 font-mono text-[11px] font-normal text-muted">{{
-                entry.path
-              }}</span>
+              <span class="ml-2 font-mono text-xs font-normal text-muted">{{ entry.path }}</span>
             </legend>
             <app-playground-form-renderer
               [schema]="entry.node"
@@ -76,7 +74,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
             <div class="flex items-center justify-between gap-2">
               <div>
                 <h3 class="text-xs font-semibold text-foreground">{{ entry.label }}</h3>
-                <p class="text-[11px] font-mono text-muted">
+                <p class="text-xs font-mono text-muted">
                   {{ entry.path }} · {{ getRows(entry.path).length }}
                   {{ getRows(entry.path).length === 1 ? 'row' : 'rows' }}
                 </p>
@@ -98,16 +96,14 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                 No items. Click Add row to insert one.
               </p>
             } @else {
-              <div class="space-y-2">
+              <div class="space-y-3">
                 @for (row of getRows(entry.path); track row.key; let pos = $index) {
                   <div
                     [attr.data-testid]="'row-' + entry.path + '-' + row.key"
-                    class="rounded border border-line bg-surface p-3 space-y-2"
+                    class="rounded border border-line bg-surface p-4 space-y-3"
                   >
-                    <div
-                      class="flex items-center justify-between gap-2 border-b border-line pb-1.5"
-                    >
-                      <span class="text-[11px] font-mono text-muted">
+                    <div class="flex items-center justify-between gap-2 border-b border-line pb-2">
+                      <span class="text-xs font-mono text-muted">
                         #{{ pos + 1 }} · key:{{ row.key }} · idx:{{ row.index }}
                       </span>
                       <div class="flex items-center gap-1">
@@ -116,7 +112,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                           [disabled]="pos === 0"
                           [attr.aria-label]="'Move row ' + (pos + 1) + ' up'"
                           (click)="moveRow(entry.path, row.key, pos - 1)"
-                          class="cursor-pointer rounded border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
+                          class="cursor-pointer rounded border border-line bg-surface px-2 py-0.5 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           Up
                         </button>
@@ -125,7 +121,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                           [disabled]="pos === getRows(entry.path).length - 1"
                           [attr.aria-label]="'Move row ' + (pos + 1) + ' down'"
                           (click)="moveRow(entry.path, row.key, pos + 1)"
-                          class="cursor-pointer rounded border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
+                          class="cursor-pointer rounded border border-line bg-surface px-2 py-0.5 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           Down
                         </button>
@@ -133,20 +129,20 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                           type="button"
                           [attr.aria-label]="'Remove row ' + (pos + 1)"
                           (click)="removeRow(entry.path, row.key)"
-                          class="cursor-pointer rounded border border-danger bg-surface px-2 py-0.5 text-[11px] font-medium text-danger hover:bg-danger-soft"
+                          class="cursor-pointer rounded border border-danger bg-surface px-2 py-0.5 text-xs font-medium text-danger hover:bg-danger-soft"
                         >
                           Remove
                         </button>
                       </div>
                     </div>
 
-                    <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div class="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
                       @for (
                         itemEntry of getItemEntries(entry.node, entry.path, row.key);
                         track itemEntry.path
                       ) {
                         @if (isVisible(itemEntry.path)) {
-                          <div class="space-y-1">
+                          <div class="min-w-0 space-y-1">
                             <div class="flex items-center justify-between gap-2">
                               <label
                                 [attr.for]="'pg-' + itemEntry.path"
@@ -160,7 +156,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                               <button
                                 type="button"
                                 (click)="inspectPath.emit(itemEntry.path)"
-                                class="cursor-pointer rounded border border-line bg-page px-1.5 py-0.5 text-[11px] font-mono text-foreground hover:border-brand hover:bg-brand-soft hover:text-brand transition-colors"
+                                class="cursor-pointer rounded border border-line bg-page px-1.5 py-0.5 text-xs font-mono text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
                               >
                                 {{
                                   itemEntry.isComputed
@@ -174,10 +170,9 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                             @if (itemEntry.isComputed) {
                               <output
                                 [attr.id]="'pg-' + itemEntry.path"
-                                class="block w-full rounded border border-line bg-page px-2.5 py-1.5 font-mono text-xs text-foreground"
+                                class="block min-h-8 w-full rounded border border-dashed border-line bg-transparent px-2.5 py-1.5 font-mono text-xs text-foreground cursor-default"
+                                >{{ getDisplayValue(itemEntry.path) }}</output
                               >
-                                {{ getDisplayValue(itemEntry.path) }}
-                              </output>
                             } @else if (itemEntry.primaryType === 'boolean') {
                               <input
                                 type="checkbox"
@@ -197,7 +192,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                               />
                             }
                             @if (getFieldError(itemEntry.path); as err) {
-                              <p class="text-[11px] text-danger">{{ err }}</p>
+                              <p class="break-words text-xs text-danger">{{ err }}</p>
                             }
                           </div>
                         }
@@ -209,7 +204,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
             }
           </div>
         } @else if (isVisible(entry.path)) {
-          <div class="space-y-1">
+          <div class="min-w-0 space-y-1">
             <div class="flex items-center justify-between gap-2">
               <label [attr.for]="'pg-' + entry.path" class="text-xs font-medium text-foreground">
                 {{ entry.label }}
@@ -220,7 +215,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
               <button
                 type="button"
                 (click)="inspectPath.emit(entry.path)"
-                class="cursor-pointer rounded border border-line bg-page px-1.5 py-0.5 text-[11px] font-mono text-foreground hover:border-brand hover:bg-brand-soft hover:text-brand transition-colors"
+                class="cursor-pointer rounded border border-line bg-page px-1.5 py-0.5 text-xs font-mono text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
                 [title]="'Inspect explain(' + entry.path + ')'"
               >
                 {{ entry.isComputed ? 'rule' : entry.isDecimal ? 'decimal' : 'field' }} ·
@@ -231,10 +226,9 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
             @if (entry.isComputed) {
               <output
                 [attr.id]="'pg-' + entry.path"
-                class="block w-full rounded border border-line bg-page px-2.5 py-1.5 font-mono text-xs text-foreground"
+                class="block min-h-8 w-full rounded border border-dashed border-line bg-transparent px-2.5 py-1.5 font-mono text-xs text-foreground cursor-default"
+                >{{ getDisplayValue(entry.path) }}</output
               >
-                {{ getDisplayValue(entry.path) }}
-              </output>
             } @else if (entry.primaryType === 'boolean') {
               <div class="flex items-center gap-2">
                 <input
@@ -245,7 +239,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                   class="h-4 w-4 rounded border-line accent-brand"
                 />
                 @if (entry.hint) {
-                  <span class="text-[11px] text-muted">{{ entry.hint }}</span>
+                  <span class="text-xs text-muted">{{ entry.hint }}</span>
                 }
               </div>
             } @else if (entry.enumOptions.length > 0) {
@@ -268,10 +262,10 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
             }
 
             @if (entry.hint && entry.primaryType !== 'boolean') {
-              <p class="text-[11px] text-muted">{{ entry.hint }}</p>
+              <p class="text-xs text-muted">{{ entry.hint }}</p>
             }
             @if (getFieldError(entry.path); as err) {
-              <p class="text-[11px] text-danger">{{ err }}</p>
+              <p class="break-words text-xs text-danger">{{ err }}</p>
             }
           </div>
         }
@@ -328,7 +322,7 @@ export class PlaygroundFormRendererComponent {
   getRows(collectionPath: string): readonly { key: string; index: number }[] {
     this.engineService.version();
     if (!this.engineService.engine.isCompiled()) return [];
-    return this.engineService.engine.getCollectionRows(collectionPath);
+    return this.engineService.engine.getPresentationRows(collectionPath);
   }
 
   getItemEntries(

@@ -197,8 +197,9 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
 
   const applyDecodedPayload = useCallback(
     (payload: SharePayload) => {
+      const resolvedSchema = payload.schema ?? getPresetById(payload.preset).schema;
       const nextFormat = payload.schemaFormat ?? SchemaFormat.JsonSchema;
-      const nextCompile = compileAnySchema(payload.schema, nextFormat);
+      const nextCompile = compileAnySchema(resolvedSchema, nextFormat);
       if (!nextCompile.ok) {
         setCompileIssues(nextCompile.issues);
         setShareStatus({
@@ -210,7 +211,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
       const nextCompiledState = nextCompile.state;
       setSchemaFormat(nextFormat);
       setPresetId(payload.preset ?? presetId);
-      setSchemaText(formatJson(payload.schema));
+      setSchemaText(formatJson(resolvedSchema));
       setSchemaParseError(null);
       setCompileIssues([]);
       setCompiledState(nextCompiledState);
@@ -514,13 +515,13 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-base font-semibold text-foreground">WellTaut Playground</h1>
-            <span className="rounded border border-brand bg-brand-soft px-2 py-0.5 font-mono text-[11px] font-medium text-brand">
+            <span className="rounded border border-brand bg-brand-soft px-2 py-0.5 font-mono text-xs font-medium text-foreground">
               {PLAYGROUND_VERSION_LABEL}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-[11px]">
+            <div className="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-xs">
               <button
                 type="button"
                 data-testid="format-json-schema"
@@ -561,7 +562,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
               className="min-w-[210px]"
             />
 
-            <div className="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-[11px]">
+            <div className="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-xs">
               <button
                 type="button"
                 data-testid="share-mode-inputs"
@@ -642,7 +643,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
             className={`flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2 text-xs ${
               shareStatus.kind === 'error'
                 ? 'border-danger bg-danger-soft text-danger'
-                : 'border-ok bg-ok-soft text-ok'
+                : 'border-line border-l-4 border-l-brand bg-surface text-foreground font-medium'
             }`}
           >
             <span>{shareStatus.message}</span>
@@ -650,7 +651,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
               <button
                 type="button"
                 onClick={handleDownloadJson}
-                className="rounded border border-danger bg-surface px-2 py-0.5 text-[11px] font-medium text-danger hover:bg-danger-soft"
+                className="rounded border border-danger bg-surface px-2 py-0.5 text-xs font-medium text-danger hover:bg-danger-soft"
               >
                 Download JSON fallback
               </button>
@@ -693,9 +694,9 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
                 {dataDirtyFromForm ? (
                   <span
                     data-testid="data-dirty-badge"
-                    className={`ml-1.5 rounded px-1.5 py-0.5 text-[10px] ${
+                    className={`ml-1.5 rounded px-1.5 py-0.5 text-xs font-semibold ${
                       inputTab === InputTab.Data
-                        ? 'bg-surface text-brand'
+                        ? 'border border-on-brand/40 bg-brand-hover text-on-brand'
                         : 'bg-brand text-on-brand'
                     }`}
                   >
@@ -711,7 +712,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
                   type="button"
                   data-testid="sync-from-form-btn"
                   onClick={handleSyncFromForm}
-                  className="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-line-hover hover:bg-surface-hover"
+                  className="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover"
                 >
                   Sync from Form
                 </button>
@@ -719,15 +720,15 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
                   type="button"
                   data-testid="apply-data-btn"
                   onClick={handleApplyData}
-                  className="cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-[11px] font-semibold text-on-brand hover:bg-brand-hover"
+                  className="cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-xs font-semibold text-on-brand hover:bg-brand-hover"
                 >
                   Apply Data
                 </button>
               </div>
+            ) : schemaParseError || compileIssues.length > 0 ? (
+              <span className="text-xs font-medium text-danger">Error · last valid active</span>
             ) : (
-              <span className="text-[11px] font-mono text-muted">
-                debounced {SCHEMA_COMPILE_DEBOUNCE_MS}ms
-              </span>
+              <span className="text-xs text-muted">Auto-compiles as you edit</span>
             )}
           </div>
 
@@ -741,7 +742,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
                     className="rounded border border-danger bg-danger-soft px-3 py-2 text-xs text-danger"
                   >
                     <strong className="font-semibold">JSON syntax error:</strong> {schemaParseError}
-                    <div className="text-[11px] mt-0.5">
+                    <div className="text-xs mt-0.5">
                       Keeping last valid compiled schema mounted.
                     </div>
                   </div>
@@ -758,7 +759,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
                       {compileIssues.length === 1 ? '' : 's'}) — last valid schema remains active.
                     </div>
                     {compileIssues.map((issue, idx) => (
-                      <div key={`${issue.schemaPointer}-${idx}`} className="font-mono text-[11px]">
+                      <div key={`${issue.schemaPointer}-${idx}`} className="font-mono text-xs">
                         {issue.schemaPointer} · {issue.message}
                       </div>
                     ))}
@@ -768,7 +769,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
                 {compiledState &&
                 compiledState.lintDiagnostics.length > 0 &&
                 compileIssues.length === 0 ? (
-                  <div className="rounded border border-line bg-page px-3 py-2 text-[11px] text-dim space-y-1">
+                  <div className="rounded border border-line bg-page px-3 py-2 text-xs text-dim space-y-1">
                     <div className="font-semibold text-foreground">
                       Schema lint ({compiledState.lintDiagnostics.length})
                     </div>
@@ -800,7 +801,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
                     {dataError}
                   </div>
                 ) : null}
-                <p className="text-[11px] text-muted">
+                <p className="text-xs text-muted">
                   Edits apply only when you click <strong>Apply Data</strong> or press{' '}
                   <kbd className="rounded border border-line bg-page px-1 font-mono">
                     Cmd/Ctrl+Enter
@@ -865,9 +866,9 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
                 Validation &amp; Preview
                 {stagedCommands.length > 0 ? (
                   <span
-                    className={`ml-1.5 rounded px-1.5 py-0.5 text-[10px] ${
+                    className={`ml-1.5 rounded px-1.5 py-0.5 text-xs font-semibold ${
                       outputTab === OutputTab.Validation
-                        ? 'bg-surface text-brand'
+                        ? 'border border-on-brand/40 bg-brand-hover text-on-brand'
                         : 'bg-brand text-on-brand'
                     }`}
                   >
@@ -876,7 +877,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
                 ) : null}
               </button>
             </div>
-            <span className="text-[11px] font-mono text-muted">UTC · 2026-01-15</span>
+            <span className="text-xs font-mono text-muted">UTC · 2026-01-15</span>
           </div>
 
           <div className="flex-1 overflow-auto p-3">

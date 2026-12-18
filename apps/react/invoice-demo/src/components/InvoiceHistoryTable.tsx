@@ -4,10 +4,12 @@ export function InvoiceHistoryTable({
   invoices,
   isFinalized,
   onNewInvoice,
+  onDuplicate,
 }: {
   invoices: FinalizedInvoice[];
   isFinalized: boolean;
   onNewInvoice: () => void;
+  onDuplicate: (invoice: FinalizedInvoice) => void;
 }) {
   if (invoices.length === 0) return null;
 
@@ -34,6 +36,7 @@ export function InvoiceHistoryTable({
               <th className="px-4 py-2.5 text-right text-xs font-semibold text-muted">Items</th>
               <th className="px-4 py-2.5 text-right text-xs font-semibold text-muted">Subtotal</th>
               <th className="px-4 py-2.5 text-right text-xs font-semibold text-muted">Total</th>
+              <th className="px-4 py-2.5 text-right text-xs font-semibold text-muted">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -45,6 +48,15 @@ export function InvoiceHistoryTable({
                 <td className="px-4 py-3 text-right font-mono">${fmtMoney(invoice.subtotal)}</td>
                 <td className="px-4 py-3 text-right font-mono font-medium">
                   ${fmtMoney(invoice.total)}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => onDuplicate(invoice)}
+                    className="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors"
+                  >
+                    Duplicate
+                  </button>
                 </td>
               </tr>
             ))}

@@ -13,9 +13,10 @@ export interface FinalizedInvoice {
   taxAmount: string;
   total: string;
   finalizedAt: string;
+  draft: Record<string, unknown>;
 }
 
-export type InvoiceSummary = Omit<FinalizedInvoice, 'id' | 'finalizedAt'>;
+export type InvoiceSummary = Omit<FinalizedInvoice, 'id' | 'finalizedAt' | 'draft'>;
 
 export const sampleItems: Array<Record<string, EngineValue>> = [
   { description: 'Consulting Services', quantity: 40, unitPrice: '150' },

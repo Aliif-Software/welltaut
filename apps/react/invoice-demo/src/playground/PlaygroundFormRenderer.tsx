@@ -71,14 +71,14 @@ function ScalarNode({ name, path, node, required, onInspectPath }: ScalarNodePro
       : undefined;
 
   return (
-    <div className="space-y-1">
+    <div className="min-w-0 space-y-1">
       <div className="flex items-center justify-between gap-2">
         <span className="sr-only">{label}</span>
         {onInspectPath ? (
           <button
             type="button"
             onClick={() => onInspectPath(path)}
-            className="ml-auto cursor-pointer rounded border border-line bg-page px-1.5 py-0.5 text-[11px] font-mono text-foreground hover:border-brand hover:bg-brand-soft hover:text-brand transition-colors"
+            className="ml-auto cursor-pointer rounded border border-line bg-page px-1.5 py-0.5 text-xs font-mono text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
             title={`Inspect explain("${path}")`}
           >
             {isComputed ? 'rule' : isDecimal ? 'decimal' : 'field'} · {path}
@@ -118,110 +118,115 @@ function CollectionNode({ name, path, node, onInspectPath, onFormEdit }: Collect
 
   return (
     <WtCollection path={path}>
-      {({ rows, resolveFieldPath, append, removeByKey }) => (
-        <div className="space-y-2 rounded border border-line bg-page p-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-xs font-semibold text-foreground">{label}</h3>
-              <p className="text-[11px] font-mono text-muted">
-                {path} · {rows.length} {rows.length === 1 ? 'row' : 'rows'}
-              </p>
+      {({ rows: _numericRows, resolveFieldPath, append, removeByKey }) => {
+        const rows = engineCtx?.engine.isCompiled()
+          ? engineCtx.engine.getPresentationRows(path)
+          : _numericRows;
+        return (
+          <div className="space-y-2 rounded border border-line bg-page p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold text-foreground">{label}</h3>
+                <p className="text-xs font-mono text-muted">
+                  {path} · {rows.length} {rows.length === 1 ? 'row' : 'rows'}
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid={`add-row-${path}`}
+                onClick={() => {
+                  append(buildDefaultRow(itemSchema));
+                  onFormEdit?.();
+                }}
+                className="rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-hover transition-colors"
+              >
+                Add row
+              </button>
             </div>
-            <button
-              type="button"
-              data-testid={`add-row-${path}`}
-              onClick={() => {
-                append(buildDefaultRow(itemSchema));
-                onFormEdit?.();
-              }}
-              className="rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface-hover transition-colors"
-            >
-              Add row
-            </button>
-          </div>
 
-          {rows.length === 0 ? (
-            <p className="rounded border border-dashed border-line bg-surface px-3 py-4 text-center text-xs text-muted">
-              No items. Click Add row to insert one.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {rows.map((row, position) => {
-                const canMoveUp = position > 0;
-                const canMoveDown = position < rows.length - 1;
-                return (
-                  <div
-                    key={row.key}
-                    data-testid={`row-${path}-${row.key}`}
-                    className="rounded border border-line bg-surface p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2 border-b border-line pb-1.5">
-                      <span className="text-[11px] font-mono text-muted">
-                        #{position + 1} · key:{row.key} · idx:{row.index}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={!canMoveUp}
-                          aria-label={`Move row ${position + 1} up`}
-                          onClick={() => {
-                            if (!canMoveUp) return;
-                            engineCtx?.engine.moveItemByKey(path, row.key, position - 1);
-                            onFormEdit?.();
-                          }}
-                          className="cursor-pointer rounded border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          Up
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!canMoveDown}
-                          aria-label={`Move row ${position + 1} down`}
-                          onClick={() => {
-                            if (!canMoveDown) return;
-                            engineCtx?.engine.moveItemByKey(path, row.key, position + 1);
-                            onFormEdit?.();
-                          }}
-                          className="cursor-pointer rounded border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          Down
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Remove row ${position + 1}`}
-                          onClick={() => {
-                            removeByKey(row.key);
-                            onFormEdit?.();
-                          }}
-                          className="cursor-pointer rounded border border-danger bg-surface px-2 py-0.5 text-[11px] font-medium text-danger hover:bg-danger-soft"
-                        >
-                          Remove
-                        </button>
+            {rows.length === 0 ? (
+              <p className="rounded border border-dashed border-line bg-surface px-3 py-4 text-center text-xs text-muted">
+                No items. Click Add row to insert one.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {rows.map((row, position) => {
+                  const canMoveUp = position > 0;
+                  const canMoveDown = position < rows.length - 1;
+                  return (
+                    <div
+                      key={row.key}
+                      data-testid={`row-${path}-${row.key}`}
+                      className="rounded border border-line bg-surface p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+                        <span className="text-xs font-mono text-muted">
+                          #{position + 1} · key:{row.key} · idx:{row.index}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={!canMoveUp}
+                            aria-label={`Move row ${position + 1} up`}
+                            onClick={() => {
+                              if (!canMoveUp) return;
+                              engineCtx?.engine.moveItemByKey(path, row.key, position - 1);
+                              onFormEdit?.();
+                            }}
+                            className="cursor-pointer rounded border border-line bg-surface px-2 py-0.5 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            Up
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canMoveDown}
+                            aria-label={`Move row ${position + 1} down`}
+                            onClick={() => {
+                              if (!canMoveDown) return;
+                              engineCtx?.engine.moveItemByKey(path, row.key, position + 1);
+                              onFormEdit?.();
+                            }}
+                            className="cursor-pointer rounded border border-line bg-surface px-2 py-0.5 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            Down
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove row ${position + 1}`}
+                            onClick={() => {
+                              removeByKey(row.key);
+                              onFormEdit?.();
+                            }}
+                            className="cursor-pointer rounded border border-danger bg-surface px-2 py-0.5 text-xs font-medium text-danger hover:bg-danger-soft"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+                        {itemEntries.map(([fieldKey, fieldSchema]) => {
+                          const resolved = resolveFieldPath(row.key, fieldKey);
+                          if (!resolved) return null;
+                          return (
+                            <ScalarNode
+                              key={fieldKey}
+                              name={fieldKey}
+                              path={resolved}
+                              node={fieldSchema}
+                              required={requiredSet.has(fieldKey)}
+                              {...(onInspectPath ? { onInspectPath } : {})}
+                            />
+                          );
+                        })}
                       </div>
                     </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {itemEntries.map(([fieldKey, fieldSchema]) => {
-                        const resolved = resolveFieldPath(row.key, fieldKey);
-                        if (!resolved) return null;
-                        return (
-                          <ScalarNode
-                            key={fieldKey}
-                            name={fieldKey}
-                            path={resolved}
-                            node={fieldSchema}
-                            required={requiredSet.has(fieldKey)}
-                            {...(onInspectPath ? { onInspectPath } : {})}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      }}
     </WtCollection>
   );
 }
@@ -252,7 +257,7 @@ export function PlaygroundFormRenderer({
             <fieldset key={path} className="rounded border border-line bg-page p-3 space-y-2">
               <legend className="px-1.5 text-xs font-semibold text-foreground">
                 {getNodeLabel(key, child)}
-                <span className="ml-2 font-mono text-[11px] font-normal text-muted">{path}</span>
+                <span className="ml-2 font-mono text-xs font-normal text-muted">{path}</span>
               </legend>
               <PlaygroundFormRenderer
                 schema={child}

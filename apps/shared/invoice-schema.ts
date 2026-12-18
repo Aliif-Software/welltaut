@@ -145,10 +145,19 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
         precision: PrecisionMode.Decimal,
         ui: { label: 'Taxable Amount' },
       },
+      taxExempt: {
+        type: 'checkbox',
+        value: false,
+        ui: {
+          label: 'Tax Exempt',
+          hint: 'Export or nonprofit exemption (hides tax rate and sets tax to 0)',
+        },
+      },
       taxRate: {
         type: 'number',
         value: '0.08',
         precision: PrecisionMode.Decimal,
+        visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'taxExempt == false' },
         validations: [
           { rule: 'value >= 0', message: 'Tax rate cannot be negative' },
           { rule: 'value <= 1', message: 'Tax rate cannot exceed 100%' },
@@ -157,7 +166,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       },
       taxAmount: {
         type: 'computed',
-        rule: `ROUND(taxableAmount * taxRate, ${INVOICE_CURRENCY_SCALE})`,
+        rule: `ROUND(IF(taxExempt == true, 0, taxableAmount * taxRate), ${INVOICE_CURRENCY_SCALE})`,
         precision: PrecisionMode.Decimal,
         ui: { label: 'Tax Amount' },
       },
@@ -166,6 +175,14 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
         rule: 'taxableAmount + taxAmount',
         precision: PrecisionMode.Decimal,
         ui: { label: 'Total' },
+      },
+      notes: {
+        type: 'textarea',
+        value: '',
+        ui: {
+          label: 'Notes / Payment Terms',
+          placeholder: 'Net 30, PO reference, or wire instructions...',
+        },
       },
     },
   };

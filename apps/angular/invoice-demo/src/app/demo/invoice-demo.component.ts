@@ -6,6 +6,7 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { Router } from '@angular/router';
 import {
   WtEngineService,
   WtFormComponent,
@@ -16,13 +17,34 @@ import {
   provideWtForm,
   provideWtTextResolver,
 } from '@welltaut/angular/runtime';
-import { CommandOrigin, CommandType, PrecisionMode, ResetMode, ResetScope } from '@welltaut/core';
+import {
+  CommandOrigin,
+  CommandType,
+  importStructuredData,
+  PrecisionMode,
+  ResetMode,
+  ResetScope,
+  toStructuredData,
+} from '@welltaut/core';
 
+import {
+  INVOICE_SCENARIOS,
+  InvoiceScenarioId,
+  getInvoiceScenario,
+} from '../../../../../shared/invoice-scenarios';
 import { normalizeInvoiceNumericInput } from '../../../../../shared/invoice-schema';
 import {
   deriveValidationBannerError,
   invoiceCalculationPaths,
 } from '../../../../../shared/invoice-validation';
+import {
+  PresetId,
+  SHARE_PAYLOAD_VERSION,
+  SchemaFormat,
+  ShareMode,
+} from '../../../../../shared/playground/constants';
+import { encodeSharePayload } from '../../../../../shared/playground/share';
+import { SelectMenuComponent } from '../playground/select-menu.component';
 import { EngineStatePanelComponent } from './engine-state-panel.component';
 import { InvoiceHistoryTableComponent } from './invoice-history-table.component';
 import { InvoiceSummaryPanelComponent } from './invoice-summary-panel.component';
@@ -41,13 +63,14 @@ import { invoiceSchema } from './invoice.schema';
   imports: [
     WtFormComponent,
     WtNodeComponent,
+    SelectMenuComponent,
     EngineStatePanelComponent,
     InvoiceHistoryTableComponent,
     InvoiceSummaryPanelComponent,
   ],
   template: `
     <wt-form [schema]="schema" (submitted)="onValidSubmit()" (invalidSubmit)="onInvalidSubmit()">
-      <div class="mb-8 flex flex-wrap items-center justify-between gap-4">
+      <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>
           <p class="text-sm text-muted mt-1">
@@ -59,13 +82,21 @@ import { invoiceSchema } from './invoice.schema';
           </p>
         </div>
         @if (!isFinalized()) {
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <app-select-menu
+              ariaLabel="Load invoice scenario"
+              testId="invoice-scenario-selector"
+              [value]="scenarioId()"
+              [options]="scenarioOptions"
+              (valueChange)="selectScenario($event)"
+              hostClass="min-w-[220px]"
+            />
             <button
               type="button"
               data-cy="undo-btn"
               [disabled]="!history.canUndo()"
               (click)="history.undo()"
-              class="h-8 px-3 text-xs font-medium border border-line rounded-md bg-surface text-foreground disabled:opacity-40 transition-colors"
+              class="cursor-pointer h-8 px-3 text-xs font-medium border border-line rounded-md bg-surface text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
             >
               Undo
             </button>
@@ -74,18 +105,60 @@ import { invoiceSchema } from './invoice.schema';
               data-cy="redo-btn"
               [disabled]="!history.canRedo()"
               (click)="history.redo()"
-              class="h-8 px-3 text-xs font-medium border border-line rounded-md bg-surface text-foreground disabled:opacity-40 transition-colors"
+              class="cursor-pointer h-8 px-3 text-xs font-medium border border-line rounded-md bg-surface text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
             >
               Redo
+            </button>
+            <button
+              type="button"
+              (click)="openInPlayground()"
+              class="cursor-pointer inline-flex h-8 items-center rounded-md border border-line bg-surface px-3 text-xs font-medium text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
+            >
+              Open in Playground
             </button>
           </div>
         }
       </div>
 
-      <div class="grid grid-cols-1 xl:grid-cols-3 gap-8">
-        <div class="xl:col-span-2 space-y-8">
+      @if (!isFinalized()) {
+        <div class="mb-6 grid grid-cols-2 gap-6 sm:grid-cols-4">
+          <div class="rounded-lg border border-line bg-surface px-4 py-3">
+            <div class="text-xs font-medium text-muted">Items</div>
+            <div class="mt-0.5 text-lg font-semibold font-mono text-foreground">
+              {{ itemCount() }}
+            </div>
+          </div>
+          <div class="rounded-lg border border-line bg-surface px-4 py-3">
+            <div class="text-xs font-medium text-muted">Tax Mode</div>
+            <div class="mt-0.5 text-sm font-semibold text-foreground">
+              {{ taxRateVisible() ? 'Taxable' : 'Tax Exempt' }}
+            </div>
+          </div>
+          <div class="rounded-lg border border-line bg-surface px-4 py-3">
+            <div class="text-xs font-medium text-muted">Status</div>
+            <div
+              [class]="
+                formReady()
+                  ? 'mt-0.5 text-sm font-semibold text-ok'
+                  : 'mt-0.5 text-sm font-semibold text-danger'
+              "
+            >
+              {{ formReady() ? 'Valid' : 'Needs Review' }}
+            </div>
+          </div>
+          <div class="rounded-lg border border-line bg-surface px-4 py-3">
+            <div class="text-xs font-medium text-muted">Active Scenario</div>
+            <div class="mt-0.5 truncate text-xs font-medium text-foreground">
+              {{ activeScenario().description }}
+            </div>
+          </div>
+        </div>
+      }
+
+      <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div class="xl:col-span-2 flex flex-col gap-6">
           @if (!isFinalized()) {
-            <section>
+            <section class="bg-surface border border-line rounded-lg p-5">
               <h2 class="text-sm font-semibold text-foreground mb-4">Customer</h2>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 @for (path of customerPaths; track path) {
@@ -93,14 +166,27 @@ import { invoiceSchema } from './invoice.schema';
                 }
               </div>
             </section>
-            <div class="max-w-xs">
-              <wt-node path="discountRate" />
-            </div>
-            <wt-node path="items" />
+            <section class="bg-surface border border-line rounded-lg p-5 space-y-4">
+              <h2 class="text-sm font-semibold text-foreground">Pricing &amp; Tax</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
+                <wt-node path="taxExempt" />
+                @if (taxRateVisible()) {
+                  <wt-node path="taxRate" />
+                }
+                @if (discountVisible()) {
+                  <wt-node path="discountRate" />
+                }
+              </div>
+            </section>
+            <wt-node class="block" path="items" />
+            <section class="bg-surface border border-line rounded-lg p-5">
+              <h2 class="text-sm font-semibold text-foreground mb-4">Notes &amp; Terms</h2>
+              <wt-node path="notes" />
+            </section>
           }
 
           <wt-invoice-history-table
-            class="block"
+            class="block empty:hidden"
             [invoices]="finalizedInvoices()"
             [paginated]="paginatedHistory()"
             [isFinalized]="isFinalized()"
@@ -111,11 +197,12 @@ import { invoiceSchema } from './invoice.schema';
             (previous)="prevHistoryPage()"
             (next)="nextHistoryPage()"
             (newInvoice)="reset()"
+            (duplicate)="duplicateInvoice($event)"
           />
         </div>
 
         <aside class="xl:col-span-1">
-          <div class="xl:sticky xl:top-20 space-y-8">
+          <div class="xl:sticky xl:top-20 flex flex-col gap-6">
             <wt-invoice-summary-panel
               class="block"
               [summary]="summary()"
@@ -124,7 +211,12 @@ import { invoiceSchema } from './invoice.schema';
               [isFinalized]="isFinalized()"
               [validationError]="validationError()"
             />
-            <wt-engine-state-panel class="block" [rows]="engineRows()" />
+            <wt-engine-state-panel
+              class="block"
+              [rows]="engineRows()"
+              [engine]="engineService.getEngine()"
+              [version]="engineService.version()"
+            />
           </div>
         </aside>
       </div>
@@ -134,10 +226,14 @@ import { invoiceSchema } from './invoice.schema';
 export class InvoiceDemoComponent {
   readonly schema = invoiceSchema;
   readonly customerPaths = ['customerName', 'customerEmail', 'invoiceDate'] as const;
+  readonly scenarioOptions = INVOICE_SCENARIOS.map((s) => ({ value: s.id, label: s.name }));
+  readonly scenarioId = signal<string>(InvoiceScenarioId.Standard);
+  readonly activeScenario = computed(() => getInvoiceScenario(this.scenarioId()));
 
   protected readonly engineService = inject(WtEngineService);
   protected readonly history = inject(WtHistoryService);
   private readonly formService = inject(WtFormService);
+  private readonly router = inject(Router);
   readonly engineState = this.engineService.state;
 
   private readonly sampleItems = [
@@ -239,6 +335,11 @@ export class InvoiceDemoComponent {
   );
   readonly summary = computed<InvoiceSummary>(() => this.snapshot() ?? this.captureSummary());
 
+  readonly formReady = computed(() => this.coreValidationStatus()?.ready === true);
+  readonly taxRateVisible = computed(() => {
+    this.engineService.version();
+    return this.formService.isFieldVisibleSafe('taxRate');
+  });
   readonly discountVisible = computed(() => {
     this.engineService.version();
     return this.formService.isFieldVisibleSafe('discountRate');
@@ -262,12 +363,15 @@ export class InvoiceDemoComponent {
 
   onValidSubmit(): void {
     this.showValidationBanner.set(false);
+    const engine = this.engineService.getEngine();
+    const draft = engine ? { ...toStructuredData(engine, { includeComputed: false }) } : {};
 
     const captured = this.captureSummary();
     const invoice: FinalizedInvoice = {
       id: this.nextInvoiceId++,
       ...captured,
       finalizedAt: new Date(),
+      draft,
     };
 
     this.finalizedInvoices.update((list) => [invoice, ...list]);
@@ -277,15 +381,97 @@ export class InvoiceDemoComponent {
     this.engineService.clearCollection('items');
   }
 
+  duplicateInvoice(invoice: FinalizedInvoice): void {
+    const engine = this.engineService.getEngine();
+    if (!engine) return;
+    importStructuredData(engine, invoice.draft, { mode: 'replace' });
+    this.isFinalized.set(false);
+    this.snapshot.set(null);
+    this.showValidationBanner.set(false);
+    this.history.clear();
+  }
+
   onInvalidSubmit(): void {
     this.showValidationBanner.set(true);
     this.formService.markAllTouched();
+  }
+
+  selectScenario(nextId: string): void {
+    const scenario = getInvoiceScenario(nextId);
+    this.scenarioId.set(scenario.id);
+    this.showValidationBanner.set(nextId === InvoiceScenarioId.ValidationError);
+    const engine = this.engineService.getEngine();
+    const descending = [...(engine?.getCollectionRows('items') ?? [])]
+      .map((row) => row.index)
+      .sort((a, b) => b - a);
+    this.engineService.batch((dispatch) => {
+      for (const index of descending) {
+        dispatch({
+          type: CommandType.RemoveItem,
+          path: 'items',
+          index,
+          origin: CommandOrigin.System,
+        });
+      }
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'customerName',
+        payload: scenario.customerName,
+        origin: CommandOrigin.System,
+      });
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'customerEmail',
+        payload: scenario.customerEmail,
+        origin: CommandOrigin.System,
+      });
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'invoiceDate',
+        payload: scenario.invoiceDate,
+        origin: CommandOrigin.System,
+      });
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'discountRate',
+        payload: scenario.discountRate,
+        origin: CommandOrigin.System,
+      });
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'taxExempt',
+        payload: scenario.taxExempt,
+        origin: CommandOrigin.System,
+      });
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'taxRate',
+        payload: scenario.taxRate,
+        origin: CommandOrigin.System,
+      });
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'notes',
+        payload: scenario.notes,
+        origin: CommandOrigin.System,
+      });
+      for (const item of scenario.items) {
+        dispatch({
+          type: CommandType.AppendItem,
+          path: 'items',
+          payload: { ...item },
+          origin: CommandOrigin.System,
+        });
+      }
+    });
+    this.history.clear();
   }
 
   reset(): void {
     this.isFinalized.set(false);
     this.snapshot.set(null);
     this.showValidationBanner.set(false);
+    this.scenarioId.set(InvoiceScenarioId.Standard);
     this.historyCurrentPage.set(0);
     this.engineService.batch((dispatch) => {
       for (const path of [
@@ -293,7 +479,9 @@ export class InvoiceDemoComponent {
         'customerEmail',
         'invoiceDate',
         'discountRate',
+        'taxExempt',
         'taxRate',
+        'notes',
       ]) {
         dispatch({
           type: CommandType.Reset,
@@ -312,6 +500,32 @@ export class InvoiceDemoComponent {
       }
     });
     this.history.clear();
+  }
+
+  async openInPlayground(): Promise<void> {
+    const engine = this.engineService.getEngine();
+    if (!engine) {
+      void this.router.navigate(['/playground']);
+      return;
+    }
+    try {
+      const data = toStructuredData(engine, { includeComputed: false });
+      const encoded = await encodeSharePayload({
+        v: SHARE_PAYLOAD_VERSION,
+        mode: ShareMode.Inputs,
+        schemaFormat: SchemaFormat.WellTaut,
+        preset: PresetId.NativeInvoice,
+        schema: this.schema as unknown as Record<string, unknown>,
+        data: data as Record<string, unknown>,
+      });
+      if (encoded.ok) {
+        window.location.assign(`/playground${encoded.hash}`);
+      } else {
+        void this.router.navigate(['/playground']);
+      }
+    } catch {
+      void this.router.navigate(['/playground']);
+    }
   }
 
   prevHistoryPage(): void {

@@ -67,7 +67,7 @@ function parseCommandValue(raw: string): EngineValue {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-xs font-semibold text-foreground">Stage Preview (withPreview())</h3>
-          <p class="text-[11px] text-muted">
+          <p class="text-xs text-muted">
             Buffer ActionCommand[] edits without mutating committed state.
           </p>
         </div>
@@ -77,7 +77,7 @@ function parseCommandValue(raw: string): EngineValue {
               type="button"
               data-testid="load-sample-preview"
               (click)="loadSample()"
-              class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-line-hover hover:bg-surface-hover"
+              class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover"
             >
               Load sample batch
             </button>
@@ -87,7 +87,7 @@ function parseCommandValue(raw: string): EngineValue {
             data-testid="preview-discard"
             [disabled]="stagedCommands().length === 0"
             (click)="discard()"
-            class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
+            class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             Discard
           </button>
@@ -96,7 +96,7 @@ function parseCommandValue(raw: string): EngineValue {
             data-testid="preview-apply"
             [disabled]="stagedCommands().length === 0 || preview().previewError !== null"
             (click)="apply()"
-            class="cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-[11px] font-semibold text-on-brand hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
+            class="cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-xs font-semibold text-on-brand hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             Apply ({{ stagedCommands().length }})
           </button>
@@ -105,7 +105,7 @@ function parseCommandValue(raw: string): EngineValue {
 
       <div class="flex flex-wrap items-end gap-2">
         <div class="flex-1 min-w-[140px] space-y-1">
-          <span class="text-[11px] text-muted">Field path</span>
+          <span class="text-xs text-muted">Field path</span>
           <app-select-menu
             ariaLabel="Preview command field path"
             [value]="effectiveDraftPath()"
@@ -116,7 +116,7 @@ function parseCommandValue(raw: string): EngineValue {
           />
         </div>
         <label class="flex-1 min-w-[140px] space-y-1">
-          <span class="text-[11px] text-muted">Value (text, null, true, false)</span>
+          <span class="text-xs text-muted">Value (text, null, true, false)</span>
           <input
             type="text"
             aria-label="Preview command value"
@@ -153,13 +153,13 @@ function parseCommandValue(raw: string): EngineValue {
           <ul class="space-y-1">
             @for (cmd of stagedCommands(); track $index) {
               <li
-                class="flex items-center justify-between rounded border border-line bg-surface px-2 py-1 font-mono text-[11px]"
+                class="flex items-center justify-between rounded border border-line bg-surface px-2 py-1 font-mono text-xs"
               >
                 <span>{{ formatCommand(cmd) }}</span>
                 <button
                   type="button"
                   (click)="removeAt($index)"
-                  class="cursor-pointer rounded border border-danger bg-surface px-2 py-0.5 text-[11px] font-medium text-danger hover:bg-danger-soft"
+                  class="cursor-pointer rounded border border-danger bg-surface px-2 py-0.5 text-xs font-medium text-danger hover:bg-danger-soft"
                   [attr.aria-label]="'Remove staged command ' + ($index + 1)"
                 >
                   Remove
@@ -169,7 +169,7 @@ function parseCommandValue(raw: string): EngineValue {
           </ul>
 
           <div class="overflow-x-auto rounded border border-line bg-surface">
-            <table class="w-full text-left text-[11px]">
+            <table class="w-full text-left text-xs">
               <thead class="border-b border-line bg-page text-muted">
                 <tr>
                   <th class="px-2 py-1.5 font-medium">Path</th>
@@ -190,7 +190,7 @@ function parseCommandValue(raw: string): EngineValue {
           </div>
 
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div class="rounded border border-line bg-surface p-2 text-[11px]">
+            <div class="rounded border border-line bg-surface p-2 text-xs">
               <div class="font-semibold text-dim mb-1">
                 Committed issues ({{ preview().committedIssues.length }})
               </div>
@@ -206,7 +206,7 @@ function parseCommandValue(raw: string): EngineValue {
                 </ul>
               }
             </div>
-            <div class="rounded border border-line bg-surface p-2 text-[11px]">
+            <div class="rounded border border-line bg-surface p-2 text-xs">
               <div class="font-semibold text-dim mb-1">
                 Projected issues ({{ preview().projectedIssues.length }})
               </div>
@@ -225,7 +225,7 @@ function parseCommandValue(raw: string): EngineValue {
           </div>
         </div>
       } @else {
-        <p class="text-[11px] text-muted">
+        <p class="text-xs text-muted">
           No staged commands. Stage an edit above or load the sample batch to preview consequences.
         </p>
       }

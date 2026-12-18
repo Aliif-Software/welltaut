@@ -13,9 +13,16 @@ export interface CodeEditorProps {
   readonly testId?: string;
 }
 
+const editableTheme = EditorView.theme({
+  '&': { backgroundColor: 'var(--color-input-bg)' },
+});
+
+const readOnlyTheme = EditorView.theme({
+  '&': { backgroundColor: 'var(--color-page)', color: 'var(--color-muted)' },
+});
+
 const playgroundTheme = EditorView.theme({
   '&': {
-    backgroundColor: 'var(--color-surface)',
     color: 'var(--color-foreground)',
     fontSize: '0.8125rem',
     height: '100%',
@@ -76,6 +83,7 @@ export function CodeEditor({
           history(),
           json(),
           playgroundTheme,
+          readOnly ? readOnlyTheme : editableTheme,
           EditorView.lineWrapping,
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
@@ -136,7 +144,11 @@ export function CodeEditor({
     <div
       ref={containerRef}
       data-testid={testId}
-      className="h-full min-h-[260px] w-full overflow-hidden rounded border border-line bg-surface"
+      className={`h-full min-h-0 w-full overflow-hidden rounded border transition-colors ${
+        readOnly
+          ? 'border-dashed border-line bg-page opacity-80'
+          : 'border-line-hover bg-surface focus-within:border-brand'
+      }`}
     />
   );
 }

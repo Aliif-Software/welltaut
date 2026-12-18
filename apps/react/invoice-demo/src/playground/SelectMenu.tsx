@@ -72,7 +72,7 @@ export function SelectMenu({
         className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded border border-line bg-surface px-2.5 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:border-line-hover hover:bg-surface-hover focus:border-brand ${fontClass}`}
       >
         <span className="truncate">{selected?.label ?? value}</span>
-        <span aria-hidden="true" className="text-[10px] text-muted">
+        <span aria-hidden="true" className="text-xs text-muted">
           {open ? '▲' : '▼'}
         </span>
       </button>

@@ -14,9 +14,16 @@ import { json } from '@codemirror/lang-json';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 
+const editableTheme = EditorView.theme({
+  '&': { backgroundColor: 'var(--color-input-bg)' },
+});
+
+const readOnlyTheme = EditorView.theme({
+  '&': { backgroundColor: 'var(--color-page)', color: 'var(--color-muted)' },
+});
+
 const playgroundTheme = EditorView.theme({
   '&': {
-    backgroundColor: 'var(--color-surface)',
     color: 'var(--color-foreground)',
     fontSize: '0.8125rem',
     height: '100%',
@@ -59,7 +66,11 @@ const playgroundTheme = EditorView.theme({
     <div
       #host
       [attr.data-testid]="testId() ?? null"
-      class="h-full min-h-[260px] w-full overflow-hidden rounded border border-line bg-surface"
+      [class]="
+        readOnly()
+          ? 'h-full min-h-0 w-full overflow-hidden rounded border border-dashed border-line bg-page opacity-80 transition-colors'
+          : 'h-full min-h-0 w-full overflow-hidden rounded border border-line-hover bg-surface focus-within:border-brand transition-colors'
+      "
     ></div>
   `,
 })
@@ -107,6 +118,7 @@ export class CodeEditorComponent implements AfterViewInit, OnDestroy {
         history(),
         json(),
         playgroundTheme,
+        isReadOnly ? readOnlyTheme : editableTheme,
         EditorView.lineWrapping,
         EditorState.readOnly.of(isReadOnly),
         EditorView.editable.of(!isReadOnly),

@@ -15,7 +15,11 @@ const LineTotalCell = memo(function LineTotalCell({
   const money = fmtMoney(field.value);
   const display =
     money === '—' ? money : money.startsWith('-') ? `-$${money.slice(1)}` : `$${money}`;
-  return <td className="px-3 py-2 font-mono text-sm">{display}</td>;
+  return (
+    <td className="px-3 py-2 align-top font-mono text-sm">
+      <span className="flex h-9 items-center">{display}</span>
+    </td>
+  );
 });
 
 export function LineItemsTable({
@@ -69,15 +73,17 @@ export function LineItemsTable({
             <tbody className="divide-y divide-line">
               {rows.map((row, rowNum) => (
                 <tr key={row.key}>
-                  <td className="px-3 py-2 text-xs font-mono text-muted">{rowNum + 1}</td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-2 align-top text-xs font-mono text-muted">
+                    <span className="flex h-9 items-center">{rowNum + 1}</span>
+                  </td>
+                  <td className="px-3 py-2 align-top">
                     <WtField
                       path={resolveFieldPath(row.key, 'description')}
                       label=""
                       showErrorsOnTouchOnly
                     />
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-2 align-top">
                     <WtField
                       path={resolveFieldPath(row.key, 'quantity')}
                       type="number"
@@ -85,7 +91,7 @@ export function LineItemsTable({
                       showErrorsOnTouchOnly
                     />
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-2 align-top">
                     <WtField
                       path={resolveFieldPath(row.key, 'unitPrice')}
                       type="number"
@@ -94,30 +100,32 @@ export function LineItemsTable({
                     />
                   </td>
                   <LineTotalCell engine={engine} path={resolveFieldPath(row.key, 'lineTotal')} />
-                  <td className="px-3 py-2 text-center">
-                    <button
-                      type="button"
-                      onClick={() => removeByKey(row.key)}
-                      className="p-1 text-muted hover:text-danger transition-colors"
-                      title="Remove item"
-                      aria-label="Remove item"
-                    >
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        width="14"
-                        height="14"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        strokeWidth="2"
+                  <td className="px-3 py-2 align-top text-center">
+                    <div className="flex h-9 items-center justify-center">
+                      <button
+                        type="button"
+                        onClick={() => removeByKey(row.key)}
+                        className="p-1 text-muted hover:text-danger transition-colors"
+                        title="Remove item"
+                        aria-label="Remove item"
                       >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                        />
-                      </svg>
-                    </button>
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          width="14"
+                          height="14"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                          />
+                        </svg>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

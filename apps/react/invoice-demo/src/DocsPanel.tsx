@@ -45,7 +45,7 @@ export function DocsPanel() {
                     <Link
                       to={`/docs/${item.slug}`}
                       onClick={scrollToTop}
-                      className={`docs-nav-link${item.slug === page.slug ? ' active' : ''}`}
+                      className={`block rounded-md px-2 py-1 text-xs leading-5 transition-colors ${item.slug === page.slug ? 'bg-surface-hover font-semibold text-foreground shadow-[inset_2px_0_0_var(--color-brand)]' : 'text-dim hover:bg-surface-hover hover:text-foreground'}`}
                     >
                       {item.title}
                     </Link>
@@ -72,7 +72,7 @@ export function DocsPanel() {
                         to={`/docs/${item.slug}`}
                         onClick={scrollToTop}
                         data-cy={`docs-nav-${item.slug}`}
-                        className={`docs-nav-link${item.slug === page.slug ? ' active' : ''}`}
+                        className={`block rounded-md px-2 py-1 text-xs leading-5 transition-colors ${item.slug === page.slug ? 'bg-surface-hover font-semibold text-foreground shadow-[inset_2px_0_0_var(--color-brand)]' : 'text-dim hover:bg-surface-hover hover:text-foreground'}`}
                       >
                         {item.title}
                       </Link>
@@ -163,7 +163,7 @@ export function DocsPanel() {
                             href={link.href}
                             target="_blank"
                             rel="noreferrer"
-                            className="docs-link-card"
+                            className="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover"
                           >
                             <span className="flex items-center gap-1 font-medium text-foreground">
                               {link.label} <span aria-hidden="true">↗</span>
@@ -175,7 +175,11 @@ export function DocsPanel() {
                             ) : null}
                           </a>
                         ) : (
-                          <Link to={link.href} onClick={scrollToTop} className="docs-link-card">
+                          <Link
+                            to={link.href}
+                            onClick={scrollToTop}
+                            className="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover"
+                          >
                             <span className="flex items-center gap-1 font-medium text-foreground">
                               {link.label} <span aria-hidden="true">→</span>
                             </span>
@@ -199,7 +203,7 @@ export function DocsPanel() {
               <Link
                 to={`/docs/${previousPage.slug}`}
                 onClick={scrollToTop}
-                className="docs-link-card w-1/2"
+                className="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover w-1/2"
               >
                 <span className="text-xs text-muted">Previous</span>
                 <span className="mt-1 block text-sm font-medium text-foreground">
@@ -213,7 +217,7 @@ export function DocsPanel() {
               <Link
                 to={`/docs/${nextPage.slug}`}
                 onClick={scrollToTop}
-                className="docs-link-card w-1/2 text-right"
+                className="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover w-1/2 text-right"
               >
                 <span className="text-xs text-muted">Next</span>
                 <span className="mt-1 block text-sm font-medium text-foreground">
@@ -233,7 +237,7 @@ export function DocsPanel() {
               {page.sections.map((section) => (
                 <li key={section.title}>
                   <a
-                    className="docs-toc-link"
+                    className="block text-xs leading-5 text-dim hover:text-foreground"
                     href={`#${sectionId(section.title)}`}
                     onClick={(event) => scrollTo(event, section.title)}
                   >

@@ -2,6 +2,29 @@
 @import '../../../shared/theme.css';
 @import '@welltaut/angular/styles.css';
 
+/* Align index and remove button with the 2.5rem input row when errors appear below inputs */
+.wt-collection-index,
+.wt-collection-cell,
+.wt-collection-remove-cell {
+  vertical-align: top;
+}
+
+.wt-collection-index {
+  padding-top: 0.5rem;
+  line-height: 2.5rem;
+}
+
+.wt-collection-remove-cell {
+  padding-top: 0.5rem;
+}
+
+.wt-collection-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.5rem;
+}
+
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;

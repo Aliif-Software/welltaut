@@ -193,7 +193,7 @@ export function PreviewPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-semibold text-foreground">Stage Preview (`withPreview()`)</h3>
-          <p className="text-[11px] text-muted">
+          <p className="text-xs text-muted">
             Buffer `ActionCommand[]` edits without mutating committed state.
           </p>
         </div>
@@ -206,7 +206,7 @@ export function PreviewPanel({
                 setApplyError(null);
                 onChangeStagedCommands([...sampleCommands]);
               }}
-              className="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-line-hover hover:bg-surface-hover"
+              className="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover"
             >
               Load sample batch
             </button>
@@ -216,7 +216,7 @@ export function PreviewPanel({
             data-testid="preview-discard"
             disabled={stagedCommands.length === 0}
             onClick={discardStaged}
-            className="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
+            className="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             Discard
           </button>
@@ -225,7 +225,7 @@ export function PreviewPanel({
             data-testid="preview-apply"
             disabled={stagedCommands.length === 0 || preview.previewError !== null}
             onClick={applyStaged}
-            className="cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-[11px] font-semibold text-on-brand hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
+            className="cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-xs font-semibold text-on-brand hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             Apply ({stagedCommands.length})
           </button>
@@ -234,7 +234,7 @@ export function PreviewPanel({
 
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex-1 min-w-[140px] space-y-1">
-          <span className="text-[11px] text-muted">Field path</span>
+          <span className="text-xs text-muted">Field path</span>
           <SelectMenu
             ariaLabel="Preview command field path"
             value={selectedDraftPath}
@@ -245,7 +245,7 @@ export function PreviewPanel({
           />
         </div>
         <label className="flex-1 min-w-[140px] space-y-1">
-          <span className="text-[11px] text-muted">Value (text, null, true, false)</span>
+          <span className="text-xs text-muted">Value (text, null, true, false)</span>
           <input
             type="text"
             aria-label="Preview command value"
@@ -286,18 +286,20 @@ export function PreviewPanel({
       {stagedCommands.length > 0 ? (
         <div className="space-y-2">
           <div className="space-y-1">
-            <h4 className="text-[11px] font-semibold text-dim">
+            <h4 className="text-xs font-semibold text-dim">
               Staged Queue ({stagedCommands.length})
             </h4>
             <ul className="space-y-1">
               {stagedCommands.map((cmd, idx) => (
                 <li
                   key={idx}
-                  className="flex items-center justify-between rounded border border-line bg-surface px-2 py-1 font-mono text-[11px]"
+                  className="flex items-center justify-between rounded border border-line bg-surface px-2 py-1 font-mono text-xs"
                 >
                   <span>
                     {cmd.type}{' '}
-                    {'path' in cmd ? <span className="text-brand">{cmd.path}</span> : null}
+                    {'path' in cmd ? (
+                      <span className="font-semibold text-foreground">{cmd.path}</span>
+                    ) : null}
                     {'payload' in cmd ? ` = ${formatPreviewValue(cmd.payload)}` : ''}
                   </span>
                   <button
@@ -305,7 +307,7 @@ export function PreviewPanel({
                     onClick={() =>
                       onChangeStagedCommands(stagedCommands.filter((_, i) => i !== idx))
                     }
-                    className="cursor-pointer rounded border border-danger bg-surface px-2 py-0.5 text-[11px] font-medium text-danger hover:bg-danger-soft"
+                    className="cursor-pointer rounded border border-danger bg-surface px-2 py-0.5 text-xs font-medium text-danger hover:bg-danger-soft"
                     aria-label={`Remove staged command ${idx + 1}`}
                   >
                     Remove
@@ -316,7 +318,7 @@ export function PreviewPanel({
           </div>
 
           <div className="overflow-x-auto rounded border border-line bg-surface">
-            <table className="w-full text-left text-[11px]">
+            <table className="w-full text-left text-xs">
               <thead className="border-b border-line bg-page text-muted">
                 <tr>
                   <th className="px-2 py-1.5 font-medium">Path</th>
@@ -337,7 +339,7 @@ export function PreviewPanel({
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div className="rounded border border-line bg-surface p-2 text-[11px]">
+            <div className="rounded border border-line bg-surface p-2 text-xs">
               <div className="font-semibold text-dim mb-1">
                 Committed issues ({preview.committedIssues.length})
               </div>
@@ -353,7 +355,7 @@ export function PreviewPanel({
                 </ul>
               )}
             </div>
-            <div className="rounded border border-line bg-surface p-2 text-[11px]">
+            <div className="rounded border border-line bg-surface p-2 text-xs">
               <div className="font-semibold text-dim mb-1">
                 Projected issues ({preview.projectedIssues.length})
               </div>
@@ -372,7 +374,7 @@ export function PreviewPanel({
           </div>
         </div>
       ) : (
-        <p className="text-[11px] text-muted">
+        <p className="text-xs text-muted">
           No staged commands. Stage an edit above or load the sample batch to preview consequences.
         </p>
       )}

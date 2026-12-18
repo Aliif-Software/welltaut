@@ -212,6 +212,22 @@ describe('InvoiceWorkspace integration', () => {
     expect(screen.getByText('Discount (12.5%)')).toBeTruthy();
   });
 
+  it('duplicates a finalized invoice back into an editable form', async () => {
+    render(<InvoiceWorkspace />);
+
+    const customerNameInput = screen.getByLabelText(/Customer Name/i);
+    fireEvent.change(customerNameInput, { target: { value: 'Grace Hopper Labs' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
+    expect(await screen.findByText('Invoice finalized.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+    expect(screen.queryByText('Invoice finalized.')).toBeNull();
+    expect((screen.getByLabelText(/Customer Name/i) as HTMLInputElement).value).toBe(
+      'Grace Hopper Labs',
+    );
+    expect(screen.getByText('Line Items (10)')).toBeTruthy();
+  });
+
   it('redirects unknown routes back to the invoice workspace', async () => {
     render(
       <MemoryRouter initialEntries={['/nonexistent-page']}>

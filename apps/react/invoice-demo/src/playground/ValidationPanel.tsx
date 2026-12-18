@@ -92,13 +92,13 @@ export function ValidationPanel({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-page px-3 py-2">
           <div className="text-xs">
             <span className="font-semibold text-foreground">Bounded NFA Stress Test</span>
-            <span className="ml-2 font-mono text-[11px] text-muted">{stressTest.pattern}</span>
+            <span className="ml-2 font-mono text-xs text-muted">{stressTest.pattern}</span>
           </div>
           <button
             type="button"
             data-testid="run-match-stress"
             onClick={onRunStressTest}
-            className="rounded border border-brand bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand hover:bg-surface transition-colors"
+            className="cursor-pointer rounded border border-brand bg-brand-soft px-2.5 py-1 text-xs font-medium text-foreground hover:bg-brand hover:text-on-brand transition-colors"
           >
             {stressTest.label}
           </button>
@@ -113,15 +113,15 @@ export function ValidationPanel({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold text-foreground">1. JSON Schema `check()`</h3>
-              <p className="text-[11px] text-muted">Draft 2020-12 contract on raw domain JSON</p>
+              <p className="text-xs text-muted">Draft 2020-12 contract on raw domain JSON</p>
             </div>
             <span
-              className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+              className={`rounded px-1.5 py-0.5 font-mono text-xs ${
                 schemaFormat === SchemaFormat.WellTaut
                   ? 'bg-surface-hover text-muted'
                   : jsonCheckError || jsonCheckIssues.length > 0
                     ? 'bg-danger-soft text-danger'
-                    : 'bg-ok-soft text-ok'
+                    : 'border border-brand bg-brand-soft text-foreground font-semibold'
               }`}
             >
               {schemaFormat === SchemaFormat.WellTaut
@@ -148,7 +148,7 @@ export function ValidationPanel({
               {jsonCheckIssues.map((issue, idx) => (
                 <li
                   key={`${issue.code}-${issue.schemaPointer}-${idx}`}
-                  className="rounded border border-danger bg-danger-soft px-2.5 py-1.5 text-[11px]"
+                  className="rounded border border-danger bg-danger-soft px-2.5 py-1.5 text-xs"
                 >
                   <div className="font-mono font-semibold text-danger">
                     {issue.instancePointer ?? '/'} · {issue.code} ({issue.keyword})
@@ -167,14 +167,14 @@ export function ValidationPanel({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold text-foreground">2. Engine `WtValidation`</h3>
-              <p className="text-[11px] text-muted">
+              <p className="text-xs text-muted">
                 Visibility-aware rules, `MATCH()`, and scoped checks
               </p>
             </div>
             <span
-              className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+              className={`rounded px-1.5 py-0.5 font-mono text-xs ${
                 validationReady && validationIssues.length === 0
-                  ? 'bg-ok-soft text-ok'
+                  ? 'border border-brand bg-brand-soft text-foreground font-semibold'
                   : 'bg-danger-soft text-danger'
               }`}
             >
@@ -185,7 +185,7 @@ export function ValidationPanel({
           </div>
 
           {objectScopes.length > 0 ? (
-            <div className="flex items-center gap-2 text-[11px] text-muted">
+            <div className="flex items-center gap-2 text-xs text-muted">
               <span>Scope:</span>
               <SelectMenu
                 ariaLabel="Validation scope"
@@ -215,7 +215,7 @@ export function ValidationPanel({
                 return (
                   <li
                     key={`${issue.path}-${issue.kind}-${idx}`}
-                    className="rounded border border-line bg-page px-2.5 py-1.5 text-[11px]"
+                    className="rounded border border-line bg-page px-2.5 py-1.5 text-xs"
                   >
                     <div className="flex items-center justify-between gap-2 font-mono">
                       <span className="font-semibold text-foreground">{issue.path}</span>

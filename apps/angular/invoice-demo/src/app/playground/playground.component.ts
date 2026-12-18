@@ -158,16 +158,14 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
           <div class="flex flex-wrap items-center gap-2">
             <h1 class="text-base font-semibold text-foreground">WellTaut Playground</h1>
             <span
-              class="rounded border border-brand bg-brand-soft px-2 py-0.5 font-mono text-[11px] font-medium text-brand"
+              class="rounded border border-brand bg-brand-soft px-2 py-0.5 font-mono text-xs font-medium text-foreground"
             >
               {{ versionLabel }}
             </span>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <div
-              class="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-[11px]"
-            >
+            <div class="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-xs">
               <button
                 type="button"
                 data-testid="format-json-schema"
@@ -205,9 +203,7 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
               hostClass="min-w-[210px]"
             />
 
-            <div
-              class="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-[11px]"
-            >
+            <div class="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-xs">
               <button
                 type="button"
                 data-testid="share-mode-inputs"
@@ -288,7 +284,7 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
             [class]="
               status.kind === 'error'
                 ? 'flex flex-wrap items-center justify-between gap-2 rounded border border-danger bg-danger-soft px-3 py-2 text-xs text-danger'
-                : 'flex flex-wrap items-center justify-between gap-2 rounded border border-ok bg-ok-soft px-3 py-2 text-xs text-ok'
+                : 'flex flex-wrap items-center justify-between gap-2 rounded border border-line border-l-4 border-l-brand bg-surface px-3 py-2 text-xs font-medium text-foreground'
             "
           >
             <span>{{ status.message }}</span>
@@ -296,7 +292,7 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
               <button
                 type="button"
                 (click)="downloadJson()"
-                class="rounded border border-danger bg-surface px-2 py-0.5 text-[11px] font-medium text-danger hover:bg-danger-soft"
+                class="rounded border border-danger bg-surface px-2 py-0.5 text-xs font-medium text-danger hover:bg-danger-soft"
               >
                 Download JSON fallback
               </button>
@@ -341,8 +337,8 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
                     data-testid="data-dirty-badge"
                     [class]="
                       inputTab() === InputTab.Data
-                        ? 'ml-1.5 rounded bg-surface px-1.5 py-0.5 text-[10px] text-brand'
-                        : 'ml-1.5 rounded bg-brand px-1.5 py-0.5 text-[10px] text-on-brand'
+                        ? 'ml-1.5 rounded border border-on-brand/40 bg-brand-hover px-1.5 py-0.5 text-xs font-semibold text-on-brand'
+                        : 'ml-1.5 rounded bg-brand px-1.5 py-0.5 text-xs text-on-brand'
                     "
                   >
                     Form changed
@@ -357,7 +353,7 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
                   type="button"
                   data-testid="sync-from-form-btn"
                   (click)="syncFromForm()"
-                  class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-line-hover hover:bg-surface-hover"
+                  class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover"
                 >
                   Sync from Form
                 </button>
@@ -365,13 +361,17 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
                   type="button"
                   data-testid="apply-data-btn"
                   (click)="applyData()"
-                  class="cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-[11px] font-semibold text-on-brand hover:bg-brand-hover"
+                  class="cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-xs font-semibold text-on-brand hover:bg-brand-hover"
                 >
                   Apply Data
                 </button>
               </div>
             } @else {
-              <span class="text-[11px] font-mono text-muted"> debounced {{ debounceMs }}ms </span>
+              @if (schemaParseError() || compileIssues().length > 0) {
+                <span class="text-xs font-medium text-danger">Error · last valid active</span>
+              } @else {
+                <span class="text-xs text-muted">Auto-compiles as you edit</span>
+              }
             }
           </div>
 
@@ -384,7 +384,7 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
                   class="rounded border border-danger bg-danger-soft px-3 py-2 text-xs text-danger"
                 >
                   <strong class="font-semibold">JSON syntax error:</strong> {{ err }}
-                  <div class="text-[11px] mt-0.5">Keeping last valid compiled schema mounted.</div>
+                  <div class="text-xs mt-0.5">Keeping last valid compiled schema mounted.</div>
                 </div>
               }
               @if (compileIssues().length > 0) {
@@ -399,7 +399,7 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
                     remains active.
                   </div>
                   @for (issue of compileIssues(); track $index) {
-                    <div class="font-mono text-[11px]">
+                    <div class="font-mono text-xs">
                       {{ issue.schemaPointer }} · {{ issue.message }}
                     </div>
                   }
@@ -407,7 +407,7 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
               }
               @if (compiledState()?.lintDiagnostics?.length && compileIssues().length === 0) {
                 <div
-                  class="rounded border border-line bg-page px-3 py-2 text-[11px] text-dim space-y-1"
+                  class="rounded border border-line bg-page px-3 py-2 text-xs text-dim space-y-1"
                 >
                   <div class="font-semibold text-foreground">
                     Schema lint ({{ compiledState()?.lintDiagnostics?.length }})
@@ -437,7 +437,7 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
                   {{ err }}
                 </div>
               }
-              <p class="text-[11px] text-muted">
+              <p class="text-xs text-muted">
                 Edits apply only when you click <strong>Apply Data</strong> or press
                 <kbd class="rounded border border-line bg-page px-1 font-mono">Cmd/Ctrl+Enter</kbd>.
                 Form edits never overwrite unsaved JSON here.
@@ -501,8 +501,8 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
                   <span
                     [class]="
                       outputTab() === OutputTab.Validation
-                        ? 'ml-1.5 rounded bg-surface px-1.5 py-0.5 text-[10px] text-brand'
-                        : 'ml-1.5 rounded bg-brand px-1.5 py-0.5 text-[10px] text-on-brand'
+                        ? 'ml-1.5 rounded border border-on-brand/40 bg-brand-hover px-1.5 py-0.5 text-xs font-semibold text-on-brand'
+                        : 'ml-1.5 rounded bg-brand px-1.5 py-0.5 text-xs text-on-brand'
                     "
                   >
                     {{ stagedCommands().length }}
@@ -510,7 +510,7 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
                 }
               </button>
             </div>
-            <span class="text-[11px] font-mono text-muted">UTC · 2026-01-15</span>
+            <span class="text-xs font-mono text-muted">UTC · 2026-01-15</span>
           </div>
 
           <div class="flex-1 overflow-auto p-3">
@@ -555,7 +555,6 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
 })
 export class PlaygroundComponent implements OnDestroy {
   readonly versionLabel = PLAYGROUND_VERSION_LABEL;
-  readonly debounceMs = SCHEMA_COMPILE_DEBOUNCE_MS;
   readonly InputTab = InputTab;
   readonly OutputTab = OutputTab;
   readonly SchemaFormat = SchemaFormat;
@@ -849,8 +848,9 @@ export class PlaygroundComponent implements OnDestroy {
   }
 
   private applyDecodedPayload(payload: SharePayload): void {
+    const resolvedSchema = payload.schema ?? getPresetById(payload.preset).schema;
     const nextFormat = payload.schemaFormat ?? SchemaFormat.JsonSchema;
-    const result = compileAnySchema(payload.schema, nextFormat);
+    const result = compileAnySchema(resolvedSchema, nextFormat);
     if (!result.ok) {
       this.shareStatus.set({
         kind: 'error',
@@ -861,7 +861,7 @@ export class PlaygroundComponent implements OnDestroy {
     const compiled = result.state;
     this.schemaFormat.set(nextFormat);
     this.presetId.set(payload.preset ?? this.presetId());
-    this.schemaText.set(formatJson(payload.schema));
+    this.schemaText.set(formatJson(resolvedSchema));
     this.schemaParseError.set(null);
     this.compileIssues.set([]);
     this.compiledState.set(compiled);

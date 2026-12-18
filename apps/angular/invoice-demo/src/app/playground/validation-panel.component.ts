@@ -33,13 +33,13 @@ import { SelectMenuComponent } from './select-menu.component';
         >
           <div class="text-xs">
             <span class="font-semibold text-foreground">Bounded NFA Stress Test</span>
-            <span class="ml-2 font-mono text-[11px] text-muted">{{ st.pattern }}</span>
+            <span class="ml-2 font-mono text-xs text-muted">{{ st.pattern }}</span>
           </div>
           <button
             type="button"
             data-testid="run-match-stress"
             (click)="runStressTest.emit()"
-            class="rounded border border-brand bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand hover:bg-surface transition-colors"
+            class="cursor-pointer rounded border border-brand bg-brand-soft px-2.5 py-1 text-xs font-medium text-foreground hover:bg-brand hover:text-on-brand transition-colors"
           >
             {{ st.label }}
           </button>
@@ -54,15 +54,15 @@ import { SelectMenuComponent } from './select-menu.component';
           <div class="flex items-center justify-between gap-2">
             <div>
               <h3 class="text-xs font-semibold text-foreground">1. JSON Schema check()</h3>
-              <p class="text-[11px] text-muted">Draft 2020-12 contract on raw domain JSON</p>
+              <p class="text-xs text-muted">Draft 2020-12 contract on raw domain JSON</p>
             </div>
             <span
               [class]="
                 schemaFormat() === SchemaFormat.WellTaut
-                  ? 'rounded bg-surface-hover px-1.5 py-0.5 font-mono text-[11px] text-muted'
+                  ? 'rounded bg-surface-hover px-1.5 py-0.5 font-mono text-xs text-muted'
                   : jsonCheck().error || jsonCheck().issues.length > 0
-                    ? 'rounded bg-danger-soft px-1.5 py-0.5 font-mono text-[11px] text-danger'
-                    : 'rounded bg-ok-soft px-1.5 py-0.5 font-mono text-[11px] text-ok'
+                    ? 'rounded bg-danger-soft px-1.5 py-0.5 font-mono text-xs text-danger'
+                    : 'rounded border border-brand bg-brand-soft px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground'
               "
             >
               @if (schemaFormat() === SchemaFormat.WellTaut) {
@@ -90,7 +90,7 @@ import { SelectMenuComponent } from './select-menu.component';
           } @else {
             <ul class="space-y-1.5">
               @for (issue of jsonCheck().issues; track $index) {
-                <li class="rounded border border-danger bg-danger-soft px-2.5 py-1.5 text-[11px]">
+                <li class="rounded border border-danger bg-danger-soft px-2.5 py-1.5 text-xs">
                   <div class="font-mono font-semibold text-danger">
                     {{ issue.instancePointer ?? '/' }} · {{ issue.code }} ({{ issue.keyword }})
                   </div>
@@ -108,15 +108,13 @@ import { SelectMenuComponent } from './select-menu.component';
           <div class="flex items-center justify-between gap-2">
             <div>
               <h3 class="text-xs font-semibold text-foreground">2. Engine WtValidation</h3>
-              <p class="text-[11px] text-muted">
-                Visibility-aware rules, MATCH(), and scoped checks
-              </p>
+              <p class="text-xs text-muted">Visibility-aware rules, MATCH(), and scoped checks</p>
             </div>
             <span
               [class]="
                 engineValidation().ready && engineValidation().issues.length === 0
-                  ? 'rounded bg-ok-soft px-1.5 py-0.5 font-mono text-[11px] text-ok'
-                  : 'rounded bg-danger-soft px-1.5 py-0.5 font-mono text-[11px] text-danger'
+                  ? 'rounded border border-brand bg-brand-soft px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground'
+                  : 'rounded bg-danger-soft px-1.5 py-0.5 font-mono text-xs text-danger'
               "
             >
               @if (engineValidation().issues.length === 0) {
@@ -129,7 +127,7 @@ import { SelectMenuComponent } from './select-menu.component';
           </div>
 
           @if (objectScopes().length > 0) {
-            <div class="flex items-center gap-2 text-[11px] text-muted">
+            <div class="flex items-center gap-2 text-xs text-muted">
               <span>Scope:</span>
               <app-select-menu
                 ariaLabel="Validation scope"
@@ -147,7 +145,7 @@ import { SelectMenuComponent } from './select-menu.component';
           } @else {
             <ul class="space-y-1.5">
               @for (issue of engineValidation().issues; track $index) {
-                <li class="rounded border border-line bg-page px-2.5 py-1.5 text-[11px]">
+                <li class="rounded border border-line bg-page px-2.5 py-1.5 text-xs">
                   <div class="flex items-center justify-between gap-2 font-mono">
                     <span class="font-semibold text-foreground">{{ issue.path }}</span>
                     <span class="text-muted">{{ issue.kind }}</span>

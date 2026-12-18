@@ -37,21 +37,26 @@ import { version as coreVersion } from '@welltaut/core/package.json';
               <a
                 data-cy="view-demo"
                 routerLink="/"
-                routerLinkActive="active"
+                routerLinkActive="border-brand text-foreground"
                 [routerLinkActiveOptions]="{ exact: true }"
-                class="nav-link"
+                class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted transition-colors hover:text-foreground"
               >
                 Demo
               </a>
               <a
                 data-cy="view-playground"
                 routerLink="/playground"
-                routerLinkActive="active"
-                class="nav-link"
+                routerLinkActive="border-brand text-foreground"
+                class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted transition-colors hover:text-foreground"
               >
                 Playground
               </a>
-              <a data-cy="view-docs" routerLink="/docs" routerLinkActive="active" class="nav-link">
+              <a
+                data-cy="view-docs"
+                routerLink="/docs"
+                routerLinkActive="border-brand text-foreground"
+                class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted transition-colors hover:text-foreground"
+              >
                 Docs
               </a>
             </nav>

@@ -9,12 +9,14 @@ import {
   ShareMode,
 } from './constants';
 
+import { getPresetById, PLAYGROUND_PRESETS } from './presets';
+
 export interface InputsSharePayload {
   readonly v: typeof SHARE_PAYLOAD_VERSION;
   readonly mode: typeof ShareMode.Inputs;
   readonly schemaFormat?: SchemaFormat;
   readonly preset?: string;
-  readonly schema: Record<string, unknown>;
+  readonly schema?: Record<string, unknown>;
   readonly data: Record<string, unknown>;
 }
 
@@ -23,7 +25,7 @@ export interface StateSharePayload {
   readonly mode: typeof ShareMode.State;
   readonly schemaFormat?: SchemaFormat;
   readonly preset?: string;
-  readonly schema: Record<string, unknown>;
+  readonly schema?: Record<string, unknown>;
   readonly state: ExportedEngineState;
 }
 
@@ -120,9 +122,13 @@ async function compressDeflateRaw(raw: Uint8Array): Promise<Uint8Array | null> {
     const stream = new CompressionStream('deflate-raw');
     const writer = stream.writable.getWriter();
     const copy = new Uint8Array(raw);
-    await writer.write(copy);
-    await writer.close();
-    return await readStreamWithLimit(stream.readable, SHARE_MAX_DECOMPRESSED_BYTES);
+    const writePromise = writer
+      .write(copy)
+      .then(() => writer.close())
+      .catch(() => undefined);
+    const result = await readStreamWithLimit(stream.readable, SHARE_MAX_DECOMPRESSED_BYTES);
+    await writePromise;
+    return result;
   } catch {
     return null;
   }
@@ -137,11 +143,114 @@ async function decompressDeflateRaw(
     const stream = new DecompressionStream('deflate-raw');
     const writer = stream.writable.getWriter();
     const copy = new Uint8Array(compressed);
-    void writer.write(copy).then(() => writer.close());
-    return await readStreamWithLimit(stream.readable, maxBytes);
+    const writePromise = writer
+      .write(copy)
+      .then(() => writer.close())
+      .catch(() => undefined);
+    const result = await readStreamWithLimit(stream.readable, maxBytes);
+    await writePromise;
+    return result;
   } catch {
     return null;
   }
+}
+
+const TABLE_TAG = '$t';
+
+function compactTables(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    if (
+      value.length >= 2 &&
+      value.every((entry) => isPlainObject(entry))
+    ) {
+      const first = value[0];
+      if (isPlainObject(first)) {
+        const cols = Object.keys(first).sort();
+        const sameShape =
+          cols.length > 0 &&
+          value.every((entry) => {
+            if (!isPlainObject(entry)) return false;
+            const keys = Object.keys(entry);
+            return keys.length === cols.length && cols.every((key) => Object.hasOwn(entry, key));
+          });
+        if (sameShape) {
+          const rows = value.map((entry) => {
+            const record = entry as Record<string, unknown>;
+            return cols.map((col) => compactTables(record[col]));
+          });
+          return [TABLE_TAG, cols, rows];
+        }
+      }
+    }
+    return value.map(compactTables);
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] = compactTables(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+function expandTables(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    if (
+      value.length === 3 &&
+      value[0] === TABLE_TAG &&
+      Array.isArray(value[1]) &&
+      value[1].every((col): col is string => typeof col === 'string') &&
+      Array.isArray(value[2])
+    ) {
+      const cols = value[1];
+      const rows = value[2];
+      return rows.map((row) => {
+        if (!Array.isArray(row)) return row;
+        const obj: Record<string, unknown> = {};
+        for (let i = 0; i < cols.length; i += 1) {
+          const col = cols[i];
+          if (col !== undefined) {
+            obj[col] = expandTables(row[i]);
+          }
+        }
+        return obj;
+      });
+    }
+    return value.map(expandTables);
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] = expandTables(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+function compactSharePayload(payload: SharePayload): SharePayload {
+  let next: SharePayload = payload;
+  if (payload.preset && payload.schema) {
+    const matched = PLAYGROUND_PRESETS.find((preset) => preset.id === payload.preset);
+    if (matched) {
+      try {
+        if (JSON.stringify(matched.schema) === JSON.stringify(payload.schema)) {
+          const { schema: _omitted, ...rest } = payload;
+          next = rest as SharePayload;
+        }
+      } catch {
+        /* keep full schema on comparison error */
+      }
+    }
+  }
+  if (next.mode === ShareMode.Inputs) {
+    return {
+      ...next,
+      data: compactTables(next.data) as Record<string, unknown>,
+    };
+  }
+  return next;
 }
 
 function validateSharePayload(value: unknown): ShareDecodeResult {
@@ -159,14 +268,21 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
       message: `Unsupported share payload version: ${String(value.v)}. Expected v: ${SHARE_PAYLOAD_VERSION}.`,
     };
   }
-  if (!isPlainObject(value.schema)) {
+  const preset = typeof value.preset === 'string' ? value.preset : undefined;
+  let schema: Record<string, unknown> | undefined;
+  if (isPlainObject(value.schema)) {
+    schema = value.schema;
+  } else if (preset) {
+    const matched = PLAYGROUND_PRESETS.find((entry) => entry.id === preset);
+    if (matched) schema = getPresetById(preset).schema;
+  }
+  if (!schema) {
     return {
       ok: false,
       reason: 'invalid',
-      message: 'Shared payload is missing a valid schema object.',
+      message: 'Shared payload is missing a valid schema object or known preset id.',
     };
   }
-  const preset = typeof value.preset === 'string' ? value.preset : undefined;
   const schemaFormat: SchemaFormat =
     value.schemaFormat === SchemaFormat.WellTaut
       ? SchemaFormat.WellTaut
@@ -185,8 +301,8 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
       mode: ShareMode.Inputs,
       schemaFormat,
       ...(preset ? { preset } : {}),
-      schema: value.schema,
-      data: value.data,
+      schema,
+      data: expandTables(value.data) as Record<string, unknown>,
     };
     return { ok: true, payload };
   }
@@ -204,7 +320,7 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
       mode: ShareMode.State,
       schemaFormat,
       ...(preset ? { preset } : {}),
-      schema: value.schema,
+      schema,
       state: value.state as unknown as ExportedEngineState,
     };
     return { ok: true, payload };
@@ -218,9 +334,10 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
 }
 
 export async function encodeSharePayload(payload: SharePayload): Promise<ShareEncodeResult> {
+  const compacted = compactSharePayload(payload);
   let json: string;
   try {
-    json = JSON.stringify(payload);
+    json = JSON.stringify(compacted);
   } catch {
     return {
       ok: false,

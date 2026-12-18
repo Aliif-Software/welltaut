@@ -26,8 +26,11 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                   <li>
                     <a
                       [routerLink]="['/docs', item.slug]"
-                      class="docs-nav-link"
-                      [class.active]="item.slug === page().slug"
+                      [class]="
+                        item.slug === page().slug
+                          ? 'block rounded-md bg-surface-hover px-2 py-1 text-xs leading-5 font-semibold text-foreground shadow-[inset_2px_0_0_var(--color-brand)] transition-colors'
+                          : 'block rounded-md px-2 py-1 text-xs leading-5 text-dim transition-colors hover:bg-surface-hover hover:text-foreground'
+                      "
                       >{{ item.title }}</a
                     >
                   </li>
@@ -54,8 +57,11 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                       <a
                         [attr.data-cy]="'docs-nav-' + item.slug"
                         [routerLink]="['/docs', item.slug]"
-                        class="docs-nav-link"
-                        [class.active]="item.slug === page().slug"
+                        [class]="
+                          item.slug === page().slug
+                            ? 'block rounded-md bg-surface-hover px-2 py-1 text-xs leading-5 font-semibold text-foreground shadow-[inset_2px_0_0_var(--color-brand)] transition-colors'
+                            : 'block rounded-md px-2 py-1 text-xs leading-5 text-dim transition-colors hover:bg-surface-hover hover:text-foreground'
+                        "
                         >{{ item.title }}</a
                       >
                     </li>
@@ -142,7 +148,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                             [href]="link.href"
                             target="_blank"
                             rel="noreferrer"
-                            class="docs-link-card"
+                            class="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover"
                           >
                             <span class="flex items-center gap-1 font-medium text-foreground">
                               {{ link.label }} <span aria-hidden="true">↗</span>
@@ -154,7 +160,10 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                             }
                           </a>
                         } @else {
-                          <a [routerLink]="link.href" class="docs-link-card">
+                          <a
+                            [routerLink]="link.href"
+                            class="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover"
+                          >
                             <span class="flex items-center gap-1 font-medium text-foreground">
                               {{ link.label }} <span aria-hidden="true">→</span>
                             </span>
@@ -175,7 +184,10 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
 
           <nav class="mt-12 flex items-stretch justify-between gap-4 border-t border-line pt-6">
             @if (previousPage(); as previous) {
-              <a [routerLink]="['/docs', previous.slug]" class="docs-link-card w-1/2">
+              <a
+                [routerLink]="['/docs', previous.slug]"
+                class="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover w-1/2"
+              >
                 <span class="text-xs text-muted">Previous</span>
                 <span class="mt-1 block text-sm font-medium text-foreground">
                   ← {{ previous.title }}
@@ -185,7 +197,10 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
               <span class="w-1/2"></span>
             }
             @if (nextPage(); as next) {
-              <a [routerLink]="['/docs', next.slug]" class="docs-link-card w-1/2 text-right">
+              <a
+                [routerLink]="['/docs', next.slug]"
+                class="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover w-1/2 text-right"
+              >
                 <span class="text-xs text-muted">Next</span>
                 <span class="mt-1 block text-sm font-medium text-foreground">
                   {{ next.title }} →
@@ -204,7 +219,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
               @for (section of page().sections; track section.title) {
                 <li>
                   <a
-                    class="docs-toc-link"
+                    class="block text-xs leading-5 text-dim hover:text-foreground"
                     [attr.href]="'#' + sectionId(section.title)"
                     (click)="scrollTo($event, section.title)"
                   >

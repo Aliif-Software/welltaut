@@ -28,7 +28,7 @@ export interface SelectMenuOption {
         "
       >
         <span class="truncate">{{ selectedLabel() }}</span>
-        <span aria-hidden="true" class="text-[10px] text-muted">{{ open() ? '▲' : '▼' }}</span>
+        <span aria-hidden="true" class="text-xs text-muted">{{ open() ? '▲' : '▼' }}</span>
       </button>
 
       @if (open()) {

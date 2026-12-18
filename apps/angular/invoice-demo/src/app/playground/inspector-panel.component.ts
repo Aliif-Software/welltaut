@@ -1,13 +1,22 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { toStructuredData, type FieldExplanation } from '@welltaut/core';
 
 import { CodeEditorComponent } from './code-editor.component';
 import { PlaygroundEngineService } from './playground-engine.service';
+import { SelectMenuComponent } from './select-menu.component';
 
 @Component({
   selector: 'app-inspector-panel',
   standalone: true,
-  imports: [CodeEditorComponent],
+  imports: [CodeEditorComponent, SelectMenuComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="space-y-4">
@@ -16,14 +25,14 @@ import { PlaygroundEngineService } from './playground-engine.service';
           <h3 class="text-xs font-semibold text-foreground">
             State (toStructuredData() including computed)
           </h3>
-          <span class="text-[11px] font-mono text-muted">read-only</span>
+          <span class="text-xs font-mono text-muted">read-only</span>
         </div>
         @if (structuredView().error; as err) {
           <div class="rounded border border-danger bg-danger-soft px-3 py-2 text-xs text-danger">
             {{ err }}
           </div>
         } @else {
-          <div class="h-52">
+          <div class="h-60 overflow-hidden">
             <app-code-editor
               [value]="structuredView().json"
               [readOnly]="true"
@@ -34,24 +43,53 @@ import { PlaygroundEngineService } from './playground-engine.service';
         }
       </section>
 
-      <section class="space-y-2">
-        <h3 class="text-xs font-semibold text-foreground">Field explain(path) Inspector</h3>
-        <div class="flex flex-wrap gap-1.5">
-          @for (path of allPaths(); track path) {
-            <button
-              type="button"
-              [attr.data-testid]="'inspect-field-' + path"
-              (click)="selectPath.emit(path)"
-              [class]="
-                path === selectedPath()
-                  ? 'cursor-pointer rounded border border-brand bg-brand px-2 py-0.5 font-mono text-[11px] font-semibold text-on-brand transition-colors'
-                  : 'cursor-pointer rounded border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
-              "
-            >
-              {{ path }}
-            </button>
-          }
+      <section class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-xs font-semibold text-foreground">Field explain(path) Inspector</h3>
+          <span class="text-xs font-mono text-muted">
+            {{ filteredPaths().length }} / {{ allPaths().length }} paths
+          </span>
         </div>
+
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <input
+            type="search"
+            aria-label="Filter field paths"
+            [value]="filterText()"
+            (input)="onFilterInput($event)"
+            placeholder="Filter paths (e.g. total, items[0])"
+            class="w-full rounded border border-line bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted focus:border-brand"
+          />
+          <app-select-menu
+            ariaLabel="Select field to inspect"
+            testId="inspect-field-select"
+            [value]="selectedPath()"
+            [options]="filteredOptions()"
+            (valueChange)="selectPath.emit($event)"
+            [mono]="true"
+            hostClass="w-full"
+          />
+        </div>
+
+        @if (computedShortcuts().length > 0) {
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs text-muted">Computed:</span>
+            @for (path of computedShortcuts(); track path) {
+              <button
+                type="button"
+                [attr.data-testid]="'inspect-field-' + path"
+                (click)="selectPath.emit(path)"
+                [class]="
+                  path === selectedPath()
+                    ? 'cursor-pointer rounded border border-brand bg-brand px-2 py-0.5 font-mono text-xs font-semibold text-on-brand transition-colors'
+                    : 'cursor-pointer rounded border border-line bg-surface px-2 py-0.5 font-mono text-xs text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+                "
+              >
+                {{ path }}
+              </button>
+            }
+          </div>
+        }
 
         @if (explanation(); as exp) {
           <div
@@ -63,8 +101,8 @@ import { PlaygroundEngineService } from './playground-engine.service';
               <span
                 [class]="
                   exp.visible
-                    ? 'rounded bg-ok-soft px-1.5 py-0.5 font-mono text-[11px] text-ok'
-                    : 'rounded bg-surface-hover px-1.5 py-0.5 font-mono text-[11px] text-muted'
+                    ? 'rounded border border-brand bg-brand-soft px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground'
+                    : 'rounded border border-line bg-surface-hover px-1.5 py-0.5 font-mono text-xs text-foreground'
                 "
               >
                 visible: {{ exp.visible }}
@@ -87,12 +125,40 @@ import { PlaygroundEngineService } from './playground-engine.service';
 
               <dt class="text-muted">dependencies</dt>
               <dd class="font-mono text-foreground">
-                {{ exp.dependencies.length > 0 ? exp.dependencies.join(', ') : 'none' }}
+                @if (exp.dependencies.length > 0) {
+                  <div class="flex flex-wrap gap-1">
+                    @for (dep of exp.dependencies; track dep) {
+                      <button
+                        type="button"
+                        (click)="selectPath.emit(dep)"
+                        class="cursor-pointer rounded border border-line bg-surface px-1.5 py-0.5 text-xs text-foreground hover:border-brand hover:bg-brand-soft"
+                      >
+                        {{ dep }}
+                      </button>
+                    }
+                  </div>
+                } @else {
+                  none
+                }
               </dd>
 
               <dt class="text-muted">dependents</dt>
               <dd class="font-mono text-foreground">
-                {{ exp.dependents.length > 0 ? exp.dependents.join(', ') : 'none' }}
+                @if (exp.dependents.length > 0) {
+                  <div class="flex flex-wrap gap-1">
+                    @for (dep of exp.dependents; track dep) {
+                      <button
+                        type="button"
+                        (click)="selectPath.emit(dep)"
+                        class="cursor-pointer rounded border border-line bg-surface px-1.5 py-0.5 text-xs text-foreground hover:border-brand hover:bg-brand-soft"
+                      >
+                        {{ dep }}
+                      </button>
+                    }
+                  </div>
+                } @else {
+                  none
+                }
               </dd>
 
               <dt class="text-muted">errors</dt>
@@ -110,9 +176,7 @@ import { PlaygroundEngineService } from './playground-engine.service';
                   <span class="font-mono text-muted">none</span>
                 } @else {
                   @for (rule of exp.validations; track rule.rule + '-' + $index) {
-                    <div
-                      class="rounded border border-line bg-surface px-2 py-1 font-mono text-[11px]"
-                    >
+                    <div class="rounded border border-line bg-surface px-2 py-1 font-mono text-xs">
                       <span class="text-foreground">{{ rule.rule }}</span>
                       <span class="ml-2 text-muted">{{ rule.message }}</span>
                     </div>
@@ -134,6 +198,7 @@ export class InspectorPanelComponent {
   readonly selectPath = output<string>();
 
   private readonly engineService = inject(PlaygroundEngineService);
+  readonly filterText = signal('');
 
   readonly structuredView = computed<{ json: string; error: string | null }>(() => {
     this.engineService.version();
@@ -159,6 +224,31 @@ export class InspectorPanelComponent {
     return Array.from(new Set([...this.fieldPaths(), ...keys])).sort();
   });
 
+  readonly filteredPaths = computed<readonly string[]>(() => {
+    const query = this.filterText().trim().toLowerCase();
+    const paths = this.allPaths();
+    return query ? paths.filter((path) => path.toLowerCase().includes(query)) : paths;
+  });
+
+  readonly filteredOptions = computed(() =>
+    this.filteredPaths().map((path) => ({ value: path, label: path })),
+  );
+
+  readonly computedShortcuts = computed<readonly string[]>(() => {
+    this.engineService.version();
+    if (!this.engineService.engine.isCompiled()) return [];
+    return this.allPaths()
+      .filter((path) => {
+        if (path.includes('[')) return false;
+        try {
+          return Boolean(this.engineService.engine.explain(path).rule);
+        } catch {
+          return false;
+        }
+      })
+      .slice(0, 6);
+  });
+
   readonly explanation = computed<FieldExplanation | null>(() => {
     this.engineService.version();
     const path = this.selectedPath();
@@ -169,6 +259,10 @@ export class InspectorPanelComponent {
       return null;
     }
   });
+
+  onFilterInput(event: Event): void {
+    this.filterText.set((event.target as HTMLInputElement).value);
+  }
 
   formatValue(value: unknown): string {
     if (value === undefined) return 'undefined';
