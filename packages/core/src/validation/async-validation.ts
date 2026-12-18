@@ -2,7 +2,13 @@ import { EngineLimit, ValidationRuleName } from '../constants';
 import type { WtEngine } from '../core/engine';
 import { getEngineInternalHost, safeLogError } from '../core/engine-internal';
 import { ChangeSet, EngineValue } from '../core/model';
-import { NOTIFY_VALIDATION_STATUS } from './validation-internal';
+import { innermostRowOwner } from '../core/path';
+import { cloneValue, valuesEqual } from '../core/transaction';
+import {
+  ATTACH_ASYNC_INDEX,
+  type AsyncEvidence,
+  NOTIFY_VALIDATION_STATUS,
+} from './validation-internal';
 import {
   createValidResult,
   freezeValidationResult,
@@ -46,6 +52,7 @@ export class AsyncValidationService {
   private asyncValidators: Map<string, AsyncValidator[]> = new Map();
   private pendingValidations: Map<string, PendingValidation> = new Map();
   private resolvedResults: Map<string, ValidationResult> = new Map();
+  private readonly evidence = new Map<string, AsyncEvidence>();
   private epochByPath: Map<string, number> = new Map();
   private lastInvalidatedChangeSet: ChangeSet | null = null;
   private unsubEngine: (() => void) | null = null;
@@ -66,13 +73,23 @@ export class AsyncValidationService {
       this.invalidateForChangeSet(changeSet);
     });
     // WtValidation cancels old checks before public compile listeners can start new ones.
-    this.validation.setAsyncValidationSource(this);
+    this.validation[ATTACH_ASYNC_INDEX](this, {
+      registrations: this.asyncValidators,
+      evidence: this.evidence,
+      epochs: this.epochByPath,
+    });
   }
 
   registerAsyncValidator(path: string, validator: AsyncValidator): void {
+    if (this.destroyed) return;
     const existing = this.asyncValidators.get(path) || [];
     existing.push(validator);
     this.asyncValidators.set(path, existing);
+    // The append-only list length is the registration generation. A request
+    // for the previous list can no longer certify the field.
+    if (this.pendingValidations.has(path) || this.resolvedResults.has(path))
+      this.cancelPendingValidation(path);
+    else if (existing.length === 1) this.validation[NOTIFY_VALIDATION_STATUS]();
   }
 
   /** Monotonic per-path epoch used to discard superseded or stale async completions (I4). */
@@ -110,6 +127,7 @@ export class AsyncValidationService {
       return this.createNeutralResult(path);
     }
 
+    value = cloneValue(value);
     const abortController = new AbortController();
     const epoch = this.bumpEpoch(path);
 
@@ -180,6 +198,19 @@ export class AsyncValidationService {
       promise,
     };
 
+    const generation = this.asyncValidators.get(path)?.length;
+    if (generation && this.engine.isCompiled() && this.engine.isFieldVisible(path)) {
+      const node = getEngineInternalHost(this.engine).getRawBlackboardNode(path);
+      if (node?.kind === 'value' && valuesEqual(node.value, value)) {
+        const row = innermostRowOwner(path);
+        this.evidence.set(path, {
+          epoch,
+          generation,
+          value,
+          rowKey: row && this.engine.getCollectionRowKey(row.collectionPath, row.index),
+        });
+      }
+    }
     this.pendingValidations.set(path, pendingEntry);
     if (clearedResult) this.validation.notifyValidationListeners();
     else this.validation[NOTIFY_VALIDATION_STATUS]();
@@ -224,7 +255,7 @@ export class AsyncValidationService {
       try {
         const result = await validator({
           path,
-          value,
+          value: cloneValue(value),
           signal: abortController.signal,
         });
 
@@ -315,6 +346,13 @@ export class AsyncValidationService {
         this.getPathEpoch(path) === expectedEpoch
       ) {
         this.resolvedResults.set(path, resolution.outcome.asyncOnly);
+        const evidence = this.evidence.get(path);
+        if (evidence?.epoch === pending.epoch)
+          this.evidence.set(path, {
+            ...evidence,
+            epoch: expectedEpoch,
+            result: resolution.outcome.asyncOnly,
+          });
         settledResult = resolution.outcome.combined;
         // I5: notify validation consumers only; never emit a state ChangeSet or touch history.
         try {
@@ -389,6 +427,7 @@ export class AsyncValidationService {
     path: string,
     notifyStatus: boolean,
   ): { readonly hadResolved: boolean; readonly epoch: number } {
+    this.evidence.delete(path);
     const hadResolved = this.resolvedResults.delete(path);
     const epoch = this.bumpEpoch(path);
     const pending = this.pendingValidations.get(path);
@@ -411,6 +450,7 @@ export class AsyncValidationService {
     }
     const hadResolved = this.resolvedResults.size > 0;
     this.resolvedResults.clear();
+    this.evidence.clear();
     const pendingEntries = Array.from(this.pendingValidations.entries());
     this.pendingValidations.clear();
     for (const [path, pending] of pendingEntries) {

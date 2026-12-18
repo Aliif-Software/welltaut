@@ -1,4 +1,5 @@
 export { WtValidation } from './wt-validation';
+export type { ValidationQuery, ValidationScope } from './validation-scope';
 export type {
   AsyncValidationSource,
   CustomValidatorFn,

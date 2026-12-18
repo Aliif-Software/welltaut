@@ -557,6 +557,7 @@ class WtValidation {
   setAsyncValidationSource(source: AsyncValidationSource | null): void
   clearAsyncValidationSource(source: AsyncValidationSource): void
   getValidationResults(): readonly ValidationResult[]
+  getValidationStatus(query: ValidationQuery): ValidationStatus
   getValidationStatus(paths?: readonly string[]): ValidationStatus
   subscribeToValidationStatus(listener: () => void): () => void
   getValidationStatusRevision(): number
@@ -590,7 +591,78 @@ to calculation readiness with `validation.subscribeToValidationStatus(listener)`
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
 A field slice can expose an `evaluationError` alongside its validation result.
 
-Validation rule forms:
+#### Scoped validation in the 0.3 preview
+
+Pass a query to check one step or several regions together.
+`validation.getValidationStatus(query)` requires committed state. During
+a batch or preview, even `{}` throws `ErrorCode.TransactionAlreadyActive`
+with `operation: 'getValidationStatus'`. The no-argument and string-array
+overloads retain their existing behavior. Alpha.4C will add staged
+validation through a preview view.
+
+Both `@welltaut/core` and `welltaut` export these types.
+
+```typescript
+type ValidationScope =
+  | { readonly kind: 'field'; readonly path: string }
+  | { readonly kind: 'object'; readonly path: string }
+  | { readonly kind: 'collection'; readonly path: string }
+  | { readonly kind: 'row'; readonly path: string; readonly rowKey: string };
+
+interface ValidationQuery {
+  readonly scopes?: readonly ValidationScope[];
+}
+
+const section = validation.getValidationStatus({
+  scopes: [
+    { kind: 'object', path: 'customer' },
+    { kind: 'row', path: 'items', rowKey: selectedKey },
+    { kind: 'field', path: 'grandTotal' },
+  ],
+});
+```
+
+| Argument | Selection |
+| --- | --- |
+| No argument or a string array | Existing summary or exact paths in first occurrence order. `['items']` selects only the root. |
+| `{}` | All current declarations, including groups and collection roots. |
+| `{ scopes: [] }` | Empty selection. Ready on a live, compiled owner. |
+| `field` | One declaration, including a declared group or collection. |
+| `object` | A group or dotted prefix, including its own declaration and nested collections. `bill` excludes `billing`. |
+| `collection` | The root and its live descendants in presentation order, including nested collections. |
+| `row` | One live key in the named collection. Excludes the root. An empty row selects no fields. |
+
+The first matching scope determines a field's position. Each declaration
+appears once. Parents precede children. Property names follow UTF-16 order.
+Use concrete paths such as `items[10].taxes`. A move preserves the slot
+and key. A missing target or a retired key produces an `unavailable` issue.
+A missing row names the requested key and collection. Multiple missing keys
+share the same `errorsByPath` entry.
+
+Use plain objects with only the listed own data properties and dense
+arrays. A wrong target kind, wildcard, terminal index, blank key, mixed
+array or extra option throws `ErrorCode.InvalidCommand` with
+`reason: 'scope'` and a zero-based `offset`. An invalid query envelope
+uses offset zero. Ordinary getters are never called.
+
+A query returns a frozen result for each visible selected declaration.
+A rule can read a budget outside the selection. Only failures on selected
+paths appear. Hidden fields skip ordinary validation, drafts, calculations
+and async checks. A failing visibility rule still blocks readiness. Group
+visibility applies to the group itself. Issues follow field order, then
+incomplete, invalid, unavailable, evaluation and pending. Messages retain
+their rule order.
+
+Use `valid` for validation failures, including visible rejected drafts
+and current remote rejections. Use `ready` to also require a live compiled
+owner, no evaluation errors and current evidence for each selected visible
+async registration. A current request appears in `pendingPaths`. A missing
+or stale answer blocks readiness without starting work. An opaque async
+source cannot certify selected inputs or calculations. Committed reads
+omit the optional `unverifiedPaths` property. Existing calls with no
+argument or a string array retain their original async behavior.
+
+#### Validation rule forms
 
 | Rule | Behavior |
 |------|----------|

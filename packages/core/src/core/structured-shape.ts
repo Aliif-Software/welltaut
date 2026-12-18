@@ -9,6 +9,7 @@ import { RowMap } from './row-index';
 export interface Shape {
   field?: WtField;
   children?: Map<string, Shape>;
+  names?: readonly string[];
   rows?: RowMap<number, Shape>;
   item?: Shape;
   invalid?: string;
@@ -32,7 +33,10 @@ function kind(shape: Shape) {
 function child(parent: Shape, name: string): Shape {
   const children = (parent.children ??= new Map());
   let next = children.get(name);
-  if (!next) children.set(name, (next = {}));
+  if (!next) {
+    delete parent.names;
+    children.set(name, (next = {}));
+  }
   return next;
 }
 
@@ -69,6 +73,7 @@ export class StructuredShape {
     if (!path.includes('.') && !field.collection && !field.group && validKey(path)) {
       const fields = (this.root.children ??= new Map());
       if (!fields.has(path)) {
+        delete this.root.names;
         fields.set(path, { field });
         return;
       }
@@ -87,6 +92,7 @@ export class StructuredShape {
           if (!row) rows.set(owner.index, (row = {}));
           const fields = (row.children ??= new Map());
           if (!fields.has(name)) {
+            delete row.names;
             fields.set(name, expected.item ? { field, item: expected.item } : { field });
             return;
           }
@@ -183,8 +189,10 @@ export class StructuredShape {
       if (!edge) return;
       this.issues.delete(node);
       const [parent, key] = edge;
-      if (typeof key === 'string') parent.children?.delete(key);
-      else parent.rows?.delete(key);
+      if (typeof key === 'string') {
+        delete parent.names;
+        parent.children?.delete(key);
+      } else parent.rows?.delete(key);
       node = parent;
     }
   }

@@ -323,9 +323,10 @@ interface FieldVisibilityRule {
 - `WtValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
   dependencies, visibility dependencies, and wildcard prefixes (`ENGINE_INTERNAL_HOST.getReadonlySchema()`
   avoids cloning `this.schema`). On `onBeforeEmit(changeSet)`, only dirty validated paths touched by
-  changes, deletions, errors, or visibility flips are recomputed before notifying listeners with merged
-  results, while `validateField()`, `validateAll()`, and `getValidationResults()` keep full results
-  current.
+  changes, deletions, errors, or visibility flips need refreshing. Bulk value edits with no
+  full-result subscriber drop the affected cache entries. Each becomes current on its first
+  read. Position and structural commits retain their targeted refresh. Full-result subscribers
+  still receive complete merged results.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
   The adapters use `withValidationSummary()` to read the summary and make the submit decision in
   one turn after async checks settle.
@@ -339,6 +340,19 @@ interface FieldVisibilityRule {
 - `getValidationStatus(paths?)` adds live pending paths and typed issues with collection row keys.
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
+- A `ValidationQuery` resolves against the live `StructuredShape` and row registry.
+  A field uses a direct declaration lookup. A row key selects one sparse slot.
+  Collection traversal uses presentation order. Separate sets track expanded branches
+  and selected paths so a field followed by an ancestor still visits its descendants.
+  Child names sort once per visited branch and structural changes invalidate that order.
+  Flat collisions retain their exact declarations and dotted descendants. The legacy
+  `validateSubtree` filters a concrete branch and keeps rule insertion order.
+- Query status reads drafts, current values, visibility errors and async evidence by path.
+  A completed check certifies just its supplied value, row key, registration generation
+  and epoch. Adding a validator invalidates a prior answer. The built-in service captures
+  array arguments and isolates validators from each other's mutations. An opaque async
+  source leaves visible selected inputs and calculations uncertified. Query readiness
+  requires current evidence. The existing summary and exact-path reads keep their policy.
 - `WtValidation.registerValidators(entries)` validates every trimmed name before installing
   callbacks. Repeated names use the last entry. A group produces at most one result update
   followed by a status update. `registerValidator()` uses the same operation for one entry.

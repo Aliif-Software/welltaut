@@ -641,9 +641,10 @@ interface FieldVisibilityRule {
 - `WtValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
   dependencies, visibility dependencies, and wildcard prefixes (`ENGINE_INTERNAL_HOST.getReadonlySchema()`
   avoids cloning `this.schema`). On `onBeforeEmit(changeSet)`, only dirty validated paths touched by
-  changes, deletions, errors, or visibility flips are recomputed before notifying listeners with merged
-  results, while `validateField()`, `validateAll()`, and `getValidationResults()` keep full results
-  current.
+  changes, deletions, errors, or visibility flips need refreshing. Bulk value edits with no
+  full-result subscriber drop the affected cache entries. Each becomes current on its first
+  read. Position and structural commits retain their targeted refresh. Full-result subscribers
+  still receive complete merged results.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
   The adapters use `withValidationSummary()` to read the summary and make the submit decision in
   one turn after async checks settle.
@@ -657,6 +658,19 @@ interface FieldVisibilityRule {
 - `getValidationStatus(paths?)` adds live pending paths and typed issues with collection row keys.
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
+- A `ValidationQuery` resolves against the live `StructuredShape` and row registry.
+  A field uses a direct declaration lookup. A row key selects one sparse slot.
+  Collection traversal uses presentation order. Separate sets track expanded branches
+  and selected paths so a field followed by an ancestor still visits its descendants.
+  Child names sort once per visited branch and structural changes invalidate that order.
+  Flat collisions retain their exact declarations and dotted descendants. The legacy
+  `validateSubtree` filters a concrete branch and keeps rule insertion order.
+- Query status reads drafts, current values, visibility errors and async evidence by path.
+  A completed check certifies just its supplied value, row key, registration generation
+  and epoch. Adding a validator invalidates a prior answer. The built-in service captures
+  array arguments and isolates validators from each other's mutations. An opaque async
+  source leaves visible selected inputs and calculations uncertified. Query readiness
+  requires current evidence. The existing summary and exact-path reads keep their policy.
 - `WtValidation.registerValidators(entries)` validates every trimmed name before installing
   callbacks. Repeated names use the last entry. A group produces at most one result update
   followed by a status update. `registerValidator()` uses the same operation for one entry.
@@ -1788,6 +1802,7 @@ class WtValidation {
   setAsyncValidationSource(source: AsyncValidationSource | null): void
   clearAsyncValidationSource(source: AsyncValidationSource): void
   getValidationResults(): readonly ValidationResult[]
+  getValidationStatus(query: ValidationQuery): ValidationStatus
   getValidationStatus(paths?: readonly string[]): ValidationStatus
   subscribeToValidationStatus(listener: () => void): () => void
   getValidationStatusRevision(): number
@@ -1821,7 +1836,78 @@ to calculation readiness with `validation.subscribeToValidationStatus(listener)`
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
 A field slice can expose an `evaluationError` alongside its validation result.
 
-Validation rule forms:
+#### Scoped validation in the 0.3 preview
+
+Pass a query to check one step or several regions together.
+`validation.getValidationStatus(query)` requires committed state. During
+a batch or preview, even `{}` throws `ErrorCode.TransactionAlreadyActive`
+with `operation: 'getValidationStatus'`. The no-argument and string-array
+overloads retain their existing behavior. Alpha.4C will add staged
+validation through a preview view.
+
+Both `@welltaut/core` and `welltaut` export these types.
+
+```typescript
+type ValidationScope =
+  | { readonly kind: 'field'; readonly path: string }
+  | { readonly kind: 'object'; readonly path: string }
+  | { readonly kind: 'collection'; readonly path: string }
+  | { readonly kind: 'row'; readonly path: string; readonly rowKey: string };
+
+interface ValidationQuery {
+  readonly scopes?: readonly ValidationScope[];
+}
+
+const section = validation.getValidationStatus({
+  scopes: [
+    { kind: 'object', path: 'customer' },
+    { kind: 'row', path: 'items', rowKey: selectedKey },
+    { kind: 'field', path: 'grandTotal' },
+  ],
+});
+```
+
+| Argument | Selection |
+| --- | --- |
+| No argument or a string array | Existing summary or exact paths in first occurrence order. `['items']` selects only the root. |
+| `{}` | All current declarations, including groups and collection roots. |
+| `{ scopes: [] }` | Empty selection. Ready on a live, compiled owner. |
+| `field` | One declaration, including a declared group or collection. |
+| `object` | A group or dotted prefix, including its own declaration and nested collections. `bill` excludes `billing`. |
+| `collection` | The root and its live descendants in presentation order, including nested collections. |
+| `row` | One live key in the named collection. Excludes the root. An empty row selects no fields. |
+
+The first matching scope determines a field's position. Each declaration
+appears once. Parents precede children. Property names follow UTF-16 order.
+Use concrete paths such as `items[10].taxes`. A move preserves the slot
+and key. A missing target or a retired key produces an `unavailable` issue.
+A missing row names the requested key and collection. Multiple missing keys
+share the same `errorsByPath` entry.
+
+Use plain objects with only the listed own data properties and dense
+arrays. A wrong target kind, wildcard, terminal index, blank key, mixed
+array or extra option throws `ErrorCode.InvalidCommand` with
+`reason: 'scope'` and a zero-based `offset`. An invalid query envelope
+uses offset zero. Ordinary getters are never called.
+
+A query returns a frozen result for each visible selected declaration.
+A rule can read a budget outside the selection. Only failures on selected
+paths appear. Hidden fields skip ordinary validation, drafts, calculations
+and async checks. A failing visibility rule still blocks readiness. Group
+visibility applies to the group itself. Issues follow field order, then
+incomplete, invalid, unavailable, evaluation and pending. Messages retain
+their rule order.
+
+Use `valid` for validation failures, including visible rejected drafts
+and current remote rejections. Use `ready` to also require a live compiled
+owner, no evaluation errors and current evidence for each selected visible
+async registration. A current request appears in `pendingPaths`. A missing
+or stale answer blocks readiness without starting work. An opaque async
+source cannot certify selected inputs or calculations. Committed reads
+omit the optional `unverifiedPaths` property. Existing calls with no
+argument or a string array retain their original async behavior.
+
+#### Validation rule forms
 
 | Rule | Behavior |
 |------|----------|
@@ -3253,6 +3339,24 @@ saved data from 0.1.
   fail at compile time. Each collection in an imported snapshot requires unique
   row keys and indices.
 
+### Scoped validation in the 0.3 preview
+
+`validation.getValidationStatus(query)` requires committed state. A query
+object inside an active batch or preview throws `ErrorCode.TransactionAlreadyActive`.
+The no-argument and string-array overloads keep their existing behavior.
+Staged validation is planned for the Alpha.4C preview view.
+
+`getValidationStatus({ scopes })` limits reporting. A selected aggregate
+can still read every contributing row. Full-result subscribers request
+the entire result list on a commit. Use a status subscription and a narrow
+query when a screen only needs one step.
+
+A built-in async check certifies the submitted path and value. Recheck
+external dependencies yourself. A custom `AsyncValidationSource` without
+indexed evidence leaves selected visible inputs and calculations unready.
+No query starts requests. The existing exact-path and summary APIs retain
+their original policy. See [scoped validation](../API.md#scoped-validation-in-the-03-preview).
+
 ## Expression Language
 
 - **Array Indexing:** Rules cannot compute dynamic array indices at runtime (e.g. `items[i].price`). Use wildcard expressions (`items[*].lineTotal`) with aggregate functions (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`) or static indices (`items[0].price`).
@@ -3734,6 +3838,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Scoped validation preview
+
+- Check fields, object prefixes, collections and stable row keys together
+  with [`ValidationQuery`](./API.md#scoped-validation-in-the-03-preview).
+  Overlapping scopes report each declaration once in presentation order.
+- Scoped readiness requires current async evidence. A bulk value edit can
+  leave affected validators for their first read. Existing exact-path
+  arrays and unscoped summaries retain their behavior.
 
 ### Bounded pattern preview
 

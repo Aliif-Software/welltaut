@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Scoped validation preview
+
+- Check fields, object prefixes, collections and stable row keys together
+  with [`ValidationQuery`](./API.md#scoped-validation-in-the-03-preview).
+  Overlapping scopes report each declaration once in presentation order.
+- Scoped readiness requires current async evidence. A bulk value edit can
+  leave affected validators for their first read. Existing exact-path
+  arrays and unscoped summaries retain their behavior.
+
 ### Bounded pattern preview
 
 - `MATCH` now shares a bounded pattern language with `checkPattern` and

@@ -91,6 +91,37 @@ function checkPatterns(core, api) {
   }
 }
 
+function checkValidationScopes(core, api) {
+  const assert = require('node:assert/strict');
+  const engine = new core.WtEngine();
+  const validation = new api.WtValidation(engine);
+  engine.compile({
+    items: { collection: { itemSchema: { qty: { value: 1 } } } },
+    'page.title': { value: 'Quote' },
+  });
+  engine.appendItem('items');
+  const key = engine.getCollectionRowKey('items', 0);
+  const path = 'items[0].qty';
+  const request = { scopes: [
+    { kind: 'row', path: 'items', rowKey: key },
+    { kind: 'collection', path: 'items' },
+    { kind: 'object', path: 'page' },
+    { kind: 'field', path },
+  ] };
+  const status = validation.getValidationStatus(request);
+  assert.deepEqual(status.results.map(result => result.path), [path, 'items', 'page.title']);
+  assert.equal(status.ready, true);
+  assert(Object.isFrozen(status));
+  assert.throws(() => validation.getValidationStatus({ scopes: [{}] }),
+    error => error instanceof core.WtProtocolError && error.details.reason === 'scope');
+  const remote = new core.AsyncValidationService(validation);
+  remote.registerAsyncValidator(path, async () => ({ path, valid: true }));
+  assert.equal(validation.getValidationStatus(request).ready, false);
+  assert.equal(validation.getValidationStatus([path]).ready, true);
+  assert.equal(validation.getValidationStatus({ scopes: [{ kind: 'object', path: 'page' }] }).ready, true);
+  engine.destroy();
+}
+
 function checkStructured(core, api) {
   const assert = require('node:assert/strict');
   const engine = new core.WtEngine();
@@ -152,6 +183,7 @@ function checkOrder(core, adapter) {
 function checkAdapter(core, adapter) {
   checkPatterns(core, core);
   checkStructured(core, core);
+  checkValidationScopes(core, core);
   checkOrder(core, adapter);
   const schema = { amount: { value: 1, validations: [{ rule: 'positive', message: 'Positive' }] } };
   const engine = new core.WtEngine();
@@ -233,6 +265,8 @@ const consumerEsmSmokeScript = [
   adapterSmokeScript,
   "checkPatterns(coreEsm, require('welltaut'));",
   "checkPatterns(require('@welltaut/core'), unscopedEsm);",
+  "checkValidationScopes(coreEsm, require('welltaut'));",
+  "checkValidationScopes(require('@welltaut/core'), unscopedEsm);",
   "checkStructured(coreEsm, require('welltaut'));",
   "checkStructured(require('@welltaut/core'), unscopedEsm);",
   'checkAdapter(coreEsm, adapterEsm);',
@@ -525,6 +559,27 @@ export function domain(engine: WtEngine, options: umbrella.StructuredImportOptio
 }
 `;
 
+const scopeConsumer = `
+import type { ValidationScope, ValidationQuery, ValidationStatus } from '@welltaut/core';
+type ScopeContracts = [
+  Check<Equal<ValidationScope,
+    | { readonly kind: 'field'; readonly path: string }
+    | { readonly kind: 'object'; readonly path: string }
+    | { readonly kind: 'collection'; readonly path: string }
+    | { readonly kind: 'row'; readonly path: string; readonly rowKey: string }>>,
+  Check<Equal<ValidationQuery, { readonly scopes?: readonly ValidationScope[] }>>,
+  Check<Equal<Pick<ValidationStatus, 'unverifiedPaths'>, { readonly unverifiedPaths?: readonly string[] }>>,
+  Check<Equal<ValidationScope, umbrella.ValidationScope>>,
+  Check<Equal<ValidationQuery, umbrella.ValidationQuery>>,
+  Check<Equal<ValidationStatus, umbrella.ValidationStatus>>
+];
+export function statuses(validation: WtValidation, query: umbrella.ValidationQuery,
+  paths?: readonly string[]): readonly ValidationStatus[] {
+  return [validation.getValidationStatus(), validation.getValidationStatus(paths),
+    validation.getValidationStatus(query)];
+}
+`;
+
 const patternConsumer = `
 import { checkPattern, testPattern, type PatternProblem, type PatternCheck,
   type EvalError, type EvalResult } from '@welltaut/core';
@@ -573,6 +628,7 @@ const consumerTsSource = [
   orderedConsumer,
   structuredConsumer,
   patternConsumer,
+  scopeConsumer,
   'const validation = new WtValidation(engine);',
   'const publicEngine: IWtEngine = engine;',
   "export const projectedRows = engine.withPreview([], (view) => view.getCollectionRows('items'));",

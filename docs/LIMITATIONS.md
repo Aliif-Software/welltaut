@@ -21,6 +21,24 @@ saved data from 0.1.
   fail at compile time. Each collection in an imported snapshot requires unique
   row keys and indices.
 
+### Scoped validation in the 0.3 preview
+
+`validation.getValidationStatus(query)` requires committed state. A query
+object inside an active batch or preview throws `ErrorCode.TransactionAlreadyActive`.
+The no-argument and string-array overloads keep their existing behavior.
+Staged validation is planned for the Alpha.4C preview view.
+
+`getValidationStatus({ scopes })` limits reporting. A selected aggregate
+can still read every contributing row. Full-result subscribers request
+the entire result list on a commit. Use a status subscription and a narrow
+query when a screen only needs one step.
+
+A built-in async check certifies the submitted path and value. Recheck
+external dependencies yourself. A custom `AsyncValidationSource` without
+indexed evidence leaves selected visible inputs and calculations unready.
+No query starts requests. The existing exact-path and summary APIs retain
+their original policy. See [scoped validation](../API.md#scoped-validation-in-the-03-preview).
+
 ## Expression Language
 
 - **Array Indexing:** Rules cannot compute dynamic array indices at runtime (e.g. `items[i].price`). Use wildcard expressions (`items[*].lineTotal`) with aggregate functions (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`) or static indices (`items[0].price`).

@@ -176,6 +176,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       (command) => this.commands.applyValidatedCommand(command),
     );
     this[ENGINE_INTERNAL_HOST] = {
+      validationIndex: { shape: this.model.shape, rows: this.model.rowRegistry },
       isInPreview: () => this.tx.inPreview,
       toStructuredData: (options) =>
         projectStructuredData(this.model, this.blackboard, this.isInTransaction(), options),

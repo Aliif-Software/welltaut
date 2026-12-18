@@ -1,5 +1,6 @@
 import type { AdapterCompileOptions } from '../adapter';
 import type { ASTNode, ParseResult } from '../parser/ast';
+import type { CollectionRowRegistry } from './collection-runtime';
 import type {
   ActionCommand,
   ChangeSet,
@@ -17,6 +18,7 @@ import type {
   ValueNode,
 } from './model';
 import type { BindingChange } from './relative-binding-index';
+import type { StructuredShape } from './structured-shape';
 import type { RowMove } from './transaction';
 
 /**
@@ -70,7 +72,13 @@ export interface EngineLifecycleObserver {
   onDestroy?(): void;
 }
 
+export interface ValidationIndex {
+  readonly shape: Pick<StructuredShape, 'root' | 'issue'>;
+  readonly rows: Pick<CollectionRowRegistry, 'getConcreteIndex' | 'order' | 'getRowKey'>;
+}
+
 export interface EngineInternalHost {
+  readonly validationIndex: ValidationIndex;
   toStructuredData(options?: StructuredExportOptions): StructuredData;
   importStructuredData(data: unknown, options: StructuredImportOptions): ChangeSet;
   compileWithExtensions(
