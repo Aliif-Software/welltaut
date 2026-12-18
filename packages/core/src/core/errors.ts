@@ -2,6 +2,16 @@ import { ErrorCode } from '../constants';
 
 export type EngineErrorCode = ErrorCode;
 
+export const previewMutation = 'previewMutation';
+
+export function assertNotPreview(inPreview: boolean | undefined): void {
+  if (inPreview) {
+    throw new WtProtocolError(ErrorCode.InvalidCommand, 'A preview is read-only.', {
+      reason: previewMutation,
+    });
+  }
+}
+
 const PROTOCOL_ERROR_BRAND = Symbol.for('welltaut.error.protocol.v1');
 
 /** Protocol error carrying a single, documented `ErrorCode` contract. */

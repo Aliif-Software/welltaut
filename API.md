@@ -559,6 +559,7 @@ class WtValidation {
   getValidationResults(): readonly ValidationResult[]
   getValidationStatus(query: ValidationQuery): ValidationStatus
   getValidationStatus(paths?: readonly string[]): ValidationStatus
+  withPreview<Result>(commands: ActionCommand[], project: ValidationPreviewCallback<Result>): Result
   subscribeToValidationStatus(listener: () => void): () => void
   getValidationStatusRevision(): number
   setDraft(path: string, draft: FieldDraft | undefined): void
@@ -597,8 +598,8 @@ Pass a query to check one step or several regions together.
 `validation.getValidationStatus(query)` requires committed state. During
 a batch or preview, even `{}` throws `ErrorCode.TransactionAlreadyActive`
 with `operation: 'getValidationStatus'`. The no-argument and string-array
-overloads retain their existing behavior. Alpha.4C will add staged
-validation through a preview view.
+overloads retain their existing behavior in batches and engine previews.
+For [staged validation](#staged-validation), call the method on the view.
 
 Both `@welltaut/core` and `welltaut` export these types.
 
@@ -662,6 +663,101 @@ source cannot certify selected inputs or calculations. Committed reads
 omit the optional `unverifiedPaths` property. Existing calls with no
 argument or a string array retain their original async behavior.
 
+#### Staged validation
+
+Use `validation.withPreview(commands, project)` to check a proposal before
+committing it. The validation instance supplies the validators and drafts.
+Both Core package names export these types.
+
+```typescript
+type ScopedValidationStatus = ValidationStatus;
+
+interface ValidationPreviewView extends PreviewView {
+  getValidationStatus(query?: ValidationQuery | readonly string[]): ScopedValidationStatus;
+}
+
+type ValidationPreviewCallback<R> = (
+  view: ValidationPreviewView,
+  changeSet: ChangeSet,
+) => R & (Extract<R, PromiseLike<unknown>> extends never ? unknown : never);
+```
+
+For example, check the edited row and the resulting quote total together.
+The key stays stable if the user moves the row.
+
+```typescript
+const qty = validation.engine.resolveCollectionPath('items', selectedKey, 'qty');
+const proposal = validation.withPreview(
+  [{ type: CommandType.SetValue, path: qty, payload: 3 }],
+  (view, changes) => ({
+    total: view.explain('grandTotal').value,
+    changed: changes.changes,
+    status: view.getValidationStatus({
+      scopes: [
+        { kind: 'row', path: 'items', rowKey: selectedKey },
+        { kind: 'field', path: 'grandTotal' },
+      ],
+    }),
+  }),
+);
+```
+
+Pass dense command arrays and plain objects with own data properties.
+An active batch or preview throws `TransactionAlreadyActive` before Core
+inspects the commands. The entire command list shares a maximum depth of
+64 and a budget of 1,000,000 nodes. The list itself is one node at depth
+zero. Object keys and string values share 16,777,216 UTF-16 units.
+Core copies and counts each occurrence of a shared array or object.
+Cycles are invalid. Exceeding a limit throws `InvalidCommand` with
+`reason: 'resource'`, `units`, `actual` and `limit` before any command runs.
+
+Core runs the snapshot once. The view reads the final
+staged values, visibility, metadata and row order. Pass no argument or
+`{}` for every declaration, a string array for exact paths or a query for
+merged scopes. An empty array selects nothing. Repeated reads can reuse
+synchronous results within the callback. Status and change sets are frozen.
+
+A visible rejected draft still contributes its error. An accepted write,
+including an equal value, a reset, a deletion, a recompile or removal of
+the row hides that draft for the proposal. A move preserves it. Failed
+visibility expressions block readiness even on a hidden field.
+
+| Staged evidence | `valid` | `ready` |
+| --- | --- | --- |
+| Passing checks or warnings alone | true | true |
+| Visible draft or synchronous error | false | false |
+| Evaluation error with passing checks | true | false |
+| Visible async registration with passing checks | true | false |
+
+Preview never starts, cancels or awaits remote work. It ignores committed
+answers, including a recent pass for the same value. `pendingPaths` is empty.
+`unverifiedPaths` lists visible selected paths with a registration, including
+new rows and pending checks. An opaque async source leaves every selected
+visible input or calculation unverified. The property is absent when empty.
+After accepting an edit, run any required remote checks on the committed
+values and check `validation.getValidationStatus(query).ready` before submission.
+
+Keep custom validators synchronous and deterministic. They receive a
+detached value and `context.path`. A return of `false` uses the configured
+severity. A throw, a thenable or access to `context.engine` produces a
+`WT_PREVIEW_VALIDATOR` error even for a warning. Use an expression for
+sibling, parent or position dependencies. Committed validators keep their
+engine getter.
+
+Use the view for all validation reads in its callback. The owner's typed
+query still throws `TransactionAlreadyActive`. Direct result, summary,
+slice and legacy status reads there throw `InvalidCommand` with
+`reason: 'stagedRead'`. Every validation view reader, including an extracted
+method, expires synchronously on return or throw. Later calls throw
+`InvalidCommand`. A returned thenable fails with `reason: 'asyncProjection'`.
+A disposed validation instance rejects a new preview with `reason: 'disposed'`.
+Callback exceptions propagate after rollback.
+
+In any preview, persistent mutations such as registration, drafts,
+subscription changes, history edits, async starts or cancellation and
+disposal throw `InvalidCommand` with `reason: 'previewMutation'`. Plugins
+can still return derived commands. See [migration M5](./docs/MIGRATION-0.3.md#m5-keep-previews-read-only).
+
 #### Validation rule forms
 
 | Rule | Behavior |
@@ -677,9 +773,8 @@ argument or a string array retain their original async behavior.
   notifications. Equivalent results produce no notification. Inside `engine.batch()`, registration
   takes effect immediately. The outer commit combines validation updates. If only validators
   changed and every result is equal, subscribers receive no update. Registrations survive
-  rollback and publish only if validation of the restored state changes. Registrations made
-  by plugins during either preview method take effect after the preview restores the committed state,
-  including when a derivation throws.
+  rollback and publish only if validation of the restored state changes. Preview plugin
+  derivations reject registration immediately with `reason: 'previewMutation'`.
 - Validation follows precision changes even through calculations whose value stays `null`.
 - Expression validation rules and custom named validators require strict boolean `=== true` outcomes. Truthy non-boolean values (`"false"`, `[false]`, `1`) fail validation.
 - Empty or malformed rules in `rule`, `visibility.rule` or `validations[].rule` fail compilation
@@ -1698,8 +1793,8 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_ENGINE_NOT_COMPILED` | Engine or history operation was called before `compile()` |
 | `WT_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
 | `WT_SCHEMA_VERSION_MISMATCH` | `importState()` received a snapshot whose defined `schemaVersion` differs from the compiled schema without `{ allowSchemaVersionMismatch: true }` |
-| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, `toStructuredData()` or either preview method was called while a transaction was active |
-| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, a batch dispatcher was used outside its frame, or a preview view expired |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, `toStructuredData()`, a committed validation query or a preview method was called while a transaction was active |
+| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, a batch dispatcher was used outside its frame, or an engine preview view expired |
 | `WT_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
 | `WT_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
 | `WT_DUPLICATE_FUNCTION` | Attempted to register a function name that already exists |
@@ -1707,7 +1802,8 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration or an invalid Decimal input |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option |
-| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, a batch or preview callback returned a thenable, a projection attempted a write or a structured document violated its contract |
+| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, a batch or preview callback returned a thenable, a preview attempted a persistent write, an expired validation view or a blocked committed reader was used, or a structured document violated its contract |
+| `WT_PREVIEW_VALIDATOR` | A staged custom validator threw, returned a thenable or requested the live engine. Reported on a validation error. |
 | `WT_READONLY_COMPUTED_FIELD` | A direct write, delete, path reset or structured import targeted a computed field |
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, a concrete index exceeded `[0, maxCollectionIndex]` or a structured import would exhaust the safe key range |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or either preview method |

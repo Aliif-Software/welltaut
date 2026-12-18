@@ -178,6 +178,9 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     this[ENGINE_INTERNAL_HOST] = {
       validationIndex: { shape: this.model.shape, rows: this.model.rowRegistry },
       isInPreview: () => this.tx.inPreview,
+      isProjectingValidation: () =>
+        this.tx.inPreview && this.tx.frameManager.currentFrame()?.projectingValidation === true,
+      beginValidationProjection: () => this.transactions.beginValidationProjection(),
       toStructuredData: (options) =>
         projectStructuredData(this.model, this.blackboard, this.isInTransaction(), options),
       importStructuredData: (data, options) => {
@@ -185,17 +188,14 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
         this.transactions.assertWritable();
         this.model.assertCompiled();
         this.commands.assertCanImport();
-        if (this.tx.inPreview)
-          throw new WtProtocolError(
-            ErrorCode.InvalidCommand,
-            'Cannot import structured data during preview.',
-          );
         const plan = new StructuredImport(this.model, this.evaluation, data, options);
         return this.transactions.batch((send) => this.commands.runStructured(plan, send));
       },
       attachLifecycleObserver: (observer) => {
+        this.transactions.assertWritable();
         this.events.lifecycleObservers.add(observer);
         return () => {
+          this.transactions.assertWritable();
           this.events.lifecycleObservers.delete(observer);
         };
       },
@@ -207,8 +207,14 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
         return this.evaluation.evaluateFieldExpression(path, ast, rawDependencies, valueOverride);
       },
       positionBindingsEnabled: () => this.model.positionBindings,
-      getRawBlackboardNode: (path) => this.blackboard.get(path),
-      getVisibilityError: (path) => this.model.visibilityStore.getError(path),
+      getRawBlackboardNode: (path) =>
+        this[ENGINE_INTERNAL_HOST].isProjectingValidation()
+          ? this.evaluation.readRawNode(path)
+          : this.blackboard.get(path),
+      getVisibilityError: (path) =>
+        this[ENGINE_INTERNAL_HOST].isProjectingValidation()
+          ? this.evaluation.resolveFieldVisibilityLive(path).error
+          : this.model.visibilityStore.getError(path),
       getVisibilityErrors: () => this.model.visibilityStore.getErrors(),
       getReadonlySchema: () => this.schema,
       captureRuntimeSchema: () => this.getSchema(),
@@ -270,6 +276,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     schemaInput: WtSchema | AuthoringSchema,
     options?: CompileOptions & SchemaTransformOptions,
   ): { schema: WtSchema; schemaVersion: string | undefined; analysis: SchemaAnalysis } {
+    this.transactions.assertWritable();
     this.events.assertNotEmitting('compile');
     if (this.isInTransaction()) {
       throw new WtProtocolError(
@@ -572,6 +579,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     options?: ImportStateOptions,
     checkpoint?: { readonly schema: Readonly<WtSchema> | undefined },
   ): ChangeSet {
+    this.transactions.assertWritable();
     this.events.assertNotEmitting('importState');
     return this.commands.restoreState(this, state, options, checkpoint);
   }

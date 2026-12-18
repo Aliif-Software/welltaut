@@ -49,6 +49,7 @@ export const ErrorCode = {
   SchemaVersionMismatch: 'WT_SCHEMA_VERSION_MISMATCH',
   InvalidTimeZone: 'WT_INVALID_TIME_ZONE',
   InvalidCommand: 'WT_INVALID_COMMAND',
+  PreviewValidator: 'WT_PREVIEW_VALIDATOR',
   ReadOnlyComputedField: 'WT_READONLY_COMPUTED_FIELD',
   CollectionLimitExceeded: 'WT_COLLECTION_LIMIT_EXCEEDED',
   MaxDerivedCommandsExceeded: 'WT_MAX_DERIVED_COMMANDS_EXCEEDED',

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Staged validation and preview isolation
+
+- Use [`WtValidation.withPreview`](./API.md#staged-validation) to check
+  hypothetical edits, rows, metadata and visible drafts. Visible async
+  registrations appear in `unverifiedPaths` and block readiness.
+- The owner's typed query requires committed state. Use the validation
+  view for staged results.
+- Breaking change under [M5](./docs/MIGRATION-0.3.md#m5-keep-previews-read-only).
+  Persistent writes during a preview now fail with `previewMutation`.
+  Move plugin validator registration to setup or a real transaction.
+
 ### Scoped validation preview
 
 - Check fields, object prefixes, collections and stable row keys together

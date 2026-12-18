@@ -1,6 +1,7 @@
 import { EngineLimit, ValidationRuleName } from '../constants';
 import type { WtEngine } from '../core/engine';
 import { getEngineInternalHost, safeLogError } from '../core/engine-internal';
+import { assertNotPreview } from '../core/errors';
 import { ChangeSet, EngineValue } from '../core/model';
 import { innermostRowOwner } from '../core/path';
 import { cloneValue, valuesEqual } from '../core/transaction';
@@ -63,6 +64,7 @@ export class AsyncValidationService {
   constructor(validation: WtValidation, options: { debounceMs?: number; timeoutMs?: number } = {}) {
     this.validation = validation;
     this.engine = validation.engine;
+    this.assertWritable();
     this.debounceMs = options.debounceMs ?? EngineLimit.AsyncValidationDebounceMs;
     const timeoutMs = options.timeoutMs ?? EngineLimit.AsyncValidationTimeoutMs;
     if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs < 0) {
@@ -81,6 +83,7 @@ export class AsyncValidationService {
   }
 
   registerAsyncValidator(path: string, validator: AsyncValidator): void {
+    this.assertWritable();
     if (this.destroyed) return;
     const existing = this.asyncValidators.get(path) || [];
     existing.push(validator);
@@ -98,6 +101,7 @@ export class AsyncValidationService {
   }
 
   invalidateForChangeSet(changeSet: ChangeSet): void {
+    this.assertWritable();
     if (this.lastInvalidatedChangeSet === changeSet) return;
     this.lastInvalidatedChangeSet = changeSet;
     for (const path of Object.keys(changeSet.changes)) {
@@ -116,7 +120,16 @@ export class AsyncValidationService {
     }
   }
 
-  async validateAsync(path: string, value: EngineValue): Promise<ValidationResult> {
+  private assertWritable(): void {
+    assertNotPreview(getEngineInternalHost(this.engine).isInPreview?.());
+  }
+
+  validateAsync(path: string, value: EngineValue): Promise<ValidationResult> {
+    this.assertWritable();
+    return this.startValidation(path, value);
+  }
+
+  private async startValidation(path: string, value: EngineValue): Promise<ValidationResult> {
     if (this.destroyed) {
       return this.createNeutralResult(path);
     }
@@ -420,6 +433,7 @@ export class AsyncValidationService {
   }
 
   cancelPendingValidation(path: string): void {
+    this.assertWritable();
     this.discardValidation(path, true);
   }
 
@@ -440,6 +454,7 @@ export class AsyncValidationService {
   }
 
   cancelAllPending(notifyStatus = true): void {
+    this.assertWritable();
     const paths = new Set<string>([
       ...this.pendingValidations.keys(),
       ...this.resolvedResults.keys(),
@@ -483,6 +498,7 @@ export class AsyncValidationService {
   }
 
   destroy(): void {
+    this.assertWritable();
     if (this.destroyed) return;
     this.destroyed = true;
     this.validation.clearAsyncValidationSource(this);

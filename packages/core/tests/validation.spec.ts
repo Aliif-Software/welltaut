@@ -191,52 +191,46 @@ describe('WtValidation', () => {
     },
   );
 
-  it.each([true, false])(
-    'settles validator replacements on preview exit even when a derivation throws (abort %s)',
-    (abort) => {
-      validation.registerValidator('accept', () => true);
-      engine.registerPlugin({
-        name: 'replace-validator',
-        init: () => {},
-        onDestroy: () => {},
-        deriveCommands: () => {
-          validation.registerValidator('accept', (value) => value === 'preview');
-          if (abort) throw new Error('abort preview');
-          return [];
-        },
-      });
-      engine.compile({
-        code: { value: 'saved', validations: [{ rule: 'accept', message: 'Rejected' }] },
-      });
-      const events: Array<{ valid: boolean | undefined; inTransaction: boolean }> = [];
-      validation.subscribeToValidations((results) =>
-        events.push({ valid: results[0]?.valid, inTransaction: engine.isInTransaction() }),
-      );
-      const status = vi.fn();
-      validation.subscribeToValidationStatus(status);
-      const preview = () =>
-        engine.preview([
-          { type: CommandType.PatchMetadata, path: 'code', payload: { validations: [] } },
-          { type: CommandType.SetValue, path: 'code', payload: 'preview' },
-        ]);
-      if (abort) expect(preview).toThrow('abort preview');
-      else preview();
-      expect(events).toEqual([{ valid: false, inTransaction: false }]);
-      expect(validation.validateField('code').valid).toBe(false);
-      expect(validation.validateFieldValue('code', 'preview').valid).toBe(true);
-      if (abort) {
-        expect(() =>
-          engine.batch(() => {
-            throw new Error('abort batch');
-          }),
-        ).toThrow('abort batch');
-      } else {
-        engine.batch(() => {});
-      }
-      expect(events).toHaveLength(1);
-      expect(status).toHaveBeenCalledTimes(1);
-    },
-  );
+  it('rejects preview plugin registrations before installation and permits real transactions', () => {
+    validation.registerValidator('accept', () => true);
+    engine.registerPlugin({
+      name: 'replace-validator',
+      init() {},
+      onDestroy() {},
+      deriveCommands: () => {
+        validation.registerValidator('accept', (value) => value === 'candidate');
+        return [];
+      },
+    });
+    engine.compile({
+      code: { value: 'saved', validations: [{ rule: 'accept', message: 'Rejected' }] },
+    });
+    const results = vi.fn();
+    const status = vi.fn();
+    validation.subscribeToValidations(results);
+    validation.subscribeToValidationStatus(status);
+    const revision = validation.getValidationStatusRevision();
+    expect(() =>
+      engine.preview([
+        { type: CommandType.PatchMetadata, path: 'code', payload: { validations: [] } },
+        { type: CommandType.SetValue, path: 'code', payload: 'candidate' },
+      ]),
+    ).toThrow(
+      expect.objectContaining({
+        code: ErrorCode.InvalidCommand,
+        details: expect.objectContaining({ reason: 'previewMutation' }),
+      }),
+    );
+    expect(validation.validateField('code').valid).toBe(true);
+    expect(validation.getValidationStatusRevision()).toBe(revision);
+    expect(results).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
+    engine.dispatch({ type: CommandType.SetValue, path: 'code', payload: 'real' });
+    expect(validation.validateField('code').valid).toBe(false);
+    expect(validation.validateFieldValue('code', 'candidate').valid).toBe(true);
+    expect(results).toHaveBeenCalledOnce();
+    expect(status).toHaveBeenCalledOnce();
+  });
 
   it('keeps a silent batch silent when the final replacement yields the same validations', () => {
     validation.registerValidator('accept', (value) => value === 'saved');

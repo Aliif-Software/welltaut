@@ -136,6 +136,10 @@ export class Parser {
         };
       }
       throw error;
+    } finally {
+      // A long-lived engine must not retain the last speculative expression.
+      this.input = '';
+      this.position = 0;
     }
   }
 

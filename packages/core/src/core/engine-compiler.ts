@@ -270,7 +270,11 @@ export class EngineCompiler {
       }
     }
 
-    if (this.model.compiled) {
+    if (this.model.compiled && this.tx.inPreview) {
+      // Preview compiles bypass observers. Mirror the editor reset on the active frame.
+      const frame = this.tx.frameManager.currentFrame();
+      if (frame) (frame.previewCompiled ??= new Set()).add(path);
+    } else if (this.model.compiled) {
       this.notifyLifecycleObservers((observer) => observer.onFieldCompiled?.(path, field));
     }
     return compiled;

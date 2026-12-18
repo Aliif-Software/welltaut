@@ -4,7 +4,7 @@ import { type ActiveTransactionTrace, EngineEvaluation } from './engine-evaluati
 import { EngineEvents } from './engine-events';
 import { type CommitDetails, type MoveDelta, safeLogError } from './engine-internal';
 import { EngineSchema } from './engine-schema';
-import { WtProtocolError } from './errors';
+import { assertNotPreview, WtProtocolError } from './errors';
 import type {
   ActionCommand,
   ValueNode,
@@ -18,29 +18,22 @@ import type {
 import {
   withVisibilityChanges,
   type TransactionFrameSavepoint,
+  observeThenable,
   cloneEvalError,
   cloneNode,
 } from './transaction';
 import { TransactionSession } from './transaction-session';
 
 function assertSynchronous(result: unknown, operation: 'batch' | 'withPreview'): void {
-  if (result === null || (typeof result !== 'object' && typeof result !== 'function')) return;
-  // Read once, including for foreign thenables with an accessor.
-  const then: unknown = Reflect.get(result, 'then');
-  if (typeof then !== 'function') return;
-  // Observe a rejected continuation even though the transaction itself fails synchronously.
-  void new Promise<unknown>((resolve, reject) => {
-    Reflect.apply(then, result, [resolve, reject]);
-  }).catch(() => {});
+  if (!observeThenable(result)) return;
   throw new WtProtocolError(
     ErrorCode.InvalidCommand,
     `${operation}() requires a synchronous callback.`,
+    operation === 'withPreview' ? { reason: 'asyncProjection' } : undefined,
   );
 }
 
 export class EngineTransactions {
-  private projecting = false;
-
   constructor(
     private readonly model: Pick<
       EngineSchema,
@@ -79,9 +72,21 @@ export class EngineTransactions {
   ) {}
 
   assertWritable(): void {
-    if (this.projecting) {
-      throw new WtProtocolError(ErrorCode.InvalidCommand, 'A preview projection is read-only.');
+    assertNotPreview(this.tx.inPreview);
+  }
+
+  /** Called once by the composed validator after commands and hidden resets have settled. */
+  beginValidationProjection(): ReadonlySet<string> {
+    const frame = this.tx.frameManager.currentFrame();
+    if (!this.tx.inPreview || !frame) {
+      throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'Expected a preview frame.');
     }
+    frame.projectingValidation = true;
+    return new Set([
+      ...(frame.previewCompiled ?? []),
+      ...this.tx.transactionCoordinator.getResetPaths(),
+      ...this.tx.transactionCoordinator.getUnchangedWrites(),
+    ]);
   }
 
   batch<Result>(fn: BatchCallback<Result>): ChangeSet {
@@ -155,7 +160,7 @@ export class EngineTransactions {
     if (!Array.isArray(commands)) {
       throw new WtProtocolError(ErrorCode.InvalidCommand, 'Commands must be an array');
     }
-    if (this.tx.transactionCoordinator.isActive()) {
+    if (this.tx.inPreview || this.tx.transactionCoordinator.isActive()) {
       throw new WtProtocolError(
         ErrorCode.TransactionAlreadyActive,
         `Cannot call ${operation}() while inside an active transaction.`,
@@ -166,13 +171,14 @@ export class EngineTransactions {
     const frame = this.tx.frameManager.pushFrame();
     this.model.rowRegistry.beginSnapshots();
     const restorePreview = this.model.savePreview();
+    const restorePrecision = this.evaluation.precision.beginPreview();
     const cacheMark = this.tx.patterns.begin();
     this.events.resetDerivations();
     try {
+      this.tx.inPreview = true;
       this.tx.transactionCoordinator.beginPreview();
       this.tx.frameManager.clearPending();
       this.model.visibilityStore.beginTransaction();
-      this.tx.inPreview = true;
       for (const command of commands) {
         this.events.applyWithDerivations(command, this.apply);
         if (this.events.destroyGeneration !== genAtStart) {
@@ -208,16 +214,9 @@ export class EngineTransactions {
           restorePreview();
           this.events.resetDerivations();
         } finally {
+          restorePrecision();
           this.tx.patterns.end(cacheMark, false);
           this.tx.inPreview = false;
-        }
-        for (const observer of Array.from(this.events.lifecycleObservers)) {
-          if (this.events.destroyGeneration !== genAtStart) break;
-          try {
-            observer.onAfterPreview?.();
-          } catch (error) {
-            safeLogError(this.events.logger, 'Lifecycle observer onAfterPreview error:', error);
-          }
         }
       }
     }
@@ -249,7 +248,6 @@ export class EngineTransactions {
       getCollectionRows: (path) => active().model.rowRegistry.getRows(path),
       getPresentationRows: (path) => active().model.getPresentationRows(path),
     });
-    this.projecting = true;
     try {
       const result = project(view, changeSet);
       source = undefined;
@@ -257,7 +255,6 @@ export class EngineTransactions {
       return result;
     } finally {
       source = undefined;
-      this.projecting = false;
     }
   }
 

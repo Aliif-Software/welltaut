@@ -278,7 +278,6 @@ export class EngineSchema {
     return () => {
       this.rowRegistry.setRowKeySeq(savedRowKeySeq);
       this.schemaRevision = savedSchemaRevision;
-      this.invalidatePrecision();
     };
   }
 

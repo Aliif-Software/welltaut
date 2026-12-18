@@ -89,7 +89,16 @@ export class PrecisionResolver {
     private readonly policy: PrecisionPolicy,
   ) {}
 
-  private readonly cache = new Map<string, boolean>();
+  private cache = new Map<string, boolean>();
+
+  /** Structural rollback invalidates the working cache. Keep committed entries by reference. */
+  beginPreview(): () => void {
+    const committed = this.cache;
+    this.cache = new Map();
+    return () => {
+      this.cache = committed;
+    };
+  }
 
   clear(): void {
     this.cache.clear();

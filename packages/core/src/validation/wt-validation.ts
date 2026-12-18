@@ -12,9 +12,16 @@ import {
   getEngineInternalHost,
   safeLogError,
 } from '../core/engine-internal';
-import { WtProtocolError } from '../core/errors';
+import { assertNotPreview, previewMutation, WtProtocolError } from '../core/errors';
 import { IndexedDependencies } from '../core/indexed-dependencies';
-import type { ChangeSet, WtField, WtSchema, EngineValue, EvalError } from '../core/model';
+import type {
+  ActionCommand,
+  ChangeSet,
+  WtField,
+  WtSchema,
+  EngineValue,
+  EvalError,
+} from '../core/model';
 import {
   normalizeToWildcard,
   PartialWildcards,
@@ -48,6 +55,12 @@ import {
   type AsyncIndex,
   NOTIFY_VALIDATION_STATUS,
 } from './validation-internal';
+import {
+  previewCommands,
+  previewValidator,
+  projectValidation,
+  type ValidationPreviewCallback,
+} from './validation-preview';
 import {
   exactPaths,
   selectDeclarations,
@@ -101,6 +114,31 @@ export type FieldDraftChange =
     };
 
 type DraftReset = Extract<FieldDraftChange, { kind: 'reset' }>;
+
+interface PreviewValidation {
+  readonly shadowed: ReadonlySet<string>;
+  readonly results: Map<string, ValidationResult | null>;
+}
+
+function draftResetPaths(
+  changeSet: ChangeSet,
+  compiled: ReadonlySet<string>,
+  resets?: ReadonlySet<string>,
+  unchangedWrites?: ReadonlySet<string>,
+): Set<string> {
+  const paths = new Set([
+    ...(resets ?? []),
+    ...(unchangedWrites ?? []),
+    ...compiled,
+    ...Object.keys(changeSet.changes),
+    ...Object.keys(changeSet.errors),
+    ...changeSet.deletedPaths,
+  ]);
+  for (const [path, visible] of Object.entries(changeSet.visibilityChanges)) {
+    if (!visible) paths.add(path);
+  }
+  return paths;
+}
 
 export interface FieldSlice {
   readonly path: string;
@@ -309,7 +347,6 @@ export class WtValidation {
   private importedDraftReset = false;
   private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
   private validatorsBeforeBatch: ReadonlyMap<string, CustomValidatorFn> | undefined;
-  private previewValidators: Map<string, CustomValidatorFn> | undefined;
   private readonly fieldSliceCache = new Map<string, FieldSlice>();
   private readonly syncResultCache = new Map<string, ValidationResult>();
   private readonly impureValidationPaths = new Set<string>();
@@ -428,11 +465,6 @@ export class WtValidation {
         this.validatorsBeforeBatch = undefined;
         if (previous && this.validatorResultsChanged(previous)) this.notifyValidationListeners();
       },
-      onAfterPreview: () => {
-        const replacements = this.previewValidators;
-        this.previewValidators = undefined;
-        if (replacements) this.registerValidators([...replacements]);
-      },
       onAfterImportCommit: () => {
         const hadDrafts = this.drafts.size > 0;
         const source = this.asyncValidationSource;
@@ -498,7 +530,21 @@ export class WtValidation {
     }
   }
 
+  private assertWritable(): void {
+    assertNotPreview(this.host.isInPreview?.());
+  }
+
+  private assertCommittedRead(legacyStatus = false): void {
+    // Engine-only previews retain their legacy unscoped and exact-path reads.
+    if (legacyStatus ? this.host.isProjectingValidation() : this.host.isInPreview?.()) {
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Use the validation preview view.', {
+        reason: 'stagedRead',
+      });
+    }
+  }
+
   [COMPILE_WITH_EXTENSIONS](schema: WtSchema, options: AdapterCompileOptions): void {
+    this.assertWritable();
     const replacements = normalizeValidators(options.validators ?? []);
     // onCompile rebuilds the validation rules. Never run new callbacks against the old schema.
     this.host.compileWithExtensions(schema, options, () => {
@@ -517,17 +563,11 @@ export class WtValidation {
    * update for changed results at the transaction boundary.
    */
   registerValidators(entries: readonly (readonly [string, CustomValidatorFn])[]): void {
+    this.assertWritable();
     if (entries.length === 0) return;
     const replacements = normalizeValidators(entries);
     if (!this.engine.isCompiled() || this.disposed) {
       for (const [key, validate] of replacements) this.customValidators.set(key, validate);
-      return;
-    }
-    // A preview has no commit or rollback notification. Install plugin registrations
-    // against the restored schema, including when a later derivation throws.
-    if (this.host.isInPreview?.()) {
-      this.previewValidators ??= new Map();
-      for (const [key, validate] of replacements) this.previewValidators.set(key, validate);
       return;
     }
     const schema = this.host.getReadonlySchema();
@@ -577,6 +617,7 @@ export class WtValidation {
   }
 
   validateField(path: string): ValidationResult {
+    this.assertCommittedRead(true);
     const rules = this.validationRules.get(path);
     if (!rules || rules.length === 0) {
       return createValidResult(path);
@@ -600,6 +641,7 @@ export class WtValidation {
   }
 
   validateFieldValue(path: string, value: EngineValue): ValidationResult {
+    this.assertCommittedRead();
     if (value !== null && this.engine.isDecimalInput(path)) {
       if (typeof value !== 'string') {
         return this.withIssue(
@@ -624,6 +666,7 @@ export class WtValidation {
   }
 
   validateAll(): readonly ValidationResult[] {
+    this.assertCommittedRead(true);
     const results: ValidationResult[] = [];
     for (const path of this.validationRules.keys()) {
       results.push(this.validateField(path));
@@ -632,6 +675,7 @@ export class WtValidation {
   }
 
   validatePaths(paths: readonly string[]): readonly ValidationResult[] {
+    this.assertCommittedRead(true);
     const seen = new Set<string>();
     const results: ValidationResult[] = [];
     for (const path of paths) {
@@ -643,6 +687,7 @@ export class WtValidation {
   }
 
   validateSubtree(prefix: string): readonly ValidationResult[] {
+    this.assertCommittedRead();
     // The legacy API uses rule insertion order, including after a move.
     const matches: ValidationRule[] = [];
     for (const { path } of subtree(this.host.validationIndex, prefix)) {
@@ -662,6 +707,7 @@ export class WtValidation {
   }
 
   private replaceAsyncSource(source: AsyncValidationSource | null, index?: AsyncIndex): void {
+    this.assertWritable();
     if (this.disposed) {
       this.destroyAsyncSource(source);
       return;
@@ -676,12 +722,14 @@ export class WtValidation {
   }
 
   clearAsyncValidationSource(source: AsyncValidationSource): void {
+    this.assertWritable();
     if (this.asyncValidationSource === source) {
       this.setAsyncValidationSource(null);
     }
   }
 
   getValidationResults(): readonly ValidationResult[] {
+    this.assertCommittedRead();
     return this.collectValidationResults();
   }
 
@@ -726,12 +774,17 @@ export class WtValidation {
     return Object.freeze([...byPath.values()]);
   }
 
-  async getValidationSummary(): Promise<ValidationSummary> {
+  getValidationSummary(): Promise<ValidationSummary> {
     return this.withValidationSummary((summary) => summary);
   }
 
   /** Deliver the current summary in the same turn it is read, after pending validation settles. */
-  async withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T> {
+  withValidationSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T> {
+    this.assertCommittedRead();
+    return this.consumeSummary(consume);
+  }
+
+  private async consumeSummary<T>(consume: (summary: ValidationSummary) => T): Promise<T> {
     let source: AsyncValidationSource | null;
     do {
       source = this.asyncValidationSource;
@@ -762,6 +815,7 @@ export class WtValidation {
       );
       return this.scopedStatus(declarations);
     }
+    this.assertCommittedRead(true);
     const scope = query === undefined ? undefined : exactPaths(query);
     const summary = this.buildValidationSummary(scope);
     const pendingPaths = Object.freeze(
@@ -791,11 +845,91 @@ export class WtValidation {
     });
   }
 
-  private scopedStatus(declarations: readonly SelectedDeclaration[]): ValidationStatus {
+  /** Project synchronous validation in the engine's existing preview frame. */
+  withPreview<Result>(
+    commands: ActionCommand[],
+    project: ValidationPreviewCallback<Result>,
+  ): Result {
+    if (this.disposed) {
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Validation has been disposed.', {
+        reason: 'disposed',
+      });
+    }
+    if (typeof project !== 'function') {
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'withPreview() requires a callback.');
+    }
+    if (this.engine.isInTransaction() || this.host.isInPreview?.()) {
+      throw new WtProtocolError(
+        ErrorCode.TransactionAlreadyActive,
+        'Cannot call withPreview() while inside an active transaction.',
+      );
+    }
+    return this.engine.withPreview<Result>(previewCommands(commands), (view, changes) => {
+      const overlay: PreviewValidation = {
+        shadowed: draftResetPaths(changes, this.host.beginValidationProjection()),
+        results: new Map(),
+      };
+      const read = (query: ValidationQuery | readonly string[] = {}) => {
+        if (!Array.isArray(query)) {
+          const declarations = selectDeclarations(
+            this.host.validationIndex,
+            query as ValidationQuery,
+            false,
+          );
+          return this.scopedStatus(declarations, overlay);
+        }
+        const schema = this.host.getReadonlySchema();
+        const declarations = Array.from(exactPaths(query), (path) => {
+          const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
+          return field ? { path, field } : { path };
+        });
+        return this.scopedStatus(declarations, overlay);
+      };
+      return projectValidation<Result>({ view, read }, changes, project);
+    });
+  }
+
+  private previewResult(
+    overlay: PreviewValidation,
+    path: string,
+    field: WtField,
+  ): ValidationResult {
+    const cached = overlay.results.get(path);
+    if (cached) return cached;
+    if (cached === null) {
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Recursive staged validation.', {
+        reason: 'stagedRead',
+      });
+    }
+    // Preview compilation deliberately skips committed rule and dependency indexes.
+    const rules = field.validations?.map((v) => ({
+      order: 0,
+      path,
+      rule: v.rule,
+      message: v.message,
+      severity: v.severity ?? 'error',
+    }));
+    if (!rules?.length) return createValidResult(path);
+    overlay.results.set(path, null);
+    try {
+      const result = this.computeSyncValidation(path, rules);
+      overlay.results.set(path, result);
+      return result;
+    } catch (error) {
+      overlay.results.delete(path);
+      throw error;
+    }
+  }
+
+  private scopedStatus(
+    declarations: readonly SelectedDeclaration[],
+    overlay?: PreviewValidation,
+  ): ValidationStatus {
     const results: ValidationResult[] = [];
     const errorsByPath: Record<string, string[]> = {};
     const evaluationErrors: Record<string, Readonly<EvalError>> = {};
     const pendingPaths: string[] = [];
+    const unverifiedPaths: string[] = [];
     const issues: ValidationIssue[] = [];
     const live = !this.disposed && this.engine.isCompiled();
     let ready = live;
@@ -812,12 +946,14 @@ export class WtValidation {
           'Field is unavailable',
         );
       } else if (visible) {
-        result = this.validateField(path);
-        const remote = this.asyncEvidence(path, field, location.rowKey);
-        if (remote === 'unverified') ready = false;
-        else if (remote === 'pending') pending = true;
+        result = overlay ? this.previewResult(overlay, path, field) : this.validateField(path);
+        const remote = this.asyncEvidence(path, field, location.rowKey, overlay !== undefined);
+        if (remote === 'unverified') {
+          ready = false;
+          if (overlay) unverifiedPaths.push(path);
+        } else if (remote === 'pending') pending = true;
         else if (remote) result = mergeResults(result, remote);
-        const draft = this.drafts.get(path);
+        const draft = overlay?.shadowed.has(path) ? undefined : this.drafts.get(path);
         if (draft)
           result = this.withIssue(result, ValidationRuleName.Draft, draft.message, draft.code);
       }
@@ -853,6 +989,7 @@ export class WtValidation {
       errorsByPath: Object.freeze(errorsByPath),
       evaluationErrors: Object.freeze(evaluationErrors),
       pendingPaths: Object.freeze(pendingPaths),
+      ...(unverifiedPaths.length ? { unverifiedPaths: Object.freeze(unverifiedPaths) } : {}),
       issues: Object.freeze(issues),
     });
   }
@@ -861,12 +998,14 @@ export class WtValidation {
     path: string,
     field: WtField,
     rowKey: string | undefined,
+    preview: boolean,
   ): ValidationResult | 'pending' | 'unverified' | undefined {
     if (!this.asyncValidationSource) return undefined;
     const index = this.asyncIndex;
     if (!index) return field.group || field.collection ? undefined : 'unverified';
     const generation = index.registrations.get(path)?.length;
     if (!generation) return undefined;
+    if (preview) return 'unverified';
     const evidence = index.evidence.get(path);
     const node = this.host.getRawBlackboardNode(path);
     if (
@@ -953,17 +1092,12 @@ export class WtValidation {
       return { reset: { kind: 'reset', ...removed }, removedDraft: false };
     }
 
-    const paths = new Set([
-      ...(resetPaths ?? []),
-      ...(unchangedWrites ?? []),
-      ...this.pendingCandidatePaths,
-      ...Object.keys(changeSet.changes),
-      ...Object.keys(changeSet.errors),
-      ...changeSet.deletedPaths,
-    ]);
-    for (const [path, visible] of Object.entries(changeSet.visibilityChanges)) {
-      if (!visible) paths.add(path);
-    }
+    const paths = draftResetPaths(
+      changeSet,
+      this.pendingCandidatePaths,
+      resetPaths,
+      unchangedWrites,
+    );
     let removedDraft = false;
     for (const path of paths) {
       if (this.drafts.delete(path)) removedDraft = true;
@@ -986,6 +1120,7 @@ export class WtValidation {
 
   /** Store rejected edit text and its issue without changing committed engine state. */
   setDraft(path: string, draft: FieldDraft | undefined): void {
+    this.assertWritable();
     if (this.disposed) return;
     const previous = this.drafts.get(path);
     if (draft === undefined) {
@@ -1019,18 +1154,24 @@ export class WtValidation {
 
   /** Subscribe to editor updates and committed edit resets. */
   [SUBSCRIBE_DRAFTS](listener: (change: FieldDraftChange) => void): () => void {
+    this.assertWritable();
     if (this.disposed) return () => {};
     this.draftListeners.add(listener);
-    return () => this.draftListeners.delete(listener);
+    return () => {
+      this.assertWritable();
+      this.draftListeners.delete(listener);
+    };
   }
 
   /** Observe committed resets for a single editor. */
   [SUBSCRIBE_RESET](path: string, listener: () => void): () => void {
+    this.assertWritable();
     if (this.disposed) return () => {};
     const listeners = this.editResetListeners.get(path) ?? new Set<() => void>();
     this.editResetListeners.set(path, listeners);
     listeners.add(listener);
     return () => {
+      this.assertWritable();
       if (listeners.delete(listener) && listeners.size === 0) this.editResetListeners.delete(path);
     };
   }
@@ -1075,12 +1216,17 @@ export class WtValidation {
 
   /** Subscribe to changes to committed validation, evaluation, or pending async work. */
   subscribeToValidationStatus(listener: () => void): () => void {
+    this.assertWritable();
     this.statusListeners.add(listener);
-    return () => this.statusListeners.delete(listener);
+    return () => {
+      this.assertWritable();
+      this.statusListeners.delete(listener);
+    };
   }
 
   /** Notifies status consumers without emitting a state ChangeSet. */
   [NOTIFY_VALIDATION_STATUS](): void {
+    this.assertWritable();
     if (this.suppressValidationNotifications) return;
     this.statusRevision += 1;
     for (const listener of Array.from(this.statusListeners)) {
@@ -1093,12 +1239,17 @@ export class WtValidation {
   }
 
   getValidationState(path: string): ValidationResult | undefined {
+    this.assertCommittedRead();
     return this.getMergedFieldValidation(path);
   }
 
   subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void {
+    this.assertWritable();
     this.validationListeners.add(listener);
-    return () => this.validationListeners.delete(listener);
+    return () => {
+      this.assertWritable();
+      this.validationListeners.delete(listener);
+    };
   }
 
   /**
@@ -1106,6 +1257,7 @@ export class WtValidation {
    * field's value, visibility, and merged sync+async validation state.
    */
   getFieldSlice(path: string): FieldSlice {
+    this.assertCommittedRead();
     const compiled = !this.disposed && this.engine.isCompiled();
     const node = this.disposed ? undefined : this.host.getRawBlackboardNode(path);
     const value = node?.kind === 'value' ? node.value : undefined;
@@ -1148,6 +1300,7 @@ export class WtValidation {
 
   /** Pushes merged validation results to subscribers without emitting a state ChangeSet (I5). */
   notifyValidationListeners(notifyStatus = true): void {
+    this.assertWritable();
     // Engine commits publish one merged snapshot after async invalidation and sync refresh.
     if (this.suppressValidationNotifications) return;
     this.runValidations();
@@ -1155,6 +1308,7 @@ export class WtValidation {
   }
 
   destroy(): void {
+    this.assertWritable();
     this.disposeInternal();
   }
 
@@ -1183,7 +1337,6 @@ export class WtValidation {
     this.editResetListeners.clear();
     this.validationListeners.clear();
     this.validatorsBeforeBatch = undefined;
-    this.previewValidators = undefined;
     this.fieldSliceCache.clear();
     this.syncResultCache.clear();
     this.impureValidationPaths.clear();
@@ -1527,6 +1680,9 @@ export class WtValidation {
     const customValidator = validators.get(rule.rule.trim());
     if (customValidator) {
       const validatorValue = Array.isArray(value) ? cloneValue(value) : value;
+      if (this.host.isProjectingValidation()) {
+        return previewValidator(customValidator, rule.rule, rule.path, validatorValue);
+      }
       let accessedEngine = false;
       try {
         const engine = this.engine;
@@ -1540,6 +1696,8 @@ export class WtValidation {
         const passed = customValidator(validatorValue, validatorContext) === true;
         return passed ? 'valid' : 'failed';
       } catch (error) {
+        if (error instanceof WtProtocolError && error.details?.reason === previewMutation)
+          throw error;
         safeLogError(
           this.host.getLogger(),
           `Custom validator "${rule.rule}" threw at path "${rule.path}":`,
@@ -1547,7 +1705,7 @@ export class WtValidation {
         );
         return 'exception';
       } finally {
-        if (accessedEngine && validators === this.customValidators) {
+        if (accessedEngine && validators === this.customValidators && !this.host.isInPreview?.()) {
           this.impureValidationPaths.add(rule.path);
           this.syncResultCache.delete(rule.path);
         }

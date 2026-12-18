@@ -1,4 +1,9 @@
 export { WtValidation } from './wt-validation';
+export type {
+  ScopedValidationStatus,
+  ValidationPreviewCallback,
+  ValidationPreviewView,
+} from './validation-preview';
 export type { ValidationQuery, ValidationScope } from './validation-scope';
 export type {
   AsyncValidationSource,

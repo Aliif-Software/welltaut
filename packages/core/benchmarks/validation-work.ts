@@ -54,8 +54,9 @@ export function validationFixture(n: number) {
   });
   const remote = new AsyncValidationService(validation);
   let version = 1;
+  let registered = 0;
   const edits = ['page.form.detail.qty', ...rows.flatMap((_, i) => [qty(i), sibling(i)])];
-  function dirty() {
+  function dirty(drafts = n, pending = n) {
     calls.length = 0;
     version++;
     engine.execute(
@@ -64,9 +65,12 @@ export function validationFixture(n: number) {
     expect(calls).toEqual([]);
     for (let i = 0; i < n; i++) {
       const path = sibling(i);
-      validation.setDraft(path, { text: '-', message: 'Number' });
-      if (version === 2)
+      if (i < drafts) validation.setDraft(path, { text: '-', message: 'Number' });
+      if (i >= pending) continue;
+      if (i >= registered) {
         remote.registerAsyncValidator(path, async ({ path }) => ({ path, valid: true }));
+        registered++;
+      }
       void remote.validateAsync(path, version);
     }
     expect(calls).toEqual([]);
@@ -111,6 +115,9 @@ export function observeValidation(
     validation['drafts'],
     validation['pendingDirtyPaths'],
     validation['pendingCandidatePaths'],
+    validation['impureValidationPaths'],
+    owner.remote['asyncValidators'],
+    owner.remote['epochByPath'],
     owner.remote['pendingValidations'],
     owner.remote['resolvedResults'],
     owner.remote['evidence'],
@@ -157,9 +164,10 @@ export function observeValidation(
       intercept(WtValidation.prototype, 'asyncEvidence', () => {
         counts.asyncReads++;
       });
-      intercept(WtValidation.prototype, 'validateField', () => {
-        counts.fields++;
-      });
+      for (const method of ['validateField', 'previewResult'])
+        intercept(WtValidation.prototype, method, () => {
+          counts.fields++;
+        });
       results = read().results.length;
     } finally {
       for (const undo of restore.reverse()) undo();
@@ -186,11 +194,10 @@ export function observeValidation(
       work.resultLists +
       work.sibling,
   };
-  if (process.env.WT_VALIDATION_COUNTS)
-    appendFileSync(
-      process.env.WT_VALIDATION_COUNTS,
-      JSON.stringify({ label, n, ...sample }) + '\n',
-    );
+  const output = label.startsWith('preview-')
+    ? process.env.WT_PREVIEW_COUNTS
+    : process.env.WT_VALIDATION_COUNTS;
+  if (output) appendFileSync(output, JSON.stringify({ label, n, ...sample }) + '\n');
   expect(sample.unrelated + counts.siblingReads + counts.scans).toBe(0);
   return sample;
 }

@@ -25,6 +25,17 @@ import { isDescendantPath, type RowSegment } from './path';
 import type { RowBaseline } from './row-order';
 import type { CompiledField } from './visibility-runtime';
 
+/** Observe a rejected continuation without awaiting or reading a foreign getter twice. */
+export function observeThenable(result: unknown): boolean {
+  if (result === null || (typeof result !== 'object' && typeof result !== 'function')) return false;
+  const then: unknown = Reflect.get(result, 'then');
+  if (typeof then !== 'function') return false;
+  void new Promise<unknown>((resolve, reject) => {
+    Reflect.apply(then, result, [resolve, reject]);
+  }).catch(() => {});
+  return true;
+}
+
 export function setOwnProperty<T>(target: Record<string, T>, key: string, value: T): void {
   if (key === '__proto__') {
     Object.defineProperty(target, key, {
@@ -89,6 +100,8 @@ export interface TransactionFrameSavepoint {
   indexedPrecision: Map<string, boolean> | undefined;
   containers?: Map<string, boolean>;
   validationRanks?: Map<RowSegment, number | undefined>;
+  previewCompiled?: Set<string>;
+  projectingValidation?: boolean;
   affectedVisibilityPaths: Set<string>;
   importedState: boolean;
 }

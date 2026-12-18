@@ -7,7 +7,7 @@ import {
   safeLogError,
 } from './engine-internal';
 import { isRestorableInput, resolveImportedCollectionRows } from './engine-state-io';
-import { WtProtocolError } from './errors';
+import { assertNotPreview, WtProtocolError } from './errors';
 import type {
   ActionCommand,
   CollectionRowEntry,
@@ -243,6 +243,7 @@ export class EngineHistory {
 
   /** Start recording. Captures initial baseline snapshot. */
   attach(): void {
+    assertNotPreview(this.host?.isInPreview?.());
     if (!this.engine.isCompiled()) {
       throw new WtProtocolError(
         ErrorCode.EngineNotCompiled,
@@ -257,6 +258,7 @@ export class EngineHistory {
   }
 
   detach(): void {
+    assertNotPreview(this.host?.isInPreview?.());
     this.manuallyAttached = false;
     if (this.recompiling) this.recompiling.subscribed = false;
     this.disconnectEngine();
@@ -274,6 +276,7 @@ export class EngineHistory {
 
   /** Subscribe to history state changes. The engine subscription is managed automatically. */
   subscribe(listener: () => void): () => void {
+    assertNotPreview(this.host?.isInPreview?.());
     const wasDetached = this.unsub === null && this.unsubCompile === null;
     if (this.recompiling) {
       // A remount during an engine swap must not reconcile the old checkpoints with the new schema.
@@ -297,6 +300,7 @@ export class EngineHistory {
     }
     this.listeners.add(listener);
     return () => {
+      assertNotPreview(this.host?.isInPreview?.());
       this.listeners.delete(listener);
       if (this.listeners.size === 0 && !this.manuallyAttached) this.detach();
     };
@@ -485,6 +489,7 @@ export class EngineHistory {
 
   /** Manual checkpoint (useful when autoCheckpoint is false). */
   checkpoint(): void {
+    assertNotPreview(this.host?.isInPreview?.());
     if (!this.engine.isCompiled()) return;
     if (this.undoStack.length === 0 || !this.isCurrentCompile()) this.resetBaseline();
     else this.pushCheckpoint();
@@ -500,6 +505,7 @@ export class EngineHistory {
   }
 
   undo(): boolean {
+    assertNotPreview(this.host?.isInPreview?.());
     this.assertNotInTransaction('undo');
     this.assertNotEmitting('undo');
     if (!this.canUndo()) return false;
@@ -526,6 +532,7 @@ export class EngineHistory {
   }
 
   redo(): boolean {
+    assertNotPreview(this.host?.isInPreview?.());
     this.assertNotInTransaction('redo');
     this.assertNotEmitting('redo');
     if (!this.canRedo()) return false;
@@ -552,6 +559,7 @@ export class EngineHistory {
   }
 
   migrate(policy: MigrationPolicy, recompile?: () => void): void {
+    assertNotPreview(this.host?.isInPreview?.());
     if (!recompile) {
       this.migrateCheckpoints(policy, this.isCurrentCompile());
       return;
@@ -569,6 +577,10 @@ export class EngineHistory {
 
   /** A restored owner has already replayed the exact runtime schema and inputs. */
   [REBIND_HISTORY](next: IWtEngine, mode: HistoryRebindMode): void {
+    assertNotPreview(this.host?.isInPreview?.());
+    assertNotPreview(
+      (next as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST]?.isInPreview?.(),
+    );
     if (mode !== HistoryRebindMode.Restore && mode !== HistoryRebindMode.Replace) {
       throw new WtProtocolError(ErrorCode.InvalidCommand, 'Unknown history rebind mode.');
     }
@@ -592,6 +604,7 @@ export class EngineHistory {
 
   /** A framework may replace its owned engine during a synchronous recompile. */
   [MIGRATE_HISTORY](policy: MigrationPolicy, recompile: () => IWtEngine): void {
+    assertNotPreview(this.host?.isInPreview?.());
     const previous = this.engine;
     const wasCompiled = this.engine.isCompiled();
     const previousRevision = this.host?.getCompileRevision();
@@ -706,6 +719,7 @@ export class EngineHistory {
   }
 
   clear(): void {
+    assertNotPreview(this.host?.isInPreview?.());
     if (this.engine.isCompiled()) this.resetBaseline();
     else {
       this.migrationRetry = undefined;

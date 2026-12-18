@@ -240,3 +240,47 @@ group depth 16, expansion 1,024, instructions 512, merged class intervals
 work units and 128 KiB of transient typed arrays. Each engine owns up to
 128 cache entries in 512 KiB. Limit total rule evaluations, collection
 rows and request volume independently.
+
+## M5. Keep previews read-only
+
+In 0.2 a plugin could call `registerValidator` during `deriveCommands`.
+The registration took effect after the preview ended, even if a later
+derivation threw. Move registration to setup or a real transaction.
+Preview plugins can still return commands to change the scenario.
+
+```ts
+import { CommandType, type WtValidation } from '@welltaut/core';
+
+function installChecks(validation: WtValidation) {
+  validation.registerValidator('positive', value => typeof value === 'number' && value > 0);
+}
+
+function propose(validation: WtValidation, rowKey: string, qty: number) {
+  const path = validation.engine.resolveCollectionPath('items', rowKey, 'qty');
+  return validation.withPreview(
+    [{ type: CommandType.SetValue, path, payload: qty }],
+    view => view.getValidationStatus({
+      scopes: [{ kind: 'row', path: 'items', rowKey }],
+    }),
+  );
+}
+```
+
+All preview entry points reject attempts to change validators, drafts,
+subscriptions, async checks, history or owner lifetime before they take
+effect. The error has `code: ErrorCode.InvalidCommand` and
+`details.reason: 'previewMutation'`. A real batch keeps the earlier
+registration behavior.
+
+Inside a validation preview, read values and status through the supplied
+view. A typed query on the owner throws `TransactionAlreadyActive` during
+any batch or preview. Keep the callback synchronous and return the status
+or other detached data. A retained validation view throws `InvalidCommand`.
+
+Use expressions for checks that depend on other fields. A custom
+validator should depend only on the supplied value and path. Reading
+`context.engine`, throwing or returning a promise produces an error with
+code `WT_PREVIEW_VALIDATOR`, even for a warning rule. A visible async
+registration can leave a valid proposal unready. Check `unverifiedPaths`,
+commit the accepted edits, run the remote checks, then read the committed
+query before submitting. See [staged validation](../API.md#staged-validation).

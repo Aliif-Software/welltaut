@@ -54,7 +54,6 @@ export interface EngineLifecycleObserver {
   onPrecisionChanged?(paths: readonly string[]): void;
   onSchemaRestored?(schema: Readonly<WtSchema>, rollback?: boolean): void;
   onRollback?(): void;
-  onAfterPreview?(): void;
   onAfterImportCommit?(): void;
   onBeforeEmit?(
     changeSet: ChangeSet,
@@ -87,6 +86,8 @@ export interface EngineInternalHost {
     installValidators: () => void,
   ): void;
   isInPreview?(): boolean;
+  isProjectingValidation(): boolean;
+  beginValidationProjection(): ReadonlySet<string>;
   attachLifecycleObserver(observer: EngineLifecycleObserver): () => void;
   parseExpression(expression: string): ParseResult;
   evaluateFieldExpression(

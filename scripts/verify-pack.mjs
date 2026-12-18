@@ -119,6 +119,36 @@ function checkValidationScopes(core, api) {
   assert.equal(validation.getValidationStatus(request).ready, false);
   assert.equal(validation.getValidationStatus([path]).ready, true);
   assert.equal(validation.getValidationStatus({ scopes: [{ kind: 'object', path: 'page' }] }).ready, true);
+  const before = engine.exportState();
+  const revision = validation.getValidationStatusRevision();
+  const edit = { type: core.CommandType.SetValue, path, payload: 3 };
+  const expired = validation.withPreview([edit], (view, changes) => {
+    assert.equal(view.explain(path).value, 3);
+    assert.equal(changes.changes[path], 3);
+    const staged = view.getValidationStatus(request);
+    assert.equal(staged.ready, false);
+    assert.equal(staged.valid, true);
+    assert.deepEqual(staged.pendingPaths, []);
+    assert.deepEqual(staged.unverifiedPaths, [path]);
+    assert(Object.isFrozen(staged.unverifiedPaths));
+    assert.throws(() => validation.getValidationStatus(request),
+      { code: core.ErrorCode.TransactionAlreadyActive, details: { operation: 'getValidationStatus' } });
+    assert.throws(() => remote.cancelAllPending(),
+      { code: api.ErrorCode.InvalidCommand, details: { reason: 'previewMutation' } });
+    return view.getValidationStatus;
+  });
+  assert.throws(expired, { code: core.ErrorCode.InvalidCommand });
+  assert.throws(() => engine.withPreview([], () => validation.registerValidator('late', () => true)),
+    error => error instanceof core.WtProtocolError && error.details.reason === 'previewMutation');
+  assert.equal(validation.hasValidator('late'), false);
+  assert.equal(validation.getValidationStatusRevision(), revision);
+  assert.deepEqual(engine.exportState(), before);
+  validation.registerValidator('impure', (_, context) => context.engine.isCompiled());
+  const patch = { type: core.CommandType.PatchMetadata, path, payload: {
+    validations: [{ rule: 'impure', message: 'Unverifiable', severity: 'warning' }],
+  } };
+  const problem = validation.withPreview([patch], view => view.getValidationStatus([path]));
+  assert.equal(problem.results[0].errors[0].code, core.ErrorCode.PreviewValidator);
   engine.destroy();
 }
 
@@ -560,7 +590,8 @@ export function domain(engine: WtEngine, options: umbrella.StructuredImportOptio
 `;
 
 const scopeConsumer = `
-import type { ValidationScope, ValidationQuery, ValidationStatus } from '@welltaut/core';
+import type { ValidationScope, ValidationQuery, ValidationStatus, ValidationPreviewView,
+  ValidationPreviewCallback, ScopedValidationStatus } from '@welltaut/core';
 type ScopeContracts = [
   Check<Equal<ValidationScope,
     | { readonly kind: 'field'; readonly path: string }
@@ -571,8 +602,23 @@ type ScopeContracts = [
   Check<Equal<Pick<ValidationStatus, 'unverifiedPaths'>, { readonly unverifiedPaths?: readonly string[] }>>,
   Check<Equal<ValidationScope, umbrella.ValidationScope>>,
   Check<Equal<ValidationQuery, umbrella.ValidationQuery>>,
-  Check<Equal<ValidationStatus, umbrella.ValidationStatus>>
+  Check<Equal<ValidationStatus, umbrella.ValidationStatus>>,
+  Check<Equal<ScopedValidationStatus, umbrella.ScopedValidationStatus>>,
+  Check<Equal<ValidationPreviewView, umbrella.ValidationPreviewView>>,
+  Check<Equal<ValidationPreviewCallback<number>, umbrella.ValidationPreviewCallback<number>>>,
+  Check<Equal<Parameters<ValidationPreviewCallback<number>>, [ValidationPreviewView, ChangeSet]>>,
+  Check<Equal<ReturnType<ValidationPreviewCallback<Promise<number>>>, never>>,
+  Check<Equal<ReturnType<ValidationPreviewCallback<number | PromiseLike<number>>>, never>>,
+  Check<Equal<WtValidation['withPreview'], umbrella.WtValidation['withPreview']>>
 ];
+export function stagedStatus(validation: WtValidation, query: ValidationQuery): ScopedValidationStatus {
+  return validation.withPreview([], (view, changes) => {
+    const engineView: PreviewView = view;
+    const paths = Object.keys(changes.changes);
+    if (!engineView.isCompiled) return view.getValidationStatus();
+    return paths.length ? view.getValidationStatus(paths) : view.getValidationStatus(query);
+  });
+}
 export function statuses(validation: WtValidation, query: umbrella.ValidationQuery,
   paths?: readonly string[]): readonly ValidationStatus[] {
   return [validation.getValidationStatus(), validation.getValidationStatus(paths),

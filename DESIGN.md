@@ -340,6 +340,9 @@ interface FieldVisibilityRule {
 - `getValidationStatus(paths?)` adds live pending paths and typed issues with collection row keys.
   A scope lists the fields and outputs required for the calculation. Omit the scope for the full
   form. `subscribeToValidationStatus()` also observes pending and settled async checks.
+- The owner's `getValidationStatus(query)` requires committed state. Reject an
+  active transaction before selection with `TransactionAlreadyActive`. Preserve
+  exact-path and no-argument calls in batches and engine-only previews.
 - A `ValidationQuery` resolves against the live `StructuredShape` and row registry.
   A field uses a direct declaration lookup. A row key selects one sparse slot.
   Collection traversal uses presentation order. Separate sets track expanded branches
@@ -831,9 +834,30 @@ pays for that traversal.
   and detached diagnostics before publication. Empty results share frozen empty
   containers. The caller, plugins and subscribers share the final frozen result.
   Publication work scales with the changed data and requires no per-listener copies.
-- `WtValidation` queues explicit validator registrations made by plugins during a preview.
-  After Core restores the schema and values, it applies those registrations together and
-  notifies validation subscribers only if the committed results change.
+- `WtValidation.withPreview` composes one engine preview. The chosen owner supplies
+  the validators and draft map. Resolve the same indexed scopes in that frame, without
+  caching child names. The frame records recompiled paths because preview compilation
+  skips lifecycle observers. Combine them with accepted resets, unchanged writes, value
+  changes, errors, deletions and hides to mask committed drafts.
+- Read staged nodes and visibility diagnostics. Evaluate the selected declarations'
+  current rules with staged bindings and precision. A private map retains only selected
+  synchronous results for the callback. The precision resolver swaps its memo table
+  for a temporary one and restores the original by reference. Discard speculative pattern
+  entries, evaluation results and the draft mask on every exit.
+- Empty and scoped previews ignore committed async answers and pending state. Read
+  registration metadata by path. List each selected visible registration once in
+  `unverifiedPaths`. For an opaque source, include every selected visible input or
+  calculation. An unverified path blocks readiness. Omit the property when empty
+  and on committed reads. `pendingPaths` stays empty in a preview.
+- Staged custom validators receive a detached value and path. Throws, thenables and
+  requests for the live engine produce `WT_PREVIEW_VALIDATOR` errors. A false result
+  uses the declared severity. M5 rejects persistent mutations before they take effect,
+  even during derivation or validation. Propagate `InvalidCommand` with
+  `reason: 'previewMutation'`. A plugin can return ordinary derived commands.
+- Only the validation view can read staged status. Direct legacy validation reads
+  inside that projection fail with `stagedRead`. The view releases the engine and
+  overlay before thenable inspection. Every expired validation view reader throws
+  `InvalidCommand`. The original engine preview view retains `NoActiveTransaction`.
 - Neither `preview()` nor `withPreview()` writes to `blackboard`, consumes `idGenerator`, leaks `rowKeySeq`, mutates `visibilityCache`, emits to subscribers or `EngineHistory`, invokes `afterTransaction` or `onTrace`, or cancels async validations.
 - Calling either preview method during `emit()` throws `REENTRANT_TRANSACTION`. Calling it inside an active transaction throws `WT_TRANSACTION_ALREADY_ACTIVE`.
 
@@ -885,8 +909,8 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `WT_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
 | `WT_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
 | `WT_SCHEMA_VERSION_MISMATCH` | `importState()` receives a snapshot whose defined `schemaVersion` differs from `engine.getSchemaVersion()` without `{ allowSchemaVersionMismatch: true }`. |
-| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or either preview method is called while a transaction is active. |
-| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction or a preview view has expired. |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, a committed validation query or a preview method is called while a transaction is active. |
+| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction or an engine preview view has expired. |
 | `WT_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |
 | `WT_REGISTRY_FROZEN` | A function is registered after `compile()` froze the function registry. |
 | `WT_DUPLICATE_FUNCTION` | A function name is registered twice. |
@@ -894,7 +918,8 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `WT_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option. |
-| `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, `withPreview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. Also applies to thenable results from batches or projections and writes during a projection. |
+| `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, `withPreview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. Also applies to thenable results from batches or projections, preview mutations, expired validation views, disposed validation previews and direct validation reads during a validation projection. |
+| `WT_PREVIEW_VALIDATOR` | A staged custom validator throws, returns a thenable or requests the live engine. This code accompanies a validation message. |
 | `WT_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or either preview method. |

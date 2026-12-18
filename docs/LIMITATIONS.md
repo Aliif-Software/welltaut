@@ -25,8 +25,21 @@ saved data from 0.1.
 
 `validation.getValidationStatus(query)` requires committed state. A query
 object inside an active batch or preview throws `ErrorCode.TransactionAlreadyActive`.
-The no-argument and string-array overloads keep their existing behavior.
-Staged validation is planned for the Alpha.4C preview view.
+The no-argument and string-array overloads keep their existing behavior
+inside batches and engine previews.
+
+Use [staged validation](../API.md#staged-validation) to check hypothetical
+commands. Read through the view inside `validation.withPreview`. It only
+runs synchronous checks. Visible async registrations block readiness
+even on an empty command list. An opaque source leaves every selected
+visible input and calculation unverified. Preview cannot certify remote
+checks. Run them on accepted values before submission.
+
+A staged custom validator can use the value and path. Use a declarative
+rule for cross-field checks. Do not capture mutable state or start I/O.
+Core blocks mutations of the active engine, validation, async service and
+history. Application callbacks remain responsible for external effects.
+See [migration M5](./MIGRATION-0.3.md#m5-keep-previews-read-only).
 
 `getValidationStatus({ scopes })` limits reporting. A selected aggregate
 can still read every contributing row. Full-result subscribers request
@@ -155,7 +168,8 @@ or HTTP request budget is implied.
   for a full recalculation. Measure both paths with representative data.
 - `withPreview()` exposes staged rows and values only during its synchronous
   callback. Return the data you need before starting asynchronous work.
-  Retained views throw `ErrorCode.NoActiveTransaction`.
+  Retained engine views throw `ErrorCode.NoActiveTransaction`. Retained
+  validation views throw `ErrorCode.InvalidCommand`.
 
 - A wildcard aggregate such as `SUM(items[*].price)` scans its input rows each
   time it runs. Group writes in `execute()` or `batch()` to share one evaluation
