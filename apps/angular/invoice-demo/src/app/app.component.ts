@@ -43,6 +43,14 @@ import { version as coreVersion } from '@welltaut/core/package.json';
               >
                 Demo
               </a>
+              <a
+                data-cy="view-playground"
+                routerLink="/playground"
+                routerLinkActive="active"
+                class="nav-link"
+              >
+                Playground
+              </a>
               <a data-cy="view-docs" routerLink="/docs" routerLinkActive="active" class="nav-link">
                 Docs
               </a>

@@ -13,14 +13,19 @@
     "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run build"
   },
   "dependencies": {
-    "@welltaut/angular": "workspace:*",
-    "@welltaut/core": "workspace:*",
     "@angular/common": "^22.3.0",
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",
     "@angular/forms": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@welltaut/angular": "workspace:*",
+    "@welltaut/core": "workspace:*",
+    "@welltaut/json-schema": "workspace:*",
     "rxjs": "^7.8.2"
   },
   "devDependencies": {

@@ -6,6 +6,9 @@ const DocsPanel = lazy(async () => ({ default: (await import('./DocsPanel')).Doc
 const InvoiceWorkspace = lazy(async () => ({
   default: (await import('./InvoiceWorkspace')).InvoiceWorkspace,
 }));
+const PlaygroundWorkspace = lazy(async () => ({
+  default: (await import('./playground/PlaygroundWorkspace')).PlaygroundWorkspace,
+}));
 
 export function App() {
   const [isDark, setIsDark] = useState(() =>
@@ -56,6 +59,13 @@ export function App() {
                 className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
               >
                 Demo
+              </NavLink>
+              <NavLink
+                to="/playground"
+                data-cy="view-playground"
+                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+              >
+                Playground
               </NavLink>
               <NavLink
                 to="/docs"
@@ -115,6 +125,7 @@ export function App() {
         <Suspense fallback={<p role="status">Loading page</p>}>
           <Routes>
             <Route path="/" element={<InvoiceWorkspace />} />
+            <Route path="/playground" element={<PlaygroundWorkspace />} />
             <Route path="/docs" element={<DocsPanel />} />
             <Route path="/docs/:page" element={<DocsPanel />} />
             <Route path="*" element={<Navigate to="/" replace />} />

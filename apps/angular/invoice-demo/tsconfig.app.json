@@ -9,6 +9,7 @@
       "@welltaut/core/adapter": ["../../../packages/core/src/adapter.ts"],
       "@welltaut/core": ["../../../packages/core/src/index.ts"],
       "@welltaut/core/package.json": ["../../../packages/core/package.json"],
+      "@welltaut/json-schema": ["../../../packages/json-schema/src/index.ts"],
       "@welltaut/angular": ["../../../packages/angular/src/index.ts"],
       "@welltaut/angular/runtime": ["../../../packages/angular/src/runtime.ts"]
     }

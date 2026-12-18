@@ -21,6 +21,12 @@ export default defineConfig({
         replacement: fileURLToPath(new URL('../../../packages/core/src/index.ts', import.meta.url)),
       },
       {
+        find: /^@welltaut\/json-schema$/,
+        replacement: fileURLToPath(
+          new URL('../../../packages/json-schema/src/index.ts', import.meta.url),
+        ),
+      },
+      {
         find: /^@welltaut\/react$/,
         replacement: fileURLToPath(new URL('../../../packages/react/src/index.ts', import.meta.url)),
       },
