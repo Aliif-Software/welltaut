@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Version-agnostic release hygiene gate for @welltaut/{core,angular,react} and welltaut. Usage:
+ * Version-agnostic release hygiene gate for @welltaut/{core,json-schema,angular,react} and welltaut. Usage:
  * node scripts/verify-release.mjs
  */
 import { execFileSync } from 'node:child_process';
@@ -16,7 +16,7 @@ import { renderChangelog } from './changelog.mjs';
 const WORKSPACE_NODE_ENGINE = '^24.15.0 || ^26.0.0';
 const CONSUMER_NODE_ENGINE = `^22.12.0 || ${WORKSPACE_NODE_ENGINE}`;
 const ANGULAR_NODE_ENGINE = `^22.22.3 || ${WORKSPACE_NODE_ENGINE}`;
-const PACKAGES = ['core', 'angular', 'react', 'welltaut'];
+const PACKAGES = ['core', 'json-schema', 'angular', 'react', 'welltaut'];
 const FORBIDDEN_CORE_IMPORTS = ['@angular/', 'react', 'react-dom'];
 const REQUIRED_PARTIAL_IVY_RUNTIME_DECLS = [
   'ɵɵngDeclareFactory',
@@ -52,6 +52,8 @@ const STALE_PRERELEASE_PATTERN = /\b\d+\.\d+\.\d+-(?:alpha|beta|rc)\.\d+\b/g;
 const BUNDLE_SIZE_TARGETS = [
   { label: '@welltaut/core (ESM)', relPath: 'packages/core/dist/index.mjs' },
   { label: '@welltaut/core (CJS)', relPath: 'packages/core/dist/index.js' },
+  { label: '@welltaut/json-schema (ESM)', relPath: 'packages/json-schema/dist/index.mjs' },
+  { label: '@welltaut/json-schema (CJS)', relPath: 'packages/json-schema/dist/index.js' },
   { label: '@welltaut/core/adapter (ESM)', relPath: 'packages/core/dist/adapter.mjs' },
   { label: '@welltaut/core/adapter (CJS)', relPath: 'packages/core/dist/adapter.js' },
   { label: 'Core shared symbols (ESM)', relPath: 'packages/core/dist/adapter-internal.mjs' },
@@ -286,6 +288,21 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
       }
     }
 
+    if (pkgName === '@welltaut/json-schema') {
+      if (
+        packedManifest.dependencies?.['@welltaut/core'] !== targetVersion ||
+        Object.keys(packedManifest.dependencies ?? {}).length !== 1 ||
+        Object.keys(packedManifest.peerDependencies ?? {}).length ||
+        Object.keys(packedManifest.optionalDependencies ?? {}).length
+      ) {
+        errors.push(`${pkgName}: require only the exact Core version ${targetVersion}`);
+      }
+      for (const ext of ['mjs', 'js', 'd.ts', 'd.mts']) {
+        if (!packedEntries.includes('package/dist/index.' + ext)) {
+          errors.push(`${pkgName}: missing dist/index.${ext}`);
+        }
+      }
+    }
     if (isAdapter) {
       const resolvedCore =
         packedManifest.dependencies?.['@welltaut/core'] ??

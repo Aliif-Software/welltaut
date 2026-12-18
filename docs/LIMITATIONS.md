@@ -145,6 +145,31 @@ or HTTP request budget is implied.
   Bound transport size separately in bytes. Configured engine limits
   still apply, including aggregate row capacity across untouched lists.
 
+## JSON Schema in the 0.3 preview
+
+- The [closed profile](../packages/json-schema/README.md#keyword-matrix)
+  supports typed Draft 2020-12 records. Explicitly close every object.
+  An open renderer schema fails with `openObject`. Never discard unknown
+  data to make a document pass. Local `$ref` nodes must stand alone.
+  Boolean schemas, tuples, nested array items, object uniqueness,
+  recursive references and unlisted keywords are rejected.
+- Presence, integer constraints, Unicode lengths and primitive uniqueness
+  are instance checks. Defaults, `readOnly` and email format are annotations.
+  Applications must enforce authorization separately. Standard numbers
+  may already have been rounded by a JSON decoder. Use canonical Decimal
+  strings and a text editor for exact money. Numeric widgets can convert
+  values before the middleware sees them.
+- Check complete input and evaluated output. A direct write, restore or
+  history step can invalidate the instance. A partial patch is insufficient
+  for this check. Visibility cannot suspend a JSON assertion. Keep JSON
+  Pointer errors alongside committed Core readiness and editor drafts.
+- Compilation and checks stop at one issue. The
+  [resource ceilings](../packages/json-schema/README.md#diagnostics-and-limits)
+  also apply to valid schemas and data. Shared schema fragments cost their
+  full size per occurrence. Instances follow the structured import rules
+  above and permit at most 10,000 elements per array. Own descriptor checks
+  avoid ordinary getters. Reflection can execute arbitrary Proxy traps.
+
 ## Numeric Precision
 
 - Decimal evaluation preserves base-10 literals and stores numeric results as canonical strings.

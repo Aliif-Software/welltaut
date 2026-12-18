@@ -53,7 +53,7 @@ jobs:
             exit 1
           fi
           dist_tag=$(node -e "
-            const pkgs = ['core', 'angular', 'react', 'welltaut'].map(p => require('./packages/' + p + '/package.json'));
+            const pkgs = ['core', 'json-schema', 'angular', 'react', 'welltaut'].map(p => require('./packages/' + p + '/package.json'));
             const versions = new Set(pkgs.map(p => p.version));
             if (versions.size !== 1) throw new Error('Package versions are not in lockstep: ' + [...versions].join(', '));
             const tags = new Set(pkgs.map(p => p.publishConfig?.tag ?? ''));
@@ -75,7 +75,7 @@ jobs:
       - name: Pack packages
         run: |
           mkdir -p "$RUNNER_TEMP/wt-pack"
-          for package in core angular react; do
+          for package in core json-schema angular react; do
             pnpm --filter "@welltaut/$package" pack --pack-destination "$RUNNER_TEMP/wt-pack" >/dev/null
           done
           pnpm --filter welltaut pack --pack-destination "$RUNNER_TEMP/wt-pack" >/dev/null
@@ -99,6 +99,7 @@ jobs:
       matrix:
         package:
           - { name: '@welltaut/core', tarball: welltaut-core }
+          - { name: '@welltaut/json-schema', tarball: welltaut-json-schema }
           - { name: '@welltaut/react', tarball: welltaut-react }
           - { name: '@welltaut/angular', tarball: welltaut-angular }
           - { name: welltaut, tarball: welltaut }

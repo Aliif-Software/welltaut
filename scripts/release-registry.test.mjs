@@ -71,15 +71,16 @@ test('stages an absent package and resumes a published match without staging aga
 
 test('waits for every package to be public before allowing the GitHub release', async (t) => {
   let pending = true;
+  const delayed = ['@welltaut/json-schema', '@welltaut/angular'];
   const request = (url) => {
     const name = decodeURIComponent(new URL(url).pathname.split('/')[1]);
-    return name === '@welltaut/angular' && pending ? missingPackage() : packageResponse(name);
+    return delayed.includes(name) && pending ? missingPackage() : packageResponse(name);
   };
   const pause = t.mock.fn(() => {
     pending = false;
   });
   const log = t.mock.fn();
-  assert.deepEqual(await findUnpublishedPackages(version, request), ['@welltaut/angular']);
+  assert.deepEqual(await findUnpublishedPackages(version, request), delayed);
   await assert.rejects(
     waitForPublishedPackages(version, { request, checks: 1, pause, log }),
     /release .* is incomplete/,

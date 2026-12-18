@@ -51,12 +51,21 @@ as `MATCH`. Invalid literal patterns now fail compilation or metadata
 patching. Review [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns)
 before upgrading saved expressions.
 
+## JSON Schema preview
+
+The [standalone compiler](./packages/json-schema/README.md) accepts a
+closed subset of Draft 2020-12. Call `compileJsonSchema(schema)` and check
+the complete inputs before import. Check the calculated output again
+before saving. The original schema retains presence, numeric and length
+constraints that a Core declaration alone cannot express.
+
 ## Packages
 
 | Package | Description |
 |---------|-------------|
 | [`@welltaut/core`](./packages/core) | Zero-dependency computation and rules runtime: AST parser, incremental DAG, transactional state updates, schema transform, validation, tracing, static schema linter, undo/redo history, and state migrations |
 | [`welltaut`](./packages/welltaut) | Unscoped convenience package re-exporting `@welltaut/core` |
+| [`@welltaut/json-schema`](./packages/json-schema) | Preview compiler for closed JSON Schema records with separate instance checks and annotations |
 | [`@welltaut/angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, SSR-safe form-scoped DI (`provideWtForm`, `provideWtEngine`), and custom field renderer registry (`provideWtFieldRenderers`) |
 | [`@welltaut/react`](./packages/react) | React 18/19 hooks (`useWtEngine`, `useWtField`, `useWtCollection`, `useWtHistory`), `<WtForm>` context, recursive `<WtNode>`, pluggable field `renderers`, and headless `<WtCollection>` |
 
@@ -245,16 +254,16 @@ implementation files can change independently of these contracts.
 
 ### Packaging Note
 
-- `@welltaut/core`, `@welltaut/angular`, and `@welltaut/react` publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
+- `@welltaut/core`, `@welltaut/json-schema`, `@welltaut/angular` and `@welltaut/react` provide dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
 - `welltaut` provides matching ESM (`index.mjs`) and CommonJS (`index.js`) entrypoints at its package root.
 - `@welltaut/core` and `welltaut` declare `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports. `@welltaut/angular` and `@welltaut/react` omit `"type"` and expose explicit `.mjs` and `.js` entrypoints through their `exports` maps.
-- After building, `pnpm run verify:pack` checks all four tarballs with `publint` and
+- After building, `pnpm run verify:pack` checks all five tarballs with `publint` and
   `attw` in strict mode. An isolated TypeScript consumer emits declarations with
   bundler and NodeNext resolution and runs ESM and CommonJS smoke tests.
 
 | Target | Supported Versions |
 |--------|--------------------|
-| Node.js (`@welltaut/core`, `welltaut`, `@welltaut/react`) | `^22.12.0 \|\| ^24.15.0 \|\| ^26.0.0` |
+| Node.js (`@welltaut/core`, `welltaut`, `@welltaut/json-schema`, `@welltaut/react`) | `^22.12.0 \|\| ^24.15.0 \|\| ^26.0.0` |
 | Node.js (`@welltaut/angular`) | `^22.22.3 \|\| ^24.15.0 \|\| ^26.0.0` |
 | Node.js (workspace development) | `^24.15.0 \|\| ^26.0.0` |
 | Edge / Browser Runtimes (`@welltaut/core`) | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
@@ -273,7 +282,7 @@ pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4201
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
 pnpm run test              # Run unit and integration tests across packages, edge API, and React invoice demo
-pnpm run benchmark         # Run @welltaut/core and @welltaut/react smoke benchmarks
+pnpm run benchmark         # Enforce Core, React and JSON Schema benchmark budgets
 pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
 pnpm run build             # Build all packages and apps
 ```
@@ -287,6 +296,7 @@ apps/edge/rules-api                Cloudflare Workers + Hono stateless rules API
 apps/angular/invoice-demo          Angular 22 invoice demo application
 apps/react/invoice-demo            React 19 invoice demo application
 packages/core                      Zero-dependency deterministic computation and rules runtime
+packages/json-schema               Closed JSON Schema compiler and instance checks
 packages/welltaut                  Unscoped convenience package re-exporting @welltaut/core
 packages/angular                   Angular Signal Forms adapter and field registry
 packages/react                     React hooks, form context, and headless primitives

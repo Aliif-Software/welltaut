@@ -33,6 +33,31 @@ runtime guards enabled:
   If you configure `onQueuedDispatchError`, avoid recording raw command payloads
   in logs. They may contain user input.
 
+## Closed JSON Schema preview
+
+The [compiler](./packages/json-schema/README.md#diagnostics-and-limits)
+accepts decoded data. Bound request bytes and reject duplicate keys before
+decoding. Own data descriptors let it refuse ordinary getters without
+invoking them. An arbitrary JavaScript Proxy can execute traps during
+reflection. Keep live objects from untrusted code outside this boundary.
+The reader refuses prototype-polluting keys, cycles and malformed Unicode.
+
+Schema input is limited to 65,536 JSON nodes, depth 64 and 1,048,576
+UTF-16 units in keys and strings. Up to 4,096 schemas and 1,024 local
+definitions can describe 16,384 expanded nodes. Reference depth is 16
+and schema nesting is 32. The compiler checks sizes before emitting paths,
+expressions and annotations against a shared 4,194,304-unit budget.
+Individual expressions allow 2,048 units. An exhausted budget stops
+processing with a single `limit` issue.
+
+Literal values, field names and patterns stay data. Only explicit
+`x-welltaut` rules enter the expression parser. Treat formulas and validators
+as application logic. Review who may supply them, bound evaluation costs
+and enforce write authorization separately. The instance checker reserves
+work before each bounded pattern search. Each check permits 1,024 calls
+and 16,777,216 reserved units in total. These limits do not cover
+independent engine evaluations or the cost of a renderer.
+
 ## Bounded patterns
 
 The unreleased 0.3 matcher implements the [pattern grammar](./API.md#bounded-patterns)

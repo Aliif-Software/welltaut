@@ -57,12 +57,21 @@ as `MATCH`. Invalid literal patterns now fail compilation or metadata
 patching. Review [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns)
 before upgrading saved expressions.
 
+## JSON Schema preview
+
+The [standalone compiler](./packages/json-schema/README.md) accepts a
+closed subset of Draft 2020-12. Call `compileJsonSchema(schema)` and check
+the complete inputs before import. Check the calculated output again
+before saving. The original schema retains presence, numeric and length
+constraints that a Core declaration alone cannot express.
+
 ## Packages
 
 | Package | Description |
 |---------|-------------|
 | [`@welltaut/core`](./packages/core) | Zero-dependency computation and rules runtime: AST parser, incremental DAG, transactional state updates, schema transform, validation, tracing, static schema linter, undo/redo history, and state migrations |
 | [`welltaut`](./packages/welltaut) | Unscoped convenience package re-exporting `@welltaut/core` |
+| [`@welltaut/json-schema`](./packages/json-schema) | Preview compiler for closed JSON Schema records with separate instance checks and annotations |
 | [`@welltaut/angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, SSR-safe form-scoped DI (`provideWtForm`, `provideWtEngine`), and custom field renderer registry (`provideWtFieldRenderers`) |
 | [`@welltaut/react`](./packages/react) | React 18/19 hooks (`useWtEngine`, `useWtField`, `useWtCollection`, `useWtHistory`), `<WtForm>` context, recursive `<WtNode>`, pluggable field `renderers`, and headless `<WtCollection>` |
 
@@ -251,16 +260,16 @@ implementation files can change independently of these contracts.
 
 ### Packaging Note
 
-- `@welltaut/core`, `@welltaut/angular`, and `@welltaut/react` publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
+- `@welltaut/core`, `@welltaut/json-schema`, `@welltaut/angular` and `@welltaut/react` provide dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
 - `welltaut` provides matching ESM (`index.mjs`) and CommonJS (`index.js`) entrypoints at its package root.
 - `@welltaut/core` and `welltaut` declare `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports. `@welltaut/angular` and `@welltaut/react` omit `"type"` and expose explicit `.mjs` and `.js` entrypoints through their `exports` maps.
-- After building, `pnpm run verify:pack` checks all four tarballs with `publint` and
+- After building, `pnpm run verify:pack` checks all five tarballs with `publint` and
   `attw` in strict mode. An isolated TypeScript consumer emits declarations with
   bundler and NodeNext resolution and runs ESM and CommonJS smoke tests.
 
 | Target | Supported Versions |
 |--------|--------------------|
-| Node.js (`@welltaut/core`, `welltaut`, `@welltaut/react`) | `^22.12.0 \|\| ^24.15.0 \|\| ^26.0.0` |
+| Node.js (`@welltaut/core`, `welltaut`, `@welltaut/json-schema`, `@welltaut/react`) | `^22.12.0 \|\| ^24.15.0 \|\| ^26.0.0` |
 | Node.js (`@welltaut/angular`) | `^22.22.3 \|\| ^24.15.0 \|\| ^26.0.0` |
 | Node.js (workspace development) | `^24.15.0 \|\| ^26.0.0` |
 | Edge / Browser Runtimes (`@welltaut/core`) | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
@@ -279,7 +288,7 @@ pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4201
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
 pnpm run test              # Run unit and integration tests across packages, edge API, and React invoice demo
-pnpm run benchmark         # Run @welltaut/core and @welltaut/react smoke benchmarks
+pnpm run benchmark         # Enforce Core, React and JSON Schema benchmark budgets
 pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
 pnpm run build             # Build all packages and apps
 ```
@@ -293,6 +302,7 @@ apps/edge/rules-api                Cloudflare Workers + Hono stateless rules API
 apps/angular/invoice-demo          Angular 22 invoice demo application
 apps/react/invoice-demo            React 19 invoice demo application
 packages/core                      Zero-dependency deterministic computation and rules runtime
+packages/json-schema               Closed JSON Schema compiler and instance checks
 packages/welltaut                  Unscoped convenience package re-exporting @welltaut/core
 packages/angular                   Angular Signal Forms adapter and field registry
 packages/react                     React hooks, form context, and headless primitives
@@ -1242,6 +1252,34 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or either preview method. |
 
+### 4.15 Closed JSON Schema preview
+
+`@welltaut/json-schema` owns the [Draft 2020-12 profile](./packages/json-schema/README.md#keyword-matrix).
+It imports the public Core root. Core and its convenience package expose
+no compiler. Both compiler bundles resolve the consumer's matching Core.
+Ajv, Decimal.js and JSON Forms serve as independent checks in tests.
+
+1. Inspect own data descriptors and charge keys and strings before copying
+   a decoded tree. Refuse cycles. Validate only schema nodes under `$defs`,
+   `items` and `properties`. Defaults and UI text stay data.
+2. Resolve the local definition graph with an active stack and memoized
+   sizes. Count each expanded use, reference chain and full template path.
+   Reject over-budget output before constructing declarations. Keys use
+   UTF-16 order. Array indices increase from zero.
+3. Emit dotted children, groups and collection templates. Primitive arrays
+   remain a single field. The compiler checks explicit expressions with
+   Core's parser, built-in function registry and strict static analysis.
+   Evaluation belongs to the application engine.
+4. Walk complete instances with the frozen plan. Use exact scaled integer
+   comparisons, tagged scalar keys and the bounded Core matcher. Missing
+   parents, empty objects and explicit null have distinct meanings.
+   The first issue identifies the source pointer and, when relevant, the
+   reference chain and instance pointer. No partial schema escapes.
+5. To accept an edit atomically, check full input, import into a candidate,
+   then check the projected result and committed validation readiness.
+   Publish only a successful candidate. Keep the original schema to
+   preserve assertions that cannot be reconstructed from `WtSchema`.
+
 ## 5. Working agreements
 
 - Tests: `pnpm -r run test` from the repo root. `pnpm run check` runs typecheck, lint, format,
@@ -1256,13 +1294,13 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
   (`apps/edge/rules-api`).
 - Packaging: `scripts/verify-pack.mjs` checks package exports, stylesheet exports, the
   absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It packs
-  all four published packages (`@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and
+  all five packages (`@welltaut/core`, `@welltaut/json-schema`, `@welltaut/angular`, `@welltaut/react` and
   `welltaut`), installs the tarballs in an isolated temporary consumer directory, verifies their
   TypeScript declaration resolution and runtime entrypoints, and runs a four-way CJS and ESM
   dual-package interop check for `WtValidation(WtEngine)`.
-- The workspace runs on Node 24 or 26. Core, `welltaut` and React also support
+- The workspace runs on Node 24 or 26. Core, `welltaut`, JSON Schema and React also support
   Node 22 from 22.12.0. Angular 22 sets a higher minimum of 22.22.3. CI builds
-  on Node 24, then installs all four tarballs with strict engine checks and
+  on Node 24, then installs all five tarballs with strict engine checks and
   runs the isolated ESM and CommonJS consumer tests on Node 22.
 - Docs: when a contract changes, update `API.md`, `docs`, and `CHANGELOG.md` in the same change.
 
@@ -1270,7 +1308,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 
 # API Reference
 
-This reference includes the unreleased 0.3 ordering changes.
+This reference includes the unreleased 0.3 previews.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing new snapshots.
 
 ## `@welltaut/core`
@@ -2358,6 +2396,72 @@ request order. Its totals are checked against the same fixture.
 
 ---
 
+## `@welltaut/json-schema`
+
+The [compiler preview](./packages/json-schema/README.md) has one runtime
+export. Import it from `@welltaut/json-schema`. The package also exports
+`JsonSchemaCode`, `JsonSchemaIssue`, `JsonSchemaAnnotations`,
+`CompiledJsonSchema` and `JsonSchemaCompilation` as types.
+
+```ts
+function compileJsonSchema(schema: unknown): JsonSchemaCompilation
+
+type JsonSchemaCompilation =
+  | { readonly ok: true; readonly value: CompiledJsonSchema }
+  | { readonly ok: false; readonly issues: readonly JsonSchemaIssue[] }
+
+interface CompiledJsonSchema {
+  readonly coreSchema: WtSchema
+  readonly annotations: Readonly<Record<string, JsonSchemaAnnotations>>
+  check(data: unknown): readonly JsonSchemaIssue[]
+}
+
+interface JsonSchemaIssue {
+  readonly code: JsonSchemaCode
+  readonly keyword: string
+  readonly schemaPointer: string
+  readonly instancePointer?: string
+  readonly refTrace?: readonly string[]
+  readonly message: string
+}
+```
+
+Pass a decoded Draft 2020-12 object with `properties` and explicit
+`additionalProperties: false` at every object. The
+[keyword matrix](./packages/json-schema/README.md#keyword-matrix) lists
+the entire profile. There are no flags, remote references or automatic
+conversions. Compilation returns detached frozen data. Keep the source
+schema for editing. A Core declaration alone cannot recover the original
+assertions or references.
+
+| Result | Meaning |
+| --- | --- |
+| `coreSchema` | Groups and dotted descendants for objects. A collection for each object array. One Standard field for a primitive array. Scalars use Standard unless explicitly Decimal. |
+| `annotations` | Metadata at source schema pointers. Optional title, description, JSON default, `readOnly`, `format: 'email'` and UI label, hint or placeholder. No defaults or write protection are applied. |
+| `check(data)` | Complete instance checks. An empty frozen list means success. Formulas, visibility, drafts and Core validators are separate. |
+| `issues` | A single frozen error with a source pointer. The root pointer is `''`. A missing keyword points to its parent. Instance errors include the actual or missing member pointer. `refTrace` lists use-site `$ref` pointers from outermost to innermost. |
+
+`required` checks own keys at each present parent. A present empty string
+counts. An absent optional object skips its children. Numbers use exact
+decimal comparisons of their JS round-trip text. Lengths count Unicode
+code points. `pattern` uses the shared ASCII subset of the
+[bounded matcher](#bounded-patterns). `x-welltaut` can opt scalar
+properties into Decimal strings, calculations, visibility, synchronous
+validation and UI annotations.
+
+For example, a schema with optional `address` and required child `zip`
+accepts `{}` and `{ address: { zip: '' } }`. For `{ address: {} }` the
+error has code `required`, keyword `required`, schema pointer
+`/properties/address/required` and instance pointer `/address/zip`.
+See the [diagnostic codes and ceilings](./packages/json-schema/README.md#diagnostics-and-limits).
+
+Check complete inputs before [structured import](#structured-domain-data).
+For a patch, build the merged candidate first. Compile the Core schema on
+a candidate engine, import the inputs, project and check the calculated
+output. Require `validation.getValidationStatus({}).ready` separately.
+Only then publish the candidate. Repeat the output checks after edits
+or restores. Use `includeComputed: false` when exporting editable inputs.
+
 ## `@welltaut/core/adapter`
 
 Use this ESM and CommonJS entry point (also re-exported from `welltaut/adapter`) to connect
@@ -3078,9 +3182,157 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, a concrete index exceeded `[0, maxCollectionIndex]` or a structured import would exhaust the safe key range |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or either preview method |
 
+## Source: packages/json-schema/README.md
+
+# @welltaut/json-schema
+
+Compile a closed record schema into WellTaut declarations and a separate
+instance checker. This package implements a restricted profile of
+[JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
+Use it when a form and a service share the same input contract. It uses
+the matching version of `@welltaut/core`. It has no renderer or Ajv runtime.
+
+```typescript
+import { WtEngine, WtValidation, importStructuredData, toStructuredData } from '@welltaut/core';
+import { compileJsonSchema } from '@welltaut/json-schema';
+
+const result = compileJsonSchema({
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    price: { type: 'string', 'x-welltaut': { precision: { mode: 'DECIMAL' } } },
+    units: { type: 'integer', minimum: 1 },
+    line: { type: 'string', 'x-welltaut': { rule: 'price * units', precision: { mode: 'DECIMAL' } } },
+  },
+  required: ['price', 'units'],
+});
+if (!result.ok) throw new Error(result.issues[0]?.message);
+const { check, coreSchema } = result.value;
+const input = { price: '1.25', units: 3 };
+if (check(input).length) throw new Error('Invalid input');
+const engine = new WtEngine();
+const validation = new WtValidation(engine);
+engine.compile(coreSchema);
+importStructuredData(engine, input, { mode: 'replace' });
+const output = toStructuredData(engine);
+const ready = !check(output).length && validation.getValidationStatus({}).ready;
+engine.destroy();
+```
+
+The output includes `line: '3.75'`. For editable input use
+`toStructuredData(engine, { includeComputed: false })`. Supplying computed
+values on import is an error. Check a complete candidate before replacement,
+then check the evaluated projection and committed readiness separately.
+Apply a patch to an isolated candidate before checking the complete result.
+Publish that candidate only after acceptance. Repeat checks after edits,
+history changes and restores. Raw commands can create invalid intermediate
+states. Hidden fields remain subject to JSON assertions.
+
+## Keyword matrix
+
+Sibling assertions all apply. Null skips type-specific checks. Every
+other keyword is rejected. Empty objects must declare `properties: {}`.
+
+| Keyword | Accepted form and effect |
+| --- | --- |
+| `$schema` | Optional at the root. The only value is `https://json-schema.org/draft/2020-12/schema`. |
+| `$defs` | Root map of named schemas. Check unused definitions too. Expand at each use. |
+| `$ref` | Only `#/$defs/Name` on a nonroot node. No siblings, recursive or external references. |
+| `type: object` | Required at root. Also allowed for properties, definitions and rows. Nested properties become groups and dotted paths. |
+| `properties` | Required map. Names and definition keys match `^[A-Za-z_][A-Za-z0-9_]*$` and have at most 128 units. Exclude `__proto__`, `prototype` and `constructor`. |
+| `required` | Unique declared names. Check presence in each present parent. An absent optional object skips child checks. Empty string, false, zero and permitted null count as present. |
+| `additionalProperties` | Explicit `false` on every object. Reject omitted, true and schema forms. Reject extra data without dropping it. |
+| `type: array`, `items` | Dense arrays with one typed item schema. Closed object rows become a collection. Primitive arrays stay a single field. No tuples or array items of type array. |
+| `minItems`, `maxItems` | Inclusive nonnegative safe integer lengths. |
+| `uniqueItems` | Boolean. True only for primitives. Type-sensitive equality. Negative zero and zero compare equal. |
+| `type: string`, `boolean`, `number` | Strict scalar types. Standard numbers use their shortest round-trip decimal text. |
+| `type: integer` | A number with integral value, enforced at instance check time. |
+| `type` union | Exactly one scalar and `null` in either order. No standalone null, missing type or nullable container. |
+| `enum`, `const` | Compatible scalar literals only. Enum is nonempty and distinct. Both constrain nullable values. |
+| `minimum`, `maximum` | Inclusive numeric bounds. |
+| `exclusiveMinimum`, `exclusiveMaximum` | Strict numeric bounds. Boolean modifiers are rejected. |
+| `multipleOf` | Positive numeric step. Test the integer remainder at a common decimal scale. |
+| `minLength`, `maxLength` | Nonnegative safe integers counting Unicode code points. No normalization. |
+| `pattern` | String search using Core's bounded matcher. ASCII atoms, positive classes and ranges, escaped ASCII, `\d`, `\w`, anchors, groups, alternation and bounded-language repeats. No wildcard dot, negation, complement classes, non-ASCII atoms or flags. |
+| `format` | Only `email` on a string. Annotation without assertion. |
+| `title`, `description` | String annotations on typed schemas. |
+| `default` | Bounded JSON annotation. No automatic assignment or requirement to satisfy the schema. Disallowed on calculated fields. |
+| `readOnly` | Boolean annotation. An ordinary input remains writable. False conflicts with a calculation. |
+| `x-welltaut` | Closed object on scalar properties only. Definitions inherit the placement of their use. No extensions on array items. |
+
+Unsupported forms include boolean schemas, `$id`, anchors, dynamic references,
+vocabularies, `prefixItems`, `contains`, unevaluated keywords, dependencies,
+`propertyNames`, `patternProperties`, combinators, conditionals, content
+keywords, other formats and unknown extensions. Rejecting open objects
+prevents silent loss of extra members. Reference siblings could introduce
+constraints that this profile cannot preserve.
+
+## WellTaut extensions
+
+| Member | Contract |
+| --- | --- |
+| `precision` | String fields only. Require `mode: 'DECIMAL'`. Optional `integer` boolean, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and positive `multipleOf` as canonical decimal strings. Use default Core Decimal settings. |
+| `rule` | Nonblank Core expression for a calculation. No required membership, default or explicit `readOnly: false`. |
+| `visibility` | Nonblank `rule` and explicit `onHide` of `omit`, `preserve` or `reset`. No omit for required properties. Reset needs a nullable input without a calculation. |
+| `validations` | Array of nonblank `rule` and `message` pairs with optional `severity` of `warning` or `error`. Use built-in synchronous validators or resolved boolean expressions. |
+| `ui` | String `label`, `hint` and `placeholder` annotations only. |
+
+Decimal fields carry canonical strings. Standard values must be finite,
+with safe integral values, up to 64 coefficient digits and scale 36.
+Intermediate arithmetic is limited to 128 digits. A decoder may have
+already rounded a numeric token. Use canonical strings for exact authored
+Decimal values. String assertions run before Decimal checks.
+
+Check expressions in unused definitions too. The compiler checks each
+disconnected object template with its own sibling scope and access to
+root fields. These checks share the same expansion and expression budgets.
+Only declarations and annotations reached from the document root appear
+in the result.
+
+## Diagnostics and limits
+
+`compileJsonSchema(schema)` has no options. Success returns `ok: true`
+and a frozen `value` containing `coreSchema`, `annotations` keyed by source
+pointer and `check(data)`. The checker runs JSON assertions and Decimal
+checks only. It returns a frozen empty array on success. Compilation
+failure returns `ok: false` with `issues`. Both operations stop at the first
+issue. No partial result, lossy mode or reverse translation is provided.
+Keep the original schema to retain assertions and the reference graph.
+
+Each issue carries `code`, `keyword`, `schemaPointer` and a static `message`.
+Instance errors include `instancePointer`. A reference uses the target
+location and an outermost-first `refTrace` of use-site pointers. Pointers
+escape tilde and slash. Missing keywords point at the containing schema.
+
+| Category | Codes |
+| --- | --- |
+| Structure | `schema`, `dialect`, `keyword`, `placement`, `type`, `path`, `openObject` |
+| References | `ref`, `refSibling`, `refCycle` |
+| Profile | `limit`, `pattern`, `precision`, `extension`, `conflict`, `expression` |
+| Assertions | `required`, `additional`, `enum`, `const`, `bound`, `multiple`, `length`, `items`, `unique` |
+
+| Resource | Inclusive limit |
+| --- | --- |
+| Source | 4,096 schemas, 65,536 JSON nodes and 1,048,576 UTF-16 units across keys and strings |
+| Depth | JSON 64 and schema nesting 32, root zero. At most 16 reference edges per chain. |
+| Expansion | 1,024 definitions, 16,384 reference expansions, 16,384 expanded occurrences and 16,384 emitted fields |
+| Output | 4,194,304 UTF-16 units across expanded paths, expressions and annotations. Each expression at most 2,048 units. |
+| Lists | 256 enum members, 32 validations per field, 10,000 items per instance array |
+| JSON instances | 1,000,000 nodes, 16,777,216 UTF-16 units in keys and strings, 256 per key and 4,096 per concrete path. Core row limits also apply. |
+| Patterns | Core limits per pattern. At most 1,024 calls and 16,777,216 reserved work units per check. Reserve `min(1,048,576, (length + 1) * 6,657)` before search. |
+
+Use decoded JSON trees. A shared schema fragment is copied and charged
+at each occurrence. Instance containers must be distinct, as for Core
+import. Both boundaries reject cycles, malformed Unicode, exotic
+prototypes, symbols, holes and accessors. Descriptor
+checks avoid running ordinary getters. JavaScript Proxy traps can run
+during reflection. Reject duplicate keys before decoding when necessary.
+No literal is spliced into executable expressions. Treat explicit extension
+expressions as application logic and review them before use.
+
 ## Source: docs/BENCHMARKS.md
 
-# WellTaut Core Benchmarks
+# WellTaut Benchmarks
 
 In the local `0.2.0` release build, a batch of 4,000 price edits with a
 shared sum took 4.886 ms at the median. The engine can evaluate the sum
@@ -3091,6 +3343,42 @@ Run `pnpm run benchmark:report` to measure the current checkout. The
 [Linux benchmark workflow](../.github/workflows/benchmarks.yml) also records
 measurements on release tags and weekly runs. Hardware, runtime and system load
 affect timings.
+
+## JSON Schema preview
+
+`pnpm run benchmark` includes the [compiler work tests](../packages/json-schema/benchmarks/json-schema-work.bench.spec.ts).
+They count operations separately from the production timing run. A
+fourfold increase in input permits at most fivefold linear work for the
+same shape. Key comparisons use `n * ceil(log2(n + 1))` as the sorting
+baseline. Counts below use Node 24.22.1 and the seeded key order.
+
+| Source nodes | JSON visits | Input UTF-16 units | Key comparisons | Graph visits | Emitted fields |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 515 | 3,873 | 1,974 | 256 | 255 |
+| 1,024 | 2,051 | 15,393 | 9,910 | 1,024 | 1,023 |
+| 4,096 | 8,195 | 61,473 | 47,801 | 4,096 | 4,095 |
+
+Each use of the nested template declares two collections, a numeric
+input and a calculation. Full paths include both wildcard scopes.
+
+| Reference uses | Expanded nodes | Fields | Path units | Path and rule units | Dependency edges |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 385 | 256 | 4,096 | 4,544 | 64 |
+| 256 | 1,537 | 1,024 | 16,384 | 18,176 | 256 |
+| 1,024 | 6,145 | 4,096 | 65,536 | 72,704 | 1,024 |
+
+The separate fan-out case emitted 16,256 fields from 256 schema nodes.
+A doubling reference graph exceeded the budget after 63 graph visits
+with zero emitted fields. For 4,096 strings sharing a long prefix, the
+uniqueness check examined 4,096 keys and 1,048,576 encoded UTF-16 units
+even when the final item duplicated the first.
+
+Use `WT_JSON_COUNTS=/tmp/welltaut-counts.jsonl pnpm --filter @welltaut/json-schema run benchmark`
+to append raw counters. `pnpm run benchmark:report` measures the production
+ESM entry with seven samples after a 256-unit warmup. It prints median
+and range for elapsed time and post-GC heap changes, plus process peak RSS.
+Set `WT_JSON_SAMPLES` to a file path to keep individual samples. Treat
+heap changes near zero as noisy. No timing threshold replaces a work test.
 
 ## 0.2.0 release measurements
 
@@ -3584,6 +3872,31 @@ or HTTP request budget is implied.
   Bound transport size separately in bytes. Configured engine limits
   still apply, including aggregate row capacity across untouched lists.
 
+## JSON Schema in the 0.3 preview
+
+- The [closed profile](../packages/json-schema/README.md#keyword-matrix)
+  supports typed Draft 2020-12 records. Explicitly close every object.
+  An open renderer schema fails with `openObject`. Never discard unknown
+  data to make a document pass. Local `$ref` nodes must stand alone.
+  Boolean schemas, tuples, nested array items, object uniqueness,
+  recursive references and unlisted keywords are rejected.
+- Presence, integer constraints, Unicode lengths and primitive uniqueness
+  are instance checks. Defaults, `readOnly` and email format are annotations.
+  Applications must enforce authorization separately. Standard numbers
+  may already have been rounded by a JSON decoder. Use canonical Decimal
+  strings and a text editor for exact money. Numeric widgets can convert
+  values before the middleware sees them.
+- Check complete input and evaluated output. A direct write, restore or
+  history step can invalidate the instance. A partial patch is insufficient
+  for this check. Visibility cannot suspend a JSON assertion. Keep JSON
+  Pointer errors alongside committed Core readiness and editor drafts.
+- Compilation and checks stop at one issue. The
+  [resource ceilings](../packages/json-schema/README.md#diagnostics-and-limits)
+  also apply to valid schemas and data. Shared schema fragments cost their
+  full size per occurrence. Instances follow the structured import rules
+  above and permit at most 10,000 elements per array. Own descriptor checks
+  avoid ordinary getters. Reflection can execute arbitrary Proxy traps.
+
 ## Numeric Precision
 
 - Decimal evaluation preserves base-10 literals and stores numeric results as canonical strings.
@@ -3958,8 +4271,10 @@ The [structured data preview](./API.md#structured-domain-data) projects committe
 domain JSON and imports input documents in replace or patch mode. It reports
 container presence changes alongside order changes. This work awaits review.
 
-Bounded matching, scoped validation, a JSON Schema compiler and a common
-adapter subscription API remain proposals.
+The branch also includes bounded matching, validation scopes and isolated
+validation previews. The [JSON Schema compiler](./packages/json-schema/README.md)
+checks closed records before import and after calculation. These changes
+await review. A common adapter subscription API remains a proposal.
 
 ## WellTaut `0.2.0`
 
@@ -4017,6 +4332,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### JSON Schema preview
+
+- [`@welltaut/json-schema`](./packages/json-schema/README.md) compiles
+  closed Draft 2020-12 records, local definitions, typed leaves and
+  collections. Its only runtime dependency is the matching Core version.
+- Use `compileJsonSchema(schema)` to obtain frozen Core declarations,
+  source annotations and a complete-instance checker. Check before
+  import and after evaluation. Required keys test presence. Defaults,
+  `readOnly` and email format remain annotations.
+- The [keyword matrix](./packages/json-schema/README.md#keyword-matrix)
+  defines exact numeric comparisons, Unicode lengths, bounded patterns
+  and the `x-welltaut` extension. Unsupported keywords and over-budget
+  inputs stop with one diagnostic and a JSON Pointer.
 
 ### Staged validation and preview isolation
 
@@ -5161,8 +5490,8 @@ pnpm run check
   `CHANGELOG.md`. Keep the `Unreleased` heading for the next changes.
 - Run `pnpm run docs:generate`. The package build and pack scripts assemble the full changelog,
   and the GitHub release workflow reads the notes for the tagged version.
-- The tag runs CI and stages the four npm packages in separate jobs. Approve Core on npm first,
-  then approve the packages that depend on it. The GitHub release waits for all four exact versions
+- The tag runs CI and stages the five npm packages in separate jobs. Approve Core on npm first,
+  then approve the packages that depend on it. The GitHub release waits for all five exact versions
   to appear in the public registry.
 - If staging or the publication wait fails, rerun the failed jobs to reuse the prepared tarballs.
   If npm accepted a package before its staging job failed, approve that package first so the retry
@@ -5204,6 +5533,31 @@ runtime guards enabled:
   `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
   If you configure `onQueuedDispatchError`, avoid recording raw command payloads
   in logs. They may contain user input.
+
+## Closed JSON Schema preview
+
+The [compiler](./packages/json-schema/README.md#diagnostics-and-limits)
+accepts decoded data. Bound request bytes and reject duplicate keys before
+decoding. Own data descriptors let it refuse ordinary getters without
+invoking them. An arbitrary JavaScript Proxy can execute traps during
+reflection. Keep live objects from untrusted code outside this boundary.
+The reader refuses prototype-polluting keys, cycles and malformed Unicode.
+
+Schema input is limited to 65,536 JSON nodes, depth 64 and 1,048,576
+UTF-16 units in keys and strings. Up to 4,096 schemas and 1,024 local
+definitions can describe 16,384 expanded nodes. Reference depth is 16
+and schema nesting is 32. The compiler checks sizes before emitting paths,
+expressions and annotations against a shared 4,194,304-unit budget.
+Individual expressions allow 2,048 units. An exhausted budget stops
+processing with a single `limit` issue.
+
+Literal values, field names and patterns stay data. Only explicit
+`x-welltaut` rules enter the expression parser. Treat formulas and validators
+as application logic. Review who may supply them, bound evaluation costs
+and enforce write authorization separately. The instance checker reserves
+work before each bounded pattern search. Each check permits 1,024 calls
+and 16,777,216 reserved units in total. These limits do not cover
+independent engine evaluations or the cost of a renderer.
 
 ## Bounded patterns
 

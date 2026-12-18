@@ -924,6 +924,34 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or either preview method. |
 
+### 4.15 Closed JSON Schema preview
+
+`@welltaut/json-schema` owns the [Draft 2020-12 profile](./packages/json-schema/README.md#keyword-matrix).
+It imports the public Core root. Core and its convenience package expose
+no compiler. Both compiler bundles resolve the consumer's matching Core.
+Ajv, Decimal.js and JSON Forms serve as independent checks in tests.
+
+1. Inspect own data descriptors and charge keys and strings before copying
+   a decoded tree. Refuse cycles. Validate only schema nodes under `$defs`,
+   `items` and `properties`. Defaults and UI text stay data.
+2. Resolve the local definition graph with an active stack and memoized
+   sizes. Count each expanded use, reference chain and full template path.
+   Reject over-budget output before constructing declarations. Keys use
+   UTF-16 order. Array indices increase from zero.
+3. Emit dotted children, groups and collection templates. Primitive arrays
+   remain a single field. The compiler checks explicit expressions with
+   Core's parser, built-in function registry and strict static analysis.
+   Evaluation belongs to the application engine.
+4. Walk complete instances with the frozen plan. Use exact scaled integer
+   comparisons, tagged scalar keys and the bounded Core matcher. Missing
+   parents, empty objects and explicit null have distinct meanings.
+   The first issue identifies the source pointer and, when relevant, the
+   reference chain and instance pointer. No partial schema escapes.
+5. To accept an edit atomically, check full input, import into a candidate,
+   then check the projected result and committed validation readiness.
+   Publish only a successful candidate. Keep the original schema to
+   preserve assertions that cannot be reconstructed from `WtSchema`.
+
 ## 5. Working agreements
 
 - Tests: `pnpm -r run test` from the repo root. `pnpm run check` runs typecheck, lint, format,
@@ -938,12 +966,12 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
   (`apps/edge/rules-api`).
 - Packaging: `scripts/verify-pack.mjs` checks package exports, stylesheet exports, the
   absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It packs
-  all four published packages (`@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and
+  all five packages (`@welltaut/core`, `@welltaut/json-schema`, `@welltaut/angular`, `@welltaut/react` and
   `welltaut`), installs the tarballs in an isolated temporary consumer directory, verifies their
   TypeScript declaration resolution and runtime entrypoints, and runs a four-way CJS and ESM
   dual-package interop check for `WtValidation(WtEngine)`.
-- The workspace runs on Node 24 or 26. Core, `welltaut` and React also support
+- The workspace runs on Node 24 or 26. Core, `welltaut`, JSON Schema and React also support
   Node 22 from 22.12.0. Angular 22 sets a higher minimum of 22.22.3. CI builds
-  on Node 24, then installs all four tarballs with strict engine checks and
+  on Node 24, then installs all five tarballs with strict engine checks and
   runs the isolated ESM and CommonJS consumer tests on Node 22.
 - Docs: when a contract changes, update `API.md`, `docs`, and `CHANGELOG.md` in the same change.

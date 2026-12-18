@@ -9,7 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const require = createRequire(import.meta.url);
 
-const packageDirs = ['packages/core', 'packages/angular', 'packages/react', 'packages/welltaut'];
+const packageDirs = ['packages/core', 'packages/json-schema', 'packages/angular', 'packages/react', 'packages/welltaut'];
 const expectedRepositoryUrl = 'https://github.com/Aliif-Software/welltaut';
 const consumerTempPrefix = 'wt-consumer-';
 const consumerSmokeOk = 'PASS';
@@ -89,6 +89,33 @@ function checkPatterns(core, api) {
     globalThis.RegExp = original;
     engine.destroy();
   }
+}
+
+function checkCompiler(core, compiler) {
+  const assert = require('node:assert/strict');
+  assert.equal(typeof compiler.compileJsonSchema, 'function');
+  assert.equal('compileJsonSchema' in core, false);
+  const result = compiler.compileJsonSchema({
+    type: 'object', additionalProperties: false, required: ['qty'],
+    properties: {
+      qty: { type: 'integer' },
+      sku: { type: 'string', pattern: '^A+$' },
+      double: { type: 'number', 'x-welltaut': { rule: 'qty * 2' } },
+    },
+  });
+  assert.equal(result.ok, true);
+  const { coreSchema, check } = result.value;
+  assert(Object.isFrozen(coreSchema));
+  assert.equal(check({})[0].instancePointer, '/qty');
+  assert.equal(check({ qty: 1.2 })[0].code, 'type');
+  assert.equal(check({ qty: 1, sku: 'X' })[0].code, 'pattern');
+  const engine = new core.WtEngine();
+  engine.compile(coreSchema);
+  core.importStructuredData(engine, { qty: 3, sku: 'AA' }, { mode: 'replace' });
+  const output = core.toStructuredData(engine);
+  assert.equal(output.double, 6);
+  assert.deepEqual(check(output), []);
+  engine.destroy();
 }
 
 function checkValidationScopes(core, api) {
@@ -283,6 +310,7 @@ const consumerEsmSmokeScript = [
   "import ReactDOM from 'react-dom';",
   "import { createRoot } from 'react-dom/client';",
   "import * as coreEsm from '@welltaut/core';",
+  "import * as compilerEsm from '@welltaut/json-schema';",
   "import * as adapterEsm from '@welltaut/core/adapter';",
   "import * as unscopedEsm from 'welltaut';",
   "import * as unscopedAdapterEsm from 'welltaut/adapter';",
@@ -293,6 +321,9 @@ const consumerEsmSmokeScript = [
   '',
   'const require = createRequire(import.meta.url);',
   adapterSmokeScript,
+  'checkCompiler(coreEsm, compilerEsm);',
+  "checkCompiler(require('welltaut'), compilerEsm);",
+  "checkCompiler(coreEsm, require('@welltaut/json-schema'));",
   "checkPatterns(coreEsm, require('welltaut'));",
   "checkPatterns(require('@welltaut/core'), unscopedEsm);",
   "checkValidationScopes(coreEsm, require('welltaut'));",
@@ -309,7 +340,7 @@ const consumerEsmSmokeScript = [
   "checkErrorBranding(coreEsm, require('@welltaut/core'));",
   "checkErrorBranding(require('@welltaut/core'), coreEsm);",
   'const realCwd = fs.realpathSync(process.cwd());',
-  "for (const id of ['@welltaut/core/package.json', 'welltaut/package.json', '@welltaut/react/package.json', '@welltaut/angular/package.json', '@welltaut/angular/runtime']) {",
+  "for (const id of ['@welltaut/core/package.json', '@welltaut/json-schema/package.json', 'welltaut/package.json', '@welltaut/react/package.json', '@welltaut/angular/package.json', '@welltaut/angular/runtime']) {",
   '  const resolved = fs.realpathSync(require.resolve(id));',
   '  if (!resolved.startsWith(realCwd)) {',
   "    throw new Error('Resolved ' + id + ' outside isolated consumer dir: ' + resolved);",
@@ -403,6 +434,7 @@ const consumerCjsSmokeScript = [
   "const coreCjs = require('@welltaut/core');",
   "const adapterCjs = require('@welltaut/core/adapter');",
   adapterSmokeScript,
+  "checkCompiler(coreCjs, require('@welltaut/json-schema'));",
   'checkAdapter(coreCjs, adapterCjs);',
   "const unscopedCjs = require('welltaut');",
   "const unscopedAdapterCjs = require('welltaut/adapter');",
@@ -413,7 +445,7 @@ const consumerCjsSmokeScript = [
   "const ngRuntimeCjs = require('@welltaut/angular/runtime');",
   '',
   'const realCwd = fs.realpathSync(process.cwd());',
-  "for (const id of ['@welltaut/core', '@welltaut/core/adapter', 'welltaut', 'welltaut/adapter', '@welltaut/react', '@welltaut/angular', '@welltaut/angular/schema-transform', '@welltaut/angular/runtime']) {",
+  "for (const id of ['@welltaut/core', '@welltaut/json-schema', '@welltaut/core/adapter', 'welltaut', 'welltaut/adapter', '@welltaut/react', '@welltaut/angular', '@welltaut/angular/schema-transform', '@welltaut/angular/runtime']) {",
   '  const resolved = fs.realpathSync(require.resolve(id));',
   '  if (!resolved.startsWith(realCwd)) {',
   "    throw new Error('Resolved ' + id + ' outside isolated consumer dir: ' + resolved);",
@@ -644,7 +676,26 @@ type PatternContracts = [
 ];
 `;
 
+const compilerConsumer = `
+import {
+  compileJsonSchema, type CompiledJsonSchema, type JsonSchemaCompilation,
+  type JsonSchemaAnnotations, type JsonSchemaCode, type JsonSchemaIssue
+} from '@welltaut/json-schema';
+export const compiled: JsonSchemaCompilation = compileJsonSchema({
+  type: 'object', properties: {}, additionalProperties: false,
+});
+if (compiled.ok) {
+  const program: CompiledJsonSchema = compiled.value;
+  const info: JsonSchemaAnnotations | undefined = program.annotations[''];
+  const findings: readonly JsonSchemaIssue[] = program.check({});
+  const code: JsonSchemaCode | undefined = findings[0]?.code;
+  new WtEngine().compile(program.coreSchema);
+  void info; void code;
+}
+`;
+
 const consumerTsSource = [
+  compilerConsumer,
   'import {',
   '  CommandOrigin,',
   '  CommandType,',
@@ -774,7 +825,14 @@ function checkIsolatedConsumerInstall(packed) {
       { cwd: tempDir, stdio: 'pipe', env: cleanEnv },
     );
 
-    for (const name of ['@welltaut/core', '@welltaut/react', '@welltaut/angular', 'welltaut']) {
+    const consumer = createRequire(path.join(tempDir, 'package.json'));
+    const compiler = consumer.resolve('@welltaut/json-schema/package.json');
+    const coreId = '@welltaut/core/package.json';
+    if (createRequire(compiler).resolve(coreId) !== consumer.resolve(coreId) ||
+        consumer('@welltaut/json-schema/package.json').dependencies?.['@welltaut/core'] !== consumer(coreId).version) {
+      throw new Error('[verify-pack] The compiler must resolve the same exact Core package');
+    }
+    for (const name of ['@welltaut/core', '@welltaut/json-schema', '@welltaut/react', '@welltaut/angular', 'welltaut']) {
       const installedPath = path.join(tempDir, 'node_modules', name);
       if (fs.lstatSync(installedPath).isSymbolicLink()) {
         throw new Error(`[verify-pack] Unexpected symlink for ${name}`);
@@ -783,7 +841,10 @@ function checkIsolatedConsumerInstall(packed) {
       // Package builds exclude sources and disable declaration maps in both formats.
       for (const file of fs.readdirSync(installedPath, { recursive: true })) {
         if (/^node_modules[\\/]/.test(file)) continue;
-        if (name === '@welltaut/core' && /\.[cm]?js$/.test(file)) {
+        if (name === '@welltaut/json-schema' && /(?:^|[\\/])(?:tests|benchmarks|src)(?:[\\/]|$)/.test(file)) {
+          throw new Error('[verify-pack] Compiler test or source leakage: ' + file);
+        }
+        if ((name === '@welltaut/core' || name === '@welltaut/json-schema') && /\.[cm]?js$/.test(file)) {
           const code = fs.readFileSync(path.join(installedPath, file), 'utf8');
           if (/\bRegExp\s*\(/.test(code)) {
             throw new Error(`[verify-pack] Unexpected RegExp constructor in ${file}`);
@@ -886,6 +947,22 @@ function checkPackageTargets(pkgDir) {
     );
   }
 
+  if (pkg.name === '@welltaut/json-schema') {
+    for (const ext of ['mjs', 'js']) {
+      const entry = path.join(pkgDir, 'dist', 'index.' + ext);
+      const code = fs.readFileSync(entry, 'utf8');
+      const { sources } = JSON.parse(fs.readFileSync(entry + '.map', 'utf8'));
+      const external = ext === 'mjs'
+        ? /from\s*["']@welltaut\/core["']/
+        : /require\(\s*["']@welltaut\/core["']\s*\)/;
+      if (!external.test(code) || sources.length === 0 ||
+          sources.some((source) => !/^\.\.\/src\/[\w/-]+\.ts$/.test(source)) ||
+          /\b(?:ajv|vitest|fast-check|decimal\.js|@jsonforms)\b/i.test(code)) {
+        throw new Error('[verify-pack] Compiler must externalize Core and contain only production sources: ' + entry);
+      }
+    }
+  }
+
   if (pkg.main) assertFileExists(pkg.name, 'main', pkg.main, pkgDir);
   if (pkg.module) assertFileExists(pkg.name, 'module', pkg.module, pkgDir);
   if (pkg.types) assertFileExists(pkg.name, 'types', pkg.types, pkgDir);
@@ -918,7 +995,7 @@ function checkPackageTargets(pkgDir) {
 async function main() {
   if (process.argv[2] === '--consumer') {
     const packed = process.argv.slice(3).map((file) => path.resolve(file));
-    if (packed.length !== packageDirs.length) throw new Error('Expected all four package tarballs');
+    if (packed.length !== packageDirs.length) throw new Error('Expected all five package tarballs');
     checkIsolatedConsumerInstall(packed);
     process.stdout.write(`[verify-pack] Node ${process.version} isolated ESM and CJS consumer checks passed.\n`);
     return;

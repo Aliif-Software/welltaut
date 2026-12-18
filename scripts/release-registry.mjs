@@ -5,7 +5,7 @@ import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const registry = 'https://registry.npmjs.org';
-const packageNames = ['@welltaut/core', '@welltaut/react', '@welltaut/angular', 'welltaut'];
+const packageNames = ['@welltaut/core', '@welltaut/json-schema', '@welltaut/react', '@welltaut/angular', 'welltaut'];
 const requestTimeoutMs = 10_000;
 const pollIntervalMs = 30_000;
 const maxChecks = 60;

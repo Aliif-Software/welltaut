@@ -12,8 +12,10 @@ The [structured data preview](./API.md#structured-domain-data) projects committe
 domain JSON and imports input documents in replace or patch mode. It reports
 container presence changes alongside order changes. This work awaits review.
 
-Bounded matching, scoped validation, a JSON Schema compiler and a common
-adapter subscription API remain proposals.
+The branch also includes bounded matching, validation scopes and isolated
+validation previews. The [JSON Schema compiler](./packages/json-schema/README.md)
+checks closed records before import and after calculation. These changes
+await review. A common adapter subscription API remains a proposal.
 
 ## WellTaut `0.2.0`
 

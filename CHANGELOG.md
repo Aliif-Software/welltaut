@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### JSON Schema preview
+
+- [`@welltaut/json-schema`](./packages/json-schema/README.md) compiles
+  closed Draft 2020-12 records, local definitions, typed leaves and
+  collections. Its only runtime dependency is the matching Core version.
+- Use `compileJsonSchema(schema)` to obtain frozen Core declarations,
+  source annotations and a complete-instance checker. Check before
+  import and after evaluation. Required keys test presence. Defaults,
+  `readOnly` and email format remain annotations.
+- The [keyword matrix](./packages/json-schema/README.md#keyword-matrix)
+  defines exact numeric comparisons, Unicode lengths, bounded patterns
+  and the `x-welltaut` extension. Unsupported keywords and over-budget
+  inputs stop with one diagnostic and a JSON Pointer.
+
 ### Staged validation and preview isolation
 
 - Use [`WtValidation.withPreview`](./API.md#staged-validation) to check

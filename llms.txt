@@ -25,6 +25,8 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 ## Package entry points and reference apps
 
+- The [JSON Schema preview](packages/json-schema/README.md) provides `compileJsonSchema` from `@welltaut/json-schema`. Check complete inputs and recomputed outputs separately.
+
 - `@welltaut/core`: engine, parser, incremental DAG, schema transform, validation, diagnostics, tracing, history, migrations, and static linter.
 - `welltaut`: unscoped convenience package re-exporting `@welltaut/core`.
 - `@welltaut/angular`: Angular 22 Signal Forms runtime services, components, directives, and SSR-safe DI providers.

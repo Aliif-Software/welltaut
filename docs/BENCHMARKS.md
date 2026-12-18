@@ -1,4 +1,4 @@
-# WellTaut Core Benchmarks
+# WellTaut Benchmarks
 
 In the local `0.2.0` release build, a batch of 4,000 price edits with a
 shared sum took 4.886 ms at the median. The engine can evaluate the sum
@@ -9,6 +9,42 @@ Run `pnpm run benchmark:report` to measure the current checkout. The
 [Linux benchmark workflow](../.github/workflows/benchmarks.yml) also records
 measurements on release tags and weekly runs. Hardware, runtime and system load
 affect timings.
+
+## JSON Schema preview
+
+`pnpm run benchmark` includes the [compiler work tests](../packages/json-schema/benchmarks/json-schema-work.bench.spec.ts).
+They count operations separately from the production timing run. A
+fourfold increase in input permits at most fivefold linear work for the
+same shape. Key comparisons use `n * ceil(log2(n + 1))` as the sorting
+baseline. Counts below use Node 24.22.1 and the seeded key order.
+
+| Source nodes | JSON visits | Input UTF-16 units | Key comparisons | Graph visits | Emitted fields |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 515 | 3,873 | 1,974 | 256 | 255 |
+| 1,024 | 2,051 | 15,393 | 9,910 | 1,024 | 1,023 |
+| 4,096 | 8,195 | 61,473 | 47,801 | 4,096 | 4,095 |
+
+Each use of the nested template declares two collections, a numeric
+input and a calculation. Full paths include both wildcard scopes.
+
+| Reference uses | Expanded nodes | Fields | Path units | Path and rule units | Dependency edges |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 385 | 256 | 4,096 | 4,544 | 64 |
+| 256 | 1,537 | 1,024 | 16,384 | 18,176 | 256 |
+| 1,024 | 6,145 | 4,096 | 65,536 | 72,704 | 1,024 |
+
+The separate fan-out case emitted 16,256 fields from 256 schema nodes.
+A doubling reference graph exceeded the budget after 63 graph visits
+with zero emitted fields. For 4,096 strings sharing a long prefix, the
+uniqueness check examined 4,096 keys and 1,048,576 encoded UTF-16 units
+even when the final item duplicated the first.
+
+Use `WT_JSON_COUNTS=/tmp/welltaut-counts.jsonl pnpm --filter @welltaut/json-schema run benchmark`
+to append raw counters. `pnpm run benchmark:report` measures the production
+ESM entry with seven samples after a 256-unit warmup. It prints median
+and range for elapsed time and post-GC heap changes, plus process peak RSS.
+Set `WT_JSON_SAMPLES` to a file path to keep individual samples. Treat
+heap changes near zero as noisy. No timing threshold replaces a work test.
 
 ## 0.2.0 release measurements
 

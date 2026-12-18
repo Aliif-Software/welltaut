@@ -23,8 +23,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+      - name: Enforce Core, React and JSON Schema work budgets
+        run: pnpm run benchmark
       - name: Run benchmark report on Linux
         run: |
+          set -o pipefail
           pnpm run benchmark:report | tee benchmark-report-linux.md
           {
             echo "## Linux Runner Benchmark Report"

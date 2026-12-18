@@ -11,6 +11,7 @@ const allowedSources = [
   'README.md',
   'DESIGN.md',
   'API.md',
+  'packages/json-schema/README.md',
   'docs/BENCHMARKS.md',
   'docs/COMPARISON.md',
   'docs/LIMITATIONS.md',

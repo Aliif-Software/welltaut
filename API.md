@@ -1,6 +1,6 @@
 # API Reference
 
-This reference includes the unreleased 0.3 ordering changes.
+This reference includes the unreleased 0.3 previews.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing new snapshots.
 
 ## `@welltaut/core`
@@ -1087,6 +1087,72 @@ The stateless Edge `/evaluate` endpoint accepts invoice inputs and assigns fresh
 request order. Its totals are checked against the same fixture.
 
 ---
+
+## `@welltaut/json-schema`
+
+The [compiler preview](./packages/json-schema/README.md) has one runtime
+export. Import it from `@welltaut/json-schema`. The package also exports
+`JsonSchemaCode`, `JsonSchemaIssue`, `JsonSchemaAnnotations`,
+`CompiledJsonSchema` and `JsonSchemaCompilation` as types.
+
+```ts
+function compileJsonSchema(schema: unknown): JsonSchemaCompilation
+
+type JsonSchemaCompilation =
+  | { readonly ok: true; readonly value: CompiledJsonSchema }
+  | { readonly ok: false; readonly issues: readonly JsonSchemaIssue[] }
+
+interface CompiledJsonSchema {
+  readonly coreSchema: WtSchema
+  readonly annotations: Readonly<Record<string, JsonSchemaAnnotations>>
+  check(data: unknown): readonly JsonSchemaIssue[]
+}
+
+interface JsonSchemaIssue {
+  readonly code: JsonSchemaCode
+  readonly keyword: string
+  readonly schemaPointer: string
+  readonly instancePointer?: string
+  readonly refTrace?: readonly string[]
+  readonly message: string
+}
+```
+
+Pass a decoded Draft 2020-12 object with `properties` and explicit
+`additionalProperties: false` at every object. The
+[keyword matrix](./packages/json-schema/README.md#keyword-matrix) lists
+the entire profile. There are no flags, remote references or automatic
+conversions. Compilation returns detached frozen data. Keep the source
+schema for editing. A Core declaration alone cannot recover the original
+assertions or references.
+
+| Result | Meaning |
+| --- | --- |
+| `coreSchema` | Groups and dotted descendants for objects. A collection for each object array. One Standard field for a primitive array. Scalars use Standard unless explicitly Decimal. |
+| `annotations` | Metadata at source schema pointers. Optional title, description, JSON default, `readOnly`, `format: 'email'` and UI label, hint or placeholder. No defaults or write protection are applied. |
+| `check(data)` | Complete instance checks. An empty frozen list means success. Formulas, visibility, drafts and Core validators are separate. |
+| `issues` | A single frozen error with a source pointer. The root pointer is `''`. A missing keyword points to its parent. Instance errors include the actual or missing member pointer. `refTrace` lists use-site `$ref` pointers from outermost to innermost. |
+
+`required` checks own keys at each present parent. A present empty string
+counts. An absent optional object skips its children. Numbers use exact
+decimal comparisons of their JS round-trip text. Lengths count Unicode
+code points. `pattern` uses the shared ASCII subset of the
+[bounded matcher](#bounded-patterns). `x-welltaut` can opt scalar
+properties into Decimal strings, calculations, visibility, synchronous
+validation and UI annotations.
+
+For example, a schema with optional `address` and required child `zip`
+accepts `{}` and `{ address: { zip: '' } }`. For `{ address: {} }` the
+error has code `required`, keyword `required`, schema pointer
+`/properties/address/required` and instance pointer `/address/zip`.
+See the [diagnostic codes and ceilings](./packages/json-schema/README.md#diagnostics-and-limits).
+
+Check complete inputs before [structured import](#structured-domain-data).
+For a patch, build the merged candidate first. Compile the Core schema on
+a candidate engine, import the inputs, project and check the calculated
+output. Require `validation.getValidationStatus({}).ready` separately.
+Only then publish the candidate. Repeat the output checks after edits
+or restores. Use `includeComputed: false` when exporting editable inputs.
 
 ## `@welltaut/core/adapter`
 

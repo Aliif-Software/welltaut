@@ -1,0 +1,561 @@
+[
+  {
+    "keyword": "type",
+    "group": 0,
+    "schema": {
+      "type": "integer"
+    },
+    "cases": [
+      {
+        "data": 1,
+        "valid": true
+      },
+      {
+        "data": 1.1,
+        "valid": false
+      },
+      {
+        "data": "foo",
+        "valid": false
+      },
+      {
+        "data": "1",
+        "valid": false
+      },
+      {
+        "data": {},
+        "valid": false
+      },
+      {
+        "data": [],
+        "valid": false
+      },
+      {
+        "data": true,
+        "valid": false
+      },
+      {
+        "data": null,
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "type",
+    "group": 1,
+    "schema": {
+      "type": "integer"
+    },
+    "cases": [
+      {
+        "data": 1,
+        "valid": true
+      }
+    ]
+  },
+  {
+    "keyword": "type",
+    "group": 2,
+    "schema": {
+      "type": "number"
+    },
+    "cases": [
+      {
+        "data": 1,
+        "valid": true
+      },
+      {
+        "data": 1,
+        "valid": true
+      },
+      {
+        "data": 1.1,
+        "valid": true
+      },
+      {
+        "data": "foo",
+        "valid": false
+      },
+      {
+        "data": "1",
+        "valid": false
+      },
+      {
+        "data": {},
+        "valid": false
+      },
+      {
+        "data": [],
+        "valid": false
+      },
+      {
+        "data": true,
+        "valid": false
+      },
+      {
+        "data": null,
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "type",
+    "group": 3,
+    "schema": {
+      "type": "string"
+    },
+    "cases": [
+      {
+        "data": 1,
+        "valid": false
+      },
+      {
+        "data": 1.1,
+        "valid": false
+      },
+      {
+        "data": "foo",
+        "valid": true
+      },
+      {
+        "data": "1",
+        "valid": true
+      },
+      {
+        "data": "",
+        "valid": true
+      },
+      {
+        "data": {},
+        "valid": false
+      },
+      {
+        "data": [],
+        "valid": false
+      },
+      {
+        "data": true,
+        "valid": false
+      },
+      {
+        "data": null,
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "type",
+    "group": 6,
+    "schema": {
+      "type": "boolean"
+    },
+    "cases": [
+      {
+        "data": 1,
+        "valid": false
+      },
+      {
+        "data": 0,
+        "valid": false
+      },
+      {
+        "data": 1.1,
+        "valid": false
+      },
+      {
+        "data": "foo",
+        "valid": false
+      },
+      {
+        "data": "",
+        "valid": false
+      },
+      {
+        "data": {},
+        "valid": false
+      },
+      {
+        "data": [],
+        "valid": false
+      },
+      {
+        "data": true,
+        "valid": true
+      },
+      {
+        "data": false,
+        "valid": true
+      },
+      {
+        "data": null,
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "minimum",
+    "group": 0,
+    "schema": {
+      "minimum": 1.1
+    },
+    "cases": [
+      {
+        "data": 2.6,
+        "valid": true
+      },
+      {
+        "data": 1.1,
+        "valid": true
+      },
+      {
+        "data": 0.6,
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "maximum",
+    "group": 0,
+    "schema": {
+      "maximum": 3
+    },
+    "cases": [
+      {
+        "data": 2.6,
+        "valid": true
+      },
+      {
+        "data": 3,
+        "valid": true
+      },
+      {
+        "data": 3.5,
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "multipleOf",
+    "group": 0,
+    "schema": {
+      "multipleOf": 2
+    },
+    "cases": [
+      {
+        "data": 10,
+        "valid": true
+      },
+      {
+        "data": 7,
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "multipleOf",
+    "group": 2,
+    "schema": {
+      "multipleOf": 1.5
+    },
+    "cases": [
+      {
+        "data": 0,
+        "valid": true
+      },
+      {
+        "data": 4.5,
+        "valid": true
+      },
+      {
+        "data": -4.5,
+        "valid": true
+      },
+      {
+        "data": 35,
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "minItems",
+    "group": 0,
+    "schema": {
+      "minItems": 1
+    },
+    "cases": [
+      {
+        "data": [1, 2],
+        "valid": true
+      },
+      {
+        "data": [1],
+        "valid": true
+      },
+      {
+        "data": [],
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "maxItems",
+    "group": 0,
+    "schema": {
+      "maxItems": 2
+    },
+    "cases": [
+      {
+        "data": [1],
+        "valid": true
+      },
+      {
+        "data": [1, 2],
+        "valid": true
+      },
+      {
+        "data": [1, 2, 3],
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "minLength",
+    "group": 0,
+    "schema": {
+      "minLength": 2
+    },
+    "cases": [
+      {
+        "data": "foo",
+        "valid": true
+      },
+      {
+        "data": "fo",
+        "valid": true
+      },
+      {
+        "data": "f",
+        "valid": false
+      },
+      {
+        "data": "💩",
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "maxLength",
+    "group": 0,
+    "schema": {
+      "maxLength": 2
+    },
+    "cases": [
+      {
+        "data": "f",
+        "valid": true
+      },
+      {
+        "data": "fo",
+        "valid": true
+      },
+      {
+        "data": "foo",
+        "valid": false
+      },
+      {
+        "data": "💩💩",
+        "valid": true
+      }
+    ]
+  },
+  {
+    "keyword": "uniqueItems",
+    "group": 0,
+    "schema": {
+      "uniqueItems": true
+    },
+    "cases": [
+      {
+        "data": [1, 2],
+        "valid": true
+      },
+      {
+        "data": [1, 1],
+        "valid": false
+      },
+      {
+        "data": [1, 2, 1],
+        "valid": false
+      },
+      {
+        "data": [1, 1, 1],
+        "valid": false
+      },
+      {
+        "data": ["foo", "bar", "baz"],
+        "valid": true
+      },
+      {
+        "data": ["foo", "bar", "foo"],
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "pattern",
+    "group": 0,
+    "schema": {
+      "pattern": "^a*$"
+    },
+    "cases": [
+      {
+        "data": "aaa",
+        "valid": true
+      },
+      {
+        "data": "abc",
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "pattern",
+    "group": 1,
+    "schema": {
+      "pattern": "a+"
+    },
+    "cases": [
+      {
+        "data": "xxaayy",
+        "valid": true
+      }
+    ]
+  },
+  {
+    "keyword": "required",
+    "group": 1,
+    "schema": {
+      "properties": {
+        "foo": {},
+        "bar": {}
+      },
+      "required": ["foo"]
+    },
+    "cases": [
+      {
+        "data": {
+          "foo": 1
+        },
+        "valid": true
+      },
+      {
+        "data": {
+          "bar": 1
+        },
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "enum",
+    "group": 0,
+    "schema": {
+      "enum": [1, 2, 3]
+    },
+    "cases": [
+      {
+        "data": 1,
+        "valid": true
+      },
+      {
+        "data": 4,
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "enum",
+    "group": 2,
+    "schema": {
+      "enum": [6, null]
+    },
+    "cases": [
+      {
+        "data": null,
+        "valid": true
+      },
+      {
+        "data": 6,
+        "valid": true
+      },
+      {
+        "data": "test",
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "const",
+    "group": 0,
+    "schema": {
+      "const": 2
+    },
+    "cases": [
+      {
+        "data": 2,
+        "valid": true
+      },
+      {
+        "data": 5,
+        "valid": false
+      },
+      {
+        "data": "a",
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "items",
+    "group": 0,
+    "schema": {
+      "items": {
+        "type": "integer"
+      }
+    },
+    "cases": [
+      {
+        "data": [1, 2, 3],
+        "valid": true
+      },
+      {
+        "data": [1, "x"],
+        "valid": false
+      }
+    ]
+  },
+  {
+    "keyword": "default",
+    "group": 0,
+    "schema": {
+      "properties": {
+        "foo": {
+          "type": "integer",
+          "default": []
+        }
+      }
+    },
+    "cases": [
+      {
+        "data": {
+          "foo": 13
+        },
+        "valid": true
+      },
+      {
+        "data": {},
+        "valid": true
+      }
+    ]
+  }
+]
