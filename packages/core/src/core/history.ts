@@ -10,6 +10,7 @@ import { isRestorableInput, resolveImportedCollectionRows } from './engine-state
 import { assertNotPreview, WtProtocolError } from './errors';
 import type {
   ActionCommand,
+  ChangeSet,
   CollectionRowEntry,
   ExportedEngineState,
   IWtEngine,
@@ -213,9 +214,6 @@ export class EngineHistory {
   private redoStack: Checkpoint[] = [];
   private migrationRetry: MigrationRetry | undefined;
   private unsub: (() => void) | null = null;
-  private unsubCompile: (() => void) | null = null;
-  private unsubLifecycle: (() => void) | null = null;
-  private pendingDelta: DeltaCheckpoint | undefined;
   private readonly listeners = new Set<() => void>();
   private snapshotVersion = 0;
   private snapshot: HistorySnapshot = Object.freeze({
@@ -267,17 +265,12 @@ export class EngineHistory {
   private disconnectEngine(): void {
     this.unsub?.();
     this.unsub = null;
-    this.unsubCompile?.();
-    this.unsubCompile = null;
-    this.unsubLifecycle?.();
-    this.unsubLifecycle = null;
-    this.pendingDelta = undefined;
   }
 
   /** Subscribe to history state changes. The engine subscription is managed automatically. */
   subscribe(listener: () => void): () => void {
     assertNotPreview(this.host?.isInPreview?.());
-    const wasDetached = this.unsub === null && this.unsubCompile === null;
+    const wasDetached = this.unsub === null;
     if (this.recompiling) {
       // A remount during an engine swap must not reconcile the old checkpoints with the new schema.
       this.recompiling.subscribed = true;
@@ -367,106 +360,115 @@ export class EngineHistory {
   }
 
   private ensureEngineSubscription(): void {
-    if (!this.unsubCompile) {
-      this.unsubCompile = this.engine.subscribeToCompiles(() => {
-        if (!this.engine.isCompiled()) return;
-        // beta.4: a new schema invalidates every stored snapshot, so clear both stacks atomically.
-        this.clear();
-      });
-    }
-    if (!this.autoCheckpoint || this.unsub) return;
+    if (this.unsub) return;
     const host = this.host;
-    this.unsubLifecycle =
-      host?.attachLifecycleObserver({
-        recordMoves: true,
-        onAfterSilentCommit: (_cs, _resets, _writes, schemaChanged) => {
-          if (this.suppressNextEmit) {
-            this.suppressNextEmit = false;
-            return;
-          }
-          if (!this.isCurrentCompile() && this.engine.isCompiled()) {
-            this.resetBaseline();
-            this.refresh();
-            return;
-          }
-          if (schemaChanged && this.runtimeSchemaChanged()) {
-            this.pushCheckpoint();
-            this.refresh();
-          }
-        },
-        onBeforeEmit: (changeSet, _resetPaths, _unchangedWrites, valueOnly, details) => {
-          // Capture from the committed blackboard before plugin and user observers receive ChangeSet.
-          // A same-compile transform may have changed the saved state only.
-          // Rejoin the live state with one full boundary before recording deltas.
-          const tip = this.undoStack.at(-1);
-          this.pendingDelta =
-            valueOnly &&
-            tip &&
-            ('delta' in tip || (!tip.diverged && tip.state.version === StateVersion.Ordered))
-              ? {
-                  moveDelta: details?.moveDelta,
-                  delta: [
-                    ...Object.keys(changeSet.changes),
-                    ...Object.keys(changeSet.errors),
-                    ...changeSet.deletedPaths,
-                  ].map((path) => {
-                    const node = host.getRawBlackboardNode(path);
-                    return [path, node && cloneNode(node)] as const;
-                  }),
-                }
-              : undefined;
-        },
-      }) ?? null;
-    this.unsub = this.engine.subscribe((cs) => {
-      const delta = this.pendingDelta;
-      this.pendingDelta = undefined;
-      if (this.suppressNextEmit) {
-        this.suppressNextEmit = false;
-        return;
-      }
-      if ((this.undoStack.length === 0 || !this.isCurrentCompile()) && this.engine.isCompiled()) {
-        this.resetBaseline();
-        this.refresh();
-        return;
-      }
-      if (delta) {
-        if (delta.delta.length > 0 || delta.moveDelta) {
-          this.pushCheckpoint(delta);
+    const onCompile = () => {
+      if (this.engine.isCompiled()) this.clear();
+    };
+    if (!host) {
+      const compile = this.engine.subscribeToCompiles(onCompile);
+      const values = this.autoCheckpoint
+        ? this.engine.subscribe((cs) => this.record(cs))
+        : undefined;
+      this.unsub = () => {
+        compile();
+        values?.();
+      };
+      return;
+    }
+    this.unsub = host.attachLifecycleObserver({
+      recordMoves: this.autoCheckpoint,
+      onCompile,
+      onAfterSilentCommit: (_cs, _resets, _writes, schemaChanged) => {
+        if (this.finishReplay() || !this.autoCheckpoint) return;
+        if (!this.isCurrentCompile() && this.engine.isCompiled()) {
+          this.resetBaseline();
           this.refresh();
-        }
-        return;
-      }
-      const hasPayloadChanges =
-        cs.presenceChangedPaths !== undefined ||
-        cs.orderChangedPaths !== undefined ||
-        Object.keys(cs.changes).length > 0 ||
-        cs.deletedPaths.length > 0 ||
-        Object.keys(cs.errors).length > 0;
-
-      if (!hasPayloadChanges && !this.runtimeSchemaChanged()) {
-        const previous = this.undoStack[lastFullCheckpointIndex(this.undoStack)];
-        const rowKeys = previous && 'state' in previous ? previous.state.rowKeys : undefined;
-        if (this.engine.exportCollectionRows) {
-          if (areRowKeysEqual(this.engine.exportCollectionRows(), rowKeys)) {
-            return;
-          }
+        } else if (schemaChanged && this.runtimeSchemaChanged()) {
           this.pushCheckpoint();
           this.refresh();
-          return;
         }
+      },
+      onBeforeEmit: (changeSet, _resetPaths, _unchangedWrites, valueOnly, details) => {
+        if (this.finishReplay() || !this.autoCheckpoint) return;
+        // Capture from the committed blackboard before plugin and user observers receive ChangeSet.
+        // A same-compile transform may have changed the saved state only.
+        // Rejoin the live state with one full boundary before recording deltas.
+        const tip = this.undoStack.at(-1);
+        const delta =
+          valueOnly &&
+          tip &&
+          ('delta' in tip || (!tip.diverged && tip.state.version === StateVersion.Ordered))
+            ? {
+                moveDelta: details?.moveDelta,
+                delta: [
+                  ...Object.keys(changeSet.changes),
+                  ...Object.keys(changeSet.errors),
+                  ...changeSet.deletedPaths,
+                ].map((path) => {
+                  const node = host.getRawBlackboardNode(path);
+                  return [path, node && cloneNode(node)] as const;
+                }),
+              }
+            : undefined;
 
-        const nextState = this.engine.exportState();
-        if (areRowKeysEqual(nextState.rowKeys, rowKeys)) {
+        this.record(changeSet, delta);
+      },
+      onDestroy: () => this.disconnectEngine(),
+    });
+  }
+
+  private finishReplay(): boolean {
+    if (!this.suppressNextEmit) return false;
+    this.suppressNextEmit = false;
+    this.refresh();
+    return true;
+  }
+
+  private record(cs: ChangeSet, delta?: DeltaCheckpoint): void {
+    if (this.suppressNextEmit) return;
+    if ((this.undoStack.length === 0 || !this.isCurrentCompile()) && this.engine.isCompiled()) {
+      this.resetBaseline();
+      this.refresh();
+      return;
+    }
+    if (delta) {
+      if (delta.delta.length > 0 || delta.moveDelta) {
+        this.pushCheckpoint(delta);
+        this.refresh();
+      }
+      return;
+    }
+    const hasPayloadChanges =
+      cs.presenceChangedPaths !== undefined ||
+      cs.orderChangedPaths !== undefined ||
+      Object.keys(cs.changes).length > 0 ||
+      cs.deletedPaths.length > 0 ||
+      Object.keys(cs.errors).length > 0;
+
+    if (!hasPayloadChanges && !this.runtimeSchemaChanged()) {
+      const previous = this.undoStack[lastFullCheckpointIndex(this.undoStack)];
+      const rowKeys = previous && 'state' in previous ? previous.state.rowKeys : undefined;
+      if (this.engine.exportCollectionRows) {
+        if (areRowKeysEqual(this.engine.exportCollectionRows(), rowKeys)) {
           return;
         }
-        this.pushCheckpoint(this.fullCheckpoint(nextState));
+        this.pushCheckpoint();
         this.refresh();
         return;
       }
 
-      this.pushCheckpoint();
+      const nextState = this.engine.exportState();
+      if (areRowKeysEqual(nextState.rowKeys, rowKeys)) {
+        return;
+      }
+      this.pushCheckpoint(this.fullCheckpoint(nextState));
       this.refresh();
-    });
+      return;
+    }
+
+    this.pushCheckpoint();
+    this.refresh();
   }
 
   private refresh(): void {
@@ -477,6 +479,12 @@ export class EngineHistory {
       canRedo: this.canRedo(),
       depth: Object.freeze(this.depth()),
     });
+    if (!this.listeners.size) return;
+    if (this.host) this.host.adapters.afterPreparation(() => this.notify());
+    else this.notify();
+  }
+
+  private notify(): void {
     const logger = this.host?.getLogger() ?? console;
     for (const listener of Array.from(this.listeners)) {
       try {
@@ -515,6 +523,7 @@ export class EngineHistory {
     const previous = this.canReplayMove(current) ? undefined : readCheckpoint(nextUndo);
     if (previous) this.assertVersion(previous);
 
+    const revision = this.snapshotVersion;
     const priorUndo = this.undoStack;
     const priorRedo = this.redoStack;
     this.undoStack = nextUndo;
@@ -527,7 +536,7 @@ export class EngineHistory {
       this.redoStack = priorRedo;
       throw error;
     }
-    this.refresh();
+    if (this.snapshotVersion === revision) this.refresh();
     return true;
   }
 
@@ -542,6 +551,7 @@ export class EngineHistory {
     const state = this.canReplayMove(next) ? undefined : readCheckpoint(nextUndo);
     if (state) this.assertVersion(state);
 
+    const revision = this.snapshotVersion;
     const priorUndo = this.undoStack;
     const priorRedo = this.redoStack;
     this.redoStack = this.redoStack.slice(0, -1);
@@ -554,7 +564,7 @@ export class EngineHistory {
       this.redoStack = priorRedo;
       throw error;
     }
-    this.refresh();
+    if (this.snapshotVersion === revision) this.refresh();
     return true;
   }
 
@@ -578,9 +588,10 @@ export class EngineHistory {
   /** A restored owner has already replayed the exact runtime schema and inputs. */
   [REBIND_HISTORY](next: IWtEngine, mode: HistoryRebindMode): void {
     assertNotPreview(this.host?.isInPreview?.());
-    assertNotPreview(
-      (next as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST]?.isInPreview?.(),
-    );
+    this.host?.adapters.assertWritable();
+    const target = (next as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST];
+    assertNotPreview(target?.isInPreview?.());
+    target?.adapters.assertWritable();
     if (mode !== HistoryRebindMode.Restore && mode !== HistoryRebindMode.Replace) {
       throw new WtProtocolError(ErrorCode.InvalidCommand, 'Unknown history rebind mode.');
     }
@@ -590,7 +601,7 @@ export class EngineHistory {
       this.bindEngine(next);
       return;
     }
-    const subscribed = this.unsubCompile !== null;
+    const subscribed = this.unsub !== null;
     this.disconnectEngine();
     this.bindEngine(next);
     if (subscribed) this.ensureEngineSubscription();
@@ -612,7 +623,7 @@ export class EngineHistory {
       this.recompileForMigration(recompile);
       this.migrateCheckpoints(policy, previous === this.engine && this.isCurrentCompile());
     } catch (error) {
-      if (this.unsubCompile && this.undoStack.length === 0) {
+      if (this.unsub && this.undoStack.length === 0) {
         this.clear();
       } else if (
         this.engine !== previous ||
@@ -633,7 +644,7 @@ export class EngineHistory {
 
   private recompileForMigration(recompile: () => IWtEngine): void {
     const previous = this.engine;
-    const pending = { subscribed: this.unsubCompile !== null };
+    const pending = { subscribed: this.unsub !== null };
     this.disconnectEngine();
     this.recompiling = pending;
     try {
@@ -655,10 +666,7 @@ export class EngineHistory {
 
   private migrateCheckpoints(policy: MigrationPolicy, currentCompile: boolean): void {
     // The first subscriber can mount during recompile with no prior checkpoints to transform.
-    if (
-      policy.kind === MigrationPolicyKind.Clear ||
-      (this.unsubCompile && this.undoStack.length === 0)
-    ) {
+    if (policy.kind === MigrationPolicyKind.Clear || (this.unsub && this.undoStack.length === 0)) {
       this.clear();
       return;
     }
@@ -781,7 +789,11 @@ export class EngineHistory {
 
   private canReplayMove(step: Checkpoint): boolean {
     return Boolean(
-      this.unsub && 'delta' in step && step.moveDelta && this.host?.replayHistoryCommands,
+      this.autoCheckpoint &&
+      this.unsub &&
+      'delta' in step &&
+      step.moveDelta &&
+      this.host?.replayHistoryCommands,
     );
   }
 

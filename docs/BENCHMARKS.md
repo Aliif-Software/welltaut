@@ -10,6 +10,29 @@ Run `pnpm run benchmark:report` to measure the current checkout. The
 measurements on release tags and weekly runs. Hardware, runtime and system load
 affect timings.
 
+## Adapter subscription work
+
+The [adapter benchmark](../packages/core/benchmarks/adapter-work.bench.spec.ts)
+edits one row price or the shared multiplier in `price * factor`. Counts
+cover the edit with one live registration, excluding row construction.
+The changed fields include the edited input.
+
+| Rows | Local fields | Local map / set steps | Multiplier fields | Multiplier map / set steps |
+| ---: | ---: | ---: | ---: | ---: |
+| 256 | 2 | 9 / 44 | 257 | 521 / 3,359 |
+| 1,024 | 2 | 9 / 44 | 1,025 | 2,057 / 13,343 |
+| 4,096 | 2 | 9 / 44 | 4,097 | 8,201 / 53,279 |
+
+The same matrix runs with 32 and 1,024 registrations. Each additional
+listener adds one callback and one set visit. All listeners for the pair
+receive one shared frozen event and snapshot. No edit copies the
+blackboard or scans the schema. Rollback produces zero events. A separate
+50,000-field edit still affects two fields. The framework tests count
+unrelated field and collection callbacks separately from renders.
+
+Run `pnpm --filter @welltaut/core run benchmark adapter-work`. Set
+`WT_ADAPTER_COUNTS` to an empty file path for the per-case JSON records.
+
 ## JSON Schema preview
 
 `pnpm run benchmark` includes the [compiler work tests](../packages/json-schema/benchmarks/json-schema-work.bench.spec.ts).

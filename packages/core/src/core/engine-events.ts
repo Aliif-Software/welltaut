@@ -1,4 +1,5 @@
 import { ErrorCode } from '../constants';
+import { AdapterPublisher } from './adapter-publication';
 import { type CommitDetails, type EngineLifecycleObserver, safeLogError } from './engine-internal';
 import { type EngineOptions } from './engine-options';
 import { WtProtocolError } from './errors';
@@ -41,12 +42,18 @@ function snapshotCommand(command: ActionCommand): ActionCommand {
 }
 
 export class EngineEvents {
+  readonly adapters: AdapterPublisher;
   readonly listeners: Set<(cs: ChangeSet) => void> = new Set();
   private compileListeners: Set<() => void> = new Set();
   readonly lifecycleObservers: Set<EngineLifecycleObserver> = new Set();
   private plugins: WtPlugin[] = [];
   private readonlyView: ReadonlyEngineView | null = null;
-  emitting = false;
+  private duringCommit = false;
+  private publicationDepth = 0;
+
+  get emitting(): boolean {
+    return this.duringCommit || this.adapters.guarded;
+  }
   destroyGeneration = 0;
   private readonly queuedCommands: ActionCommand[] = [];
   private drainingQueue = false;
@@ -66,7 +73,14 @@ export class EngineEvents {
     readonly createView: () => ReadonlyEngineView,
     private readonly getSchema: () => WtSchema,
     private readonly dispatch: (command: ActionCommand) => ChangeSet,
-  ) {}
+    inPreview: () => boolean,
+  ) {
+    this.adapters = new AdapterPublisher(
+      inPreview,
+      (notify) => this.publish(notify, false),
+      (notify) => this.invoke(notify, 'Adapter listener error:'),
+    );
+  }
 
   get hasPlugins(): boolean {
     return this.plugins.length > 0;
@@ -80,36 +94,44 @@ export class EngineEvents {
     this.queuedCommands.push(snapshotCommand(command));
   }
 
-  publish(notify: () => void): void {
-    this.emitting = true;
+  // Compile and standalone validation listeners retain their existing write permissions.
+  // Commands queued by adapter listeners drain after the outermost notification finishes.
+  publish(notify: () => void, commit = true): void {
+    const previous = this.duringCommit;
+    this.duringCommit ||= commit;
+    this.publicationDepth++;
     try {
       notify();
     } finally {
-      this.emitting = false;
-      this.drainQueuedDispatches();
+      this.duringCommit = previous;
+      if (--this.publicationDepth === 0) this.drainQueuedDispatches();
     }
   }
 
   compiled(schema: WtSchema): void {
     const genAtStart = this.destroyGeneration;
-    for (const observer of Array.from(this.lifecycleObservers)) {
+    this.publish(() => {
+      this.adapters.commit(undefined, true, true, () => {
+        for (const observer of Array.from(this.lifecycleObservers)) {
+          if (this.destroyGeneration !== genAtStart) return;
+          try {
+            observer.onCompile?.(schema);
+          } catch (error) {
+            safeLogError(this.logger, 'Lifecycle observer onCompile error:', error);
+          }
+        }
+      });
       if (this.destroyGeneration !== genAtStart) return;
-      try {
-        observer.onCompile?.(schema);
-      } catch (error) {
-        safeLogError(this.logger, 'Lifecycle observer onCompile error:', error);
+      this.notifyCompiledPlugins(0, genAtStart);
+      for (const listener of Array.from(this.compileListeners)) {
+        if (this.destroyGeneration !== genAtStart) return;
+        try {
+          listener();
+        } catch (error) {
+          safeLogError(this.logger, 'Compile listener error:', error);
+        }
       }
-    }
-
-    this.notifyCompiledPlugins(0, genAtStart);
-    for (const listener of Array.from(this.compileListeners)) {
-      if (this.destroyGeneration !== genAtStart) return;
-      try {
-        listener();
-      } catch (error) {
-        safeLogError(this.logger, 'Compile listener error:', error);
-      }
-    }
+    }, false);
   }
 
   notifyCompiledPlugins(first: number, genAtStart: number): void {
@@ -193,6 +215,7 @@ export class EngineEvents {
 
   destroy(): void {
     this.destroyGeneration += 1;
+    this.adapters.destroy();
     this.txDerivedCommandCount = 0;
     const observers = Array.from(this.lifecycleObservers);
     this.lifecycleObservers.clear();
@@ -224,7 +247,7 @@ export class EngineEvents {
     }
   }
 
-  emit(
+  prepareEmit(
     changeSet: ChangeSet,
     resetPaths?: ReadonlySet<string>,
     unchangedWrites?: ReadonlySet<string>,
@@ -240,32 +263,36 @@ export class EngineEvents {
         safeLogError(this.logger, 'Lifecycle observer onBeforeEmit error:', error);
       }
     }
+  }
+
+  emit(changeSet: ChangeSet): void {
+    const genAtStart = this.destroyGeneration;
     for (const plugin of Array.from(this.plugins)) {
       if (this.destroyGeneration !== genAtStart) return;
-      if (!plugin.afterTransaction || !this.readonlyView) continue;
-      const queueLenBefore = this.queuedCommands.length;
-      const countBefore = this.queuedDispatchCount;
-      try {
-        plugin.afterTransaction(changeSet, this.readonlyView);
-      } catch (error) {
-        if (this.destroyGeneration !== genAtStart) return;
-        this.queuedCommands.length = queueLenBefore;
-        this.queuedDispatchCount = countBefore;
-        safeLogError(this.logger, 'Plugin afterTransaction error:', error);
-      }
+      const view = this.readonlyView;
+      if (plugin.afterTransaction && view)
+        this.invoke(
+          () => plugin.afterTransaction?.(changeSet, view),
+          'Plugin afterTransaction error:',
+        );
     }
     for (const listener of Array.from(this.listeners)) {
       if (this.destroyGeneration !== genAtStart) return;
-      const queueLenBefore = this.queuedCommands.length;
-      const countBefore = this.queuedDispatchCount;
-      try {
-        listener(changeSet);
-      } catch (error) {
-        if (this.destroyGeneration !== genAtStart) return;
-        this.queuedCommands.length = queueLenBefore;
-        this.queuedDispatchCount = countBefore;
-        safeLogError(this.logger, 'ChangeSet listener error:', error);
-      }
+      this.invoke(() => listener(changeSet), 'ChangeSet listener error:');
+    }
+  }
+
+  private invoke(notify: () => void, message: string): void {
+    const generation = this.destroyGeneration;
+    const queueLength = this.queuedCommands.length;
+    const count = this.queuedDispatchCount;
+    try {
+      notify();
+    } catch (error) {
+      if (generation !== this.destroyGeneration) return;
+      this.queuedCommands.length = queueLength;
+      this.queuedDispatchCount = count;
+      safeLogError(this.logger, message, error);
     }
   }
 

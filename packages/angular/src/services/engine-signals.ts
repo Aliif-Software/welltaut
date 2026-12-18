@@ -1,105 +1,206 @@
-import { Signal, WritableSignal, computed, signal } from '@angular/core';
 import {
+  Signal,
+  WritableSignal,
+  computed,
+  isWritableSignal,
+  linkedSignal,
+  signal,
+  untracked,
+} from '@angular/core';
+import { ErrorCode, WtProtocolError } from '@welltaut/core';
+import type {
   ChangeSet,
   WtEngine,
   WtValidation,
   EngineOptions,
   FieldSlice,
   ValidationResult,
+  CollectionRowEntry,
 } from '@welltaut/core';
-import { subscribeToDraftChanges, type FieldDraftChange } from '@welltaut/core/adapter';
-import { BehaviorSubject, Subject } from 'rxjs';
+import {
+  getAdapterSnapshot,
+  subscribeAdapter,
+  type AdapterEvent,
+  type AdapterSnapshot,
+} from '@welltaut/core/adapter';
+import { Observable, Subject } from 'rxjs';
 
-interface DraftSignals {
-  readonly textVersion: WritableSignal<number>;
-  readonly resetVersion: WritableSignal<number>;
+interface FieldSignals {
+  readonly revision: WritableSignal<number>;
+  readonly reset: WritableSignal<number>;
+}
+
+interface RowSignals {
+  readonly revision: WritableSignal<number>;
+  numeric?: Signal<readonly string[]>;
+  presentation?: Signal<readonly string[]>;
 }
 
 export const EMPTY_STATE: Readonly<Record<string, unknown>> = Object.freeze({});
+const EMPTY_RESULTS: readonly ValidationResult[] = Object.freeze([]);
+const fields = Symbol.for('welltaut.adapter.fields.v1');
+const increment = (n: number) => n + 1;
+
+// Replay the current signal once to each new subscriber. Materialize a whole
+// snapshot only for a reader, even when many observers share the same source.
+function current<T>(subject: Subject<T>, read: Signal<T>): Observable<T> {
+  return new Observable((subscriber) => {
+    const subscription = subject.subscribe(subscriber);
+    if (!subscriber.closed) subscriber.next(untracked(read));
+    return subscription;
+  });
+}
 
 export class EngineSignals {
-  private readonly stateSubject = new BehaviorSubject<Readonly<Record<string, unknown>>>(
-    EMPTY_STATE,
-  );
-  private readonly validationSubject = new BehaviorSubject<readonly ValidationResult[]>(
-    Object.freeze([]),
-  );
+  private readonly stateSubject = new Subject<Readonly<Record<string, unknown>>>();
+  private readonly validationSubject = new Subject<readonly ValidationResult[]>();
   private readonly changeSubject = new Subject<ChangeSet>();
   private readonly stateListeners = new Set<() => void>();
   private readonly compileListeners = new Set<() => void>();
+  private readonly stateVersion = signal(0);
+  private readonly generation = signal(0);
   readonly validationStatusVersion = signal(0);
+  readonly version = signal(0);
 
-  /** Signal of the current engine blackboard snapshot */
-  public readonly state = signal<Readonly<Record<string, unknown>>>(EMPTY_STATE);
+  readonly state = linkedSignal(() => {
+    this.stateVersion();
+    return this.getEngine()?.getBlackboard().snapshot() ?? EMPTY_STATE;
+  });
+  private readonly snapshot = signal<AdapterSnapshot | undefined>(undefined);
+  readonly validations = this.committed(
+    linkedSignal(() => {
+      this.validationStatusVersion();
+      return this.getValidation()?.getValidationResults() ?? EMPTY_RESULTS;
+    }),
+  );
 
-  /** Signal of the current validation results */
-  public readonly validations = signal<readonly ValidationResult[]>(Object.freeze([]));
+  readonly state$ = current(this.stateSubject, this.state);
+  readonly changes$ = this.changeSubject.asObservable();
+  readonly validations$ = current(this.validationSubject, this.validations);
 
-  /** Monotonically increasing signal version bumped on every state update */
-  public readonly version = signal(0);
-
-  /** Observable of the current form state */
-  public readonly state$ = this.stateSubject.asObservable();
-
-  /** Observable of change sets from the engine */
-  public readonly changes$ = this.changeSubject.asObservable();
-
-  /** Observable of validation results after each mutation */
-  public readonly validations$ = this.validationSubject.asObservable();
-
-  private readonly rowKeySignals = new Map<string, Signal<readonly string[]>>();
+  private readonly rows = new Map<string, RowSignals>();
   private readonly emptyFieldSlices = new Map<string, FieldSlice>();
-  private readonly draftSignals = new Map<string, DraftSignals>();
+  private readonly selectors = new Map<string, FieldSignals>();
 
   constructor(
     private readonly getEngine: () => WtEngine | null,
-    private readonly getState: () => Readonly<Record<string, unknown>>,
+    private readonly getValidation: () => WtValidation | null,
     private readonly logger: () => EngineOptions['logger'],
   ) {}
 
-  clearSelectors(): void {
-    this.draftSignals.clear();
-    this.rowKeySignals.clear();
-  }
-
-  attach(candidateEngine: WtEngine, candidateValidation: WtValidation): () => void {
-    candidateEngine.subscribe((changeSet: ChangeSet) => {
-      this.changeSubject.next(changeSet);
-      this.updateState();
-    });
-
-    const unsubResults = candidateValidation.subscribeToValidations((results) => {
-      this.validations.set(results);
-      this.validationSubject.next(results);
-    });
-    const unsubStatus = candidateValidation.subscribeToValidationStatus(() => {
-      this.validationStatusVersion.update((version) => version + 1);
-    });
-    const unsubDrafts = subscribeToDraftChanges(candidateValidation, (change) =>
-      this.publishDraftChange(change),
+  attach(engine: WtEngine, validation: WtValidation) {
+    const stop = subscribeAdapter(
+      engine,
+      (event) => {
+        if (this.getEngine() === engine) this.publish(event, untracked(this.snapshot));
+      },
+      validation,
     );
-    return () => {
-      unsubResults();
-      unsubStatus();
-      unsubDrafts();
+    return {
+      stop,
+      activate: () => {
+        this.publish({ snapshot: getAdapterSnapshot(engine, validation), compiled: true });
+      },
     };
   }
 
-  public collectionRowKeys(collectionPath: string): Signal<readonly string[]> {
-    let cached = this.rowKeySignals.get(collectionPath);
-    if (!cached) {
-      cached = computed(
-        () => {
-          this.version();
-          return (this.getEngine()?.getCollectionRows(collectionPath) ?? []).map((row) => row.key);
-        },
-        {
-          equal: (a, b) => a.length === b.length && a.every((key, idx) => key === b[idx]),
-        },
-      );
-      this.rowKeySignals.set(collectionPath, cached);
+  private publish(event: AdapterEvent, previous?: AdapterSnapshot): void {
+    const { snapshot, draftChange, changeSet, compiled } = event;
+    this.snapshot.set(snapshot);
+    const state = snapshot.state !== previous?.state;
+    const version = snapshot.version !== previous?.version;
+    const status = snapshot.validation !== previous?.validation;
+    // Install every signal before the first synchronous RxJS or service callback.
+    if (compiled) {
+      this.selectors.clear();
+      this.rows.clear();
+      this.generation.update(increment);
+    } else {
+      const affected = Reflect.get(event, fields) as readonly string[] | undefined;
+      for (const path of affected ?? this.selectors.keys())
+        this.selectors.get(path)?.revision.update(increment);
+      if (draftChange?.kind === 'reset') {
+        for (const path of draftChange.paths ?? this.selectors.keys())
+          this.selectors.get(path)?.reset.update(increment);
+        for (const path of draftChange.removedPaths ?? []) this.selectors.delete(path);
+      }
+      for (const path of changeSet?.orderChangedPaths ?? [])
+        this.rows.get(path)?.revision.update(increment);
     }
-    return cached;
+    if (state) this.stateVersion.update(increment);
+    if (version) this.version.update(increment);
+    if (status) this.validationStatusVersion.update(increment);
+    if (compiled) this.notifyListeners(this.compileListeners, 'Compile listener error:');
+    if (changeSet) this.changeSubject.next(changeSet);
+    if (status && this.validationSubject.observed)
+      this.validationSubject.next(untracked(this.validations));
+    if (state && this.stateSubject.observed) this.stateSubject.next(untracked(this.state));
+    if (version) this.notifyListeners(this.stateListeners, 'State listener error:');
+  }
+
+  // Angular caches both values and errors produced inside a computation. Guard
+  // the call before entering it so a discarded frame can leave neither behind.
+  committed<S extends Signal<unknown>>(source: S): S {
+    let at: AdapterSnapshot | undefined;
+    let value: unknown;
+    const guarded = Object.assign(() => {
+      if (this.getEngine()?.isInTransaction()) {
+        if (at && at === this.snapshot()) return value;
+        throw new WtProtocolError(
+          ErrorCode.TransactionAlreadyActive,
+          'Read this signal in committed state before the batch or preview.',
+        );
+      }
+      value = source();
+      at = untracked(this.snapshot);
+      return value;
+    }, source);
+    if (isWritableSignal(guarded)) {
+      const readonly = Object.assign(() => guarded(), guarded.asReadonly());
+      guarded.asReadonly = () => readonly;
+    }
+    return guarded;
+  }
+
+  collectionRowKeys(path: string, order: 'numeric' | 'presentation'): Signal<readonly string[]> {
+    const cached = this.rowSignals(path);
+    let source: readonly CollectionRowEntry[] | undefined;
+    let keys: readonly string[] = Object.freeze([]);
+    return (cached[order] ??= this.committed(
+      computed(() => {
+        this.generation();
+        this.rowSignals(path).revision();
+        const engine = this.getEngine();
+        const rows =
+          order === 'presentation'
+            ? engine?.getPresentationRows(path)
+            : engine?.getCollectionRows(path);
+        if (source !== rows) {
+          source = rows;
+          keys = Object.freeze(rows?.map((row) => row.key) ?? []);
+        }
+        return keys;
+      }),
+    ));
+  }
+
+  private rowSignals(path: string): RowSignals {
+    let rows = this.rows.get(path);
+    if (!rows) {
+      rows = { revision: signal(0) };
+      this.rows.set(path, rows);
+    }
+    return rows;
+  }
+
+  field(path: string): FieldSignals {
+    this.generation();
+    let field = this.selectors.get(path);
+    if (!field) {
+      field = { revision: signal(0), reset: signal(0) };
+      this.selectors.set(path, field);
+    }
+    return field;
   }
 
   /** Register a lightweight state-change callback and return its unsubscribe function. */
@@ -112,33 +213,6 @@ export class EngineSignals {
   public onCompile(listener: () => void): () => void {
     this.compileListeners.add(listener);
     return () => this.compileListeners.delete(listener);
-  }
-
-  getDraftSignals(path: string): DraftSignals {
-    let events = this.draftSignals.get(path);
-    if (!events) {
-      events = { textVersion: signal(0), resetVersion: signal(0) };
-      this.draftSignals.set(path, events);
-    }
-    return events;
-  }
-
-  private publishDraftChange(change: FieldDraftChange): void {
-    if (change.kind === 'edit') {
-      this.draftSignals.get(change.path)?.textVersion.update((version) => version + 1);
-      return;
-    }
-    for (const path of change.paths ?? Array.from(this.draftSignals.keys())) {
-      const events = this.draftSignals.get(path);
-      if (!events) continue;
-      events.textVersion.update((version) => version + 1);
-      events.resetVersion.update((version) => version + 1);
-    }
-    for (const path of change.removedPaths ?? []) this.draftSignals.delete(path);
-    if (change.schemaOnly) {
-      this.version.update((version) => version + 1);
-      this.notifyListeners(this.stateListeners, 'State listener error:');
-    }
   }
 
   getEmptyFieldSlice(path: string): FieldSlice {
@@ -171,37 +245,19 @@ export class EngineSignals {
     }
   }
 
-  publishCompiledState(validation: WtValidation): void {
-    const nextValidations = validation.getValidationResults();
-    const nextSnapshot = this.getState();
-    this.validations.set(nextValidations);
-    this.state.set(nextSnapshot);
-    this.version.update((v) => v + 1);
-    this.notifyListeners(this.compileListeners, 'Compile listener error:');
-    this.validationSubject.next(nextValidations);
-    this.stateSubject.next(nextSnapshot);
-    this.notifyListeners(this.stateListeners, 'State listener error:');
-  }
-
-  private updateState(): void {
-    const nextSnapshot = this.getState();
-    this.state.set(nextSnapshot);
-    this.version.update((v) => v + 1);
-    this.stateSubject.next(nextSnapshot);
-    this.notifyListeners(this.stateListeners, 'State listener error:');
-  }
-
   clear(): void {
     this.stateListeners.clear();
     this.compileListeners.clear();
-    this.rowKeySignals.clear();
+    this.rows.clear();
     this.emptyFieldSlices.clear();
-    this.draftSignals.clear();
+    this.selectors.clear();
   }
 
   complete(): void {
-    this.version.update((version) => version + 1);
-    this.validationStatusVersion.update((version) => version + 1);
+    this.version.update(increment);
+    this.stateVersion.update(increment);
+    this.validationStatusVersion.update(increment);
+    this.generation.update(increment);
     this.stateSubject.complete();
     this.validationSubject.complete();
     this.changeSubject.complete();

@@ -31,10 +31,10 @@ import {
   createEnginePair,
   createInitialPair,
   disposeEnginePair,
+  prepareRestoredPair,
   restoreUiSchema,
   type PendingRegistry,
 } from './engine-pair';
-import { notifyEngineListeners, publishEngineStoreSnapshot } from './engine-version';
 import { rebindSharedHistory } from './shared-history';
 
 function resolvePluginInput(entry: WtPluginInput): WtPlugin {
@@ -249,7 +249,6 @@ export class EngineOwner {
     this.lastObservedSchemaSignature = schemaSignature;
     this.lastCompileOptions = committedCompileOptions;
     this.lastOptions = options;
-    publishEngineStoreSnapshot(this.engine, null, this.validation);
   }
 
   // A child's layout effect can compile before the owner's layout effect runs.
@@ -294,8 +293,8 @@ export class EngineOwner {
           drafts: this.validation.getDrafts(),
         }
       : null;
-    disposeEnginePair(previous, this.validation);
-    const pair = createEnginePair(this.lastOptions?.engineOptions);
+    const previousValidation = this.validation;
+    const { pair, connect } = prepareRestoredPair(this.lastOptions?.engineOptions);
     const { engine, validation } = pair;
     try {
       replayRegisteredExtensions(this.extensions, engine, validation, {
@@ -313,13 +312,14 @@ export class EngineOwner {
         for (const [path, draft] of saved.drafts) validation.setDraft(path, draft);
       }
 
-      publishEngineStoreSnapshot(engine, null, validation);
       rebindSharedHistory(previous, engine, 'restore');
     } catch (error) {
       disposeEnginePair(engine, validation);
       throw error;
     }
     Object.assign(this, pair);
+    disposeEnginePair(previous, previousValidation);
+    connect?.();
     this.pendingActivation = { phase: 'restore', plugins: [...this.extensions.plugins] };
   }
 
@@ -351,6 +351,12 @@ export class EngineOwner {
     const targetSchema = propSchemaChanged ? initialSchema : prevLastSchema;
 
     if (engineOptsChanged) {
+      if (this.engine.isEmitting()) {
+        throw new WtProtocolError(
+          ErrorCode.ReentrantTransaction,
+          'Cannot replace the engine during publication.',
+        );
+      }
       if (
         options?.engineOptions?.blackboard !== undefined &&
         options.engineOptions.blackboard === this.lastOptions?.engineOptions?.blackboard
@@ -408,8 +414,6 @@ export class EngineOwner {
           nextValidation.registerValidators(stagedValidatorInputs);
           attachRestoredPlugins(nextEngine, this.extensions.plugins);
         }
-
-        publishEngineStoreSnapshot(nextEngine, null, nextValidation);
       } catch (error) {
         rollback?.();
         disposeEnginePair(nextEngine, nextValidation);
@@ -441,7 +445,6 @@ export class EngineOwner {
     );
 
     if (propSchemaChanged || (compileOptsChanged && targetSchema)) {
-      const activeEngine = this.engine;
       const activeValidation = this.validation;
       if (targetSchema) {
         const effectiveCompileOpts = this.resolveEffectiveCompileOptions(options);
@@ -457,8 +460,6 @@ export class EngineOwner {
           initialSchema !== undefined ? nextObservedSignature : null;
         this.lastCompileOptions = effectiveCompileOpts;
         this.lastOptions = options;
-        publishEngineStoreSnapshot(activeEngine, null, activeValidation);
-        notifyEngineListeners(activeEngine);
       }
       return;
     }
@@ -482,7 +483,6 @@ export class EngineOwner {
     schema: WtSchema | AuthoringSchema,
     compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
   ): void {
-    const engine = validation.engine;
     const normalizedCompileOpts = extractCompileOptions(compileOpts);
     this.compileAndRecordExtensions(
       validation,
@@ -493,8 +493,6 @@ export class EngineOwner {
     this.lastSchema = schema;
     this.lastSchemaSignature = serializeSchemaSignature(schema);
     this.lastCompileOptions = normalizedCompileOpts;
-    publishEngineStoreSnapshot(engine, null, validation);
-    notifyEngineListeners(engine);
   }
 
   scheduleTeardown(onRestore: () => void): void {

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Committed adapter snapshots
+
+- `@welltaut/core/adapter` and `welltaut/adapter` add `getAdapterSnapshot`,
+  `subscribeAdapter`, `AdapterSnapshot` and `AdapterEvent`. One frozen
+  snapshot represents committed state, schema, validation and draft changes.
+  Previews and aborted transactions leave it intact.
+- React's `getEngineSnapshot` and `subscribeEngine` now cover silent schema
+  edits on bare engines and catch up after a gap in observation. See
+  [M6](./docs/MIGRATION-0.3.md#m6-observe-committed-changes) for value-only consumers.
+- React's `useWtCollection` and Angular's `collectionRowKeys` accept
+  `'presentation'` for display order. Numeric index order remains the default.
+  Angular's `WtEngineService` also exposes `moveItemByKey`. The service
+  updates signals before RxJS callbacks and keeps schema-only edits off `changes$`.
+
 ### JSON Schema preview
 
 - [`@welltaut/json-schema`](./packages/json-schema/README.md) compiles

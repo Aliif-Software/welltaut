@@ -3,8 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 import {
   getCachedCollectionRows,
-  publishIfUnpublishedChange,
-  subscribeEngineStructure,
+  subscribeCollection,
   type WtCollectionRow,
 } from './engine-version';
 import type { WtEngineSource } from './use-wt-field';
@@ -31,15 +30,16 @@ export interface UseWtCollectionResult {
 export function useWtCollection(
   engineSource: WtEngineSource,
   collectionPath: string,
+  order: 'numeric' | 'presentation' = 'numeric',
 ): UseWtCollectionResult {
   const engine = unwrapEngine(engineSource);
   const subscribe = useCallback(
-    (onStoreChange: () => void) => subscribeEngineStructure(engine, onStoreChange),
-    [engine],
+    (onStoreChange: () => void) => subscribeCollection(engine, collectionPath, onStoreChange),
+    [engine, collectionPath],
   );
   const getRows = useCallback(
-    (): readonly WtCollectionRow[] => getCachedCollectionRows(engine, collectionPath),
-    [engine, collectionPath],
+    (): readonly WtCollectionRow[] => getCachedCollectionRows(engine, collectionPath, order),
+    [engine, collectionPath, order],
   );
   const rows = useSyncExternalStore(subscribe, getRows, getRows);
 
@@ -53,22 +53,19 @@ export function useWtCollection(
     ),
     append: useCallback(
       (initial: Record<string, EngineValue> = {}) => {
-        const changeSet = engine.appendItem(collectionPath, initial);
-        publishIfUnpublishedChange(engine, changeSet);
+        engine.appendItem(collectionPath, initial);
       },
       [engine, collectionPath],
     ),
     removeAt: useCallback(
       (index: number) => {
-        const changeSet = engine.removeItem(collectionPath, index);
-        publishIfUnpublishedChange(engine, changeSet);
+        engine.removeItem(collectionPath, index);
       },
       [engine, collectionPath],
     ),
     removeByKey: useCallback(
       (rowKey: string) => {
-        const changeSet = engine.removeItemByKey(collectionPath, rowKey);
-        publishIfUnpublishedChange(engine, changeSet);
+        engine.removeItemByKey(collectionPath, rowKey);
       },
       [engine, collectionPath],
     ),

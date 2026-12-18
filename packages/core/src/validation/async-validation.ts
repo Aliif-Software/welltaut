@@ -9,6 +9,7 @@ import {
   ATTACH_ASYNC_INDEX,
   type AsyncEvidence,
   NOTIFY_VALIDATION_STATUS,
+  STAGE_ASYNC,
 } from './validation-internal';
 import {
   createValidResult,
@@ -56,7 +57,6 @@ export class AsyncValidationService {
   private readonly evidence = new Map<string, AsyncEvidence>();
   private epochByPath: Map<string, number> = new Map();
   private lastInvalidatedChangeSet: ChangeSet | null = null;
-  private unsubEngine: (() => void) | null = null;
   private debounceMs: number;
   private timeoutMs: number;
   private destroyed = false;
@@ -71,10 +71,7 @@ export class AsyncValidationService {
       throw new RangeError('timeoutMs must be a non-negative finite number');
     }
     this.timeoutMs = timeoutMs;
-    this.unsubEngine = this.engine.subscribe((changeSet) => {
-      this.invalidateForChangeSet(changeSet);
-    });
-    // WtValidation cancels old checks before public compile listeners can start new ones.
+    // WtValidation invalidates evidence during preparation, before observers can start new checks.
     this.validation[ATTACH_ASYNC_INDEX](this, {
       registrations: this.asyncValidators,
       evidence: this.evidence,
@@ -85,6 +82,10 @@ export class AsyncValidationService {
   registerAsyncValidator(path: string, validator: AsyncValidator): void {
     this.assertWritable();
     if (this.destroyed) return;
+    if (this.engine.isInTransaction()) {
+      this.validation[STAGE_ASYNC](() => this.registerAsyncValidator(path, validator));
+      return;
+    }
     const existing = this.asyncValidators.get(path) || [];
     existing.push(validator);
     this.asyncValidators.set(path, existing);
@@ -121,11 +122,22 @@ export class AsyncValidationService {
   }
 
   private assertWritable(): void {
-    assertNotPreview(getEngineInternalHost(this.engine).isInPreview?.());
+    const host = getEngineInternalHost(this.engine);
+    assertNotPreview(host.isInPreview?.());
+    host.adapters.assertWritable(this.validation);
   }
 
   validateAsync(path: string, value: EngineValue): Promise<ValidationResult> {
     this.assertWritable();
+    if (!this.destroyed && this.engine.isInTransaction()) {
+      const input = cloneValue(value);
+      return new Promise((resolve) =>
+        this.validation[STAGE_ASYNC](
+          () => resolve(this.startValidation(path, input)),
+          () => resolve(this.createNeutralResult(path)),
+        ),
+      );
+    }
     return this.startValidation(path, value);
   }
 
@@ -225,8 +237,7 @@ export class AsyncValidationService {
       }
     }
     this.pendingValidations.set(path, pendingEntry);
-    if (clearedResult) this.validation.notifyValidationListeners();
-    else this.validation[NOTIFY_VALIDATION_STATUS]();
+    this.validation[NOTIFY_VALIDATION_STATUS]([path], clearedResult);
     return promise;
   }
 
@@ -339,6 +350,7 @@ export class AsyncValidationService {
     if (this.pendingValidations.get(path) === pending) {
       this.pendingValidations.delete(path);
     }
+    let resolved = false;
     let settledResult: ValidationResult = this.createNeutralResult(path);
     try {
       const expectedEpoch = this.getPathEpoch(path);
@@ -367,20 +379,11 @@ export class AsyncValidationService {
             result: resolution.outcome.asyncOnly,
           });
         settledResult = resolution.outcome.combined;
-        // I5: notify validation consumers only; never emit a state ChangeSet or touch history.
-        try {
-          this.validation.notifyValidationListeners(false);
-        } catch (error) {
-          safeLogError(
-            getEngineInternalHost(this.engine).getLogger(),
-            'Async validation notification error:',
-            error,
-          );
-        }
+        resolved = true;
       }
     } finally {
       pending.resolve(settledResult);
-      if (notifyStatus) this.validation[NOTIFY_VALIDATION_STATUS]();
+      if (notifyStatus) this.validation[NOTIFY_VALIDATION_STATUS]([path], resolved);
     }
   }
 
@@ -434,6 +437,10 @@ export class AsyncValidationService {
 
   cancelPendingValidation(path: string): void {
     this.assertWritable();
+    if (!this.destroyed && this.engine.isInTransaction()) {
+      this.validation[STAGE_ASYNC](() => this.cancelPendingValidation(path));
+      return;
+    }
     this.discardValidation(path, true);
   }
 
@@ -448,13 +455,17 @@ export class AsyncValidationService {
     if (pending) {
       this.finalizeRequest(path, pending, { kind: 'cancelled', abort: true }, notifyStatus);
     } else if (hadResolved && notifyStatus) {
-      this.validation.notifyValidationListeners();
+      this.validation[NOTIFY_VALIDATION_STATUS]([path], true);
     }
     return { hadResolved, epoch };
   }
 
   cancelAllPending(notifyStatus = true): void {
     this.assertWritable();
+    if (!this.destroyed && this.engine.isInTransaction()) {
+      this.validation[STAGE_ASYNC](() => this.cancelAllPending(notifyStatus));
+      return;
+    }
     const paths = new Set<string>([
       ...this.pendingValidations.keys(),
       ...this.resolvedResults.keys(),
@@ -472,7 +483,7 @@ export class AsyncValidationService {
       this.finalizeRequest(path, pending, { kind: 'cancelled', abort: true }, false);
     }
     if (!notifyStatus) return;
-    if (hadResolved) this.validation.notifyValidationListeners();
+    if (hadResolved) this.validation[NOTIFY_VALIDATION_STATUS](paths, true);
     else if (pendingEntries.length > 0) this.validation[NOTIFY_VALIDATION_STATUS]();
   }
 
@@ -505,8 +516,6 @@ export class AsyncValidationService {
     this.cancelAllPending(false);
     this.resolvedResults.clear();
     this.asyncValidators.clear();
-    this.unsubEngine?.();
-    this.unsubEngine = null;
   }
 }
 

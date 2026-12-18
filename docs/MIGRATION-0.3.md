@@ -4,6 +4,15 @@ These changes are unreleased. Upgrade snapshot readers before enabling a new
 writer. The new engine always exports V2, even when no one has moved a row.
 Keep an untouched V1 backup if an older client may need to reopen the file.
 
+| Change | Check your application | Action |
+| --- | --- | --- |
+| [M1](#m1-handle-the-move-command) | Exhaustive command handlers | Handle `MoveItem` and keep the key. Enable position bindings only for schemas using them. |
+| [M2](#m2-observe-order-and-container-presence) | Lists, projections and view mocks | Observe order and presence even with empty value maps. Choose presentation order for sorted displays. |
+| [M3](#m3-persist-both-wire-versions-safely) | Stored files, transports and migrations | Accept V1 and V2 before writing V2. Preserve sparse paths, explicit presence, order and default policy. |
+| [M4](#m4-audit-patterns) | Static and dynamic `MATCH` rules | Check the supported syntax and work limits before rollout. |
+| [M5](#m5-keep-previews-read-only) | Plugins, validation and scenario editors | Move registrations to setup. Read staged validation through the preview view. |
+| [M6](#m6-observe-committed-changes) | External stores and autosave | Observe committed revisions for editors. Filter emitted input changes for persistence. |
+
 ## M1. Handle the move command
 
 Add `CommandType.MoveItem` to exhaustive switches, serializers and plugin
@@ -84,11 +93,13 @@ projection returns. Give hand-built `PreviewView` mocks a real
 `getPresentationRows` implementation. On structural `IWtEngine` substitutes,
 check for both new methods before offering moves.
 
-React's `useWtCollection` and Angular's collection helpers continue to
-enumerate numeric rows. For display order, subscribe with `useEngineVersion`
-in React or read the engine service's `version()` in an Angular computation,
-then read the concrete engine's `getPresentationRows`. Track by key. A
-position-sensitive validation uses the same concrete path after a move.
+React's `useWtCollection(engine, 'items', 'presentation')` and Angular's
+`service.collectionRowKeys('items', 'presentation')` follow display order.
+Omit the last argument to retain numeric order. Track by key. Pass a key
+and a zero-based display position to `engine.moveItemByKey` or
+`service.moveItemByKey`. Keep the concrete index in field paths and
+`removeAt(index)`. Position-sensitive validation follows the same path
+after a move.
 
 ## Domain documents
 
@@ -284,3 +295,64 @@ code `WT_PREVIEW_VALIDATOR`, even for a warning rule. A visible async
 registration can leave a valid proposal unready. Check `unverifiedPaths`,
 commit the accepted edits, run the remote checks, then read the committed
 query before submitting. See [staged validation](../API.md#staged-validation).
+
+## M6. Observe committed changes
+
+In 0.2 React could miss a schema-only patch on a bare engine. Now
+`getEngineSnapshot` starts at zero before compilation and advances once
+for each committed change to state or schema, even without listeners.
+`subscribeEngine` observes both. A patch that turns an input into a
+calculation with the same value refreshes the editor. It emits no Core
+value event. Draft and validation changes alone leave this number intact.
+
+For autosave of scalar edits, replace `subscribeEngine(engine, saveInputs)`
+with a filtered Core subscription. If your persistence format also stores
+order, presence or errors, include those changes in your filter.
+
+```ts
+import type { WtEngine } from '@welltaut/core';
+
+function watchValues(engine: WtEngine, saveInputs: () => void) {
+  return engine.subscribe(change => {
+    if (Object.keys(change.changes).length || change.deletedPaths.length) saveInputs();
+  });
+}
+```
+
+For an editor, keep using `useEngineVersion` or `subscribeEngine`. For
+a custom integration that needs validation and drafts too, bind both
+owners. Read again after subscribing to close the gap during setup.
+
+```ts
+import type { WtValidation } from '@welltaut/core';
+import { getAdapterSnapshot, subscribeAdapter, type AdapterSnapshot } from '@welltaut/core/adapter';
+
+function watchEditor(validation: WtValidation, refresh: (next: AdapterSnapshot) => void) {
+  const engine = validation.engine;
+  let last = getAdapterSnapshot(engine, validation);
+  refresh(last);
+  const update = (next: AdapterSnapshot) => {
+    if (next === last) return;
+    last = next;
+    refresh(next);
+  };
+  const stop = subscribeAdapter(engine, event => update(event.snapshot), validation);
+  update(getAdapterSnapshot(engine, validation));
+  return stop;
+}
+```
+
+A snapshot is a frozen invalidation token. Compare identity within one
+engine and validation pair. Rebind when either owner changes, including
+when both versions happen to match. Call the returned cleanup on teardown.
+Rereading after a gap gives the current counters. It cannot replay missed
+change sets. The existing adapter helpers remain available.
+
+In Angular, read row, field-slice and validation signals before entering a
+batch or preview. A first read inside a frame throws `TransactionAlreadyActive`.
+Use the preview view to inspect a proposal. The direct adapter snapshot
+remains available during the frame.
+
+See
+[committed adapter snapshots](../API.md#committed-adapter-snapshots)
+for silent operations, callback order and preview restrictions.

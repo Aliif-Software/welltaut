@@ -1,0 +1,258 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from '@testing-library/react';
+import {
+  AsyncValidationService,
+  CommandType,
+  WtEngine,
+  WtValidation,
+  type WtSchema,
+} from '@welltaut/core';
+import { getAdapterSnapshot } from '@welltaut/core/adapter';
+import { StrictMode, useLayoutEffect } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import {
+  getEngineSnapshot,
+  subscribeEngine,
+  useEngineVersion,
+  useWtCollection,
+  useWtEngine,
+  useWtField,
+} from '../src';
+import { subscribeCollection, subscribeEngineField } from '../src/engine-version';
+
+afterEach(cleanup);
+
+it('closes a bare schema subscription gap in Strict Mode and catches up across unmounted writes', () => {
+  const engine = new WtEngine();
+  engine.compile({ qty: { value: 1 }, total: { value: 2 } });
+  const initial = getEngineSnapshot(engine);
+  const values = vi.fn();
+  const notifications = vi.fn();
+  engine.subscribe(values);
+  const stop = subscribeEngine(engine, notifications);
+  const hook = renderHook(
+    () => {
+      const version = useEngineVersion(engine);
+      useLayoutEffect(() => {
+        if (!engine.isComputedField('total')) {
+          engine.dispatch({
+            type: CommandType.PatchMetadata,
+            path: 'total',
+            payload: { rule: 'qty * 2' },
+          });
+        }
+      }, []);
+      return { version, computed: engine.isComputedField('total') };
+    },
+    { wrapper: StrictMode },
+  );
+  expect(hook.result.current).toEqual({ version: initial + 1, computed: true });
+  expect(values).not.toHaveBeenCalled();
+  expect(notifications).toHaveBeenCalledTimes(1);
+  hook.unmount();
+  stop();
+  engine.dispatch({ type: CommandType.SetValue, path: 'qty', payload: 2 });
+  engine.compile({ qty: { value: 3 } });
+  const validation = new WtValidation(engine);
+  const unbind = subscribeEngine(engine, notifications);
+  validation.setDraft('qty', { text: '3.', message: 'Incomplete' });
+  expect(getEngineSnapshot(engine)).toBe(initial + 3);
+  expect(notifications).toHaveBeenCalledTimes(1);
+  unbind();
+  engine.destroy();
+});
+
+it('rebinds across equal revisions without retaining the old source or emitting a synthetic change', () => {
+  const hook = renderHook(
+    ({ cap }) => {
+      const api = useWtEngine(
+        { qty: { value: cap } },
+        { engineOptions: { maxCollectionRows: cap } },
+      );
+      return { api, field: useWtField(api, 'qty'), version: useEngineVersion(api.engine) };
+    },
+    { initialProps: { cap: 2 }, wrapper: StrictMode },
+  );
+  const first = hook.result.current;
+  const initial = getAdapterSnapshot(first.api.engine, first.api.validation);
+  const stale = vi.fn();
+  const stop = subscribeEngine(first.api.engine, stale);
+  hook.rerender({ cap: 3 });
+  const next = hook.result.current;
+  expect(next.api.engine).not.toBe(first.api.engine);
+  expect(next.version).toBe(first.version);
+  expect(getAdapterSnapshot(next.api.engine, next.api.validation)).not.toBe(initial);
+  expect(next.field.value).toBe(3);
+  expect(next.api.changeSet).toBeNull();
+  expect(() => getAdapterSnapshot(first.api.engine)).toThrow();
+  act(() => {
+    first.api.engine.compile({ qty: { value: 10 } });
+    first.api.engine.dispatch({ type: CommandType.SetValue, path: 'qty', payload: 11 });
+  });
+  expect(stale).not.toHaveBeenCalled();
+  expect(hook.result.current.field.value).toBe(3);
+  stop();
+  first.api.engine.destroy();
+});
+
+it('visits exactly the changed values and dependent validators among 4,096 field subscribers', () => {
+  const engine = new WtEngine();
+  const fields: WtSchema = {
+    threshold: { value: 0 },
+    total: { rule: 'threshold * 2' },
+    amount: { value: 1, validations: [{ rule: 'value > threshold', message: 'Low' }] },
+  };
+  for (let i = 0; i < 4096; i++) fields['other' + i] = { value: i };
+  engine.compile(fields);
+  const validation = new WtValidation(engine);
+  const all = vi.spyOn(validation, 'getValidationResults');
+  const calls: string[] = [];
+  const stops = Object.keys(fields).map((path) =>
+    subscribeEngineField(engine, path, () => calls.push(path), validation),
+  );
+  try {
+    const amount = renderHook(() => useWtField(validation, 'amount'));
+    act(() => {
+      engine.dispatch({ type: CommandType.SetValue, path: 'threshold', payload: 2 });
+    });
+    expect(calls.sort()).toEqual(['amount', 'threshold', 'total']);
+    expect(amount.result.current.validation?.valid).toBe(false);
+    calls.length = 0;
+    act(() => {
+      validation.setDraft('other4', { text: '1.', message: 'Incomplete' });
+    });
+    expect(calls).toEqual(['other4']);
+    expect(all).not.toHaveBeenCalled();
+    amount.unmount();
+  } finally {
+    all.mockRestore();
+    for (const stop of stops) stop();
+    engine.destroy();
+  }
+});
+
+it('keeps batched async notifications local to their target', async () => {
+  const engine = new WtEngine();
+  engine.compile({ code: { value: 'A' }, other: { value: 'B' } });
+  const validation = new WtValidation(engine);
+  const asyncChecks = new AsyncValidationService(validation, { debounceMs: 0 });
+  asyncChecks.registerAsyncValidator('code', async () => ({ path: 'code', valid: true }));
+  const seen: string[] = [];
+  const stops = ['code', 'other'].map((path) =>
+    subscribeEngineField(engine, path, () => seen.push(path), validation),
+  );
+  try {
+    let answer: ReturnType<typeof asyncChecks.validateAsync> | undefined;
+    engine.batch(() => {
+      answer = asyncChecks.validateAsync('code', 'A');
+    });
+    expect(seen).toEqual(['code']);
+    await answer;
+    expect(seen).toEqual(['code', 'code']);
+    engine.batch(() => asyncChecks.cancelPendingValidation('code'));
+    expect(seen).toEqual(['code', 'code', 'code']);
+  } finally {
+    for (const stop of stops) stop();
+    engine.destroy();
+  }
+});
+
+it('skips unrelated collection listeners on scalar edits and changes to other rows', () => {
+  const engine = new WtEngine();
+  engine.compile({ items: { collection: { itemSchema: { qty: {} } } }, flag: { value: 0 } });
+  const visits: string[] = [];
+  const stops = Array.from({ length: 4096 }, (_, i) => {
+    const path = 'other' + i;
+    return subscribeCollection(engine, path, () => visits.push(path));
+  });
+  stops.push(subscribeCollection(engine, 'items', () => visits.push('items')));
+  try {
+    engine.dispatch({ type: CommandType.SetValue, path: 'flag', payload: 1 });
+    expect(visits).toEqual([]);
+    engine.appendItem('items');
+    expect(visits).toEqual(['items']);
+    engine.removeItem('items', 0);
+    expect(visits).toEqual(['items', 'items']);
+  } finally {
+    for (const stop of stops) stop();
+    engine.destroy();
+  }
+});
+
+it('keeps nested collection indices, removeAt and field paths numeric across moves', () => {
+  const engine = new WtEngine();
+  const parent = 'items';
+  const nested = 'items[8].parts';
+  engine.compile({
+    items: {
+      collection: {
+        itemSchema: {
+          parts: { collection: { itemSchema: { price: {} } } },
+        },
+      },
+    },
+  });
+  engine.importState({
+    version: 1,
+    values: { [nested + '[7].price']: 4 },
+    errors: {},
+    rowKeys: {
+      items: [
+        { key: 'left', index: 1 },
+        { key: 'right', index: 8 },
+      ],
+      [nested]: [
+        { key: 'a', index: 2 },
+        { key: 'b', index: 7 },
+      ],
+    },
+  });
+  const rows = renderHook(
+    ({ order }: { order: 'numeric' | 'presentation' }) => useWtCollection(engine, nested, order),
+    { initialProps: { order: 'presentation' } },
+  );
+  const previous = rows.result.current.rows;
+  act(() => {
+    engine.moveItemByKey(parent, 'right', 0);
+  });
+  expect(rows.result.current.rows).toBe(previous);
+  act(() => {
+    engine.moveItemByKey(nested, 'b', 0);
+  });
+  expect(rows.result.current.rows[0]).toEqual({ key: 'b', index: 7, path: nested + '[7]' });
+  expect(rows.result.current.resolveFieldPath('b', 'price')).toBe(nested + '[7].price');
+  rows.rerender({ order: 'numeric' });
+  expect(rows.result.current.rows.map((row) => row.key)).toEqual(['a', 'b']);
+  rows.rerender({ order: 'presentation' });
+  act(() => rows.result.current.removeAt(2));
+  expect(rows.result.current.rows.map((row) => row.key)).toEqual(['b']);
+  rows.unmount();
+  engine.destroy();
+});
+
+it('invalidates a custom validator that reads the engine and preserves unrelated pure slices', () => {
+  const engine = new WtEngine();
+  const validation = new WtValidation(engine);
+  validation.registerValidator(
+    'enabled',
+    (_value, context) => context.engine.explain('flag').value === true,
+  );
+  engine.compile({
+    flag: { value: false },
+    code: { value: 1, validations: [{ rule: 'enabled', message: 'Disabled' }] },
+    other: { value: 1 },
+  });
+  const hook = renderHook(() => useWtField(validation, 'code'));
+  const stop = vi.fn();
+  const detach = subscribeEngineField(engine, 'other', stop, validation);
+  expect(hook.result.current.error).toBe('Disabled');
+  act(() => {
+    engine.dispatch({ type: CommandType.SetValue, path: 'flag', payload: true });
+  });
+  expect(hook.result.current.error).toBeUndefined();
+  expect(stop).not.toHaveBeenCalled();
+  detach();
+  hook.unmount();
+  engine.destroy();
+});

@@ -1,5 +1,10 @@
 // Keep the keys private to the package. The global registry lets both module
 // formats operate on the same instance without sharing constructors.
+declare const hostBrand: unique symbol;
+export const ENGINE_INTERNAL_HOST: typeof hostBrand = Symbol.for(
+  'welltaut.internalHost.v1',
+) as typeof hostBrand;
+
 declare const draftsBrand: unique symbol;
 declare const resetBrand: unique symbol;
 declare const ruleBrand: unique symbol;

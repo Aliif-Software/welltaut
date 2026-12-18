@@ -5,6 +5,8 @@ import {
   WtSchema,
   WtValidation,
   EngineOptions,
+  InMemoryBlackboard,
+  type IBlackboard,
   ErrorCode,
   SchemaTransform,
   freezeSchemaSnapshot,
@@ -47,6 +49,32 @@ export function createEnginePair(options?: EngineOptions): OwnedEnginePair {
   const validation = new WtValidation(engine);
   registerEngineValidation(engine, validation);
   return { engine, validation };
+}
+
+/**
+ * Activity reuses the caller's storage. Retiring an engine clears its board, so keep the candidate
+ * private until teardown has finished.
+ */
+export function prepareRestoredPair(options?: EngineOptions) {
+  const board = options?.blackboard;
+  if (!board) return { pair: createEnginePair(options) };
+  let target: IBlackboard = new InMemoryBlackboard();
+  const pair = createEnginePair({
+    ...options,
+    blackboard: {
+      get: (path) => target.get(path),
+      set: (path, node) => target.set(path, node),
+      delete: (path) => target.delete(path),
+      snapshot: () => target.snapshot(),
+    },
+  });
+  return {
+    pair,
+    connect() {
+      for (const [path, node] of Object.entries(target.snapshot())) board.set(path, node);
+      target = board;
+    },
+  };
 }
 
 export function createInitialPair(

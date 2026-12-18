@@ -124,7 +124,7 @@ interface FunctionRegistrationOptions {
   `items[2]` precedes `items[10]` even when row 10 was created first. If several rows fail, the
   first error in that order propagates to the calculation.
 - Wildcard precision promotion scans matching rows independently of declaration order. If no rows match, Core follows rule dependencies in the nearest applicable `itemSchema`, including siblings, nested collections, `$parent` references and root fields.
-- `WtEngine.getSchemaRevision()` returns a counter incremented on every schema entry change for zero-clone adapter caching. `WtEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
+- `WtEngine.getSchemaRevision()` advances on schema entry changes, including repeated identical metadata patches. Use the [adapter schema counter](#committed-adapter-snapshots) for committed declaration and binding changes. `WtEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
 - `IWtEngine` includes `isComputedField(path)` and `updateRuntimeCallbacks(options?)`.
   Use the former to check whether the live declaration has a calculation rule.
 - `EngineOptions.clock` defaults to `() => Date.now()`, and `EngineOptions.idGenerator` overrides transaction ID generation.
@@ -1162,6 +1162,8 @@ as a type from the same subpath.
 
 | Helper | Contract |
 | --- | --- |
+| `getAdapterSnapshot(engine, validation?)` | Reads the frozen, committed `AdapterSnapshot` for this engine and optional validation instance in constant time. |
+| `subscribeAdapter(engine, listener, validation?)` | Delivers one `AdapterEvent` per publication affecting this selection. Returns an idempotent unsubscribe function. |
 | `compileWithExtensions(validation, schema, options)` | Compiles a Core schema with the engine owned by `validation`. Accepts `AdapterCompileOptions`, including functions, validator entries and plugins. |
 | `subscribeToDraftChanges(validation, listener)` | Delivers a `FieldDraftChange` for edits and committed resets. Returns an unsubscribe function. |
 | `subscribeToEditReset(validation, path, listener)` | Clears local editor formatting on a committed reset of that path. Returns an unsubscribe function. |
@@ -1170,6 +1172,63 @@ as a type from the same subpath.
 | `attachRestoredPlugins(engine, plugins)` | Initializes plugins on an owned `WtEngine`. If already compiled, only the new plugins receive the current schema through `onCompile`. |
 | `rebindOwnedHistory(history, next, mode)` | Transfers subscriptions to the next `IWtEngine`. Use `'restore'` only after restoring identical runtime declarations and state, including row keys. Use `'replace'` to start fresh. |
 | `migrateHistoryToEngine(history, policy, recompile)` | Applies a `MigrationPolicy` to checkpoints across a synchronous callback that returns the compiled `IWtEngine`. Both history helpers return `void`. |
+
+### Committed adapter snapshots
+
+Import `AdapterSnapshot` and `AdapterEvent` as types from either adapter
+subpath. A snapshot contains five readonly numbers. Compare snapshots by
+identity within a single owner. Equal numbers on a replacement engine or
+another validation instance imply no relationship.
+
+| Counter | Advances once when |
+| --- | --- |
+| `version` | Either `state` or `schema` advances, including a commit that changes both. |
+| `state` | Values, errors, visibility, membership, order or presence change, or compilation succeeds. |
+| `schema` | Declarations or bindings change, including compilation and silent metadata edits. |
+| `validation` | The selected owner's results, dependencies, issue locations, async evidence or readiness are invalidated. |
+| `draft` | The selected owner's draft text changes or an editor resets, including equal writes. |
+
+Engine counters start at zero before compilation. A new validation owner
+starts its own counters at zero. Omitting it always yields zero for the
+last two counters. Core tracks changes even with no listeners. Repeated
+reads return the same frozen object until a selected counter advances.
+A batch or either preview exposes the previous committed object. A
+caught inner rollback leaves only the outer delta to publish. Failed
+operations, true no-ops and obsolete async completions publish nothing.
+
+A frozen event has `snapshot` and `compiled`. Only compilation sets
+`compiled` to true. Only a value emission supplies `changeSet`, the
+identical frozen object passed to `engine.subscribe`. An order or presence
+change can have empty value maps. A silent declaration edit advances
+`schema` without that object. The optional `draftChange` carries an
+edit or a single reset with affected and removed paths. An omitted
+reset path set covers every editor. Compile, state import and history
+restore reset all editors, including same-data restores. Structured
+writes reset only affected editors. A pure move keeps drafts and
+declarations intact. A current async start, cancellation, failure,
+timeout or settlement can invalidate status alone.
+
+Core finishes history and validation work for all owners before the
+first adapter callback. Legacy validation, status and draft notifications
+follow adapter delivery, then compile or transaction observers. Commands
+dispatched during delivery run FIFO afterwards. Reentrant batches,
+imports, owner swaps and validation writes from an adapter callback
+throw `ReentrantTransaction`. Registrations run in insertion order.
+Duplicate registrations are independent. A listener added during
+delivery waits for the next event. Removing it before its turn skips it.
+A throw is logged and discards only that listener's queued commands.
+
+Subscribe after the initial read and read again immediately to catch a
+change during setup. There is no initial callback. See the
+[subscription example](./docs/MIGRATION-0.3.md#m6-observe-committed-changes).
+Dispose subscriptions before releasing an owner. Destroying validation
+leaves bare engine subscriptions intact. Disposal emits no adapter event.
+A mismatched owner, invalid listener or disposed source throws
+`InvalidCommand` with `details.reason` of `owner`, `listener` or `disposed`.
+Creating or removing a live subscription during a preview throws
+`InvalidCommand` with `reason: 'previewMutation'`.
+
+### Editing and lifecycle helpers
 
 Draft and reset subscriptions on a disposed `WtValidation` return an inert unsubscribe
 function. Unknown history rebind modes throw `WtProtocolError` with `ErrorCode.InvalidCommand`.
@@ -1643,7 +1702,8 @@ class WtEngineService {
   getEngine(): WtEngine | null;
   getValidation(): WtValidation | null;
   collectionIndices(collectionPath: string): number[];
-  collectionRowKeys(collectionPath: string): Signal<readonly string[]>;
+  collectionRowKeys(collectionPath: string, order?: 'numeric' | 'presentation'): Signal<readonly string[]>;
+  moveItemByKey(collectionPath: string, rowKey: string, toPosition: number): void;
   rowKeyAt(collectionPath: string, index: number): string | undefined;
   fieldPathForRowKey(collectionPath: string, rowKey: string, prop: string): string;
   removeByKey(collectionPath: string, rowKey: string): void;
@@ -1653,6 +1713,19 @@ class WtEngineService {
   // plus compile, dispatch, setValue, batch, appendItem, removeItem, explain, exportState, importState
 }
 ```
+
+`collectionRowKeys(path)` lists keys by concrete index. Pass `'presentation'`
+for display order. `moveItemByKey` takes a zero-based destination in that
+order. Both modes retain the same keys and field paths. The service
+refreshes signals for committed state, validation and editor changes.
+`changes$` receives actual Core emissions and stays silent on a schema-only edit.
+
+Read `collectionRowKeys`, `selectFieldSlice`, `selectValidationStatus` and
+`validations` in committed state. During a batch or preview these signals
+can return their value for the current publication. If that value has
+yet to be read, they throw `TransactionAlreadyActive` before Angular
+can cache staged data or errors. Use the supplied preview view to inspect
+proposed values. `getAdapterSnapshot` always returns the committed token.
 
 ### `WtFormService` (Signal Forms Bridge)
 
@@ -1809,7 +1882,7 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - React 19 Activity preserves the compiled schema, runtime patches, committed values, row identities, rejected drafts and both `useWtHistory()` stacks. Changing `engineOptions.clock`, `idGenerator`, `onTrace` or `onQueuedDispatchError` updates the current engine. Options that replace the engine start a fresh history baseline unless a synchronous migration controls the swap.
 - `<WtForm>` submit callbacks see the current `snapshot` and `visibility` after undo or redo even when every field is unmounted.
 - Render props and custom field renderers read the current values, visibility and validation results on remount, including edits made through undo and redo.
-- On an adapter-owned engine, `useWtEngine()` and `useEngineVersion()` also observe schema-only commits. Changing an input to a calculation with the same result updates both hooks without a value `ChangeSet`.
+- `getEngineSnapshot(engine)` reads the numeric adapter `version`. `subscribeEngine(engine, listener)` and `useEngineVersion(engine)` observe state and schema on bare and owned engines, including silent patches and edits between mounts. Draft-only and validation-only changes leave this number alone. `useWtEngine()` also observes the paired validation owner.
 - Each successful `compile()` advances `useEngineVersion()` once on the same engine, regardless of the number of mounted fields and subscribers.
 - Prop-driven `options.validators` updates and imperative `api.registerValidator()` apply in place by normalized trimmed name without recompiling or losing user edits, undo history, collection row keys, or runtime `PATCH_METADATA` rules. Omitting a validator key does not unregister it. Validation subscribers are notified only when observable `ValidationResult` entries change. Memoize prop validator callbacks when mixing them with imperative `registerValidator()` on the same key. On `engineOptions` replacement, changed prop validators are staged on the candidate engine until compilation succeeds.
 - Direct registrations on raw `wt.engine` or `wt.validation` bypass the adapter extension registry and are not replayed across engine replacement or `<Activity>` restoration.
@@ -1824,7 +1897,7 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - `useWtEngine()` handles structural `schema` prop swaps and changes to compilation or engine options while preserving user edits across structurally identical inline object literals. Declarative `schema` prop changes are diffed against the last observed prop rather than the active schema, so unchanged or structurally equivalent `schema` props do not override an imperatively compiled schema (including across `engineOptions` replacement), while a genuinely changed declarative `schema` prop replaces it.
 - `<WtField>` supports `text`, `number`, `email`, `date`, `checkbox`, `select`, `radio`, `textarea`, and `computed` controls, and renders rule-bearing fields as read-only `<output>` elements.
 - `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`).
-- `useWtCollection(engineOrApi, path)` returns `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys.
+- `useWtCollection(engineOrApi, path, order?)` returns `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }`. The default is `'numeric'`. Pass `'presentation'` for display order. Use `engine.moveItemByKey(path, key, toPosition)` to move a row. Each `index`, field path and `removeAt(index)` stays numeric.
 - `useWtHistory(engine?)` wraps a shared per-engine `EngineHistory` via `useSyncExternalStore` with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---

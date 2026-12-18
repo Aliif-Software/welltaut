@@ -87,7 +87,7 @@ constraints that this profile cannot preserve.
 | --- | --- |
 | `precision` | String fields only. Require `mode: 'DECIMAL'`. Optional `integer` boolean, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and positive `multipleOf` as canonical decimal strings. Use default Core Decimal settings. |
 | `rule` | Nonblank Core expression for a calculation. No required membership, default or explicit `readOnly: false`. |
-| `visibility` | Nonblank `rule` and explicit `onHide` of `omit`, `preserve` or `reset`. No omit for required properties. Reset needs a nullable input without a calculation. |
+| `visibility` | A nonblank boolean expression in `rule` and explicit `onHide` of `omit`, `preserve` or `reset`. No omit for required properties. Reset needs a nullable input without a calculation. |
 | `validations` | Array of nonblank `rule` and `message` pairs with optional `severity` of `warning` or `error`. Use built-in synchronous validators or resolved boolean expressions. |
 | `ui` | String `label`, `hint` and `placeholder` annotations only. |
 

@@ -104,6 +104,7 @@ export interface TransactionFrameSavepoint {
   projectingValidation?: boolean;
   affectedVisibilityPaths: Set<string>;
   importedState: boolean;
+  unchangedMetadataWrites: number;
 }
 
 export function createTransactionFrameSavepoint(): TransactionFrameSavepoint {
@@ -117,6 +118,7 @@ export function createTransactionFrameSavepoint(): TransactionFrameSavepoint {
     indexedPrecision: undefined,
     affectedVisibilityPaths: new Set(),
     importedState: false,
+    unchangedMetadataWrites: 0,
   };
 }
 
@@ -131,6 +133,7 @@ export function mergeChildFrameSavepoint(
   child: TransactionFrameSavepoint,
 ): void {
   parent.hasFullBackup ||= child.hasFullBackup;
+  parent.unchangedMetadataWrites += child.unchangedMetadataWrites;
   parent.dirtyPaths = child.dirtyPaths;
   if (child.conditional) parent.conditional = child.conditional;
   if (child.masks) parent.masks = child.masks;

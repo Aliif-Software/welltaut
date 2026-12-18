@@ -1,7 +1,7 @@
 import { CommandOrigin, CommandType, type EngineValue } from '@welltaut/core';
 import type { ReactNode } from 'react';
 
-import { publishIfUnpublishedChange, type WtCollectionRow } from '../engine-version';
+import type { WtCollectionRow } from '../engine-version';
 import { useWtCollection } from '../use-wt-collection';
 import type { WtEngineSource } from '../use-wt-field';
 import { useWtEngineContext } from './wt-form';
@@ -51,13 +51,6 @@ export function WtCollection({ engine: engineProp, path, children }: WtCollectio
     );
   }
 
-  const validation = engineProp
-    ? 'engine' in engineProp
-      ? 'validation' in engineProp
-        ? engineProp.validation
-        : engineProp
-      : undefined
-    : engineCtx?.validation;
   const { rows, resolveFieldPath, append, removeAt, removeByKey } = useWtCollection(
     rawEngine,
     path,
@@ -68,7 +61,7 @@ export function WtCollection({ engine: engineProp, path, children }: WtCollectio
     const liveRows = rawEngine.isCompiled() ? rawEngine.getCollectionRows(path) : [];
     const descending = liveRows.map((row) => row.index).sort((a, b) => b - a);
     if (descending.length === 0) return;
-    const changeSet = rawEngine.batch((dispatch) => {
+    rawEngine.batch((dispatch) => {
       for (const idx of descending) {
         dispatch({
           type: CommandType.RemoveItem,
@@ -78,7 +71,6 @@ export function WtCollection({ engine: engineProp, path, children }: WtCollectio
         });
       }
     });
-    publishIfUnpublishedChange(rawEngine, changeSet, validation);
   };
 
   return (

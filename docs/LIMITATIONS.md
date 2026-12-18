@@ -218,8 +218,37 @@ or HTTP request budget is implied.
 - Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
 - `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or either preview method (default 256) with `WT_MAX_DERIVED_COMMANDS_EXCEEDED`.
 
+## Observing committed changes
+
+- An adapter snapshot contains revision numbers. Read field values through
+  the appropriate engine or validation API. During a batch or preview
+  the committed snapshot stays fixed while transaction reads can see staged
+  values. Never cache staged reads under a committed version.
+- The same number can occur on different engines. Rebind subscriptions
+  after replacement and read again after subscribing. A bare snapshot
+  omits validation and draft updates. For changes to saved input values,
+  filter `engine.subscribe` as in [M6](./MIGRATION-0.3.md#m6-observe-committed-changes).
+- Schema-only edits can refresh the UI without a value emission. A change
+  to order or presence can emit with no changed scalar values. Reading a
+  full state snapshot or checking all validation results still visits
+  the requested data. Opaque async sources can invalidate all selectors.
+- A preview rejects adapter subscription changes with `InvalidCommand`
+  and `reason: 'previewMutation'`. Queue a command with `dispatch` when
+  reacting to delivery. Synchronous validation writes, imports, batches
+  and owner swaps in an adapter callback throw `ReentrantTransaction`.
+
 ## Angular Adapter (`@welltaut/angular`)
 
+- Use one Angular runtime format per injector. Loading ESM and CommonJS
+  together can produce distinct service and injection-token identities.
+  Cross-format Angular dependency injection is unsupported. Core adapter
+  helpers can operate on the same engine through both module formats.
+
+- Read row, field-slice and validation signals before opening a batch or
+  preview. Inside the frame a signal can reuse a value already read for
+  this publication. A first read throws `TransactionAlreadyActive`.
+  The preview view exposes staged values. After rollback a normal signal
+  read sees the committed data.
 - Angular signals can skip writes equal to the current display value. Use the built-in
   numeric editor or `WtFormService.setFieldValue()` to clear a rejected draft by
   re-entering the committed value.

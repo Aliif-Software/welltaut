@@ -79,15 +79,26 @@ export function PriceCalculator() {
   `null`. Incomplete input blocks submission until corrected or discarded.
 - Owned instances are destroyed on real unmount (`plugin.onDestroy()` and attached `AsyncValidationSource.destroy()`), while preserving state across React `<StrictMode>` and React 19 `<Activity mode="hidden">`.
 - `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`value`, `visible`, `validation`, `error`), so unrelated field edits produce zero extra renders in memoized consumers when passed the stable `wt.engine` or `wt.validation` instance.
-- In the ordering preview, `useWtCollection` keeps rows in numeric index order.
-  To display a custom order, call `useEngineVersion(engine)` in the component
-  and read `engine.getPresentationRows(path)` from the concrete engine.
-  Use the key for React and the index for field paths. Pass `positionBindings: true`
-  to `useWtEngine` when rules read `$position`. A move can publish with empty value maps.
-- `useWtCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys preserved across rollback, undo, redo, and `importState()`.
+- `useWtCollection(engineOrApi, path, order?)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }`.
+  It defaults to `'numeric'`. For a sortable list use
+  `useWtCollection(wt.engine, 'items', 'presentation')` and
+  `wt.engine.moveItemByKey('items', key, 0)`. Track by `row.key`. The
+  index in `row.path` and `removeAt(row.index)` stays numeric. Pass
+  `positionBindings: true` to `useWtEngine` when rules read `$position`.
 - `useWtHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore` with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`, with automatic subscription cleanup under React `<StrictMode>`.
-- `useEngineVersion(engine)` tracks committed state versions directly from any `WtEngine` instance, with or without `useWtEngine()`.
-- For adapter-owned engines, `useEngineVersion()` and `useWtEngine()` also refresh on schema-only patches and undo or redo. Turning an input into a calculation updates `isComputedField()` even when the result equals the old value.
+- `useEngineVersion(engine)`, `getEngineSnapshot(engine)` and
+  `subscribeEngine(engine, listener)` observe committed state and schema
+  for any engine. A silent metadata patch now refreshes bare engines too.
+  The number starts at zero before compile and catches up on remount.
+  Draft and validation changes alone leave it intact. Use `engine.subscribe`
+  and filter the changed inputs for autosave.
+
+For custom stores, `getAdapterSnapshot(engine, validation)` and
+`subscribeAdapter(engine, listener, validation)` from `@welltaut/core/adapter`
+also observe validation and drafts. Read again after subscribing and rebind
+on owner replacement. `useSyncExternalStore` handles that check for the hooks.
+An open batch or preview retains the committed snapshot. A hidden React 19
+Activity restores its values and drafts before the child reconnects.
 
 ## Components & Pluggable Renderers
 

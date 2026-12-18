@@ -8,11 +8,7 @@ import {
 } from '@welltaut/core';
 import { useCallback, useSyncExternalStore } from 'react';
 
-import {
-  getEngineFieldSlice,
-  publishIfUnpublishedChange,
-  subscribeEngineField,
-} from './engine-version';
+import { getEngineFieldSlice, subscribeEngineField } from './engine-version';
 import type { UseWtEngineResult } from './use-wt-engine';
 
 export type WtEngineSource = UseWtEngineResult | WtValidation | WtEngine;
@@ -65,15 +61,14 @@ export function useWtField(
 
   const setValue = useCallback(
     (value: EngineValue) => {
-      const changeSet = engine.dispatch({
+      engine.dispatch({
         type: CommandType.SetValue,
         path,
         payload: value,
         origin: CommandOrigin.User,
       });
-      publishIfUnpublishedChange(engine, changeSet, validation);
     },
-    [engine, path, validation],
+    [engine, path],
   );
   const getExplanation = useCallback(
     () => (engine.isCompiled() ? engine.explain(path) : null),

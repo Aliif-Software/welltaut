@@ -28,7 +28,92 @@ const consumerPeerPackages = [
   'jsdom@31.0.1',
 ];
 
+// M6 keeps the published helpers. The old React bookkeeping and Core's
+// implementation symbols must remain unreachable through all public entries.
+const privateObservation = [
+  'bumpEngineVersion', 'registerEngineNotifier', 'notifyEngineListeners', 'subscribeSchemaChanges',
+  'publishEngineStoreSnapshot', 'publishValidationStoreSnapshot', 'publishIfUnpublishedChange',
+  'subscribeEngineStructure', 'getEngineStoreSnapshot', 'EngineStoreSnapshot',
+  'registerEngineValidation', 'subscribeEngineField', 'subscribeCollection', 'EngineSignals',
+  'AdapterPublisher', 'ENGINE_INTERNAL_HOST', 'NOTIFY_VALIDATION_STATUS', 'STAGE_ASYNC',
+];
+const observationEntries = [
+  '@welltaut/core', 'welltaut', '@welltaut/core/adapter', 'welltaut/adapter',
+  '@welltaut/react', '@welltaut/angular', '@welltaut/angular/runtime',
+];
+const adapterOnly = ['AdapterSnapshot', 'AdapterEvent', 'getAdapterSnapshot', 'subscribeAdapter'];
+const forbiddenImports = observationEntries.flatMap((entry) =>
+  [...privateObservation, ...(entry.endsWith('/adapter') ? [] : adapterOnly)]
+    .map((name) => ({ entry, name })),
+);
+
 const adapterSmokeScript = `
+function checkObservation(core, other, react, entries) {
+  for (const [entry, mod] of Object.entries(entries)) {
+    for (const { entry: from, name } of ${JSON.stringify(forbiddenImports)}) {
+      if (from === entry && name in mod) throw new Error(entry + ' leaks ' + name);
+    }
+  }
+  const adapters = [entries['@welltaut/core/adapter'], entries['welltaut/adapter']];
+  const engine = new core.WtEngine();
+  const validation = new other.WtValidation(engine);
+  const bare = [];
+  const paired = [];
+  const values = [];
+  const stops = adapters.map(adapter =>
+    adapter.subscribeAdapter(engine, event => paired.push(event), validation));
+  stops.push(react.subscribeEngine(engine, () => bare.push(react.getEngineSnapshot(engine))));
+  stops.push(engine.subscribe(change => values.push(change)));
+  const read = () => adapters[0].getAdapterSnapshot(engine, validation);
+  if (read().version !== 0 || react.getEngineSnapshot(engine) !== 0) throw new Error('Initial clock');
+  engine.compile({ qty: { value: 2 }, total: { value: 4 } });
+  const initial = read();
+  if (!Object.isFrozen(initial) || read() !== initial || !paired[0].compiled ||
+      initial !== adapters[1].getAdapterSnapshot(engine, validation)) throw new Error('Unstable adapter snapshot');
+  engine.dispatch({ type: core.CommandType.PatchMetadata, path: 'total', payload: { rule: 'qty * 2' } });
+  if (bare.join() !== '1,2' || values.length || paired.length !== 4 || paired[2] !== paired[3] ||
+      paired[2].snapshot !== read() || paired[2].changeSet || !paired[2].draftChange?.schemaOnly ||
+      initial.state !== read().state || initial.schema + 1 !== read().schema) throw new Error('M6 metadata');
+  const before = read();
+  const command = { type: core.CommandType.SetValue, path: 'qty', payload: 4 };
+  engine.withPreview([command], () => {
+    if (read() !== before) throw new Error('Preview leaked a snapshot');
+    try { stops[0](); } catch (error) {
+      if (error.code === core.ErrorCode.InvalidCommand && error.details.reason === 'previewMutation') return;
+    }
+    throw new Error('Preview detached a listener');
+  });
+  const change = engine.dispatch(command);
+  if (paired.length !== 6 || paired[4].changeSet !== change || values[0] !== change ||
+      !Object.isFrozen(paired[4]) || read().version !== 3) throw new Error('Torn value event');
+  validation.setDraft('qty', { text: '4.', message: 'Incomplete' });
+  if (paired.length !== 8 || bare.length !== 3 || values.length !== 1 ||
+      paired[6].draftChange.kind !== 'edit') throw new Error('Draft update');
+  for (const stop of stops) { stop(); stop(); }
+  engine.dispatch({ ...command, payload: 6 });
+  if (paired.length !== 8 || bare.length !== 3 || react.getEngineSnapshot(engine) !== 4)
+    throw new Error('Unobserved state or stale registration');
+  engine.destroy();
+}
+
+function checkAngularOrder(runtime) {
+  const service = new runtime.WtEngineService();
+  service.compile({ items: { collection: { itemSchema: {} } } });
+  service.appendItem('items');
+  service.appendItem('items');
+  const numeric = service.collectionRowKeys('items');
+  const display = service.collectionRowKeys('items', 'presentation');
+  const before = numeric();
+  const observed = [];
+  const stop = service.changes$.subscribe(change => observed.push(change));
+  service.moveItemByKey('items', before[1], 0);
+  if (numeric() !== before || display()[0] !== before[1] || observed.length !== 1)
+    throw new Error('Angular collection observation');
+  stop.unsubscribe();
+  service.ngOnDestroy();
+}
+
+
 function checkDecimalRegistry(core, other) {
   const registry = other.FunctionRegistry.createWithBuiltins();
   const engine = new core.WtEngine({
@@ -330,6 +415,19 @@ const consumerEsmSmokeScript = [
   "checkValidationScopes(require('@welltaut/core'), unscopedEsm);",
   "checkStructured(coreEsm, require('welltaut'));",
   "checkStructured(require('@welltaut/core'), unscopedEsm);",
+  `const publicEsm = {
+    '@welltaut/core': coreEsm, welltaut: unscopedEsm,
+    '@welltaut/core/adapter': adapterEsm, 'welltaut/adapter': unscopedAdapterEsm,
+    '@welltaut/react': reactEsm, '@welltaut/angular': ngEsm, '@welltaut/angular/runtime': ngRuntimeEsm,
+  };
+  const mixed = {
+    ...publicEsm, '@welltaut/core/adapter': require('@welltaut/core/adapter'), 'welltaut/adapter': require('welltaut/adapter'),
+  };
+  for (const core of [coreEsm, require('welltaut')]) {
+    for (const entries of [publicEsm, mixed]) checkObservation(core, require('@welltaut/core'), reactEsm, entries);
+  }
+  checkObservation(require('@welltaut/core'), unscopedEsm, require('@welltaut/react'), publicEsm);
+  checkAngularOrder(ngRuntimeEsm);`,
   'checkAdapter(coreEsm, adapterEsm);',
   'checkAdapter(unscopedEsm, unscopedAdapterEsm);',
   "checkAdapter(unscopedEsm, require('welltaut/adapter'));",
@@ -443,6 +541,12 @@ const consumerCjsSmokeScript = [
   "const ngCjs = require('@welltaut/angular');",
   "const ngTransformCjs = require('@welltaut/angular/schema-transform');",
   "const ngRuntimeCjs = require('@welltaut/angular/runtime');",
+  `checkObservation(coreCjs, unscopedCjs, reactCjs, {
+    '@welltaut/core': coreCjs, welltaut: unscopedCjs,
+    '@welltaut/core/adapter': adapterCjs, 'welltaut/adapter': unscopedAdapterCjs,
+    '@welltaut/react': reactCjs, '@welltaut/angular': ngCjs, '@welltaut/angular/runtime': ngRuntimeCjs,
+  });
+  checkAngularOrder(ngRuntimeCjs);`,
   '',
   'const realCwd = fs.realpathSync(process.cwd());',
   "for (const id of ['@welltaut/core', '@welltaut/json-schema', '@welltaut/core/adapter', 'welltaut', 'welltaut/adapter', '@welltaut/react', '@welltaut/angular', '@welltaut/angular/schema-transform', '@welltaut/angular/runtime']) {",
@@ -537,17 +641,26 @@ const mock: PreviewView = previous;
 interface LegacyFile extends ExportedEngineState { savedAt: number }
 `;
 
+const hiddenSource = forbiddenImports.map(({ entry, name }, index) =>
+  "import type { " + name + " as Hidden" + index + " } from '" + entry + "';",
+).join('\n');
+
 function verifyMigrationDiagnostics(tempDir, tscBin, env) {
   const files = ['legacy.mts', 'legacy.cts'];
+  const hidden = ['private.mts', 'private.cts'];
   for (const file of files) fs.writeFileSync(path.join(tempDir, file), legacySource);
+  for (const file of hidden) fs.writeFileSync(path.join(tempDir, file), hiddenSource);
   const result = spawnSync(process.execPath, [
     tscBin, '--ignoreConfig', '--noEmit', '--pretty', 'false', '--strict', '--skipLibCheck',
-    '--module', 'NodeNext', '--target', 'ES2022', ...files,
+    '--module', 'NodeNext', '--target', 'ES2022', ...files, ...hidden,
   ], { cwd: tempDir, env, encoding: 'utf8' });
   const errors = result.stdout?.split('\n').filter(line => line.includes('error TS')) ?? [];
   const installed = createRequire(path.join(tempDir, 'package.json'))('@welltaut/core');
   const expected = [installed.CommandType.MoveItem, 'getPresentationRows', 'TS2312'];
-  if ((result.status !== 2 && result.status !== 1) || errors.length !== files.length * expected.length ||
+  if ((result.status !== 2 && result.status !== 1) || errors.length !== files.length * expected.length + hidden.length * forbiddenImports.length ||
+      hidden.some(file => forbiddenImports.some(({ name }, i) =>
+        !errors.some(line => line.startsWith(file + '(' + (i + 1) + ',') &&
+          /TS(2305|2459|2724)/.test(line) && line.includes(name)))) ||
       files.some(file => expected.some(fragment => !errors.some(line => line.startsWith(file) && line.includes(fragment))))) {
     throw new Error('Unexpected legacy consumer diagnostics.\n' + (result.error ?? result.stdout + result.stderr));
   }
@@ -694,6 +807,32 @@ if (compiled.ok) {
 }
 `;
 
+const observationConsumer = `
+import { getAdapterSnapshot, subscribeAdapter, type AdapterSnapshot, type AdapterEvent } from '@welltaut/core/adapter';
+import { getAdapterSnapshot as mirroredRead, subscribeAdapter as mirroredSubscribe,
+  type AdapterSnapshot as MirrorSnapshot, type AdapterEvent as MirrorEvent } from 'welltaut/adapter';
+import { subscribeEngine, getEngineSnapshot, useWtCollection } from '@welltaut/react';
+import type { Signal } from '@angular/core';
+const bare: AdapterSnapshot = mirroredRead(engine);
+const pair: MirrorSnapshot = getAdapterSnapshot(engine, validation);
+const onEvent = (event: AdapterEvent) => {
+  const other: MirrorEvent = event;
+  const clocks: readonly number[] = [bare.version, pair.state, pair.schema, other.snapshot.validation, event.snapshot.draft];
+  const reset: FieldDraftChange | undefined = event.draftChange;
+  void clocks; void reset; void event.changeSet?.changes; void event.compiled;
+};
+subscribeAdapter(engine, onEvent, validation)();
+mirroredSubscribe(engine, onEvent)();
+subscribeEngine(engine, () => { const v: number = getEngineSnapshot(engine); void v; })();
+export const displayRows = () => useWtCollection(engine, 'items', 'presentation').rows;
+export const slots = () => useWtCollection(engine, 'items').rows;
+export function orderRows(service: WtEngineService, key: string): Signal<readonly string[]> {
+  service.moveItemByKey('items', key, 0);
+  service.collectionRowKeys('items', 'numeric');
+  return service.collectionRowKeys('items', 'presentation');
+}
+`;
+
 const consumerTsSource = [
   compilerConsumer,
   'import {',
@@ -727,6 +866,7 @@ const consumerTsSource = [
   patternConsumer,
   scopeConsumer,
   'const validation = new WtValidation(engine);',
+  observationConsumer,
   'const publicEngine: IWtEngine = engine;',
   "export const projectedRows = engine.withPreview([], (view) => view.getCollectionRows('items'));",
   'publicEngine.updateRuntimeCallbacks({ clock: Date.now });',

@@ -1,5 +1,7 @@
 import type { AdapterCompileOptions } from '../adapter';
+import { ENGINE_INTERNAL_HOST } from '../adapter-internal';
 import type { ASTNode, ParseResult } from '../parser/ast';
+import type { AdapterPublisher } from './adapter-publication';
 import type { CollectionRowRegistry } from './collection-runtime';
 import type {
   ActionCommand,
@@ -26,12 +28,7 @@ import type { RowMove } from './transaction';
  * lifecycle events and run read-only field expression queries without subclassing `WtEngine`. Not
  * exported from the public package entrypoint.
  */
-const ENGINE_INTERNAL_HOST_KEY = 'welltaut.internalHost.v1';
-const ENGINE_INTERNAL_HOST_BRAND = Symbol('wt.internalHost.brand');
-
-export const ENGINE_INTERNAL_HOST: typeof ENGINE_INTERNAL_HOST_BRAND = Symbol.for(
-  ENGINE_INTERNAL_HOST_KEY,
-) as typeof ENGINE_INTERNAL_HOST_BRAND;
+export { ENGINE_INTERNAL_HOST };
 
 export interface MoveDelta {
   readonly moves: readonly RowMove[];
@@ -77,6 +74,7 @@ export interface ValidationIndex {
 }
 
 export interface EngineInternalHost {
+  readonly adapters: AdapterPublisher;
   readonly validationIndex: ValidationIndex;
   toStructuredData(options?: StructuredExportOptions): StructuredData;
   importStructuredData(data: unknown, options: StructuredImportOptions): ChangeSet;

@@ -144,6 +144,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
         ),
       () => this.getSchema(),
       (command) => this.dispatch(command),
+      () => this.tx.inPreview,
     );
     this.events.onQueuedDispatchError = options.onQueuedDispatchError;
     this.evaluation = new EngineEvaluation(
@@ -176,6 +177,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       (command) => this.commands.applyValidatedCommand(command),
     );
     this[ENGINE_INTERNAL_HOST] = {
+      adapters: this.events.adapters,
       validationIndex: { shape: this.model.shape, rows: this.model.rowRegistry },
       isInPreview: () => this.tx.inPreview,
       isProjectingValidation: () =>

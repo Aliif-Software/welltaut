@@ -93,7 +93,7 @@ export const READ_FIELD_DRAFT = Symbol.for('welltaut.angular.readFieldDraft.v1')
 export class WtEngineService implements OnDestroy {
   private readonly signals: EngineSignals = new EngineSignals(
     () => this.engine,
-    () => this.getState(),
+    () => this.validation,
     () => this.owner.activeLogger,
   );
   private readonly owner = new EngineOwner(
@@ -239,7 +239,8 @@ export class WtEngineService implements OnDestroy {
   }
 
   public getValue(path: string): unknown {
-    const node = this.state()[path] as { kind?: string; value?: unknown } | undefined;
+    this.signals.field(path).revision();
+    const node = this.engine?.getBlackboard().get(path);
     if (node?.kind !== 'value') return undefined;
     return node.value;
   }
@@ -278,18 +279,18 @@ export class WtEngineService implements OnDestroy {
    * equality so unrelated field edits or async validations trigger zero downstream recomputations.
    */
   public selectFieldSlice(path: WtPathSource): Signal<FieldSlice> {
-    return computed(
-      () => {
-        this.version();
-        this.signals.validationStatusVersion();
-        const resolvedPath = this.readPath(path);
-        this.signals.getDraftSignals(resolvedPath).textVersion();
-        return (
-          this.validation?.getFieldSlice(resolvedPath) ??
-          this.signals.getEmptyFieldSlice(resolvedPath)
-        );
-      },
-      { equal: Object.is },
+    return this.signals.committed(
+      computed(
+        () => {
+          const resolvedPath = this.readPath(path);
+          this.signals.field(resolvedPath).revision();
+          return (
+            this.validation?.getFieldSlice(resolvedPath) ??
+            this.signals.getEmptyFieldSlice(resolvedPath)
+          );
+        },
+        { equal: Object.is },
+      ),
     );
   }
 
@@ -319,8 +320,14 @@ export class WtEngineService implements OnDestroy {
    * so repeated template reads reuse one signal and unrelated edits avoid downstream
    * recomputation.
    */
-  public collectionRowKeys(collectionPath: string): Signal<readonly string[]> {
-    return this.signals.collectionRowKeys(collectionPath);
+  public collectionRowKeys(
+    collectionPath: string,
+    order: 'numeric' | 'presentation' = 'numeric',
+  ): Signal<readonly string[]> {
+    return this.signals.collectionRowKeys(
+      collectionPath,
+      order === 'presentation' ? 'presentation' : 'numeric',
+    );
   }
 
   /** Returns the stable key assigned to a concrete engine row index, or undefined if absent. */
@@ -377,6 +384,11 @@ export class WtEngineService implements OnDestroy {
     this.requireEngine().appendItem(collectionPath, overrides);
   }
 
+  /** Move a stable key in presentation order without changing its concrete index. */
+  public moveItemByKey(collectionPath: string, rowKey: string, toPosition: number): void {
+    this.requireEngine().moveItemByKey(collectionPath, rowKey, toPosition);
+  }
+
   public removeItem(collectionPath: string, index: number): void {
     this.requireEngine().removeItem(collectionPath, index);
   }
@@ -418,11 +430,13 @@ export class WtEngineService implements OnDestroy {
   public selectValidationStatus(
     paths?: readonly string[] | (() => readonly string[]),
   ): Signal<ValidationStatus | null> {
-    return computed(() => {
-      this.version();
-      this.signals.validationStatusVersion();
-      return this.getValidationStatus(typeof paths === 'function' ? paths() : paths);
-    });
+    return this.signals.committed(
+      computed(() => {
+        this.version();
+        this.signals.validationStatusVersion();
+        return this.getValidationStatus(typeof paths === 'function' ? paths() : paths);
+      }),
+    );
   }
 
   public getValidationStatus(paths?: readonly string[]): ValidationStatus | null {
@@ -435,13 +449,13 @@ export class WtEngineService implements OnDestroy {
 
   /** Track draft edits directly in the caller's reactive context. */
   [READ_FIELD_DRAFT](path: string): FieldDraft | undefined {
-    this.signals.getDraftSignals(path).textVersion();
+    this.signals.field(path).revision();
     return this.validation?.getFieldSlice(path).draft;
   }
 
   /** Used by the numeric editor to discard local formatting on committed resets. */
   [OBSERVE_EDIT_RESET](path: string): void {
-    this.signals.getDraftSignals(path).resetVersion();
+    this.signals.field(path).reset();
   }
 
   /** Await pending async validations and return the complete submit summary. */

@@ -54,6 +54,7 @@ import {
   ATTACH_ASYNC_INDEX,
   type AsyncIndex,
   NOTIFY_VALIDATION_STATUS,
+  STAGE_ASYNC,
 } from './validation-internal';
 import {
   previewCommands,
@@ -338,6 +339,16 @@ export class WtValidation {
   private readonly validationListeners: Set<(results: readonly ValidationResult[]) => void> =
     new Set();
   private readonly drafts = new Map<string, FieldDraft>();
+  private stagedDrafts: Map<string, FieldDraft | undefined> | undefined;
+  private readonly stagedAsync: { commit: () => void; discard: (() => void) | undefined }[] = [];
+  private applyingAsync = false;
+  private pendingValidation:
+    | {
+        status: boolean;
+        results: boolean;
+        paths: Set<string> | undefined;
+      }
+    | undefined;
   private readonly draftListeners = new Set<(change: FieldDraftChange) => void>();
   private readonly editResetListeners = new Map<string, Set<() => void>>();
   private readonly statusListeners = new Set<() => void>();
@@ -385,8 +396,7 @@ export class WtValidation {
         this.hasPendingValidationChange = false;
         this.initializeValidationRules(schema);
         this.drafts.clear();
-        this[NOTIFY_VALIDATION_STATUS]();
-        this.publishDraftChange({ kind: 'reset' });
+        this.publish(false, true, { kind: 'reset' });
       },
       onFieldCompiled: (path, field) => {
         this.indexed.materialize(path);
@@ -422,7 +432,17 @@ export class WtValidation {
         const changed = this.hasPendingValidationChange;
         const dirty = [...this.pendingDirtyPaths];
         const candidates = [...this.pendingCandidatePaths];
+        const drafts = this.stagedDrafts && new Map(this.stagedDrafts);
+        const mark = this.stagedAsync.length;
+        const pending = this.pendingValidation;
+        const validation = pending && {
+          ...pending,
+          paths: pending.paths && new Set(pending.paths),
+        };
         return () => {
+          this.stagedDrafts = drafts;
+          this.discardAsync(mark);
+          this.pendingValidation = validation;
           this.hasPendingValidationChange = changed;
           this.pendingDirtyPaths.clear();
           this.pendingCandidatePaths.clear();
@@ -458,12 +478,16 @@ export class WtValidation {
         this.hasPendingValidationChange = false;
       },
       onRollback: () => {
+        this.stagedDrafts = undefined;
+        this.discardAsync();
+        this.pendingValidation = undefined;
         this.pendingDirtyPaths.clear();
         this.pendingCandidatePaths.clear();
         this.hasPendingValidationChange = false;
         const previous = this.validatorsBeforeBatch;
         this.validatorsBeforeBatch = undefined;
-        if (previous && this.validatorResultsChanged(previous)) this.notifyValidationListeners();
+        const changed = !!previous && this.validatorResultsChanged(previous);
+        this.publish(changed, changed);
       },
       onAfterImportCommit: () => {
         const hadDrafts = this.drafts.size > 0;
@@ -478,6 +502,7 @@ export class WtValidation {
       onBeforeEmit: (changeSet, resetPaths, unchangedWrites, valueOnly, details) => {
         if (details?.positionValidations)
           for (const path of details.positionValidations) this.pendingDirtyPaths.add(path);
+        const replaced = this.validatorsBeforeBatch !== undefined;
         this.validatorsBeforeBatch = undefined;
         this.hasPendingValidationChange = false;
         const { reset } = this.clearCommittedDrafts(changeSet, resetPaths, unchangedWrites);
@@ -492,13 +517,16 @@ export class WtValidation {
             }
           }
         }
-        this.refreshDirtyValidations(
+        const paths = this.refreshDirtyValidations(
           changeSet,
           valueOnly === true && !details?.positionValidations,
         );
-        this.runValidations();
-        this[NOTIFY_VALIDATION_STATUS]();
-        if (reset) this.publishDraftChange(reset);
+        this.publish(
+          true,
+          true,
+          reset,
+          replaced || (this.asyncValidationSource && !this.asyncIndex) ? undefined : paths,
+        );
       },
       onAfterSilentCommit: (changeSet, resetPaths, unchangedWrites, schemaChanged) => {
         const previous = this.validatorsBeforeBatch;
@@ -509,22 +537,26 @@ export class WtValidation {
           resetPaths,
           unchangedWrites,
         );
-        const refreshedCount = this.refreshDirtyValidations(changeSet);
+        const paths = this.refreshDirtyValidations(changeSet);
         const resultsChanged =
           this.hasPendingValidationChange ||
           removedDraft ||
-          refreshedCount > 0 ||
-          (previous && this.validatorResultsChanged(previous));
+          paths.size > 0 ||
+          (!!previous && this.validatorResultsChanged(previous));
         this.hasPendingValidationChange = false;
-        if (resultsChanged) this.notifyValidationListeners();
-        else if (restoredSchema) this[NOTIFY_VALIDATION_STATUS]();
-        if (reset) this.publishDraftChange(schemaChanged ? { ...reset, schemaOnly: true } : reset);
+        this.publish(
+          resultsChanged,
+          resultsChanged || !!restoredSchema,
+          reset && schemaChanged ? { ...reset, schemaOnly: true } : reset,
+          previous ? undefined : paths,
+        );
       },
       onDestroy: () => {
         this.disposeInternal();
       },
     });
 
+    this.host.adapters.attach(this);
     if (engine.isCompiled()) {
       this.initializeValidationRules(this.host.getReadonlySchema());
     }
@@ -532,6 +564,11 @@ export class WtValidation {
 
   private assertWritable(): void {
     assertNotPreview(this.host.isInPreview?.());
+  }
+
+  private assertCanMutate(): void {
+    this.assertWritable();
+    this.host.adapters.assertWritable(this);
   }
 
   private assertCommittedRead(legacyStatus = false): void {
@@ -563,7 +600,7 @@ export class WtValidation {
    * update for changed results at the transaction boundary.
    */
   registerValidators(entries: readonly (readonly [string, CustomValidatorFn])[]): void {
-    this.assertWritable();
+    this.assertCanMutate();
     if (entries.length === 0) return;
     const replacements = normalizeValidators(entries);
     if (!this.engine.isCompiled() || this.disposed) {
@@ -589,7 +626,7 @@ export class WtValidation {
       this.syncResultCache.delete(path);
       if (!defer && !validationResultEqual(before, this.validateField(path))) changed = true;
     }
-    if (changed) this.notifyValidationListeners();
+    if (changed) this.publish(true, true, undefined, previous.keys());
   }
 
   private validatorResultsChanged(previous: ReadonlyMap<string, CustomValidatorFn>): boolean {
@@ -706,10 +743,26 @@ export class WtValidation {
     this.replaceAsyncSource(source, index);
   }
 
+  [STAGE_ASYNC](commit: () => void, discard?: () => void): void {
+    if (this.disposed) discard?.();
+    else this.stagedAsync.push({ commit, discard });
+  }
+
+  private discardAsync(mark = 0): void {
+    while (this.stagedAsync.length > mark) this.stagedAsync.pop()?.discard?.();
+  }
+
   private replaceAsyncSource(source: AsyncValidationSource | null, index?: AsyncIndex): void {
-    this.assertWritable();
+    this.assertCanMutate();
     if (this.disposed) {
       this.destroyAsyncSource(source);
+      return;
+    }
+    if (this.engine.isInTransaction()) {
+      this[STAGE_ASYNC](
+        () => this.replaceAsyncSource(source, index),
+        index ? () => this.destroyAsyncSource(source) : undefined,
+      );
       return;
     }
     if (this.asyncValidationSource === source) return;
@@ -717,8 +770,7 @@ export class WtValidation {
     this.asyncValidationSource = source;
     this.asyncIndex = index;
     this.destroyAsyncSource(previous);
-    this.runValidations();
-    this[NOTIFY_VALIDATION_STATUS]();
+    this.publish(this.validationListeners.size > 0, true);
   }
 
   clearAsyncValidationSource(source: AsyncValidationSource): void {
@@ -1120,31 +1172,38 @@ export class WtValidation {
 
   /** Store rejected edit text and its issue without changing committed engine state. */
   setDraft(path: string, draft: FieldDraft | undefined): void {
-    this.assertWritable();
+    this.assertCanMutate();
     if (this.disposed) return;
-    const previous = this.drafts.get(path);
-    if (draft === undefined) {
-      if (!this.drafts.delete(path)) return;
-    } else {
-      if (
-        !this.engine.isCompiled() ||
+    if (
+      draft &&
+      (!this.engine.isCompiled() ||
         !Object.hasOwn(this.host.getReadonlySchema(), path) ||
-        !this.engine.isFieldVisible(path) ||
-        (previous?.text === draft.text &&
-          previous.message === draft.message &&
-          previous.code === draft.code)
-      )
-        return;
-      const { text, message, code } = draft;
-      this.drafts.set(
-        path,
-        Object.freeze({ text, message, ...(code === undefined ? {} : { code }) }),
-      );
+        !this.engine.isFieldVisible(path))
+    )
+      return;
+    const next =
+      draft &&
+      Object.freeze({
+        text: draft.text,
+        message: draft.message,
+        ...(draft.code === undefined ? {} : { code: draft.code }),
+      });
+    if (this.engine.isInTransaction()) {
+      (this.stagedDrafts ??= new Map()).set(path, next);
+      return;
     }
-    this.publishDraftChange({ kind: 'edit', path });
-    if (previous?.message !== draft?.message || previous?.code !== draft?.code) {
-      this.notifyValidationListeners();
-    }
+    const changed = this.applyDraft(path, next);
+    if (changed !== undefined) this.publish(changed, changed, { kind: 'edit', path }, []);
+  }
+
+  /** Undefined means no edit. A text-only edit leaves the visible issue intact. */
+  private applyDraft(path: string, draft: FieldDraft | undefined): boolean | undefined {
+    const previous = this.drafts.get(path);
+    const status = previous?.message !== draft?.message || previous?.code !== draft?.code;
+    if (!status && previous?.text === draft?.text) return;
+    if (draft) this.drafts.set(path, draft);
+    else this.drafts.delete(path);
+    return status;
   }
 
   /** Snapshot rejected edits for adapters that temporarily tear down validation. */
@@ -1225,10 +1284,100 @@ export class WtValidation {
   }
 
   /** Notifies status consumers without emitting a state ChangeSet. */
-  [NOTIFY_VALIDATION_STATUS](): void {
-    this.assertWritable();
-    if (this.suppressValidationNotifications) return;
-    this.statusRevision += 1;
+  [NOTIFY_VALIDATION_STATUS](paths: Iterable<string> = [], results = false): void {
+    this.assertCanMutate();
+    this.publish(results, true, undefined, paths);
+  }
+
+  /** Merge the committed validation, status and editor deltas before any listener runs. */
+  private publish(
+    results: boolean,
+    status: boolean,
+    draft?: FieldDraftChange,
+    paths?: Iterable<string>,
+  ): void {
+    if (this.suppressValidationNotifications || this.disposed) return;
+    if (this.engine.isInTransaction() || this.applyingAsync) {
+      const pending = (this.pendingValidation ??= {
+        status: false,
+        results: false,
+        paths: new Set<string>(),
+      });
+      pending.status ||= status;
+      pending.results ||= results;
+      if (!paths) pending.paths = undefined;
+      else if (pending.paths) for (const path of paths) pending.paths.add(path);
+      return;
+    }
+    if (this.stagedAsync.length) {
+      this.applyingAsync = true;
+      try {
+        for (const edit of this.stagedAsync.splice(0)) edit.commit();
+      } finally {
+        this.applyingAsync = false;
+      }
+    }
+    const pending = this.pendingValidation;
+    if (pending) {
+      this.pendingValidation = undefined;
+      status ||= pending.status;
+      results ||= pending.results;
+      if (!pending.paths) paths = undefined;
+      else if (paths && pending.paths.size) paths = [...paths, ...pending.paths];
+    }
+    const edits = this.stagedDrafts;
+    this.stagedDrafts = undefined;
+    if (edits) {
+      for (const [path, next] of edits) {
+        if (draft?.kind === 'reset' && (!draft.paths || draft.paths.has(path))) {
+          edits.delete(path);
+          continue;
+        }
+        const changed = this.applyDraft(path, next);
+        if (changed === undefined) edits.delete(path);
+        else if (changed) status = results = true;
+      }
+    }
+    const legacyReset = draft;
+    if (edits?.size) {
+      const [path] = edits.keys();
+      draft =
+        !draft && edits.size === 1 && path !== undefined
+          ? { kind: 'edit', path }
+          : {
+              ...draft,
+              kind: 'reset',
+              paths: new Set([
+                ...(draft?.kind === 'reset' ? (draft.paths ?? []) : []),
+                ...edits.keys(),
+              ]),
+            };
+    }
+    if (!status && !draft && !results) return;
+    if (status) this.statusRevision++;
+    // Engine-reading custom validators do not have a static dependency list.
+    if (results && paths && this.impureValidationPaths.size)
+      paths = [...paths, ...this.impureValidationPaths];
+    this.host.adapters.validation(this, {
+      status,
+      draft,
+      paths,
+      notify: () => {
+        if (results) {
+          try {
+            this.notifyValidationListeners(false);
+          } catch (error) {
+            safeLogError(this.host.getLogger(), 'Validation notification error:', error);
+          }
+        }
+        if (status) this.notifyStatus();
+        if (legacyReset) this.publishDraftChange(legacyReset);
+        if (edits) for (const path of edits.keys()) this.publishDraftChange({ kind: 'edit', path });
+      },
+    });
+  }
+
+  private notifyStatus(): void {
     for (const listener of Array.from(this.statusListeners)) {
       try {
         listener();
@@ -1300,11 +1449,10 @@ export class WtValidation {
 
   /** Pushes merged validation results to subscribers without emitting a state ChangeSet (I5). */
   notifyValidationListeners(notifyStatus = true): void {
-    this.assertWritable();
-    // Engine commits publish one merged snapshot after async invalidation and sync refresh.
-    if (this.suppressValidationNotifications) return;
-    this.runValidations();
-    if (notifyStatus) this[NOTIFY_VALIDATION_STATUS]();
+    this.assertCanMutate();
+    if (this.suppressValidationNotifications || this.disposed) return;
+    if (notifyStatus) this.publish(true, true);
+    else this.runValidations();
   }
 
   destroy(): void {
@@ -1324,6 +1472,9 @@ export class WtValidation {
   private disposeInternal(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.host.adapters.detach(this);
+    this.stagedDrafts = undefined;
+    this.discardAsync();
     this.detachObserver?.();
     this.detachObserver = null;
     const asyncSource = this.asyncValidationSource;
@@ -1349,7 +1500,8 @@ export class WtValidation {
     this.pendingDirtyPaths.clear();
     this.pendingCandidatePaths.clear();
     this.hasPendingValidationChange = false;
-    this[NOTIFY_VALIDATION_STATUS]();
+    this.statusRevision++;
+    this.notifyStatus();
     this.statusListeners.clear();
   }
 
@@ -1585,7 +1737,7 @@ export class WtValidation {
     for (const row of rowSegments(candidatePath)) match(row.collectionPath + ROW_WILDCARD);
   }
 
-  private refreshDirtyValidations(changeSet: ChangeSet, valueEdit = false): number {
+  private refreshDirtyValidations(changeSet: ChangeSet, valueEdit = false): Set<string> {
     const affected = new Set<string>(this.pendingDirtyPaths);
     this.pendingDirtyPaths.clear();
 
@@ -1633,7 +1785,7 @@ export class WtValidation {
         this.syncResultCache.set(path, result);
       }
     }
-    return affected.size;
+    return affected;
   }
 
   private evaluateRules(

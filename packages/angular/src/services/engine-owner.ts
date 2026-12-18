@@ -18,7 +18,7 @@ import {
   freezeSchemaSnapshot,
   isAuthoringSchema,
 } from '@welltaut/core';
-import { compileWithExtensions } from '@welltaut/core/adapter';
+import { compileWithExtensions, getAdapterSnapshot } from '@welltaut/core/adapter';
 
 import type { EngineSignals } from './engine-signals';
 import type { WtCompileOptions } from './wt-engine.service';
@@ -68,7 +68,7 @@ export class EngineOwner {
   compiledSourceSchema: WtSchema | AuthoringSchema | undefined;
   private cachedSchema: Readonly<WtSchema> | null = null;
   private cachedSchemaRevision = -1;
-  private unsubValidation: (() => void) | null = null;
+  private stopAdapter: (() => void) | null = null;
   private readonly pendingFunctions = new Map<string, WtFunctionRegistration>();
   private readonly pendingValidators = new Map<string, CustomValidatorFn>();
   private readonly pendingPlugins: WtPluginInput[] = [];
@@ -79,10 +79,7 @@ export class EngineOwner {
 
   constructor(
     private readonly defaultEngineOptions: EngineOptions | undefined,
-    private readonly signals: Pick<
-      EngineSignals,
-      'clearSelectors' | 'attach' | 'publishCompiledState' | 'clear' | 'complete'
-    >,
+    private readonly signals: Pick<EngineSignals, 'attach' | 'clear' | 'complete'>,
   ) {
     this.activeEngineOptions = defaultEngineOptions;
     this.activeLogger = defaultEngineOptions?.logger;
@@ -200,8 +197,6 @@ export class EngineOwner {
         this.cachedSchemaRevision = -1;
         throw error;
       }
-      this.signals.clearSelectors();
-      this.signals.publishCompiledState(this.validation);
       return;
     }
 
@@ -274,6 +269,7 @@ export class EngineOwner {
     const candidateEngine = new WtEngine(engineOptions);
     const candidateValidation = new WtValidation(candidateEngine);
     let candidateUiSchema: Readonly<AuthoringSchema> | undefined;
+    let connection: ReturnType<EngineSignals['attach']>;
     try {
       let coreSchema: WtSchema;
       if (isAuthoringSchema(schema)) {
@@ -300,6 +296,7 @@ export class EngineOwner {
             : () => trackRawPlugin(entry, this.destroyedRawPlugins),
         ),
       });
+      connection = this.signals.attach(candidateEngine, candidateValidation);
     } catch (error) {
       candidateValidation.destroy();
       candidateEngine.destroy();
@@ -308,9 +305,8 @@ export class EngineOwner {
 
     const prevEngine = this.engine;
     const prevValidation = this.validation;
-    const prevUnsubValidation = this.unsubValidation;
+    const previousStop = this.stopAdapter;
 
-    this.signals.clearSelectors();
     this.cachedSchema = null;
     this.cachedSchemaRevision = -1;
     this.uiSchema = candidateUiSchema;
@@ -318,16 +314,16 @@ export class EngineOwner {
     this.activeEngineOptions = engineOptions;
     this.activeLogger = engineOptions?.logger;
 
-    this.unsubValidation = this.signals.attach(candidateEngine, candidateValidation);
+    this.stopAdapter = connection.stop;
 
     this.engine = candidateEngine;
     this.validation = candidateValidation;
 
     if (prevEngine) {
-      this.disposeEnginePair(prevEngine, prevValidation, prevUnsubValidation);
+      this.disposeEnginePair(prevEngine, prevValidation, previousStop);
     }
 
-    this.signals.publishCompiledState(candidateValidation);
+    connection.activate();
   }
 
   /**
@@ -336,10 +332,11 @@ export class EngineOwner {
    */
   public getCachedSchema(): Readonly<WtSchema> {
     if (!this.engine) return EMPTY_SCHEMA;
-    const revision = this.engine.getSchemaRevision();
+    const revision = getAdapterSnapshot(this.engine).schema;
     if (this.cachedSchema !== null && this.cachedSchemaRevision === revision) {
       return this.cachedSchema;
     }
+    if (this.engine.isInTransaction()) return freezeSchemaSnapshot(this.engine.getSchema());
     this.cachedSchema = freezeSchemaSnapshot(this.engine.getSchema());
     this.cachedSchemaRevision = revision;
     return this.cachedSchema;
@@ -348,10 +345,10 @@ export class EngineOwner {
   private disposeEnginePair(
     engine: WtEngine,
     validation: WtValidation | null,
-    unsubValidation: (() => void) | null,
+    stopAdapter: (() => void) | null,
   ): void {
     try {
-      unsubValidation?.();
+      stopAdapter?.();
       validation?.destroy();
     } finally {
       engine.destroy();
@@ -364,11 +361,11 @@ export class EngineOwner {
     const engine = this.engine;
     if (!engine) return;
     const validation = this.validation;
-    const unsubValidation = this.unsubValidation;
-    this.unsubValidation = null;
+    const stopAdapter = this.stopAdapter;
+    this.stopAdapter = null;
     this.validation = null;
     this.engine = null;
-    this.disposeEnginePair(engine, validation, unsubValidation);
+    this.disposeEnginePair(engine, validation, stopAdapter);
   }
 
   destroy(): void {

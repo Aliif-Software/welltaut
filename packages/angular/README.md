@@ -105,7 +105,10 @@ this.engineService.clearCollection('items');
 - `getUiSchema()` and `resolveUiField(path)`: expose resolved `AuthoringSchema` UI metadata directly on `WtEngineService`.
 - `getValidationResults()` and `getValidationSummary()`: surface merged synchronous and resolved asynchronous validation results (or await pending async checks before submit).
 - `onStateChange(fn)` and `onCompile(fn)`: subscribe to lightweight imperative notifications and return an unsubscribe function.
-- `collectionRowKeys(collectionPath)`: returns core-managed stable keys in ascending concrete index order with structural equality so unrelated edits do not trigger downstream recomputation.
+- `collectionRowKeys(collectionPath, order?)` returns a signal of stable keys.
+  It defaults to `'numeric'`. Unrelated field edits preserve the key array.
+- `moveItemByKey(collectionPath, rowKey, toPosition)` moves a row to a
+  zero-based display position and retains its concrete index.
 - `rowKeyAt(collectionPath, index)` and `fieldPathForRowKey(collectionPath, rowKey, prop)`: resolve concrete engine indices to stable keys and sparse-index-safe field paths (returning `''` for deleted rows).
 - Declare `price` once in the collection item schema and bind the current row with
   `fieldPathForRowKey('items', rowKey, 'price')`. Use `SUM(items[*].price)` in a rule.
@@ -154,10 +157,24 @@ even when the field value stays the same. Undo and redo restore those settings. 
 `applyDefaults: false` keeps missing inputs absent. The ordering preview writes V2
 snapshots and defaults to this behavior. V1 still applies defaults.
 
-`collectionRowKeys()` keeps numeric index order. For presentation order, read
-`service.version()` inside a `computed`, then return
-`service.getEngine()?.getPresentationRows(path)`. Track each row by `key`.
-Pass `positionBindings: true` in the compile options for rules that read ranks.
+Use `service.collectionRowKeys('items', 'presentation')` to display a
+sortable list. Track each row by key. A call to
+`service.moveItemByKey('items', key, 0)` moves it to the front. Keep
+using `fieldPathForRowKey` for the concrete path. Pass `positionBindings: true`
+in the compile options for rules that read ranks.
+
+The service observes committed snapshots from `@welltaut/core/adapter`.
+It updates field, status and row signals before synchronous RxJS callbacks.
+A successful compile or owner replacement refreshes selectors even when
+revision numbers coincide. A schema-only patch can update controls while
+`changes$` stays silent. An order change can emit with no edited values.
+Read row, field-slice and validation signals in committed state. Inside
+a batch or preview they can reuse a value already read for this publication.
+A first read throws `TransactionAlreadyActive`. Inspect staged data through
+the preview view.
+
+Use a single Angular module format per injector. Mixing ESM and CommonJS
+can create distinct service and token identities.
 
 `WtHistoryService.migrate(policy, recompile?)` keeps undo and redo during a synchronous
 schema upgrade. For example, call `history.migrate(policy, () => service.compile(nextSchema))`.

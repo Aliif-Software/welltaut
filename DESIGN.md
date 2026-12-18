@@ -414,13 +414,45 @@ interface FieldVisibilityRule {
 
 ### Framework adapter boundary
 
-The `@welltaut/core/adapter` entry point exposes `FieldDraftChange`, `subscribeToDraftChanges`,
-`subscribeToEditReset`, `hasValidationRule`, `compileWithExtensions`, `restoreOwnedState`,
-`attachRestoredPlugins`, `rebindOwnedHistory` and `migrateHistoryToEngine`.
-React, Angular and third-party adapters use these functions with existing Core instances.
-The root package keeps the application API. Versioned `Symbol.for` keys let ESM and CommonJS
-call the same implementation across module formats. The two entries share a small module
-of keys in each format. Status notification and Angular editor observation stay package-private.
+`@welltaut/core/adapter` and `welltaut/adapter` expose `getAdapterSnapshot`,
+`subscribeAdapter` and their types alongside the existing extension, draft and history
+helpers. The root entries keep the application API. Both module formats use versioned
+`Symbol.for` keys to reach the original engine and validation instance.
+
+Each engine owns the committed state and schema counters and one serial for their
+union. An accepted identical metadata patch increments the raw schema revision.
+Savepoints count these writes so the adapter can exclude them from schema
+invalidation while retaining any editor resets. Each associated validation
+instance has separate validation and draft counters.
+The publisher keeps weak owner keys and a single frozen snapshot per observed pair.
+It advances counters even when the last observer has gone away. Reads during an open
+frame see the previous snapshot. Preview writes cannot register or detach listeners.
+Failed frames discard staged draft and async work. Nested success contributes to
+the outer publication only.
+
+On commit, Core prepares history, draft resets and validation invalidations, then
+updates all selected counters before the first callback. One event per observed pair
+shares the Core change set. Standalone validation and draft events use the same guard.
+The publisher visits a copy of the registrations in insertion order, skipping removed
+listeners. A throw discards that callback's queued writes. Legacy notifications follow
+adapter callbacks, then the queue drains. [The event rules](./API.md#committed-adapter-snapshots)
+distinguish a silent schema change, an editor reset and a real no-op.
+
+Both frameworks route invalidations by concrete field and collection path. A private
+immutable path list includes reverse validation dependencies and custom rules that
+read the engine. Compilation, a complete restore or an opaque source can invalidate
+all selected fields. A local edit visits the affected selectors. Requesting a complete
+blackboard or a merged result list still costs the size of that projection.
+
+Angular binds one subscription to the active engine and validation pair. It prepares
+and subscribes a candidate before replacing the old binding. The owner advances
+signals for the selected paths and counters before synchronous RxJS delivery.
+Whole-form state and results materialize on demand. Row, field-slice and validation
+signals guard the first read outside the reactive computation, since Angular caches
+thrown errors as well as values. An open frame can reuse a read from the current
+publication. It cannot seed a cache with a staged row. `changes$` follows Core emissions.
+Numeric and presentation order have separate cached key signals. Injection, Signal
+Forms and teardown stay in Angular. Use one Angular module format per injector.
 
 Only an owner that restored the same runtime declarations, row keys and values can use
 `restore` to retain both history stacks. A replacement starts a fresh baseline unless an
@@ -473,16 +505,14 @@ plugins and deliver the current schema to that set alone.
   applied in place by collapsed normalized trimmed name (also notifying subscribers from imperative
   `registerValidator()`), preserving engine identity, user edits, history, and row keys, and
   emitting validation notifications only when observable `ValidationResult` values change.
-- One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
-  A schema-only draft reset publishes a single new store version across whole-engine and
-  version subscriptions, including when undo changes only field metadata.
-  While whole-store subscribers are absent, the owner tracks the version and last
-  change set. Validation status changes invalidate the cached snapshot. The next
-  reader refreshes it on demand. Compile listeners and the imperative wrapper share
-  a version for the same schema revision. A weak set tracks observed change sets so
-  returning from a dispatch cannot republish an earlier change after queued writes.
+- `useSyncExternalStore` reads the same Core counters on the server and client.
+  Bare and owned engine subscriptions observe silent metadata and catch up on remount.
+  React retains local field equality, collection order selection, lazy form projections
+  and numeric editor formatting. The owner records the last change set between mounts.
+  Core advances the version once even if an imperative wrapper initiated the edit.
 - After React 19 Activity teardown, the owner restores the saved schema and inputs before
-  rebinding shared history. Both stacks keep their compact deltas and per-checkpoint schemas.
+  rebinding shared history. With injected storage, the candidate restores privately
+  until the previous owner clears its board. Both stacks keep their compact deltas and per-checkpoint schemas.
   Ordinary engine replacements reset the baseline. A synchronous migration owns its policy
   until the recompile callback returns.
 - Render children directly inside `WtFormContext.Provider`. Do not mutate React context refs during render.

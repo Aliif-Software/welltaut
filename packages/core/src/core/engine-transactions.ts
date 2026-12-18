@@ -53,6 +53,7 @@ export class EngineTransactions {
     private readonly tx: TransactionSession,
     private readonly events: Pick<
       EngineEvents,
+      | 'adapters'
       | 'applyWithDerivations'
       | 'assertNotEmitting'
       | 'createView'
@@ -60,6 +61,7 @@ export class EngineTransactions {
       | 'emit'
       | 'lifecycleObservers'
       | 'logger'
+      | 'prepareEmit'
       | 'publish'
       | 'resetDerivations'
     >,
@@ -263,7 +265,8 @@ export class EngineTransactions {
     this.assertWritable();
     this.events.assertNotEmitting('history');
     this.model.assertCompiled();
-    this.runTransaction(() => {
+    this.runTransaction((frame) => {
+      frame.importedState = true;
       for (const command of commands) this.apply(command);
     });
   }
@@ -297,6 +300,7 @@ export class EngineTransactions {
     let completedTrace: ActiveTransactionTrace | null = null;
     let hasChanges = false;
     let valueOnly = false;
+    let schemaChanged = false;
     let details: CommitDetails | undefined;
     let resetPaths: ReadonlySet<string> | undefined;
     let unchangedWrites: ReadonlySet<string> | undefined;
@@ -350,11 +354,13 @@ export class EngineTransactions {
       const order = this.model.rowRegistry.orderChanges(frame.collectionRowBaseline);
       const presence = isOutermost ? this.model.containers.changes(frame) : [];
       if (isOutermost) {
+        schemaChanged =
+          this.model.schemaRevision - schemaRevisionAtStart !== frame.unchangedMetadataWrites;
         valueOnly =
           !presence.length &&
           !frame.importedState &&
           !order.membership.size &&
-          schemaRevisionAtStart === this.model.schemaRevision &&
+          !schemaChanged &&
           frame.structuralUndoOps.every((op) => op.kind === 'move');
         if (order.paths.length) {
           details = {
@@ -414,6 +420,57 @@ export class EngineTransactions {
     }
 
     this.events.publish(() => {
+      const durationMs = completedTrace ? performance.now() - completedTrace.startMs : 0;
+      this.events.adapters.commit(
+        hasChanges ? committedChangeSet : undefined,
+        schemaChanged,
+        false,
+        () => {
+          if (frame.importedState) {
+            for (const observer of Array.from(this.events.lifecycleObservers)) {
+              if (this.events.destroyGeneration !== genAtStart) return;
+              try {
+                observer.onAfterImportCommit?.();
+              } catch (error) {
+                safeLogError(
+                  this.events.logger,
+                  'Lifecycle observer onAfterImportCommit error:',
+                  error,
+                );
+              }
+            }
+          }
+          if (this.events.destroyGeneration !== genAtStart) return;
+          if (hasChanges) {
+            this.events.prepareEmit(
+              committedChangeSet,
+              resetPaths,
+              unchangedWrites,
+              valueOnly,
+              details,
+            );
+          } else {
+            for (const observer of Array.from(this.events.lifecycleObservers)) {
+              if (this.events.destroyGeneration !== genAtStart) return;
+              try {
+                observer.onAfterSilentCommit?.(
+                  committedChangeSet,
+                  resetPaths,
+                  unchangedWrites,
+                  schemaChanged,
+                );
+              } catch (error) {
+                safeLogError(
+                  this.events.logger,
+                  'Lifecycle observer onAfterSilentCommit error:',
+                  error,
+                );
+              }
+            }
+          }
+        },
+      );
+      if (this.events.destroyGeneration !== genAtStart) return;
       if (completedTrace !== null && this.tx.onTraceFn !== undefined) {
         const traceEvent: EvaluationTraceEvent = {
           transactionId: committedChangeSet.transactionId,
@@ -421,7 +478,7 @@ export class EngineTransactions {
           executionPlan: completedTrace.executionPlan,
           evaluatedPaths: completedTrace.evaluatedPaths,
           skippedNoOpCount: completedTrace.skippedNoOpCount,
-          durationMs: performance.now() - completedTrace.startMs,
+          durationMs,
           ...(completedTrace.visibilityErrors.length > 0
             ? { visibilityErrors: completedTrace.visibilityErrors.map(cloneEvalError) }
             : {}),
@@ -432,42 +489,9 @@ export class EngineTransactions {
           safeLogError(this.events.logger, 'Evaluation trace listener error:', traceError);
         }
       }
-      if (frame.importedState) {
-        for (const observer of Array.from(this.events.lifecycleObservers)) {
-          if (this.events.destroyGeneration !== genAtStart) return;
-          try {
-            observer.onAfterImportCommit?.();
-          } catch (error) {
-            safeLogError(
-              this.events.logger,
-              'Lifecycle observer onAfterImportCommit error:',
-              error,
-            );
-          }
-        }
-      }
-      if (this.events.destroyGeneration !== genAtStart) return;
-      if (hasChanges) {
-        this.events.emit(committedChangeSet, resetPaths, unchangedWrites, valueOnly, details);
-      } else {
-        for (const observer of Array.from(this.events.lifecycleObservers)) {
-          if (this.events.destroyGeneration !== genAtStart) return;
-          try {
-            observer.onAfterSilentCommit?.(
-              committedChangeSet,
-              resetPaths,
-              unchangedWrites,
-              schemaRevisionAtStart !== this.model.schemaRevision,
-            );
-          } catch (error) {
-            safeLogError(
-              this.events.logger,
-              'Lifecycle observer onAfterSilentCommit error:',
-              error,
-            );
-          }
-        }
-      }
+
+      if (hasChanges && this.events.destroyGeneration === genAtStart)
+        this.events.emit(committedChangeSet);
     });
     return committedChangeSet;
   }

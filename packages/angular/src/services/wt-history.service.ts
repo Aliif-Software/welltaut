@@ -27,19 +27,23 @@ export class WtHistoryService implements OnDestroy {
   private engine: WtEngine | null = null;
   private unsub: (() => void) | null = null;
   private unsubCompile: (() => void) | null = null;
-  private unsubState: (() => void) | null = null;
   private destroyed = false;
   private migrating = false;
 
-  private readonly historyState = signal({
-    canUndo: false,
-    canRedo: false,
-    depth: { undo: 0, redo: 0 },
+  // Core prepares the checkpoint before the adapter event. Read it on that
+  // revision, including from inside changes$. Manual history edits have no engine event.
+  private readonly historyRevision = signal(0);
+  private readonly historyState = computed(() => {
+    this.engineService.version();
+    this.historyRevision();
+    return this.engine === this.engineService.getEngine() ? this.history?.getSnapshot() : undefined;
   });
 
-  readonly canUndo = computed(() => this.historyState().canUndo);
-  readonly canRedo = computed(() => this.historyState().canRedo);
-  readonly depth = computed(() => this.historyState().depth);
+  readonly canUndo = computed(() => this.historyState()?.canUndo ?? false);
+  readonly canRedo = computed(() => this.historyState()?.canRedo ?? false);
+  readonly depth = computed<{ undo: number; redo: number }>(
+    () => this.historyState()?.depth ?? { undo: 0, redo: 0 },
+  );
 
   /**
    * Accepts an explicit service so plain `new WtHistoryService(service)` works outside an Angular
@@ -59,12 +63,7 @@ export class WtHistoryService implements OnDestroy {
       this.ensure();
     }
     this.unsubCompile = this.engineService.onCompile(() => {
-      if (this.migrating) return;
-      this.ensure();
-      this.refresh();
-    });
-    this.unsubState = this.engineService.onStateChange(() => {
-      if (!this.migrating) this.refresh();
+      if (!this.migrating) this.ensure();
     });
     this.destroyRef?.onDestroy(() => this.ngOnDestroy());
   }
@@ -74,24 +73,15 @@ export class WtHistoryService implements OnDestroy {
   }
 
   undo(): boolean {
-    const history = this.ensure();
-    if (!history) return false;
-    const result = history.undo();
-    this.refresh();
-    return result;
+    return this.ensure()?.undo() ?? false;
   }
 
   redo(): boolean {
-    const history = this.ensure();
-    if (!history) return false;
-    const result = history.redo();
-    this.refresh();
-    return result;
+    return this.ensure()?.redo() ?? false;
   }
 
   clear(): void {
     this.ensure()?.clear();
-    this.refresh();
   }
 
   migrate(policy: MigrationPolicy, recompile?: () => void): void {
@@ -134,8 +124,6 @@ export class WtHistoryService implements OnDestroy {
     this.unsub = null;
     this.unsubCompile?.();
     this.unsubCompile = null;
-    this.unsubState?.();
-    this.unsubState = null;
     this.history?.detach();
     this.history = null;
     this.engine = null;
@@ -158,12 +146,7 @@ export class WtHistoryService implements OnDestroy {
   }
 
   private refresh(): void {
-    const snapshot = this.history?.getSnapshot();
-    this.historyState.set({
-      canUndo: snapshot?.canUndo ?? false,
-      canRedo: snapshot?.canRedo ?? false,
-      depth: snapshot?.depth ?? { undo: 0, redo: 0 },
-    });
+    this.historyRevision.update((v) => v + 1);
   }
 }
 

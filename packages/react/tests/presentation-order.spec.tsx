@@ -5,11 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { subscribeEngine, useEngineVersion, useWtCollection, useWtEngine } from '../src';
-import {
-  getEngineSnapshot,
-  publishIfUnpublishedChange,
-  subscribeEngineStructure,
-} from '../src/engine-version';
+import { getEngineSnapshot } from '../src/engine-version';
 
 afterEach(cleanup);
 const schema = {
@@ -36,10 +32,11 @@ it('renders the explicit presentation snapshot once while numeric and sibling li
   });
   const numeric = renderHook(() => useWtCollection(engine, 'items').rows);
   const original = numeric.result.current;
+  const presentation = renderHook(() => useWtCollection(engine, 'items', 'presentation'));
   const version = renderHook(() => useEngineVersion(engine));
   const start = version.result.current;
   const notify = vi.fn();
-  const stop = subscribeEngineStructure(engine, notify);
+  const stop = subscribeEngine(engine, notify);
   const subscribe = (update: () => void) => subscribeEngine(engine, update);
   const renders = vi.fn();
   function external(path: string) {
@@ -69,6 +66,10 @@ it('renders the explicit presentation snapshot once while numeric and sibling li
   expect(renders).toHaveBeenCalledExactlyOnceWith('items');
   expect(displayed.result.current).toEqual([...rows].reverse());
   expect(numeric.result.current).toBe(original);
+  expect(presentation.result.current.rows).toEqual([
+    { key: 'b', index: 8, path: 'items[8]' },
+    { key: 'a', index: 1, path: 'items[1]' },
+  ]);
   expect(sibling.result.current).toBe(unrelated);
   expect(version.result.current).toBe(start + 1);
   expect(owner.result.current.changeSet).toMatchObject({
@@ -83,9 +84,7 @@ it('publishes an unobserved order change exactly once', () => {
   engine.compile(schema);
   engine.importState({ version: 1, values: {}, errors: {}, rowKeys: { items: rows } });
   const start = getEngineSnapshot(engine);
-  const result = engine.dispatch(move);
-  publishIfUnpublishedChange(engine, result);
-  publishIfUnpublishedChange(engine, result);
+  engine.dispatch(move);
   expect(getEngineSnapshot(engine)).toBe(start + 1);
   engine.destroy();
 });
@@ -106,9 +105,7 @@ it('publishes presence alone once for owned and unobserved engines', () => {
   const bare = new WtEngine();
   bare.compile({ 'q.name': {} });
   const previous = getEngineSnapshot(bare);
-  const result = importStructuredData(bare, { q: {} }, { mode: 'patch' });
-  publishIfUnpublishedChange(bare, result);
-  publishIfUnpublishedChange(bare, result);
+  importStructuredData(bare, { q: {} }, { mode: 'patch' });
   expect(getEngineSnapshot(bare)).toBe(previous + 1);
   bare.destroy();
 });

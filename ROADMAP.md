@@ -15,7 +15,9 @@ container presence changes alongside order changes. This work awaits review.
 The branch also includes bounded matching, validation scopes and isolated
 validation previews. The [JSON Schema compiler](./packages/json-schema/README.md)
 checks closed records before import and after calculation. These changes
-await review. A common adapter subscription API remains a proposal.
+await review. [Committed adapter snapshots](./API.md#committed-adapter-snapshots)
+now drive React and Angular. The [migration guide](./docs/MIGRATION-0.3.md)
+covers all six changes in the preview.
 
 ## WellTaut `0.2.0`
 
@@ -49,8 +51,9 @@ lists the application, extension and framework contracts.
   missing values, Decimal promotion and error propagation before adopting an optimization.
 - Independently review the bounded `MATCH` implementation and its work limits.
   Check production patterns against [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns).
-- Define how adapters should observe schema, state, validation and draft revisions
-  across silent edits, engine replacement and rollback before exposing shared counters.
+- Independently review the shared adapter contract across silent edits, owner
+  replacement, rollback and framework teardown. Check the migration matrix and
+  cumulative bundle changes before making a beta decision.
 - Try existing form renderers with nested invoice data. Check whether the application can
   keep row identities, edited values and validation messages aligned when it sorts rows
   or loads new data. Use the results to guide API changes.

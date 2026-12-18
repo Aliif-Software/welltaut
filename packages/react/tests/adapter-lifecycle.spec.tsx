@@ -6,6 +6,7 @@ import {
   CommandType,
   ErrorCode,
   FunctionRegistry,
+  InMemoryBlackboard,
   InvalidNumericDraftMessage,
   PrecisionMode,
   ValidationRuleName,
@@ -390,6 +391,38 @@ describe('owned React engine lifecycle', () => {
     expect(registry.isFrozen()).toBe(false);
     expect(init).not.toHaveBeenCalled();
     expect(onDestroy).not.toHaveBeenCalled();
+  });
+
+  it('restores into injected storage without letting the retired owner clear the replacement', async () => {
+    const blackboard = new InMemoryBlackboard();
+    const schema = { qty: { value: 1 }, total: { rule: 'qty * 2' } };
+    const ref: { current?: UseWtEngineResult } = {};
+    function Child() {
+      const wt = useWtEngine(schema, { engineOptions: { blackboard } });
+      ref.current = wt;
+      return <output>{String(wt.getValue('total'))}</output>;
+    }
+    const activity = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <Child />
+      </Activity>
+    );
+    const view = render(activity('visible'));
+    for (const qty of [3, 5]) {
+      const previous = ref.current?.engine;
+      act(() => ref.current?.setValue('qty', qty));
+      view.rerender(activity('hidden'));
+      await flushTeardown();
+      view.rerender(activity('visible'));
+      expect(ref.current?.engine).not.toBe(previous);
+      expect(ref.current?.getValue('qty')).toBe(qty);
+      expect(blackboard.get('total')).toMatchObject({ value: qty * 2 });
+      act(() => ref.current?.setValue('qty', qty + 1));
+      expect(blackboard.get('total')).toMatchObject({ value: (qty + 1) * 2 });
+    }
+    view.unmount();
+    await flushTeardown();
+    expect(blackboard.snapshot()).toEqual({});
   });
 
   it.each([false, true])(

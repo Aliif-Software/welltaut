@@ -201,7 +201,25 @@ export class EngineCommands {
     }
     if (decimal && command.payload.value !== undefined) {
       command = { ...command, payload: { ...command.payload, value: newField.value } };
-    } else if (newField.rule === undefined && command.payload.value === undefined) {
+    }
+    // Preserve the raw revision per accepted patch. Identical metadata can reset
+    // an editor without invalidating the adapter's declaration and binding cache.
+    if (previousField && addedPaths.length === 0 && valuesEqual(previousField, newField)) {
+      const frame = this.tx.frameManager.currentFrame();
+      if (frame) frame.unchangedMetadataWrites++;
+      this.model.bumpSchemaRevision();
+      if (command.payload.value !== undefined && newField.rule === undefined) {
+        this.applySetValueCommand({
+          ...command,
+          type: CommandType.SetValue,
+          payload: command.payload.value,
+        });
+      } else this.tx.transactionCoordinator.recordUnchangedWrite(command.path);
+      // An existing rule may now resolve a previously missing ancestor.
+      this.evaluation.markDirty([command.path]);
+      return command;
+    }
+    if (newField.rule === undefined && command.payload.value === undefined) {
       // Removing a formula retains its staged result. Plain inputs already
       // have their latest value and need no calculation or precision flush.
       if (this.model.compiledFields.get(command.path)?.ruleAST?.ok) {

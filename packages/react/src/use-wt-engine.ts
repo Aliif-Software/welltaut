@@ -21,6 +21,7 @@ import {
   ValidationResult,
   resolveAuthoringUiField,
 } from '@welltaut/core';
+import { subscribeAdapter } from '@welltaut/core/adapter';
 import {
   useCallback,
   useEffect,
@@ -38,12 +39,7 @@ import {
   getEngineSnapshot,
   getEngineStoreSnapshot,
   getLastEngineChangeSet,
-  publishEngineStoreSnapshot,
-  publishIfUnpublishedChange,
-  publishValidationStoreSnapshot,
-  registerEngineNotifier,
   subscribeEngine,
-  subscribeSchemaChanges,
 } from './engine-version';
 
 export { getEngineStoreSnapshot, subscribeEngine } from './engine-version';
@@ -112,7 +108,7 @@ function getCachedEngineSnapshot(
     return cached.value;
   }
   const value = engine.getBlackboard().snapshot() as Readonly<Record<string, unknown>>;
-  cachedSnapshots.set(engine, { version, value });
+  if (!engine.isInTransaction()) cachedSnapshots.set(engine, { version, value });
   return value;
 }
 
@@ -126,7 +122,7 @@ function getCachedEngineVisibility(
     return cached.value;
   }
   const value = Object.freeze(engine.evaluateVisibility());
-  cachedVisibilities.set(engine, { version, value });
+  if (!engine.isInTransaction()) cachedVisibilities.set(engine, { version, value });
   return value;
 }
 
@@ -212,53 +208,42 @@ export function useWtEngineLifecycle(
   );
   const dispatch = useCallback(
     (command: ActionCommand) => {
-      const changeSet = engine.dispatch(command);
-      publishIfUnpublishedChange(engine, changeSet);
-      return changeSet;
+      return engine.dispatch(command);
     },
     [engine],
   );
   const setValue = useCallback(
     (path: string, value: EngineValue) => {
-      const changeSet = engine.dispatch({
+      engine.dispatch({
         type: CommandType.SetValue,
         path,
         payload: value,
         origin: CommandOrigin.User,
       });
-      publishIfUnpublishedChange(engine, changeSet);
     },
     [engine],
   );
   const batch = useCallback(
     <Result>(fn: BatchCallback<Result>) => {
-      const changeSet = engine.batch<Result>(fn);
-      publishIfUnpublishedChange(engine, changeSet);
-      return changeSet;
+      return engine.batch<Result>(fn);
     },
     [engine],
   );
   const appendItem = useCallback(
     (path: string, overrides?: Record<string, EngineValue>) => {
-      const changeSet = engine.appendItem(path, overrides);
-      publishIfUnpublishedChange(engine, changeSet);
-      return changeSet;
+      return engine.appendItem(path, overrides);
     },
     [engine],
   );
   const removeItem = useCallback(
     (path: string, index: number) => {
-      const changeSet = engine.removeItem(path, index);
-      publishIfUnpublishedChange(engine, changeSet);
-      return changeSet;
+      return engine.removeItem(path, index);
     },
     [engine],
   );
   const importState = useCallback(
     (state: ExportedEngineState, importOptions?: ImportStateOptions) => {
-      const changeSet = engine.importState(state, importOptions);
-      publishIfUnpublishedChange(engine, changeSet);
-      return changeSet;
+      return engine.importState(state, importOptions);
     },
     [engine],
   );
@@ -340,29 +325,7 @@ export function useWtEngineLifecycle(
 export function useWtEngineSubscription(lifecycle: UseWtEngineResult): UseWtEngineResult {
   const { engine, validation } = lifecycle;
   const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      const unsubNotifier = registerEngineNotifier(engine, onStoreChange);
-      const unsubSchema = subscribeSchemaChanges(validation, onStoreChange);
-      const unsubState = engine.subscribe((changeSet) => {
-        publishEngineStoreSnapshot(engine, changeSet, validation);
-        onStoreChange();
-      });
-      const unsubValidation = validation.subscribeToValidations((results) => {
-        publishValidationStoreSnapshot(engine, validation, results);
-        onStoreChange();
-      });
-      const unsubCompile = engine.subscribeToCompiles(() => {
-        publishEngineStoreSnapshot(engine, null, validation);
-        onStoreChange();
-      });
-      return () => {
-        unsubNotifier();
-        unsubSchema();
-        unsubState();
-        unsubValidation();
-        unsubCompile();
-      };
-    },
+    (onStoreChange: () => void) => subscribeAdapter(engine, onStoreChange, validation),
     [engine, validation],
   );
   const getSnapshot = useCallback(() => getEngineStoreSnapshot(engine), [engine]);

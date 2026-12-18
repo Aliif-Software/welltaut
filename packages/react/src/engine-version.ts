@@ -8,7 +8,9 @@ import type {
   ValidationResult,
 } from '@welltaut/core';
 import {
-  subscribeToDraftChanges,
+  getAdapterSnapshot,
+  subscribeAdapter,
+  type AdapterSnapshot,
   subscribeToEditReset,
   type FieldDraftChange,
 } from '@welltaut/core/adapter';
@@ -31,76 +33,59 @@ const EMPTY_STORE_SNAPSHOT: EngineStoreSnapshot = Object.freeze({
   validations: Object.freeze([]),
 });
 
-const engineVersions = new WeakMap<WtEngine, number>();
-const lastSchemaRevisions = new WeakMap<WtEngine, number>();
-const lastEngineChangeSets = new WeakMap<WtEngine, ChangeSet>();
-const observedChanges = new WeakSet<ChangeSet>();
-const engineStoreSnapshots = new WeakMap<WtEngine, EngineStoreSnapshot>();
-const engineNotifiers = new WeakMap<WtEngine, Set<() => void>>();
-const engineValidations = new WeakMap<WtEngine, WtValidation>();
-const publishedSchemaResets = new WeakSet<FieldDraftChange>();
+interface EngineStore {
+  readonly validation: WtValidation;
+  changeSet: ChangeSet | null;
+  snapshot?: { readonly clocks: AdapterSnapshot; readonly store: EngineStoreSnapshot };
+}
+
+const stores = new WeakMap<WtEngine, EngineStore>();
+const bareFieldSlices = new WeakMap<WtEngine, Map<string, FieldSlice>>();
 const numericEditResets = new WeakMap<
   WtValidation,
-  { revision: number; allResetRevision: number; readonly byPath: Map<string, number> }
+  { allResetRevision: number; readonly byPath: Map<string, number> }
 >();
-const bareFieldSlices = new WeakMap<WtEngine, Map<string, FieldSlice>>();
-interface FieldSubscriptionHub {
-  readonly byPath: Map<string, Set<() => void>>;
-  totalListeners: number;
-  prevValidations: Map<string, ValidationResult>;
-  readonly unsubState: () => void;
-  readonly unsubValidation: (() => void) | undefined;
-  readonly unsubCompile: () => void;
-  readonly unsubDrafts: (() => void) | undefined;
-}
 
-const fieldSubscriptionHubs = new WeakMap<
-  WtEngine,
-  Map<WtValidation | null, FieldSubscriptionHub>
->();
-const collectionRowSnapshots = new WeakMap<
-  WtEngine,
-  Map<
-    string,
-    { readonly source: readonly CollectionRowEntry[]; readonly rows: readonly WtCollectionRow[] }
-  >
->();
+type Subscriptions = Map<string, Set<() => void>>;
+interface FieldSubscriptionHub {
+  readonly byPath: Subscriptions;
+  readonly collections: Subscriptions;
+  readonly stop: () => void;
+}
+const fieldSubscriptionHubs = new WeakMap<WtEngine | WtValidation, FieldSubscriptionHub>();
+const fields = Symbol.for('welltaut.adapter.fields.v1');
 
 export function registerEngineValidation(engine: WtEngine, validation: WtValidation): void {
-  engineValidations.set(engine, validation);
-  // Lazy form getters can outlive every mounted field. Keep their version current
-  // through history replay and direct engine writes without rendering the form.
-  engine.subscribe((changeSet) => bumpEngineVersion(engine, changeSet));
-  engine.subscribeToCompiles(() => bumpEngineVersion(engine));
-  // While no whole-store subscriber receives results, drafts and async validation
-  // can change independently of the engine version. Read them on the next mount.
-  validation.subscribeToValidationStatus(() => {
-    if (!engineNotifiers.get(engine)?.size) engineStoreSnapshots.delete(engine);
-  });
-  ensureNumericEditResets(validation);
+  const store: EngineStore = { validation, changeSet: null };
+  stores.set(engine, store);
+  // Lazy form getters and hidden editors can outlive all mounted fields.
+  subscribeAdapter(
+    engine,
+    ({ changeSet, draftChange, compiled, snapshot }) => {
+      if (changeSet || compiled || (draftChange?.kind === 'reset' && draftChange.schemaOnly))
+        store.changeSet = changeSet ?? null;
+      recordEditorReset(validation, draftChange, snapshot.draft);
+    },
+    validation,
+  );
 }
 
-function ensureNumericEditResets(validation: WtValidation) {
-  const existing = numericEditResets.get(validation);
-  if (existing) return existing;
-
-  // Activity can detach a field's subscription while preserving its local input state.
-  const resets = { revision: 0, allResetRevision: 0, byPath: new Map<string, number>() };
-  numericEditResets.set(validation, resets);
-  subscribeToDraftChanges(validation, (change) => {
-    if (change.kind !== 'reset') return;
-    if (change.schemaOnly) publishSchemaReset(validation, change);
-    resets.revision += 1;
-    if (change.paths) {
-      for (const path of change.paths) {
-        if (resets.byPath.has(path)) resets.byPath.set(path, resets.revision);
-      }
-    } else {
-      resets.allResetRevision = resets.revision;
+function recordEditorReset(
+  validation: WtValidation,
+  change: FieldDraftChange | undefined,
+  revision: number,
+): void {
+  const resets = numericEditResets.get(validation);
+  if (!resets || change?.kind !== 'reset') return;
+  if (change.paths) {
+    for (const path of change.paths) {
+      if (resets.byPath.has(path)) resets.byPath.set(path, revision);
     }
-    for (const path of change.removedPaths ?? []) resets.byPath.delete(path);
-  });
-  return resets;
+  } else {
+    resets.allResetRevision = revision;
+    resets.byPath.clear();
+  }
+  for (const path of change.removedPaths ?? []) resets.byPath.delete(path);
 }
 
 export function getNumericEditResetRevision(
@@ -113,7 +98,18 @@ export function getNumericEditResetRevision(
 
 export function trackNumericEditReset(validation: WtValidation | undefined, path: string): number {
   if (!validation) return 0;
-  const resets = ensureNumericEditResets(validation);
+  let resets = numericEditResets.get(validation);
+  if (!resets) {
+    resets = { allResetRevision: 0, byPath: new Map() };
+    numericEditResets.set(validation, resets);
+    if (getRegisteredValidation(validation.engine) !== validation) {
+      subscribeAdapter(
+        validation.engine,
+        ({ draftChange, snapshot }) => recordEditorReset(validation, draftChange, snapshot.draft),
+        validation,
+      );
+    }
+  }
   const revision = getNumericEditResetRevision(validation, path);
   resets.byPath.set(path, revision);
   return revision;
@@ -129,7 +125,7 @@ export function subscribeNumericEditReset(
 }
 
 export function getRegisteredValidation(engine: WtEngine): WtValidation | undefined {
-  return engineValidations.get(engine);
+  return stores.get(engine)?.validation;
 }
 
 function bareValuesEqual(left: EngineValue | undefined, right: EngineValue | undefined): boolean {
@@ -149,7 +145,7 @@ export function getEngineFieldSlice(
   path: string,
   validation?: WtValidation,
 ): FieldSlice {
-  const activeValidation = validation ?? engineValidations.get(engine);
+  const activeValidation = validation ?? getRegisteredValidation(engine);
   if (activeValidation) {
     return activeValidation.getFieldSlice(path);
   }
@@ -208,336 +204,115 @@ export function getEngineFieldSlice(
         }
       : {}),
   });
-  byPath.set(path, slice);
+  if (!engine.isInTransaction()) byPath.set(path, slice);
   return slice;
 }
 
-export function hasChangeSetEntries(changeSet: ChangeSet | null): boolean {
-  if (!changeSet) return false;
-  return (
-    Object.keys(changeSet.changes).length > 0 ||
-    changeSet.deletedPaths.length > 0 ||
-    (changeSet.orderChangedPaths?.length ?? 0) > 0 ||
-    (changeSet.presenceChangedPaths?.length ?? 0) > 0 ||
-    Object.keys(changeSet.errors).length > 0 ||
-    changeSet.visibilityErrorChanges !== undefined ||
-    Object.keys(changeSet.visibilityChanges).length > 0
-  );
-}
-
-/** Owners, field hubs and store subscribers can observe the same change or compilation. */
-export function bumpEngineVersion(engine: WtEngine, changeSet?: ChangeSet): void {
-  if (changeSet) {
-    if (observedChanges.has(changeSet)) return;
-    observedChanges.add(changeSet);
-    // A compile listener can also commit a structural edit before the wrapper returns.
-    lastSchemaRevisions.set(engine, engine.getSchemaRevision());
-    lastEngineChangeSets.set(engine, changeSet);
-  } else {
-    const revision = engine.getSchemaRevision();
-    if (lastSchemaRevisions.get(engine) === revision) return;
-    lastEngineChangeSets.delete(engine);
-    lastSchemaRevisions.set(engine, revision);
-  }
-  const previous = engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
-  engineVersions.set(engine, previous + 1);
-}
-
-export function registerEngineNotifier(engine: WtEngine, listener: () => void): () => void {
-  let listeners = engineNotifiers.get(engine);
-  if (!listeners) {
-    listeners = new Set();
-    engineNotifiers.set(engine, listeners);
-  }
-  listeners.add(listener);
-  return () => {
-    listeners?.delete(listener);
-  };
-}
-
-export function notifyEngineListeners(engine: WtEngine): void {
-  const listeners = engineNotifiers.get(engine);
-  if (!listeners) return;
-  for (const listener of Array.from(listeners)) listener();
-}
-
-/** The owner and mounted consumers observe the same reset, even during a remount. */
-function publishSchemaReset(validation: WtValidation, change: FieldDraftChange): void {
-  if (publishedSchemaResets.has(change)) return;
-  publishedSchemaResets.add(change);
-  bumpEngineVersion(validation.engine);
-}
-
-/** Share one snapshot and version across all subscribers to a silent schema commit. */
-export function subscribeSchemaChanges(
-  validation: WtValidation,
-  onStoreChange: () => void,
-): () => void {
-  return subscribeToDraftChanges(validation, (change) => {
-    if (change.kind !== 'reset' || !change.schemaOnly) return;
-    publishSchemaReset(validation, change);
-    onStoreChange();
-  });
-}
-
-/** Optional external-store helper for state ChangeSet and compile subscriptions. */
+/** Observe state and schema, including silent declarations on a bare engine. */
 export function subscribeEngine(engine: WtEngine, onStoreChange: () => void): () => void {
-  // Capture the baseline before a bare engine changes from uncompiled to compiled.
-  if (!engineVersions.has(engine)) engineVersions.set(engine, getEngineSnapshot(engine));
-  const validation = engineValidations.get(engine);
-  const unsubSchema = validation && subscribeSchemaChanges(validation, onStoreChange);
-  const unsubState = engine.subscribe((changeSet) => {
-    bumpEngineVersion(engine, changeSet);
-    onStoreChange();
-  });
-  const unsubCompile = engine.subscribeToCompiles(() => {
-    bumpEngineVersion(engine);
-    bareFieldSlices.delete(engine);
-    onStoreChange();
-  });
-  return () => {
-    unsubSchema?.();
-    unsubState();
-    unsubCompile();
-  };
+  return subscribeAdapter(engine, () => onStoreChange());
 }
 
-function validationResultsEqual(
-  left: ValidationResult | undefined,
-  right: ValidationResult,
-): boolean {
-  if (left === right) return true;
-  if (
-    !left ||
-    left.valid !== right.valid ||
-    left.errors.length !== right.errors.length ||
-    left.warnings.length !== right.warnings.length
-  ) {
-    return false;
-  }
-  for (let i = 0; i < left.errors.length; i += 1) {
-    const a = left.errors[i];
-    const b = right.errors[i];
-    if (!a || !b || a.message !== b.message || a.rule !== b.rule || a.code !== b.code) return false;
-  }
-  for (let i = 0; i < left.warnings.length; i += 1) {
-    const a = left.warnings[i];
-    const b = right.warnings[i];
-    if (!a || !b || a.message !== b.message || a.rule !== b.rule || a.code !== b.code) return false;
-  }
-  return true;
+export function getEngineSnapshot(engine: WtEngine): number {
+  return getAdapterSnapshot(engine).version;
 }
 
-function indexValidationResults(
-  results: readonly ValidationResult[],
-): Map<string, ValidationResult> {
-  const map = new Map<string, ValidationResult>();
-  for (const result of results) {
-    map.set(result.path, result);
-  }
-  return map;
-}
-
-function notifyPathListeners(hub: FieldSubscriptionHub, path: string): void {
-  const listeners = hub.byPath.get(path);
-  if (!listeners || listeners.size === 0) return;
-  for (const listener of Array.from(listeners)) {
-    listener();
+function notifyPaths(subscriptions: Subscriptions, paths: readonly string[] | undefined): void {
+  for (const key of paths ?? Array.from(subscriptions.keys())) {
+    const listeners = subscriptions.get(key);
+    if (listeners) for (const listener of Array.from(listeners)) listener();
   }
 }
 
-function getOrCreateFieldHub(
+export function subscribeCollection(
   engine: WtEngine,
-  activeValidation: WtValidation | undefined,
-): FieldSubscriptionHub {
-  let byValidation = fieldSubscriptionHubs.get(engine);
-  if (!byValidation) {
-    byValidation = new Map();
-    fieldSubscriptionHubs.set(engine, byValidation);
-  }
-  const key = activeValidation ?? null;
-  const existing = byValidation.get(key);
-  if (existing) return existing;
-
-  const byPath = new Map<string, Set<() => void>>();
-  const initialValidations = activeValidation
-    ? indexValidationResults(activeValidation.getValidationResults())
-    : new Map<string, ValidationResult>();
-
-  const hub: FieldSubscriptionHub = {
-    byPath,
-    totalListeners: 0,
-    prevValidations: initialValidations,
-    unsubState: engine.subscribe((changeSet) => {
-      bumpEngineVersion(engine, changeSet);
-      const dirtyPaths = new Set<string>();
-      for (const path of Object.keys(changeSet.changes)) dirtyPaths.add(path);
-      for (const path of changeSet.deletedPaths) dirtyPaths.add(path);
-      for (const path of Object.keys(changeSet.errors)) dirtyPaths.add(path);
-      for (const path of Object.keys(changeSet.visibilityChanges)) dirtyPaths.add(path);
-      for (const path of Object.keys(changeSet.visibilityErrorChanges ?? {})) dirtyPaths.add(path);
-      for (const path of dirtyPaths) {
-        notifyPathListeners(hub, path);
-      }
-    }),
-    unsubValidation: activeValidation?.subscribeToValidations((results) => {
-      const nextValidations = new Map<string, ValidationResult>();
-      const dirtyPaths = new Set<string>();
-      for (const result of results) {
-        nextValidations.set(result.path, result);
-        if (!validationResultsEqual(hub.prevValidations.get(result.path), result)) {
-          dirtyPaths.add(result.path);
-        }
-      }
-      for (const prevPath of hub.prevValidations.keys()) {
-        if (!nextValidations.has(prevPath)) {
-          dirtyPaths.add(prevPath);
-        }
-      }
-      hub.prevValidations = nextValidations;
-      for (const path of dirtyPaths) {
-        notifyPathListeners(hub, path);
-      }
-    }),
-    unsubDrafts:
-      activeValidation &&
-      subscribeToDraftChanges(activeValidation, (change) => {
-        if (change.kind === 'edit') {
-          notifyPathListeners(hub, change.path);
-          return;
-        }
-        for (const path of change.paths ?? Array.from(hub.byPath.keys()))
-          notifyPathListeners(hub, path);
-      }),
-    unsubCompile: engine.subscribeToCompiles(() => {
-      bumpEngineVersion(engine);
-      bareFieldSlices.delete(engine);
-      const nextValidations = activeValidation
-        ? indexValidationResults(activeValidation.getValidationResults())
-        : new Map<string, ValidationResult>();
-      hub.prevValidations = nextValidations;
-      for (const path of Array.from(hub.byPath.keys())) {
-        notifyPathListeners(hub, path);
-      }
-    }),
-  };
-
-  byValidation.set(key, hub);
-  return hub;
+  path: string,
+  listener: () => void,
+): () => void {
+  return subscribePath(engine, path, listener, undefined, true);
 }
 
-/**
- * Subscribes a single field path via a shared per-engine hub so unrelated field edits notify only
- * dirty paths in O(|changed|) instead of fanning out across all mounted fields.
- */
+/** One Core registration per source. Unrelated fields never enter the callback loop. */
 export function subscribeEngineField(
   engine: WtEngine,
   path: string,
   onStoreChange: () => void,
-  validation?: WtValidation,
+  validation = getRegisteredValidation(engine),
 ): () => void {
-  const activeValidation = validation ?? engineValidations.get(engine);
-  const hub = getOrCreateFieldHub(engine, activeValidation);
-  let listeners = hub.byPath.get(path);
-  if (!listeners) {
-    listeners = new Set();
-    hub.byPath.set(path, listeners);
-  }
-  const isNewListener = !listeners.has(onStoreChange);
-  if (isNewListener) {
-    listeners.add(onStoreChange);
-    hub.totalListeners += 1;
-  }
+  return subscribePath(engine, path, onStoreChange, validation, false);
+}
 
-  let disposed = false;
+function subscribePath(
+  engine: WtEngine,
+  path: string,
+  onStoreChange: () => void,
+  validation: WtValidation | undefined,
+  collection: boolean,
+): () => void {
+  const owner = validation ?? engine;
+  let hub = fieldSubscriptionHubs.get(owner);
+  if (!hub) {
+    const byPath: Subscriptions = new Map();
+    const collections: Subscriptions = new Map();
+    const stop = subscribeAdapter(
+      engine,
+      (event) => {
+        if (event.compiled) bareFieldSlices.delete(engine);
+        const affected = Reflect.get(event, fields) as readonly string[] | undefined;
+        notifyPaths(byPath, affected);
+        if (event.compiled || event.changeSet?.orderChangedPaths)
+          notifyPaths(collections, event.changeSet?.orderChangedPaths);
+      },
+      validation,
+    );
+    hub = { byPath, collections, stop };
+    fieldSubscriptionHubs.set(owner, hub);
+  }
+  const subscriptions = collection ? hub.collections : hub.byPath;
+  const listeners = subscriptions.get(path) ?? new Set<() => void>();
+  if (listeners.has(onStoreChange)) return () => {};
+  listeners.add(onStoreChange);
+  subscriptions.set(path, listeners);
   return () => {
-    if (disposed) return;
-    disposed = true;
-    if (!isNewListener) return;
-    const pathListeners = hub.byPath.get(path);
-    if (pathListeners?.delete(onStoreChange)) {
-      hub.totalListeners -= 1;
-      if (pathListeners.size === 0) {
-        hub.byPath.delete(path);
-      }
-    }
-    if (hub.totalListeners === 0) {
-      hub.unsubState();
-      hub.unsubValidation?.();
-      hub.unsubCompile();
-      hub.unsubDrafts?.();
-      const byValidation = fieldSubscriptionHubs.get(engine);
-      byValidation?.delete(activeValidation ?? null);
-      if (byValidation && byValidation.size === 0) {
-        fieldSubscriptionHubs.delete(engine);
-      }
+    if (!listeners.delete(onStoreChange)) return;
+    if (!listeners.size) subscriptions.delete(path);
+    if (!hub.byPath.size && !hub.collections.size) {
+      hub.stop();
+      fieldSubscriptionHubs.delete(owner);
     }
   };
 }
 
-/** Subscribes to state changes and schema compiles for collection structure consumers. */
-export function subscribeEngineStructure(engine: WtEngine, onStoreChange: () => void): () => void {
-  return subscribeEngine(engine, onStoreChange);
-}
-
-export function getEngineSnapshot(engine: WtEngine): number {
-  return engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
-}
-
 export function getEngineStoreSnapshot(engine: WtEngine): EngineStoreSnapshot {
-  const cached = engineStoreSnapshots.get(engine);
-  const validation = engineValidations.get(engine);
-  if (!validation || cached?.version === getEngineSnapshot(engine)) {
-    return cached ?? EMPTY_STORE_SNAPSHOT;
-  }
-  return publishValidationStoreSnapshot(engine, validation);
+  const owner = stores.get(engine);
+  if (!owner) return EMPTY_STORE_SNAPSHOT;
+  const clocks = getAdapterSnapshot(engine, owner.validation);
+  if (owner.snapshot?.clocks === clocks) return owner.snapshot.store;
+  let results: readonly ValidationResult[] | undefined;
+  const store: EngineStoreSnapshot = Object.freeze({
+    version: clocks.version,
+    changeSet: owner.changeSet,
+    get validations() {
+      if (results) return results;
+      const current = owner.validation.getValidationResults();
+      if (!engine.isInTransaction()) results = current;
+      return current;
+    },
+  });
+  owner.snapshot = { clocks, store };
+  return store;
 }
 
 export function getLastEngineChangeSet(engine: WtEngine): ChangeSet | null {
-  return lastEngineChangeSets.get(engine) ?? null;
+  return stores.get(engine)?.changeSet ?? null;
 }
 
-export function publishEngineStoreSnapshot(
-  engine: WtEngine,
-  changeSet: ChangeSet | null,
-  validation?: WtValidation,
-): EngineStoreSnapshot {
-  if (changeSet) {
-    const existing = engineStoreSnapshots.get(engine);
-    if (existing && existing.changeSet === changeSet) return existing;
-  }
-  bumpEngineVersion(engine, changeSet ?? undefined);
-  return publishValidationStoreSnapshot(engine, validation);
-}
-
-/** Updates validations in the store snapshot without bumping state version or changing ChangeSet. */
-export function publishValidationStoreSnapshot(
-  engine: WtEngine,
-  validation?: WtValidation,
-  precomputedResults?: readonly ValidationResult[],
-): EngineStoreSnapshot {
-  const activeValidation = validation ?? engineValidations.get(engine);
-  const results = precomputedResults ?? activeValidation?.getValidationResults() ?? [];
-  const snapshot: EngineStoreSnapshot = Object.freeze({
-    version: getEngineSnapshot(engine),
-    changeSet: getLastEngineChangeSet(engine),
-    validations: Object.isFrozen(results) ? results : Object.freeze(results),
-  });
-  engineStoreSnapshots.set(engine, snapshot);
-  return snapshot;
-}
-
-export function publishIfUnpublishedChange(
-  engine: WtEngine,
-  changeSet: ChangeSet,
-  validation?: WtValidation,
-): void {
-  if (!hasChangeSetEntries(changeSet)) return;
-  // Dispatch can drain later queued writes before returning the original change set.
-  if (observedChanges.has(changeSet)) return;
-  publishEngineStoreSnapshot(engine, changeSet, validation);
-  notifyEngineListeners(engine);
-}
+type Rows = {
+  readonly source: readonly CollectionRowEntry[];
+  readonly rows: readonly WtCollectionRow[];
+};
+const numeric = new WeakMap<WtEngine, Map<string, Rows>>();
+const presentation = new WeakMap<WtEngine, Map<string, Rows>>();
 
 /**
  * Returns a referentially stable frozen snapshot of collection rows for useSyncExternalStore.
@@ -547,8 +322,13 @@ export function publishIfUnpublishedChange(
 export function getCachedCollectionRows(
   engine: WtEngine,
   collectionPath: string,
+  order: 'numeric' | 'presentation' = 'numeric',
 ): readonly WtCollectionRow[] {
-  const coreRows = engine.getCollectionRows(collectionPath);
+  const ordered = order === 'presentation';
+  const collectionRowSnapshots = ordered ? presentation : numeric;
+  const coreRows = ordered
+    ? engine.getPresentationRows(collectionPath)
+    : engine.getCollectionRows(collectionPath);
   let byPath = collectionRowSnapshots.get(engine);
   if (!byPath) {
     byPath = new Map();
@@ -567,6 +347,6 @@ export function getCachedCollectionRows(
       }),
     ),
   );
-  byPath.set(collectionPath, { source: coreRows, rows });
+  if (!engine.isInTransaction()) byPath.set(collectionPath, { source: coreRows, rows });
   return rows;
 }

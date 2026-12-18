@@ -3,6 +3,7 @@ import {
   ErrorCode,
   EngineLimit,
   FieldMetadataKey,
+  FunctionName,
   HiddenValueBehavior,
   importStructuredData,
   PrecisionMode,
@@ -152,6 +153,65 @@ describe('closed WellTaut extension', () => {
       FieldMetadataKey.Rule,
       '/$defs/Unused/x-welltaut/rule',
     );
+  });
+
+  describe('visibility predicates', () => {
+    const schema = (rule: string, validation = 'value >= 0') =>
+      record({
+        a: { type: 'number' },
+        b: { type: 'number' },
+        show: { type: 'boolean' },
+        label: { type: 'string' },
+        scores: list({ type: 'number' }),
+        x: extended(
+          {
+            rule: 'a + b',
+            visibility: { rule, onHide: HiddenValueBehavior.Preserve },
+            validations: [{ rule: validation, message: 'Invalid total' }],
+          },
+          'number',
+        ),
+      });
+
+    it.each([
+      '42',
+      '"yes"',
+      'a + b',
+      'a',
+      'label',
+      `${FunctionName.If}(show, true, 1)`,
+      `${FunctionName.Coalesce}(show, label)`,
+    ])('rejects non-boolean %s at the visibility rule', (rule) => {
+      rejects(schema(rule), 'expression', FieldMetadataKey.Rule, at + '/visibility/rule');
+    });
+
+    it.each([
+      'true',
+      'false',
+      'show',
+      'a > b',
+      '!show || a == b',
+      `${FunctionName.If}(show, a > b, false)`,
+      `${FunctionName.Coalesce}(show, false)`,
+      `${FunctionName.IsNull}(label)`,
+      `${FunctionName.Contains}(label, "yes")`,
+      `${FunctionName.Match}(label, "^y")`,
+      `${FunctionName.Any}(scores, $item > 0)`,
+      `${FunctionName.All}(scores, $item >= 0)`,
+    ])('accepts boolean %s alongside a calculation and validation', (rule) => {
+      expect(compile(schema(rule)).coreSchema.x?.visibility?.rule).toBe(rule);
+    });
+
+    it('distinguishes visibility and validation dependency errors on the same field', () => {
+      const missing = 'missing > 0';
+      rejects(schema(missing), 'expression', FieldMetadataKey.Rule, at + '/visibility/rule');
+      rejects(
+        schema('show', missing),
+        'expression',
+        FieldMetadataKey.Rule,
+        at + '/validations/0/rule',
+      );
+    });
   });
 
   it('checks cold validators, scoped boolean references and the parser limit', () => {

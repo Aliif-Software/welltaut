@@ -1,6 +1,7 @@
 import {
   ATTACH_RESTORED_PLUGINS,
   COMPILE_WITH_EXTENSIONS,
+  ENGINE_INTERNAL_HOST,
   HAS_RULE,
   MIGRATE_HISTORY,
   REBIND_HISTORY,
@@ -11,6 +12,7 @@ import {
 import type { WtEngine } from './core/engine';
 import type { EngineHistory, MigrationPolicy } from './core/history';
 import type {
+  ChangeSet,
   CompileOptions,
   ExportedEngineState,
   IWtEngine,
@@ -21,6 +23,40 @@ import type {
 import type { CustomValidatorFn, FieldDraftChange, WtValidation } from './validation/wt-validation';
 
 export type { FieldDraftChange };
+
+/** Committed invalidation counters for one engine and an optional validation owner. */
+export interface AdapterSnapshot {
+  readonly version: number;
+  readonly state: number;
+  readonly schema: number;
+  readonly validation: number;
+  readonly draft: number;
+}
+
+/** One publication. Only a value emission supplies a change set. */
+export interface AdapterEvent {
+  readonly snapshot: AdapterSnapshot;
+  readonly changeSet?: ChangeSet;
+  readonly draftChange?: FieldDraftChange;
+  readonly compiled: boolean;
+}
+
+/** Read the same frozen object until a selected clock advances, even across subscription gaps. */
+export function getAdapterSnapshot(engine: WtEngine, validation?: WtValidation): AdapterSnapshot {
+  return engine[ENGINE_INTERNAL_HOST].adapters.snapshot(validation);
+}
+
+/**
+ * Subscribe without an initial event. Reread the snapshot after subscribing to close a mounting
+ * race.
+ */
+export function subscribeAdapter(
+  engine: WtEngine,
+  listener: (event: AdapterEvent) => void,
+  validation?: WtValidation,
+): () => void {
+  return engine[ENGINE_INTERNAL_HOST].adapters.subscribe(listener, validation);
+}
 
 export interface AdapterCompileOptions extends CompileOptions {
   readonly functions?: readonly WtFunctionRegistration[];

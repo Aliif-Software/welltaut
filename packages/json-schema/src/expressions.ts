@@ -44,6 +44,7 @@ interface Expression {
   source: string;
   site: Site;
   validation?: boolean;
+  visibility?: boolean;
 }
 
 function expressions(field: WtField, site: Site): Expression[] {
@@ -59,7 +60,11 @@ function expressions(field: WtField, site: Site): Expression[] {
       });
   });
   if (field.visibility)
-    entries.push({ source: field.visibility.rule, site: child(child(at, Visibility), Rule) });
+    entries.push({
+      source: field.visibility.rule,
+      site: child(child(at, Visibility), Rule),
+      visibility: true,
+    });
   return entries;
 }
 
@@ -186,7 +191,7 @@ export function analyze(schema: WtSchema, paths: ReadonlyMap<string, Use>) {
     if (!node.field) continue;
     for (const entry of expressions(node.field, site)) {
       const ast = parse(entry);
-      if (entry.validation && !predicate(ast, path, paths, node))
+      if ((entry.validation || entry.visibility) && !predicate(ast, path, paths, node))
         fail('expression', Rule, entry.site);
     }
   }
@@ -202,8 +207,7 @@ export function analyze(schema: WtSchema, paths: ReadonlyMap<string, Use>) {
   // Core reports a field path. Disambiguate multiple rules on that field
   // without rerunning whole-schema analysis for each validation.
   const found = entries.find((entry) => {
-    if (problem.message.startsWith('Visibility'))
-      return entry.site.pointer.endsWith('/visibility/rule');
+    if (problem.message.startsWith('Visibility')) return entry.visibility;
     if (problem.message.startsWith('Validation'))
       return (
         entry.validation &&

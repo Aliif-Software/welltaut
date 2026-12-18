@@ -16,6 +16,9 @@ export interface AsyncIndex {
   readonly epochs: ReadonlyMap<string, number>;
 }
 
+/** Defer validation service writes until the outer frame is accepted. */
+export const STAGE_ASYNC = Symbol.for('welltaut.validation.stageAsync.v1');
+
 export const ATTACH_ASYNC_INDEX = Symbol.for('welltaut.validation.asyncIndex.v1');
 
 /** Async validation can change pending status without changing field results. */
