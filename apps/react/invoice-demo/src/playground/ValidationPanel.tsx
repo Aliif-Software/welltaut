@@ -1,6 +1,7 @@
 import {
   toStructuredData,
   type ActionCommand,
+  type ValidationIssue,
   type ValidationQuery,
   type WtEngine,
   type WtValidation,
@@ -8,6 +9,7 @@ import {
 import type { CompiledJsonSchema, JsonSchemaIssue } from '@welltaut/json-schema';
 import { useState } from 'react';
 
+import { formatValidationIssueMessage } from '../../../../shared/issue-focus';
 import { SchemaFormat } from '../../../../shared/playground/constants';
 import { PreviewPanel } from './PreviewPanel';
 import { SelectMenu } from './SelectMenu';
@@ -31,6 +33,7 @@ export interface ValidationPanelProps {
     readonly input: string;
   };
   readonly onRunStressTest?: () => void;
+  readonly onFocusIssue?: (issue: ValidationIssue) => void;
   readonly onCommitted?: () => void;
 }
 
@@ -48,6 +51,7 @@ export function ValidationPanel({
   sampleCommands,
   stressTest,
   onRunStressTest,
+  onFocusIssue,
   onCommitted,
 }: ValidationPanelProps) {
   const [selectedScope, setSelectedScope] = useState('all');
@@ -206,22 +210,29 @@ export function ValidationPanel({
           ) : (
             <ul className="space-y-1.5">
               {validationIssues.map((issue, idx) => {
-                const detail =
-                  issue.kind === 'pending'
-                    ? 'Async validation pending'
-                    : issue.kind === 'evaluation'
-                      ? `${issue.error.code}: ${issue.error.message}`
-                      : issue.messages.map((entry) => entry.message).join('; ');
+                const detail = formatValidationIssueMessage(issue);
+                const causes = issue.kind === 'evaluation' ? (issue.causePaths ?? []) : [];
                 return (
                   <li
                     key={`${issue.path}-${issue.kind}-${idx}`}
-                    className="rounded border border-line bg-page px-2.5 py-1.5 text-xs"
+                    className="rounded border border-line bg-page text-xs"
                   >
-                    <div className="flex items-center justify-between gap-2 font-mono">
-                      <span className="font-semibold text-foreground">{issue.path}</span>
-                      <span className="text-muted">{issue.kind}</span>
-                    </div>
-                    <div className="text-danger">{detail}</div>
+                    <button
+                      type="button"
+                      onClick={() => onFocusIssue?.(issue)}
+                      className="cursor-pointer w-full px-2.5 py-1.5 text-left hover:bg-surface-hover rounded transition-colors"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+                        <span className="font-semibold text-foreground">{issue.path}</span>
+                        <span className="text-muted">{issue.kind}</span>
+                      </div>
+                      {causes.length > 0 ? (
+                        <div className="mt-0.5 font-mono text-danger">
+                          cause: {causes.join(', ')}
+                        </div>
+                      ) : null}
+                      <div className="text-danger">{detail}</div>
+                    </button>
                   </li>
                 );
               })}

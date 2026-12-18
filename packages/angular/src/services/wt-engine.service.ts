@@ -45,7 +45,14 @@ import {
 import { tryInjectOptional } from '../try-inject';
 import { OBSERVE_EDIT_RESET } from './edit-reset';
 import { EngineOwner } from './engine-owner';
-import { EngineSignals, EMPTY_STATE } from './engine-signals';
+import {
+  EngineSignals,
+  EMPTY_STATE,
+  type WtCollectionOrder,
+  type WtCollectionRow,
+} from './engine-signals';
+
+export type { WtCollectionOrder, WtCollectionRow } from './engine-signals';
 
 export type { WtFunctionRegistration, WtPluginFactory, WtPluginInput } from '@welltaut/core';
 
@@ -323,9 +330,23 @@ export class WtEngineService implements OnDestroy {
    */
   public collectionRowKeys(
     collectionPath: string,
-    order: 'numeric' | 'presentation' = 'numeric',
+    order: WtCollectionOrder = 'numeric',
   ): Signal<readonly string[]> {
     return this.signals.collectionRowKeys(
+      collectionPath,
+      order === 'presentation' ? 'presentation' : 'numeric',
+    );
+  }
+
+  /**
+   * Frozen collection row descriptors owned by the core engine, cached per collection path and
+   * order. Local field edits leave row descriptors and array references unchanged.
+   */
+  public collectionRows(
+    collectionPath: string,
+    order: WtCollectionOrder = 'numeric',
+  ): Signal<readonly WtCollectionRow[]> {
+    return this.signals.collectionRows(
       collectionPath,
       order === 'presentation' ? 'presentation' : 'numeric',
     );

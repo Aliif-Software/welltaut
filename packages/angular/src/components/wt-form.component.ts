@@ -1,7 +1,6 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  ElementRef,
   OnChanges,
   OnDestroy,
   OnInit,
@@ -10,7 +9,6 @@ import {
   input,
   output,
   signal,
-  viewChild,
 } from '@angular/core';
 import { FormRoot } from '@angular/forms/signals';
 import { type ValidationSummary, ValidationRuleName, type WtValidation } from '@welltaut/core';
@@ -80,7 +78,6 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
   private readonly engineService = inject(WtEngineService);
   private readonly formService = inject(WtFormService);
   private readonly activeForm = signal<WtSignalForm | null>(null);
-  private readonly formElement = viewChild<ElementRef<HTMLFormElement>>('formElement');
   private lastCompiledSchema: NgWtSchema | null = null;
   private lastEmittedValue: WtFormModel | undefined;
   private lastEmittedStatus: WtFormStatus | undefined;
@@ -224,9 +221,6 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
     ) {
       return;
     }
-    const form =
-      (event?.currentTarget as HTMLFormElement | null | undefined) ??
-      this.formElement()?.nativeElement;
     this.submitting = true;
     const engineBefore = this.engineService.getEngine();
     const revisionBefore = engineBefore?.getSchemaRevision();
@@ -250,13 +244,11 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
             .map(({ path }) => path),
         );
         for (const path of invalidDraftPaths) this.formService.getField(path)?.().markAsTouched();
-        if (invalidDraftPaths.size > 0 && form) {
-          const control = Array.from(
-            form.querySelectorAll<HTMLInputElement>('input[data-wt-field]'),
-          ).find(
-            (input) => invalidDraftPaths.has(input.dataset['wtField'] ?? '') && !input.disabled,
-          );
-          control?.focus();
+        if (invalidDraftPaths.size > 0) {
+          for (const path of invalidDraftPaths) {
+            const outcome = this.formService.requestFocus(path);
+            if (outcome !== 'unavailable') break;
+          }
         }
         const nativeParseErrors = fieldTree()
           .errorSummary()

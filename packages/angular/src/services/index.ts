@@ -13,6 +13,8 @@ export {
   provideWtValidators,
 } from './wt-engine.service';
 export type {
+  WtCollectionOrder,
+  WtCollectionRow,
   WtCompileOptions,
   WtFunctionRegistration,
   WtPathSource,
@@ -20,8 +22,10 @@ export type {
   WtPluginInput,
 } from './wt-engine.service';
 export { WtHistoryService, provideWtHistory } from './wt-history.service';
+export { WtFocusController } from './wt-focus-controller';
 export { WtFormIdSequence, WtFormService, provideWtForm } from './wt-form.service';
 export type {
+  FocusRequestResult,
   WtFormModel,
   WtFormStatus,
   WtFormValue,

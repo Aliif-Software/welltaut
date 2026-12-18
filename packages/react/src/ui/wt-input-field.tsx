@@ -33,6 +33,7 @@ export interface WtInputFieldProps {
   onDraftChange?: (draft: FieldDraft | undefined) => void;
   onInteract: () => void;
   onBlur?: FocusEventHandler<HTMLInputElement> | undefined;
+  controlRef?: ((element: HTMLElement | null) => void) | undefined;
   rest: InputHTMLAttributes<HTMLInputElement>;
 }
 
@@ -59,6 +60,7 @@ export function WtInputField({
   onDraftChange,
   onInteract,
   onBlur,
+  controlRef,
   rest,
 }: WtInputFieldProps) {
   const [blurredDraft, setBlurredDraft] = useState<{
@@ -93,6 +95,7 @@ export function WtInputField({
         </label>
       ) : null}
       <input
+        ref={controlRef}
         id={id}
         type={numeric ? 'text' : type}
         inputMode={numeric ? (draftOptions?.integer ? 'numeric' : 'decimal') : undefined}

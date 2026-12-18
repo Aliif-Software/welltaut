@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 
+import { WtFocusTargetDirective } from '../directives/wt-focus-target.directive';
 import { encodeOptionDomValue } from '../services/wt-form-model';
 import { WtControlBase } from './wt-control-base';
 
@@ -8,7 +9,7 @@ import { WtControlBase } from './wt-control-base';
 @Component({
   selector: 'wt-select-control',
   standalone: true,
-  imports: [FormField],
+  imports: [FormField, WtFocusTargetDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (controlField(); as cf) {
@@ -16,6 +17,8 @@ import { WtControlBase } from './wt-control-base';
         [id]="inputId()"
         [formField]="cf"
         [attr.data-wt-field]="fieldName()"
+        [attr.data-wt-path]="fieldName()"
+        [wtFocusTarget]="fieldName()"
         [class]="inputClass"
         [class.wt-input-error]="hasError()"
         [attr.aria-invalid]="hasError()"

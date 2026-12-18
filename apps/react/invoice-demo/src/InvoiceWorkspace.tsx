@@ -6,11 +6,13 @@ import {
   ResetMode,
   ResetScope,
   toStructuredData,
+  type ValidationIssue,
   type WtEngine,
 } from '@welltaut/core';
 import {
   WtField,
   WtForm,
+  useWtFormContext,
   useWtHistory,
   useWtValidationStatus,
   type UseWtEngineOptions,
@@ -29,6 +31,7 @@ import {
   deriveValidationBannerError,
   invoiceCalculationPaths,
 } from '../../../shared/invoice-validation';
+import { focusIssueTarget } from '../../../shared/issue-focus';
 import {
   PresetId,
   SHARE_PAYLOAD_VERSION,
@@ -191,6 +194,8 @@ function InvoiceWorkspaceBody({
   onResetInvoice: (wt: UseWtEngineResult, clearHistory: () => void) => void;
 }) {
   const history = useWtHistory(wt.engine);
+  const formCtx = useWtFormContext();
+  const [focusNotice, setFocusNotice] = useState<string | null>(null);
   const seedOnMountRef = useCallback(
     (node: HTMLDivElement | null) => {
       if (!node || !wt.compiled || seededEngines.has(wt.engine)) return;
@@ -390,6 +395,19 @@ function InvoiceWorkspaceBody({
               showDiscount={showDiscount}
               isFinalized={isFinalized}
               validationError={validationError}
+              issues={showValidationBanner ? formValidation.issues : []}
+              focusNotice={focusNotice}
+              onFocusIssue={(issue: ValidationIssue) => {
+                if (!formCtx) return;
+                const result = focusIssueTarget(issue, formCtx.requestFocus);
+                if (result.outcome === 'unavailable') {
+                  setFocusNotice(`No editable control is currently available for "${issue.path}".`);
+                } else if (result.outcome === 'pending') {
+                  setFocusNotice(`Queued focus for "${result.path}" once visible.`);
+                } else {
+                  setFocusNotice(null);
+                }
+              }}
             />
             <EngineStatePanel
               engine={wt.engine}

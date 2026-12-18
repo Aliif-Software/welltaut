@@ -126,7 +126,8 @@ export function observe(engine: WtEngine, label: string, n: number, action: () =
     hook(TransactionFrameManager.prototype, 'popFrame', (_, __, value) => {
       const frame = value as TransactionFrameSavepoint | undefined;
       if (frame) {
-        counts.pendingJournal += frame.pendingContextUndo.size + frame.pendingDeletedUndo.size;
+        counts.pendingJournal +=
+          (frame.pendingContextUndo?.size ?? 0) + (frame.pendingDeletedUndo?.size ?? 0);
         counts.presenceJournal += frame.containers?.size ?? 0;
       }
     });

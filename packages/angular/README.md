@@ -2,7 +2,7 @@
 
 Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0-alpha.1/apps/angular/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0-alpha.2/apps/angular/invoice-demo)
 
 ## Install the alpha prerelease
 
@@ -11,7 +11,7 @@ pnpm add @welltaut/angular@next @welltaut/core@next
 # peerDependencies: @angular/core @angular/common @angular/forms (^22.0.0), rxjs (^7.8.0)
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/changelog/0.2.0.md#upgrading-from-01).
 
 ## Entrypoints
 
@@ -27,7 +27,7 @@ Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Softw
 Provide `provideWtForm()` on the host component that declares `<wt-form>`:
 
 - **Automatic full-tree rendering:** `<wt-form [schema]="schema" />` renders every root field, nested `object` group, dynamic `collection` table, and `computed` field via `<wt-node>`.
-- **Custom layout projection:** project `<wt-node path="..." />`, `<wt-field fieldName="..." />`, or `<wt-collection collectionPath="..." />` inside `<wt-form [schema]="schema">...</wt-form>`. The `[field]` input is optional and resolves from the schema automatically when omitted.
+- **Custom layout projection:** project `<wt-node path="..." />`, `<wt-field fieldName="..." />`, or headless `<wt-collection collectionPath="...">` with `<ng-template wtCollectionTemplate ...>` inside `<wt-form [schema]="schema">...</wt-form>`. The `[field]` input on `<wt-node>` and `<wt-field>` is optional and resolves from the schema automatically when omitted.
 - **Per-form DI scoping:** `WtEngineService`, `WtFormService`, and `WtHistoryService` are form-scoped rather than root singletons, so multiple `<wt-form>` components render independently on the same page.
 
 ```typescript
@@ -210,8 +210,52 @@ listeners run.
 - `wt-node`: recursive schema node renderer dispatching by depth `level`, `type` (`object`, `collection`, leaf field), and engine `visibility` rule.
 - `wt-field`: resolves the field control from `WtFieldRegistryService` and wraps it in `<wt-field-shell>`.
 - `wt-field-shell`: shared field presentation wrapper handling labels, required indicators, hints, and validation error alerts.
-- `wt-collection`: dynamic collection table with add, remove, batched clear, and pagination controls.
+- `wt-collection`: headless collection orchestrator projecting a typed `<ng-template wtCollectionTemplate>` context (`rows`, `count`, `order`, `disabled`, `resolveFieldPath`, `append`, `removeByKey`, `moveByKey`, `clear`). Defaults to `order="presentation"`. Ships no table markup or pagination styles.
+- `[wtFocusTarget]`: registers a custom control's primary focusable element with the enclosing `WtFormService`.
 - `[wtVisibility]`: declarative host-binding visibility directive for arbitrary DOM elements.
+
+### Headless collection table example
+
+```html
+<wt-collection collectionPath="items" order="presentation">
+  <ng-template
+    wtCollectionTemplate
+    let-rows
+    let-count="count"
+    let-disabled="disabled"
+    let-resolveFieldPath="resolveFieldPath"
+    let-append="append"
+    let-removeByKey="removeByKey"
+    let-moveByKey="moveByKey"
+    let-clear="clear"
+  >
+    <button type="button" [disabled]="disabled" (click)="append()">Add row</button>
+    <button type="button" [disabled]="disabled || count === 0" (click)="clear()">Clear</button>
+    <table>
+      <tbody>
+        @for (row of rows; track row.key; let pos = $index) {
+          <tr>
+            <td>{{ row.position + 1 }}</td>
+            <td><wt-field [fieldName]="resolveFieldPath(row.key, 'description')" [hideLabel]="true" /></td>
+            <td><wt-field [fieldName]="resolveFieldPath(row.key, 'unitPrice')" [hideLabel]="true" /></td>
+            <td>
+              <button type="button" [disabled]="disabled || pos === 0" (click)="moveByKey(row.key, pos - 1)">Up</button>
+              <button type="button" [disabled]="disabled || pos === count - 1" (click)="moveByKey(row.key, pos + 1)">Down</button>
+              <button type="button" [disabled]="disabled" (click)="removeByKey(row.key)">Remove</button>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </ng-template>
+</wt-collection>
+```
+
+Each row descriptor exposes `key`, concrete sparse `index`, zero-based presentation `position`, and canonical `path`. `moveByKey(rowKey, targetPosition)` always takes a zero-based presentation position, never a concrete sparse index, and delegates range and invalid-key errors directly to Core.
+
+### Validation-to-focus
+
+`WtFormService` stamps `data-wt-path` on rendered field shells and built-in controls and exposes owner-scoped `requestFocus(path)` (returning `'focused' | 'pending' | 'unavailable'`), `cancelFocusRequest()`, `registerFocusTarget(path, element)`, and `registerFieldMount(path)`. Mounted fields without a registered focus target return `'unavailable'`. Custom controls attach `[wtFocusTarget]="fieldName()"` to register their primary focusable element. `WtFocusController` is also exported from `@welltaut/angular/runtime` for headless owners.
 
 ## Styling
 

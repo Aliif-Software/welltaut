@@ -182,10 +182,22 @@
           "label": "Taxable Amount"
         }
       },
+      "taxExempt": {
+        "type": "checkbox",
+        "value": false,
+        "ui": {
+          "label": "Tax Exempt",
+          "hint": "Export or nonprofit exemption (hides tax rate and sets tax to 0)"
+        }
+      },
       "taxRate": {
         "type": "number",
         "value": "0.08",
         "precision": "DECIMAL",
+        "visibility": {
+          "onHide": "preserve",
+          "rule": "taxExempt == false"
+        },
         "validations": [
           {
             "rule": "value >= 0",
@@ -202,7 +214,7 @@
       },
       "taxAmount": {
         "type": "computed",
-        "rule": "ROUND(taxableAmount * taxRate, 2)",
+        "rule": "ROUND(IF(taxExempt == true, 0, taxableAmount * taxRate), 2)",
         "precision": "DECIMAL",
         "ui": {
           "label": "Tax Amount"
@@ -214,6 +226,14 @@
         "precision": "DECIMAL",
         "ui": {
           "label": "Total"
+        }
+      },
+      "notes": {
+        "type": "textarea",
+        "value": "",
+        "ui": {
+          "label": "Notes / Payment Terms",
+          "placeholder": "Net 30, PO reference, or wire instructions..."
         }
       }
     }

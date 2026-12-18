@@ -1,7 +1,16 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnChanges,
+  OnDestroy,
+  OnInit,
+  computed,
+  input,
+} from '@angular/core';
 
 import { WtFieldType } from '../constants';
 import { NgWtField } from '../schema-transform';
+import { WtFormService } from '../services/wt-form.service';
 import { WT_TEXT_RESOLVER } from '../services/wt-text-resolver';
 import { tryInjectOptional } from '../try-inject';
 
@@ -16,7 +25,7 @@ import { tryInjectOptional } from '../try-inject';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="wt-field" [attr.data-level]="level()">
+    <div class="wt-field" [attr.data-level]="level()" [attr.data-wt-path]="fieldName()">
       @if (showHeaderLabel()) {
         @if (hasLabelableControl()) {
           <label [class]="labelClass()" [attr.for]="inputId()">
@@ -49,7 +58,7 @@ import { tryInjectOptional } from '../try-inject';
     </div>
   `,
 })
-export class WtFieldShellComponent {
+export class WtFieldShellComponent implements OnInit, OnChanges, OnDestroy {
   readonly fieldName = input.required<string>();
   readonly field = input.required<NgWtField>();
   readonly inputId = input.required<string>();
@@ -63,6 +72,30 @@ export class WtFieldShellComponent {
   readonly level = input(0);
 
   private readonly textResolver = tryInjectOptional(WT_TEXT_RESOLVER);
+  private readonly formService = tryInjectOptional(WtFormService);
+  private unregisterMount: (() => void) | null = null;
+  private initialized = false;
+
+  ngOnInit(): void {
+    this.initialized = true;
+    this.syncMountRegistration();
+  }
+
+  ngOnChanges(): void {
+    if (this.initialized) this.syncMountRegistration();
+  }
+
+  ngOnDestroy(): void {
+    this.unregisterMount?.();
+    this.unregisterMount = null;
+  }
+
+  private syncMountRegistration(): void {
+    this.unregisterMount?.();
+    this.unregisterMount = null;
+    if (!this.formService) return;
+    this.unregisterMount = this.formService.registerFieldMount(this.fieldName());
+  }
 
   readonly resolvedLabel = computed(
     () => this.textResolver?.label?.(this.fieldName(), this.field()) ?? this.field().ui?.label,

@@ -1,8 +1,8 @@
 # Roadmap
 
-## WellTaut `0.3.0-alpha.1`
+## WellTaut `0.3.0-alpha.2`
 
-The `0.3.0-alpha.1` prerelease adds stable presentation snapshots, moves by key,
+The `0.3.0-alpha.2` prerelease adds stable presentation snapshots, moves by key,
 optional rank expressions, and V2 persistence. Numeric row helpers keep their
 existing order. The [migration notes](./docs/MIGRATION-0.3.md) cover command
 handling, subscriptions, and the reader rollout. Ordering is the baseline for
@@ -16,8 +16,10 @@ This alpha also ships bounded matching, indexed validation scopes, and isolated
 validation previews. The [JSON Schema compiler](./packages/json-schema/README.md)
 checks closed records before import and after calculation.
 [Committed adapter snapshots](./API.md#committed-adapter-snapshots) now drive
-React and Angular. The [migration guide](./docs/MIGRATION-0.3.md) covers all
-six breaking changes in `0.3.0-alpha.1`.
+React and Angular. In `0.3.0-alpha.2`, Angular `<wt-collection>` is headless,
+evaluation issues expose bounded `causePaths`, and both adapters provide the
+owner-scoped validation-to-focus contract. The [migration guide](./docs/MIGRATION-0.3.md)
+covers all seven breaking changes in `0.3.0-alpha.2`.
 
 ## WellTaut `0.2.0`
 

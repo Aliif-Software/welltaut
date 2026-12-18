@@ -16,6 +16,7 @@ export interface WtCheckboxFieldProps {
   onValueChange: (value: boolean) => void;
   onInteract: () => void;
   onBlur?: FocusEventHandler<HTMLInputElement> | undefined;
+  controlRef?: ((element: HTMLElement | null) => void) | undefined;
   rest: InputHTMLAttributes<HTMLInputElement>;
 }
 
@@ -33,6 +34,7 @@ export function WtCheckboxField({
   onValueChange,
   onInteract,
   onBlur,
+  controlRef,
   rest,
 }: WtCheckboxFieldProps) {
   return (
@@ -42,6 +44,7 @@ export function WtCheckboxField({
         style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}
       >
         <input
+          ref={controlRef}
           id={id}
           type="checkbox"
           checked={checked}

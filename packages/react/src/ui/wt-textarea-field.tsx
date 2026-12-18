@@ -20,6 +20,7 @@ export interface WtTextareaFieldProps {
   onValueChange: (value: EngineValue) => void;
   onInteract: () => void;
   onBlur?: FocusEventHandler<HTMLElement> | undefined;
+  controlRef?: ((element: HTMLElement | null) => void) | undefined;
   rest?: Omit<
     TextareaHTMLAttributes<HTMLTextAreaElement>,
     'id' | 'value' | 'onChange' | 'onBlur' | 'rows' | 'disabled' | 'readOnly' | 'required'
@@ -43,6 +44,7 @@ export function WtTextareaField({
   onValueChange,
   onInteract,
   onBlur,
+  controlRef,
   rest,
 }: WtTextareaFieldProps) {
   const { style: restStyle, ...otherRest } = rest ?? {};
@@ -55,6 +57,7 @@ export function WtTextareaField({
         </label>
       ) : null}
       <textarea
+        ref={controlRef}
         id={id}
         value={value === null || value === undefined ? '' : String(value)}
         onChange={(event) => {

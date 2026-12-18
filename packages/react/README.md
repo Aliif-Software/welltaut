@@ -2,7 +2,7 @@
 
 React hooks, form context, pluggable field renderer registry, and headless collection primitives for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0-alpha.1/apps/react/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0-alpha.2/apps/react/invoice-demo)
 
 ## Install the alpha prerelease
 
@@ -11,7 +11,7 @@ pnpm add @welltaut/react@next @welltaut/core@next
 # peerDependencies: react (^18.0.0 || ^19.0.0)
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/changelog/0.2.0.md#upgrading-from-01).
 
 ## Hooks (`useWtEngine`, `useWtField`, `useWtCollection`, `useWtHistory`)
 
@@ -85,6 +85,7 @@ export function PriceCalculator() {
   `wt.engine.moveItemByKey('items', key, 0)`. Track by `row.key`. The
   index in `row.path` and `removeAt(row.index)` stays numeric. Pass
   `positionBindings: true` to `useWtEngine` when rules read `$position`.
+- Built-in `<WtField>` controls stamp `data-wt-path` and register with the enclosing `<WtForm>` focus controller (one `WtFocusController` per engine generation). Call `requestFocus(path)` (returning `'focused' | 'pending' | 'unavailable'`) or `cancelFocusRequest()` from `useWtFormContext()`. Custom renderers receive `registerFocusTarget` in props; mounted fields without a registered focus target return `'unavailable'`. Foreign-engine `<WtField engine={otherEngine} />` instances do not register with an enclosing form. `WtFocusController` is also exported for headless owners.
 - `useWtHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore` with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`, with automatic subscription cleanup under React `<StrictMode>`.
 - `useEngineVersion(engine)`, `getEngineSnapshot(engine)` and
   `subscribeEngine(engine, listener)` observe committed state and schema

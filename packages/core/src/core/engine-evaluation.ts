@@ -1,7 +1,7 @@
-import { EvalPhase } from '../constants';
+import { ErrorCode, EvalPhase } from '../constants';
 import { getTargetedExecutionPlan } from '../graph/dependency-graph';
 import { type ASTNode } from '../parser/ast';
-import { Evaluator, patternCaches } from '../parser/evaluator';
+import { Evaluator, patternCaches, takeFailureOperands } from '../parser/evaluator';
 import { PrecisionPolicy } from '../precision';
 import { DecimalArithmetic, type DecimalOptions, DecimalError } from '../precision/big-decimal';
 import { isDecimalInput } from '../precision/decimal-input';
@@ -83,6 +83,8 @@ export class EngineEvaluation {
   readonly precision: PrecisionResolver;
   private readonly evaluator: Evaluator;
   private decimalEvaluator: Evaluator | null = null;
+  private committedFailureCauses: Map<string, readonly string[]> | undefined;
+  private committedVisibilityFailureCauses: Map<string, readonly string[]> | undefined;
   private readonly evalRuntime: EvalRuntimeContext;
   private readonly resolveVisibilityEvaluator: VisibilityEvaluatorResolver;
   private readonly precisionContext = {
@@ -132,6 +134,145 @@ export class EngineEvaluation {
     this.decimalEvaluator = null;
   }
 
+  clearFailureCauses(): void {
+    this.committedFailureCauses = undefined;
+    this.committedVisibilityFailureCauses = undefined;
+  }
+
+  exportFailureCauses():
+    | {
+        readonly eval?: Map<string, readonly string[]>;
+        readonly visibility?: Map<string, readonly string[]>;
+      }
+    | undefined {
+    if (!this.committedFailureCauses?.size && !this.committedVisibilityFailureCauses?.size) {
+      return undefined;
+    }
+    return {
+      ...(this.committedFailureCauses?.size ? { eval: new Map(this.committedFailureCauses) } : {}),
+      ...(this.committedVisibilityFailureCauses?.size
+        ? { visibility: new Map(this.committedVisibilityFailureCauses) }
+        : {}),
+    };
+  }
+
+  restoreFailureCauses(
+    saved:
+      | {
+          readonly eval?: Map<string, readonly string[]>;
+          readonly visibility?: Map<string, readonly string[]>;
+        }
+      | undefined,
+  ): void {
+    this.committedFailureCauses = saved?.eval ? new Map(saved.eval) : undefined;
+    this.committedVisibilityFailureCauses = saved?.visibility
+      ? new Map(saved.visibility)
+      : undefined;
+  }
+
+  getFailureCauses(path: string, phase?: EvalPhase): readonly string[] | undefined {
+    const isVisibility = phase === EvalPhase.Visibility;
+    if (
+      this.tx.transactionCoordinator.isActive() &&
+      this.tx.frameManager.hasFailureCause(path, isVisibility)
+    ) {
+      return this.tx.frameManager.readFailureCause(path, isVisibility);
+    }
+    const committed = isVisibility
+      ? this.committedVisibilityFailureCauses
+      : this.committedFailureCauses;
+    return committed?.get(path);
+  }
+
+  commitFailureCauses(frame: { readonly importedState: boolean }): void {
+    const evalOverlay = this.tx.frameManager.takeFailureCauseOverlay(false);
+    if (evalOverlay?.size) {
+      for (const [path, causes] of evalOverlay) {
+        if (causes === undefined) this.committedFailureCauses?.delete(path);
+        else (this.committedFailureCauses ??= new Map()).set(path, causes);
+      }
+    }
+    const visibilityOverlay = this.tx.frameManager.takeFailureCauseOverlay(true);
+    if (visibilityOverlay?.size) {
+      for (const [path, causes] of visibilityOverlay) {
+        if (causes === undefined) this.committedVisibilityFailureCauses?.delete(path);
+        else (this.committedVisibilityFailureCauses ??= new Map()).set(path, causes);
+      }
+    }
+    if (this.committedFailureCauses?.size === 0) this.committedFailureCauses = undefined;
+    if (this.committedVisibilityFailureCauses?.size === 0) {
+      this.committedVisibilityFailureCauses = undefined;
+    }
+    if (frame.importedState) {
+      if (this.committedFailureCauses?.size) {
+        for (const path of Array.from(this.committedFailureCauses.keys())) {
+          if (this.tx.blackboard.get(path)?.kind !== 'error') {
+            this.committedFailureCauses.delete(path);
+          }
+        }
+        if (this.committedFailureCauses.size === 0) this.committedFailureCauses = undefined;
+      }
+      if (this.committedVisibilityFailureCauses?.size) {
+        for (const path of Array.from(this.committedVisibilityFailureCauses.keys())) {
+          if (!Object.hasOwn(this.model.schema, path)) {
+            this.committedVisibilityFailureCauses.delete(path);
+          }
+        }
+        if (this.committedVisibilityFailureCauses.size === 0) {
+          this.committedVisibilityFailureCauses = undefined;
+        }
+      }
+    }
+  }
+
+  private resolveFailureCausePaths(
+    rawOperands: readonly string[] | undefined,
+    error: EvalError,
+    bindings: ExpressionBindings,
+  ): readonly string[] | undefined {
+    const candidates =
+      rawOperands ??
+      (error.code === ErrorCode.EvalUndefinedRuntimeValue && error.dependencyPath !== undefined
+        ? [error.dependencyPath]
+        : undefined);
+    if (!candidates || candidates.length === 0) return undefined;
+    const resolved: string[] = [];
+    for (const raw of candidates) {
+      const idx = bindings.names.indexOf(raw);
+      if (idx === -1) return undefined;
+      const target = bindings.paths[idx];
+      if (!target || target.includes(ROW_WILDCARD)) return undefined;
+      if (!resolved.includes(target)) resolved.push(target);
+    }
+    return resolved.length > 0 ? resolved : undefined;
+  }
+
+  private setFailureCause(
+    path: string,
+    causes: readonly string[] | undefined,
+    isVisibility: boolean,
+  ): void {
+    if (this.tx.transactionCoordinator.isActive()) {
+      const committed = isVisibility
+        ? this.committedVisibilityFailureCauses
+        : this.committedFailureCauses;
+      this.tx.frameManager.stageFailureCause(
+        path,
+        causes,
+        isVisibility,
+        committed?.has(path) === true,
+      );
+      return;
+    }
+    if (causes === undefined) {
+      if (isVisibility) this.committedVisibilityFailureCauses?.delete(path);
+      else this.committedFailureCauses?.delete(path);
+      return;
+    }
+    if (isVisibility) (this.committedVisibilityFailureCauses ??= new Map()).set(path, causes);
+    else (this.committedFailureCauses ??= new Map()).set(path, causes);
+  }
+
   createView(
     checkCompiled: () => boolean,
     isFieldVisible: ReadonlyEngineView['isFieldVisible'],
@@ -166,6 +307,8 @@ export class EngineEvaluation {
 
   stagePendingDeletion(path: string): void {
     this.tx.frameManager.stageDeletion(path);
+    this.setFailureCause(path, undefined, false);
+    this.setFailureCause(path, undefined, true);
     this.invalidateTxVisibilityCacheFor(path);
   }
 
@@ -269,6 +412,7 @@ export class EngineEvaluation {
       compiled.rowScope,
       false,
     );
+    const visibilityBindings = compiled.visibilityBindings;
     let error: EvalError | undefined;
     const visible = evaluateFieldVisibility(
       field,
@@ -277,10 +421,16 @@ export class EngineEvaluation {
       context,
       this.resolveVisibilityEvaluator,
       (rawError) => {
+        const operands = takeFailureOperands(rawError);
+        const causes = this.resolveFailureCausePaths(operands, rawError, visibilityBindings);
+        this.setFailureCause(path, causes, true);
         error = this.enrichEvalError(path, rawError, EvalPhase.Visibility);
         this.tx.activeTrace?.visibilityErrors.push(error);
       },
     );
+    if (!error) {
+      this.setFailureCause(path, undefined, true);
+    }
     const result: VisibilityEvaluation = error ? { visible, error } : { visible };
     this.model.visibilityStore.setTxCached(path, result);
     return result;
@@ -387,13 +537,23 @@ export class EngineEvaluation {
       this.precisionContext.itemPrefix = previousPrefix;
     }
 
-    const node: ValueNode = result.ok
-      ? {
-          kind: 'value',
-          value: result.value,
-          ...(result.decimal ? { decimal: result.decimal } : {}),
-        }
-      : { kind: 'error', error: this.enrichEvalError(path, result.error, EvalPhase.Evaluate) };
+    let node: ValueNode;
+    if (result.ok) {
+      this.setFailureCause(path, undefined, false);
+      node = {
+        kind: 'value',
+        value: result.value,
+        ...(result.decimal ? { decimal: result.decimal } : {}),
+      };
+    } else {
+      const operands = takeFailureOperands(result.error);
+      const causes = this.resolveFailureCausePaths(operands, result.error, compiled.ruleBindings);
+      this.setFailureCause(path, causes, false);
+      node = {
+        kind: 'error',
+        error: this.enrichEvalError(path, result.error, EvalPhase.Evaluate),
+      };
+    }
 
     const current = this.readRawNode(path);
     if (nodeEquals(current, node)) {
@@ -413,14 +573,11 @@ export class EngineEvaluation {
     return true;
   }
 
-  private runRecomputePlan(
-    plan: readonly string[],
-    excludePath?: string,
-    dirty?: Set<string>,
-  ): void {
+  private runRecomputePlan(plan: readonly string[], excludePath?: string, hasDirty = false): void {
     const activeTrace = this.tx.activeTrace;
     const compiledFields = this.model.compiledFields;
-    const frame = dirty && this.tx.frameManager.currentFrame();
+    const frameManager = this.tx.frameManager;
+    const frame = hasDirty ? frameManager.currentFrame() : undefined;
     if (activeTrace !== null) {
       for (const path of plan) {
         if (path !== excludePath && compiledFields.get(path)?.ruleAST?.ok) {
@@ -431,27 +588,29 @@ export class EngineEvaluation {
     for (const path of plan) {
       // A possible consumer becomes necessary only after an upstream change.
       // A targeted read may leave other consumers pending for the next flush.
-      if (frame?.conditional?.delete(path)) {
-        dirty?.delete(path);
+      if (hasDirty && frameManager.deleteConditionalPath(path)) {
+        frameManager.deleteDirtyPath(path);
         continue;
       }
       if (compiledFields.get(path)?.visibilityAST?.ok) {
-        this.tx.frameManager.markAffectedVisibility(path);
+        frameManager.markAffectedVisibility(path);
       }
       if (path !== excludePath) {
         let changed = this.recomputeField(path);
         if (frame && this.model.positionBindings && this.model.visibilityStore.isOmitPath(path)) {
-          const prior = frame.masks?.get(path) ?? this.model.visibilityStore.getCommitted(path);
+          const prior =
+            frameManager.readMask(path) ?? this.model.visibilityStore.getCommitted(path);
           const visible = this.evaluateFieldVisibilityLive(path);
-          (frame.masks ??= new Map()).set(path, visible);
+          frameManager.setMask(path, visible);
           changed ||= visible !== prior;
         }
-        if (changed && frame?.conditional?.size) {
-          for (const target of this.model.dependencyGraph.getDependents(path))
-            frame.conditional.delete(target);
+        if (changed && hasDirty && frameManager.hasAnyConditionalPath()) {
+          for (const target of this.model.dependencyGraph.getDependents(path)) {
+            frameManager.deleteConditionalPath(target);
+          }
         }
         // A caught read failure must leave the failed path and its successors pending.
-        dirty?.delete(path);
+        if (hasDirty) frameManager.deleteDirtyPath(path);
       }
     }
   }
@@ -484,23 +643,23 @@ export class EngineEvaluation {
   };
 
   markDirty(paths: Iterable<string>, position = false): void {
-    const frame = this.tx.frameManager.currentFrame();
-    if (!frame) return;
+    const frameManager = this.tx.frameManager;
+    if (!frameManager.currentFrame()) return;
     const graph = this.model.dependencyGraph;
     const pending = Array.from(paths);
     const direct = pending.length;
     for (let i = 0; i < pending.length; i++) {
       const path = pending[i];
       if (path === undefined) continue;
-      if (frame.dirtyPaths.has(path)) {
+      if (frameManager.hasDirtyPath(path)) {
         if (position) {
-          if (i < direct) frame.conditional?.delete(path);
+          if (i < direct) frameManager.deleteConditionalPath(path);
           continue;
         }
-        if (!frame.conditional?.delete(path)) continue;
+        if (!frameManager.deleteConditionalPath(path)) continue;
       }
-      if (position && i >= direct) (frame.conditional ??= new Set()).add(path);
-      frame.dirtyPaths.add(path);
+      if (position && i >= direct) frameManager.addConditionalPath(path);
+      frameManager.addDirtyPath(path);
       for (const target of graph.getDependents(path)) pending.push(target);
     }
   }
@@ -509,17 +668,24 @@ export class EngineEvaluation {
   // edge. Keep the snapshot until a full read or commit. Targeted reads
   // advance only the entries they observe.
   captureCollectionPrecision(mayEnableDecimal = false): Map<string, boolean> | undefined {
-    const frame = this.tx.frameManager.currentFrame();
-    if (!frame || (!mayEnableDecimal && !this.hasDecimalEvaluator)) return;
-    return (frame.indexedPrecision ??= this.precision.captureIndexedPrecision(this.observers));
+    const frameManager = this.tx.frameManager;
+    if (!frameManager.currentFrame() || (!mayEnableDecimal && !this.hasDecimalEvaluator)) return;
+    const existing = frameManager.getIndexedPrecision();
+    if (existing) return existing;
+    const captured = this.precision.captureIndexedPrecision(this.observers);
+    frameManager.setIndexedPrecision(captured);
+    return captured;
   }
 
   flushDirty(target?: string): void {
-    const frame = this.tx.frameManager.currentFrame();
-    const previous = frame?.indexedPrecision;
-    if (frame && previous) {
-      const changed = this.precision.collectChanges(previous, target);
-      if (target === undefined) frame.indexedPrecision = undefined;
+    const frameManager = this.tx.frameManager;
+    if (!frameManager.currentFrame()) return;
+    const previous = frameManager.getIndexedPrecision();
+    if (previous) {
+      const changed = this.precision.collectChanges(previous, target, (path, before) =>
+        frameManager.recordIndexedPrecisionWrite(previous, path, before),
+      );
+      if (target === undefined) frameManager.setIndexedPrecision(undefined);
       if (changed.length > 0) {
         if (!this.tx.inPreview && this.observers.size) {
           const plan = this.model.dependencyGraph.getExecutionPlan(changed);
@@ -528,7 +694,7 @@ export class EngineEvaluation {
         for (const path of changed) this.markDirty(this.model.dependencyGraph.getDependents(path));
       }
     }
-    const dirty = frame?.dirtyPaths;
+    const dirty = frameManager.getDirtyPaths();
     if (dirty === undefined || dirty.size === 0) return;
     if (typeof target === 'string' && dirty.has(target) === false) return;
     const graph = this.model.dependencyGraph;
@@ -538,7 +704,7 @@ export class EngineEvaluation {
         : target === undefined
           ? graph.getExecutionPlan([...dirty]).filter((path) => dirty.has(path))
           : getTargetedExecutionPlan(graph, target, dirty);
-    this.runRecomputePlan(plan, undefined, dirty);
+    this.runRecomputePlan(plan, undefined, true);
   }
 
   markCollectionDependentsDirty(collectionPath: string, touchedPaths?: readonly string[]): void {

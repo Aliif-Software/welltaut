@@ -17,6 +17,7 @@ import {
   type ActionCommand,
   type AuthoringSchema,
   type SchemaLintIssue,
+  type ValidationIssue,
   type WtSchema,
 } from '@welltaut/core';
 import {
@@ -25,6 +26,7 @@ import {
   type JsonSchemaIssue,
 } from '@welltaut/json-schema';
 
+import { focusIssueTarget } from '../../../../../shared/issue-focus';
 import {
   InputTab,
   OutputTab,
@@ -544,6 +546,7 @@ function triggerJsonDownload(filename: string, payload: SharePayload): void {
                 [stressTest]="activePreset().stressTest"
                 (stagedCommandsChange)="stagedCommands.set($event)"
                 (runStressTest)="runStressTest()"
+                (focusIssue)="focusIssue($event)"
                 (committed)="dataDirtyFromForm.set(true)"
               />
             }
@@ -751,6 +754,15 @@ export class PlaygroundComponent implements OnDestroy {
   onInspectField(path: string): void {
     this.selectedInspectPath.set(path);
     this.outputTab.set(OutputTab.Inspect);
+  }
+
+  focusIssue(issue: ValidationIssue): void {
+    const result = focusIssueTarget(issue, (candidate) =>
+      this.engineService.requestFocus(candidate),
+    );
+    if (result.outcome === 'pending' || result.outcome === 'focused') {
+      this.outputTab.set(OutputTab.Form);
+    }
   }
 
   runStressTest(): void {

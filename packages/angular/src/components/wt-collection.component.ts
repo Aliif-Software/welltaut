@@ -1,318 +1,152 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
-  Component,
   ChangeDetectionStrategy,
+  Component,
+  Directive,
+  TemplateRef,
   computed,
-  forwardRef,
+  contentChild,
   inject,
   input,
-  signal,
 } from '@angular/core';
+import type { EngineValue } from '@welltaut/core';
 
-import { WtFieldType } from '../constants';
-import { NgWtField, NgWtSchema } from '../schema-transform';
-import { WtEngineService } from '../services/wt-engine.service';
-import { WtFormService, WtSignalForm } from '../services/wt-form.service';
-import { WtFieldComponent } from './wt-field.component';
-import { WtNodeComponent } from './wt-node.component';
+import {
+  WtEngineService,
+  type WtCollectionOrder,
+  type WtCollectionRow,
+} from '../services/wt-engine.service';
+import { WtFormService } from '../services/wt-form.service';
 
-interface CollectionItem {
-  engineIndex: number;
-  key: string;
+export type { WtCollectionOrder, WtCollectionRow } from '../services/wt-engine.service';
+
+/**
+ * Typed context exposed to `<ng-template wtCollectionTemplate>` inside `<wt-collection>`.
+ *
+ * Rows follow `order` (`'presentation'` by default, or `'numeric'` for sparse slot order).
+ * `moveByKey(rowKey, targetPosition)` always expects a zero-based rank in the current presentation
+ * order, never a concrete sparse index.
+ */
+export interface WtCollectionTemplateContext {
+  readonly $implicit: readonly WtCollectionRow[];
+  readonly rows: readonly WtCollectionRow[];
+  readonly count: number;
+  readonly order: WtCollectionOrder;
+  readonly disabled: boolean;
+  readonly resolveFieldPath: (rowKey: string, fieldName: string) => string;
+  readonly append: (initial?: Record<string, EngineValue>) => void;
+  readonly removeByKey: (rowKey: string) => void;
+  readonly moveByKey: (rowKey: string, targetPosition: number) => void;
+  readonly clear: () => void;
 }
 
+/**
+ * Marks the consumer-provided row template for a headless `<wt-collection>` host and narrows the
+ * template context under strict Angular template type checking.
+ */
+@Directive({
+  selector: 'ng-template[wtCollectionTemplate]',
+  standalone: true,
+})
+export class WtCollectionTemplateDirective {
+  static ngTemplateContextGuard(
+    _directive: WtCollectionTemplateDirective,
+    _context: unknown,
+  ): _context is WtCollectionTemplateContext {
+    return true;
+  }
+}
+
+/**
+ * Headless collection orchestrator for `@welltaut/angular`.
+ *
+ * Exposes core transactional row descriptors, sparse-index-safe path resolution, and atomic
+ * `append`, `removeByKey`, `moveByKey`, and `clear` helpers to a consumer-provided `<ng-template
+ * wtCollectionTemplate>` without imposing table markup or pagination styles.
+ */
 @Component({
   selector: 'wt-collection',
   standalone: true,
-  imports: [WtFieldComponent, forwardRef(() => WtNodeComponent)],
+  imports: [NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (resolvedField()) {
-      <div>
-        <div class="wt-collection-header">
-          <ng-content select="[slot='title']"></ng-content>
-          <div class="wt-collection-actions">
-            <button
-              type="button"
-              data-wt-action="add-item"
-              [disabled]="mutationDisabled()"
-              (click)="addItem()"
-              class="wt-btn-add"
-            >
-              + Add
-            </button>
-            @if (items().length > 0) {
-              <button
-                type="button"
-                data-wt-action="clear-items"
-                [disabled]="mutationDisabled()"
-                (click)="clearAll()"
-                class="wt-btn-clear"
-              >
-                Clear all
-              </button>
-            }
-          </div>
-        </div>
-
-        @if (items().length > 0) {
-          <div class="wt-collection-table-wrap">
-            <table class="wt-collection-table">
-              <thead class="wt-collection-thead">
-                <tr class="wt-collection-head-row">
-                  <th class="wt-collection-th-narrow"></th>
-                  @for (key of itemFieldKeys(); track key) {
-                    <th class="wt-collection-th">
-                      {{ getItemField(key)?.ui?.label || key }}
-                    </th>
-                  }
-                  <th class="wt-collection-th-narrow"></th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (item of paginatedItems(); track item.key) {
-                  <tr class="wt-collection-row">
-                    <td class="wt-collection-index">
-                      {{ currentPage() * pageSize + $index + 1 }}
-                    </td>
-                    @for (key of itemFieldKeys(); track key) {
-                      <td class="wt-collection-cell">
-                        @if (isNestedItemField(key)) {
-                          <wt-node
-                            [path]="getRowFieldPath(item.key, key)"
-                            [field]="getItemField(key)"
-                            [hideLabel]="true"
-                          />
-                        } @else {
-                          <wt-field
-                            [fieldName]="getRowFieldPath(item.key, key)"
-                            [hideLabel]="true"
-                          />
-                        }
-                      </td>
-                    }
-                    <td class="wt-collection-remove-cell">
-                      <button
-                        type="button"
-                        data-wt-action="remove-item"
-                        [disabled]="mutationDisabled()"
-                        (click)="removeByKey(item.key)"
-                        class="wt-collection-remove"
-                        title="Remove"
-                      >
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          width="14"
-                          height="14"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          stroke-width="2"
-                        >
-                          <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                          />
-                        </svg>
-                      </button>
-                    </td>
-                  </tr>
-                }
-              </tbody>
-              <tfoot>
-                <tr class="wt-collection-tfoot-row">
-                  <td [attr.colspan]="itemFieldKeys().length + 2" class="wt-collection-tfoot-cell">
-                    <div class="wt-collection-pagination">
-                      <span class="wt-collection-page-info">
-                        {{ startIndex() + 1 }}–{{ endIndex() }} of {{ items().length }} row{{
-                          items().length === 1 ? '' : 's'
-                        }}
-                      </span>
-                      @if (totalPages() > 1) {
-                        <div class="wt-collection-pager">
-                          <button
-                            type="button"
-                            data-wt-action="prev-page"
-                            (click)="prevPage()"
-                            [disabled]="currentPage() === 0"
-                            class="wt-page-btn"
-                          >
-                            Prev
-                          </button>
-                          <span class="wt-collection-page-label"
-                            >{{ currentPage() + 1 }} / {{ totalPages() }}</span
-                          >
-                          <button
-                            type="button"
-                            data-wt-action="next-page"
-                            (click)="nextPage()"
-                            [disabled]="currentPage() >= totalPages() - 1"
-                            class="wt-page-btn"
-                          >
-                            Next
-                          </button>
-                        </div>
-                      }
-                    </div>
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        } @else {
-          <div class="wt-collection-empty">
-            <p class="wt-collection-empty-text">No items added yet</p>
-            <button
-              type="button"
-              data-wt-action="add-first-item"
-              [disabled]="mutationDisabled()"
-              (click)="addItem()"
-              class="wt-btn-add-first"
-            >
-              Add your first item
-            </button>
-          </div>
-        }
-      </div>
+    @if (templateRef(); as tpl) {
+      <ng-container *ngTemplateOutlet="tpl; context: context()" />
     }
   `,
 })
 export class WtCollectionComponent {
-  readonly field = input<NgWtField | undefined>(undefined);
+  /** Canonical collection root path, for example `"items"` or `"groups[0].items"`. */
   readonly collectionPath = input.required<string>();
-  readonly form = input<WtSignalForm | undefined>(undefined);
+  /** Row order projected into `rows`. Defaults to `'presentation'` so moves reorder visibly. */
+  readonly order = input<WtCollectionOrder>('presentation');
+
+  readonly templateRef = contentChild<
+    WtCollectionTemplateDirective,
+    TemplateRef<WtCollectionTemplateContext>
+  >(WtCollectionTemplateDirective, {
+    read: TemplateRef,
+    descendants: false,
+  });
 
   private readonly engineService = inject(WtEngineService);
   private readonly formService = inject(WtFormService);
 
-  readonly mutationDisabled = computed(
+  readonly mutationDisabled = computed<boolean>(
     () => this.formService.isDisabled() || this.formService.isReadonly(),
   );
 
-  readonly pageSize = 5;
-  private readonly requestedPage = signal(0);
-
-  /** Explicit input wins; otherwise resolve the collection from the authoring schema. */
-  readonly resolvedField = computed(() => {
-    this.formService.schemaVersion();
-    return this.field() ?? this.formService.resolveField(this.collectionPath());
-  });
-
-  readonly items = computed<CollectionItem[]>(() => {
-    const path = this.collectionPath();
-    this.engineService.version();
-    const rows = this.engineService.getEngine()?.getCollectionRows(path);
-    if (rows) {
-      return rows.map((row) => ({ engineIndex: row.index, key: row.key }));
-    }
-    return this.engineService
-      .collectionIndices(path)
-      .slice()
-      .sort((a, b) => a - b)
-      .map((engineIndex) => ({
-        engineIndex,
-        key: this.engineService.rowKeyAt(path, engineIndex) ?? `${path}#${engineIndex}`,
-      }));
-  });
-
-  readonly totalPages = computed(() => Math.ceil(this.items().length / this.pageSize));
-
-  /** Clamped current page derived reactively so undo/redo or importState never leaves an empty page. */
-  readonly currentPage = computed(() => {
-    const maxPage = Math.max(0, this.totalPages() - 1);
-    return Math.max(0, Math.min(this.requestedPage(), maxPage));
-  });
-
-  readonly startIndex = computed(() => this.currentPage() * this.pageSize);
-  readonly endIndex = computed(() =>
-    Math.min(this.startIndex() + this.pageSize, this.items().length),
+  readonly rows = computed<readonly WtCollectionRow[]>(() =>
+    this.engineService.collectionRows(this.collectionPath(), this.order())(),
   );
 
-  readonly paginatedItems = computed<CollectionItem[]>(() => {
-    const all = this.items();
-    const start = this.startIndex();
-    const end = this.endIndex();
-    return all.slice(start, end);
-  });
+  readonly count = computed<number>(() => this.rows().length);
 
-  readonly itemFieldKeys = computed<string[]>(() => {
-    const schema = this.resolveItemSchema();
-    if (schema) {
-      return Object.keys(schema.fields ?? {});
-    }
-    return [];
-  });
+  /** Build canonical item field path from a live row key, or `''` if the key was removed. */
+  readonly resolveFieldPath = (rowKey: string, fieldName: string): string =>
+    this.engineService.fieldPathForRowKey(this.collectionPath(), rowKey, fieldName);
 
-  private resolveItemSchema(): NgWtSchema | undefined {
-    const direct = this.resolvedField()?.collection?.itemSchema;
-    if (direct && typeof direct === 'object') return direct;
-    const resolved = this.formService.resolveField(this.collectionPath())?.collection?.itemSchema;
-    return resolved && typeof resolved === 'object' ? resolved : undefined;
-  }
-
-  isNestedItemField(key: string): boolean {
-    const field = this.getItemField(key);
-    return Boolean(
-      field &&
-      (field.type === WtFieldType.Object ||
-        field.fields ||
-        field.type === WtFieldType.Collection ||
-        field.collection),
-    );
-  }
-
-  addItem(): void {
+  /** Append a new row with optional initial field values (no-op when readonly or disabled). */
+  readonly append = (initial?: Record<string, EngineValue>): void => {
     if (this.mutationDisabled()) return;
-    this.engineService.appendItem(this.collectionPath());
-  }
+    this.engineService.appendItem(this.collectionPath(), initial);
+  };
 
-  removeItem(index: number): void {
-    if (this.mutationDisabled()) return;
-    this.engineService.removeItem(this.collectionPath(), index);
-    this.clampCurrentPage();
-  }
-
-  removeByKey(rowKey: string): void {
+  /** Remove the row identified by `rowKey` (no-op when missing, readonly, or disabled). */
+  readonly removeByKey = (rowKey: string): void => {
     if (this.mutationDisabled()) return;
     this.engineService.removeByKey(this.collectionPath(), rowKey);
-    this.clampCurrentPage();
-  }
+  };
 
-  clearAll(): void {
+  /**
+   * Move `rowKey` to a zero-based `targetPosition` in the current presentation order while
+   * preserving its key and concrete sparse index. Delegates range and invalid-key validation
+   * directly to Core `moveItemByKey`.
+   */
+  readonly moveByKey = (rowKey: string, targetPosition: number): void => {
+    if (this.mutationDisabled()) return;
+    this.engineService.moveItemByKey(this.collectionPath(), rowKey, targetPosition);
+  };
+
+  /** Remove all live rows in one atomic transaction (no-op when readonly or disabled). */
+  readonly clear = (): void => {
     if (this.mutationDisabled()) return;
     this.engineService.clearCollection(this.collectionPath());
-    this.clampCurrentPage();
-  }
+  };
 
-  private clampCurrentPage(): void {
-    const maxPage = Math.max(0, this.totalPages() - 1);
-    if (this.requestedPage() > maxPage) {
-      this.requestedPage.set(maxPage);
-    }
-  }
-
-  prevPage(): void {
-    this.requestedPage.set(Math.max(0, this.currentPage() - 1));
-  }
-
-  nextPage(): void {
-    this.requestedPage.set(Math.min(Math.max(0, this.totalPages() - 1), this.currentPage() + 1));
-  }
-
-  getItemField(key: string): NgWtField | undefined {
-    const schema = this.resolveItemSchema();
-    if (schema) {
-      return schema.fields[key];
-    }
-    return undefined;
-  }
-
-  getItemFieldPath(index: number, key: string): string {
-    return `${this.collectionPath()}[${index}].${key}`;
-  }
-
-  /** Field path for a stable row key. Returns '' once the row key has been deleted. */
-  getRowFieldPath(rowKey: string, key: string): string {
-    return this.engineService.fieldPathForRowKey(this.collectionPath(), rowKey, key);
-  }
+  readonly context = computed<WtCollectionTemplateContext>(() => {
+    const rows = this.rows();
+    return Object.freeze({
+      $implicit: rows,
+      rows,
+      count: rows.length,
+      order: this.order(),
+      disabled: this.mutationDisabled(),
+      resolveFieldPath: this.resolveFieldPath,
+      append: this.append,
+      removeByKey: this.removeByKey,
+      moveByKey: this.moveByKey,
+      clear: this.clear,
+    });
+  });
 }

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Releases
 
+- [0.3.0-alpha.2](docs/changelog/0.3.0-alpha.2.md) (2026-12-19). Headless Angular `<wt-collection>`, bounded evaluation `causePaths`, linear nested savepoints, committed-only `lookupAdapterField`, owner-scoped validation-to-focus contract in React and Angular, and demo/playground migrations.
 - [0.3.0-alpha.1](docs/changelog/0.3.0-alpha.1.md) (2026-12-18). Transactional row ordering, V2 snapshots, structured data, bounded `MATCH`, scoped and staged validation, `@welltaut/json-schema`, unified adapter snapshots and field-specific metadata notifications.
 - [0.2.0](docs/changelog/0.2.0.md) (2026-12-17). Exact Decimal strings, scenario previews, faster collection updates and a guide to upgrading from 0.1.
 - [0.2.0-rc.2](docs/changelog/0.2.0-rc.2.md) (2026-12-17). Faster Decimal collection updates, nested imports, and high-index removal.

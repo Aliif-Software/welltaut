@@ -2,7 +2,13 @@ export { WtFormComponent, type WtRootNodeEntry } from './wt-form.component';
 export { WtFieldComponent } from './wt-field.component';
 export { WtFieldShellComponent } from './wt-field-shell.component';
 export { WtNodeComponent, type WtChildNodeEntry } from './wt-node.component';
-export { WtCollectionComponent } from './wt-collection.component';
+export {
+  WtCollectionComponent,
+  WtCollectionTemplateDirective,
+  type WtCollectionOrder,
+  type WtCollectionRow,
+  type WtCollectionTemplateContext,
+} from './wt-collection.component';
 
 export { WtControlBase } from './wt-control-base';
 export { WtTextControlComponent } from './wt-text-control.component';

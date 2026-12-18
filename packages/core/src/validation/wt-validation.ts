@@ -5,7 +5,13 @@ import {
   SUBSCRIBE_DRAFTS,
   SUBSCRIBE_RESET,
 } from '../adapter-internal';
-import { ErrorCode, FieldMetadataKey, ValidationRuleName } from '../constants';
+import {
+  CausePathLimit,
+  ErrorCode,
+  EvalPhase,
+  FieldMetadataKey,
+  ValidationRuleName,
+} from '../constants';
 import type { WtEngine } from '../core/engine';
 import {
   type EngineInternalHost,
@@ -188,7 +194,11 @@ export type ValidationIssue = ValidationIssueLocation &
         readonly kind: 'incomplete' | 'invalid' | 'unavailable';
         readonly messages: readonly ValidationMessage[];
       }
-    | { readonly kind: 'evaluation'; readonly error: Readonly<EvalError> }
+    | {
+        readonly kind: 'evaluation';
+        readonly error: Readonly<EvalError>;
+        readonly causePaths?: readonly string[];
+      }
   );
 
 export interface AsyncValidationSource {
@@ -198,6 +208,154 @@ export interface AsyncValidationSource {
   cancelAllPending?(): void;
   destroy?(): void;
   invalidateForChangeSet?(changeSet: ChangeSet): void;
+}
+
+function compareUtf16(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+class CausePathResolver {
+  private readonly cache = new Map<string, readonly string[] | null>();
+  private totalVisits = 0;
+
+  constructor(private readonly host: EngineInternalHost) {}
+
+  resolve(path: string, error: Readonly<EvalError>): readonly string[] | undefined {
+    const schema = this.host.getReadonlySchema();
+    const isVisibility = error.phase === EvalPhase.Visibility;
+    const rootKey = isVisibility ? `\0vis:${path}` : path;
+    const cached = this.cache.get(rootKey);
+    if (cached !== undefined) return cached ?? undefined;
+    const state = {
+      visits: 0,
+      cycleHit: false,
+      issueExhausted: false,
+      active: new Set<string>(),
+      causes: new Set<string>(),
+    };
+    const ok = this.visit(path, error, schema, isVisibility, state);
+    const result =
+      ok && state.causes.size > 0 && state.causes.size <= CausePathLimit.MaxCausesPerIssue
+        ? Object.freeze(Array.from(state.causes).sort(compareUtf16))
+        : null;
+    if (!state.cycleHit && !state.issueExhausted) this.cache.set(rootKey, result);
+    return result ?? undefined;
+  }
+
+  private visit(
+    path: string,
+    error: Readonly<EvalError> | undefined,
+    schema: Readonly<WtSchema>,
+    isVisibility: boolean,
+    state: {
+      visits: number;
+      cycleHit: boolean;
+      issueExhausted: boolean;
+      active: Set<string>;
+      causes: Set<string>;
+    },
+  ): boolean {
+    const visitKey = isVisibility ? `\0vis:${path}` : path;
+    if (state.active.has(visitKey)) {
+      state.cycleHit = true;
+      return false;
+    }
+    const cached = this.cache.get(visitKey);
+    if (cached !== undefined) {
+      if (cached === null) return false;
+      for (const cause of cached) {
+        state.causes.add(cause);
+        if (state.causes.size > CausePathLimit.MaxCausesPerIssue) return false;
+      }
+      return true;
+    }
+    if (state.visits >= CausePathLimit.MaxVisitedNodesPerIssue) {
+      state.issueExhausted = true;
+      return false;
+    }
+    if (this.totalVisits >= CausePathLimit.MaxVisitedNodesPerStatus) {
+      return false;
+    }
+    state.visits += 1;
+    this.totalVisits += 1;
+    state.active.add(visitKey);
+    try {
+      const direct = this.host.getFailureCauses?.(path, error?.phase);
+      const candidates =
+        direct ??
+        (error?.dependencyPath !== undefined &&
+        Object.hasOwn(schema, error.dependencyPath) &&
+        error.dependencyPath !== path &&
+        ((error.code === ErrorCode.EvalUndefinedRuntimeValue &&
+          !schema[error.dependencyPath]?.rule) ||
+          (schema[error.dependencyPath]?.rule !== undefined &&
+            this.host.getRawBlackboardNode(error.dependencyPath)?.kind === 'error'))
+          ? [error.dependencyPath]
+          : undefined);
+      if (!candidates || candidates.length === 0) {
+        this.cache.set(visitKey, null);
+        return false;
+      }
+      const localCauses = new Set<string>();
+      for (const candidate of candidates) {
+        if (!Object.hasOwn(schema, candidate)) {
+          this.cache.set(visitKey, null);
+          return false;
+        }
+        const field = schema[candidate];
+        if (!field) {
+          this.cache.set(visitKey, null);
+          return false;
+        }
+        if (field.rule === undefined && !field.group && !field.collection) {
+          localCauses.add(candidate);
+          if (localCauses.size > CausePathLimit.MaxCausesPerIssue) {
+            this.cache.set(visitKey, null);
+            return false;
+          }
+          continue;
+        }
+        if (field.rule !== undefined) {
+          const upstream = this.host.getRawBlackboardNode(candidate);
+          if (upstream?.kind !== 'error') {
+            this.cache.set(visitKey, null);
+            return false;
+          }
+          const nested = {
+            visits: state.visits,
+            cycleHit: false,
+            issueExhausted: false,
+            active: state.active,
+            causes: localCauses,
+          };
+          const ok = this.visit(candidate, upstream.error, schema, false, nested);
+          state.visits = nested.visits;
+          if (nested.cycleHit) state.cycleHit = true;
+          if (nested.issueExhausted) state.issueExhausted = true;
+          if (!ok || localCauses.size > CausePathLimit.MaxCausesPerIssue) {
+            if (!nested.cycleHit && !nested.issueExhausted) this.cache.set(visitKey, null);
+            return false;
+          }
+          continue;
+        }
+        this.cache.set(visitKey, null);
+        return false;
+      }
+      if (localCauses.size === 0 || localCauses.size > CausePathLimit.MaxCausesPerIssue) {
+        this.cache.set(visitKey, null);
+        return false;
+      }
+      const frozen = Object.freeze(Array.from(localCauses).sort(compareUtf16));
+      if (!state.cycleHit && !state.issueExhausted) this.cache.set(visitKey, frozen);
+      for (const cause of frozen) {
+        state.causes.add(cause);
+        if (state.causes.size > CausePathLimit.MaxCausesPerIssue) return false;
+      }
+      return true;
+    } finally {
+      state.active.delete(visitKey);
+    }
+  }
 }
 
 const MAX_EMAIL_LENGTH = 254;
@@ -326,6 +484,36 @@ function validationResultEqual(
   );
 }
 
+const ABSENT_DRAFT = Symbol();
+type DraftUndoEntry = FieldDraft | undefined | typeof ABSENT_DRAFT;
+
+interface PendingValidationState {
+  status: boolean;
+  results: boolean;
+  allPaths: boolean;
+  paths: Set<string>;
+}
+
+interface ValidationSavepoint {
+  readonly hasPendingValidationChange: boolean;
+  readonly stagedAsyncMark: number;
+  readonly hadStagedDrafts: boolean;
+  draftsUndo?: Map<string, DraftUndoEntry>;
+  dirtyUndo?: Map<string, boolean>;
+  candidateUndo?: Map<string, boolean>;
+  pendingValidationReset?: { readonly previous: PendingValidationState | undefined };
+  pendingValidationPrevStatus?: boolean;
+  pendingValidationPrevResults?: boolean;
+  pendingValidationPrevAllPaths?: boolean;
+  pendingValidationPathsUndo?: Map<string, boolean>;
+}
+
+function mergeFirstTouch<K, V>(target: Map<K, V>, source: Map<K, V>): void {
+  for (const [key, value] of source) {
+    if (!target.has(key)) target.set(key, value);
+  }
+}
+
 /**
  * Composed validation runtime that attaches to any `WtEngine` via its internal lifecycle seam.
  * Evaluates synchronous validation rules, merges async validation results, and exposes cached
@@ -342,13 +530,8 @@ export class WtValidation {
   private stagedDrafts: Map<string, FieldDraft | undefined> | undefined;
   private readonly stagedAsync: { commit: () => void; discard: (() => void) | undefined }[] = [];
   private applyingAsync = false;
-  private pendingValidation:
-    | {
-        status: boolean;
-        results: boolean;
-        paths: Set<string> | undefined;
-      }
-    | undefined;
+  private pendingValidation: PendingValidationState | undefined;
+  private readonly nestedSavepoints: ValidationSavepoint[] = [];
   private readonly draftListeners = new Set<(change: FieldDraftChange) => void>();
   private readonly editResetListeners = new Map<string, Set<() => void>>();
   private readonly statusListeners = new Set<() => void>();
@@ -405,9 +588,9 @@ export class WtValidation {
         const hasRules = this.validationRules.has(path);
         // Keep committed results until the frame is accepted. A rollback can
         // rebuild rule membership without losing unaffected cached values.
-        this.pendingCandidatePaths.add(path);
+        this.addPendingCandidate(path);
         if (hadRules || hasRules) {
-          this.pendingDirtyPaths.add(path);
+          this.addPendingDirty(path);
           this.hasPendingValidationChange = true;
         }
       },
@@ -422,42 +605,52 @@ export class WtValidation {
         )) {
           const field = schema[path];
           if (field && this.updateValidationDependenciesForField(path, field, schema, rules)) {
-            this.pendingDirtyPaths.add(path);
+            this.addPendingDirty(path);
           }
         }
       },
       getValidationIndexedDependencies: () => this.indexed.pending,
-      captureNestedRollback: () => {
-        // Restoring the inner schema rebuilds the indexes. Keep the outer batch's queued work.
-        const changed = this.hasPendingValidationChange;
-        const dirty = [...this.pendingDirtyPaths];
-        const candidates = [...this.pendingCandidatePaths];
-        const drafts = this.stagedDrafts && new Map(this.stagedDrafts);
-        const mark = this.stagedAsync.length;
-        const pending = this.pendingValidation;
-        const validation = pending && {
-          ...pending,
-          paths: pending.paths && new Set(pending.paths),
+      beginNestedTransaction: () => {
+        const frame: ValidationSavepoint = {
+          hasPendingValidationChange: this.hasPendingValidationChange,
+          stagedAsyncMark: this.stagedAsync.length,
+          hadStagedDrafts: this.stagedDrafts !== undefined,
         };
-        return () => {
-          this.stagedDrafts = drafts;
-          this.discardAsync(mark);
-          this.pendingValidation = validation;
-          this.hasPendingValidationChange = changed;
-          this.pendingDirtyPaths.clear();
-          this.pendingCandidatePaths.clear();
-          for (const path of dirty) this.pendingDirtyPaths.add(path);
-          for (const path of candidates) this.pendingCandidatePaths.add(path);
+        this.nestedSavepoints.push(frame);
+        return {
+          commit: () => {
+            if (
+              this.disposed ||
+              this.nestedSavepoints[this.nestedSavepoints.length - 1] !== frame
+            ) {
+              return;
+            }
+            this.nestedSavepoints.pop();
+            const parent = this.nestedSavepoints[this.nestedSavepoints.length - 1];
+            if (parent) this.mergeValidationSavepoint(parent, frame);
+          },
+          rollback: () => {
+            if (
+              this.disposed ||
+              this.nestedSavepoints[this.nestedSavepoints.length - 1] !== frame
+            ) {
+              return;
+            }
+            this.nestedSavepoints.pop();
+            this.rollbackValidationSavepoint(frame);
+          },
         };
       },
       onPrecisionChanged: (paths) => {
         for (const path of paths) {
           if (!path.includes(ROW_WILDCARD)) {
-            this.collectAffectedValidationPaths(path, this.pendingDirtyPaths);
+            this.collectAffectedValidationPaths(path, this.pendingDirtyPaths, (target) =>
+              this.addPendingDirty(target),
+            );
             continue;
           }
           for (const target of this.validationWildcardReverseDeps.get(path) ?? [])
-            this.pendingDirtyPaths.add(target);
+            this.addPendingDirty(target);
         }
       },
       onFieldRemoved: (path) => {
@@ -467,17 +660,20 @@ export class WtValidation {
         this.validationRules.delete(path);
         this.unregisterValidationDependencies(path);
         this.impureValidationPaths.delete(path);
-        if (hadRules || this.fieldSliceCache.has(path)) this.pendingDirtyPaths.add(path);
-        this.pendingCandidatePaths.delete(path);
+        if (hadRules || this.fieldSliceCache.has(path)) this.addPendingDirty(path);
+        this.deletePendingCandidate(path);
         if (hadRules) {
           this.hasPendingValidationChange = true;
         }
       },
       onSchemaRestored: (schema, rollback) => {
         this.initializeValidationRules(schema, rollback === true);
-        this.hasPendingValidationChange = false;
+        if (rollback !== true) {
+          this.hasPendingValidationChange = false;
+        }
       },
       onRollback: () => {
+        this.nestedSavepoints.length = 0;
         this.stagedDrafts = undefined;
         this.discardAsync();
         this.pendingValidation = undefined;
@@ -883,8 +1079,18 @@ export class WtValidation {
       if (result.errors.length)
         appendIssues(issues, this.issueLocation(result.path), result.errors);
     }
-    for (const [path, error] of Object.entries(summary.evaluationErrors)) {
-      issues.push(Object.freeze({ ...this.issueLocation(path), kind: 'evaluation', error }));
+    const evaluationEntries = Object.entries(summary.evaluationErrors);
+    const causeResolver = evaluationEntries.length > 0 ? new CausePathResolver(this.host) : null;
+    for (const [path, error] of evaluationEntries) {
+      const causePaths = causeResolver?.resolve(path, error);
+      issues.push(
+        Object.freeze({
+          ...this.issueLocation(path),
+          kind: 'evaluation',
+          error,
+          ...(causePaths ? { causePaths } : {}),
+        }),
+      );
     }
     for (const path of pendingPaths) {
       issues.push(Object.freeze({ ...this.issueLocation(path), kind: 'pending' }));
@@ -998,6 +1204,7 @@ export class WtValidation {
     const live = !this.disposed && this.engine.isCompiled();
     let ready = live;
     let valid = true;
+    let causeResolver: CausePathResolver | null = null;
     for (const { path, field, rowKey } of live ? declarations : []) {
       const location = rowKey === undefined ? this.issueLocation(path) : { path, rowKey };
       const visible = field && this.engine.isFieldVisible(path);
@@ -1036,7 +1243,16 @@ export class WtValidation {
       if (error) {
         const frozen = freezeEvalError(error);
         setOwnProperty(evaluationErrors, path, frozen);
-        issues.push(Object.freeze({ ...location, kind: 'evaluation', error: frozen }));
+        causeResolver ??= new CausePathResolver(this.host);
+        const causePaths = causeResolver.resolve(path, frozen);
+        issues.push(
+          Object.freeze({
+            ...location,
+            kind: 'evaluation',
+            error: frozen,
+            ...(causePaths ? { causePaths } : {}),
+          }),
+        );
         ready = false;
       }
       if (pending) {
@@ -1201,7 +1417,7 @@ export class WtValidation {
         ...(draft.code === undefined ? {} : { code: draft.code }),
       });
     if (this.engine.isInTransaction()) {
-      (this.stagedDrafts ??= new Map()).set(path, next);
+      this.stageDraft(path, next);
       return;
     }
     const changed = this.applyDraft(path, next);
@@ -1310,15 +1526,7 @@ export class WtValidation {
   ): void {
     if (this.suppressValidationNotifications || this.disposed) return;
     if (this.engine.isInTransaction() || this.applyingAsync) {
-      const pending = (this.pendingValidation ??= {
-        status: false,
-        results: false,
-        paths: new Set<string>(),
-      });
-      pending.status ||= status;
-      pending.results ||= results;
-      if (!paths) pending.paths = undefined;
-      else if (pending.paths) for (const path of paths) pending.paths.add(path);
+      this.stagePendingValidation(status, results, paths);
       return;
     }
     if (this.stagedAsync.length) {
@@ -1334,7 +1542,7 @@ export class WtValidation {
       this.pendingValidation = undefined;
       status ||= pending.status;
       results ||= pending.results;
-      if (!pending.paths) paths = undefined;
+      if (pending.allPaths) paths = undefined;
       else if (paths && pending.paths.size) paths = [...paths, ...pending.paths];
     }
     const edits = this.stagedDrafts;
@@ -1487,6 +1695,8 @@ export class WtValidation {
     if (this.disposed) return;
     this.disposed = true;
     this.host.adapters.detach(this);
+    this.nestedSavepoints.length = 0;
+    this.pendingValidation = undefined;
     this.stagedDrafts = undefined;
     this.discardAsync();
     this.detachObserver?.();
@@ -1560,8 +1770,10 @@ export class WtValidation {
       this.fieldSliceCache.clear();
     }
     this.impureValidationPaths.clear();
-    this.pendingDirtyPaths.clear();
-    this.pendingCandidatePaths.clear();
+    if (!skipEvaluation) {
+      this.pendingDirtyPaths.clear();
+      this.pendingCandidatePaths.clear();
+    }
     for (const [path, field] of Object.entries(schema)) {
       this.updateValidationRulesForPath(path, field, schema);
       // Opaque validators can depend on declarations outside their field.
@@ -1727,11 +1939,206 @@ export class WtValidation {
     this.validationDepsByTarget.delete(targetPath);
   }
 
-  private collectAffectedValidationPaths(candidatePath: string, affected: Set<string>): void {
+  private currentSavepoint(): ValidationSavepoint | undefined {
+    return this.nestedSavepoints.length > 0
+      ? this.nestedSavepoints[this.nestedSavepoints.length - 1]
+      : undefined;
+  }
+
+  private stageDraft(path: string, next: FieldDraft | undefined): void {
+    const frame = this.currentSavepoint();
+    if (frame && frame.hadStagedDrafts) {
+      const undo = (frame.draftsUndo ??= new Map());
+      if (!undo.has(path)) {
+        const map = this.stagedDrafts;
+        undo.set(path, map && map.has(path) ? map.get(path) : ABSENT_DRAFT);
+      }
+    }
+    (this.stagedDrafts ??= new Map()).set(path, next);
+  }
+
+  private addPendingDirty(path: string): void {
+    if (this.pendingDirtyPaths.has(path)) return;
+    const frame = this.currentSavepoint();
+    if (frame) {
+      const undo = (frame.dirtyUndo ??= new Map());
+      if (!undo.has(path)) undo.set(path, false);
+    }
+    this.pendingDirtyPaths.add(path);
+  }
+
+  private addPendingCandidate(path: string): void {
+    if (this.pendingCandidatePaths.has(path)) return;
+    const frame = this.currentSavepoint();
+    if (frame) {
+      const undo = (frame.candidateUndo ??= new Map());
+      if (!undo.has(path)) undo.set(path, false);
+    }
+    this.pendingCandidatePaths.add(path);
+  }
+
+  private deletePendingCandidate(path: string): void {
+    if (!this.pendingCandidatePaths.has(path)) return;
+    const frame = this.currentSavepoint();
+    if (frame) {
+      const undo = (frame.candidateUndo ??= new Map());
+      if (!undo.has(path)) undo.set(path, true);
+    }
+    this.pendingCandidatePaths.delete(path);
+  }
+
+  private stagePendingValidation(
+    status: boolean,
+    results: boolean,
+    paths?: Iterable<string>,
+  ): void {
+    const frame = this.currentSavepoint();
+    let pending = this.pendingValidation;
+    if (!pending) {
+      if (frame && !frame.pendingValidationReset) {
+        frame.pendingValidationReset = { previous: undefined };
+      }
+      pending = {
+        status: false,
+        results: false,
+        allPaths: false,
+        paths: new Set<string>(),
+      };
+      this.pendingValidation = pending;
+    }
+    const trackDelta = frame !== undefined && frame.pendingValidationReset === undefined;
+    if (status && !pending.status) {
+      if (trackDelta && frame.pendingValidationPrevStatus === undefined) {
+        frame.pendingValidationPrevStatus = false;
+      }
+      pending.status = true;
+    }
+    if (results && !pending.results) {
+      if (trackDelta && frame.pendingValidationPrevResults === undefined) {
+        frame.pendingValidationPrevResults = false;
+      }
+      pending.results = true;
+    }
+    if (!paths) {
+      if (!pending.allPaths) {
+        if (trackDelta && frame.pendingValidationPrevAllPaths === undefined) {
+          frame.pendingValidationPrevAllPaths = false;
+        }
+        pending.allPaths = true;
+      }
+      return;
+    }
+    if (pending.allPaths) return;
+    for (const path of paths) {
+      if (pending.paths.has(path)) continue;
+      if (trackDelta) {
+        const undo = (frame.pendingValidationPathsUndo ??= new Map());
+        if (!undo.has(path)) undo.set(path, false);
+      }
+      pending.paths.add(path);
+    }
+  }
+
+  private mergeValidationSavepoint(parent: ValidationSavepoint, child: ValidationSavepoint): void {
+    if (parent.hadStagedDrafts && child.draftsUndo?.size) {
+      if (!parent.draftsUndo) parent.draftsUndo = child.draftsUndo;
+      else mergeFirstTouch(parent.draftsUndo, child.draftsUndo);
+    }
+    if (child.dirtyUndo?.size) {
+      if (!parent.dirtyUndo) parent.dirtyUndo = child.dirtyUndo;
+      else mergeFirstTouch(parent.dirtyUndo, child.dirtyUndo);
+    }
+    if (child.candidateUndo?.size) {
+      if (!parent.candidateUndo) parent.candidateUndo = child.candidateUndo;
+      else mergeFirstTouch(parent.candidateUndo, child.candidateUndo);
+    }
+    if (child.pendingValidationReset) {
+      if (!parent.pendingValidationReset) {
+        parent.pendingValidationReset = child.pendingValidationReset;
+        delete parent.pendingValidationPathsUndo;
+      }
+    } else if (!parent.pendingValidationReset) {
+      if (
+        parent.pendingValidationPrevStatus === undefined &&
+        child.pendingValidationPrevStatus !== undefined
+      ) {
+        parent.pendingValidationPrevStatus = child.pendingValidationPrevStatus;
+      }
+      if (
+        parent.pendingValidationPrevResults === undefined &&
+        child.pendingValidationPrevResults !== undefined
+      ) {
+        parent.pendingValidationPrevResults = child.pendingValidationPrevResults;
+      }
+      if (
+        parent.pendingValidationPrevAllPaths === undefined &&
+        child.pendingValidationPrevAllPaths !== undefined
+      ) {
+        parent.pendingValidationPrevAllPaths = child.pendingValidationPrevAllPaths;
+      }
+      if (child.pendingValidationPathsUndo?.size) {
+        if (!parent.pendingValidationPathsUndo) {
+          parent.pendingValidationPathsUndo = child.pendingValidationPathsUndo;
+        } else {
+          mergeFirstTouch(parent.pendingValidationPathsUndo, child.pendingValidationPathsUndo);
+        }
+      }
+    }
+  }
+
+  private rollbackValidationSavepoint(frame: ValidationSavepoint): void {
+    if (!frame.hadStagedDrafts) {
+      this.stagedDrafts = undefined;
+    } else if (frame.draftsUndo && this.stagedDrafts) {
+      for (const [path, prev] of frame.draftsUndo) {
+        if (prev === ABSENT_DRAFT) this.stagedDrafts.delete(path);
+        else this.stagedDrafts.set(path, prev);
+      }
+    }
+    this.discardAsync(frame.stagedAsyncMark);
+    if (frame.pendingValidationReset) {
+      this.pendingValidation = frame.pendingValidationReset.previous;
+    } else if (this.pendingValidation) {
+      if (frame.pendingValidationPrevStatus !== undefined) {
+        this.pendingValidation.status = frame.pendingValidationPrevStatus;
+      }
+      if (frame.pendingValidationPrevResults !== undefined) {
+        this.pendingValidation.results = frame.pendingValidationPrevResults;
+      }
+      if (frame.pendingValidationPrevAllPaths !== undefined) {
+        this.pendingValidation.allPaths = frame.pendingValidationPrevAllPaths;
+      }
+      if (frame.pendingValidationPathsUndo) {
+        for (const [path, wasPresent] of frame.pendingValidationPathsUndo) {
+          if (!wasPresent) this.pendingValidation.paths.delete(path);
+        }
+      }
+    }
+    this.hasPendingValidationChange = frame.hasPendingValidationChange;
+    if (frame.dirtyUndo) {
+      for (const [path, wasPresent] of frame.dirtyUndo) {
+        if (wasPresent) this.pendingDirtyPaths.add(path);
+        else this.pendingDirtyPaths.delete(path);
+      }
+    }
+    if (frame.candidateUndo) {
+      for (const [path, wasPresent] of frame.candidateUndo) {
+        if (wasPresent) this.pendingCandidatePaths.add(path);
+        else this.pendingCandidatePaths.delete(path);
+      }
+    }
+  }
+
+  private collectAffectedValidationPaths(
+    candidatePath: string,
+    affected: Set<string>,
+    record?: (path: string) => void,
+  ): void {
     const direct = this.validationReverseDeps.get(candidatePath);
     if (direct) {
       for (const target of direct) {
-        affected.add(target);
+        if (record) record(target);
+        else affected.add(target);
       }
     }
 
@@ -1740,7 +2147,10 @@ export class WtValidation {
     }
 
     const collect = (key: string) => {
-      for (const target of this.validationWildcardReverseDeps.get(key) ?? []) affected.add(target);
+      for (const target of this.validationWildcardReverseDeps.get(key) ?? []) {
+        if (record) record(target);
+        else affected.add(target);
+      }
     };
     const match = (path: string) => {
       const normalized = normalizeToWildcard(path);

@@ -1,5 +1,6 @@
-import type { AdapterCompileOptions } from '../adapter';
+import type { AdapterCompileOptions, AdapterFieldLookup } from '../adapter';
 import { ENGINE_INTERNAL_HOST } from '../adapter-internal';
+import type { EvalPhase } from '../constants';
 import type { ASTNode, ParseResult } from '../parser/ast';
 import type { AdapterPublisher } from './adapter-publication';
 import type { CollectionRowRegistry } from './collection-runtime';
@@ -40,6 +41,11 @@ export interface CommitDetails {
   readonly moveDelta: MoveDelta | undefined;
 }
 
+export interface NestedLifecycleHandle {
+  commit(): void;
+  rollback(): void;
+}
+
 export interface EngineLifecycleObserver {
   readonly recordMoves?: boolean;
   onCompile?(schema: Readonly<WtSchema>): void;
@@ -47,7 +53,7 @@ export interface EngineLifecycleObserver {
   onFieldsDeclared?(affected: BindingChange): void;
   onFieldRemoved?(path: string): void;
   getValidationIndexedDependencies?(): Iterable<string>;
-  captureNestedRollback?(): () => void;
+  beginNestedTransaction?(): NestedLifecycleHandle;
   onPrecisionChanged?(paths: readonly string[]): void;
   onSchemaRestored?(schema: Readonly<WtSchema>, rollback?: boolean): void;
   onRollback?(): void;
@@ -97,8 +103,10 @@ export interface EngineInternalHost {
   positionBindingsEnabled?(): boolean;
   getRawBlackboardNode(path: string): ValueNode | undefined;
   getVisibilityError(path: string): EvalError | undefined;
+  getFailureCauses?(path: string, phase?: EvalPhase): readonly string[] | undefined;
   getVisibilityErrors(): Iterable<readonly [string, EvalError]>;
   getReadonlySchema(): Readonly<WtSchema>;
+  lookupField(path: string): AdapterFieldLookup | undefined;
   captureRuntimeSchema?(): Readonly<WtSchema>;
   replayHistoryCommands?(commands: readonly ActionCommand[]): void;
   restoreHistoryCheckpoint?(

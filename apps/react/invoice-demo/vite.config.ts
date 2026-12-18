@@ -28,6 +28,21 @@ export default defineConfig({
       },
     ],
   },
+  build: {
+    rollupOptions: {
+      onwarn(warning, warn) {
+        // Silence only known React Router "use client" directive notices.
+        if (
+          warning.code === 'MODULE_LEVEL_DIRECTIVE' &&
+          warning.message.includes('"use client"') &&
+          warning.id?.includes('react-router')
+        ) {
+          return;
+        }
+        warn(warning);
+      },
+    },
+  },
   server: {
     port: 4201,
   },

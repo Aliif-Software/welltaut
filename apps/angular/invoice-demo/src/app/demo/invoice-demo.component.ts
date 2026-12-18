@@ -25,6 +25,7 @@ import {
   ResetMode,
   ResetScope,
   toStructuredData,
+  type ValidationIssue,
 } from '@welltaut/core';
 
 import {
@@ -37,6 +38,7 @@ import {
   deriveValidationBannerError,
   invoiceCalculationPaths,
 } from '../../../../../shared/invoice-validation';
+import { focusIssueTarget } from '../../../../../shared/issue-focus';
 import {
   PresetId,
   SHARE_PAYLOAD_VERSION,
@@ -47,6 +49,7 @@ import { encodeSharePayload } from '../../../../../shared/playground/share';
 import { SelectMenuComponent } from '../playground/select-menu.component';
 import { EngineStatePanelComponent } from './engine-state-panel.component';
 import { InvoiceHistoryTableComponent } from './invoice-history-table.component';
+import { InvoiceLineItemsTableComponent } from './invoice-line-items-table.component';
 import { InvoiceSummaryPanelComponent } from './invoice-summary-panel.component';
 import type { FinalizedInvoice, InvoiceSummary } from './invoice.models';
 import { invoiceSchema } from './invoice.schema';
@@ -66,6 +69,7 @@ import { invoiceSchema } from './invoice.schema';
     SelectMenuComponent,
     EngineStatePanelComponent,
     InvoiceHistoryTableComponent,
+    InvoiceLineItemsTableComponent,
     InvoiceSummaryPanelComponent,
   ],
   template: `
@@ -178,7 +182,7 @@ import { invoiceSchema } from './invoice.schema';
                 }
               </div>
             </section>
-            <wt-node class="block" path="items" />
+            <wt-invoice-line-items-table class="block" />
             <section class="bg-surface border border-line rounded-lg p-5">
               <h2 class="text-sm font-semibold text-foreground mb-4">Notes &amp; Terms</h2>
               <wt-node path="notes" />
@@ -210,6 +214,9 @@ import { invoiceSchema } from './invoice.schema';
               [showDiscount]="showDiscount()"
               [isFinalized]="isFinalized()"
               [validationError]="validationError()"
+              [issues]="validationIssues()"
+              [focusNotice]="focusNotice()"
+              (focusIssue)="onFocusIssue($event)"
             />
             <wt-engine-state-panel
               class="block"
@@ -282,8 +289,12 @@ export class InvoiceDemoComponent {
   readonly isFinalized = signal(false);
   readonly finalizedInvoices = signal<FinalizedInvoice[]>([]);
   private readonly showValidationBanner = signal(false);
+  readonly focusNotice = signal<string | null>(null);
 
   private readonly coreValidationStatus = this.engineService.selectValidationStatus();
+  readonly validationIssues = computed<readonly ValidationIssue[]>(() =>
+    this.showValidationBanner() ? (this.coreValidationStatus()?.issues ?? []) : [],
+  );
   readonly validationError = computed<string | null>(() => {
     if (!this.showValidationBanner()) return null;
     this.engineService.version();
@@ -393,7 +404,19 @@ export class InvoiceDemoComponent {
 
   onInvalidSubmit(): void {
     this.showValidationBanner.set(true);
+    this.focusNotice.set(null);
     this.formService.markAllTouched();
+  }
+
+  onFocusIssue(issue: ValidationIssue): void {
+    const result = focusIssueTarget(issue, (path) => this.formService.requestFocus(path));
+    if (result.outcome === 'unavailable') {
+      this.focusNotice.set(`No editable control is currently available for "${issue.path}".`);
+    } else if (result.outcome === 'pending') {
+      this.focusNotice.set(`Queued focus for "${result.path}" once visible.`);
+    } else {
+      this.focusNotice.set(null);
+    }
   }
 
   selectScenario(nextId: string): void {

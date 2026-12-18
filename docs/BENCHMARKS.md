@@ -75,6 +75,121 @@ and range for elapsed time and post-GC heap changes, plus process peak RSS.
 Set `WT_JSON_SAMPLES` to a file path to keep individual samples. Treat
 heap changes near zero as noisy. No timing threshold replaces a work test.
 
+## `0.3.0-alpha.2` final release measurements
+
+These measurements come from the final `0.3.0-alpha.2` candidate on Node
+`v24.22.1` (`darwin 27.2.0 arm64`, Apple M3 Pro). Earlier `0.3.0-alpha.2`
+and `0.3.0-alpha.1` rows are retained below for comparison.
+
+### Nested savepoint deterministic work (sibling batches)
+
+An outer batch opens `N` sequential nested batches, each editing one
+independent field (`x0..x{N-1}`). Work counts include `Map`/`Set` operations,
+iterator visits, `ValueNode`-shaped map writes (`valueNodeMapWrites`, not deep
+clones), and provenance-array writes. Before the lazy first-write undo-journal
+fix in `TransactionCoordinator` and `TransactionFrameManager`, every workload
+scaled quadratically (~16x per 4x input growth). After the fix, every counter
+scales linearly at 4.00x on 4x growth (with zero provenance-array writes on
+healthy workloads). Post-batch verification runs outside the instrumented region.
+
+| Workload | N | Before `mapSet` | After `mapSet` | Before `valueNodeMapWrites` | After `valueNodeMapWrites` | After `mapOps` | After `setOps` | After `iterVisits` | After `provArrayWrites` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Healthy w/ staged `explain()` | 64 | 4,800 | 704 | 4,288 | 256 | 2,432 | 1,534 | 320 | 0 |
+| Healthy w/ staged `explain()` | 128 | 17,792 | 1,408 | 16,768 | 512 | 4,864 | 3,070 | 640 | 0 |
+| Healthy w/ staged `explain()` | 256 | 68,352 | 2,816 | 66,304 | 1,024 | 9,728 | 6,142 | 1,280 | 0 |
+| Healthy w/ staged `explain()` | 512 | 267,776 | 5,632 | 263,680 | 2,048 | 19,456 | 12,286 | 2,560 | 0 |
+| Failing w/ staged `explain()` | 64 | 5,056 | 896 | 4,288 | 256 | 2,751 | 1,534 | 384 | 128 |
+| Failing w/ staged `explain()` | 128 | 18,304 | 1,792 | 16,768 | 512 | 5,503 | 3,070 | 768 | 256 |
+| Failing w/ staged `explain()` | 256 | 69,376 | 3,584 | 66,304 | 1,024 | 11,007 | 6,142 | 1,536 | 512 |
+| Failing w/ staged `explain()` | 512 | 269,824 | 7,168 | 263,680 | 2,048 | 22,015 | 12,286 | 3,072 | 1,024 |
+| Healthy without staged reads | 64 | 2,720 | 576 | 2,272 | 256 | 2,048 | 1,406 | 384 | 0 |
+| Healthy without staged reads | 128 | 9,536 | 1,152 | 8,640 | 512 | 4,096 | 2,814 | 768 | 0 |
+| Healthy without staged reads | 256 | 35,456 | 2,304 | 33,664 | 1,024 | 8,192 | 5,630 | 1,536 | 0 |
+| Healthy without staged reads | 512 | 136,448 | 4,608 | 132,864 | 2,048 | 16,384 | 11,262 | 3,072 | 0 |
+| Failing without staged reads | 64 | 2,912 | 704 | 2,272 | 256 | 2,239 | 1,406 | 448 | 128 |
+| Failing without staged reads | 128 | 9,920 | 1,408 | 8,640 | 512 | 4,479 | 2,814 | 896 | 256 |
+| Failing without staged reads | 256 | 36,224 | 2,816 | 33,664 | 1,024 | 8,959 | 5,630 | 1,792 | 512 |
+| Failing without staged reads | 512 | 137,984 | 5,632 | 132,864 | 2,048 | 17,919 | 11,262 | 3,584 | 1,024 |
+| Caught rollbacks (50% failing) | 64 | 2,688 | 704 | 2,240 | 192 | 2,558 | 1,566 | 512 | 32 |
+| Caught rollbacks (50% failing) | 128 | 9,472 | 1,408 | 8,576 | 384 | 5,118 | 3,134 | 1,024 | 64 |
+| Caught rollbacks (50% failing) | 256 | 35,328 | 2,816 | 33,536 | 768 | 10,238 | 6,270 | 2,048 | 128 |
+| Caught rollbacks (50% failing) | 512 | 136,192 | 5,632 | 132,608 | 1,536 | 20,478 | 12,542 | 4,096 | 256 |
+
+Note: earlier provenance-only remediation reduced the original provenance map
+writes from `4,224 / 16,640 / 66,048 / 263,168` to linear counts; the undo
+journal fix above eliminates the remaining cumulative `snapshotFrame()` and
+`pushFrame()` copying across all savepoint structures.
+
+### Validation nested savepoint deterministic work (sibling batches)
+
+With `WtValidation` attached before the outer batch, `captureNestedRollback()`
+previously copied `stagedDrafts`, `pendingDirtyPaths`, `pendingCandidatePaths`,
+and `pendingValidation` on every nested frame (`draftMapWrites`: `2,144 / 8,384 /
+33,152 / 131,840`). Replacing it with lazy first-write undo journals managed by
+the internal `beginNestedTransaction()` handle keeps every counter linear at
+4.00x to 4.05x on 4x input growth, with zero `arrayCopies`.
+
+| Workload | N | `draftMapWrites` | `mapSet` | `mapOps` | `setOps` | `iterVisits` | `arrayCopies` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Draft siblings (baseline) | 64 / 128 / 256 / 512 | 2,144 / 8,384 / 33,152 / 131,840 | n/a | n/a | n/a | n/a | n/a |
+| Draft siblings (after) | 64 | 128 | 192 | 510 | 0 | 259 | 0 |
+| Draft siblings (after) | 128 | 256 | 384 | 1,022 | 0 | 515 | 0 |
+| Draft siblings (after) | 256 | 512 | 768 | 2,046 | 0 | 1,027 | 0 |
+| Draft siblings (after) | 512 | 1,024 | 1,536 | 4,094 | 0 | 2,051 | 0 |
+| Lifecycle siblings | 64 | 0 | 1,927 | 6,439 | 2,113 | 1,797 | 0 |
+| Lifecycle siblings | 128 | 0 | 3,849 | 12,907 | 4,225 | 3,589 | 0 |
+| Lifecycle siblings | 256 | 0 | 7,693 | 25,843 | 8,449 | 7,173 | 0 |
+| Lifecycle siblings | 512 | 0 | 15,381 | 51,715 | 16,897 | 14,341 | 0 |
+| Mixed commit/rollback | 64 | 189 | 337 | 842 | 107 | 258 | 0 |
+| Mixed commit/rollback | 128 | 384 | 682 | 1,703 | 215 | 515 | 0 |
+| Mixed commit/rollback | 256 | 765 | 1,361 | 3,402 | 427 | 1,026 | 0 |
+| Mixed commit/rollback | 512 | 1,536 | 2,730 | 6,823 | 855 | 2,051 | 0 |
+| Depth-3 control | 64 | 96 | 223 | 572 | 160 | 323 | 0 |
+| Depth-3 control | 128 | 192 | 447 | 1,148 | 320 | 643 | 0 |
+| Depth-3 control | 256 | 384 | 895 | 2,300 | 640 | 1,283 | 0 |
+| Depth-3 control | 512 | 768 | 1,791 | 4,604 | 1,280 | 2,563 | 0 |
+
+### Pending-focus unrelated edit work (`lookupAdapterField`)
+
+With a pending focus request on `items[0].price`, editing `unrelated` performs
+zero full-schema clones, 1 field lookup, 1 row-key lookup, 2 `Object.hasOwn`
+calls, and 3 `Map` operations inside `lookupAdapterField` at 256, 1,024, and
+4,096 rows. Both React and Angular focus-controller tests assert constant
+declaration, row-identity, and map work across all three scales.
+
+### Production timing medians (final `0.3.0-alpha.2` candidate)
+
+| Operation | Rows | Samples | Alpha.1 Median | Prior Alpha.2 Median | Final Alpha.2 Median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Edit all prices with a shared sum | 4,000 | 7 | 4.892 ms | 4.794 ms | 4.519 ms |
+| Append in one batch with a shared sum | 16,000 | 7 | 96.474 ms | 98.675 ms | 94.836 ms |
+| Import with a shared sum | 16,000 | 7 | 139.392 ms | 140.765 ms | 137.690 ms |
+| Append Decimal rows with a calculated line total | 4,096 | 3 | 68.097 ms | 68.631 ms | 66.519 ms |
+| Import nested rows | 4,096 | 3 | 188.343 ms | 186.563 ms | 178.649 ms |
+| Read each staged parent subtotal | 4,096 | 3 | 187.447 ms | 178.400 ms | 167.168 ms |
+
+JSON Schema production entry (final `0.3.0-alpha.2`, 1 warmup + 7 samples):
+compile 4,096 source nodes median `18.88 ms` (`17.32 / 19.44`), check 4,096
+unique strings median `6.52 ms` (`6.09 / 6.76`).
+
+## `0.3.0-alpha.2` release measurements
+
+These medians come from the local `0.3.0-alpha.2` build on Node `v24.22.1`
+(`darwin 27.2.0 arm64`, Apple M3 Pro). Deterministic `causePaths` work tests
+in [cause-paths-work.bench.spec.ts](../packages/core/benchmarks/cause-paths-work.bench.spec.ts)
+record zero `getFailureCauses` reads and zero `WeakMap.prototype.set` calls on
+healthy edits at 256, 1,024, and 4,096 fields, and bound reads under wide and
+overlapping error storms to `CausePathLimit.MaxVisitedNodesPerStatus` (`512`).
+
+| Operation | Rows | Samples | Alpha.1 Median | Alpha.2 Median |
+| --- | ---: | ---: | ---: | ---: |
+| Edit all prices with a shared sum | 4,000 | 7 | 4.892 ms | 4.794 ms |
+| Append in one batch with a shared sum | 16,000 | 7 | 96.474 ms | 98.675 ms |
+| Import with a shared sum | 16,000 | 7 | 139.392 ms | 140.765 ms |
+| Append Decimal rows with a calculated line total | 4,096 | 3 | 68.097 ms | 68.631 ms |
+| Import nested rows | 4,096 | 3 | 188.343 ms | 186.563 ms |
+| Read each staged parent subtotal | 4,096 | 3 | 187.447 ms | 178.400 ms |
+
 ## `0.3.0-alpha.1` release measurements
 
 These medians come from the December 18, 2026 `0.3.0-alpha.1` build on the
@@ -142,18 +257,27 @@ Measured from production builds (`pnpm run build`) using `node scripts/verify-re
 Sizes use 1,024 bytes per kB and gzip level 9. The Core root and adapter each load the
 shared symbols file once per module format. Add that file once when estimating total size.
 
-| Package Entrypoint | Minified | Gzipped |
-| --- | --- | --- |
-| `@welltaut/core` (ESM, `dist/index.mjs`) | 311.26 kB | 84.69 kB |
-| `@welltaut/core` (CJS, `dist/index.js`) | 311.42 kB | 84.95 kB |
-| `@welltaut/json-schema` (ESM, `dist/index.mjs`) | 23.38 kB | 8.51 kB |
-| `@welltaut/json-schema` (CJS, `dist/index.js`) | 24.08 kB | 8.58 kB |
-| `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.71 kB | 0.37 kB |
-| `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.75 kB | 0.35 kB |
-| Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.50 kB | 0.21 kB |
-| Core shared symbols (CJS, `dist/adapter-internal.js`) | 1.10 kB | 0.27 kB |
-| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 154.57 kB | 28.03 kB |
-| `@welltaut/react` (ESM, `dist/index.mjs`) | 36.00 kB | 11.18 kB |
+| Package Entrypoint | Alpha.1 Min / Gz | Prior Alpha.2 Min / Gz | Final Alpha.2 Min / Gz |
+| --- | --- | --- | --- |
+| `@welltaut/core` (ESM, `dist/index.mjs`) | 311.26 kB / 84.69 kB | 320.42 kB / 86.63 kB | 327.05 kB / 87.70 kB |
+| `@welltaut/core` (CJS, `dist/index.js`) | 311.42 kB / 84.95 kB | 320.58 kB / 87.02 kB | 327.21 kB / 88.13 kB |
+| `@welltaut/json-schema` (ESM, `dist/index.mjs`) | 23.38 kB / 8.51 kB | 23.38 kB / 8.51 kB | 23.38 kB / 8.51 kB |
+| `@welltaut/json-schema` (CJS, `dist/index.js`) | 24.08 kB / 8.58 kB | 24.08 kB / 8.58 kB | 24.08 kB / 8.58 kB |
+| `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.71 kB / 0.37 kB | 0.71 kB / 0.37 kB | 0.78 kB / 0.39 kB |
+| `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.75 kB / 0.35 kB | 0.75 kB / 0.35 kB | 0.82 kB / 0.37 kB |
+| Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.50 kB / 0.21 kB | 0.50 kB / 0.21 kB | 0.50 kB / 0.21 kB |
+| Core shared symbols (CJS, `dist/adapter-internal.js`) | 1.10 kB / 0.27 kB | 1.10 kB / 0.27 kB | 1.10 kB / 0.27 kB |
+| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 154.57 kB / 28.03 kB | 160.31 kB / 30.64 kB | 161.00 kB / 30.67 kB |
+| `@welltaut/react` (ESM, `dist/index.mjs`) | 36.00 kB / 11.18 kB | 41.48 kB / 12.66 kB | 42.45 kB / 12.80 kB |
+
+Compared with prior `0.3.0-alpha.2`, `@welltaut/core` grew by 1.07 kB gzipped
+(ESM) for lazy first-write savepoint undo journals and the committed-only
+`lookupField` host seam. `@welltaut/core/adapter` grew by 0.02 kB gzipped for
+`lookupAdapterField`. `@welltaut/angular/runtime` grew by 0.03 kB gzipped and
+`@welltaut/react` grew by 0.14 kB gzipped for `registerFieldMount`,
+committed-only lookup adoption, cross-engine isolation, detached unavailability,
+and per-engine-generation focus controllers. `@welltaut/json-schema` and Core
+shared symbols were unchanged.
 
 Compared with `0.2.0`, `@welltaut/core` (ESM) grew from 65.00 kB to 84.69 kB
 gzipped across row ordering, V2 snapshots, structured data, the Thompson NFA

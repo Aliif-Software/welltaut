@@ -2,7 +2,12 @@ import { ErrorCode } from '../constants';
 import { EngineCompiler } from './engine-compiler';
 import { type ActiveTransactionTrace, EngineEvaluation } from './engine-evaluation';
 import { EngineEvents } from './engine-events';
-import { type CommitDetails, type MoveDelta, safeLogError } from './engine-internal';
+import {
+  type CommitDetails,
+  type MoveDelta,
+  type NestedLifecycleHandle,
+  safeLogError,
+} from './engine-internal';
 import { EngineSchema } from './engine-schema';
 import { assertNotPreview, WtProtocolError } from './errors';
 import type {
@@ -81,7 +86,11 @@ export class EngineTransactions {
     >,
     private readonly evaluation: Pick<
       EngineEvaluation,
-      'applyHiddenResets' | 'flushDirty' | 'precision' | 'resolveFieldVisibilityLive'
+      | 'applyHiddenResets'
+      | 'commitFailureCauses'
+      | 'flushDirty'
+      | 'precision'
+      | 'resolveFieldVisibilityLive'
     >,
     private readonly compiler: Pick<EngineCompiler, 'applyStructuralUndoOp'>,
     private readonly apply: (command: ActionCommand) => ActionCommand,
@@ -308,7 +317,7 @@ export class EngineTransactions {
     this.model.rowRegistry.beginSnapshots();
 
     const cacheMark = this.tx.patterns.begin();
-    let restoreObservers: Array<() => void> | undefined;
+    let nestedHandles: NestedLifecycleHandle[] | undefined;
     let committedChangeSet: ChangeSet;
     let completedTrace: ActiveTransactionTrace | null = null;
     let hasChanges = false;
@@ -336,9 +345,9 @@ export class EngineTransactions {
       } else {
         this.tx.transactionCoordinator.beginNested();
         for (const observer of Array.from(this.events.lifecycleObservers)) {
-          if (observer.captureNestedRollback) {
-            restoreObservers ??= [];
-            restoreObservers.push(observer.captureNestedRollback());
+          if (observer.beginNestedTransaction) {
+            nestedHandles ??= [];
+            nestedHandles.push(observer.beginNestedTransaction());
           }
         }
       }
@@ -390,10 +399,14 @@ export class EngineTransactions {
 
       if (!isOutermost) {
         this.tx.frameManager.mergeIntoCurrentParent(frame);
+        if (nestedHandles) {
+          for (let i = nestedHandles.length - 1; i >= 0; i--) nestedHandles[i]?.commit();
+        }
         this.tx.patterns.end(cacheMark, true);
         return changeSet;
       }
 
+      this.evaluation.commitFailureCauses(frame);
       this.tx.frameManager.clearPending();
       this.events.resetDerivations();
       if (preparedVisibility !== null) {
@@ -420,7 +433,9 @@ export class EngineTransactions {
           this.tx.frameManager.popFrame();
           this.rollbackFrameSavepoint(frame, isOutermost);
           this.model.restoreRevision(schemaRevisionAtStart);
-          for (const restore of restoreObservers ?? []) restore();
+          if (nestedHandles) {
+            for (let i = nestedHandles.length - 1; i >= 0; i--) nestedHandles[i]?.rollback();
+          }
         } finally {
           this.tx.patterns.end(cacheMark, false);
         }

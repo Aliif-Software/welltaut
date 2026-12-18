@@ -77,11 +77,10 @@ describe('field labels', () => {
     shellFieldSig.set(schema.fields['base']);
     expect(shell.hasLabelableControl()).toBe(true);
 
-    // Nested object column defaults applied on addItem()
+    // Nested object column defaults applied on append()
     const colComp = runInInjectionContext(childInjector, () => new WtCollectionComponent());
     bindInput(colComp, 'collectionPath', signal('rows'));
-    bindInput(colComp, 'field', signal(schema.fields['rows']));
-    colComp.addItem();
+    colComp.append();
     expect(scope.engineService.getValue('rows[0].meta.code')).toBe('SKU-1');
 
     // WtHistoryService ignores attach after destroy

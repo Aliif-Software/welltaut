@@ -2,7 +2,7 @@
 
 Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/LIMITATIONS.md)
 
 ## Install the alpha prerelease
 
@@ -10,7 +10,7 @@ Framework-independent, deterministic computation and rules runtime for schema-dr
 pnpm add @welltaut/core@next
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/changelog/0.2.0.md#upgrading-from-01).
 
 Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
 
@@ -168,9 +168,15 @@ const result = validation.validateField('qty');
 ## Framework adapters
 
 Import `FieldDraftChange`, `subscribeToDraftChanges`, `subscribeToEditReset`,
+`lookupAdapterField`, `AdapterFieldLookup`, `AdapterRowAncestor`,
 `hasValidationRule`, `rebindOwnedHistory` and `migrateHistoryToEngine` from
 `@welltaut/core/adapter`. These helpers let a UI observe local edits and silent schema
-changes and move history when it replaces an engine. Both ESM and CommonJS are supported.
+changes, inspect one field without cloning the schema, and move history when it replaces an
+engine. Both ESM and CommonJS are supported.
+
+`lookupAdapterField(engine, path)` is committed-only. It returns `undefined` when the
+engine is uncompiled, destroyed, missing the field, or inside any active transaction or
+preview. This includes nested batches and preview projection callbacks.
 
 Use `compileWithExtensions(validation, schema, options)` from the same entry point to
 compile with functions, validator entries and plugins. Core checks declarations and

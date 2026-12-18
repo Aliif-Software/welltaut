@@ -1,3 +1,6 @@
+import type { ValidationIssue } from '@welltaut/core';
+
+import { formatValidationIssueMessage } from '../../../../shared/issue-focus';
 import { fmtMoney, type InvoiceSummary } from '../invoice.models';
 
 const percentFormat = new Intl.NumberFormat('en-US', {
@@ -15,12 +18,18 @@ export function InvoiceSummaryPanel({
   showDiscount,
   isFinalized,
   validationError,
+  issues = [],
+  focusNotice = null,
+  onFocusIssue,
 }: {
   summary: InvoiceSummary;
   amountsReady: boolean;
   showDiscount: boolean;
   isFinalized: boolean;
   validationError: string | null;
+  issues?: readonly ValidationIssue[];
+  focusNotice?: string | null;
+  onFocusIssue?: (issue: ValidationIssue) => void;
 }) {
   const amount = (value: InvoiceSummary['total']) => {
     if (!amountsReady) return 'Unavailable';
@@ -68,8 +77,33 @@ export function InvoiceSummaryPanel({
       </div>
 
       {validationError ? (
-        <div className="bg-danger-soft border border-danger rounded-md p-3 text-sm text-danger">
+        <div className="bg-danger-soft border border-danger rounded-md p-3 text-sm text-danger space-y-2">
           <p className="font-medium">{validationError}</p>
+          {issues.length > 0 && onFocusIssue ? (
+            <ul className="space-y-1">
+              {issues.map((issue, idx) => {
+                const causes = issue.kind === 'evaluation' ? (issue.causePaths ?? []) : [];
+                return (
+                  <li key={`${issue.path}-${issue.kind}-${idx}`}>
+                    <button
+                      type="button"
+                      onClick={() => onFocusIssue(issue)}
+                      className="cursor-pointer w-full rounded border border-danger bg-surface px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-surface-hover transition-colors"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1 font-mono">
+                        <span className="font-semibold">{issue.path}</span>
+                        {causes.length > 0 ? (
+                          <span className="text-danger">cause: {causes.join(', ')}</span>
+                        ) : null}
+                      </div>
+                      <div className="text-danger">{formatValidationIssueMessage(issue)}</div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          {focusNotice ? <p className="text-xs text-foreground">{focusNotice}</p> : null}
         </div>
       ) : null}
 

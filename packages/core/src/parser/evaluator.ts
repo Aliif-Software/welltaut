@@ -5,6 +5,7 @@ import {
   FunctionMode,
   FunctionName,
   PrecisionMode,
+  type EvalError,
   type EvalResult,
   type EvalRuntimeContext,
   type EngineValue,
@@ -43,7 +44,63 @@ import type {
 
 // Only engine-owned evaluators receive a cache. No callback or shared
 // registry can retain cache access through a public runtime context.
-export const patternCaches = new WeakMap<Evaluator, PatternCache>();
+const patternCaches = new WeakMap<Evaluator, PatternCache>();
+const failureOperandNames = new WeakMap<EvalError, readonly string[]>();
+
+function simpleOperandRef(node: ASTNode): string | null {
+  const tokens: string[] = [];
+  let current: ASTNode = node;
+  while (true) {
+    if (current.type === AstNodeType.MemberExpression) {
+      tokens.unshift(`.${current.property}`);
+      current = current.object;
+    } else if (current.type === AstNodeType.IndexExpression) {
+      tokens.unshift(`[${current.index}]`);
+      current = current.object;
+    } else if (current.type === AstNodeType.Identifier) {
+      tokens.unshift(current.name);
+      return tokens.join('');
+    } else {
+      return null;
+    }
+  }
+}
+
+function recordFailureOperands(error: EvalError, nodes: readonly ASTNode[]): EvalError {
+  const refs: string[] = [];
+  for (const node of nodes) {
+    const ref = simpleOperandRef(node);
+    if (ref === null) return error;
+    if (!refs.includes(ref)) refs.push(ref);
+  }
+  if (refs.length > 0) failureOperandNames.set(error, refs);
+  return error;
+}
+
+function isExactNumericOrFiniteNumber(value: RuntimeValue): boolean {
+  return isExactNumeric(value) || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function recordEqualityFailureOperands(error: EvalError, nodes: readonly ASTNode[]): EvalError {
+  const refs: string[] = [];
+  for (const node of nodes) {
+    if (node.type === AstNodeType.Literal) continue;
+    const ref = simpleOperandRef(node);
+    if (ref === null) return error;
+    if (!refs.includes(ref)) refs.push(ref);
+  }
+  if (refs.length > 0) failureOperandNames.set(error, refs);
+  return error;
+}
+
+/** Retrieve and remove cold-path offending operand references captured on evaluation failure. */
+export function takeFailureOperands(error: EvalError): readonly string[] | undefined {
+  const refs = failureOperandNames.get(error);
+  if (refs !== undefined) failureOperandNames.delete(error);
+  return refs;
+}
+
+export { patternCaches };
 
 export interface IEvaluator {
   evaluate(ast: ASTNode, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
@@ -303,22 +360,38 @@ export class Evaluator implements IEvaluator {
         if (value === null) {
           return {
             ok: false,
-            error: {
-              code: ErrorCode.EvalNullOperand,
-              message: 'Unary minus cannot be applied to null',
-            },
+            error: recordFailureOperands(
+              {
+                code: ErrorCode.EvalNullOperand,
+                message: 'Unary minus cannot be applied to null',
+              },
+              [node.argument],
+            ),
           };
         }
         if (this.decimal) {
-          return { ok: true, value: this.decimal.negate(this.exactNumber(value)) };
+          try {
+            return { ok: true, value: this.decimal.negate(this.exactNumber(value)) };
+          } catch (error) {
+            if (!(error instanceof DecimalError)) throw error;
+            return {
+              ok: false,
+              error: recordFailureOperands({ code: error.code, message: error.message }, [
+                node.argument,
+              ]),
+            };
+          }
         }
         if (typeof value !== 'number') {
           return {
             ok: false,
-            error: {
-              code: ErrorCode.EvalTypeMismatch,
-              message: `Unary minus requires number, got ${typeof value}`,
-            },
+            error: recordFailureOperands(
+              {
+                code: ErrorCode.EvalTypeMismatch,
+                message: `Unary minus requires number, got ${typeof value}`,
+              },
+              [node.argument],
+            ),
           };
         }
         return { ok: true, value: -value };
@@ -326,10 +399,13 @@ export class Evaluator implements IEvaluator {
         if (typeof value !== 'boolean') {
           return {
             ok: false,
-            error: {
-              code: ErrorCode.EvalTypeMismatch,
-              message: `Logical NOT requires boolean, got ${typeof value}`,
-            },
+            error: recordFailureOperands(
+              {
+                code: ErrorCode.EvalTypeMismatch,
+                message: `Logical NOT requires boolean, got ${typeof value}`,
+              },
+              [node.argument],
+            ),
           };
         }
         return { ok: true, value: !value };
@@ -390,9 +466,39 @@ export class Evaluator implements IEvaluator {
       const precisionError = this.checkNumericPrecision(node, context);
       if (precisionError) return precisionError;
       if (this.decimal && left !== null && right !== null) {
-        return { ok: true, value: this.exactBinary(node.operator, left, right, this.decimal) };
+        try {
+          return { ok: true, value: this.exactBinary(node.operator, left, right, this.decimal) };
+        } catch (error) {
+          if (!(error instanceof DecimalError)) throw error;
+          const evalError: EvalError = { code: error.code, message: error.message };
+          if (error.code === ErrorCode.EvalDivisionByZero) {
+            recordFailureOperands(evalError, [node.right]);
+          } else if (error.code === ErrorCode.EvalTypeMismatch) {
+            const bad: ASTNode[] = [];
+            if (!isExactNumericOrFiniteNumber(left)) bad.push(node.left);
+            if (!isExactNumericOrFiniteNumber(right)) bad.push(node.right);
+            if (bad.length > 0) recordFailureOperands(evalError, bad);
+          }
+          return { ok: false, error: evalError };
+        }
       }
-      return this.applyNumericBinary(node.operator, left, right, numericHandler);
+      const binaryResult = this.applyNumericBinary(node.operator, left, right, numericHandler);
+      if (!binaryResult.ok) {
+        if (binaryResult.error.code === ErrorCode.EvalNullOperand) {
+          const bad: ASTNode[] = [];
+          if (left === null) bad.push(node.left);
+          if (right === null) bad.push(node.right);
+          recordFailureOperands(binaryResult.error, bad);
+        } else if (binaryResult.error.code === ErrorCode.EvalTypeMismatch) {
+          const bad: ASTNode[] = [];
+          if (typeof left !== 'number') bad.push(node.left);
+          if (typeof right !== 'number') bad.push(node.right);
+          recordFailureOperands(binaryResult.error, bad);
+        } else if (binaryResult.error.code === ErrorCode.EvalDivisionByZero) {
+          recordFailureOperands(binaryResult.error, [node.right]);
+        }
+      }
+      return binaryResult;
     }
 
     switch (node.operator) {
@@ -407,13 +513,28 @@ export class Evaluator implements IEvaluator {
           const precisionError = this.checkNumericPrecision(node, context);
           if (precisionError) return precisionError;
         }
-        if (node.operator === '==') {
-          return this.exactEquality(left, right) ?? this.evaluateEquality(left, right);
+        let equalityResult: EvalResult<RuntimeValue>;
+        try {
+          if (node.operator === '==') {
+            equalityResult = this.exactEquality(left, right) ?? this.evaluateEquality(left, right);
+          } else {
+            const equality = this.exactEquality(left, right);
+            equalityResult = equality?.ok
+              ? { ok: true, value: !equality.value }
+              : this.evaluateInequality(left, right);
+          }
+        } catch (error) {
+          if (!(error instanceof DecimalError)) throw error;
+          const evalError: EvalError = { code: error.code, message: error.message };
+          if (error.code === ErrorCode.EvalTypeMismatch) {
+            const bad: ASTNode[] = [];
+            if (!isExactNumericOrFiniteNumber(left)) bad.push(node.left);
+            if (!isExactNumericOrFiniteNumber(right)) bad.push(node.right);
+            if (bad.length > 0) recordEqualityFailureOperands(evalError, bad);
+          }
+          return { ok: false, error: evalError };
         }
-        const equality = this.exactEquality(left, right);
-        return equality?.ok
-          ? { ok: true, value: !equality.value }
-          : this.evaluateInequality(left, right);
+        return equalityResult;
       }
       default:
         return {
@@ -715,10 +836,13 @@ export class Evaluator implements IEvaluator {
     if (typeof left !== 'boolean') {
       return {
         ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `${label} requires booleans, got ${typeof left}`,
-        },
+        error: recordFailureOperands(
+          {
+            code: ErrorCode.EvalTypeMismatch,
+            message: `${label} requires booleans, got ${typeof left}`,
+          },
+          [node.left],
+        ),
       };
     }
 
@@ -736,10 +860,13 @@ export class Evaluator implements IEvaluator {
     if (typeof right !== 'boolean') {
       return {
         ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `${label} requires booleans, got ${typeof left} and ${typeof right}`,
-        },
+        error: recordFailureOperands(
+          {
+            code: ErrorCode.EvalTypeMismatch,
+            message: `${label} requires booleans, got ${typeof left} and ${typeof right}`,
+          },
+          [node.right],
+        ),
       };
     }
 
@@ -787,11 +914,14 @@ export class Evaluator implements IEvaluator {
     if (obj === null || typeof obj !== 'object' || Array.isArray(obj) || isExactNumeric(obj)) {
       return {
         ok: false,
-        error: {
-          code: ErrorCode.EvalNullAccess,
-          message: `Cannot access property "${node.property}" on ${typeof obj}`,
-          dependencyPath: node.property,
-        },
+        error: recordFailureOperands(
+          {
+            code: ErrorCode.EvalNullAccess,
+            message: `Cannot access property "${node.property}" on ${typeof obj}`,
+            dependencyPath: node.property,
+          },
+          [node.object],
+        ),
       };
     }
 
@@ -862,21 +992,27 @@ export class Evaluator implements IEvaluator {
     if (!Array.isArray(obj)) {
       return {
         ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `Cannot index ${typeof obj} with [${node.index}]`,
-        },
+        error: recordFailureOperands(
+          {
+            code: ErrorCode.EvalTypeMismatch,
+            message: `Cannot index ${typeof obj} with [${node.index}]`,
+          },
+          [node.object],
+        ),
       };
     }
 
     if (node.index < 0 || node.index >= obj.length) {
       return {
         ok: false,
-        error: {
-          code: ErrorCode.EvalOutOfBounds,
-          message: `Index ${node.index} is out of bounds for array of length ${obj.length}`,
-          dependencyPath: `[${node.index}]`,
-        },
+        error: recordFailureOperands(
+          {
+            code: ErrorCode.EvalOutOfBounds,
+            message: `Index ${node.index} is out of bounds for array of length ${obj.length}`,
+            dependencyPath: `[${node.index}]`,
+          },
+          [node.object],
+        ),
       };
     }
 
@@ -1103,8 +1239,11 @@ export class Evaluator implements IEvaluator {
     if (name === FunctionName.If) {
       const condition = this.evaluateChecked(argumentAt(node.args, 0), context);
       if (!condition.ok) return condition;
-      if (typeof condition.value !== 'boolean')
-        return this.aggregateTypeError(name, condition.value, 'boolean');
+      if (typeof condition.value !== 'boolean') {
+        const failed = this.aggregateTypeError(name, condition.value, 'boolean');
+        if (!failed.ok) recordFailureOperands(failed.error, [argumentAt(node.args, 0)]);
+        return failed;
+      }
       return this.evaluateChecked(argumentAt(node.args, condition.value ? 1 : 2), context);
     }
     if (name === FunctionName.Coalesce) {
@@ -1125,13 +1264,29 @@ export class Evaluator implements IEvaluator {
     if (!args.ok) return args;
     if (name === FunctionName.Decimal) {
       const text = args.value[0];
-      if (typeof text !== 'string') return this.aggregateTypeError(name, text ?? null, 'string');
-      return { ok: true, value: arithmetic.parse(text) };
+      if (typeof text !== 'string') {
+        const failed = this.aggregateTypeError(name, text ?? null, 'string');
+        if (!failed.ok) recordFailureOperands(failed.error, [argumentAt(node.args, 0)]);
+        return failed;
+      }
+      try {
+        return { ok: true, value: arithmetic.parse(text) };
+      } catch (error) {
+        if (!(error instanceof DecimalError)) throw error;
+        return {
+          ok: false,
+          error: recordFailureOperands({ code: error.code, message: error.message }, [
+            argumentAt(node.args, 0),
+          ]),
+        };
+      }
     }
     if (name === FunctionName.Len) {
       const value = args.value[0];
       if (typeof value !== 'string' && !Array.isArray(value)) {
-        return this.aggregateTypeError(name, value ?? null, 'string or array');
+        const failed = this.aggregateTypeError(name, value ?? null, 'string or array');
+        if (!failed.ok) recordFailureOperands(failed.error, [argumentAt(node.args, 0)]);
+        return failed;
       }
       return { ok: true, value: arithmetic.fromInteger(BigInt(value.length)) };
     }
@@ -1184,20 +1339,53 @@ export class Evaluator implements IEvaluator {
       }
       return { ok: true, value: best };
     }
-    const a = this.exactNumber(args.value[0] ?? null);
+    let a: ExactNumeric;
+    try {
+      a = this.exactNumber(args.value[0] ?? null);
+    } catch (error) {
+      if (!(error instanceof DecimalError)) throw error;
+      if (name === FunctionName.Abs || name === FunctionName.Sqrt) {
+        return {
+          ok: false,
+          error: recordFailureOperands({ code: error.code, message: error.message }, [
+            argumentAt(node.args, 0),
+          ]),
+        };
+      }
+      throw error;
+    }
     let value: ExactNumeric;
     switch (name) {
       case FunctionName.Abs:
         value = arithmetic.absolute(a);
         break;
       case FunctionName.Mod:
-        value = arithmetic.mod(a, this.exactNumber(args.value[1] ?? null));
+        try {
+          value = arithmetic.mod(a, this.exactNumber(args.value[1] ?? null));
+        } catch (error) {
+          if (!(error instanceof DecimalError)) throw error;
+          const evalError: EvalError = { code: error.code, message: error.message };
+          if (error.code === ErrorCode.EvalDivisionByZero) {
+            recordFailureOperands(evalError, [argumentAt(node.args, 1)]);
+          }
+          return { ok: false, error: evalError };
+        }
         break;
       case FunctionName.Power:
         value = arithmetic.power(a, this.exactNumber(args.value[1] ?? null));
         break;
       case FunctionName.Sqrt:
-        value = arithmetic.sqrt(a);
+        try {
+          value = arithmetic.sqrt(a);
+        } catch (error) {
+          if (!(error instanceof DecimalError)) throw error;
+          return {
+            ok: false,
+            error: recordFailureOperands({ code: error.code, message: error.message }, [
+              argumentAt(node.args, 0),
+            ]),
+          };
+        }
         break;
       default:
         throw new DecimalError(ErrorCode.EvalInvalidArguments, 'Unexpected decimal function');
@@ -1216,11 +1404,27 @@ export class Evaluator implements IEvaluator {
       amount.callee === FunctionName.Sqrt &&
       amount.args.length === 1 &&
       isBuiltinEvaluator(FunctionName.Sqrt, this.functionRegistry.get(FunctionName.Sqrt)?.evaluate);
-    const operand = this.evaluateChecked(squareRoot ? argumentAt(amount.args, 0) : amount, context);
+    const operandNode = squareRoot ? argumentAt(amount.args, 0) : amount;
+    const operand = this.evaluateChecked(operandNode, context);
     if (!operand.ok) return operand;
-    const value = this.exactNumber(operand.value);
+    let value: ExactNumeric;
+    try {
+      value = this.exactNumber(operand.value);
+    } catch (error) {
+      if (!(error instanceof DecimalError)) throw error;
+      return {
+        ok: false,
+        error: recordFailureOperands({ code: error.code, message: error.message }, [operandNode]),
+      };
+    }
     if (squareRoot && arithmetic.compare(value, new BigDecimal(0n, 0)) < 0) {
-      throw new DecimalError(ErrorCode.EvalInvalidArgument, 'SQRT requires a non-negative value');
+      return {
+        ok: false,
+        error: recordFailureOperands(
+          { code: ErrorCode.EvalInvalidArgument, message: 'SQRT requires a non-negative value' },
+          [operandNode],
+        ),
+      };
     }
     const round = (scale: number, mode: RoundingMode) =>
       squareRoot ? arithmetic.sqrt(value, scale, mode) : arithmetic.round(value, scale, mode);
@@ -1228,19 +1432,44 @@ export class Evaluator implements IEvaluator {
       const mode = node.callee === FunctionName.Floor ? RoundingMode.Floor : RoundingMode.Ceil;
       return { ok: true, value: round(0, mode) };
     }
-    const digits = this.evaluateChecked(argumentAt(node.args, 1), context);
+    const digitsNode = argumentAt(node.args, 1);
+    const digits = this.evaluateChecked(digitsNode, context);
     if (!digits.ok) return digits;
-    const places = arithmetic.toInteger(this.exactNumber(digits.value));
+    let places: bigint | null;
+    try {
+      places = arithmetic.toInteger(this.exactNumber(digits.value));
+    } catch (error) {
+      if (!(error instanceof DecimalError)) throw error;
+      return {
+        ok: false,
+        error: recordFailureOperands({ code: error.code, message: error.message }, [digitsNode]),
+      };
+    }
     const scale = Number(places);
     if (places === null || !Number.isSafeInteger(scale)) {
-      throw new DecimalError(ErrorCode.EvalInvalidArgument, 'ROUND requires an integer scale');
+      return {
+        ok: false,
+        error: recordFailureOperands(
+          { code: ErrorCode.EvalInvalidArgument, message: 'ROUND requires an integer scale' },
+          [digitsNode],
+        ),
+      };
     }
     let mode = arithmetic.roundingMode;
     if (node.args.length === 3) {
-      const resolved = this.evaluateChecked(argumentAt(node.args, 2), context);
+      const modeNode = argumentAt(node.args, 2);
+      const resolved = this.evaluateChecked(modeNode, context);
       if (!resolved.ok) return resolved;
       const rounding = Object.values(RoundingMode).find((value) => value === resolved.value);
-      if (!rounding) throw new DecimalError(ErrorCode.EvalInvalidArgument, 'Invalid ROUND mode');
+      if (!rounding) {
+        return {
+          ok: false,
+          error: recordFailureOperands(
+            { code: ErrorCode.EvalInvalidArgument, message: 'Invalid ROUND mode' },
+            [modeNode],
+          ),
+        };
+      }
       mode = rounding;
     }
     return { ok: true, value: round(scale, mode) };
@@ -1254,7 +1483,11 @@ export class Evaluator implements IEvaluator {
     const source = this.evaluateChecked(argumentAt(node.args, 0), context);
     if (!source.ok) return source;
     const name = node.callee;
-    if (!Array.isArray(source.value)) return this.aggregateTypeError(name, source.value, 'array');
+    if (!Array.isArray(source.value)) {
+      const failed = this.aggregateTypeError(name, source.value, 'array');
+      if (!failed.ok) recordFailureOperands(failed.error, [argumentAt(node.args, 0)]);
+      return failed;
+    }
     const selectedValues: ExactNumeric[] = [];
     let count = 0n;
     const scope = createElementIterationScope(context);
@@ -1327,10 +1560,13 @@ export class Evaluator implements IEvaluator {
     if (typeof testResult.value !== 'boolean') {
       return {
         ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: 'Ternary condition must evaluate to a boolean',
-        },
+        error: recordFailureOperands(
+          {
+            code: ErrorCode.EvalTypeMismatch,
+            message: 'Ternary condition must evaluate to a boolean',
+          },
+          [node.test],
+        ),
       };
     }
 

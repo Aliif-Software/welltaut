@@ -46,6 +46,7 @@ import {
 } from '../schema-transform';
 import { tryInjectOptional } from '../try-inject';
 import { READ_FIELD_DRAFT, WtEngineService } from './wt-engine.service';
+import { WtFocusController, type FocusRequestResult } from './wt-focus-controller';
 import { createFallbackInjector } from './wt-form-injector';
 import { WtFormModelBuilder, isTextInput, toNumberOrNull } from './wt-form-model';
 import { WtFormValidation } from './wt-form-validation';
@@ -59,6 +60,7 @@ import type {
 import { provideWtHistory } from './wt-history.service';
 import { WT_TEXT_RESOLVER } from './wt-text-resolver';
 
+export type { FocusRequestResult } from './wt-focus-controller';
 export type {
   WtFormModel,
   WtFormStatus,
@@ -198,6 +200,7 @@ export class WtFormService implements OnDestroy {
   private unsubCompile: (() => void) | null = null;
   private readonly modelSyncListeners = new Set<() => void>();
   private readonly destroyCallbacks: Array<() => void> = [];
+  private readonly focusController = new WtFocusController(() => this.isDisabled());
 
   constructor() {
     this.destroyRef?.onDestroy(() => this.ngOnDestroy());
@@ -308,6 +311,7 @@ export class WtFormService implements OnDestroy {
   public setDisabled(isDisabled: boolean): void {
     if (isDisabled === this.disabledSignal()) return;
     this.disabledSignal.set(isDisabled);
+    if (isDisabled) this.focusController.revalidatePending();
     this.notifyModelSync();
   }
 
@@ -514,6 +518,31 @@ export class WtFormService implements OnDestroy {
     return this.toSafeKey(canonicalPath);
   }
 
+  /** Register a mounted field shell so mounted-without-target fields return `'unavailable'`. */
+  public registerFieldMount(path: string): () => void {
+    this.focusController.syncOwner(this.engineService.getEngine());
+    return this.focusController.registerFieldMount(path);
+  }
+
+  /** Register a primary focusable target for `path` on this form owner. */
+  public registerFocusTarget(path: string, element: HTMLElement | null): () => void {
+    this.focusController.syncOwner(this.engineService.getEngine());
+    return this.focusController.registerTarget(path, element);
+  }
+
+  /**
+   * Focus the registered editable control at `path`, deferring once if eligible but unmounted.
+   * Returns `'unavailable'` for unknown, hidden, disabled, computed-only, or unusable targets.
+   */
+  public requestFocus(path: string): FocusRequestResult {
+    return this.focusController.requestFocus(path, this.engineService.getEngine());
+  }
+
+  /** Cancel any pending deferred focus request for this form owner (idempotent). */
+  public cancelFocusRequest(): void {
+    this.focusController.cancelFocusRequest();
+  }
+
   public isFieldVisibleSafe(path: string): boolean {
     if (!this.engineService.isCompiled()) return true;
     try {
@@ -563,11 +592,13 @@ export class WtFormService implements OnDestroy {
     const fieldTree = this.createSignalForm();
     this.formSignal.set(fieldTree);
 
+    this.focusController.syncOwner(this.engineService.getEngine());
     this.unsubState = this.engineService.onStateChange(() => {
       if (this.isSyncingModel() || this.engineService.isCompiled() === false) return;
       this.syncFromEngine();
     });
     this.unsubCompile = this.engineService.onCompile(() => {
+      this.focusController.syncOwner(this.engineService.getEngine());
       if (this.isCompilingFromForm) return;
       const source = this.engineService.getCompiledSourceSchema();
       const nextUi = this.engineService.getUiSchema();
@@ -699,6 +730,7 @@ export class WtFormService implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.focusController.dispose();
     for (const cb of this.destroyCallbacks.splice(0)) {
       cb();
     }

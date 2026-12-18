@@ -1,6 +1,6 @@
 # Known Limitations
 
-These limits cover `0.3.0-alpha.1` and the stable `0.2.0` line where noted.
+These limits cover `0.3.0-alpha.2` and the stable `0.2.0` line where noted.
 See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
 the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
@@ -260,6 +260,11 @@ or HTTP request budget is implied.
   numeric editor or `WtFormService.setFieldValue()` to clear a rejected draft by
   re-entering the committed value.
 - **Angular 22 Signal Forms:** `@welltaut/angular` is built on `@angular/forms/signals` (`^22.0.0`).
+- **Headless Collections:** `<wt-collection>` ships no table markup, pagination, or collection CSS. Consumers supply `<ng-template wtCollectionTemplate ...>` and own table styles.
+- **Evaluation `causePaths` Ceilings:** Attribution runs only on failure paths with `CausePathLimit.MaxCausesPerIssue` (`8`), `MaxVisitedNodesPerIssue` (`32`), and `MaxVisitedNodesPerStatus` (`512`). Literal failures, ambiguous expressions (including non-decimal `==` and `!=` type mismatches), unknown provenance, and budget exhaustion omit `causePaths`.
+- **Committed-Only Adapter Lookup:** `lookupAdapterField(engine, path)` returns `undefined` during any active transaction, nested batch, or preview projection, and never triggers staged evaluation.
+- **Nested Savepoint Boundaries:** Sibling savepoints use lazy first-write undo journals with linear cumulative work in touched deltas. Arbitrary nesting depth, subtree `Reset` commands, and large output projections still incur work proportional to nesting depth, affected pending paths, or output size.
+- **Focus Scope:** `requestFocus(path)` is owner-scoped and SSR-safe (returning `'unavailable'` outside a usable client owner, when detached, or when a field is mounted without a registered focusable control). Applications own wizard-step navigation and route changes.
 - **Host Dependency Injection:** Projected `<wt-node>`, `<wt-field>`, and `<wt-collection>` elements resolve `WtEngineService` and `WtFormService` from their declaring parent component's injector. Always add `providers: provideWtForm()` to the host component that declares `<wt-form>`.
 - **Provider Scoping:** `WtEngineService` is intentionally scoped per form rather than `providedIn: 'root'` so multiple `<wt-form>` instances can coexist on the same page. Providing `provideWtForm()` at multiple nested levels inside the same form will create separate engine instances.
 

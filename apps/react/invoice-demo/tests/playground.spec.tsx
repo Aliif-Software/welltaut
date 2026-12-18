@@ -2,15 +2,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import {
   CommandOrigin,
   CommandType,
+  ErrorCode,
   importStructuredData,
   toStructuredData,
   WtEngine,
   WtValidation,
 } from '@welltaut/core';
 import { compileJsonSchema } from '@welltaut/json-schema';
+import { WtFocusController } from '@welltaut/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createInvoiceSchema } from '../../../shared/invoice-schema';
+import { focusIssueTarget } from '../../../shared/issue-focus';
 import {
   PresetId,
   SHARE_MAX_COMPRESSED_BYTES,
@@ -348,5 +351,98 @@ describe('PlaygroundWorkspace integration', () => {
       expect(screen.getByTestId('share-status-banner')).toBeTruthy();
     });
     expect(screen.getByTestId('share-status-banner').textContent).toContain('Invalid share link');
+  });
+
+  it('defers focus across tab changes through the real requestFocus contract and skips unavailable causes', async () => {
+    render(<PlaygroundWorkspace />);
+
+    // Clear items[0].qty to trigger an evaluation issue with causePaths: ['items[0].qty'].
+    const qtyInput = document.querySelector<HTMLInputElement>('input[data-wt-path="items[0].qty"]');
+    expect(qtyInput).toBeTruthy();
+    if (!qtyInput) return;
+    fireEvent.change(qtyInput, { target: { value: '' } });
+
+    // Switch away to Validation & Preview tab so Live Form fields unmount.
+    fireEvent.click(screen.getByTestId('output-tab-validation'));
+    await waitFor(() => {
+      expect(screen.getByTestId('wt-validation-panel')).toBeTruthy();
+    });
+
+    // Clicking the cause button requests deferred focus and switches to Live Form.
+    const causeButton = screen.getByTestId('wt-validation-panel').querySelectorAll('button');
+    const targetBtn = Array.from(causeButton).find((btn) =>
+      btn.textContent?.includes('cause: items[0].qty'),
+    );
+    expect(targetBtn).toBeTruthy();
+    if (!targetBtn) return;
+    fireEvent.click(targetBtn);
+
+    await waitFor(() => {
+      const focused = document.activeElement;
+      expect(focused?.getAttribute('data-wt-path')).toBe('items[0].qty');
+    });
+  });
+
+  it('cancels deferred focus on user intent and rejects reused sparse row slots', async () => {
+    const engine = new WtEngine();
+    engine.compile({
+      computedOnly: { rule: '1 + 2' },
+      items: {
+        collection: {
+          itemSchema: {
+            qty: { value: 1 },
+          },
+        },
+      },
+    });
+    engine.appendItem('items', { qty: 1 });
+    const controller = new WtFocusController();
+    controller.attach(engine);
+
+    // Fallback skips computedOnly (unavailable) and picks items[0].qty (pending).
+    const fallback = focusIssueTarget(
+      {
+        kind: 'evaluation',
+        path: 'computedOnly',
+        error: { code: ErrorCode.EvalTypeMismatch, message: 'boom' },
+        causePaths: ['computedOnly', 'items[0].qty'],
+      },
+      (candidate) => controller.requestFocus(candidate),
+    );
+    expect(fallback).toEqual({ path: 'items[0].qty', outcome: 'pending' });
+
+    // Removing and recreating slot 0 invalidates the pending request.
+    engine.removeItem('items', 0);
+    engine.importState({
+      version: 2,
+      values: { 'items[0].qty': 5 },
+      errors: {},
+      rowKeys: { items: [{ key: 'reused-key', index: 0 }] },
+      order: { items: ['reused-key'] },
+      presentContainers: ['items'],
+    });
+    const input = document.createElement('input');
+    document.body.append(input);
+    const unregisterInput = controller.registerTarget('items[0].qty', input, engine);
+    expect(document.activeElement).not.toBe(input);
+
+    // Once mounted with a registered target, immediate requestFocus focuses it.
+    expect(controller.requestFocus('items[0].qty')).toBe('focused');
+    expect(document.activeElement).toBe(input);
+    unregisterInput();
+    input.remove();
+
+    // Armed user intent cancels a subsequent pending request.
+    const freshEl = document.createElement('input');
+    document.body.append(freshEl);
+    expect(controller.requestFocus('items[0].qty')).toBe('pending');
+    await Promise.resolve();
+    fireEvent.pointerDown(document.body);
+    controller.registerTarget('items[0].qty', freshEl, engine);
+    expect(document.activeElement).not.toBe(freshEl);
+
+    freshEl.remove();
+    controller.dispose();
+    engine.destroy();
   });
 });

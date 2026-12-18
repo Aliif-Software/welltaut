@@ -57,6 +57,12 @@ export const ErrorCode = {
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
+export const CausePathLimit = {
+  MaxCausesPerIssue: 8,
+  MaxVisitedNodesPerIssue: 32,
+  MaxVisitedNodesPerStatus: 512,
+} as const;
+
 export const TimeZone = {
   Utc: 'UTC',
 } as const;

@@ -25,6 +25,7 @@ export interface WtSelectFieldProps {
   onValueChange: (value: EngineValue) => void;
   onInteract: () => void;
   onBlur?: FocusEventHandler<HTMLElement> | undefined;
+  controlRef?: ((element: HTMLElement | null) => void) | undefined;
   rest?: Omit<
     SelectHTMLAttributes<HTMLSelectElement>,
     'id' | 'value' | 'onChange' | 'onBlur' | 'disabled' | 'required'
@@ -47,6 +48,7 @@ export function WtSelectField({
   onValueChange,
   onInteract,
   onBlur,
+  controlRef,
   rest,
 }: WtSelectFieldProps) {
   const useTypedEncoding = hasOptionStringCollision(options);
@@ -61,6 +63,7 @@ export function WtSelectField({
         </label>
       ) : null}
       <select
+        ref={controlRef}
         id={id}
         value={displayValue}
         onChange={(event) => {

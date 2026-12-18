@@ -1,6 +1,6 @@
 # API Reference
 
-This reference covers `0.3.0-alpha.1`.
+This reference covers `0.3.0-alpha.2`.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
@@ -1171,6 +1171,7 @@ as a type from the same subpath.
 | `subscribeToDraftChanges(validation, listener)` | Delivers a `FieldDraftChange` for edits and committed resets. Returns an unsubscribe function. |
 | `subscribeToEditReset(validation, path, listener)` | Clears local editor formatting on a committed reset of that path. Returns an unsubscribe function. |
 | `hasValidationRule(validation, path, name)` | Returns a boolean for the live trimmed rule name without running validation. |
+| `lookupAdapterField(engine, path)` | Reads committed declaration flags (`isGroup`, `isCollection`, `isComputed`), effective `visible`, and nested row-ancestor keys (`AdapterFieldLookup`) in `O(depth)` without cloning the schema or scanning unrelated rows. Returns `undefined` when uncompiled, destroyed, missing, or inside any active transaction or preview (including nested batches and preview projections). Never triggers staged evaluation. |
 | `restoreOwnedState(engine, state)` | Restores saved inputs and keys on a `WtEngine` compiled with the exact runtime schema. Skips plugin derivations and preserves sparse declarations. |
 | `attachRestoredPlugins(engine, plugins)` | Initializes plugins on an owned `WtEngine`. If already compiled, only the new plugins receive the current schema through `onCompile`. |
 | `rebindOwnedHistory(history, next, mode)` | Transfers subscriptions to the next `IWtEngine`. Use `'restore'` only after restoring identical runtime declarations and state, including row keys. Use `'replace'` to start fresh. |
@@ -1833,8 +1834,61 @@ evaluation clears the diagnostic even when the result is `false`.
 - `wt-node`: Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<wt-field>` controls while respecting engine visibility rules
 - `wt-field`: Resolves the field control from `WtFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<wt-field-shell>`
 - `wt-field-shell`: Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
-- `wt-collection`: Dynamic collection table with pagination and add/remove/clear actions (optional `[field]` input auto-resolved by `collectionPath`)
+- `wt-collection`: Headless collection orchestrator projecting a typed `<ng-template wtCollectionTemplate>` context (`rows`, `count`, `order`, `disabled`, `resolveFieldPath`, `append`, `removeByKey`, `moveByKey`, `clear`). Defaults to `order="presentation"`. `rows` are frozen descriptors containing `{ key, index, position, path }`. `moveByKey(rowKey, targetPosition)` takes a zero-based presentation rank and delegates range and invalid-key errors directly to Core.
+- `[wtFocusTarget]`: Standalone directive registering a custom control's primary focusable element with `WtFormService`.
 - `[wtVisibility]`: Declarative host-binding visibility directive driven by engine visibility rules
+
+### Evaluation `causePaths`
+
+The `evaluation` variant of `ValidationIssue` exposes optional `readonly causePaths?: readonly string[]`. Core populates it only on cold-path evaluation and visibility errors using proven AST failure-site operands and upstream error nodes, returning canonical editable dependency paths deduplicated, frozen, and sorted in UTF-16 code-unit order.
+
+- Non-evaluation issues (`pending`, `incomplete`, `invalid`, `unavailable`) do not include `causePaths`.
+- Literal errors, ambiguous or compound expressions, unknown provenance, and budget exhaustion omit `causePaths` rather than returning guesses or partial lists.
+- Persisted `EvalError`, V1 snapshots, and V2 snapshots remain unchanged.
+- Explicit bounds from `CausePathLimit`: `MaxCausesPerIssue` (`8`), `MaxVisitedNodesPerIssue` (`32`), and `MaxVisitedNodesPerStatus` (`512`). Per-status memoization prevents quadratic traversal across overlapping error chains.
+
+### Validation-to-Focus Contract (React and Angular)
+
+Both adapters stamp `data-wt-path="<canonical-path>"` on rendered field shells and built-in controls and expose equivalent owner-scoped methods on React `useWtFormContext()` and Angular `WtFormService`:
+
+```typescript
+export type FocusRequestResult = 'focused' | 'pending' | 'unavailable';
+
+requestFocus(path: string): FocusRequestResult;
+cancelFocusRequest(): void;
+registerFocusTarget(path: string, element: HTMLElement | null): () => void;
+registerFieldMount(path: string): () => void;
+```
+
+React also exports `WtFocusController` from `@welltaut/react`, and Angular exports `WtFocusController` from `@welltaut/angular/runtime` for headless owners. In React, `<WtForm>` creates one `WtFocusController` per engine generation so child refs registering during live engine replacement survive attachment and prior-generation callbacks are detached immediately.
+
+- `'focused'`: a live, visible, enabled, focusable control is registered on this owner and focus succeeded synchronously.
+- `'pending'`: the path resolves to an eligible editable field and live row ancestry in committed state (checked through committed-only `lookupAdapterField()`), and no field instance for that path is currently mounted. One pending request is kept per owner.
+- `'unavailable'`: unknown, computed-only, group, collection, hidden, disabled, removed, mounted without a registered focus target, detached, destroyed, unmounted-after-swap, SSR, or failed focus target. Every new request supersedes any prior pending request, including `'unavailable'`.
+- Registration cleanup functions are token-guarded so stale unmounts cannot remove a newer registration. In React, foreign-engine `<WtField engine={otherEngine} />` instances inside `<WtForm>` never register with the enclosing form controller.
+- Row identity captures stable keys along all nested collection ancestors. Presentation moves keep the request valid; removing and reusing the same concrete index cancels it. Recompile, owner swap, destroy, explicit cancellation, and genuinely subsequent user pointer or keyboard intent cancel pending requests.
+
+```typescript
+function jumpToIssue(
+  issue: ValidationIssue,
+  requestFocus: (path: string) => FocusRequestResult,
+  selectStepForPath: (path: string) => void,
+): FocusRequestResult {
+  const candidates =
+    issue.kind === 'evaluation' && issue.causePaths
+      ? [...issue.causePaths, issue.path]
+      : [issue.path];
+  for (const candidate of candidates) {
+    const outcome = requestFocus(candidate);
+    if (outcome === 'focused') return outcome;
+    if (outcome === 'pending') {
+      selectStepForPath(candidate);
+      return outcome;
+    }
+  }
+  return 'unavailable';
+}
+```
 
 ---
 

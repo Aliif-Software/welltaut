@@ -89,20 +89,37 @@ export type StructuralUndoOp =
       readonly removedNestedRows: NestedCollectionRowBackup[];
     };
 
+const ABSENT_ENTRY = Symbol();
+type CauseUndoEntry = readonly string[] | undefined | typeof ABSENT_ENTRY;
+type BoolUndoEntry = boolean | typeof ABSENT_ENTRY;
+type PendingNodeUndo = ValueNode | typeof ABSENT_ENTRY;
+
+interface IndexedPrecisionReset {
+  readonly previous: Map<string, boolean> | undefined;
+}
+
+interface IndexedPrecisionUndo {
+  readonly baseline: Map<string, boolean>;
+  readonly entries: Map<string, BoolUndoEntry>;
+}
+
 export interface TransactionFrameSavepoint {
-  pendingContextUndo: Map<string, ValueNode | undefined>;
-  pendingDeletedUndo: Map<string, boolean>;
+  pendingContextUndo?: Map<string, ValueNode | undefined>;
+  pendingDeletedUndo?: Map<string, boolean>;
+  dirtyPathsUndo?: Map<string, boolean>;
+  conditionalUndo?: Map<string, boolean>;
+  masksUndo?: Map<string, BoolUndoEntry>;
+  indexedPrecisionUndo?: IndexedPrecisionUndo;
+  indexedPrecisionReset?: IndexedPrecisionReset;
   structuralUndoOps: StructuralUndoOp[];
   hasFullBackup: boolean;
   collectionRowBaseline: Map<string, RowBaseline>;
-  dirtyPaths: Set<string>;
-  conditional?: Set<string>;
-  masks?: Map<string, boolean>;
-  indexedPrecision: Map<string, boolean> | undefined;
   containers?: Map<string, boolean>;
   validationRanks?: Map<RowSegment, number | undefined>;
   patchedPaths?: Set<string>;
   projectingValidation?: boolean;
+  failureCausesUndo?: Map<string, CauseUndoEntry>;
+  visibilityFailureCausesUndo?: Map<string, CauseUndoEntry>;
   affectedVisibilityPaths: Set<string>;
   importedState: boolean;
   unchangedMetadataWrites: number;
@@ -110,13 +127,9 @@ export interface TransactionFrameSavepoint {
 
 export function createTransactionFrameSavepoint(): TransactionFrameSavepoint {
   return {
-    pendingContextUndo: new Map(),
-    pendingDeletedUndo: new Map(),
     structuralUndoOps: [],
     hasFullBackup: false,
     collectionRowBaseline: new Map(),
-    dirtyPaths: new Set(),
-    indexedPrecision: undefined,
     affectedVisibilityPaths: new Set(),
     importedState: false,
     unchangedMetadataWrites: 0,
@@ -129,9 +142,19 @@ function mergeBaseline<K, V>(target: Map<K, V>, child: ReadonlyMap<K, V>): void 
   for (const [key, value] of child) if (!target.has(key)) target.set(key, value);
 }
 
+function mergeUndoMap<K, V>(target: Map<K, V>, child: ReadonlyMap<K, V>): void {
+  mergeBaseline(target, child);
+}
+
+function mergeUndoSet<T>(target: Set<T>, child: ReadonlySet<T>): void {
+  for (const value of child) target.add(value);
+}
+
 export function mergeChildFrameSavepoint(
   parent: TransactionFrameSavepoint,
   child: TransactionFrameSavepoint,
+  includeUndoJournals = true,
+  currentIndexedPrecision: Map<string, boolean> | undefined = undefined,
 ): void {
   parent.hasFullBackup ||= child.hasFullBackup;
   parent.unchangedMetadataWrites += child.unchangedMetadataWrites;
@@ -139,12 +162,6 @@ export function mergeChildFrameSavepoint(
     if (!parent.patchedPaths) parent.patchedPaths = child.patchedPaths;
     else for (const path of child.patchedPaths) parent.patchedPaths.add(path);
   }
-  parent.dirtyPaths = child.dirtyPaths;
-  if (child.conditional) parent.conditional = child.conditional;
-  if (child.masks) parent.masks = child.masks;
-  parent.indexedPrecision = child.indexedPrecision;
-  mergeBaseline(parent.pendingContextUndo, child.pendingContextUndo);
-  mergeBaseline(parent.pendingDeletedUndo, child.pendingDeletedUndo);
   for (const op of child.structuralUndoOps) {
     parent.structuralUndoOps.push(op);
   }
@@ -165,10 +182,55 @@ export function mergeChildFrameSavepoint(
   if (child.importedState) {
     parent.importedState = true;
   }
+  if (!includeUndoJournals) return;
+  if (child.pendingContextUndo?.size) {
+    mergeUndoMap((parent.pendingContextUndo ??= new Map()), child.pendingContextUndo);
+  }
+  if (child.pendingDeletedUndo?.size) {
+    mergeUndoMap((parent.pendingDeletedUndo ??= new Map()), child.pendingDeletedUndo);
+  }
+  if (child.dirtyPathsUndo?.size) {
+    mergeUndoMap((parent.dirtyPathsUndo ??= new Map()), child.dirtyPathsUndo);
+  }
+  if (child.conditionalUndo?.size) {
+    mergeUndoMap((parent.conditionalUndo ??= new Map()), child.conditionalUndo);
+  }
+  if (child.masksUndo?.size) {
+    mergeUndoMap((parent.masksUndo ??= new Map()), child.masksUndo);
+  }
+  const childBaseline = child.indexedPrecisionReset
+    ? child.indexedPrecisionReset.previous
+    : currentIndexedPrecision;
+  const parentBaseline = parent.indexedPrecisionReset
+    ? parent.indexedPrecisionReset.previous
+    : childBaseline;
+  if (
+    child.indexedPrecisionUndo?.entries.size &&
+    parentBaseline !== undefined &&
+    child.indexedPrecisionUndo.baseline === parentBaseline
+  ) {
+    if (!parent.indexedPrecisionUndo) {
+      parent.indexedPrecisionUndo = child.indexedPrecisionUndo;
+    } else if (parent.indexedPrecisionUndo.baseline === parentBaseline) {
+      mergeUndoMap(parent.indexedPrecisionUndo.entries, child.indexedPrecisionUndo.entries);
+    }
+  }
+  if (!parent.indexedPrecisionReset && child.indexedPrecisionReset) {
+    parent.indexedPrecisionReset = child.indexedPrecisionReset;
+  }
+  if (child.failureCausesUndo?.size) {
+    mergeUndoMap((parent.failureCausesUndo ??= new Map()), child.failureCausesUndo);
+  }
+  if (child.visibilityFailureCausesUndo?.size) {
+    mergeUndoMap(
+      (parent.visibilityFailureCausesUndo ??= new Map()),
+      child.visibilityFailureCausesUndo,
+    );
+  }
 }
 
 /**
- * Owns per-transaction pending value/deletion overlays and the two-tier savepoint stack for nested
+ * Owns per-transaction pending overlays and lazy first-write savepoint undo journals for nested
  * `batch()` and `preview()` frames.
  */
 export class TransactionFrameManager {
@@ -177,26 +239,32 @@ export class TransactionFrameManager {
     ValueNode
   >;
   private readonly pendingDeletedPaths = new Set<string>();
+  private dirtyPathsOverlay: Set<string> | undefined;
+  private conditionalOverlay: Set<string> | undefined;
+  private masksOverlay: Map<string, boolean> | undefined;
+  private indexedPrecisionOverlay: Map<string, boolean> | undefined;
+  private failureCausesOverlay: Map<string, readonly string[] | undefined> | undefined;
+  private visibilityFailureCausesOverlay: Map<string, readonly string[] | undefined> | undefined;
   private readonly frames: TransactionFrameSavepoint[] = [];
 
   clearAll(): void {
-    this.pendingContext = Object.create(null) as Record<string, ValueNode>;
-    this.pendingDeletedPaths.clear();
+    this.clearPending();
     this.frames.length = 0;
   }
 
   clearPending(): void {
     this.pendingContext = Object.create(null) as Record<string, ValueNode>;
     this.pendingDeletedPaths.clear();
+    this.dirtyPathsOverlay = undefined;
+    this.conditionalOverlay = undefined;
+    this.masksOverlay = undefined;
+    this.indexedPrecisionOverlay = undefined;
+    this.failureCausesOverlay = undefined;
+    this.visibilityFailureCausesOverlay = undefined;
   }
 
   pushFrame(): TransactionFrameSavepoint {
     const frame = createTransactionFrameSavepoint();
-    const parent = this.currentFrame();
-    if (parent) frame.dirtyPaths = new Set(parent.dirtyPaths);
-    if (parent?.conditional) frame.conditional = new Set(parent.conditional);
-    if (parent?.masks) frame.masks = new Map(parent.masks);
-    if (parent?.indexedPrecision) frame.indexedPrecision = new Map(parent.indexedPrecision);
     this.frames.push(frame);
     return frame;
   }
@@ -209,10 +277,14 @@ export class TransactionFrameManager {
     return this.frames[this.frames.length - 1];
   }
 
+  private nestedFrame(): TransactionFrameSavepoint | undefined {
+    return this.frames.length > 1 ? this.frames[this.frames.length - 1] : undefined;
+  }
+
   mergeIntoCurrentParent(child: TransactionFrameSavepoint): void {
     const parent = this.currentFrame();
     if (parent) {
-      mergeChildFrameSavepoint(parent, child);
+      mergeChildFrameSavepoint(parent, child, this.frames.length > 1, this.indexedPrecisionOverlay);
     }
   }
 
@@ -236,17 +308,170 @@ export class TransactionFrameManager {
     return Object.keys(this.pendingContext);
   }
 
-  stageValue(path: string, node: ValueNode): void {
-    const frame = this.currentFrame();
-    if (frame) {
-      if (!frame.pendingContextUndo.has(path)) {
-        const prev = Object.hasOwn(this.pendingContext, path)
-          ? this.pendingContext[path]
-          : undefined;
-        frame.pendingContextUndo.set(path, prev ? cloneNode(prev) : undefined);
+  getDirtyPaths(): ReadonlySet<string> | undefined {
+    return this.dirtyPathsOverlay;
+  }
+
+  hasDirtyPath(path: string): boolean {
+    return this.dirtyPathsOverlay !== undefined && this.dirtyPathsOverlay.has(path);
+  }
+
+  addDirtyPath(path: string): void {
+    if (this.dirtyPathsOverlay?.has(path)) return;
+    const nested = this.nestedFrame();
+    if (nested) {
+      const undo = (nested.dirtyPathsUndo ??= new Map());
+      if (!undo.has(path)) undo.set(path, false);
+    }
+    (this.dirtyPathsOverlay ??= new Set()).add(path);
+  }
+
+  deleteDirtyPath(path: string): void {
+    if (!this.dirtyPathsOverlay?.has(path)) return;
+    const nested = this.nestedFrame();
+    if (nested) {
+      const undo = (nested.dirtyPathsUndo ??= new Map());
+      if (!undo.has(path)) undo.set(path, true);
+    }
+    this.dirtyPathsOverlay.delete(path);
+  }
+
+  hasAnyConditionalPath(): boolean {
+    return this.conditionalOverlay !== undefined && this.conditionalOverlay.size > 0;
+  }
+
+  addConditionalPath(path: string): void {
+    if (this.conditionalOverlay?.has(path)) return;
+    const nested = this.nestedFrame();
+    if (nested) {
+      const undo = (nested.conditionalUndo ??= new Map());
+      if (!undo.has(path)) undo.set(path, false);
+    }
+    (this.conditionalOverlay ??= new Set()).add(path);
+  }
+
+  deleteConditionalPath(path: string): boolean {
+    if (!this.conditionalOverlay?.has(path)) return false;
+    const nested = this.nestedFrame();
+    if (nested) {
+      const undo = (nested.conditionalUndo ??= new Map());
+      if (!undo.has(path)) undo.set(path, true);
+    }
+    this.conditionalOverlay.delete(path);
+    return true;
+  }
+
+  readMask(path: string): boolean | undefined {
+    return this.masksOverlay?.get(path);
+  }
+
+  setMask(path: string, visible: boolean): void {
+    const inOverlay = this.masksOverlay !== undefined && this.masksOverlay.has(path);
+    if (inOverlay && this.masksOverlay?.get(path) === visible) return;
+    const nested = this.nestedFrame();
+    if (nested) {
+      const undo = (nested.masksUndo ??= new Map());
+      if (!undo.has(path)) {
+        undo.set(path, inOverlay ? (this.masksOverlay?.get(path) ?? ABSENT_ENTRY) : ABSENT_ENTRY);
       }
-      if (!frame.pendingDeletedUndo.has(path)) {
-        frame.pendingDeletedUndo.set(path, this.pendingDeletedPaths.has(path));
+    }
+    (this.masksOverlay ??= new Map()).set(path, visible);
+  }
+
+  getIndexedPrecision(): Map<string, boolean> | undefined {
+    return this.indexedPrecisionOverlay;
+  }
+
+  setIndexedPrecision(next: Map<string, boolean> | undefined): void {
+    if (this.indexedPrecisionOverlay === next) return;
+    const nested = this.nestedFrame();
+    if (nested && !nested.indexedPrecisionReset) {
+      nested.indexedPrecisionReset = { previous: this.indexedPrecisionOverlay };
+    }
+    this.indexedPrecisionOverlay = next;
+  }
+
+  recordIndexedPrecisionWrite(
+    target: Map<string, boolean>,
+    path: string,
+    previous: boolean | undefined,
+  ): void {
+    const nested = this.nestedFrame();
+    if (!nested) return;
+    const baseline = nested.indexedPrecisionReset
+      ? nested.indexedPrecisionReset.previous
+      : this.indexedPrecisionOverlay;
+    if (baseline !== target) return;
+    const undo = (nested.indexedPrecisionUndo ??= { baseline: target, entries: new Map() });
+    if (!undo.entries.has(path)) {
+      undo.entries.set(path, previous === undefined ? ABSENT_ENTRY : previous);
+    }
+  }
+
+  hasFailureCause(path: string, isVisibility: boolean): boolean {
+    const overlay = isVisibility ? this.visibilityFailureCausesOverlay : this.failureCausesOverlay;
+    return overlay !== undefined && overlay.has(path);
+  }
+
+  readFailureCause(path: string, isVisibility: boolean): readonly string[] | undefined {
+    const overlay = isVisibility ? this.visibilityFailureCausesOverlay : this.failureCausesOverlay;
+    return overlay?.get(path);
+  }
+
+  stageFailureCause(
+    path: string,
+    causes: readonly string[] | undefined,
+    isVisibility: boolean,
+    hasCommitted: boolean,
+  ): void {
+    const overlay = isVisibility ? this.visibilityFailureCausesOverlay : this.failureCausesOverlay;
+    const inOverlay = overlay !== undefined && overlay.has(path);
+    if (causes === undefined) {
+      if (!hasCommitted && !inOverlay) return;
+      if (hasCommitted && inOverlay && overlay.get(path) === undefined) return;
+    }
+    const nested = this.nestedFrame();
+    if (nested) {
+      const undo = isVisibility
+        ? (nested.visibilityFailureCausesUndo ??= new Map())
+        : (nested.failureCausesUndo ??= new Map());
+      if (!undo.has(path)) {
+        undo.set(path, inOverlay ? overlay.get(path) : ABSENT_ENTRY);
+      }
+    }
+    if (causes === undefined && !hasCommitted) {
+      overlay?.delete(path);
+      return;
+    }
+    if (isVisibility) {
+      (this.visibilityFailureCausesOverlay ??= new Map()).set(path, causes);
+    } else {
+      (this.failureCausesOverlay ??= new Map()).set(path, causes);
+    }
+  }
+
+  takeFailureCauseOverlay(
+    isVisibility: boolean,
+  ): Map<string, readonly string[] | undefined> | undefined {
+    const overlay = isVisibility ? this.visibilityFailureCausesOverlay : this.failureCausesOverlay;
+    if (isVisibility) this.visibilityFailureCausesOverlay = undefined;
+    else this.failureCausesOverlay = undefined;
+    return overlay;
+  }
+
+  stageValue(path: string, node: ValueNode): void {
+    const nested = this.nestedFrame();
+    if (nested) {
+      const contextUndo = (nested.pendingContextUndo ??= new Map());
+      if (!contextUndo.has(path)) {
+        contextUndo.set(
+          path,
+          Object.hasOwn(this.pendingContext, path) ? this.pendingContext[path] : undefined,
+        );
+      }
+      const deletedUndo = (nested.pendingDeletedUndo ??= new Map());
+      if (!deletedUndo.has(path)) {
+        deletedUndo.set(path, this.pendingDeletedPaths.has(path));
       }
     }
     this.pendingContext[path] = node;
@@ -254,16 +479,18 @@ export class TransactionFrameManager {
   }
 
   stageDeletion(path: string): void {
-    const frame = this.currentFrame();
-    if (frame) {
-      if (!frame.pendingContextUndo.has(path)) {
-        const prev = Object.hasOwn(this.pendingContext, path)
-          ? this.pendingContext[path]
-          : undefined;
-        frame.pendingContextUndo.set(path, prev ? cloneNode(prev) : undefined);
+    const nested = this.nestedFrame();
+    if (nested) {
+      const contextUndo = (nested.pendingContextUndo ??= new Map());
+      if (!contextUndo.has(path)) {
+        contextUndo.set(
+          path,
+          Object.hasOwn(this.pendingContext, path) ? this.pendingContext[path] : undefined,
+        );
       }
-      if (!frame.pendingDeletedUndo.has(path)) {
-        frame.pendingDeletedUndo.set(path, this.pendingDeletedPaths.has(path));
+      const deletedUndo = (nested.pendingDeletedUndo ??= new Map());
+      if (!deletedUndo.has(path)) {
+        deletedUndo.set(path, this.pendingDeletedPaths.has(path));
       }
     }
     delete this.pendingContext[path];
@@ -326,18 +553,60 @@ export class TransactionFrameManager {
     isOutermost: boolean,
     applyStructuralUndoOp: (op: StructuralUndoOp) => void,
   ): void {
-    for (const [key, prev] of frame.pendingContextUndo) {
-      if (prev === undefined) {
-        delete this.pendingContext[key];
-      } else {
-        this.pendingContext[key] = prev;
+    if (!isOutermost) {
+      if (frame.pendingContextUndo) {
+        for (const [key, prev] of frame.pendingContextUndo) {
+          if (prev === undefined) delete this.pendingContext[key];
+          else this.pendingContext[key] = prev;
+        }
       }
-    }
-    for (const [key, wasDeleted] of frame.pendingDeletedUndo) {
-      if (wasDeleted) {
-        this.pendingDeletedPaths.add(key);
-      } else {
-        this.pendingDeletedPaths.delete(key);
+      if (frame.pendingDeletedUndo) {
+        for (const [key, wasDeleted] of frame.pendingDeletedUndo) {
+          if (wasDeleted) this.pendingDeletedPaths.add(key);
+          else this.pendingDeletedPaths.delete(key);
+        }
+      }
+      if (frame.dirtyPathsUndo) {
+        for (const [key, wasPresent] of frame.dirtyPathsUndo) {
+          if (wasPresent) (this.dirtyPathsOverlay ??= new Set()).add(key);
+          else this.dirtyPathsOverlay?.delete(key);
+        }
+      }
+      if (frame.conditionalUndo) {
+        for (const [key, wasPresent] of frame.conditionalUndo) {
+          if (wasPresent) (this.conditionalOverlay ??= new Set()).add(key);
+          else this.conditionalOverlay?.delete(key);
+        }
+      }
+      if (frame.masksUndo) {
+        for (const [key, prev] of frame.masksUndo) {
+          if (prev === ABSENT_ENTRY) this.masksOverlay?.delete(key);
+          else (this.masksOverlay ??= new Map()).set(key, prev);
+        }
+      }
+      if (frame.indexedPrecisionReset) {
+        this.indexedPrecisionOverlay = frame.indexedPrecisionReset.previous;
+      }
+      if (
+        frame.indexedPrecisionUndo &&
+        this.indexedPrecisionOverlay === frame.indexedPrecisionUndo.baseline
+      ) {
+        for (const [key, prev] of frame.indexedPrecisionUndo.entries) {
+          if (prev === ABSENT_ENTRY) this.indexedPrecisionOverlay.delete(key);
+          else this.indexedPrecisionOverlay.set(key, prev);
+        }
+      }
+      if (frame.failureCausesUndo) {
+        for (const [key, prev] of frame.failureCausesUndo) {
+          if (prev === ABSENT_ENTRY) this.failureCausesOverlay?.delete(key);
+          else (this.failureCausesOverlay ??= new Map()).set(key, prev);
+        }
+      }
+      if (frame.visibilityFailureCausesUndo) {
+        for (const [key, prev] of frame.visibilityFailureCausesUndo) {
+          if (prev === ABSENT_ENTRY) this.visibilityFailureCausesOverlay?.delete(key);
+          else (this.visibilityFailureCausesOverlay ??= new Map()).set(key, prev);
+        }
       }
     }
     for (let i = frame.structuralUndoOps.length - 1; i >= 0; i--) {
@@ -540,29 +809,23 @@ export function nodeEquals(left: ValueNode | undefined, right: ValueNode | undef
   return false;
 }
 
-function snapshotFrame(frame: FrameState): FrameState {
-  return {
-    pendingChanges: new Map(
-      Array.from(frame.pendingChanges, ([path, node]) => [path, cloneNode(node)]),
-    ),
-    deletedPaths: new Set(frame.deletedPaths),
-    resetPaths: new Set(frame.resetPaths),
-    unchangedWrites: new Set(frame.unchangedWrites),
-    structuralPaths: new Set(frame.structuralPaths),
-    transactionId: frame.transactionId,
-    startTime: frame.startTime,
-  };
+interface FrameUndo {
+  pendingChanges?: Map<string, PendingNodeUndo>;
+  deletedPaths?: Map<string, boolean>;
+  resetPaths?: Set<string>;
+  unchangedWrites?: Set<string>;
+  structuralPaths?: Set<string>;
 }
 
 /**
  * Nested-batch transaction coordinator for the real WtEngine. Only the outermost frame writes to
- * the blackboard and produces a ChangeSet (I1). Inner failure restores its savepoint without
- * disturbing the outer frame (I3).
+ * the blackboard and produces a ChangeSet (I1). Inner failure restores its first-write undo journal
+ * without copying inherited state or disturbing the outer frame (I3).
  */
 export class TransactionCoordinator implements ITransactionCoordinator {
   private txDepth = 0;
   private frame: FrameState | null = null;
-  private readonly savepoints: FrameState[] = [];
+  private readonly undoStack: FrameUndo[] = [];
   private getSchema: (() => WtSchema) | null = null;
 
   constructor(
@@ -601,6 +864,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       startTime: this.clock(),
     };
     this.txDepth = 1;
+    this.undoStack.length = 0;
   }
 
   /** Starts a nested frame; only the outermost caller should use begin(). */
@@ -609,9 +873,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       this.openFrame(this.generateId());
       return;
     }
-    // Only nested rollback can resume an earlier overlay. A top-level
-    // move or preview discards its whole frame on failure.
-    this.savepoints.push(snapshotFrame(this.requireFrame()));
+    this.undoStack.push({});
     this.txDepth += 1;
   }
 
@@ -622,7 +884,25 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     const frame = this.requireFrame();
     this.txDepth -= 1;
     if (this.txDepth > 0) {
-      this.savepoints.pop();
+      const childUndo = this.undoStack.pop();
+      const parentUndo = this.undoStack[this.undoStack.length - 1];
+      if (parentUndo && childUndo) {
+        if (childUndo.pendingChanges?.size) {
+          mergeUndoMap((parentUndo.pendingChanges ??= new Map()), childUndo.pendingChanges);
+        }
+        if (childUndo.deletedPaths?.size) {
+          mergeUndoMap((parentUndo.deletedPaths ??= new Map()), childUndo.deletedPaths);
+        }
+        if (childUndo.resetPaths?.size) {
+          mergeUndoSet((parentUndo.resetPaths ??= new Set()), childUndo.resetPaths);
+        }
+        if (childUndo.unchangedWrites?.size) {
+          mergeUndoSet((parentUndo.unchangedWrites ??= new Set()), childUndo.unchangedWrites);
+        }
+        if (childUndo.structuralPaths?.size) {
+          mergeUndoSet((parentUndo.structuralPaths ??= new Set()), childUndo.structuralPaths);
+        }
+      }
       return emptyChangeSet(frame.transactionId, frame.startTime);
     }
 
@@ -677,8 +957,34 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction to rollback');
     }
     this.txDepth -= 1;
-    if (this.txDepth === 0) this.resetFrame();
-    else this.frame = this.savepoints.pop() ?? null;
+    if (this.txDepth === 0) {
+      this.resetFrame();
+      return;
+    }
+    const frame = this.requireFrame();
+    const undo = this.undoStack.pop();
+    if (!undo) return;
+    if (undo.pendingChanges) {
+      for (const [path, prev] of undo.pendingChanges) {
+        if (prev === ABSENT_ENTRY) frame.pendingChanges.delete(path);
+        else frame.pendingChanges.set(path, prev);
+      }
+    }
+    if (undo.deletedPaths) {
+      for (const [path, wasDeleted] of undo.deletedPaths) {
+        if (wasDeleted) frame.deletedPaths.add(path);
+        else frame.deletedPaths.delete(path);
+      }
+    }
+    if (undo.resetPaths) {
+      for (const path of undo.resetPaths) frame.resetPaths.delete(path);
+    }
+    if (undo.unchangedWrites) {
+      for (const path of undo.unchangedWrites) frame.unchangedWrites.delete(path);
+    }
+    if (undo.structuralPaths) {
+      for (const path of undo.structuralPaths) frame.structuralPaths.delete(path);
+    }
   }
 
   isActive(): boolean {
@@ -690,7 +996,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   }
 
   recordUnchangedWrite(path: string): void {
-    this.requireFrame().unchangedWrites.add(path);
+    this.addUnchangedWrite(path);
   }
 
   getUnchangedWrites(): ReadonlySet<string> {
@@ -711,17 +1017,17 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     }
     if (command.type === CommandType.SetValue) {
       if (this.isNoOpSetValue(command)) return;
-      this.pendingChanges().set(command.path, {
+      this.setPendingChange(command.path, {
         kind: 'value',
         value: cloneValue(command.payload),
       });
-      this.deletedPaths().delete(command.path);
+      this.deleteDeletedPath(command.path);
       return;
     }
     switch (command.type) {
       case CommandType.Delete:
-        this.deletedPaths().add(command.path);
-        this.pendingChanges().delete(command.path);
+        this.addDeletedPath(command.path);
+        this.deletePendingChange(command.path);
         break;
       case CommandType.Reset:
         this.handleReset(command);
@@ -735,11 +1041,11 @@ export class TransactionCoordinator implements ITransactionCoordinator {
           const schemaField =
             schema && Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
           if (schemaField?.rule === undefined) {
-            this.pendingChanges().set(command.path, {
+            this.setPendingChange(command.path, {
               kind: 'value',
               value: cloneValue(command.payload.value),
             });
-            this.deletedPaths().delete(command.path);
+            this.deleteDeletedPath(command.path);
           }
         }
         break;
@@ -761,21 +1067,19 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     if (!this.isActive()) {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
-    const frame = this.requireFrame();
-    frame.pendingChanges.set(path, cloneNode(node));
-    frame.deletedPaths.delete(path);
-    if (structural) frame.structuralPaths.add(path);
+    this.setPendingChange(path, cloneNode(node));
+    this.deleteDeletedPath(path);
+    if (structural) this.addStructuralPath(path);
   }
 
   stageDeletion(path: string, structural = false): void {
     if (!this.isActive()) {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
-    const frame = this.requireFrame();
-    frame.deletedPaths.add(path);
-    frame.pendingChanges.delete(path);
+    this.addDeletedPath(path);
+    this.deletePendingChange(path);
     // A replacement row owns a new key even if it reuses the same input value.
-    if (structural) frame.structuralPaths.add(path);
+    if (structural) this.addStructuralPath(path);
   }
 
   getPendingNode(path: string): ValueNode | undefined {
@@ -795,12 +1099,82 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     return this.frame;
   }
 
-  private pendingChanges(): Map<string, ValueNode> {
+  private pendingChanges(): ReadonlyMap<string, ValueNode> {
     return this.requireFrame().pendingChanges;
   }
 
-  private deletedPaths(): Set<string> {
-    return this.requireFrame().deletedPaths;
+  private currentUndo(): FrameUndo | undefined {
+    return this.undoStack[this.undoStack.length - 1];
+  }
+
+  private setPendingChange(path: string, node: ValueNode): void {
+    const frame = this.requireFrame();
+    const undo = this.currentUndo();
+    if (undo) {
+      const log = (undo.pendingChanges ??= new Map());
+      if (!log.has(path)) {
+        log.set(path, frame.pendingChanges.get(path) ?? ABSENT_ENTRY);
+      }
+    }
+    frame.pendingChanges.set(path, node);
+  }
+
+  private deletePendingChange(path: string): void {
+    const frame = this.requireFrame();
+    const existing = frame.pendingChanges.get(path);
+    if (existing === undefined) return;
+    const undo = this.currentUndo();
+    if (undo) {
+      const log = (undo.pendingChanges ??= new Map());
+      if (!log.has(path)) log.set(path, existing);
+    }
+    frame.pendingChanges.delete(path);
+  }
+
+  private addDeletedPath(path: string): void {
+    const frame = this.requireFrame();
+    if (frame.deletedPaths.has(path)) return;
+    const undo = this.currentUndo();
+    if (undo) {
+      const log = (undo.deletedPaths ??= new Map());
+      if (!log.has(path)) log.set(path, false);
+    }
+    frame.deletedPaths.add(path);
+  }
+
+  private deleteDeletedPath(path: string): void {
+    const frame = this.requireFrame();
+    if (!frame.deletedPaths.has(path)) return;
+    const undo = this.currentUndo();
+    if (undo) {
+      const log = (undo.deletedPaths ??= new Map());
+      if (!log.has(path)) log.set(path, true);
+    }
+    frame.deletedPaths.delete(path);
+  }
+
+  private addResetPath(path: string): void {
+    const frame = this.requireFrame();
+    if (frame.resetPaths.has(path)) return;
+    const undo = this.currentUndo();
+    if (undo) (undo.resetPaths ??= new Set()).add(path);
+    frame.resetPaths.add(path);
+  }
+
+  private addUnchangedWrite(path: string): void {
+    const frame = this.requireFrame();
+    if (frame.unchangedWrites.has(path)) return;
+    const undo = this.currentUndo();
+    if (undo) (undo.unchangedWrites ??= new Set()).add(path);
+    frame.unchangedWrites.add(path);
+  }
+
+  private addStructuralPath(path: string): void {
+    const frame = this.requireFrame();
+    if (frame.structuralPaths.has(path)) return;
+    const undo = this.currentUndo();
+    if (undo) (undo.structuralPaths ??= new Set()).add(path);
+    frame.structuralPaths.add(path);
   }
 
   private isNoOpSetValue(
@@ -865,27 +1239,27 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       this.blackboard.get(path) !== undefined || this.pendingChanges().has(path);
     if (mode === ResetMode.Delete) {
       if (existsInState) {
-        this.deletedPaths().add(path);
+        this.addDeletedPath(path);
       }
-      this.pendingChanges().delete(path);
-      this.requireFrame().resetPaths.add(path);
+      this.deletePendingChange(path);
+      this.addResetPath(path);
       return;
     }
     if (field?.value !== undefined) {
-      this.pendingChanges().set(path, { kind: 'value', value: cloneValue(field.value) });
-      this.deletedPaths().delete(path);
-      this.requireFrame().resetPaths.add(path);
+      this.setPendingChange(path, { kind: 'value', value: cloneValue(field.value) });
+      this.deleteDeletedPath(path);
+      this.addResetPath(path);
     } else {
       if (existsInState) {
-        this.deletedPaths().add(path);
+        this.addDeletedPath(path);
       }
-      this.pendingChanges().delete(path);
-      this.requireFrame().resetPaths.add(path);
+      this.deletePendingChange(path);
+      this.addResetPath(path);
     }
   }
 
   private resetFrame(): void {
     this.frame = null;
-    this.savepoints.length = 0;
+    this.undoStack.length = 0;
   }
 }

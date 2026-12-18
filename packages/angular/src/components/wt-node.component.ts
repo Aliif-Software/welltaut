@@ -13,7 +13,7 @@ import { WtEngineService } from '../services/wt-engine.service';
 import { WtFormService } from '../services/wt-form.service';
 import { WT_TEXT_RESOLVER } from '../services/wt-text-resolver';
 import { tryInjectOptional } from '../try-inject';
-import { WtCollectionComponent } from './wt-collection.component';
+import { WtCollectionComponent, WtCollectionTemplateDirective } from './wt-collection.component';
 import { WtFieldComponent } from './wt-field.component';
 
 export interface WtChildNodeEntry {
@@ -28,13 +28,18 @@ export interface WtChildNodeEntry {
  * Automatically inspects a schema node's `type`, `level`, and `visibility` rule to render:
  *
  * - Nested `object` groups with level-appropriate headers and responsive grids
- * - Dynamic `collection` tables via `<wt-collection>`
+ * - Dynamic `collection` items via headless `<wt-collection>`
  * - Leaf controls and computed displays via `<wt-field>`
  */
 @Component({
   selector: 'wt-node',
   standalone: true,
-  imports: [WtFieldComponent, WtCollectionComponent, forwardRef(() => WtNodeComponent)],
+  imports: [
+    WtFieldComponent,
+    WtCollectionComponent,
+    WtCollectionTemplateDirective,
+    forwardRef(() => WtNodeComponent),
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (resolvedField()) {
@@ -58,10 +63,46 @@ export interface WtChildNodeEntry {
           </section>
         } @else if (isCollection()) {
           <section [attr.data-level]="level()">
+            @if (hideLabel() === false && resolvedLabel(); as label) {
+              <h2 class="wt-node-title">{{ label }}</h2>
+            }
             <wt-collection [collectionPath]="path()">
-              <h2 slot="title" class="wt-collection-title">
-                {{ resolvedLabel() }}
-              </h2>
+              <ng-template
+                wtCollectionTemplate
+                let-rows
+                let-resolveFieldPath="resolveFieldPath"
+                let-append="append"
+                let-removeByKey="removeByKey"
+                let-disabled="disabled"
+              >
+                <button
+                  type="button"
+                  data-wt-action="add-item"
+                  [disabled]="disabled"
+                  (click)="append()"
+                >
+                  Add
+                </button>
+                @for (row of rows; track row.key) {
+                  <div>
+                    @for (key of itemFieldKeys(); track key) {
+                      <wt-node
+                        [path]="resolveFieldPath(row.key, key)"
+                        [field]="getItemField(key)"
+                        [level]="level() + 1"
+                      />
+                    }
+                    <button
+                      type="button"
+                      data-wt-action="remove-item"
+                      [disabled]="disabled"
+                      (click)="removeByKey(row.key)"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                }
+              </ng-template>
             </wt-collection>
           </section>
         } @else {
@@ -107,6 +148,23 @@ export class WtNodeComponent {
     const f = this.resolvedField();
     return Boolean(f && (f.type === WtFieldType.Collection || f.collection));
   });
+
+  readonly itemFieldKeys = computed<readonly string[]>(() => {
+    const schema = this.resolveItemSchema();
+    return schema ? Object.keys(schema.fields ?? {}) : [];
+  });
+
+  getItemField(key: string): NgWtField | undefined {
+    const schema = this.resolveItemSchema();
+    return schema?.fields[key];
+  }
+
+  private resolveItemSchema() {
+    const direct = this.resolvedField()?.collection?.itemSchema;
+    if (direct && typeof direct === 'object') return direct;
+    const resolved = this.formService.resolveField(this.path())?.collection?.itemSchema;
+    return resolved && typeof resolved === 'object' ? resolved : undefined;
+  }
 
   readonly childEntries = computed<WtChildNodeEntry[]>(() => {
     const f = this.resolvedField();

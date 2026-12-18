@@ -11,6 +11,7 @@ import {
   type JsonObjectSchema,
 } from '../../../../../shared/playground/schema-utils';
 import { PlaygroundEngineService } from './playground-engine.service';
+import { PlaygroundFocusTargetDirective } from './playground-focus-target.directive';
 import { SelectMenuComponent, type SelectMenuOption } from './select-menu.component';
 
 interface SchemaEntry {
@@ -51,7 +52,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
 @Component({
   selector: 'app-playground-form-renderer',
   standalone: true,
-  imports: [SelectMenuComponent],
+  imports: [PlaygroundFocusTargetDirective, SelectMenuComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="space-y-3">
@@ -177,6 +178,8 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                               <input
                                 type="checkbox"
                                 [attr.id]="'pg-' + itemEntry.path"
+                                [attr.data-wt-path]="itemEntry.path"
+                                [appPlaygroundFocusTarget]="itemEntry.path"
                                 [checked]="isChecked(itemEntry.path)"
                                 (change)="onBooleanChange(itemEntry.path, $event)"
                                 class="h-4 w-4 rounded border-line accent-brand"
@@ -185,6 +188,8 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                               <input
                                 type="text"
                                 [attr.id]="'pg-' + itemEntry.path"
+                                [attr.data-wt-path]="itemEntry.path"
+                                [appPlaygroundFocusTarget]="itemEntry.path"
                                 [value]="getDisplayValue(itemEntry.path)"
                                 [attr.placeholder]="itemEntry.placeholder ?? null"
                                 (input)="onValueInput(itemEntry.path, itemEntry, $event)"
@@ -234,6 +239,8 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                 <input
                   type="checkbox"
                   [attr.id]="'pg-' + entry.path"
+                  [attr.data-wt-path]="entry.path"
+                  [appPlaygroundFocusTarget]="entry.path"
                   [checked]="isChecked(entry.path)"
                   (change)="onBooleanChange(entry.path, $event)"
                   class="h-4 w-4 rounded border-line accent-brand"
@@ -245,6 +252,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
             } @else if (entry.enumOptions.length > 0) {
               <app-select-menu
                 [ariaLabel]="entry.label"
+                [focusPath]="entry.path"
                 [value]="getDisplayValue(entry.path)"
                 [options]="getSelectOptions(entry)"
                 (valueChange)="onSelectChange(entry.path, entry, $event)"
@@ -254,6 +262,8 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
               <input
                 type="text"
                 [attr.id]="'pg-' + entry.path"
+                [attr.data-wt-path]="entry.path"
+                [appPlaygroundFocusTarget]="entry.path"
                 [value]="getDisplayValue(entry.path)"
                 [attr.placeholder]="entry.placeholder ?? null"
                 (input)="onValueInput(entry.path, entry, $event)"

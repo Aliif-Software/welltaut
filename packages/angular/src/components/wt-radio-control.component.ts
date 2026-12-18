@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 
+import { WtFocusTargetDirective } from '../directives/wt-focus-target.directive';
 import { encodeOptionDomValue } from '../services/wt-form-model';
 import { WtControlBase } from './wt-control-base';
 
@@ -8,7 +9,7 @@ import { WtControlBase } from './wt-control-base';
 @Component({
   selector: 'wt-radio-control',
   standalone: true,
-  imports: [FormField],
+  imports: [FormField, WtFocusTargetDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (controlField(); as cf) {
@@ -16,6 +17,7 @@ import { WtControlBase } from './wt-control-base';
         class="wt-radio-group"
         role="radiogroup"
         [attr.data-wt-field]="fieldName()"
+        [attr.data-wt-path]="fieldName()"
         [attr.aria-labelledby]="labelledBy()"
         [attr.aria-invalid]="hasError()"
         [attr.aria-describedby]="describedBy()"
@@ -26,6 +28,7 @@ import { WtControlBase } from './wt-control-base';
               type="radio"
               [formField]="cf"
               [value]="encodeOptionValue(opt.value)"
+              [wtFocusTarget]="$index === 0 ? fieldName() : null"
               class="wt-radio-input"
             />
             <span>{{ opt.label }}</span>

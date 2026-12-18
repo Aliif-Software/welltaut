@@ -26,6 +26,7 @@ export interface WtRadioFieldProps {
   onValueChange: (value: EngineValue) => void;
   onInteract: () => void;
   onBlur?: FocusEventHandler<HTMLElement> | undefined;
+  controlRef?: ((element: HTMLElement | null) => void) | undefined;
   rest?: HTMLAttributes<HTMLDivElement> | undefined;
 }
 
@@ -46,6 +47,7 @@ export function WtRadioField({
   onValueChange,
   onInteract,
   onBlur,
+  controlRef,
   rest,
 }: WtRadioFieldProps) {
   const useTypedEncoding = hasOptionStringCollision(options);
@@ -76,6 +78,7 @@ export function WtRadioField({
           return (
             <label key={`${typeof option.value}:${String(option.value)}`} htmlFor={optionId}>
               <input
+                ref={index === 0 ? controlRef : undefined}
                 id={optionId}
                 type="radio"
                 name={groupName}

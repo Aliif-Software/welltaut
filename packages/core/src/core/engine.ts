@@ -46,6 +46,7 @@ import {
   EngineStateV2,
   ReadonlyBlackboard,
 } from './model';
+import { parseSnapshotRows } from './path';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
 import { type SchemaAnalysis } from './schema-analyzer';
 import {
@@ -217,8 +218,40 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
         this[ENGINE_INTERNAL_HOST].isProjectingValidation()
           ? this.evaluation.resolveFieldVisibilityLive(path).error
           : this.model.visibilityStore.getError(path),
+      getFailureCauses: (path, phase) => this.evaluation.getFailureCauses(path, phase),
       getVisibilityErrors: () => this.model.visibilityStore.getErrors(),
       getReadonlySchema: () => this.schema,
+      lookupField: (path) => {
+        if (!path || !this.compiled || this.isInTransaction() || this.tx.inPreview) {
+          return undefined;
+        }
+        if (!Object.hasOwn(this.schema, path)) return undefined;
+        const field = this.schema[path];
+        if (!field) return undefined;
+        const hasBracket = path.includes('[');
+        const rawAncestors = hasBracket ? parseSnapshotRows(path) : undefined;
+        if (hasBracket && rawAncestors === undefined) return undefined;
+        const ancestors: Array<{ collectionPath: string; index: number; key: string }> = [];
+        if (rawAncestors) {
+          for (const segment of rawAncestors) {
+            const key = this.model.rowRegistry.getRowKey(segment.collectionPath, segment.index);
+            if (key === undefined) return undefined;
+            ancestors.push({
+              collectionPath: segment.collectionPath,
+              index: segment.index,
+              key,
+            });
+          }
+        }
+        return {
+          path,
+          isGroup: field.group === true,
+          isCollection: field.collection !== undefined,
+          isComputed: field.rule !== undefined,
+          visible: this.isFieldVisible(path),
+          ancestors,
+        };
+      },
       captureRuntimeSchema: () => this.getSchema(),
       replayHistoryCommands: (commands) => this.transactions.replay(commands),
       restoreHistoryCheckpoint: (state, schema, options) =>
@@ -307,6 +340,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
           schemaVersion: this.model.schemaVersion,
           schemaRevision: this.model.schemaRevision,
           hasDecimalEvaluator: this.evaluation.hasDecimalEvaluator,
+          failureCauses: this.evaluation.exportFailureCauses(),
         }
       : null;
 
@@ -382,6 +416,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
         if (priorState.hasDecimalEvaluator) {
           this.evaluation.ensureDecimalEvaluator();
         }
+        this.evaluation.restoreFailureCauses(priorState.failureCauses);
         this.model.compiled = true;
       } else {
         this.model.schema = {};
@@ -483,6 +518,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       this.blackboard.delete(path);
     }
     this.evaluation.clearDecimalEvaluator();
+    this.evaluation.clearFailureCauses();
     this.frameManager.clearAll();
     this.model.clearIndexes();
   }

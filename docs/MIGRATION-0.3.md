@@ -1,6 +1,6 @@
-# Upgrading from WellTaut 0.2 to `0.3.0-alpha.1`
+# Upgrading from WellTaut 0.2 to `0.3.0-alpha.2`
 
-This guide covers the `0.3.0-alpha.1` prerelease. Upgrade snapshot readers
+This guide covers the `0.3.0-alpha.2` prerelease. Upgrade snapshot readers
 before enabling a new writer. The new engine always exports V2, even when no one
 has moved a row. Keep an untouched V1 backup if an older client may need to
 reopen the file.
@@ -13,6 +13,7 @@ reopen the file.
 | [M4](#m4-audit-patterns) | Static and dynamic `MATCH` rules | Check the supported syntax and work limits before rollout. |
 | [M5](#m5-keep-previews-read-only) | Plugins, validation and scenario editors | Move registrations to setup. Read staged validation through the preview view. |
 | [M6](#m6-observe-committed-changes) | External stores and autosave | Observe committed revisions for editors. Filter emitted input changes for persistence. |
+| [M7](#m7-migrate-angular-collections-to-headless-templates) | Angular apps using `<wt-collection>` | Provide `<ng-template wtCollectionTemplate ...>` and move table markup and styles into your application. |
 
 ## M1. Handle the move command
 
@@ -357,3 +358,58 @@ remains available during the frame.
 See
 [committed adapter snapshots](../API.md#committed-adapter-snapshots)
 for silent operations, callback order and preview restrictions.
+
+## M7. Migrate Angular collections to headless templates
+
+In `0.3.0-alpha.2`, Angular `<wt-collection>` no longer ships table markup,
+pagination controls, or `.wt-collection-*` styles in `@welltaut/angular/styles.css`.
+It projects a typed `<ng-template wtCollectionTemplate>` context instead,
+matching React's headless `<WtCollection>` responsibility.
+
+Before (`0.3.0-alpha.1`):
+
+```html
+<wt-collection collectionPath="items" [field]="itemsField">
+  <h2 slot="title">Line Items</h2>
+</wt-collection>
+```
+
+After (`0.3.0-alpha.2`):
+
+```html
+<wt-collection collectionPath="items" order="presentation">
+  <ng-template
+    wtCollectionTemplate
+    let-rows
+    let-count="count"
+    let-disabled="disabled"
+    let-resolveFieldPath="resolveFieldPath"
+    let-append="append"
+    let-removeByKey="removeByKey"
+    let-moveByKey="moveByKey"
+    let-clear="clear"
+  >
+    <button type="button" [disabled]="disabled" (click)="append()">Add</button>
+    @for (row of rows; track row.key; let pos = $index) {
+      <div>
+        <wt-field [fieldName]="resolveFieldPath(row.key, 'description')" [hideLabel]="true" />
+        <button type="button" [disabled]="disabled || pos === 0" (click)="moveByKey(row.key, pos - 1)">Up</button>
+        <button type="button" [disabled]="disabled" (click)="removeByKey(row.key)">Remove</button>
+      </div>
+    }
+  </ng-template>
+</wt-collection>
+```
+
+Key differences:
+
+- Remove `[field]` and `[form]` bindings on `<wt-collection>`. Only `[collectionPath]` and optional `[order]` (`'presentation'` by default, or `'numeric'`) are accepted.
+- Import `WtCollectionTemplateDirective` alongside `WtCollectionComponent` from `@welltaut/angular/runtime`.
+- Remove any application overrides of package-private `.wt-collection-*` CSS selectors. Own table, pagination, and alignment styles in your application.
+- `moveByKey(rowKey, targetPosition)` takes a zero-based presentation position, never a concrete sparse index.
+
+### Evaluation `causePaths`, committed-only lookup, and validation-to-focus
+
+`ValidationIssue` evaluation entries may now include `readonly causePaths?: readonly string[]`, containing proven editable dependency paths sorted in UTF-16 code-unit order. When focusing an issue with `useWtFormContext().requestFocus()` (React), `WtFormService.requestFocus()` (Angular), or headless `WtFocusController`, try `causePaths` in order before falling back to `issue.path`, and stop on the first `'focused'` or `'pending'` result.
+
+Custom field wrappers that do not register a focus target should still report mount state via `registerFieldMount(path)` so mounted fields without an actionable control return `'unavailable'` rather than `'pending'`. Headless focus integrations use committed-only `lookupAdapterField(engine, path)` from `@welltaut/core/adapter`, which returns `undefined` while uncompiled, destroyed, or inside any active transaction or preview.

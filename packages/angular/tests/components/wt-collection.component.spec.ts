@@ -3,27 +3,31 @@ import path from 'node:path';
 
 import '@angular/compiler';
 import { DestroyRef, WritableSignal, runInInjectionContext, signal } from '@angular/core';
-import { PrecisionMode } from '@welltaut/core';
+import { ErrorCode, PrecisionMode, WtProtocolError } from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
-import { WtCollectionComponent } from '../../src/components/wt-collection.component';
+import {
+  WtCollectionComponent,
+  type WtCollectionOrder,
+} from '../../src/components/wt-collection.component';
 import { WtFieldType } from '../../src/constants';
-import { NgWtField, NgWtSchema, SchemaTransformOptions } from '../../src/schema-transform';
+import { NgWtSchema, SchemaTransformOptions } from '../../src/schema-transform';
 import { WtEngineService } from '../../src/services/wt-engine.service';
 import { WtFormService } from '../../src/services/wt-form.service';
 import { WtHistoryService } from '../../src/services/wt-history.service';
+import { bindInput } from '../helpers/bind-input';
 import { createChildInjector, createFormScope } from '../helpers/form-scope';
 
 function createCollectionTestHarness(
   schema: NgWtSchema,
   collectionPath: string,
-  transformOptions?: SchemaTransformOptions,
+  options?: { order?: WtCollectionOrder; transformOptions?: SchemaTransformOptions },
 ) {
   const scope = createFormScope();
   const { injector, engineService, formService, destroyRef } = scope;
 
-  if (transformOptions) {
-    formService.setTransformOptions(transformOptions);
+  if (options?.transformOptions) {
+    formService.setTransformOptions(options.transformOptions);
   }
   formService.createForm(schema);
 
@@ -34,13 +38,11 @@ function createCollectionTestHarness(
   ]);
 
   const component = runInInjectionContext(childInjector, () => new WtCollectionComponent());
-  const fieldSignal: WritableSignal<NgWtField | undefined> = signal(schema.fields[collectionPath]);
   const pathSignal: WritableSignal<string> = signal(collectionPath);
+  const orderSignal: WritableSignal<WtCollectionOrder> = signal(options?.order ?? 'presentation');
 
-  Object.assign(component, {
-    field: fieldSignal,
-    collectionPath: pathSignal,
-  });
+  bindInput(component, 'collectionPath', pathSignal);
+  bindInput(component, 'order', orderSignal);
 
   const historyService = injector.get(WtHistoryService);
 
@@ -49,13 +51,45 @@ function createCollectionTestHarness(
     engineService,
     formService,
     historyService,
-    fieldSignal,
+    pathSignal,
+    orderSignal,
     destroy: scope.destroy,
   };
 }
 
-describe('WtCollectionComponent', () => {
-  it('leaves missing inputs unset and applies only declared defaults when adding a row', () => {
+const inlineSchema: NgWtSchema = {
+  version: '2.0',
+  fields: {
+    unrelated: { type: WtFieldType.Text, value: 'a' },
+    items: {
+      type: WtFieldType.Collection,
+      collection: {
+        itemSchema: {
+          version: '2.0',
+          fields: {
+            name: { type: WtFieldType.Text, value: 'Item', ui: { label: 'Item Name' } },
+            qty: { type: WtFieldType.Number, value: 1, ui: { label: 'Quantity' } },
+          },
+        },
+      },
+    },
+  },
+};
+
+describe('WtCollectionComponent (headless)', () => {
+  it('ships no table markup or opinionated collection layout CSS in the package', () => {
+    const source = readFileSync(
+      path.join(__dirname, '../../src/components/wt-collection.component.ts'),
+      'utf8',
+    );
+    const styles = readFileSync(path.join(__dirname, '../../styles.css'), 'utf8');
+    expect(source).not.toMatch(/<table|<thead|<tbody|<tfoot|<button/i);
+    expect(source).toContain('ng-template[wtCollectionTemplate]');
+    expect(styles).not.toMatch(/\.wt-collection-/);
+    expect(styles).not.toMatch(/\.wt-btn-add|\.wt-btn-clear|\.wt-page-btn/);
+  });
+
+  it('starts empty and applies only declared defaults on append', () => {
     const harness = createCollectionTestHarness(
       {
         version: '1',
@@ -87,7 +121,9 @@ describe('WtCollectionComponent', () => {
       'items',
     );
     try {
-      harness.component.addItem();
+      expect(harness.component.rows()).toEqual([]);
+      expect(harness.component.count()).toBe(0);
+      harness.component.append();
       expect(harness.engineService.exportState()?.values).toEqual({
         'items[0].price': '1.2',
         'items[0].accepted': false,
@@ -98,205 +134,166 @@ describe('WtCollectionComponent', () => {
     }
   });
 
-  const inlineSchema: NgWtSchema = {
-    version: '2.0',
-    fields: {
-      items: {
-        type: 'collection',
-        collection: {
-          itemSchema: {
-            version: '2.0',
-            fields: {
-              name: { type: 'text', value: 'Item', ui: { label: 'Item Name' } },
-              qty: { type: 'number', value: 1, ui: { label: 'Quantity' } },
-            },
-          },
-        },
-      },
-    },
-  };
-
-  it('blocks every row mutation while the form is readonly or disabled', () => {
+  it('blocks append, removeByKey, moveByKey, and clear when readonly or disabled', () => {
     const harness = createCollectionTestHarness(inlineSchema, 'items');
     const { component, formService, engineService } = harness;
     try {
-      component.addItem();
-      const row = component.items()[0];
-      if (row === undefined) throw new Error('Expected an initial row');
-      const original = engineService.exportState();
+      component.append({ name: 'A' });
+      component.append({ name: 'B' });
+      const first = component.rows()[0];
+      if (!first) throw new Error('Expected initial row');
+      const snapshot = engineService.exportState();
       for (const mode of ['setReadonly', 'setDisabled'] as const) {
         formService[mode](true);
-        component.addItem();
-        expect(engineService.exportState()).toEqual(original);
-        component.removeItem(row.engineIndex);
-        expect(engineService.exportState()).toEqual(original);
-        component.removeByKey(row.key);
-        expect(engineService.exportState()).toEqual(original);
-        component.clearAll();
-        expect(engineService.exportState()).toEqual(original);
+        expect(component.context().disabled).toBe(true);
+        component.append({ name: 'C' });
+        component.moveByKey(first.key, 1);
+        component.removeByKey(first.key);
+        component.clear();
+        expect(engineService.exportState()).toEqual(snapshot);
         formService[mode](false);
       }
-      component.clearAll();
-      expect(component.items()).toEqual([]);
+      component.clear();
+      expect(component.rows()).toEqual([]);
+      expect(component.count()).toBe(0);
     } finally {
       harness.destroy();
     }
   });
 
-  it('should extract itemFieldKeys, getItemField, and build canonical item field paths', () => {
+  it('exposes frozen presentation-ordered rows with stable keys, sparse indices, positions, and paths', () => {
     const harness = createCollectionTestHarness(inlineSchema, 'items');
+    try {
+      harness.component.append({ name: 'A' });
+      harness.component.append({ name: 'B' });
+      harness.component.append({ name: 'C' });
+      const initial = harness.component.rows();
+      expect(Object.isFrozen(initial)).toBe(true);
+      expect(Object.isFrozen(harness.component.context())).toBe(true);
+      const [rowA, rowB, rowC] = initial;
+      if (!rowA || !rowB || !rowC) throw new Error('Expected three rows');
+      expect(Object.isFrozen(rowA)).toBe(true);
+      expect(initial).toEqual([
+        { key: rowA.key, index: 0, position: 0, path: 'items[0]' },
+        { key: rowB.key, index: 1, position: 1, path: 'items[1]' },
+        { key: rowC.key, index: 2, position: 2, path: 'items[2]' },
+      ]);
 
-    expect(harness.component.itemFieldKeys()).toEqual(['name', 'qty']);
-    expect(harness.component.getItemField('name')?.ui?.label).toBe('Item Name');
-    expect(harness.component.getItemFieldPath(0, 'name')).toBe('items[0].name');
-    expect(harness.component.getItemFieldPath(3, 'qty')).toBe('items[3].qty');
+      // Removing the middle row leaves sparse indices 0 and 2 intact.
+      harness.component.removeByKey(rowB.key);
+      expect(harness.component.resolveFieldPath(rowB.key, 'name')).toBe('');
+      expect(harness.component.resolveFieldPath(rowC.key, 'name')).toBe('items[2].name');
+      expect(harness.component.rows()).toEqual([
+        { key: rowA.key, index: 0, position: 0, path: 'items[0]' },
+        { key: rowC.key, index: 2, position: 1, path: 'items[2]' },
+      ]);
 
-    harness.destroy();
+      // Moving uses zero-based presentation position, never concrete sparse index 2.
+      harness.component.moveByKey(rowC.key, 0);
+      expect(harness.component.rows()).toEqual([
+        { key: rowC.key, index: 2, position: 0, path: 'items[2]' },
+        { key: rowA.key, index: 0, position: 1, path: 'items[0]' },
+      ]);
+
+      // Numeric order keeps concrete slots 0 then 2 while reporting updated presentation positions.
+      harness.orderSignal.set('numeric');
+      expect(harness.component.rows()).toEqual([
+        { key: rowA.key, index: 0, position: 1, path: 'items[0]' },
+        { key: rowC.key, index: 2, position: 0, path: 'items[2]' },
+      ]);
+    } finally {
+      harness.destroy();
+    }
   });
 
-  it('should resolve an omitted [field] input from the form schema', () => {
+  it('rejects out-of-range moves and invalid row keys via Core', () => {
     const harness = createCollectionTestHarness(inlineSchema, 'items');
-
-    harness.fieldSignal.set(undefined);
-    expect(harness.component.itemFieldKeys()).toEqual(['name', 'qty']);
-
-    harness.destroy();
+    try {
+      harness.component.append({ name: 'A' });
+      harness.component.append({ name: 'B' });
+      const first = harness.component.rows()[0];
+      if (!first) throw new Error('Expected row');
+      expect(() => harness.component.moveByKey(first.key, -1)).toThrow(WtProtocolError);
+      expect(() => harness.component.moveByKey(first.key, 2)).toThrow(WtProtocolError);
+      try {
+        harness.component.moveByKey('missing-key', 0);
+        throw new Error('Expected invalid key error');
+      } catch (error) {
+        expect(error).toBeInstanceOf(WtProtocolError);
+        expect((error as WtProtocolError).code).toBe(ErrorCode.InvalidCommand);
+      }
+      expect(harness.component.resolveFieldPath('missing-key', 'name')).toBe('');
+    } finally {
+      harness.destroy();
+    }
   });
 
-  it('should support named collection $ref via formService.getUiSchema() fallback', () => {
+  it('keeps row array and row object references stable across unrelated scalar edits and preserves unchanged rows on append', () => {
+    const harness = createCollectionTestHarness(inlineSchema, 'items');
+    try {
+      harness.component.append({ name: 'A' });
+      const before = harness.component.rows();
+      const beforeCtx = harness.component.context();
+      const rowA = before[0];
+      harness.engineService.setValue('unrelated', 'updated');
+      harness.engineService.setValue('items[0].name', 'A2');
+      expect(harness.component.rows()).toBe(before);
+      expect(harness.component.context()).toBe(beforeCtx);
+
+      harness.component.append({ name: 'B' });
+      const after = harness.component.rows();
+      expect(after[0]).toBe(rowA);
+      expect(after).toHaveLength(2);
+    } finally {
+      harness.destroy();
+    }
+  });
+
+  it('supports named collection item schemas and nested collections', () => {
     const lineItem: NgWtSchema = {
       version: '2.0',
       fields: {
-        sku: { type: 'text', value: 'SKU-1', ui: { label: 'SKU' } },
-        price: { type: 'number', value: 10, ui: { label: 'Price' } },
+        sku: { type: WtFieldType.Text, value: 'SKU-1' },
+        price: { type: WtFieldType.Number, value: 10 },
       },
     };
-    const refSchema: NgWtSchema = {
-      version: '2.0',
-      fields: {
-        items: {
-          type: 'collection',
-          collection: { itemSchema: 'LineItem' },
+    const harness = createCollectionTestHarness(
+      {
+        version: '2.0',
+        fields: {
+          items: { type: WtFieldType.Collection, collection: { itemSchema: 'LineItem' } },
         },
       },
-    };
-
-    const harness = createCollectionTestHarness(refSchema, 'items', {
-      schemaRegistry: { LineItem: lineItem },
-    });
-
-    // Even when the raw authoring field input has itemSchema: 'LineItem', component resolves via formService
-    expect(harness.component.itemFieldKeys()).toEqual(['sku', 'price']);
-    expect(harness.component.getItemField('sku')?.ui?.label).toBe('SKU');
-
-    harness.component.addItem();
-    expect(harness.component.items().map((item) => item.engineIndex)).toEqual([0]);
-    expect(harness.engineService.getValue('items[0].sku')).toBe('SKU-1');
-    expect(harness.engineService.getValue('items[0].price')).toBe(10);
-
-    harness.destroy();
-  });
-
-  it('should track rows by stable keys and return an empty path for a deleted row key', () => {
-    const harness = createCollectionTestHarness(inlineSchema, 'items');
-    harness.component.addItem();
-    harness.component.addItem();
-    harness.component.addItem();
-
-    const rows = harness.component.items();
-    expect(rows.map((row) => row.key)).toEqual([
-      harness.engineService.rowKeyAt('items', 0),
-      harness.engineService.rowKeyAt('items', 1),
-      harness.engineService.rowKeyAt('items', 2),
-    ]);
-
-    const firstKey = rows[0]?.key ?? '';
-    const secondKey = rows[1]?.key ?? '';
-    const thirdKey = rows[2]?.key ?? '';
-    expect(harness.component.getRowFieldPath(firstKey, 'name')).toBe('items[0].name');
-
-    harness.component.removeItem(0);
-    expect(harness.component.getRowFieldPath(firstKey, 'name')).toBe('');
-    expect(harness.component.getRowFieldPath(secondKey, 'name')).toBe('items[1].name');
-    expect(harness.component.getRowFieldPath(thirdKey, 'name')).toBe('items[2].name');
-    expect(harness.component.items()).toEqual([
-      { engineIndex: 1, key: secondKey },
-      { engineIndex: 2, key: thirdKey },
-    ]);
-
-    harness.destroy();
-  });
-
-  it('should clamp currentPage when removing the last item on page 2 and reset on clearAll', () => {
-    const harness = createCollectionTestHarness(inlineSchema, 'items');
-
-    // Add 6 items (pageSize is 5 -> 2 pages)
-    for (let i = 0; i < 6; i++) {
-      harness.component.addItem();
+      'items',
+      { transformOptions: { schemaRegistry: { LineItem: lineItem } } },
+    );
+    try {
+      harness.component.append();
+      expect(harness.engineService.getValue('items[0].sku')).toBe('SKU-1');
+    } finally {
+      harness.destroy();
     }
 
-    expect(harness.component.items().length).toBe(6);
-    expect(harness.component.totalPages()).toBe(2);
-    expect(harness.component.currentPage()).toBe(0);
-    expect(harness.component.paginatedItems().length).toBe(5);
-
-    // Navigate to page 2 (index 1)
-    harness.component.nextPage();
-    expect(harness.component.currentPage()).toBe(1);
-    expect(harness.component.paginatedItems().length).toBe(1);
-
-    // Remove the single item on page 2 -> currentPage must clamp back to page 1 (index 0)
-    const itemOnPage2 = harness.component.paginatedItems()[0];
-    if (!itemOnPage2) throw new Error('Expected item on page 2');
-    harness.component.removeItem(itemOnPage2.engineIndex);
-
-    expect(harness.component.items().length).toBe(5);
-    expect(harness.component.totalPages()).toBe(1);
-    expect(harness.component.currentPage()).toBe(0);
-    expect(harness.component.paginatedItems().length).toBe(5);
-
-    // Clear all items -> currentPage is 0 and items is empty
-    harness.component.clearAll();
-    expect(harness.component.items().length).toBe(0);
-    expect(harness.component.currentPage()).toBe(0);
-
-    harness.destroy();
-  });
-
-  it('gives every button including the empty-state Add button type="button" and uses semantic data-wt attributes without demo Tailwind tokens', () => {
-    const sourcePath = path.join(__dirname, '../../src/components/wt-collection.component.ts');
-    const source = readFileSync(sourcePath, 'utf8');
-    const buttonTags = source.match(/<button[\s\S]*?>/g) ?? [];
-    expect(buttonTags.length).toBeGreaterThanOrEqual(5);
-    for (const tag of buttonTags) {
-      expect(tag).toContain('type="button"');
-      if (tag.includes('-item')) expect(tag).toContain('[disabled]="mutationDisabled()"');
-    }
-    expect(source).toContain('data-wt-action="add-item"');
-    expect(source).toContain('data-wt-action="add-first-item"');
-    expect(source).not.toContain('data-cy');
-    expect(source).not.toMatch(/\b(bg-brand|border-line|bg-page|text-muted|bg-danger-soft)\b/);
-  });
-
-  it('skips nested collection fields during addItem() so nested collections are never initialized as empty strings', () => {
-    const nestedSchema: NgWtSchema = {
-      version: '2.0',
-      fields: {
-        orders: {
-          type: 'collection',
-          collection: {
-            itemSchema: {
-              version: '2.0',
-              fields: {
-                title: { type: 'text', value: 'Order' },
-                lines: {
-                  type: 'collection',
-                  collection: {
-                    itemSchema: {
-                      version: '2.0',
-                      fields: {
-                        sku: { type: 'text', value: 'SKU-1' },
-                        qty: { type: 'number', value: 2 },
+    const nestedHarness = createCollectionTestHarness(
+      {
+        version: '2.0',
+        fields: {
+          orders: {
+            type: WtFieldType.Collection,
+            collection: {
+              itemSchema: {
+                version: '2.0',
+                fields: {
+                  title: { type: WtFieldType.Text, value: 'Order' },
+                  lines: {
+                    type: WtFieldType.Collection,
+                    collection: {
+                      itemSchema: {
+                        version: '2.0',
+                        fields: {
+                          sku: { type: WtFieldType.Text, value: 'SKU-1' },
+                          qty: { type: WtFieldType.Number, value: 2 },
+                        },
                       },
                     },
                   },
@@ -306,104 +303,54 @@ describe('WtCollectionComponent', () => {
           },
         },
       },
-    };
-
-    const harness = createCollectionTestHarness(nestedSchema, 'orders');
-    harness.component.addItem();
-
-    const engine = harness.engineService.getEngine();
-    expect(harness.engineService.getValue('orders[0].title')).toBe('Order');
-    expect(engine?.getBlackboard().get('orders[0].lines')).toBeUndefined();
-
-    harness.engineService.appendItem('orders[0].lines', { sku: 'ABC', qty: 3 });
-    expect(harness.engineService.getValue('orders[0].lines[0].sku')).toBe('ABC');
-    expect(harness.engineService.getValue('orders[0].lines[0].qty')).toBe(3);
-
-    harness.destroy();
-  });
-
-  it('clamps pagination reactively across Undo, Redo, and importState() without leaving empty out-of-range pages', () => {
-    const harness = createCollectionTestHarness(inlineSchema, 'items');
-
-    harness.component.addItem();
-    harness.component.addItem();
-    const twoItemSnapshot = harness.engineService.exportState();
-    expect(twoItemSnapshot).toBeDefined();
-
-    for (let i = 0; i < 3; i++) {
-      harness.component.addItem();
+      'orders',
+    );
+    try {
+      nestedHarness.component.append();
+      const orderRow = nestedHarness.component.rows()[0];
+      if (!orderRow) throw new Error('Expected order row');
+      const linesPath = nestedHarness.component.resolveFieldPath(orderRow.key, 'lines');
+      expect(linesPath).toBe('orders[0].lines');
+      expect(
+        nestedHarness.engineService.getEngine()?.getBlackboard().get(linesPath),
+      ).toBeUndefined();
+      nestedHarness.engineService.appendItem(linesPath, { sku: 'ABC', qty: 3 });
+      expect(nestedHarness.engineService.getValue('orders[0].lines[0].sku')).toBe('ABC');
+    } finally {
+      nestedHarness.destroy();
     }
-
-    harness.component.addItem();
-    expect(harness.component.items().length).toBe(6);
-    expect(harness.component.totalPages()).toBe(2);
-
-    harness.component.nextPage();
-    expect(harness.component.currentPage()).toBe(1);
-    expect(harness.component.paginatedItems().length).toBe(1);
-
-    // Undo shrinks count back to 5 -> currentPage immediately clamps from 1 to 0
-    harness.historyService.undo();
-    expect(harness.component.items().length).toBe(5);
-    expect(harness.component.totalPages()).toBe(1);
-    expect(harness.component.currentPage()).toBe(0);
-    expect(harness.component.paginatedItems().length).toBe(5);
-
-    // Redo restores 6 items and importState shrinks back cleanly
-    harness.historyService.redo();
-    expect(harness.component.items().length).toBe(6);
-    expect(harness.component.totalPages()).toBe(2);
-
-    harness.component.nextPage();
-    expect(harness.component.currentPage()).toBe(1);
-    if (!twoItemSnapshot) throw new Error('Expected exported snapshot');
-    harness.engineService.importState(twoItemSnapshot);
-    expect(harness.component.items().length).toBe(2);
-    expect(harness.component.totalPages()).toBe(1);
-    expect(harness.component.currentPage()).toBe(0);
-    expect(harness.component.paginatedItems().length).toBe(2);
-
-    harness.destroy();
   });
 
-  it('preserves stable row keys across item removal, undo, and redo', () => {
+  it('preserves row identity and presentation order across removeByKey, undo, and redo', () => {
     const harness = createCollectionTestHarness(inlineSchema, 'items');
-    harness.component.addItem();
-    harness.component.addItem();
-    harness.component.addItem();
+    try {
+      harness.component.append({ name: 'A' });
+      harness.component.append({ name: 'B' });
+      harness.component.append({ name: 'C' });
+      const [rowA, rowB, rowC] = harness.component.rows();
+      if (!rowA || !rowB || !rowC) throw new Error('Expected three rows');
 
-    const initialRows = harness.component.items();
-    const firstKey = initialRows[0]?.key ?? '';
-    const secondKey = initialRows[1]?.key ?? '';
-    const thirdKey = initialRows[2]?.key ?? '';
-    expect(firstKey).not.toBe('');
-    expect(secondKey).not.toBe('');
-    expect(thirdKey).not.toBe('');
+      harness.component.moveByKey(rowC.key, 0);
+      harness.component.removeByKey(rowA.key);
+      expect(harness.component.rows()).toEqual([
+        { key: rowC.key, index: 2, position: 0, path: 'items[2]' },
+        { key: rowB.key, index: 1, position: 1, path: 'items[1]' },
+      ]);
 
-    harness.component.removeByKey(firstKey);
-    expect(harness.component.items()).toEqual([
-      { engineIndex: 1, key: secondKey },
-      { engineIndex: 2, key: thirdKey },
-    ]);
-    expect(harness.component.getRowFieldPath(firstKey, 'name')).toBe('');
-    expect(harness.component.getRowFieldPath(secondKey, 'name')).toBe('items[1].name');
+      harness.historyService.undo();
+      expect(harness.component.rows()).toEqual([
+        { key: rowC.key, index: 2, position: 0, path: 'items[2]' },
+        { key: rowA.key, index: 0, position: 1, path: 'items[0]' },
+        { key: rowB.key, index: 1, position: 2, path: 'items[1]' },
+      ]);
 
-    harness.historyService.undo();
-    expect(harness.component.items()).toEqual([
-      { engineIndex: 0, key: firstKey },
-      { engineIndex: 1, key: secondKey },
-      { engineIndex: 2, key: thirdKey },
-    ]);
-    expect(harness.component.getRowFieldPath(firstKey, 'name')).toBe('items[0].name');
-
-    harness.historyService.redo();
-    expect(harness.component.items()).toEqual([
-      { engineIndex: 1, key: secondKey },
-      { engineIndex: 2, key: thirdKey },
-    ]);
-    expect(harness.component.getRowFieldPath(firstKey, 'name')).toBe('');
-    expect(harness.component.getRowFieldPath(thirdKey, 'name')).toBe('items[2].name');
-
-    harness.destroy();
+      harness.historyService.redo();
+      expect(harness.component.rows()).toEqual([
+        { key: rowC.key, index: 2, position: 0, path: 'items[2]' },
+        { key: rowB.key, index: 1, position: 1, path: 'items[1]' },
+      ]);
+    } finally {
+      harness.destroy();
+    }
   });
 });

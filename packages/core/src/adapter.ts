@@ -90,6 +90,32 @@ export function subscribeToEditReset(
   return validation[SUBSCRIBE_RESET](path, listener);
 }
 
+/** Stable row identity along a nested collection path. */
+export interface AdapterRowAncestor {
+  readonly collectionPath: string;
+  readonly index: number;
+  readonly key: string;
+}
+
+/** Field-scoped declaration metadata, visibility, and row-ancestor keys. */
+export interface AdapterFieldLookup {
+  readonly path: string;
+  readonly isGroup: boolean;
+  readonly isCollection: boolean;
+  readonly isComputed: boolean;
+  readonly visible: boolean;
+  readonly ancestors: readonly AdapterRowAncestor[];
+}
+
+/**
+ * Inspect one field's committed declaration flags, visibility, and row-ancestor keys without
+ * cloning the schema or scanning unrelated fields or rows. Returns undefined when the engine is
+ * uncompiled, destroyed, missing the field, or inside any active transaction or preview.
+ */
+export function lookupAdapterField(engine: WtEngine, path: string): AdapterFieldLookup | undefined {
+  return engine[ENGINE_INTERNAL_HOST].lookupField(path);
+}
+
 /** Check the live rule list without evaluating the field or cloning the schema. */
 export function hasValidationRule(validation: WtValidation, path: string, name: string): boolean {
   return validation[HAS_RULE](path, name);

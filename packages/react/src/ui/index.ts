@@ -12,6 +12,7 @@ export {
   useWtTextResolver,
 } from './wt-form';
 export type {
+  FocusRequestResult,
   WtEngineContextValue,
   WtFormProps,
   WtFormContextValue,

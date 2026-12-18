@@ -1,6 +1,6 @@
 import { TimeZone } from '@welltaut/core';
 
-export const PLAYGROUND_VERSION_LABEL = '0.3.0-alpha.1 · @next';
+export const PLAYGROUND_VERSION_LABEL = '0.3.0-alpha.2 · @next';
 
 export const PLAYGROUND_CLOCK_EPOCH_MS = Date.UTC(2026, 0, 15, 12, 0, 0);
 export const PLAYGROUND_TIME_ZONE = TimeZone.Utc;

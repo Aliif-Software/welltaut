@@ -7,6 +7,7 @@ import {
   type ActionCommand,
   type AuthoringSchema,
   type SchemaLintIssue,
+  type ValidationIssue,
   type WtSchema,
 } from '@welltaut/core';
 import {
@@ -14,9 +15,25 @@ import {
   type CompiledJsonSchema,
   type JsonSchemaIssue,
 } from '@welltaut/json-schema';
-import { useWtEngine, WtEngineContext, type WtEngineContextValue } from '@welltaut/react';
-import { useCallback, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  useWtEngine,
+  WtEngineContext,
+  WtFocusController,
+  WtFormContext,
+  type FocusRequestResult,
+  type WtEngineContextValue,
+  type WtFormContextValue,
+} from '@welltaut/react';
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+} from 'react';
 
+import { focusIssueTarget } from '../../../../shared/issue-focus';
 import {
   InputTab,
   OutputTab,
@@ -474,6 +491,37 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
     applyDecodedPayload(parsed.payload);
   };
 
+  // Create a distinct focus controller per engine generation so child refs survive attachment.
+  const focusController = useMemo(() => {
+    void wt.engine;
+    return new WtFocusController();
+  }, [wt.engine]);
+  const subscribeFocusLifecycle = useCallback(() => {
+    focusController.attach(wt.engine);
+    return () => {
+      focusController.detach(wt.engine);
+    };
+  }, [focusController, wt.engine]);
+  const getFocusSnapshot = useCallback(() => null, []);
+  useSyncExternalStore(subscribeFocusLifecycle, getFocusSnapshot, getFocusSnapshot);
+
+  const requestFocus = useCallback(
+    (path: string): FocusRequestResult => focusController.requestFocus(path),
+    [focusController],
+  );
+  const cancelFocusRequest = useCallback(() => {
+    focusController.cancelFocusRequest();
+  }, [focusController]);
+  const registerFocusTarget = useCallback(
+    (path: string, element: HTMLElement | null): (() => void) =>
+      focusController.registerTarget(path, element, wt.engine),
+    [focusController, wt.engine],
+  );
+  const registerFieldMount = useCallback(
+    (path: string): (() => void) => focusController.registerFieldMount(path, wt.engine),
+    [focusController, wt.engine],
+  );
+
   const handleRunStressTest = () => {
     const preset = getPresetById(presetId);
     if (!preset.stressTest) return;
@@ -487,6 +535,13 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
     setOutputTab(OutputTab.Validation);
   };
 
+  const handleFocusIssue = (issue: ValidationIssue) => {
+    const result = focusIssueTarget(issue, requestFocus);
+    if (result.outcome === 'pending' || result.outcome === 'focused') {
+      setOutputTab(OutputTab.Form);
+    }
+  };
+
   const engineContextValue = useMemo<WtEngineContextValue>(
     () => ({
       engine: wt.engine,
@@ -494,6 +549,18 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
       resolveUiField: wt.resolveUiField,
     }),
     [wt.engine, wt.resolveUiField, wt.validation],
+  );
+
+  const formContextValue = useMemo<WtFormContextValue>(
+    () => ({
+      engine: wt,
+      submitted: false,
+      requestFocus,
+      cancelFocusRequest,
+      registerFocusTarget,
+      registerFieldMount,
+    }),
+    [wt, requestFocus, cancelFocusRequest, registerFocusTarget, registerFieldMount],
   );
 
   const activePreset = getPresetById(presetId);
@@ -884,16 +951,18 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
             {outputTab === OutputTab.Form ? (
               compiledState ? (
                 <WtEngineContext.Provider value={engineContextValue}>
-                  <form className="space-y-3" onSubmit={(event) => event.preventDefault()}>
-                    <PlaygroundFormRenderer
-                      schema={compiledState.schemaObject}
-                      onInspectPath={(path) => {
-                        setSelectedInspectPath(path);
-                        setOutputTab(OutputTab.Inspect);
-                      }}
-                      onFormEdit={() => setDataDirtyFromForm(true)}
-                    />
-                  </form>
+                  <WtFormContext.Provider value={formContextValue}>
+                    <form className="space-y-3" onSubmit={(event) => event.preventDefault()}>
+                      <PlaygroundFormRenderer
+                        schema={compiledState.schemaObject}
+                        onInspectPath={(path) => {
+                          setSelectedInspectPath(path);
+                          setOutputTab(OutputTab.Inspect);
+                        }}
+                        onFormEdit={() => setDataDirtyFromForm(true)}
+                      />
+                    </form>
+                  </WtFormContext.Provider>
                 </WtEngineContext.Provider>
               ) : (
                 <p className="text-xs text-muted">No compiled schema available.</p>
@@ -927,6 +996,7 @@ export function PlaygroundWorkspace({ initialPresetId, initialHash }: Playground
                   : {})}
                 {...(activePreset.stressTest ? { stressTest: activePreset.stressTest } : {})}
                 onRunStressTest={handleRunStressTest}
+                onFocusIssue={handleFocusIssue}
                 onCommitted={() => setDataDirtyFromForm(true)}
               />
             ) : null}

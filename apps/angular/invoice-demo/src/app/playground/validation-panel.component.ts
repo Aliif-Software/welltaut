@@ -15,6 +15,7 @@ import {
 } from '@welltaut/core';
 import type { CompiledJsonSchema, JsonSchemaIssue } from '@welltaut/json-schema';
 
+import { formatValidationIssueMessage } from '../../../../../shared/issue-focus';
 import { SchemaFormat } from '../../../../../shared/playground/constants';
 import { PlaygroundEngineService } from './playground-engine.service';
 import { PreviewPanelComponent } from './preview-panel.component';
@@ -143,14 +144,25 @@ import { SelectMenuComponent } from './select-menu.component';
           @if (engineValidation().issues.length === 0) {
             <p class="text-xs text-ok">All runtime validation rules pass.</p>
           } @else {
-            <ul class="space-y-1.5">
+            <ul className="space-y-1.5">
               @for (issue of engineValidation().issues; track $index) {
-                <li class="rounded border border-line bg-page px-2.5 py-1.5 text-xs">
-                  <div class="flex items-center justify-between gap-2 font-mono">
-                    <span class="font-semibold text-foreground">{{ issue.path }}</span>
-                    <span class="text-muted">{{ issue.kind }}</span>
-                  </div>
-                  <div class="text-danger">{{ formatIssue(issue) }}</div>
+                <li class="rounded border border-line bg-page text-xs">
+                  <button
+                    type="button"
+                    (click)="focusIssue.emit(issue)"
+                    class="cursor-pointer w-full rounded px-2.5 py-1.5 text-left transition-colors hover:bg-surface-hover"
+                  >
+                    <div class="flex flex-wrap items-center justify-between gap-2 font-mono">
+                      <span class="font-semibold text-foreground">{{ issue.path }}</span>
+                      <span class="text-muted">{{ issue.kind }}</span>
+                    </div>
+                    @if (getCausePaths(issue).length > 0) {
+                      <div class="mt-0.5 font-mono text-danger">
+                        cause: {{ getCausePaths(issue).join(', ') }}
+                      </div>
+                    }
+                    <div class="text-danger">{{ formatIssue(issue) }}</div>
+                  </button>
                 </li>
               }
             </ul>
@@ -189,6 +201,7 @@ export class ValidationPanelComponent {
 
   readonly stagedCommandsChange = output<readonly ActionCommand[]>();
   readonly runStressTest = output<void>();
+  readonly focusIssue = output<ValidationIssue>();
   readonly committed = output<void>();
 
   private readonly engineService = inject(PlaygroundEngineService);
@@ -239,9 +252,11 @@ export class ValidationPanelComponent {
     this.selectedScope.set((event.target as HTMLSelectElement).value);
   }
 
+  getCausePaths(issue: ValidationIssue): readonly string[] {
+    return issue.kind === 'evaluation' && issue.causePaths ? issue.causePaths : [];
+  }
+
   formatIssue(issue: ValidationIssue): string {
-    if (issue.kind === 'pending') return 'Async validation pending';
-    if (issue.kind === 'evaluation') return `${issue.error.code}: ${issue.error.message}`;
-    return issue.messages.map((entry) => entry.message).join('; ');
+    return formatValidationIssueMessage(issue);
   }
 }

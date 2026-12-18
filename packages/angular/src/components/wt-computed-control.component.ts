@@ -15,6 +15,7 @@ import { WtControlBase } from './wt-control-base';
     <div
       class="wt-computed-box"
       [attr.data-wt-field]="fieldName()"
+      [attr.data-wt-path]="fieldName()"
       role="status"
       [attr.aria-labelledby]="labelledBy()"
       [attr.aria-label]="labelledBy() ? null : resolvedLabel() + ' computed value'"

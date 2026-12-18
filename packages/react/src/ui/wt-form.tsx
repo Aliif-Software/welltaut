@@ -21,6 +21,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { WtFocusController, type FocusRequestResult } from '../focus-controller';
 import {
   useWtEngineLifecycle,
   useWtEngineSubscription,
@@ -30,6 +31,7 @@ import {
 import type { UseWtFieldResult } from '../use-wt-field';
 
 export type { WtTextResolver } from '@welltaut/core';
+export type { FocusRequestResult } from '../focus-controller';
 
 export interface WtCustomFieldRendererProps {
   path: string;
@@ -42,6 +44,7 @@ export interface WtCustomFieldRendererProps {
   options?: Array<{ label: string; value: string | number | boolean }>;
   disabled?: boolean;
   readOnly?: boolean;
+  registerFocusTarget?: (element: HTMLElement | null) => () => void;
 }
 
 export type WtFieldRendererMap = Record<string, ComponentType<WtCustomFieldRendererProps>>;
@@ -75,6 +78,10 @@ export interface WtFormContextValue {
   engine: UseWtEngineResult;
   renderers?: WtFieldRendererMap;
   submitted: boolean;
+  requestFocus: (path: string) => FocusRequestResult;
+  cancelFocusRequest: () => void;
+  registerFocusTarget: (path: string, element: HTMLElement | null) => () => void;
+  registerFieldMount?: (path: string) => () => void;
 }
 
 export const WtFormContext = createContext<WtFormContextValue | null>(null);
@@ -120,19 +127,41 @@ export function WtForm({
   const api = useWtEngineLifecycle(schema, options);
   const mountedEngineRef = useRef<WtEngine | null>(null);
   const compileGenerationRef = useRef(0);
+  // Create a distinct focus controller per engine generation so new-generation child refs
+  // registering before subscribeFormLifecycle attaches are never rejected or cleared.
+  const focusController = useMemo(() => {
+    void api.engine;
+    return new WtFocusController();
+  }, [api.engine]);
+  const requestFocus = useCallback(
+    (path: string): FocusRequestResult => focusController.requestFocus(path),
+    [focusController],
+  );
+  const cancelFocusRequest = useCallback(() => {
+    focusController.cancelFocusRequest();
+  }, [focusController]);
+  const registerFocusTarget = useCallback(
+    (path: string, element: HTMLElement | null): (() => void) =>
+      focusController.registerTarget(path, element, api.engine),
+    [focusController, api.engine],
+  );
+  const registerFieldMount = useCallback(
+    (path: string): (() => void) => focusController.registerFieldMount(path, api.engine),
+    [focusController, api.engine],
+  );
   const subscribeFormLifecycle = useCallback(
     (onStoreChange: () => void) => {
       mountedEngineRef.current = api.engine;
-      const unsubCompile = api.engine.subscribeToCompiles(() => {
+      focusController.attach(api.engine, () => {
         compileGenerationRef.current += 1;
         onStoreChange();
       });
       return () => {
         if (mountedEngineRef.current === api.engine) mountedEngineRef.current = null;
-        unsubCompile();
+        focusController.detach(api.engine);
       };
     },
-    [api.engine],
+    [api.engine, focusController],
   );
   const getCompileGeneration = useCallback(() => compileGenerationRef.current, []);
   const compileGeneration = useSyncExternalStore(
@@ -154,7 +183,6 @@ export function WtForm({
     event.preventDefault();
     if (submittingRef.current) return;
     submittingRef.current = true;
-    const form = event.currentTarget;
     const activeEngine = api.engine;
     const generationAtStart = compileGenerationRef.current;
     setSubmittedState({ engine: activeEngine, generation: generationAtStart });
@@ -169,14 +197,10 @@ export function WtForm({
         }
         if (summary.ready) return onValidSubmit(api);
 
-        const draftPath = summary.results.find((result) =>
-          result.errors.some((error) => error.rule === ValidationRuleName.Draft),
-        )?.path;
-        if (draftPath) {
-          const control = Array.from(
-            form.querySelectorAll<HTMLInputElement>('[data-wt-input-path]'),
-          ).find((input) => input.dataset['wtInputPath'] === draftPath);
-          control?.focus();
+        for (const result of summary.results) {
+          if (result.errors.some((error) => error.rule === ValidationRuleName.Draft)) {
+            if (requestFocus(result.path) !== 'unavailable') break;
+          }
         }
         onInvalidSubmit?.(api, summary);
       });
@@ -198,9 +222,21 @@ export function WtForm({
     () => ({
       engine: api,
       submitted,
+      requestFocus,
+      cancelFocusRequest,
+      registerFocusTarget,
+      registerFieldMount,
       ...(renderers ? { renderers } : {}),
     }),
-    [api, submitted, renderers],
+    [
+      api,
+      submitted,
+      requestFocus,
+      cancelFocusRequest,
+      registerFocusTarget,
+      registerFieldMount,
+      renderers,
+    ],
   );
   const renderedChildren =
     typeof children === 'function' ? (

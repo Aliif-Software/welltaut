@@ -13,9 +13,9 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 [API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
-## Ordering in `0.3.0-alpha.1`
+## Ordering in `0.3.0-alpha.2`
 
-The `0.3.0-alpha.1` alpha adds transactional collection ordering. Move a stable
+The `0.3.0-alpha.2` alpha adds transactional collection ordering. Move a stable
 row key with `moveItemByKey` and render `getPresentationRows`. Numeric field
 paths and wildcard order stay fixed. Enable `positionBindings` for rank-based
 rules. This alpha writes V2 snapshots. Read the
@@ -25,7 +25,7 @@ client.
 ## Structured data
 
 Exchange [domain JSON](./API.md#structured-domain-data) with a compiled engine
-in `0.3.0-alpha.1`. A patch keeps omitted fields and replaces every collection
+in `0.3.0-alpha.2`. A patch keeps omitted fields and replaces every collection
 it supplies.
 
 ```ts
@@ -72,7 +72,7 @@ constraints that a Core declaration alone cannot express.
 
 ## Quick Start (`@welltaut/core`)
 
-To try the `0.3.0-alpha.1` alpha, install Core with the `next` tag. Use the same
+To try the `0.3.0-alpha.2` alpha, install Core with the `next` tag. Use the same
 tag for `@welltaut/json-schema`, `@welltaut/react`, or `@welltaut/angular`.
 
 ```bash
@@ -241,7 +241,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The five [`0.3.0-alpha.1` prerelease](./docs/changelog/0.3.0-alpha.1.md) packages use the `next` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
+- The five [`0.3.0-alpha.2` prerelease](./docs/changelog/0.3.0-alpha.2.md) packages use the `next` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 

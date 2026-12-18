@@ -5,6 +5,7 @@ import {
   useCallback,
   useId,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ComponentType,
@@ -99,6 +100,7 @@ export function WtField({
   ...rest
 }: WtFieldProps) {
   const engineCtx = useWtEngineContext();
+  const formCtx = useWtFormContext();
   const contextTextResolver = useWtTextResolver();
   const submitted = useWtFormSubmitted();
   const textResolver = textResolverProp ?? contextTextResolver;
@@ -110,6 +112,31 @@ export function WtField({
       `WtField at "${path}" requires either an engine prop or an enclosing <WtForm>.`,
     );
   }
+  const ownsFormFocus = formCtx !== null && formCtx.engine.engine === rawEngine;
+  const registerFocusTarget = ownsFormFocus ? formCtx.registerFocusTarget : undefined;
+  const registerFieldMount = ownsFormFocus ? formCtx.registerFieldMount : undefined;
+  const focusCleanupRef = useRef<(() => void) | null>(null);
+  const controlRef = useCallback(
+    (element: HTMLElement | null) => {
+      focusCleanupRef.current?.();
+      focusCleanupRef.current = null;
+      if (element && registerFocusTarget) {
+        focusCleanupRef.current = registerFocusTarget(path, element);
+      }
+    },
+    [registerFocusTarget, path],
+  );
+  const customRegisterFocusTarget = useCallback(
+    (element: HTMLElement | null): (() => void) =>
+      registerFocusTarget ? registerFocusTarget(path, element) : () => {},
+    [registerFocusTarget, path],
+  );
+  const subscribeFieldMount = useCallback(
+    () => (registerFieldMount ? registerFieldMount(path) : () => {}),
+    [registerFieldMount, path],
+  );
+  const getFieldMountSnapshot = useCallback(() => null, []);
+  useSyncExternalStore(subscribeFieldMount, getFieldMountSnapshot, getFieldMountSnapshot);
 
   const uiField = resolveUiField(path);
   const subscribeToField = useCallback(
@@ -298,6 +325,7 @@ export function WtField({
       ...(options ? { options } : {}),
       ...(rest.disabled !== undefined ? { disabled: rest.disabled } : {}),
       ...(rest.readOnly !== undefined ? { readOnly: rest.readOnly } : {}),
+      ...(registerFocusTarget ? { registerFocusTarget: customRegisterFocusTarget } : {}),
     };
     if (engineProp) {
       return <CustomRenderer {...customProps} engine={engineProp} />;
@@ -337,7 +365,8 @@ export function WtField({
         onValueChange={field.setValue}
         onInteract={onInteract}
         onBlur={onBlur}
-        rest={mergedRest}
+        controlRef={controlRef}
+        rest={{ ...mergedRest, ...({ 'data-wt-path': path } as Record<string, string>) }}
       />
     );
   }
@@ -355,7 +384,12 @@ export function WtField({
         {...common}
         value={field.value}
         path={path}
-        rest={outputRest as unknown as NonNullable<Parameters<typeof WtComputedField>[0]['rest']>}
+        rest={
+          {
+            ...outputRest,
+            'data-wt-path': path,
+          } as unknown as NonNullable<Parameters<typeof WtComputedField>[0]['rest']>
+        }
       />
     );
   }
@@ -372,7 +406,13 @@ export function WtField({
         onValueChange={field.setValue}
         onInteract={onInteract}
         onBlur={onBlur}
-        rest={textareaRest as unknown as NonNullable<Parameters<typeof WtTextareaField>[0]['rest']>}
+        controlRef={controlRef}
+        rest={
+          {
+            ...textareaRest,
+            'data-wt-path': path,
+          } as unknown as NonNullable<Parameters<typeof WtTextareaField>[0]['rest']>
+        }
       />
     );
   }
@@ -403,7 +443,13 @@ export function WtField({
         onValueChange={setOptionValue}
         onInteract={onInteract}
         onBlur={onBlur}
-        rest={selectRest as unknown as NonNullable<Parameters<typeof WtSelectField>[0]['rest']>}
+        controlRef={controlRef}
+        rest={
+          {
+            ...selectRest,
+            'data-wt-path': path,
+          } as unknown as NonNullable<Parameters<typeof WtSelectField>[0]['rest']>
+        }
       />
     );
   }
@@ -426,12 +472,22 @@ export function WtField({
         onValueChange={setOptionValue}
         onInteract={onInteract}
         onBlur={onBlur}
-        rest={radioRest as unknown as NonNullable<Parameters<typeof WtRadioField>[0]['rest']>}
+        controlRef={controlRef}
+        rest={
+          {
+            ...radioRest,
+            'data-wt-path': path,
+          } as unknown as NonNullable<Parameters<typeof WtRadioField>[0]['rest']>
+        }
       />
     );
   }
 
-  const inputProps = { ...mergedRest, 'data-wt-input-path': path };
+  const inputProps = {
+    ...mergedRest,
+    'data-wt-input-path': path,
+    'data-wt-path': path,
+  };
   return (
     <WtInputField
       {...common}
@@ -449,6 +505,7 @@ export function WtField({
       onDraftChange={onDraftChange}
       onInteract={onInteract}
       onBlur={onBlur}
+      controlRef={controlRef}
       rest={inputProps}
     />
   );

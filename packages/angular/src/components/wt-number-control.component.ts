@@ -1,11 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 
+import { WtFocusTargetDirective } from '../directives/wt-focus-target.directive';
 import { createWtNumericEditor } from '../numeric-editor';
 import { WtControlBase } from './wt-control-base';
 
 @Component({
   selector: 'wt-number-control',
   standalone: true,
+  imports: [WtFocusTargetDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <input
@@ -16,6 +18,8 @@ import { WtControlBase } from './wt-control-base';
       [attr.data-wt-numeric-draft]="fieldName()"
       [id]="inputId()"
       [attr.data-wt-field]="fieldName()"
+      [attr.data-wt-path]="fieldName()"
+      [wtFocusTarget]="fieldName()"
       [class]="inputClass"
       [class.wt-input-error]="hasError()"
       [placeholder]="field().ui?.placeholder || ''"

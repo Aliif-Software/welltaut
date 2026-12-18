@@ -1170,8 +1170,12 @@ async function main() {
     throw new Error('[verify-pack] @welltaut/angular styles.css is missing');
   }
   const angularStyles = fs.readFileSync(angularStylesPath, 'utf8');
-  if (!angularStyles.includes('.wt-input') || !angularStyles.includes('.wt-collection-table')) {
-    throw new Error('[verify-pack] @welltaut/angular styles.css is missing component classes');
+  if (
+    !angularStyles.includes('.wt-input') ||
+    !angularStyles.includes('.wt-node-root') ||
+    angularStyles.includes('.wt-collection-table')
+  ) {
+    throw new Error('[verify-pack] @welltaut/angular styles.css is missing component classes or retains removed collection table styles');
   }
   const reactUiDir = path.resolve(rootDir, 'packages/react/src/ui');
   for (const file of fs.readdirSync(reactUiDir)) {

@@ -296,7 +296,11 @@ export class PrecisionResolver {
     return this.evaluateEffectiveDecimalPath(path, new Set<string>()).value;
   }
 
-  collectChanges(previous: Map<string, boolean>, target?: string): string[] {
+  collectChanges(
+    previous: Map<string, boolean>,
+    target?: string,
+    onWrite?: (path: string, previous: boolean | undefined) => void,
+  ): string[] {
     const changed: string[] = [];
     if (target === undefined) {
       for (const [path, decimal] of previous) {
@@ -318,7 +322,10 @@ export class PrecisionResolver {
       const decimal = this.isEffectiveDecimalPath(path);
       if (before !== undefined && before !== decimal) changed.push(path);
       // Newly compiled readers need a baseline once their staged result is observed.
-      previous.set(path, decimal);
+      if (before !== decimal) {
+        onWrite?.(path, before);
+        previous.set(path, decimal);
+      }
     }
     return changed;
   }

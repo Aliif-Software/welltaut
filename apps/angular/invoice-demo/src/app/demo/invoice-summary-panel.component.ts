@@ -1,5 +1,7 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import type { ValidationIssue } from '@welltaut/core';
 
+import { formatValidationIssueMessage } from '../../../../../shared/issue-focus';
 import type { InvoiceSummary } from './invoice.models';
 
 @Component({
@@ -10,7 +12,7 @@ import type { InvoiceSummary } from './invoice.models';
     <section class="bg-surface border border-line rounded-lg p-5 space-y-3">
       <div>
         <h2 class="text-sm font-semibold text-foreground">Summary</h2>
-        <p class="text-xs text-muted mt-0.5">Review calculated totals before finalizing.</p>
+        <p class="text-sm text-dim mt-0.5">Review calculated totals before finalizing.</p>
       </div>
       <div class="flex justify-between text-sm">
         <span class="text-dim">Subtotal</span>
@@ -53,8 +55,36 @@ import type { InvoiceSummary } from './invoice.models';
         }}</span>
       </div>
       @if (validationError()) {
-        <div class="bg-danger-soft border border-danger rounded-md p-3 text-sm text-danger">
+        <div
+          class="bg-danger-soft border border-danger rounded-md p-3 text-sm text-danger space-y-2"
+        >
           <p class="font-medium">{{ validationError() }}</p>
+          @if (issues().length > 0) {
+            <ul class="space-y-1">
+              @for (issue of issues(); track $index) {
+                <li>
+                  <button
+                    type="button"
+                    (click)="focusIssue.emit(issue)"
+                    class="cursor-pointer w-full rounded border border-danger bg-surface px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-surface-hover transition-colors"
+                  >
+                    <div class="flex flex-wrap items-center justify-between gap-1 font-mono">
+                      <span class="font-semibold">{{ issue.path }}</span>
+                      @if (getCausePaths(issue).length > 0) {
+                        <span class="text-danger">
+                          cause: {{ getCausePaths(issue).join(', ') }}
+                        </span>
+                      }
+                    </div>
+                    <div class="text-danger">{{ formatIssue(issue) }}</div>
+                  </button>
+                </li>
+              }
+            </ul>
+          }
+          @if (focusNotice(); as notice) {
+            <p class="text-xs text-foreground">{{ notice }}</p>
+          }
         </div>
       }
       @if (!isFinalized()) {
@@ -100,4 +130,15 @@ export class InvoiceSummaryPanelComponent {
   readonly showDiscount = input(false);
   readonly isFinalized = input(false);
   readonly validationError = input<string | null>(null);
+  readonly issues = input<readonly ValidationIssue[]>([]);
+  readonly focusNotice = input<string | null>(null);
+  readonly focusIssue = output<ValidationIssue>();
+
+  getCausePaths(issue: ValidationIssue): readonly string[] {
+    return issue.kind === 'evaluation' && issue.causePaths ? issue.causePaths : [];
+  }
+
+  formatIssue(issue: ValidationIssue): string {
+    return formatValidationIssueMessage(issue);
+  }
 }

@@ -460,7 +460,9 @@ export class EngineCommands {
         ? (rowPaths) => {
             for (const path of rowPaths) {
               if (!previous.has(path)) {
-                previous.set(path, this.evaluation.precision.isEffectiveDecimalPath(path));
+                const decimal = this.evaluation.precision.isEffectiveDecimalPath(path);
+                this.tx.frameManager.recordIndexedPrecisionWrite(previous, path, undefined);
+                previous.set(path, decimal);
               }
             }
           }

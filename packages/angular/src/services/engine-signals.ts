@@ -30,10 +30,21 @@ interface FieldSignals {
   readonly reset: WritableSignal<number>;
 }
 
+export type WtCollectionOrder = 'numeric' | 'presentation';
+
+export interface WtCollectionRow {
+  readonly key: string;
+  readonly index: number;
+  readonly position: number;
+  readonly path: string;
+}
+
 interface RowSignals {
   readonly revision: WritableSignal<number>;
   numeric?: Signal<readonly string[]>;
   presentation?: Signal<readonly string[]>;
+  numericRows?: Signal<readonly WtCollectionRow[]>;
+  presentationRows?: Signal<readonly WtCollectionRow[]>;
 }
 
 export const EMPTY_STATE: Readonly<Record<string, unknown>> = Object.freeze({});
@@ -200,7 +211,7 @@ export class EngineSignals {
     return guarded;
   }
 
-  collectionRowKeys(path: string, order: 'numeric' | 'presentation'): Signal<readonly string[]> {
+  collectionRowKeys(path: string, order: WtCollectionOrder): Signal<readonly string[]> {
     const cached = this.rowSignals(path);
     let source: readonly CollectionRowEntry[] | undefined;
     let keys: readonly string[] = Object.freeze([]);
@@ -218,6 +229,64 @@ export class EngineSignals {
           keys = Object.freeze(rows?.map((row) => row.key) ?? []);
         }
         return keys;
+      }),
+    ));
+  }
+
+  collectionRows(path: string, order: WtCollectionOrder): Signal<readonly WtCollectionRow[]> {
+    const cached = this.rowSignals(path);
+    const slot = order === 'presentation' ? 'presentationRows' : 'numericRows';
+    let sourcePrimary: readonly CollectionRowEntry[] | undefined;
+    let sourcePresentation: readonly CollectionRowEntry[] | undefined;
+    let byKey = new Map<string, WtCollectionRow>();
+    let projected: readonly WtCollectionRow[] = Object.freeze([]);
+    return (cached[slot] ??= this.committed(
+      computed(() => {
+        this.generation();
+        this.rowSignals(path).revision();
+        const engine = this.getEngine();
+        const presentation = readPresentationRows(engine, path);
+        const primary = order === 'presentation' ? presentation : engine?.getCollectionRows(path);
+        if (sourcePrimary === primary && sourcePresentation === presentation) {
+          return projected;
+        }
+        sourcePrimary = primary;
+        sourcePresentation = presentation;
+        const positions = new Map<string, number>();
+        if (presentation) {
+          for (let pos = 0; pos < presentation.length; pos += 1) {
+            const entry = presentation[pos];
+            if (entry) positions.set(entry.key, pos);
+          }
+        }
+        const nextByKey = new Map<string, WtCollectionRow>();
+        const nextRows: WtCollectionRow[] = [];
+        if (primary) {
+          for (let idx = 0; idx < primary.length; idx += 1) {
+            const entry = primary[idx];
+            if (!entry) continue;
+            const position = order === 'presentation' ? idx : (positions.get(entry.key) ?? idx);
+            const rowPath = `${path}[${entry.index}]`;
+            const prev = byKey.get(entry.key);
+            const descriptor =
+              prev &&
+              prev.index === entry.index &&
+              prev.position === position &&
+              prev.path === rowPath
+                ? prev
+                : Object.freeze({
+                    key: entry.key,
+                    index: entry.index,
+                    position,
+                    path: rowPath,
+                  });
+            nextByKey.set(entry.key, descriptor);
+            nextRows.push(descriptor);
+          }
+        }
+        byKey = nextByKey;
+        projected = Object.freeze(nextRows);
+        return projected;
       }),
     ));
   }

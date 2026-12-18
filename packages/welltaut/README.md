@@ -2,7 +2,7 @@
 
 Unscoped convenience package that re-exports [`@welltaut/core`](https://www.npmjs.com/package/@welltaut/core).
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/LIMITATIONS.md)
 
 ## Install the alpha prerelease
 
@@ -10,12 +10,13 @@ Unscoped convenience package that re-exports [`@welltaut/core`](https://www.npmj
 pnpm add welltaut@next
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.1/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/changelog/0.2.0.md#upgrading-from-01).
 
 - Use `welltaut` for the core engine (`WtEngine`, `WtValidation`, `SchemaTransform`, `EngineHistory`, `ErrorCode`, `PrecisionMode`, `lintSchema`) without a `@welltaut/*` scope prefix.
+- Use `welltaut/adapter` for adapter helpers including `lookupAdapterField`, `AdapterFieldLookup`, and `AdapterRowAncestor`. `lookupAdapterField(engine, path)` is committed-only and returns `undefined` when uncompiled, destroyed, missing, or inside any active transaction or preview.
 - Install [`@welltaut/react`](https://www.npmjs.com/package/@welltaut/react) or [`@welltaut/angular`](https://www.npmjs.com/package/@welltaut/angular) for framework adapters.
 
-`0.3.0-alpha.1` includes `MoveItemCommand`, `EngineStateV1`,
+`0.3.0-alpha.2` includes `MoveItemCommand`, `EngineStateV1`,
 and `EngineStateV2` under both package names. `WtEngine.exportState()` writes
 V2 with presentation order. Upgrade readers before sharing new files.
 
@@ -25,7 +26,7 @@ for input documents and choose `mode: 'replace'` or `mode: 'patch'` explicitly
 on import. Supplied lists get fresh keys in both modes. Check the optional
 `ChangeSet.presenceChangedPaths` even when no value changed.
 
-`0.3.0-alpha.1` also exports `checkPattern`, `testPattern`, `PatternCheck`,
+`0.3.0-alpha.2` also exports `checkPattern`, `testPattern`, `PatternCheck`,
 and `PatternProblem`. Built-in `MATCH` uses the same bounded search.
 Review invalid literals before compilation. Handle `error.patternProblem`
 for dynamic pattern failures.
