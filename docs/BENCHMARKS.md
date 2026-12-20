@@ -10,6 +10,35 @@ Run `pnpm run benchmark:report` to measure the current checkout. The
 measurements on release tags and weekly runs. Hardware, runtime and system load
 affect timings.
 
+## Consumer bundle checks
+
+After building the workspace, run `pnpm run verify:pack`. CI installs the tarballs
+in an isolated consumer and bundles each set of exports with esbuild. The
+[budgets](../scripts/consumer-bundles.mjs) apply to minified ES2022 browser ESM
+with gzip level 9. React, React DOM, Angular Core, Common, Platform Browser,
+RxJS and Zone are external. Angular Forms is included when reachable. The
+Angular measurement precedes application linking. CSS and source maps are excluded.
+
+The local comparison uses Node 24.22.1 and esbuild 0.28.2. Both builds use
+the same source. The second build groups Core features and separates Angular
+engine services from form components. Each row is a separate consumer.
+
+| Exports | Before (KiB gzip) | After (KiB gzip) |
+| --- | ---: | ---: |
+| Core `compareDecimal` | 85.74 | 4.07 |
+| Core `WtEngine` | 85.72 | 70.54 |
+| Core `WtEngine`, `WtValidation` | 85.72 | 81.60 |
+| React `useWtEngine` | 90.20 | 86.10 |
+| React `WtForm`, `WtField` | 97.31 | 93.25 |
+| Angular `WtEngineService` | 131.85 | 86.12 |
+| Angular `WtEngineService`, `WtFormService` | 131.86 | 131.77 |
+
+The release report separately sums the size of individually compressed package
+files. Splitting modules can increase this total while reducing what an application
+bundles. Direct Node ESM imports also load more files. In 15 fresh local Node
+processes per build, median time for import, engine creation and a first calculation
+went from 9.1 ms to 10.5 ms. This timing excludes process startup and varies by host.
+
 ## `0.3.0-alpha.3` release measurements
 
 The December 20 candidate ran on Node `v24.22.1` on an Apple M3 Pro

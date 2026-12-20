@@ -17,6 +17,14 @@ module.exports = {
     {
       dir: 'dist',
       format: 'esm',
+      // Keep schema imports framework-free and allow service-only consumers to omit Signal Forms.
+      codeSplitting: {
+        groups: [
+          { name: 'schema', test: /[/\\]schema-transform\.js$/, priority: 3 },
+          { name: 'engine-service', test: /[/\\]wt-engine\.service\.js$/, priority: 2 },
+          { name: 'form-ui', test: /[/\\]\.ngc-out[/\\](components|directives|services|numeric-editor)[/\\.]/, priority: 1 },
+        ],
+      },
       entryFileNames: '[name].mjs',
       chunkFileNames: '[name].mjs',
       sourcemap: true,

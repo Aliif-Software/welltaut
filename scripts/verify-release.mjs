@@ -24,7 +24,12 @@ const REQUIRED_PARTIAL_IVY_RUNTIME_DECLS = [
   'ɵɵngDeclareComponent',
   'ɵɵngDeclareDirective',
 ];
-const ANGULAR_RUNTIME_BUNDLES = ['dist/runtime.mjs', 'dist/runtime.js'];
+const ANGULAR_RUNTIME_BUNDLES = new Map([
+  ['dist/runtime.js', REQUIRED_PARTIAL_IVY_RUNTIME_DECLS],
+  ['dist/runtime.mjs', []],
+  ['dist/engine-service.mjs', ['ɵɵngDeclareFactory', 'ɵɵngDeclareInjectable']],
+  ['dist/form-ui.mjs', REQUIRED_PARTIAL_IVY_RUNTIME_DECLS],
+]);
 const ANGULAR_LIGHT_ENTRYPOINTS = [
   'dist/index.mjs',
   'dist/index.js',
@@ -51,7 +56,11 @@ const DEMO_VERSION_SOURCES = [
 ];
 const STALE_PRERELEASE_PATTERN = /\b\d+\.\d+\.\d+-(?:alpha|beta|rc)\.\d+\b/g;
 const BUNDLE_SIZE_TARGETS = [
-  { label: '@welltaut/core (ESM)', relPath: 'packages/core/dist/index.mjs' },
+  {
+    label: '@welltaut/core (ESM, all root chunks)',
+    relPath: 'packages/core/dist/index.mjs',
+    exclude: ['adapter.mjs', 'adapter-internal.mjs'],
+  },
   { label: '@welltaut/core (CJS)', relPath: 'packages/core/dist/index.js' },
   { label: '@welltaut/json-schema (ESM)', relPath: 'packages/json-schema/dist/index.mjs' },
   { label: '@welltaut/json-schema (CJS)', relPath: 'packages/json-schema/dist/index.js' },
@@ -60,7 +69,8 @@ const BUNDLE_SIZE_TARGETS = [
   { label: 'Core shared symbols (ESM)', relPath: 'packages/core/dist/adapter-internal.mjs' },
   { label: 'Core shared symbols (CJS)', relPath: 'packages/core/dist/adapter-internal.js' },
   {
-    label: '@welltaut/angular/runtime (ESM)',
+    label: '@welltaut/angular/runtime (ESM, all runtime chunks)',
+    exclude: ['index.mjs', 'schema-transform.mjs'],
     relPath: 'packages/angular/dist/runtime.mjs',
   },
   { label: '@welltaut/react (ESM)', relPath: 'packages/react/dist/index.mjs' },
@@ -124,12 +134,22 @@ function verifyDocumentVersions(targetVersion) {
 
 function reportBundleSizes() {
   console.log('\nPublished bundle sizes:');
-  for (const { label, relPath } of BUNDLE_SIZE_TARGETS) {
+  for (const { label, relPath, exclude } of BUNDLE_SIZE_TARGETS) {
     const fullPath = path.join(root, relPath);
     if (!fs.existsSync(fullPath)) continue;
-    const raw = fs.readFileSync(fullPath);
-    const gz = zlib.gzipSync(raw, { level: 9 });
-    console.log(`  - ${label}: ${formatBytesKb(raw.length)} (${formatBytesKb(gz.length)} gzipped)`);
+    // Exclude sibling entry points and shared files. Compress each published chunk independently.
+    const dir = path.dirname(fullPath);
+    const files = exclude
+      ? fs.readdirSync(dir).filter((file) => file.endsWith('.mjs') && !exclude.includes(file))
+      : [path.basename(fullPath)];
+    let bytes = 0;
+    let compressed = 0;
+    for (const file of files) {
+      const raw = fs.readFileSync(path.join(dir, file));
+      bytes += raw.length;
+      compressed += zlib.gzipSync(raw, { level: 9 }).length;
+    }
+    console.log(`  - ${label}: ${formatBytesKb(bytes)} (${formatBytesKb(compressed)} gzipped)`);
   }
 }
 
@@ -317,14 +337,14 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
 }
 
 async function verifyAngularPartialIvyArtifacts(angularDir) {
-  for (const relPath of ANGULAR_RUNTIME_BUNDLES) {
+  for (const [relPath, declarations] of ANGULAR_RUNTIME_BUNDLES) {
     const fullPath = path.join(angularDir, relPath);
     if (!fs.existsSync(fullPath)) {
       errors.push(`@welltaut/angular: missing runtime bundle "${relPath}"`);
       continue;
     }
     const content = fs.readFileSync(fullPath, 'utf8');
-    for (const decl of REQUIRED_PARTIAL_IVY_RUNTIME_DECLS) {
+    for (const decl of declarations) {
       if (!content.includes(decl)) {
         errors.push(`@welltaut/angular: "${relPath}" is missing partial Ivy declaration "${decl}"`);
       }
@@ -387,7 +407,7 @@ async function verifyAngularPartialIvyArtifacts(angularDir) {
       logger: new ConsoleLogger(LogLevel.error),
       sourceMapping: false,
     });
-    for (const relPath of ANGULAR_RUNTIME_BUNDLES) {
+    for (const relPath of ANGULAR_RUNTIME_BUNDLES.keys()) {
       const fullPath = path.join(angularDir, relPath);
       if (!fs.existsSync(fullPath)) continue;
       const code = fs.readFileSync(fullPath, 'utf8');

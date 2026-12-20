@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { verifyConsumerBundles } from './consumer-bundles.mjs';
 import { consumerEsmSmokeScript, consumerCjsSmokeScript } from './consumer-runtime.mjs';
 import { consumerTsSource, verifyMigrationDiagnostics } from './consumer-types.mjs';
 
@@ -154,6 +155,8 @@ function checkIsolatedConsumerInstall(packed) {
     }
 
     // Force declaration emit in each resolution mode so leaked private types fail the build.
+    verifyConsumerBundles(tempDir);
+
     const tscBin = path.join(tempDir, 'node_modules', 'typescript', 'bin', 'tsc');
     for (const [resolution, module, extensions] of [
       ['bundler', 'ESNext', ['ts']],

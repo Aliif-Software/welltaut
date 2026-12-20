@@ -37,6 +37,7 @@
     "@tailwindcss/postcss": "^4.3.5",
     "autoprefixer": "^10.7.0",
     "daisyui": "^5.8.3",
+    "esbuild": "0.28.2",
     "oxfmt": "0.80.0",
     "postcss": "^8.5.34",
     "publint": "^0.3.25",
