@@ -1,7 +1,16 @@
 import { canonicalDecimal, DecimalError, type NumericDraftOptions } from '@welltaut/core';
 import { ValidationRuleName, type FieldDraft, type WtEngine } from '@welltaut/core';
 import { hasValidationRule } from '@welltaut/core/adapter';
-import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from 'react';
+import {
+  useCallback,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+  type InputHTMLAttributes,
+} from 'react';
 
 import {
   getNumericEditResetRevision,
@@ -314,7 +323,10 @@ export function WtField({
     error: resolvedError,
   };
 
-  const mergedRest = placeholder !== undefined ? { ...rest, placeholder } : rest;
+  // Renderers share DOM attributes, but their controls are not all inputs.
+  const mergedRest: Omit<InputHTMLAttributes<HTMLElement>, 'value' | 'onChange' | 'type' | 'onBlur'> & {
+    'data-wt-path': string;
+  } = { ...rest, placeholder, 'data-wt-path': path };
 
   if (type === 'checkbox') {
     return (
@@ -326,7 +338,7 @@ export function WtField({
         onInteract={onInteract}
         onBlur={onBlur}
         controlRef={controlRef}
-        rest={{ ...mergedRest, ...({ 'data-wt-path': path } as Record<string, string>) }}
+        rest={mergedRest}
       />
     );
   }
@@ -339,19 +351,7 @@ export function WtField({
       placeholder: _placeholder,
       ...outputRest
     } = mergedRest;
-    return (
-      <WtComputedField
-        {...common}
-        value={field.value}
-        path={path}
-        rest={
-          {
-            ...outputRest,
-            'data-wt-path': path,
-          } as unknown as NonNullable<Parameters<typeof WtComputedField>[0]['rest']>
-        }
-      />
-    );
+    return <WtComputedField {...common} value={field.value} path={path} rest={outputRest} />;
   }
 
   if (type === 'textarea' && numeric === false) {
@@ -367,12 +367,7 @@ export function WtField({
         onInteract={onInteract}
         onBlur={onBlur}
         controlRef={controlRef}
-        rest={
-          {
-            ...textareaRest,
-            'data-wt-path': path,
-          } as unknown as NonNullable<Parameters<typeof WtTextareaField>[0]['rest']>
-        }
+        rest={textareaRest}
       />
     );
   }
@@ -403,12 +398,7 @@ export function WtField({
         onInteract={onInteract}
         onBlur={onBlur}
         controlRef={controlRef}
-        rest={
-          {
-            ...selectRest,
-            'data-wt-path': path,
-          } as unknown as NonNullable<Parameters<typeof WtSelectField>[0]['rest']>
-        }
+        rest={selectRest}
       />
     );
   }
@@ -426,12 +416,7 @@ export function WtField({
         onInteract={onInteract}
         onBlur={onBlur}
         controlRef={controlRef}
-        rest={
-          {
-            ...radioRest,
-            'data-wt-path': path,
-          } as unknown as NonNullable<Parameters<typeof WtRadioField>[0]['rest']>
-        }
+        rest={radioRest}
       />
     );
   }
@@ -439,7 +424,6 @@ export function WtField({
   const inputProps = {
     ...mergedRest,
     'data-wt-input-path': path,
-    'data-wt-path': path,
   };
   return (
     <WtInputField

@@ -2,7 +2,17 @@ import { describe, it, expect, beforeEach } from 'vitest';
 
 import { InMemoryBlackboard } from '../src/core/blackboard';
 import { SetValueCommand, DeleteCommand, ResetCommand } from '../src/core/model';
-import { TransactionCoordinator } from '../src/core/transaction';
+import { cloneValue, TransactionCoordinator } from '../src/core/transaction';
+
+it('detaches unvalidated records and dates without interpreting __proto__ as a prototype', () => {
+  const date = new Date(123);
+  const source = { ['__proto__']: { date }, values: [-0] };
+  const copy = cloneValue(source);
+  date.setTime(456);
+  source.values[0] = 1;
+  expect(copy).toStrictEqual({ ['__proto__']: { date: new Date(123) }, values: [0] });
+  expect(Object.getPrototypeOf(copy)).toBe(Object.prototype);
+});
 
 describe('TransactionCoordinator', () => {
   let blackboard: InMemoryBlackboard;

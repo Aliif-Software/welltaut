@@ -104,11 +104,12 @@ function checkIsolatedConsumerInstall(packed) {
     const consumer = createRequire(path.join(tempDir, 'package.json'));
     const compiler = consumer.resolve('@welltaut/json-schema/package.json');
     const coreId = '@welltaut/core/package.json';
-    if (
-      createRequire(compiler).resolve(coreId) !== consumer.resolve(coreId) ||
-      consumer('@welltaut/json-schema/package.json').dependencies?.['@welltaut/core'] !== consumer(coreId).version
-    ) {
-      throw new Error('[verify-pack] The compiler must resolve the same exact Core package');
+    if (createRequire(compiler).resolve(coreId) !== consumer.resolve(coreId)) {
+      throw new Error('[verify-pack] The compiler and consumer must resolve the same Core installation');
+    }
+    const expectedRange = `^${consumer(coreId).version}`;
+    if (consumer(compiler).dependencies?.['@welltaut/core'] !== expectedRange) {
+      throw new Error(`[verify-pack] Expected the compiler to declare @welltaut/core@${expectedRange}`);
     }
     for (const name of [
       '@welltaut/core',
@@ -127,6 +128,12 @@ function checkIsolatedConsumerInstall(packed) {
         if (/^node_modules[\\/]/.test(file)) continue;
         if (name === '@welltaut/json-schema' && /(?:^|[\\/])(?:tests|benchmarks|src)(?:[\\/]|$)/.test(file)) {
           throw new Error('[verify-pack] Compiler test or source leakage: ' + file);
+        }
+        if ((name === '@welltaut/angular' || name === '@welltaut/react') && /\.(?:[cm]?js|d\.[cm]?ts)$/.test(file)) {
+          const source = fs.readFileSync(path.join(installedPath, file), 'utf8');
+          if (source.includes('@welltaut/internal-focus')) {
+            throw new Error(`[verify-pack] ${name} leaks the private focus workspace in ${file}`);
+          }
         }
         if ((name === '@welltaut/core' || name === '@welltaut/json-schema') && /\.[cm]?js$/.test(file)) {
           const code = fs.readFileSync(path.join(installedPath, file), 'utf8');

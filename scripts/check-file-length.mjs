@@ -7,6 +7,7 @@ const sources = [
   '*',
   'packages/*/*',
   'packages/*/{src,tests,benchmarks}/**/*',
+  'internal/*/src/**/*',
   'apps/*/*/*',
   'apps/*/*/{src,tests,cypress}/**/*',
   'apps/shared/**/*',

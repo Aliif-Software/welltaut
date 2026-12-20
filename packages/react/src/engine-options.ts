@@ -25,7 +25,9 @@ interface NullableCompileOptionsInput {
   readonly positionBindings?: boolean | undefined;
 }
 
-export function serializeSchemaSignature(schema: WtSchema | AuthoringSchema | undefined): string | null {
+export function serializeSchemaSignature(
+  schema: WtSchema | AuthoringSchema | Record<string, AuthoringSchema> | undefined,
+): string | null {
   if (schema === undefined) return null;
   try {
     return JSON.stringify(schema);
@@ -133,8 +135,8 @@ export function haveSchemaRegistryChanged(
   next: Record<string, AuthoringSchema> | undefined,
 ): boolean {
   if (prev === next) return false;
-  const prevReg = serializeSchemaSignature(prev as unknown as WtSchema | undefined);
-  const nextReg = serializeSchemaSignature(next as unknown as WtSchema | undefined);
+  const prevReg = serializeSchemaSignature(prev);
+  const nextReg = serializeSchemaSignature(next);
   return prevReg === null || nextReg === null || prevReg !== nextReg;
 }
 

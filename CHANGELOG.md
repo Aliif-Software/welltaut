@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `@welltaut/json-schema` now uses the same caret range for `@welltaut/core`
+  as the React and Angular adapters so they can share compatible Core updates.
 - After recompilation, `EngineHistory.migrate()` now raises `HISTORY_SCHEMA_VERSION_MISMATCH`
   if any transformed undo or redo checkpoint has the wrong version. Set `schemaVersion`
   to the compiled version on every checkpoint and retry before the next recorded edit.

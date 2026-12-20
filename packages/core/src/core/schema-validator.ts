@@ -18,7 +18,6 @@ import {
   isValidationRule,
 } from './field-guards';
 import type {
-  ActionCommand,
   WtField,
   WtSchema,
   EvalError,
@@ -135,8 +134,7 @@ export function validateCommand(
     throw new WtProtocolError(ErrorCode.InvalidCommand, `Invalid command origin: ${String(origin)}`);
   }
 
-  const typedCommand = command as unknown as ActionCommand;
-  switch (typedCommand.type) {
+  switch (commandType) {
     case CommandType.SetValue: {
       if (!isValidEngineValue(command['payload'])) {
         throw new WtProtocolError(
@@ -282,7 +280,12 @@ export function validateCommand(
           `${kindLabel} field "${path}" cannot accept "${FieldMetadataKey.Value}" or "${FieldMetadataKey.Rule}" via ${CommandType.PatchMetadata}`,
         );
       }
-      const validationError = validatePatchMetadataCommand(typedCommand, parser, positionBindings, registry);
+      const validationError = validatePatchMetadataCommand(
+        { type: commandType, path, payload },
+        parser,
+        positionBindings,
+        registry,
+      );
       if (validationError) {
         throw new WtProtocolError(
           validationError.code,
@@ -338,7 +341,7 @@ function compileMetadataError(path: string, message: string): EvalError {
 
 /** Validate a PATCH_METADATA command's payload field shapes and rule syntax. */
 export function validatePatchMetadataCommand(
-  command: PatchMetadataCommand,
+  command: Omit<PatchMetadataCommand, 'payload'> & { payload: Partial<Record<FieldMetadataKey, unknown>> },
   parser: Parser,
   positionBindings = false,
   registry: IFunctionRegistryView = FunctionRegistry.createWithBuiltins(),

@@ -1,4 +1,4 @@
-import { DestroyRef, Injector } from '@angular/core';
+import { APP_ID, DestroyRef, type InjectOptions, type Injector, type ProviderToken } from '@angular/core';
 
 /** Test-friendly injector wrapper that supplies tokens a bare StaticInjector lacks. */
 export function createFallbackInjector(base: Injector, destroyCallbacks: Array<() => void>): Injector {
@@ -18,35 +18,36 @@ export function createFallbackInjector(base: Injector, destroyCallbacks: Array<(
   };
 
   return {
-    get: <T>(token: unknown, notFoundValue?: T, options?: unknown): T => {
+    get<T>(token: ProviderToken<T>, notFoundValue?: T, options?: InjectOptions): T {
       try {
-        const resolved = (base.get as (t: unknown, n?: unknown, o?: unknown) => T)(token, notFoundValue, options);
+        const resolved = base.get(token, notFoundValue, options);
         if (resolved !== undefined) return resolved;
       } catch {
         // Fallback for bare StaticInjector in headless unit tests
       }
-      return resolveFallbackToken(token, notFoundValue, fallbackDestroyRef, fallbackScheduler);
+      // Angular's internal scheduler tokens can only be identified by name in a bare injector.
+      return resolveFallbackToken(token, notFoundValue, fallbackDestroyRef, fallbackScheduler) as T;
     },
   };
 }
 
-function resolveFallbackToken<T>(
-  token: unknown,
-  notFoundValue: T | undefined,
+function resolveFallbackToken(
+  token: ProviderToken<unknown>,
+  notFoundValue: unknown,
   fallbackDestroyRef: DestroyRef,
   fallbackScheduler: unknown,
-): T {
+): unknown {
   const tokenName =
     typeof token === 'function' ? token.name : typeof token === 'object' && token !== null ? String(token) : '';
 
   if (token === DestroyRef || tokenName.includes('DestroyRef')) {
-    return fallbackDestroyRef as unknown as T;
+    return fallbackDestroyRef;
   }
   if (tokenName.includes('ChangeDetectionScheduler') || tokenName.includes('EffectScheduler')) {
-    return fallbackScheduler as unknown as T;
+    return fallbackScheduler;
   }
-  if (tokenName.includes('APP_ID')) {
-    return 'wt' as unknown as T;
+  if (token === APP_ID || tokenName.includes('APP_ID')) {
+    return 'wt';
   }
-  return notFoundValue as T;
+  return notFoundValue;
 }

@@ -13,6 +13,30 @@ afterEach(() => {
 });
 
 describe('React validation-to-focus contract', () => {
+  it('keeps only matching targets and field mounts registered before the first attachment', () => {
+    const engine = new WtEngine();
+    const foreign = new WtEngine();
+    engine.compile({ name: {}, email: {}, phone: {} });
+    const controller = new WtFocusController();
+    const target = document.createElement('input');
+    document.body.append(target);
+    try {
+      controller.registerTarget('name', target, engine);
+      controller.registerFieldMount('email', engine);
+      controller.registerTarget('phone', target, foreign);
+      controller.registerFieldMount('phone', foreign);
+      controller.attach(engine);
+      expect(controller.requestFocus('name')).toBe('focused');
+      expect(controller.requestFocus('email')).toBe('unavailable');
+      expect(controller.requestFocus('phone')).toBe('pending');
+    } finally {
+      controller.dispose();
+      target.remove();
+      engine.destroy();
+      foreign.destroy();
+    }
+  });
+
   it('isolates a WtField bound to a foreign engine inside an enclosing WtForm', () => {
     const formCtx = createHolder<WtFormContextValue>();
 

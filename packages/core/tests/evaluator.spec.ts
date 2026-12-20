@@ -28,6 +28,22 @@ describe('Evaluator', () => {
     return context;
   };
 
+  it('checks own member values from untyped evaluation contexts', () => {
+    const parsed = parser.parse('record.amount');
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const read = (record: object) => {
+      // @ts-expect-error JavaScript callers can supply records outside EngineValue.
+      return evaluator.evaluate(parsed.node, createContext({ record }));
+    };
+    expect(read({ amount: [1, 2] })).toEqual({ ok: true, value: [1, 2] });
+    expect(read(Object.create({ amount: 1 }))).toMatchObject({
+      ok: false,
+      error: { code: ErrorCode.EvalUndefinedRuntimeValue },
+    });
+    expect(read({ amount: Infinity })).toMatchObject({ ok: false, error: { code: ErrorCode.EvalNumericOverflow } });
+    expect(read({ amount: {} })).toMatchObject({ ok: false, error: { code: ErrorCode.EvalTypeMismatch } });
+  });
+
   it('exposes only public decimal options in the constructor signature', () => {
     expectTypeOf<ConstructorParameters<typeof Evaluator>[3]>().toEqualTypeOf<DecimalOptions | undefined>();
   });

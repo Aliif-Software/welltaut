@@ -99,21 +99,21 @@ export function cloneNode(node: ValueNode): ValueNode {
   return { kind: 'error', error: cloneEvalError(node.error) };
 }
 
-export function cloneValue(value: EngineValue): EngineValue {
+// Keep unvalidated JavaScript inputs detached without treating records or dates as EngineValue.
+export function cloneValue(value: EngineValue): EngineValue;
+export function cloneValue(value: unknown): unknown;
+export function cloneValue(value: unknown): unknown {
   if (value === 0) return 0;
   if (Array.isArray(value)) {
     return value.map(cloneValue);
   }
-  const runtimeValue: unknown = value;
-  if (runtimeValue !== null && typeof runtimeValue === 'object') {
-    if (runtimeValue instanceof Date) {
-      return new Date(runtimeValue.getTime()) as unknown as EngineValue;
-    }
+  if (value instanceof Date) return new Date(value.getTime());
+  if (value !== null && typeof value === 'object') {
     const copy: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(runtimeValue)) {
-      copy[key] = cloneValue(entry as EngineValue);
+    for (const [key, entry] of Object.entries(value)) {
+      setOwnProperty(copy, key, cloneValue(entry));
     }
-    return copy as unknown as EngineValue;
+    return copy;
   }
   return value;
 }

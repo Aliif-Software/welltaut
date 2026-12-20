@@ -1,5 +1,6 @@
 import { ErrorCode } from '../constants';
-import { type EvalResult, type EngineValue, type ValueNode } from '../core/model';
+import { isValidEngineValue } from '../core/field-guards';
+import { type EvalResult, type ValueNode } from '../core/model';
 import { compareWildcardPaths, selectedWildcard } from '../core/path';
 import { wildcardMatcher } from '../graph/dependency-graph';
 import { DecimalArithmetic, isExactNumeric } from '../precision/big-decimal';
@@ -128,19 +129,8 @@ export class ValueEvaluation {
       };
     }
 
-    const record = obj as unknown as Record<string, EngineValue>;
-    if (!Object.hasOwn(record, node.property)) {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalUndefinedRuntimeValue,
-          message: `Property "${node.property}" is undefined`,
-          dependencyPath: node.property,
-        },
-      };
-    }
-    const value = record[node.property];
-
+    // JavaScript callers can supply records outside the typed evaluation context.
+    const value: unknown = Object.hasOwn(obj, node.property) ? Reflect.get(obj, node.property) : undefined;
     if (value === undefined) {
       return {
         ok: false,
@@ -152,7 +142,16 @@ export class ValueEvaluation {
       };
     }
 
-    return { ok: true, value };
+    // Let evaluateChecked report numeric overflow consistently with other expression results.
+    if (typeof value === 'number' || isValidEngineValue(value)) return { ok: true, value };
+    return {
+      ok: false,
+      error: {
+        code: ErrorCode.EvalTypeMismatch,
+        message: `Property "${node.property}" is not an engine value`,
+        dependencyPath: node.property,
+      },
+    };
   }
 
   private evaluateWildcardPath(wildcardPath: string, context: EvalContext): EvalResult<RuntimeValue> {

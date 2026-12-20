@@ -288,12 +288,12 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
 
     if (pkgName === '@welltaut/json-schema') {
       if (
-        packedManifest.dependencies?.['@welltaut/core'] !== targetVersion ||
+        packedManifest.dependencies?.['@welltaut/core'] !== `^${targetVersion}` ||
         Object.keys(packedManifest.dependencies ?? {}).length !== 1 ||
         Object.keys(packedManifest.peerDependencies ?? {}).length ||
         Object.keys(packedManifest.optionalDependencies ?? {}).length
       ) {
-        errors.push(`${pkgName}: require only the exact Core version ${targetVersion}`);
+        errors.push(`${pkgName}: expected @welltaut/core@^${targetVersion} as the only runtime dependency`);
       }
       for (const ext of ['mjs', 'js', 'd.ts', 'd.mts']) {
         if (!packedEntries.includes('package/dist/index.' + ext)) {

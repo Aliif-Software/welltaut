@@ -3,8 +3,9 @@
 Compile a closed record schema into WellTaut declarations and a separate
 instance checker. This package implements a restricted profile of
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
-Use it when a form and a service share the same input contract. It uses
-the matching version of `@welltaut/core`. It has no renderer or Ajv runtime.
+Use it when a form and a service share the same input contract. Its only
+runtime dependency is `@welltaut/core`, with the same caret range as the
+React and Angular adapters. It has no renderer or Ajv runtime.
 
 [API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/LIMITATIONS.md)
 

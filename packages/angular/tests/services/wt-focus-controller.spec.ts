@@ -178,10 +178,17 @@ describe('Angular WtFormService validation-to-focus contract', () => {
     expect(lateScope.formService.requestFocus('secret')).toBe('pending');
     await Promise.resolve();
     dom.fakeDoc.dispatch('pointerdown');
-    lateScope.formService.registerFocusTarget('secret', cancelEl);
+    const unregisterSecret = lateScope.formService.registerFocusTarget('secret', cancelEl);
     expect(dom.getActive()).toBeNull();
 
     // Form disabled cancels pending and blocks immediate focus.
+    unregisterSecret();
+    expect(lateScope.formService.requestFocus('secret')).toBe('pending');
+    lateScope.formService.setDisabled(true);
+    expect(dom.fakeDoc.listenerCount('pointerdown')).toBe(0);
+    lateScope.formService.setDisabled(false);
+    lateScope.formService.registerFocusTarget('secret', cancelEl);
+    expect(dom.getActive()).toBeNull();
     lateScope.formService.setDisabled(true);
     expect(lateScope.formService.requestFocus('name')).toBe('unavailable');
 

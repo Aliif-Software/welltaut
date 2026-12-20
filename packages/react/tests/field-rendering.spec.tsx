@@ -137,6 +137,11 @@ describe('field rendering', () => {
       </WtForm>,
     );
 
+    expect(screen.getByTestId('radio-group').dataset.wtPath).toBe('choice');
+    expect(screen.getByTestId('flag-select').dataset.wtPath).toBe('flag');
+    expect(screen.getByTestId('notes-area').dataset.wtPath).toBe('notes');
+    expect(screen.getByTestId('derived-out').dataset.wtPath).toBe('derived');
+
     const radios = screen.getAllByRole('radio') as HTMLInputElement[];
     expect(radios).toHaveLength(2);
     expect(radios[1]?.checked).toBe(true);

@@ -47,7 +47,7 @@
 	"author": "Aliif Software (Waanfeetan LLC)",
 	"license": "MIT",
 	"dependencies": {
-		"@welltaut/core": "workspace:*"
+		"@welltaut/core": "workspace:^"
 	},
 	"devDependencies": {
 		"@jsonforms/core": "3.9.0",
