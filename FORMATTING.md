@@ -126,8 +126,9 @@ Group tests by behavior and extract shared fixtures when a suite grows.
 
 Run `pnpm run lint:lines` to see the files at or above the target. The check
 runs as part of `pnpm run lint` and fails only above 800 lines. It covers
-handwritten TypeScript, JavaScript, templates and styles, including tests,
-benchmarks and scripts. Build output, generated documentation and lockfiles
+handwritten TypeScript, JavaScript, templates and styles, including private
+workspace sources under `internal/*/src`, tests, benchmarks and scripts.
+Build output, generated documentation and lockfiles
 are outside its scope.
 
 ## References

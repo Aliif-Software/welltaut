@@ -6,7 +6,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-The supported stable version is `0.2.0`. The development prerelease is `0.3.0-alpha.2`.
+The supported stable version is `0.2.0`. The development prerelease is `0.3.0-alpha.3`.
 We release fixes in a new version and record them in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
@@ -60,7 +60,7 @@ independent engine evaluations or the cost of a renderer.
 
 ## Bounded patterns
 
-The `0.3.0-alpha.2` matcher implements the [pattern grammar](./API.md#bounded-patterns)
+The `0.3.0-alpha.3` matcher implements the [pattern grammar](./API.md#bounded-patterns)
 with an iterative Thompson machine. It never gives input patterns to a
 native regex engine. Literal patterns are checked at compile, patch, lint
 and schema restore time, even inside dead branches and empty templates.

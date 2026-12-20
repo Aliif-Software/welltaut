@@ -1,6 +1,6 @@
-# Upgrading from WellTaut 0.2 to `0.3.0-alpha.2`
+# Upgrading from WellTaut 0.2 to `0.3.0-alpha.3`
 
-This guide covers the `0.3.0-alpha.2` prerelease. Upgrade snapshot readers
+This guide covers the `0.3.0-alpha.3` prerelease. Upgrade snapshot readers
 before enabling a new writer. The new engine always exports V2, even when no one
 has moved a row. Keep an untouched V1 backup if an older client may need to
 reopen the file.
@@ -14,6 +14,27 @@ reopen the file.
 | [M5](#m5-keep-previews-read-only) | Plugins, validation and scenario editors | Move registrations to setup. Read staged validation through the preview view. |
 | [M6](#m6-observe-committed-changes) | External stores and autosave | Observe committed revisions for editors. Filter emitted input changes for persistence. |
 | [M7](#m7-migrate-angular-collections-to-headless-templates) | Angular apps using `<wt-collection>` | Provide `<ng-template wtCollectionTemplate ...>` and move table markup and styles into your application. |
+
+## Upgrading from alpha.2
+
+Update the WellTaut packages you use together. The JSON Schema compiler now
+uses the same Core caret range as the adapters. If you use the compiler,
+check that it and your application resolve the same copy of Core.
+
+- **History transforms.** After recompiling, set `schemaVersion` on every
+  transformed undo and redo checkpoint to match the new schema. If
+  `history.migrate()` raises `HISTORY_SCHEMA_VERSION_MISMATCH`, the new schema
+  stays active. Retry with a corrected policy before the next recorded edit.
+  That edit starts a fresh history.
+- **Persistence.** During a batch or preview, `exportState()` returns the last
+  committed values, rows, order and container presence together. Use the
+  preview view for staged reads. The snapshot format is still V2.
+- **Advanced engine wrappers.** If a wrapper hides Core's history hooks,
+  forward the optional `IWtEngine.getCompileRevision()` so detached history
+  detects recompiles even when the schema version stays the same. Alternatively,
+  pass the recompile callback to `history.migrate()`. Applications using
+  `WtEngine` directly need no additional setup. See
+  [advanced wrapper guidance](../API.md#advanced-engine-wrappers-and-detached-history).
 
 ## M1. Handle the move command
 
@@ -361,12 +382,12 @@ for silent operations, callback order and preview restrictions.
 
 ## M7. Migrate Angular collections to headless templates
 
-In `0.3.0-alpha.2`, Angular `<wt-collection>` no longer ships table markup,
+Starting with `0.3.0-alpha.2`, Angular `<wt-collection>` ships without table markup,
 pagination controls, or `.wt-collection-*` styles in `@welltaut/angular/styles.css`.
 It projects a typed `<ng-template wtCollectionTemplate>` context instead,
 matching React's headless `<WtCollection>` responsibility.
 
-Before (`0.3.0-alpha.1`):
+Before (`0.3.0-alpha.1`)
 
 ```html
 <wt-collection collectionPath="items" [field]="itemsField">
@@ -374,7 +395,7 @@ Before (`0.3.0-alpha.1`):
 </wt-collection>
 ```
 
-After (`0.3.0-alpha.2`):
+After (`0.3.0-alpha.2` and later)
 
 ```html
 <wt-collection collectionPath="items" order="presentation">

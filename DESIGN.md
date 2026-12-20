@@ -1015,7 +1015,7 @@ Ajv, Decimal.js and JSON Forms serve as independent checks in tests.
    Publish only a successful candidate. Keep the original schema to
    preserve assertions that cannot be reconstructed from `WtSchema`.
 
-### 4.16 Headless Angular collections, evaluation `causePaths`, and validation-to-focus (`0.3.0-alpha.2`)
+### 4.16 Headless Angular collections, evaluation `causePaths`, and validation-to-focus
 
 - Angular `WtCollectionComponent` is headless and projects a typed `WtCollectionTemplateContext` through `<ng-template wtCollectionTemplate>`. It ships no table markup, pagination, or `.wt-collection-*` CSS in `@welltaut/angular/styles.css`. `order` defaults to `'presentation'` (with `'numeric'` opt-in), `WtEngineService.collectionRows()` defaults to `'numeric'`, and `moveByKey(rowKey, targetPosition)` takes a zero-based presentation rank while preserving key and concrete sparse index.
 - The `evaluation` variant of `ValidationIssue` exposes optional `readonly causePaths?: readonly string[]`. Cold-path failure operands are captured in a module-scoped `WeakMap` only on failure branches (zero success-path allocations). Decimal `==` and `!=` attribute only operands failing numeric conversion, skip literals, and omit ambiguous non-decimal type mismatches.
@@ -1024,11 +1024,17 @@ Ajv, Decimal.js and JSON Forms serve as independent checks in tests.
 - `@welltaut/core/adapter` exposes committed-only `lookupAdapterField(engine, path)` returning declaration flags, effective visibility, and nested row-ancestor keys in `O(depth)` without cloning the schema or scanning unrelated rows. It returns `undefined` when uncompiled, destroyed, or inside any active transaction or preview, including nested batches and preview projections.
 - React (`useWtFormContext()`, `WtFocusController`) and Angular (`WtFormService`, `WtFocusController`) expose owner-scoped `requestFocus(path): FocusRequestResult`, `cancelFocusRequest()`, `registerFocusTarget(path, element)`, and `registerFieldMount(path)`. React `<WtForm>` and the React playground instantiate one `WtFocusController` per engine generation so new-generation child refs survive attachment during live engine replacement while old-generation callbacks become detached (`'unavailable'`). Built-in controls stamp `data-wt-path` without global registries, document-wide DOM queries, router imports, or Core DOM dependencies. Mounted fields without a registered focus target return `'unavailable'`; only genuinely unmounted eligible fields return `'pending'`. Pending focus captures stable row ancestry keys, preserves identity across presentation moves, cancels on slot reuse, recompile, owner swap, destroy, explicit cancel, and subsequent armed user pointer or keyboard intent, and returns `'unavailable'` safely in SSR.
 
+Both adapters bundle the private [focus session](./internal/focus/src/index.ts).
+It tracks mounted targets, row identity and pending requests. React handles
+ref registration before attachment. Angular synchronizes the active engine and
+supplies the form's disabled state. Each adapter retains its own public
+`WtFocusController` and owns its lifecycle.
+
 ## 5. Working agreements
 
 - Tests: `pnpm -r run test` from the repo root. `pnpm run check` runs typecheck, lint, format,
   tests, benchmarks, build, `verify:pack`, `docs:check`, and `verify:release`. `pnpm run benchmark:report` runs
-  scale benchmarks and records real measured results in `docs/BENCHMARKS.md`.
+  scale benchmarks. Record the results in `docs/BENCHMARKS.md`.
 - Test style: Vitest with `environment: 'node'` in Core, Angular, React, and the edge API. React
   DOM tests use a per file `// @vitest-environment jsdom` directive and the jsdom and react-dom dev
   dependencies. `packages/angular/tests/ssr.spec.ts` verifies Angular DI, visibility, and history

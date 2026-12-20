@@ -1,6 +1,6 @@
 # API Reference
 
-This reference covers `0.3.0-alpha.2`.
+This reference covers `0.3.0-alpha.3`.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
@@ -1585,7 +1585,7 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 
 ### Bounded patterns
 
-In `0.3.0-alpha.1`, `MATCH(input, pattern)`, `checkPattern` and
+`MATCH(input, pattern)`, `checkPattern` and
 `testPattern` share one pattern language. The helpers are available from
 `@welltaut/core` and `welltaut`. Both run without a registry or engine.
 

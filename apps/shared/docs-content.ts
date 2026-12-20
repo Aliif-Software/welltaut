@@ -275,7 +275,7 @@ if (report.ok) engine.compile(schema, { schemaVersion: '1.0' });`,
           'preview(commands) returns a sparse ChangeSet and rolls back the scenario.',
           'withPreview(commands, project) reads unchanged fields, projected values and new rows before rollback.',
           'isInTransaction() and isEmitting(): inspect active transaction and subscriber emit state.',
-          '0.3.0-alpha.1 writes V2 snapshots with row order and container presence. V2 keeps missing inputs absent. V1 applies defaults. Set applyDefaults explicitly to override either behavior.',
+          'Core writes V2 snapshots with row order and container presence. During a batch or preview, exportState() returns the last committed state. V2 keeps missing inputs absent. V1 applies defaults. Set applyDefaults explicitly to override either behavior.',
           'subscribe(listener): observe committed ChangeSets; returns an unsubscribe function.',
           'getBlackboard() returns ReadonlyBlackboard (get and snapshot), and explain(path) inspects raw value and error nodes, dependencies, visibility, and validations.',
         ],
@@ -325,7 +325,7 @@ const scenario = engine.withPreview(
         title: 'Rules and functions',
         paragraphs: [
           'Rules are expressions over paths. They support arithmetic, comparisons, boolean operators, string literals, strict boolean ternary cond ? a : b conditionals, and a fixed set of built-in functions. Custom functions must be registered before compile().',
-          'In 0.3.0-alpha.1, MATCH(text, pattern) uses the same bounded search as testPattern. Check stored patterns with checkPattern. Lookaround and lazy quantifiers are unsupported. Invalid literals fail compilation or patching. Dynamic errors include patternProblem.',
+          'MATCH(text, pattern) uses the same bounded search as testPattern. Check stored patterns with checkPattern. Lookaround and lazy quantifiers are unsupported. Invalid literals fail compilation or patching. Dynamic errors include patternProblem.',
           'Patterns allow 200 UTF-16 units, 16 nested groups and repeat bounds up to 100. Each search allows 16,384 input units and 1,048,576 work units. Limit rows, rule evaluations and requests separately.',
         ],
         table: {
@@ -445,7 +445,7 @@ engine.removeItemByKey('items', rows[1].key);`,
         title: 'History',
         paragraphs: [
           'EngineHistory stores compact deltas for values and moves. Full checkpoints retain collection row keys and runtime declarations, so undo and redo also restore metadata patches and dynamically added fields. Attach history once or subscribe through an adapter.',
-          'Use history.migrate(policy, recompile?) for schema upgrades. Choose a clear policy for a new baseline or transform checkpoints to preserve undo and redo. The optional callback recompiles synchronously. Run undo and redo outside a batch.',
+          'Use history.migrate(policy, recompile?) for schema upgrades. Choose a clear policy for a new baseline or transform checkpoints to preserve undo and redo. After recompilation, every transformed checkpoint must match the new schemaVersion. Retry a failed migration before the next recorded edit. Run undo and redo outside a batch.',
         ],
         code: `import { CommandOrigin, CommandType, EngineHistory } from '@welltaut/core';
 

@@ -39,6 +39,7 @@ const VERSIONED_DOC_FILES = [
   { relPath: 'docs/LIMITATIONS.md', label: 'docs/LIMITATIONS.md' },
 ];
 const DEMO_VERSION_SOURCES = [
+  { relPath: 'apps/shared/playground/constants.ts', label: 'apps/shared/playground/constants.ts' },
   {
     relPath: 'apps/angular/invoice-demo/src/app/app.component.ts',
     label: 'apps/angular/invoice-demo/src/app/app.component.ts',

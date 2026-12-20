@@ -23,6 +23,7 @@ pnpm run check
 - `packages/json-schema`: closed JSON Schema compiler and bounded instance checker.
 - `packages/welltaut`: unscoped convenience package re-exporting `@welltaut/core`.
 - `packages/angular` and `packages/react`: thin framework adapters.
+- `internal/focus` contains the private focus session bundled into both adapters.
 - `apps/`: Angular and React invoice demos plus the Cloudflare Workers rules API.
 - `apps/shared`: shared invoice schema, validation helpers, and documentation content.
 - Core owns the rules and adapters read Core state. Do not reimplement visibility, validation, or coercion in adapter code.

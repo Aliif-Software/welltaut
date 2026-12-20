@@ -1,25 +1,27 @@
 # Roadmap
 
-## WellTaut `0.3.0-alpha.2`
+## WellTaut `0.3.0-alpha.3`
 
-The `0.3.0-alpha.2` prerelease adds stable presentation snapshots, moves by key,
-optional rank expressions, and V2 persistence. Numeric row helpers keep their
-existing order. The [migration notes](./docs/MIGRATION-0.3.md) cover command
-handling, subscriptions, and the reader rollout. Ordering is the baseline for
-structured data.
+This [prerelease](./docs/changelog/0.3.0-alpha.3.md) fixes inconsistent state
+exports during transactions, validation cleanup on rollback and history replay
+across listener changes. History checks the schema version of every migrated
+checkpoint after recompilation. React and Angular now share deferred focus
+handling, and the JSON Schema compiler uses the same Core dependency range
+as both adapters.
 
-The [structured data API](./API.md#structured-domain-data) projects committed
-domain JSON and imports input documents in replace or patch mode. It reports
-container presence changes alongside order changes.
+The [migration guide](./docs/MIGRATION-0.3.md) covers the seven changes to
+review when moving from 0.2 to the 0.3 series.
 
-This alpha also ships bounded matching, indexed validation scopes, and isolated
-validation previews. The [JSON Schema compiler](./packages/json-schema/README.md)
-checks closed records before import and after calculation.
-[Committed adapter snapshots](./API.md#committed-adapter-snapshots) now drive
-React and Angular. In `0.3.0-alpha.2`, Angular `<wt-collection>` is headless,
-evaluation issues expose bounded `causePaths`, and both adapters provide the
-owner-scoped validation-to-focus contract. The [migration guide](./docs/MIGRATION-0.3.md)
-covers all seven breaking changes in `0.3.0-alpha.2`.
+- Move rows by key, opt into rank expressions and persist presentation order
+  in V2 snapshots. Numeric row helpers keep their existing order.
+- Exchange [structured domain data](./API.md#structured-domain-data) in replace
+  or patch mode. The [JSON Schema compiler](./packages/json-schema/README.md)
+  checks closed records before import and after calculation.
+- Audit bounded patterns, scope validation and preview staged results in isolation.
+- Use [committed snapshots](./API.md#committed-adapter-snapshots) in React and
+  Angular. Render Angular collections with a headless template. Both adapters
+  support focusing a field from validation issues, including evaluation errors
+  with bounded `causePaths`.
 
 ## WellTaut `0.2.0`
 

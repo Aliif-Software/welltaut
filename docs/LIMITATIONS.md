@@ -1,6 +1,6 @@
 # Known Limitations
 
-These limits cover `0.3.0-alpha.2` and the stable `0.2.0` line where noted.
+These limits cover `0.3.0-alpha.3` and the stable `0.2.0` line where noted.
 See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
 the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
@@ -98,7 +98,8 @@ or HTTP request budget is implied.
 - **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
 - **Collection Rehydration:** `importState()` materializes the saved rows, prunes absent rows and preserves sparse indices. Row diagnostics use the saved key of the innermost collection.
 - **Collection Bounds:** `compile()`, `AppendItem`, `PATCH_METADATA`, and `importState()` enforce `EngineLimit.MaxCollectionRows` (`100_000`), `MaxTotalCollectionRows` (`100_000`), and `MaxCollectionIndex` (`1_000_000`), throwing `ErrorCode.CollectionLimitExceeded` with rollback. Configure tighter `EngineOptions` bounds on untrusted endpoints.
-- In the ordering preview, `exportState()` writes V2. Older engines reject it.
+- `exportState()` writes a V2 snapshot of the last commit, even during a batch
+  or preview. Engines on the 0.2 line reject V2.
   Keep a V1 backup and upgrade readers first. V1 applies defaults for missing
   inputs. V2 preserves absence by default. See [migration notes](./MIGRATION-0.3.md).
 - Presentation order leaves sparse paths and numeric wildcard order unchanged.

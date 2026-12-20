@@ -2,7 +2,7 @@
 
 Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/LIMITATIONS.md)
 
 ## Install the alpha prerelease
 
@@ -10,7 +10,7 @@ Framework-independent, deterministic computation and rules runtime for schema-dr
 pnpm add @welltaut/core@next
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.2/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/changelog/0.2.0.md#upgrading-from-01).
 
 Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
 
@@ -254,7 +254,8 @@ Use V2 snapshots to preserve row identity, hidden inputs and sparse order.
 
 ## State Persistence and Migrations
 
-`0.3.0-alpha.1` writes V2 snapshots with numeric `rowKeys`, display `order` and
+`exportState()` returns the last committed state, even in a batch or preview.
+Core writes V2 snapshots with numeric `rowKeys`, display `order` and
 `presentContainers`. Upgrade V1 readers first. Preserve a separate V1 backup.
 When remapping a saved key, update both the row map and its order permutation.
 

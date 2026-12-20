@@ -7,42 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Advanced engine wrappers can forward the optional `IWtEngine.getCompileRevision()`
-  counter so detached history can detect same-version recompiles.
-
-### Changed
-
-- `@welltaut/json-schema` now uses the same caret range for `@welltaut/core`
-  as the React and Angular adapters so they can share compatible Core updates.
-- After recompilation, `EngineHistory.migrate()` now raises `HISTORY_SCHEMA_VERSION_MISMATCH`
-  if any transformed undo or redo checkpoint has the wrong version. Set `schemaVersion`
-  to the compiled version on every checkpoint and retry before the next recorded edit.
-
-### Fixed
-
-- Reconnecting during undo or redo preserves the remaining history after a transform.
-  Edits queued during replay through a public engine wrapper keep their own undo steps.
-- Rollback now updates all validation counters and discards staged drafts, async
-  registrations and requests before notifying listeners. Nested rollback also
-  cleans up validation instances created inside the failed batch.
-- State exports during a batch or preview now keep committed values, rows, order
-  and container presence together. History captures inside a batch no longer
-  restore aborted rows or make undo fail after an aborted removal.
-- Reconnecting history after a same-schema transform preserves redo when the form
-  has stayed unchanged. Destroying an engine clears the available undo and redo
-  actions in subscribed history snapshots.
-- A subscriber that catches a command snapshot error can still use the remaining
-  reentrant dispatch capacity.
-- History now detects recompilation in the migration callback through public engine
-  wrappers even when the schema version stays the same. A failed migration keeps the
-  original undo and redo checkpoints available for retry across resubscription.
-- Mutating arrays returned by a history transform no longer changes saved checkpoints.
-  Adding or removing rows in a transform now preserves undo for metadata-only edits.
-
 ## Releases
 
+- [0.3.0-alpha.3](docs/changelog/0.3.0-alpha.3.md) (2026-12-20). Committed exports during batches, validation rollback, reliable history migration and replay, shared focus handling and compatible Core dependency ranges.
 - [0.3.0-alpha.2](docs/changelog/0.3.0-alpha.2.md) (2026-12-19). Headless Angular `<wt-collection>`, bounded evaluation `causePaths`, linear nested savepoints, committed-only `lookupAdapterField`, owner-scoped validation-to-focus contract in React and Angular, and demo/playground migrations.
 - [0.3.0-alpha.1](docs/changelog/0.3.0-alpha.1.md) (2026-12-18). Transactional row ordering, V2 snapshots, structured data, bounded `MATCH`, scoped and staged validation, `@welltaut/json-schema`, unified adapter snapshots and field-specific metadata notifications.
 - [0.2.0](docs/changelog/0.2.0.md) (2026-12-17). Exact Decimal strings, scenario previews, faster collection updates and a guide to upgrading from 0.1.
