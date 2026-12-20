@@ -47,6 +47,32 @@ describe('WtEngine', () => {
       expect(mockPlugin.onDestroy).toHaveBeenCalled();
     });
 
+    it('derives from each post-write value even when only the first write changes the field', () => {
+      engine.compile({ reference: { value: 'old' } });
+      const observed = vi.fn();
+      const afterTransaction = vi.fn();
+      engine.registerPlugin({
+        name: 'observe-writes',
+        init: vi.fn(),
+        onDestroy: vi.fn(),
+        deriveCommands(command, view) {
+          observed(view.getValue(command.path), engine.exportState().values[command.path]);
+          return [];
+        },
+        afterTransaction,
+      });
+
+      const write = { type: CommandType.SetValue, path: 'reference', payload: 'new' } as const;
+      engine.dispatch(write);
+      engine.dispatch(write);
+
+      expect(observed.mock.calls).toEqual([
+        [{ kind: 'value', value: 'new' }, 'old'],
+        [{ kind: 'value', value: 'new' }, 'new'],
+      ]);
+      expect(afterTransaction).toHaveBeenCalledTimes(1);
+    });
+
     it('applies derived commands inside the same transaction', () => {
       engine.compile({ Price: { value: 100 } });
 
@@ -248,6 +274,21 @@ describe('WtEngine', () => {
       });
 
       expect(engine.getBlackboard().get('total')).toMatchObject({ kind: 'value', value: 100 });
+    });
+
+    it('clears initially hidden defaults to stored null and keeps the field cleared when shown again', () => {
+      engine.compile({
+        show: { value: false },
+        confirmed: { value: false, visibility: { rule: 'show', onHide: HiddenValueBehavior.Reset } },
+      });
+      expect(engine.exportState().values.confirmed).toBeNull();
+      engine.dispatch({ type: CommandType.SetValue, path: 'show', payload: true });
+      expect(engine.explain('confirmed').value).toBeNull();
+      engine.dispatch({ type: CommandType.SetValue, path: 'confirmed', payload: true });
+      engine.dispatch({ type: CommandType.SetValue, path: 'show', payload: false });
+      expect(engine.exportState().values.confirmed).toBeNull();
+      engine.dispatch({ type: CommandType.SetValue, path: 'show', payload: true });
+      expect(engine.explain('confirmed').value).toBeNull();
     });
 
     it('reset commits null on a visible to hidden transition', () => {

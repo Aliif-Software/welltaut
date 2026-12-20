@@ -176,6 +176,8 @@ engine.exportState().values.total; // '0.3'
 - `lintSchema(schema, { defaultPrecision })` emits a `SchemaLintCode.NonDecimalRound` warning when `ROUND(...)` is called on a non-decimal rule.
 - Decimal fields use canonical strings for input and output. Intermediate arithmetic uses
   bounded integers and decimal scales. Formula literals keep their original digits.
+- The unreleased [`compareDecimal()`](./API.md#comparedecimal-unreleased) helper compares
+  decimal strings directly. For example, `compareDecimal('0.17996', '0.18')` returns `-1`.
 - Use `EngineOptions.decimal` to configure arithmetic limits and division behavior.
   Use `migrateLegacyDecimalState()` to upgrade persisted decimal inputs from 0.1.
 

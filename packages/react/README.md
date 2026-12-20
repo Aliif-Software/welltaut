@@ -139,6 +139,37 @@ export function App() {
 - `useWtHistory()` wraps `EngineHistory` with `undo`, `redo`, `clear`, and `migrate`.
 - Component contract tests live in `tests/components*.spec.tsx` and use jsdom with `@testing-library/react`.
 
+### Compact built-in fields (unreleased)
+
+Set these CSS variables on a form or a surrounding container to adjust
+spacing without replacing the renderer. Each field supplies its own defaults,
+so these overrides also work without the optional stylesheet.
+
+```css
+.quote-lines {
+  --wt-field-gap: 2px;
+  --wt-field-margin-bottom: 0;
+  --wt-input-padding: 4px 6px;
+  --wt-input-radius: 3px;
+  --wt-checkbox-gap: 4px;
+}
+```
+
+The input variables apply to text and numeric inputs, textareas, selects
+and computed outputs. A `style` prop can override individual control styles.
+
+### Testing required fields
+
+The required asterisk sits inside the label and is hidden from assistive
+technology. An exact label-text query can include the asterisk. Use the
+accessible name instead. For example, a numeric field renders a text input
+so it can preserve unfinished numeric drafts.
+
+```ts
+const budget = screen.getByRole('textbox', { name: 'Target budget ($)' });
+expect(budget).toBeRequired();
+```
+
 ## Calculation Readiness
 
 Use `useWtValidationStatus(wt.validation, paths?)` for reactive readiness and pending work. Field hooks expose `evaluationError` for calculation and visibility failures. Decimal inputs are text-backed. Write strings or `null` and use `WtTextResolver.numericInput` to normalize locale-specific input.

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { subscribeToDraftChanges, subscribeToEditReset } from '../src/adapter';
-import { CommandType, ErrorCode, FieldMetadataKey } from '../src/constants';
+import { CommandType, ErrorCode, FieldMetadataKey, ValidationRuleName } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
 import { HiddenValueBehavior, PrecisionMode } from '../src/core/model';
@@ -20,6 +20,24 @@ describe('WtValidation', () => {
   afterEach(() => {
     validation.destroy();
     engine.destroy();
+  });
+
+  it('reports required and content issues independently unless the content rule guards empty input', () => {
+    const required = { rule: ValidationRuleName.Required, message: 'Required' };
+    const length = { rule: 'LEN(TRIM(value)) >= 12', message: 'Too short' };
+    engine.compile({ reason: { value: '', validations: [required, length] } });
+    const kinds = () => validation.getValidationStatus().issues.map((issue) => issue.kind);
+    expect(kinds()).toEqual(['incomplete', 'invalid']);
+
+    const guarded = { ...length, rule: "value == null || value == '' || LEN(TRIM(value)) >= 12" };
+    engine.compile({ reason: { value: '', validations: [required, guarded] } });
+    expect(kinds()).toEqual(['incomplete']);
+    for (const payload of [null, '   ', ' 12345678901 ']) {
+      engine.dispatch({ type: CommandType.SetValue, path: 'reason', payload });
+      expect(kinds()).toEqual([payload === null ? 'incomplete' : 'invalid']);
+    }
+    engine.dispatch({ type: CommandType.SetValue, path: 'reason', payload: ' 123456789012 ' });
+    expect(kinds()).toEqual([]);
   });
 
   it.each([true, false])(

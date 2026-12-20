@@ -3,13 +3,13 @@ import type { CSSProperties } from 'react';
 export const fieldStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  gap: 4,
-  marginBottom: 12,
+  gap: 'var(--wt-field-gap, 4px)',
+  marginBottom: 'var(--wt-field-margin-bottom, 12px)',
 };
 
 export const inputStyle: CSSProperties = {
-  padding: '8px 10px',
-  borderRadius: 6,
+  padding: 'var(--wt-input-padding, 8px 10px)',
+  borderRadius: 'var(--wt-input-radius, 6px)',
   border: '1px solid var(--wt-color-line, ButtonBorder)',
   backgroundColor: 'var(--wt-color-surface, Field)',
   color: 'var(--wt-color-foreground, FieldText)',

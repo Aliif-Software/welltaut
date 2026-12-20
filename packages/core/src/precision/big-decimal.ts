@@ -376,7 +376,7 @@ export class DecimalArithmetic {
     return fraction ?? this.result(coefficient, scale);
   }
 
-  compare(left: ExactNumeric, right: ExactNumeric): number {
+  compare(left: ExactNumeric, right: ExactNumeric): -1 | 0 | 1 {
     if (left instanceof DecimalFraction || right instanceof DecimalFraction) {
       const a = this.toFraction(left);
       const b = this.toFraction(right);

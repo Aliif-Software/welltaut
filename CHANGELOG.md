@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `@welltaut/core` and `welltaut` export `compareDecimal(left, right, options?)`
+  for exact ordering of decimal strings without creating an engine.
+- React's built-in fields support CSS variables for field and checkbox gaps,
+  bottom margin, input padding and corner radius. Existing defaults are unchanged.
+
+### Documentation
+
+- Clarified plugin reads on repeated writes, Decimal comparisons, required
+  rules with content checks, hidden resets and accessible field labels.
+
 ## Releases
 
 - [0.3.0-alpha.3](docs/changelog/0.3.0-alpha.3.md) (2026-12-20). Committed exports during batches, validation rollback, reliable history migration and replay, shared focus handling and compatible Core dependency ranges.

@@ -55,6 +55,7 @@ export type PrecisionMode = (typeof PrecisionMode)[keyof typeof PrecisionMode];
 export const HiddenValueBehavior = {
   Omit: 'omit',
   Preserve: 'preserve',
+  /** Clear a stored value to null on hide, including when initially hidden. Showing the field leaves it cleared. */
   Reset: 'reset',
 } as const;
 export type HiddenValueBehavior = (typeof HiddenValueBehavior)[keyof typeof HiddenValueBehavior];

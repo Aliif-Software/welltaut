@@ -32,6 +32,11 @@ export interface WtPlugin {
   readonly name: string;
   init(view: ReadonlyEngineView): void;
   onCompile?(schema: WtSchema, view: ReadonlyEngineView): void;
+  /**
+   * Runs after the command is applied, including SET_VALUE writes that repeat the current value. The view reads staged
+   * values, so comparing the payload to the view cannot detect a no-op. Return follow-up commands for this transaction.
+   * Use afterTransaction for committed changes.
+   */
   deriveCommands?(command: ActionCommand, view: ReadonlyEngineView): readonly ActionCommand[];
   afterTransaction?(changeSet: ChangeSet, view: ReadonlyEngineView): void;
   onDestroy(): void;

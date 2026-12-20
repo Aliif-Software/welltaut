@@ -359,6 +359,9 @@ export const consumerEsmSmokeScript = [
   '',
   'const require = createRequire(import.meta.url);',
   adapterSmokeScript,
+  `for (const api of [coreEsm, unscopedEsm, require('@welltaut/core'), require('welltaut')]) {
+    if (api.compareDecimal('9007199254740993', '9007199254740992') !== 1) throw new Error('Inexact decimal comparison');
+  }`,
   'checkCompiler(coreEsm, compilerEsm);',
   "checkCompiler(require('welltaut'), compilerEsm);",
   "checkCompiler(coreEsm, require('@welltaut/json-schema'));",

@@ -93,6 +93,13 @@ Every returned `ChangeSet` is deeply readonly and frozen, including previews.
 Plugins and subscribers see the same committed result. Copy nested values before
 editing them.
 
+`WtPlugin.deriveCommands(command, view)` runs after the command applies, even
+when `SET_VALUE` writes the existing value. The view already contains the
+staged result. Comparing it to the payload will miss real edits. For a
+last-commit baseline, initialize a cache in `init`, refresh it in `onCompile`
+and update it in `afterTransaction`. Multiple commands in a batch share
+that baseline. Use `afterTransaction` alone to observe committed changes.
+
 ## Schema checks
 
 `lintSchema(schema)` collects static issues for a flat `WtSchema`. `compile()` throws
@@ -127,6 +134,11 @@ participate in cycle detection. Validation references trigger revalidation.
   Omit `decimal` for IEEE-754 arithmetic or pass `DecimalOptions` for exact Decimal strings.
   A strict `PrecisionPolicy(false)` follows arithmetic, unary minus and ternary branches.
 - Writable Decimal fields accept decimal strings or `null`. Core normalizes input text with the same grammar as `canonicalDecimal(text, options?)`. Standard fields retain JavaScript number semantics.
+- **Unreleased.** `compareDecimal(left, right, options?)` compares two strings
+  exactly and returns `-1`, `0` or `1`. For example, `compareDecimal('2', '10')`
+  returns `-1`. Use the same `DecimalOptions` as `canonicalDecimal()`.
+- Comparison rules inherit Decimal precision from Decimal inputs. An explicit
+  `PrecisionMode.Standard` opts out, so `left < right` rejects two Decimal strings.
 - Decimal calculations use bounded arbitrary-precision coefficients. Configure `EngineOptions.decimal` to choose input digits, scale, intermediate digits, exponent limits, division scale, and rounding mode.
 - Use `DECIMAL(text)` to interpret text as an exact number in Decimal rules. Use `TO_NUMBER(value)` when deliberately converting to a JavaScript number. Use `ROUND(value, scale[, mode])` for an explicit rounding boundary.
 - `SchemaLintCode.UnroundedDecimalDivision` flags calculations that can depend on the configured division scale.
@@ -138,8 +150,16 @@ participate in cycle detection. Validation references trigger revalidation.
 
 Read current calculation readiness with `validation.getValidationStatus(paths?)`. It includes pending work, invalid edits, evaluation errors, and missing scoped fields. Use `subscribeToValidationStatus(listener)` for updates and `getValidationSummary()` for submit-time validation.
 
+Rules run independently. To avoid two issues for an empty required field,
+pair `ValidationRuleName.Required` with a guarded rule such as
+`value == null || value == '' || LEN(TRIM(value)) >= 12`. Check for the empty
+string before trimming so spaces alone still fail the length check.
 
-Compose `WtValidation` around any `WtEngine` when your schema includes `validations`:
+With `HiddenValueBehavior.Reset`, hiding a field clears a stored value to
+`null`, including when a field starts hidden on compile or import. Showing it
+again leaves it cleared, even if the schema specified `value: false`.
+
+Compose `WtValidation` around any `WtEngine` when your schema includes `validations`.
 
 ```typescript
 import { WtEngine, WtValidation } from '@welltaut/core';

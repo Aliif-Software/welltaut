@@ -10,6 +10,38 @@ import { useWtHistory } from '../src/use-wt-history';
 afterEach(cleanup);
 
 describe('field rendering', () => {
+  it('keeps the required mark out of the accessible name and exposes field spacing through CSS variables', () => {
+    const schema: AuthoringSchema = {
+      version: '1',
+      fields: {
+        budget: {
+          type: 'number',
+          value: 10,
+          validations: [{ rule: ValidationRuleName.Required, message: 'Required' }],
+        },
+        reason: { type: 'textarea', value: '' },
+        confirm: { type: 'checkbox', value: false },
+      },
+    };
+    render(
+      <WtForm schema={schema} onValidSubmit={vi.fn()}>
+        <WtField path="budget" label="Target budget ($)" />
+        <WtField path="reason" label="Reason" style={{ padding: 2, borderRadius: 3 }} />
+        <WtField path="confirm" label="Confirm" />
+      </WtForm>,
+    );
+    const budget = screen.getByRole('textbox', { name: 'Target budget ($)' });
+    expect(budget.hasAttribute('required')).toBe(true);
+    expect(budget.closest('div')?.style.gap).toBe('var(--wt-field-gap, 4px)');
+    expect(budget.closest('div')?.style.marginBottom).toBe('var(--wt-field-margin-bottom, 12px)');
+    expect(budget.style.padding).toBe('var(--wt-input-padding, 8px 10px)');
+    expect(budget.style.borderRadius).toBe('var(--wt-input-radius, 6px)');
+    const reason = screen.getByRole('textbox', { name: 'Reason' });
+    expect(reason.style.padding).toBe('2px');
+    expect(reason.style.borderRadius).toBe('3px');
+    expect(screen.getByRole('checkbox').closest('label')?.style.gap).toBe('var(--wt-checkbox-gap, 8px)');
+  });
+
   it('keeps touch-only errors visible after changing and blurring a nonnumeric field', () => {
     const schema: AuthoringSchema = {
       version: '1',

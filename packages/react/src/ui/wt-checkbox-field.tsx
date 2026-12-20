@@ -39,7 +39,10 @@ export function WtCheckboxField({
 }: WtCheckboxFieldProps) {
   return (
     <div style={fieldStyle}>
-      <label htmlFor={id} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <label
+        htmlFor={id}
+        style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 'var(--wt-checkbox-gap, 8px)' }}
+      >
         <input
           ref={controlRef}
           id={id}

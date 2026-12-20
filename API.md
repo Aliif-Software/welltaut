@@ -1,6 +1,6 @@
 # API Reference
 
-This reference covers `0.3.0-alpha.3`.
+This reference covers `0.3.0-alpha.3` and marks additions since that release as unreleased.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
@@ -543,6 +543,28 @@ Enabling promotion permits mixed operands. For a standalone evaluator,
 the fourth argument selects the arithmetic. `WtEngine` enables promotion and selects
 the evaluator from the schema and its dependencies.
 
+### `compareDecimal` (unreleased)
+
+```ts
+import { compareDecimal } from '@welltaut/core';
+
+compareDecimal('0.17996', '0.18'); // -1
+compareDecimal('1.20', '12e-1'); // 0
+compareDecimal('9007199254740993', '9007199254740992'); // 1
+```
+
+`compareDecimal(left: string, right: string, options?: DecimalOptions): -1 | 0 | 1`
+compares the exact values without rounding or converting them to JavaScript
+numbers. Both `@welltaut/core` and `welltaut` export it. The strings follow
+the same syntax and limits as `canonicalDecimal()`. Pass `engine.getDecimalOptions()`
+to match a particular engine. Invalid strings raise `DecimalError` with
+`EVAL_TYPE_MISMATCH`. Exceeding numeric limits raises `EVAL_NUMERIC_OVERFLOW`.
+
+In a schema, a comparison such as `left < right` inherits Decimal precision
+from Decimal inputs even though the result is boolean. Leave the rule's
+precision unset or use `PrecisionMode.Decimal`. Explicit `PrecisionMode.Standard`
+disables promotion and rejects the string operands with `EVAL_TYPE_MISMATCH`.
+
 ### `WtValidation`
 
 Composed validation runtime attached to any `WtEngine` via `new WtValidation(engine)` without subclassing.
@@ -775,6 +797,19 @@ can still return derived commands. See [migration M5](./docs/MIGRATION-0.3.md#m5
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
 | Expression | Any valid WellTaut expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
+- Rules run independently. An empty string can produce both an `incomplete`
+  issue from `required` and an `invalid` issue from a minimum length rule.
+  To show one issue, let `required` handle missing and empty input.
+
+  ```ts
+  const validations = [
+    { rule: ValidationRuleName.Required, message: 'Enter a justification' },
+    { rule: "value == null || value == '' || LEN(TRIM(value)) >= 12", message: 'Enter at least 12 characters' },
+  ];
+  ```
+
+  Apply `TRIM` only when checking the length. A guard of `TRIM(value) == ''`
+  would also skip the length check for spaces, which `required` accepts.
 - `validateField()` and `validateAll()` skip hidden paths.
 - Replacing a named validator publishes changed results before status notifications.
   Equivalent results produce no notification. Inside `engine.batch()`, `registerValidator`
@@ -1330,7 +1365,15 @@ interface WtField {
 }
 ```
 
-`HiddenValueBehavior` is one of `omit`, `preserve`, or `reset`. With `omit`, hidden fields read as `null` in formulas while the raw value stays stored. With `reset`, the visible to hidden transition commits `null`.
+`HiddenValueBehavior` determines what happens when a field is hidden.
+
+- `Omit` keeps the stored value and exposes `null` to formulas.
+- `Preserve` keeps the stored value available to formulas.
+- `Reset` clears a stored value to `null` when the field becomes hidden or
+  starts hidden on compilation or import. The key remains in exported state.
+  Showing the field again leaves it cleared. For example, a checkbox with
+  `value: false` starts at `null` if initially hidden. Test `value === true`
+  for confirmation or use `ValidationRuleName.RequiredTrue`.
 
 With `HiddenValueBehavior.Omit`, multiplying by a hidden input raises
 `EVAL_NULL_OPERAND`. Use a lazy `IF` to select the multiplier first.
@@ -1511,7 +1554,17 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - Custom `EngineOptions.logger` calls are wrapped in non-throwing helpers so a throwing logger cannot break post-commit isolation.
 - React (`UseWtEngineOptions.plugins`, `registerPlugin`) and Angular (`WT_PLUGINS`, `provideWtPlugins()`, `WtEngineService.registerPlugin()`) accept `WtPluginInput` (`WtPlugin | (() => WtPlugin)`). Replacing `engineOptions` on a live engine or restoring after React 19 `<Activity mode="hidden">` teardown requires plugin factories (`() => WtPlugin`) and throws `WtProtocolError` (`ErrorCode.InvalidCommand`) if raw `WtPlugin` instances are present. Reusing the exact same custom `engineOptions.blackboard` or `engineOptions.registry` instance across a live `engineOptions` replacement also throws `WtProtocolError` (`ErrorCode.InvalidCommand`).
 
-- `deriveCommands` is the only mutation channel for a plugin and runs inside the active transaction.
+- `deriveCommands(command, view)` runs after Core applies the command, including
+  a `SET_VALUE` that repeats the current value. For example, writing `'B'`
+  twice to a field initially set to `'A'` calls the hook twice. Both calls
+  read `'B'` from `view.getValue(path)`. Comparing the payload with that value
+  cannot distinguish the first edit from the repeated write.
+- Return commands from `deriveCommands` to make changes in the same transaction.
+  To compare against the last commit, a plugin can cache values in `init`,
+  refresh them in `onCompile` and update them in `afterTransaction`. This
+  baseline stays fixed across multiple writes in a batch. It cannot tell you
+  the value immediately preceding each command. Preview and rollback discard
+  staged writes, so keep them out of the committed cache.
 - Derivation stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` (default `10`) or `WT_MAX_DERIVED_COMMANDS_EXCEEDED` after `maxDerivedCommands` cumulative commands in a transaction or either preview method (default `256`).
 - `afterTransaction` is read-only and skipped on no-op commits.
 - A queued `dispatch()` copies the command and its nested payload and returns an
@@ -1968,6 +2021,13 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - Built-in `<WtField>`, `<WtCollection>`, `<WtNode>`, and `useWtHistory()` subscribe to the stable engine context so unrelated edits cause zero extra renders in sibling fields.
 - Pass `textResolver?: WtTextResolver` to `<WtForm>` or `<WtField>` for reactive localization of labels, hints, validation messages, and option labels.
 - Import `@welltaut/react/styles.css` for `--wt-*` design tokens. Components fall back to CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) with zero inline color literals.
+- **Unreleased.** Set CSS variables on a form or ancestor to style built-in
+  fields. The defaults are `--wt-field-gap: 4px`, `--wt-field-margin-bottom: 12px`,
+  `--wt-input-padding: 8px 10px`, `--wt-input-radius: 6px` and `--wt-checkbox-gap: 8px`.
+  Explicit control styles passed through `style` take precedence.
+- Required labels contain a visible asterisk with `aria-hidden="true"`. It
+  contributes to the label's text content but is excluded from the accessible
+  name. For a numeric field, query `screen.getByRole('textbox', { name: 'Target budget ($)' })`.
 - `<WtNode path="..." labels={{ add, remove }} />` renders objects, collections, and leaf fields recursively (`labels` defaults to `Add` and `Remove`).
 - `useWtValidationStatus(source?, paths?)` subscribes to current readiness. Pass a `WtValidation`, a
   `useWtEngine()` result, or omit the source inside a `WtForm`. Specify the inputs and outputs

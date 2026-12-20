@@ -49,3 +49,14 @@ export function normalizeDecimalDefaults(
 export function canonicalDecimal(value: string, options?: DecimalOptions): string {
   return new DecimalArithmetic(options).parse(value).toString();
 }
+
+/**
+ * Compare two decimal strings exactly, using the same syntax and limits as canonicalDecimal. Returns -1 when left is
+ * smaller, 0 when equal and 1 when left is larger.
+ *
+ * @throws DecimalError if either string is malformed or exceeds the configured limits.
+ */
+export function compareDecimal(left: string, right: string, options?: DecimalOptions): -1 | 0 | 1 {
+  const arithmetic = new DecimalArithmetic(options);
+  return arithmetic.compare(arithmetic.parse(left), arithmetic.parse(right));
+}

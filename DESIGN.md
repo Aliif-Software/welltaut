@@ -226,7 +226,9 @@ interface WtPlugin {
   Nested frames inherit pending work, merge it on success and discard it on rollback.
   Traces record actual evaluations, including any repeated work after a read.
 - `deriveCommands` is the only mutation channel for a plugin. Plugins run in registration order
-  within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
+  after each applied command, including equal-value writes, and read the staged result.
+  The view supplies no pre-command snapshot. Derivation stops with
+  `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes by default.
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
 - When a commit has no value, deletion or error delta, `EngineHistory` checks row identities
   and changed schema declarations. A visibility or validation edit can be reversible even when

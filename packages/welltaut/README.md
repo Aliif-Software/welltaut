@@ -31,6 +31,10 @@ and `PatternProblem`. Built-in `MATCH` uses the same bounded search.
 Review invalid literals before compilation. Handle `error.patternProblem`
 for dynamic pattern failures.
 
+The unreleased `compareDecimal(left, right, options?)` helper is available
+under both package names. It compares decimal strings exactly and returns
+`-1`, `0` or `1`.
+
 ## Quick Start
 
 ```typescript

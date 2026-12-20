@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   canonicalDecimal,
+  compareDecimal,
   applyMigrations,
   type AuthoringSchema,
   type ExportedEngineState,
@@ -20,6 +21,45 @@ import {
 } from '../src';
 
 const precision = PrecisionMode.Decimal;
+
+describe('compareDecimal', () => {
+  it.each([
+    ['2', '10', -1],
+    ['-12.50', '-12.501', 1],
+    ['+001.2500', '125e-2', 0],
+    ['-0', '0.0', 0],
+    ['9007199254740993', '9007199254740992', 1],
+    ['0.17996', '0.18', -1],
+  ] as const)('compares %s with %s without rounding', (left, right, result) => {
+    expect(compareDecimal(left, right)).toBe(result);
+  });
+
+  it('applies the same parsing rules and configured bounds to both inputs', () => {
+    const options = { maxScale: 2, maxInputDigits: 3 };
+    expect(compareDecimal('2.000', '0.01', options)).toBe(1);
+    for (const [value, code] of [
+      ['1,25', ErrorCode.EvalTypeMismatch],
+      ['0.001', ErrorCode.EvalNumericOverflow],
+      ['1000', ErrorCode.EvalNumericOverflow],
+    ] as const) {
+      expect(() => compareDecimal(value, '1', options)).toThrow(expect.objectContaining({ code }));
+      expect(() => compareDecimal('1', value, options)).toThrow(expect.objectContaining({ code }));
+    }
+  });
+
+  it('matches promoted Decimal rules while an explicit Standard rule rejects string operands', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      left: { precision, value: '2' },
+      right: { precision, value: '10' },
+      promoted: { rule: 'left < right' },
+      standard: { rule: 'left < right', precision: PrecisionMode.Standard },
+    });
+    expect(engine.explain('promoted').value).toBe(compareDecimal('2', '10') < 0);
+    expect(engine.explain('standard').error?.code).toBe(ErrorCode.EvalTypeMismatch);
+    engine.destroy();
+  });
+});
 
 describe('exact decimal engine', () => {
   it('refreshes calculations, visibility and validation on precision changes without rows', () => {
