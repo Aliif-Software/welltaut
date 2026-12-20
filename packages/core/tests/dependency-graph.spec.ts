@@ -1,10 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
-import {
-  DependencyGraph,
-  extractDependencies,
-  wildcardMatcher,
-} from '../src/graph/dependency-graph';
+import { DependencyGraph, extractDependencies, wildcardMatcher } from '../src/graph/dependency-graph';
 import { Parser } from '../src/parser/parser';
 
 describe('DependencyGraph', () => {
@@ -102,12 +98,7 @@ describe('DependencyGraph', () => {
       graph.register('net', ['total', other]);
       graph.replaceWildcardEdges(all, [price, other]);
 
-      expect(graph.getExecutionPlan(['net', price, other, price])).toEqual([
-        price,
-        other,
-        'total',
-        'net',
-      ]);
+      expect(graph.getExecutionPlan(['net', price, other, price])).toEqual([price, other, 'total', 'net']);
       expect(graph.getExecutionPlan([price])).toEqual([price, 'total', 'net']);
     });
   });
@@ -166,11 +157,7 @@ describe('DependencyGraph', () => {
     it('should expand wildcards', () => {
       graph.register('Total', ['Items[*].Price']);
 
-      graph.replaceWildcardEdges('Items[*].Price', [
-        'Items[0].Price',
-        'Items[1].Price',
-        'Items[2].Price',
-      ]);
+      graph.replaceWildcardEdges('Items[*].Price', ['Items[0].Price', 'Items[1].Price', 'Items[2].Price']);
 
       const plan = graph.getExecutionPlan(['Items[0].Price']);
       expect(plan).toContain('Total');
@@ -252,10 +239,7 @@ describe('DependencyGraph', () => {
       // Clearing prefix removes dynamic buckets without losing static edges
       graph.clearDynamicEdgesForPrefix('Items[');
       expect(graph.getExecutionPlan(['Items[1].Price'])).toEqual(['Items[1].Price']);
-      expect(graph.getExecutionPlan(['Items[0].Price'])).toEqual([
-        'Items[0].Price',
-        'DiscountTotal',
-      ]);
+      expect(graph.getExecutionPlan(['Items[0].Price'])).toEqual(['Items[0].Price', 'DiscountTotal']);
     });
 
     it('plans single-branch updates incrementally on large graphs', () => {

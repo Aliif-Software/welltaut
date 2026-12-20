@@ -84,9 +84,7 @@ function guard(work: StructuredWork, last?: StructuredWork, history = false) {
   expect(work.comparisons).toBeLessThanOrEqual(2 * work.sortBound);
   expect(work.comparedUnits).toBeLessThanOrEqual(2 * work.unitBound);
   const edits = work.adds + work.deletes;
-  expect(work.maxHeight).toBeLessThanOrEqual(
-    2 * Math.ceil(Math.log2(edits + 1)) + work.initialHeight,
-  );
+  expect(work.maxHeight).toBeLessThanOrEqual(2 * Math.ceil(Math.log2(edits + 1)) + work.initialHeight);
   expect(work.treeReads).toBeLessThanOrEqual(128 * (work.maxHeight + 1) * edits);
   expect(work.refresh).toBeLessThanOrEqual((6 * work.maxHeight + 10) * edits);
   if (last) for (const name of linear) expect(work[name], name).toBeLessThanOrEqual(5 * last[name]);
@@ -98,22 +96,14 @@ function load(schema: WtSchema) {
   return engine;
 }
 
-function project(
-  engine: WtEngine,
-  label: string,
-  n: number,
-  expected: unknown,
-  last?: StructuredWork,
-) {
+function project(engine: WtEngine, label: string, n: number, expected: unknown, last?: StructuredWork) {
   let value: unknown;
   const work = observe(engine, label, n, () => {
     value = toStructuredData(engine);
   });
   expect(value).toEqual(expected);
   expect(work.outputs).toBe(payloadSize(expected).nodes);
-  expect(work.inputs + work.allocated + work.presence + work.evaluations + work.validations).toBe(
-    0,
-  );
+  expect(work.inputs + work.allocated + work.presence + work.evaluations + work.validations).toBe(0);
   guard(work, last);
   return work;
 }
@@ -136,9 +126,7 @@ describe('structured work per fourfold increase', () => {
             }),
           };
           importStructuredData(engine, data, replace);
-          const work = observe(engine, 'replace depth ' + depth, n, () =>
-            importStructuredData(engine, data, patch),
-          );
+          const work = observe(engine, 'replace depth ' + depth, n, () => importStructuredData(engine, data, patch));
           expect(work.inputs).toBe(payloadSize(data).nodes);
           expect(work.allocated).toBe(n);
           expect(work.retired).toBe(n);
@@ -170,9 +158,7 @@ describe('structured work per fourfold increase', () => {
           const many = { items: Array.from({ length: n }, (_, x) => ({ x })) };
           const incoming = grow ? many : one;
           importStructuredData(engine, grow ? one : many, replace);
-          const work = observe(engine, label, n, () =>
-            importStructuredData(engine, incoming, patch),
-          );
+          const work = observe(engine, label, n, () => importStructuredData(engine, incoming, patch));
           expect(work.inputs).toBe(payloadSize(incoming).nodes);
           expect(work.allocated).toBe(grow ? n : 1);
           expect(work.retired).toBe(grow ? 1 : n);
@@ -197,16 +183,9 @@ describe('structured work per fourfold increase', () => {
         let last: StructuredWork | undefined;
         let projection: StructuredWork | undefined;
         for (const n of sizes) {
-          const names = Array.from(
-            { length: n },
-            (_, i) => '🧮/price~' + String((i * 733) % n).padStart(4, '0'),
-          );
-          const engine = load(
-            Object.fromEntries(names.map((key) => [key, collections ? rows({ x: {} }) : {}])),
-          );
-          const data = Object.fromEntries(
-            names.map((key, i) => [key, collections ? [{ x: i }] : i]),
-          );
+          const names = Array.from({ length: n }, (_, i) => '🧮/price~' + String((i * 733) % n).padStart(4, '0'));
+          const engine = load(Object.fromEntries(names.map((key) => [key, collections ? rows({ x: {} }) : {}])));
+          const data = Object.fromEntries(names.map((key, i) => [key, collections ? [{ x: i }] : i]));
           importStructuredData(engine, data, replace);
           const work = observe(engine, label, n, () => importStructuredData(engine, data, patch));
           expect(work.inputs).toBe(payloadSize(data).nodes);
@@ -251,9 +230,7 @@ describe('structured work per fourfold increase', () => {
               index: EngineLimit.MaxCollectionIndex - n + 1 + x,
               key: String(x),
             }));
-            const values = Object.fromEntries(
-              entries.map(({ index }, i) => [`items[${index}].x`, i]),
-            );
+            const values = Object.fromEntries(entries.map(({ index }, i) => [`items[${index}].x`, i]));
             engine.importState({
               version: StateVersion.Legacy,
               rowKeys: { items: entries },
@@ -292,21 +269,13 @@ describe('structured work per fourfold increase', () => {
             double: { rule: 'x * 2' },
             sibling: rows({ a: {}, b: { rule: 'a * 3' } }),
           });
-          importStructuredData(
-            engine,
-            { sibling: Array.from({ length: n }, (_, a) => ({ a })) },
-            patch,
-          );
+          importStructuredData(engine, { sibling: Array.from({ length: n }, (_, a) => ({ a })) }, patch);
           const history = attach ? new EngineHistory(engine) : undefined;
           history?.attach();
-          const work = observe(engine, 'local patch ' + attach, n, () =>
-            importStructuredData(engine, { x: 3 }, patch),
-          );
+          const work = observe(engine, 'local patch ' + attach, n, () => importStructuredData(engine, { x: 3 }, patch));
           guard(work, last);
           expect(work.inputs).toBe(2);
-          expect(work.unrelated + work.sibling + work.indexAdds + work.listed + work.undoOps).toBe(
-            0,
-          );
+          expect(work.unrelated + work.sibling + work.indexAdds + work.listed + work.undoOps).toBe(0);
           expect(work.evaluations).toBe(1);
           expect(work.validations).toBe(Number(attach));
           if (last) expect(work).toEqual(last);
@@ -341,9 +310,7 @@ describe('structured work per fourfold increase', () => {
           const history = mode === 'history' ? new EngineHistory(engine) : undefined;
           history?.attach();
           if (mode === 'reader') engine.subscribe(() => toStructuredData(engine));
-          const work = observe(engine, 'nested ' + mode, n, () =>
-            importStructuredData(engine, data, replace),
-          );
+          const work = observe(engine, 'nested ' + mode, n, () => importStructuredData(engine, data, replace));
           guard(work, last, !!history);
           expect(work.inputs).toBe(payloadSize(data).nodes);
           expect(work.retired).toBe(2 * n);
@@ -389,8 +356,7 @@ describe('structured work per fourfold increase', () => {
           const items = Array.from({ length: n }, (_, index): unknown => ({
             amount: String(index),
           }));
-          if (failure === 'late')
-            importStructuredData(engine, { items: items.slice(0, n - 1) }, replace);
+          if (failure === 'late') importStructuredData(engine, { items: items.slice(0, n - 1) }, replace);
           if (failure === 'json') items[n - 1] = { amount: undefined };
           if (failure === 'unknown') items[n - 1] = { unknown: 2 };
           if (failure === 'decimal') items[n - 1] = { amount: 2 };
@@ -404,8 +370,7 @@ describe('structured work per fourfold increase', () => {
             }
           });
           expect(error).toMatchObject({
-            code:
-              failure === 'quota' ? ErrorCode.CollectionLimitExceeded : ErrorCode.InvalidCommand,
+            code: failure === 'quota' ? ErrorCode.CollectionLimitExceeded : ErrorCode.InvalidCommand,
             details: {
               reason:
                 failure === 'late'
@@ -422,9 +387,7 @@ describe('structured work per fourfold increase', () => {
           expect(work.allocated).toBe(failure === 'late' ? n : 0);
           expect(work.inverses).toBe(failure === 'late' ? 2 * n - 1 : 0);
           if (failure !== 'late')
-            expect(
-              work.undoOps + work.pendingJournal + work.presenceJournal + work.adds + work.deletes,
-            ).toBe(0);
+            expect(work.undoOps + work.pendingJournal + work.presenceJournal + work.adds + work.deletes).toBe(0);
           guard(work, last);
           last = work;
           engine.destroy();

@@ -4,18 +4,8 @@ import { findWildcardTemplateField } from './collection-template';
 import { type EngineLifecycleObserver } from './engine-internal';
 import type { EngineSchema } from './engine-schema';
 import { WtSchema, WtField, PrecisionMode } from './model';
-import {
-  ROW_WILDCARD,
-  wildcardColumn,
-  splitCollectionRow,
-  templateRows,
-  trailingCollection,
-} from './path';
-import {
-  canonicalizeSingleDependency,
-  indexedArrayBase,
-  isRuntimeScopedBinding,
-} from './schema-validator';
+import { ROW_WILDCARD, wildcardColumn, splitCollectionRow, templateRows, trailingCollection } from './path';
+import { canonicalizeSingleDependency, indexedArrayBase, isRuntimeScopedBinding } from './schema-validator';
 import type { CompiledField } from './visibility-runtime';
 
 export function resolveFieldPrecision(
@@ -36,34 +26,21 @@ export function resolveWildcardTemplateField(
 // A uniform rule may read shared root inputs and materialized siblings.
 // Compare actual bindings too: a sparse row can bind the very same text to
 // a different root. Handle scoped/indexed rules with the concrete resolver.
-export function differsFromColumn(
-  schema: WtSchema,
-  column: string,
-  compiled: CompiledField,
-): boolean {
+export function differsFromColumn(schema: WtSchema, column: string, compiled: CompiledField): boolean {
   const start = column.lastIndexOf(ROW_WILDCARD);
   const prefix = column.slice(0, start + ROW_WILDCARD.length + 1);
   const owner = column.slice(0, start);
   const fields = Object.hasOwn(schema, owner) ? schema[owner]?.collection?.itemSchema : undefined;
   const lookup = (name: string) =>
-    fields && Object.hasOwn(fields, name)
-      ? fields[name]
-      : resolveWildcardTemplateField(schema, prefix + name);
+    fields && Object.hasOwn(fields, name) ? fields[name] : resolveWildcardTemplateField(schema, prefix + name);
   const template = lookup(column.slice(prefix.length));
   const { field, ruleBindings, rowScope } = compiled;
-  if (!template || field.precision !== template.precision || field.rule !== template.rule)
-    return true;
+  if (!template || field.precision !== template.precision || field.rule !== template.rule) return true;
   if (!ruleBindings || field.precision !== undefined) return false;
   return ruleBindings.names.some((name, i) => {
     // A partial wildcard can have a single shared concrete ancestor.
     if (name.startsWith('$')) {
-      const target = canonicalizeSingleDependency(
-        column,
-        name,
-        templateRows(column),
-        undefined,
-        schema,
-      );
+      const target = canonicalizeSingleDependency(column, name, templateRows(column), undefined, schema);
       return target.includes(ROW_WILDCARD) || target !== ruleBindings.paths[i];
     }
     if (name.includes('[')) return ruleBindings.paths[i] !== name;
@@ -115,9 +92,7 @@ export class PrecisionResolver {
   ): DecimalResolution {
     const standard = { value: false, complete: true };
     if (!templateField || templateField.precision === PrecisionMode.Standard) return standard;
-    if (
-      resolveFieldPrecision(templateField, this.model.defaultPrecision) === PrecisionMode.Decimal
-    ) {
+    if (resolveFieldPrecision(templateField, this.model.defaultPrecision) === PrecisionMode.Decimal) {
       return { value: true, complete: true };
     }
     if (!this.policy.promotionEnabled || !templateField.rule) return standard;
@@ -142,10 +117,7 @@ export class PrecisionResolver {
         : local
           ? `${prefix}.${dep}`
           : dep;
-      const outcome = this.evaluateEffectiveDecimalPath(
-        indexedArrayBase(resolved) ?? resolved,
-        visiting,
-      );
+      const outcome = this.evaluateEffectiveDecimalPath(indexedArrayBase(resolved) ?? resolved, visiting);
       if (outcome.value) return outcome;
       if (!outcome.complete) complete = false;
     }
@@ -218,11 +190,7 @@ export class PrecisionResolver {
       }
       if (matched) return { value: false, complete };
     }
-    return this.resolveEmptyWildcardDecimal(
-      path,
-      resolveWildcardTemplateField(this.model.schema, path),
-      visiting,
-    );
+    return this.resolveEmptyWildcardDecimal(path, resolveWildcardTemplateField(this.model.schema, path), visiting);
   }
 
   private evaluateEffectiveDecimalPath(path: string, visiting: Set<string>): DecimalResolution {
@@ -261,9 +229,7 @@ export class PrecisionResolver {
         this.cache.set(path, false);
         return { value: false, complete: true };
       }
-      if (
-        resolveFieldPrecision(compiled.field, this.model.defaultPrecision) === PrecisionMode.Decimal
-      ) {
+      if (resolveFieldPrecision(compiled.field, this.model.defaultPrecision) === PrecisionMode.Decimal) {
         this.cache.set(path, true);
         return { value: true, complete: true };
       }
@@ -331,8 +297,8 @@ export class PrecisionResolver {
   }
 
   /**
-   * Wildcards and missing concrete rows have no graph edges from a template's dependencies. A
-   * metadata edit or a row change in another collection can still change their precision.
+   * Wildcards and missing concrete rows have no graph edges from a template's dependencies. A metadata edit or a row
+   * change in another collection can still change their precision.
    */
   captureIndexedPrecision(observers: ReadonlySet<EngineLifecycleObserver>): Map<string, boolean> {
     const precisions = new Map<string, boolean>();
@@ -345,8 +311,7 @@ export class PrecisionResolver {
     };
     capture(this.model.indexed.pending);
     for (const observer of Array.from(observers)) {
-      if (observer.getValidationIndexedDependencies)
-        capture(observer.getValidationIndexedDependencies());
+      if (observer.getValidationIndexedDependencies) capture(observer.getValidationIndexedDependencies());
     }
     return precisions;
   }

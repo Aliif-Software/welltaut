@@ -125,8 +125,7 @@ export function WtInputField({
               onRawDraftChange(raw, next.value);
               return;
             } catch (error) {
-              if (!(error instanceof WtProtocolError) || error.code !== ErrorCode.InvalidCommand)
-                throw error;
+              if (!(error instanceof WtProtocolError) || error.code !== ErrorCode.InvalidCommand) throw error;
             }
           }
           onRawDraftChange(null);
@@ -135,15 +134,7 @@ export function WtInputField({
         required={required}
         aria-required={required}
         aria-invalid={invalid}
-        aria-describedby={
-          invalid && activeError
-            ? errorId
-            : hint
-              ? hintId
-              : hideIncomplete
-                ? undefined
-                : describedBy
-        }
+        aria-describedby={invalid && activeError ? errorId : hint ? hintId : hideIncomplete ? undefined : describedBy}
         {...otherRest}
         style={mergedStyle}
       />

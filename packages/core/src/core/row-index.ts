@@ -22,11 +22,7 @@ export class RowMap<K, V> implements ReadonlyMap<K, V> {
 
   get(key: K): V | undefined {
     const position = this.positions?.get(key);
-    return position === undefined
-      ? this.base.get(key)
-      : position < 0
-        ? undefined
-        : this.rows[position]?.[1];
+    return position === undefined ? this.base.get(key) : position < 0 ? undefined : this.rows[position]?.[1];
   }
 
   has(key: K): boolean {
@@ -127,10 +123,7 @@ export class RowSet implements ReadonlySet<string> {
   [Symbol.iterator]() {
     return this.keys();
   }
-  forEach(
-    fn: (value: string, key: string, set: ReadonlySet<string>) => void,
-    receiver?: unknown,
-  ): void {
+  forEach(fn: (value: string, key: string, set: ReadonlySet<string>) => void, receiver?: unknown): void {
     for (const key of this) fn.call(receiver, key, key, this);
   }
 }

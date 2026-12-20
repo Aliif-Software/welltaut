@@ -39,8 +39,7 @@ describe('plugin lifecycle', () => {
     engine.subscribe((changes) => {
       listener(changes);
       if (changes.changes.a === 1) {
-        for (const payload of [2, 3])
-          engine.dispatch({ type: CommandType.SetValue, path: 'a', payload });
+        for (const payload of [2, 3]) engine.dispatch({ type: CommandType.SetValue, path: 'a', payload });
       }
     });
     engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 1 });
@@ -49,33 +48,30 @@ describe('plugin lifecycle', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['plugin', 'listener'])(
-    'stops compile notifications when a %s destroys the engine',
-    (phase) => {
-      const engine = new WtEngine();
-      const later = vi.fn();
-      if (phase === 'plugin') {
-        engine.registerPlugin({
-          name: 'stop',
-          init: () => {},
-          onDestroy: () => {},
-          onCompile: () => engine.destroy(),
-        });
-        engine.registerPlugin({
-          name: 'later',
-          init: () => {},
-          onDestroy: () => {},
-          onCompile: later,
-        });
-      } else {
-        engine.subscribeToCompiles(() => engine.destroy());
-      }
-      engine.subscribeToCompiles(later);
-      engine.compile({ a: { value: 1 } });
-      expect(later).not.toHaveBeenCalled();
-      expect(engine.isCompiled()).toBe(false);
-    },
-  );
+  it.each(['plugin', 'listener'])('stops compile notifications when a %s destroys the engine', (phase) => {
+    const engine = new WtEngine();
+    const later = vi.fn();
+    if (phase === 'plugin') {
+      engine.registerPlugin({
+        name: 'stop',
+        init: () => {},
+        onDestroy: () => {},
+        onCompile: () => engine.destroy(),
+      });
+      engine.registerPlugin({
+        name: 'later',
+        init: () => {},
+        onDestroy: () => {},
+        onCompile: later,
+      });
+    } else {
+      engine.subscribeToCompiles(() => engine.destroy());
+    }
+    engine.subscribeToCompiles(later);
+    engine.compile({ a: { value: 1 } });
+    expect(later).not.toHaveBeenCalled();
+    expect(engine.isCompiled()).toBe(false);
+  });
 
   it('isolates throwing custom loggers, skips failed plugin.init() registrations, and isolates plugin.onDestroy()', () => {
     // (a) Throwing logger.error() during failing plugin.onCompile() and compileListener must not throw

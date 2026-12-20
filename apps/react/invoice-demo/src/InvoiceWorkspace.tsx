@@ -27,17 +27,9 @@ import {
   type InvoiceScenario,
 } from '../../../shared/invoice-scenarios';
 import { normalizeInvoiceNumericInput } from '../../../shared/invoice-schema';
-import {
-  deriveValidationBannerError,
-  invoiceCalculationPaths,
-} from '../../../shared/invoice-validation';
+import { deriveValidationBannerError, invoiceCalculationPaths } from '../../../shared/invoice-validation';
 import { focusIssueTarget } from '../../../shared/issue-focus';
-import {
-  PresetId,
-  SHARE_PAYLOAD_VERSION,
-  SchemaFormat,
-  ShareMode,
-} from '../../../shared/playground/constants';
+import { PresetId, SHARE_PAYLOAD_VERSION, SchemaFormat, ShareMode } from '../../../shared/playground/constants';
 import { encodeSharePayload } from '../../../shared/playground/share';
 import { EngineStatePanel } from './components/EngineStatePanel';
 import { InvoiceHistoryTable } from './components/InvoiceHistoryTable';
@@ -65,14 +57,8 @@ const EDITABLE_RESET_PATHS = [
   'notes',
 ] as const;
 
-function applyScenarioToEngine(
-  wt: UseWtEngineResult,
-  scenario: InvoiceScenario,
-  clearHistory: () => void,
-): void {
-  const descending = [...wt.engine.getCollectionRows('items')]
-    .map((row) => row.index)
-    .sort((a, b) => b - a);
+function applyScenarioToEngine(wt: UseWtEngineResult, scenario: InvoiceScenario, clearHistory: () => void): void {
+  const descending = [...wt.engine.getCollectionRows('items')].map((row) => row.index).sort((a, b) => b - a);
   wt.batch((dispatch) => {
     for (const index of descending) {
       dispatch({
@@ -152,9 +138,7 @@ function readSummary(wt: UseWtEngineResult): InvoiceSummary {
 }
 
 function clearEngineItems(wt: UseWtEngineResult): void {
-  const descending = [...wt.engine.getCollectionRows('items')]
-    .map((row) => row.index)
-    .sort((a, b) => b - a);
+  const descending = [...wt.engine.getCollectionRows('items')].map((row) => row.index).sort((a, b) => b - a);
   if (descending.length === 0) return;
   wt.batch((dispatch) => {
     for (const index of descending) {
@@ -186,11 +170,7 @@ function InvoiceWorkspaceBody({
   snapshot: FinalizedInvoice | null;
   scenarioId: string;
   onSelectScenario: (id: string, clear: () => void, wt: UseWtEngineResult) => void;
-  onDuplicateInvoice: (
-    invoice: FinalizedInvoice,
-    wt: UseWtEngineResult,
-    clearHistory: () => void,
-  ) => void;
+  onDuplicateInvoice: (invoice: FinalizedInvoice, wt: UseWtEngineResult, clearHistory: () => void) => void;
   onResetInvoice: (wt: UseWtEngineResult, clearHistory: () => void) => void;
 }) {
   const history = useWtHistory(wt.engine);
@@ -235,15 +215,11 @@ function InvoiceWorkspaceBody({
   const summary = isFinalized && snapshot ? snapshot : values;
   const displayedEngineState: Record<string, unknown> =
     isFinalized && snapshot
-      ? Object.fromEntries(
-          Object.entries(snapshot).map(([key, value]) => [key, { kind: 'value', value }]),
-        )
+      ? Object.fromEntries(Object.entries(snapshot).map(([key, value]) => [key, { kind: 'value', value }]))
       : wt.snapshot;
   const discountVisible = wt.visibility['discountRate'] !== false;
   const taxRateVisible = wt.visibility['taxRate'] !== false;
-  const showDiscount = isFinalized
-    ? summary.discountAmount !== '' && summary.discountAmount !== '0'
-    : discountVisible;
+  const showDiscount = isFinalized ? summary.discountAmount !== '' && summary.discountAmount !== '0' : discountVisible;
   const activeScenario = getInvoiceScenario(scenarioId);
 
   return (
@@ -299,9 +275,7 @@ function InvoiceWorkspaceBody({
                       schema: invoiceSchema as unknown as Record<string, unknown>,
                       data: data as Record<string, unknown>,
                     });
-                    window.location.assign(
-                      encoded.ok ? `/playground${encoded.hash}` : '/playground',
-                    );
+                    window.location.assign(encoded.ok ? `/playground${encoded.hash}` : '/playground');
                   } catch {
                     window.location.assign('/playground');
                   }
@@ -331,19 +305,13 @@ function InvoiceWorkspaceBody({
           </div>
           <div className="rounded-lg border border-line bg-surface px-4 py-3">
             <div className="text-xs font-medium text-muted">Status</div>
-            <div
-              className={`mt-0.5 text-sm font-semibold ${
-                formValidation.ready ? 'text-ok' : 'text-danger'
-              }`}
-            >
+            <div className={`mt-0.5 text-sm font-semibold ${formValidation.ready ? 'text-ok' : 'text-danger'}`}>
               {formValidation.ready ? 'Valid' : 'Needs Review'}
             </div>
           </div>
           <div className="rounded-lg border border-line bg-surface px-4 py-3">
             <div className="text-xs font-medium text-muted">Active Scenario</div>
-            <div className="mt-0.5 truncate text-xs font-medium text-foreground">
-              {activeScenario.description}
-            </div>
+            <div className="mt-0.5 truncate text-xs font-medium text-foreground">{activeScenario.description}</div>
           </div>
         </div>
       ) : null}
@@ -409,11 +377,7 @@ function InvoiceWorkspaceBody({
                 }
               }}
             />
-            <EngineStatePanel
-              engine={wt.engine}
-              state={displayedEngineState}
-              version={wt.schemaVersion}
-            />
+            <EngineStatePanel engine={wt.engine} state={displayedEngineState} version={wt.schemaVersion} />
           </div>
         </aside>
       </div>
@@ -429,15 +393,12 @@ export function InvoiceWorkspace() {
   const [snapshot, setSnapshot] = useState<FinalizedInvoice | null>(null);
   const [scenarioId, setScenarioId] = useState<string>(InvoiceScenarioId.Standard);
 
-  const handleSelectScenario = useCallback(
-    (nextId: string, clearHistory: () => void, api: UseWtEngineResult) => {
-      const scenario = getInvoiceScenario(nextId);
-      setScenarioId(scenario.id);
-      setShowValidationBanner(nextId === InvoiceScenarioId.ValidationError);
-      applyScenarioToEngine(api, scenario, clearHistory);
-    },
-    [],
-  );
+  const handleSelectScenario = useCallback((nextId: string, clearHistory: () => void, api: UseWtEngineResult) => {
+    const scenario = getInvoiceScenario(nextId);
+    setScenarioId(scenario.id);
+    setShowValidationBanner(nextId === InvoiceScenarioId.ValidationError);
+    applyScenarioToEngine(api, scenario, clearHistory);
+  }, []);
 
   const handleValidSubmit = useCallback((api: UseWtEngineResult) => {
     setShowValidationBanner(false);

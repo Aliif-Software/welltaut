@@ -20,10 +20,7 @@ export interface WtSelectOption {
   value: string | number | boolean;
 }
 
-export interface WtFieldProps extends Omit<
-  InputHTMLAttributes<HTMLInputElement>,
-  'value' | 'onChange' | 'type'
-> {
+export interface WtFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'> {
   /** Engine instance; optional when rendered inside `<WtForm>`. */
   engine?: UseWtEngineResult;
   path: string;
@@ -35,8 +32,8 @@ export interface WtFieldProps extends Omit<
   /** Optional per-field text resolver override (defaults to enclosing `<WtForm textResolver>`). */
   textResolver?: WtTextResolver;
   /**
-   * When true, only display validation errors after the user edits/blurs the field or submits
-   * `<WtForm>`. Defaults to `false`.
+   * When true, only display validation errors after the user edits/blurs the field or submits `<WtForm>`. Defaults to
+   * `false`.
    */
   showErrorsOnTouchOnly?: boolean;
   /** Custom component override for this specific field. */

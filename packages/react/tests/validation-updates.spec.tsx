@@ -204,9 +204,7 @@ describe('validation updates', () => {
       historyRef.current = history;
       return (
         <>
-          <span data-testid="engine-valid">
-            {String(wt.validations.find((r) => r.path === 'code')?.valid ?? true)}
-          </span>
+          <span data-testid="engine-valid">{String(wt.validations.find((r) => r.path === 'code')?.valid ?? true)}</span>
           <WtField path="code" />
           <FieldProbe />
         </>
@@ -402,9 +400,7 @@ describe('validation updates', () => {
     const lateFn = (val: unknown) => val === 5;
     const uncompiledView = render(<UncompiledHarness validators={{}} />);
     uncompiledView.rerender(<UncompiledHarness validators={{ check: lateFn }} />);
-    uncompiledView.rerender(
-      <UncompiledHarness activeSchema={schema} validators={{ check: lateFn }} />,
-    );
+    uncompiledView.rerender(<UncompiledHarness activeSchema={schema} validators={{ check: lateFn }} />);
     expect(apiRef.current?.validation.validateField('x').valid).toBe(true);
     uncompiledView.unmount();
     await flushMicrotasks();

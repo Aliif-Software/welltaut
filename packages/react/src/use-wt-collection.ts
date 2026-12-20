@@ -1,11 +1,7 @@
 import type { WtEngine, EngineValue } from '@welltaut/core';
 import { useCallback, useSyncExternalStore } from 'react';
 
-import {
-  getCachedCollectionRows,
-  subscribeCollection,
-  type WtCollectionRow,
-} from './engine-version';
+import { getCachedCollectionRows, subscribeCollection, type WtCollectionRow } from './engine-version';
 import type { WtEngineSource } from './use-wt-field';
 
 export type { WtCollectionRow };
@@ -24,8 +20,8 @@ export interface UseWtCollectionResult {
 }
 
 /**
- * React parity hook for Angular's collection row-key API, backed by core transactional keys.
- * Snapshot arrays are cached per collection path so unrelated edits trigger zero extra renders.
+ * React parity hook for Angular's collection row-key API, backed by core transactional keys. Snapshot arrays are cached
+ * per collection path so unrelated edits trigger zero extra renders.
  */
 export function useWtCollection(
   engineSource: WtEngineSource,
@@ -47,8 +43,7 @@ export function useWtCollection(
     rows,
     count: rows.length,
     resolveFieldPath: useCallback(
-      (rowKey: string, fieldName: string) =>
-        engine.resolveCollectionPath(collectionPath, rowKey, fieldName),
+      (rowKey: string, fieldName: string) => engine.resolveCollectionPath(collectionPath, rowKey, fieldName),
       [engine, collectionPath],
     ),
     append: useCallback(

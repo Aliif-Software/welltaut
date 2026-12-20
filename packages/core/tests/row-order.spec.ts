@@ -74,9 +74,7 @@ function verify(order: RowOrder, rows: Row[], start = 0, end = rows.length - 1) 
   order.visitReaders(start, end, (index, i) => hits.push([index, i]));
   assert.deepEqual(
     hits,
-    rows.flatMap(({ observed, index }, i) =>
-      observed && i >= start && i <= end ? [[index, i]] : [],
-    ),
+    rows.flatMap(({ observed, index }, i) => (observed && i >= start && i <= end ? [[index, i]] : [])),
   );
 }
 
@@ -85,22 +83,19 @@ function build(rows: Row[]) {
 }
 
 describe('independent ranked row sequence', () => {
-  it.each([0, 1, 4096])(
-    'bulk constructs %i out-of-order sparse keys and rebinds owners',
-    (count) => {
-      const rows = Array.from({ length: count }, (_, i) => row(i % 2 ? i : highSlot - i));
-      const order = build(rows);
-      verify(order, rows);
-      order.rebind((index, rank) => {
-        const entry = rows[rank];
-        assert(entry);
-        assert.equal(entry.index, index);
-        entry.observed = rank % 11 === 0;
-        return entry.observed;
-      });
-      verify(order, rows, 17, 2020);
-    },
-  );
+  it.each([0, 1, 4096])('bulk constructs %i out-of-order sparse keys and rebinds owners', (count) => {
+    const rows = Array.from({ length: count }, (_, i) => row(i % 2 ? i : highSlot - i));
+    const order = build(rows);
+    verify(order, rows);
+    order.rebind((index, rank) => {
+      const entry = rows[rank];
+      assert(entry);
+      assert.equal(entry.index, index);
+      entry.observed = rank % 11 === 0;
+      return entry.observed;
+    });
+    verify(order, rows, 17, 2020);
+  });
   it('balances alternating endpoint edits and restores removed identities', () => {
     const rows: Row[] = [];
     const order = new RowOrder();

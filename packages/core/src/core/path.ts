@@ -74,8 +74,7 @@ export function isValidDeclarationPath(path: string, inItemSchema = false): bool
 
 export function hasForbiddenProtoSegment(path: string): boolean {
   return (
-    path.includes('__proto__') &&
-    path.split('.').some((part) => part === '__proto__' || part.startsWith('__proto__['))
+    path.includes('__proto__') && path.split('.').some((part) => part === '__proto__' || part.startsWith('__proto__['))
   );
 }
 
@@ -165,8 +164,7 @@ export function normalizeToWildcard(path: string): string {
 }
 
 export function trailingCollection(path: string): string | undefined {
-  if (path.endsWith(']') === false || parseTemplatePath(path)?.at(-2)?.kind !== 'field')
-    return undefined;
+  if (path.endsWith(']') === false || parseTemplatePath(path)?.at(-2)?.kind !== 'field') return undefined;
   return path.slice(0, path.lastIndexOf('['));
 }
 
@@ -249,10 +247,7 @@ export function compareWildcardPaths(left: string, right: string): number {
 
 // Each concrete prefix followed by a fully wildcarded suffix is a distinct
 // column. For a.b[1].c[2].x this yields a.b[*].c[*].x and a.b[1].c[*].x.
-export function columnKeys(
-  path: string,
-  rows: readonly TemplateRow[] = templateRows(path),
-): string[] {
+export function columnKeys(path: string, rows: readonly TemplateRow[] = templateRows(path)): string[] {
   const keys: string[] = [];
   let suffix = path;
   for (let i = rows.length - 1; i >= 0; i--) {
@@ -264,11 +259,7 @@ export function columnKeys(
   return keys;
 }
 
-export function addColumnPath(
-  columns: Map<string, Set<string>> | WildcardColumns,
-  key: string,
-  path: string,
-): void {
+export function addColumnPath(columns: Map<string, Set<string>> | WildcardColumns, key: string, path: string): void {
   let bucket = columns.get(key);
   if (!bucket) {
     if (columns instanceof WildcardColumns) columns.set(key, (bucket = new RowSet()));
@@ -277,11 +268,7 @@ export function addColumnPath(
   bucket.add(path);
 }
 
-export function deleteColumnPath(
-  columns: Map<string, Set<string>> | WildcardColumns,
-  key: string,
-  path: string,
-): void {
+export function deleteColumnPath(columns: Map<string, Set<string>> | WildcardColumns, key: string, path: string): void {
   const bucket = columns.get(key);
   if (bucket?.delete(path) && !bucket.size) columns.delete(key);
 }
@@ -334,9 +321,7 @@ export class PartialWildcards {
       let candidate = '';
       let offset = 0;
       for (const [i, row] of rows.entries()) {
-        candidate +=
-          path.slice(offset, row.start) +
-          (mask[i] === '*' ? ROW_WILDCARD : path.slice(row.start, row.end));
+        candidate += path.slice(offset, row.start) + (mask[i] === '*' ? ROW_WILDCARD : path.slice(row.start, row.end));
         offset = row.end;
       }
       candidate += path.slice(offset);

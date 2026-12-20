@@ -95,10 +95,7 @@ describe('nested rule scope', () => {
 
   it('wires indexed array visibility deps, preserves sibling value fields, extracts call/conditional index deps, and lints materialized nested $parent refs', () => {
     const engine = new WtEngine({ logger: {} });
-    engine.registerFunction('MAKE_ARR', { kind: ArityKind.Exact, count: 1 }, ([v]) => [
-      v ?? null,
-      0,
-    ]);
+    engine.registerFunction('MAKE_ARR', { kind: ArityKind.Exact, count: 1 }, ([v]) => [v ?? null, 0]);
     const validation = new WtValidation(engine);
     engine.compile({
       tags: { value: ['x', 'y'] },

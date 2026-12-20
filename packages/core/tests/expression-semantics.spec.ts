@@ -14,12 +14,7 @@ describe('expression semantics', () => {
 
   it('keeps exact aggregates independent of order and preserves small divisors', () => {
     const parser = new Parser();
-    const evaluator = new Evaluator(
-      FunctionRegistry.createWithBuiltins(),
-      undefined,
-      undefined,
-      {},
-    );
+    const evaluator = new Evaluator(FunctionRegistry.createWithBuiltins(), undefined, undefined, {});
     for (const [expression, value] of [
       ['SUM(6e8, 6e8, -5e8)', '700000000'],
       ['SUM(6e8, -5e8, 6e8)', '700000000'],

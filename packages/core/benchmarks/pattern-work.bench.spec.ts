@@ -18,8 +18,7 @@ import { compile, observe, record } from './pattern-work';
 
 const timeout = 60000;
 const literal = (n: number) =>
-  'a{100}'.repeat(Math.floor(n / limit.Repeat)) +
-  (n % limit.Repeat ? 'a{' + (n % limit.Repeat) + '}' : '');
+  'a{100}'.repeat(Math.floor(n / limit.Repeat)) + (n % limit.Repeat ? 'a{' + (n % limit.Repeat) + '}' : '');
 const group = (n: number, body: string) => '('.repeat(n) + body + ')'.repeat(n);
 const expanded = (n: number) => group(3, literal((n - 2) / 2));
 
@@ -102,9 +101,7 @@ describe('pattern sizing before expansion', () => {
     const ranges = (n: number) => Array.from({ length: n }, (_, i) => [i * 2, i * 2] as const);
     const full = mergeRanges(ranges(limit.Intervals), false, 7);
     assert.equal(full.length, limit.Intervals);
-    expect(() => mergeRanges(ranges(limit.Intervals + 1), false, 7)).toThrow(
-      new PatternIssue(problem.Storage, 7),
-    );
+    expect(() => mergeRanges(ranges(limit.Intervals + 1), false, 7)).toThrow(new PatternIssue(problem.Storage, 7));
     const { root } = compile('[a]').plan;
     if (root.kind !== 'atom') throw new Error('Expected one character class');
     const widest = emitPattern({ root: { ...root, count: full.length }, intervals: full.flat() });

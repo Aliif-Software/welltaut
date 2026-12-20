@@ -30,10 +30,7 @@ export function toNumberOrNull(value: unknown): number | null {
 export function decimalModelValue(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value === 'string') return value;
-  throw new WtProtocolError(
-    ErrorCode.InvalidCommand,
-    'Decimal inputs require a decimal string or null',
-  );
+  throw new WtProtocolError(ErrorCode.InvalidCommand, 'Decimal inputs require a decimal string or null');
 }
 
 export function isTextInput(type: string | undefined): boolean {
@@ -55,10 +52,7 @@ export function hasOptionValueCollision(options: readonly TypedOptionLike[] | un
   return false;
 }
 
-export function encodeOptionDomValue(
-  value: unknown,
-  options: readonly TypedOptionLike[] | undefined,
-): string {
+export function encodeOptionDomValue(value: unknown, options: readonly TypedOptionLike[] | undefined): string {
   if (value === null || value === undefined) return '';
   if (hasOptionValueCollision(options)) {
     return `${typeof value}:${String(value)}`;

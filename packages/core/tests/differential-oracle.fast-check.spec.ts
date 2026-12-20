@@ -126,18 +126,14 @@ function observe({ engine, validation }: Runtime) {
     'groups[*].items[*].qty',
   ];
   return {
-    precision: Object.fromEntries(
-      paths.map((path) => [path, precision.isEffectiveDecimalPath(path)]),
-    ),
+    precision: Object.fromEntries(paths.map((path) => [path, precision.isEffectiveDecimalPath(path)])),
     schema: declarations,
     board: engine.getBlackboard().snapshot(),
     visibility: engine.evaluateVisibility(),
     visibilityErrors: Object.fromEntries(getEngineInternalHost(engine).getVisibilityErrors()),
     results: byPath(validation.getValidationResults()),
     status: { ...status, results: byPath(status.results), issues: byPath(status.issues) },
-    slices: Object.fromEntries(
-      Object.keys(declarations).map((path) => [path, validation.getFieldSlice(path)]),
-    ),
+    slices: Object.fromEntries(Object.keys(declarations).map((path) => [path, validation.getFieldSlice(path)])),
     rows: engine.exportCollectionRows(),
   };
 }
@@ -307,9 +303,7 @@ class OracleModel {
       case 'precision':
         patch('price', {
           precision:
-            next.schema.price?.precision === PrecisionMode.Decimal
-              ? PrecisionMode.Standard
-              : PrecisionMode.Decimal,
+            next.schema.price?.precision === PrecisionMode.Decimal ? PrecisionMode.Standard : PrecisionMode.Decimal,
         });
         break;
       case 'parentPrecision': {
@@ -491,9 +485,7 @@ class OracleModel {
               send({
                 type: CommandType.PatchMetadata,
                 path: flag ? `${collection}[0${slot}].qty` : target,
-                payload: flag
-                  ? { value: amount }
-                  : { validations: [{ rule: 'value >', message: 'Broken' }] },
+                payload: flag ? { value: amount } : { validations: [{ rule: 'value >', message: 'Broken' }] },
               });
             }),
           { code: flag ? ErrorCode.InvalidCommand : ErrorCode.CompileInvalidMetadata },
@@ -550,36 +542,32 @@ class OracleModel {
   }
 }
 
-it(
-  'matches fresh evaluation and independent history after every mixed command',
-  { timeout: 30_000 },
-  () => {
-    fc.assert(
-      fc.property(fc.array(operation, { minLength: 25, maxLength: 40 }), (steps) => {
-        const model = new OracleModel();
-        const live = runtime(schema, model.validators);
-        for (const path of ['groups', 'groups[0].items']) {
-          live.engine.appendItem(path);
-          model.materialize(model.current, path, 0);
-        }
-        const history = new EngineHistory(live.engine);
-        history.attach();
-        try {
+it('matches fresh evaluation and independent history after every mixed command', { timeout: 30_000 }, () => {
+  fc.assert(
+    fc.property(fc.array(operation, { minLength: 25, maxLength: 40 }), (steps) => {
+      const model = new OracleModel();
+      const live = runtime(schema, model.validators);
+      for (const path of ['groups', 'groups[0].items']) {
+        live.engine.appendItem(path);
+        model.materialize(model.current, path, 0);
+      }
+      const history = new EngineHistory(live.engine);
+      history.attach();
+      try {
+        model.check(live, history);
+        for (const step of steps) {
+          model.step(live, history, step);
           model.check(live, history);
-          for (const step of steps) {
-            model.step(live, history, step);
-            model.check(live, history);
-          }
-        } finally {
-          history.detach();
-          live.engine.destroy();
         }
-      }),
-      {
-        numRuns: 100,
-        seed: Number(process.env.FC_SEED ?? 160918),
-        path: process.env.FC_PATH ?? '',
-      },
-    );
-  },
-);
+      } finally {
+        history.detach();
+        live.engine.destroy();
+      }
+    }),
+    {
+      numRuns: 100,
+      seed: Number(process.env.FC_SEED ?? 160918),
+      path: process.env.FC_PATH ?? '',
+    },
+  );
+});

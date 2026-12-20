@@ -27,8 +27,7 @@ describe('closed WellTaut extension', () => {
     expect(compile(field(extended({}))).coreSchema.x).toEqual({
       precision: PrecisionMode.Standard,
     });
-    for (const bad of [true, false, '', null, [], 42])
-      rejects(field(extended(bad)), 'extension', 'x-welltaut', at);
+    for (const bad of [true, false, '', null, [], 42]) rejects(field(extended(bad)), 'extension', 'x-welltaut', at);
     for (const [data, key, path] of [
       [{ other: true }, 'other', '/other'],
       [{ precision: { mode, scale: 2 } }, 'scale', '/precision/scale'],
@@ -39,29 +38,13 @@ describe('closed WellTaut extension', () => {
       [{ rule: () => true }, FieldMetadataKey.Rule, '/rule'],
       [{ visibility: { rule: 'true' } }, 'onHide', '/visibility'],
       [{ visibility: { rule: 'a', onHide: 'drop' } }, 'onHide', '/visibility/onHide'],
-      [
-        { visibility: { ...policy(HiddenValueBehavior.Preserve), extra: 1 } },
-        'extra',
-        '/visibility/extra',
-      ],
+      [{ visibility: { ...policy(HiddenValueBehavior.Preserve), extra: 1 } }, 'extra', '/visibility/extra'],
       [{ validations: false }, FieldMetadataKey.Validations, '/validations'],
       [{ validations: [{}] }, 'message', '/validations/0'],
       [{ validations: [{ rule: 'true', message: ' ' }] }, 'message', '/validations/0/message'],
-      [
-        { validations: [{ rule: () => true, message: 'x' }] },
-        FieldMetadataKey.Rule,
-        '/validations/0/rule',
-      ],
-      [
-        { validations: [{ rule: 'true', message: 'x', severity: 'info' }] },
-        'severity',
-        '/validations/0/severity',
-      ],
-      [
-        { validations: [{ rule: 'true', message: 'x', async: true }] },
-        'async',
-        '/validations/0/async',
-      ],
+      [{ validations: [{ rule: () => true, message: 'x' }] }, FieldMetadataKey.Rule, '/validations/0/rule'],
+      [{ validations: [{ rule: 'true', message: 'x', severity: 'info' }] }, 'severity', '/validations/0/severity'],
+      [{ validations: [{ rule: 'true', message: 'x', async: true }] }, 'async', '/validations/0/async'],
       [{ ui: { label: true } }, 'label', '/ui/label'],
       [{ ui: { component: 'Button' } }, 'component', '/ui/component'],
       [{ ui: { props: {} } }, 'props', '/ui/props'],
@@ -205,18 +188,12 @@ describe('closed WellTaut extension', () => {
     it('distinguishes visibility and validation dependency errors on the same field', () => {
       const missing = 'missing > 0';
       rejects(schema(missing), 'expression', FieldMetadataKey.Rule, at + '/visibility/rule');
-      rejects(
-        schema('show', missing),
-        'expression',
-        FieldMetadataKey.Rule,
-        at + '/validations/0/rule',
-      );
+      rejects(schema('show', missing), 'expression', FieldMetadataKey.Rule, at + '/validations/0/rule');
     });
   });
 
   it('checks cold validators, scoped boolean references and the parser limit', () => {
-    const asserted = (rule: string) =>
-      extended({ validations: [{ rule, message: 'Requires approval' }] });
+    const asserted = (rule: string) => extended({ validations: [{ rule, message: 'Requires approval' }] });
     for (const rule of ['remote', '5', 'value + 1']) {
       rejects(
         { ...record({}), $defs: { Cold: asserted(rule) } },
@@ -256,18 +233,14 @@ describe('closed WellTaut extension', () => {
     } finally {
       engine.destroy();
     }
-    const rule =
-      '('.repeat(EngineLimit.MaxExpressionDepth + 1) +
-      '1' +
-      ')'.repeat(EngineLimit.MaxExpressionDepth + 1);
+    const rule = '('.repeat(EngineLimit.MaxExpressionDepth + 1) + '1' + ')'.repeat(EngineLimit.MaxExpressionDepth + 1);
     rejects(field(extended({ rule })), 'limit', FieldMetadataKey.Rule, at + '/rule');
   });
 
   it('checks dependency resolution and cycles even in unreachable definitions', () => {
     const unused = (node: unknown) => ({ ...record({}), $defs: { Unused: node } });
     const rule = (source: string) => extended({ rule: source }, 'number');
-    const validation = (source: string) =>
-      extended({ validations: [{ rule: source, message: 'Check' }] });
+    const validation = (source: string) => extended({ validations: [{ rule: source, message: 'Check' }] });
     const suffix = '/x-welltaut/rule';
     rejects(unused(rule('missing')), 'expression', FieldMetadataKey.Rule, '/$defs/Unused' + suffix);
     rejects(
@@ -316,9 +289,7 @@ describe('closed WellTaut extension', () => {
       FieldMetadataKey.Rule,
       at + '/validations/0/rule',
     );
-    compile(
-      record({ input, total: extended({ rule: 'SUM_IF(input, $item > 0, $item * 2)' }, 'number') }),
-    );
+    compile(record({ input, total: extended({ rule: 'SUM_IF(input, $item > 0, $item * 2)' }, 'number') }));
     compile(field(list(record({ idx: extended({ rule: '$item.index' }, 'integer') }))));
   });
 
@@ -333,10 +304,7 @@ describe('closed WellTaut extension', () => {
       record(
         {
           x: extended({ ui, validations }),
-          enabled: extended(
-            { validations: [{ rule: ValidationRuleName.RequiredTrue, message: 'Accept' }] },
-            'boolean',
-          ),
+          enabled: extended({ validations: [{ rule: ValidationRuleName.RequiredTrue, message: 'Accept' }] }, 'boolean'),
         },
         ['x', 'enabled'],
       ),
@@ -399,13 +367,7 @@ describe('closed WellTaut extension', () => {
         '/line',
       );
       engine.dispatch({ type: CommandType.SetValue, path: 'units', payload: 0 });
-      issue(
-        check(toStructuredData(engine)),
-        'bound',
-        'minimum',
-        '/properties/units/minimum',
-        '/units',
-      );
+      issue(check(toStructuredData(engine)), 'bound', 'minimum', '/properties/units/minimum', '/units');
     } finally {
       engine.destroy();
     }
@@ -426,11 +388,7 @@ describe('closed WellTaut extension', () => {
     const engine = new WtEngine();
     try {
       engine.compile(coreSchema);
-      importStructuredData(
-        engine,
-        { show: true, x: '', hide: 'secret', reset: 'was visible' },
-        replace,
-      );
+      importStructuredData(engine, { show: true, x: '', hide: 'secret', reset: 'was visible' }, replace);
       engine.dispatch({ type: CommandType.SetValue, path: 'show', payload: false });
       const out = toStructuredData(engine);
       expect(out).toEqual({ show: false, x: '', reset: null });
@@ -441,12 +399,7 @@ describe('closed WellTaut extension', () => {
   });
 
   it('checks predicate path chains, primitive boolean arrays, $item.index scope, lint pointers, unused refs, and default data', () => {
-    for (const rule of [
-      '(show ? 1 : 2)[0]',
-      '(show ? 1 : 2)[*]',
-      '(show ? 1 : 2).foo',
-      'ABS(show)[0]',
-    ]) {
+    for (const rule of ['(show ? 1 : 2)[0]', '(show ? 1 : 2)[*]', '(show ? 1 : 2).foo', 'ABS(show)[0]']) {
       rejects(
         record({
           show: { type: 'boolean' },
@@ -489,10 +442,7 @@ describe('closed WellTaut extension', () => {
 
     rejects(
       record({
-        x: extended(
-          { visibility: { rule: 'value', onHide: HiddenValueBehavior.Preserve } },
-          'boolean',
-        ),
+        x: extended({ visibility: { rule: 'value', onHide: HiddenValueBehavior.Preserve } }, 'boolean'),
       }),
       'expression',
       FieldMetadataKey.Rule,
@@ -500,12 +450,7 @@ describe('closed WellTaut extension', () => {
     );
 
     for (const badRule of ['$item.index.foo', '$item.index[0]']) {
-      rejects(
-        field(extended({ rule: badRule }, 'number')),
-        'expression',
-        FieldMetadataKey.Rule,
-        at + '/rule',
-      );
+      rejects(field(extended({ rule: badRule }, 'number')), 'expression', FieldMetadataKey.Rule, at + '/rule');
     }
 
     rejects(

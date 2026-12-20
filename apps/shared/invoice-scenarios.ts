@@ -18,13 +18,7 @@ export interface InvoiceScenario {
   readonly items: readonly InvoiceScenarioItem[];
 }
 
-export const INVOICE_EXPLAIN_PATHS = [
-  'subtotal',
-  'discountAmount',
-  'taxableAmount',
-  'taxAmount',
-  'total',
-] as const;
+export const INVOICE_EXPLAIN_PATHS = ['subtotal', 'discountAmount', 'taxableAmount', 'taxAmount', 'total'] as const;
 
 export const InvoiceScenarioId = {
   Standard: 'standard',

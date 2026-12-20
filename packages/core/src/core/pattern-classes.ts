@@ -68,12 +68,7 @@ export class PatternSource {
   unit(inClass: boolean): number | Range[] {
     const start = this.pos;
     if (!this.take('\\')) {
-      if (
-        inClass &&
-        (this.peek() === '[' ||
-          this.text.startsWith('&&', start) ||
-          this.text.startsWith('--', start))
-      )
+      if (inClass && (this.peek() === '[' || this.text.startsWith('&&', start) || this.text.startsWith('--', start)))
         rejectPattern(PatternReason.Unsupported, start);
       return this.text.charCodeAt(this.pos++);
     }
@@ -90,13 +85,7 @@ export class PatternSource {
     for (let i = 0; i < width; i++) {
       const ch = this.text.charCodeAt(this.pos);
       const digit =
-        ch >= 48 && ch <= 57
-          ? ch - 48
-          : ch >= 65 && ch <= 70
-            ? ch - 55
-            : ch >= 97 && ch <= 102
-              ? ch - 87
-              : -1;
+        ch >= 48 && ch <= 57 ? ch - 48 : ch >= 65 && ch <= 70 ? ch - 55 : ch >= 97 && ch <= 102 ? ch - 87 : -1;
       if (digit < 0) rejectPattern(PatternReason.Syntax, this.pos);
       value = value * 16 + digit;
       this.pos++;
@@ -115,8 +104,7 @@ export class PatternSource {
         rejectPattern(PatternReason.Syntax, left);
       if (this.peek() === '-' && this.peek(1) !== ']') {
         const dash = this.pos++;
-        if (this.peek() === '-' || typeof a !== 'number')
-          rejectPattern(PatternReason.Unsupported, dash);
+        if (this.peek() === '-' || typeof a !== 'number') rejectPattern(PatternReason.Unsupported, dash);
         if (!this.peek()) rejectPattern(PatternReason.Syntax, this.pos);
         const b = this.unit(true);
         if (typeof b !== 'number') rejectPattern(PatternReason.Unsupported, dash);

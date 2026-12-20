@@ -38,10 +38,7 @@ describe('match patterns', () => {
     ['abc  ', String.raw`^\S+\s+$`],
     ['2026-12-15', String.raw`^\d{4}-\d{2}-\d{2}$`],
     ['12-345-6', String.raw`^\d{1,3}-\d{1,3}-\d{1,3}$`],
-    [
-      'a42b177e-85c2-49fb-b747-bfdc62c7d74b',
-      '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$',
-    ],
+    ['a42b177e-85c2-49fb-b747-bfdc62c7d74b', '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$'],
   ])('allows disjoint or bounded repeats for %s', (input, pattern) => {
     const engine = new WtEngine();
     engine.compile({
@@ -98,8 +95,7 @@ describe('match patterns', () => {
         expect(engine.exportState().values.matched).toBe(payload !== 'XYZ');
       }
       expect(writes.mock.calls.filter(([source]) => source === pattern)).toHaveLength(1);
-      const setPattern = (payload: string) =>
-        engine.dispatch({ type: CommandType.SetValue, path: 'pattern', payload });
+      const setPattern = (payload: string) => engine.dispatch({ type: CommandType.SetValue, path: 'pattern', payload });
       for (let i = 0; i < 256; i += 1) setPattern(`^unique${i}$`);
       setPattern(pattern);
       expect(engine.exportState().values.matched).toBe(true);
@@ -199,15 +195,8 @@ describe('match patterns', () => {
       pattern: { value: 'a+a+a+a+a+b' },
       matched: { rule: 'MATCH(input, pattern)' },
     });
-    const setPattern = (payload: string) =>
-      engine.dispatch({ type: CommandType.SetValue, path: 'pattern', payload });
-    for (const pattern of [
-      'a+a+a+a+a+b',
-      '.*.*.*.*!',
-      String.raw`\w+\w+\w+!`,
-      '(a{1,})(a+)(a*)!',
-      'a+b+c+d+!',
-    ]) {
+    const setPattern = (payload: string) => engine.dispatch({ type: CommandType.SetValue, path: 'pattern', payload });
+    for (const pattern of ['a+a+a+a+a+b', '.*.*.*.*!', String.raw`\w+\w+\w+!`, '(a{1,})(a+)(a*)!', 'a+b+c+d+!']) {
       setPattern(pattern);
       expect(engine.exportState().values.matched).toBe(false);
     }
@@ -239,9 +228,7 @@ describe('match patterns', () => {
     [String.raw`^(?<num>\d{2})$`, PatternReason.Unsupported],
   ] as const)('rejects literal %s during compilation', (source, reason) => {
     const engine = new WtEngine();
-    expect(() =>
-      engine.compile({ bad: { rule: 'MATCH("a", ' + JSON.stringify(source) + ')' } }),
-    ).toThrowError(
+    expect(() => engine.compile({ bad: { rule: 'MATCH("a", ' + JSON.stringify(source) + ')' } })).toThrowError(
       expect.objectContaining({
         code: ErrorCode.CompileInvalidSyntax,
         details: expect.objectContaining({ reason, path: 'bad' }),

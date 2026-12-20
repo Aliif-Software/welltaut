@@ -1,8 +1,8 @@
 /**
  * Invoice Demo: Visual Regression Tests
  *
- * Verifies UI structure, styling, and content without image snapshots. Tests check CSS classes,
- * computed styles, DOM structure, and text content.
+ * Verifies UI structure, styling, and content without image snapshots. Tests check CSS classes, computed styles, DOM
+ * structure, and text content.
  */
 describe('Invoice Demo: Visual', () => {
   beforeEach(() => {
@@ -72,10 +72,7 @@ describe('Invoice Demo: Visual', () => {
 
   describe('Invoice form layout', () => {
     it('places Summary title outside the card', () => {
-      cy.contains('h2', 'Summary')
-        .should('be.visible')
-        .parent()
-        .should('not.have.class', 'bg-surface');
+      cy.contains('h2', 'Summary').should('be.visible').parent().should('not.have.class', 'bg-surface');
     });
 
     it('shows Summary description aligned with field labels', () => {
@@ -124,12 +121,12 @@ describe('Invoice Demo: Visual', () => {
       cy.contains('section', 'Customer')
         .find('wt-field')
         .then(($fields) => {
-        const heights = $fields.map((_, el) => el.getBoundingClientRect().height).get();
-        const firstHeight = heights[0];
-        heights.forEach((h) => {
-          expect(h).to.be.closeTo(firstHeight, 2);
+          const heights = $fields.map((_, el) => el.getBoundingClientRect().height).get();
+          const firstHeight = heights[0];
+          heights.forEach((h) => {
+            expect(h).to.be.closeTo(firstHeight, 2);
+          });
         });
-      });
     });
   });
 

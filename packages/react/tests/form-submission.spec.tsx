@@ -172,8 +172,7 @@ describe('form submission', () => {
       'email',
       ({ path }) =>
         new Promise((resolve) => {
-          resolveAsync = (valid) =>
-            resolve(valid ? { path, valid } : { path, valid, message: 'Taken' });
+          resolveAsync = (valid) => resolve(valid ? { path, valid } : { path, valid, message: 'Taken' });
         }),
     );
 
@@ -239,53 +238,50 @@ describe('form submission', () => {
     expect(screen.queryByText('Title required')).toBeNull();
   });
 
-  it.each([false, true])(
-    'rejects a draft entered during submit (pending validator: %s)',
-    async (pending) => {
-      const schema: AuthoringSchema = {
-        version: '1',
-        fields: { amount: { type: 'number', value: 10 } },
-      };
-      const onValidSubmit = vi.fn();
-      const onInvalidSubmit = vi.fn();
-      const captured: { current?: WtValidation } = {};
-      render(
-        <WtForm schema={schema} onValidSubmit={onValidSubmit} onInvalidSubmit={onInvalidSubmit}>
-          {({ validation }) => {
-            captured.current = validation;
-            return <button type="submit">Submit invoice</button>;
-          }}
-        </WtForm>,
-      );
+  it.each([false, true])('rejects a draft entered during submit (pending validator: %s)', async (pending) => {
+    const schema: AuthoringSchema = {
+      version: '1',
+      fields: { amount: { type: 'number', value: 10 } },
+    };
+    const onValidSubmit = vi.fn();
+    const onInvalidSubmit = vi.fn();
+    const captured: { current?: WtValidation } = {};
+    render(
+      <WtForm schema={schema} onValidSubmit={onValidSubmit} onInvalidSubmit={onInvalidSubmit}>
+        {({ validation }) => {
+          captured.current = validation;
+          return <button type="submit">Submit invoice</button>;
+        }}
+      </WtForm>,
+    );
 
-      const validation = captured.current;
-      if (!validation) throw new Error('Expected the validation runtime');
-      let finishCheck = () => {};
-      const check = new Promise<readonly []>((resolve) => {
-        finishCheck = () => resolve([]);
+    const validation = captured.current;
+    if (!validation) throw new Error('Expected the validation runtime');
+    let finishCheck = () => {};
+    const check = new Promise<readonly []>((resolve) => {
+      finishCheck = () => resolve([]);
+    });
+    if (pending) {
+      validation.setAsyncValidationSource({
+        waitForPending: () => check,
+        getResolvedResults: () => [],
       });
-      if (pending) {
-        validation.setAsyncValidationSource({
-          waitForPending: () => check,
-          getResolvedResults: () => [],
-        });
-      }
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Submit invoice' }));
-        validation.setDraft('amount', { text: '1e-', message: InvalidNumericDraftMessage });
-        expect(onValidSubmit).not.toHaveBeenCalled();
-        expect(onInvalidSubmit).not.toHaveBeenCalled();
-        finishCheck();
-      });
-
+    }
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Submit invoice' }));
+      validation.setDraft('amount', { text: '1e-', message: InvalidNumericDraftMessage });
       expect(onValidSubmit).not.toHaveBeenCalled();
-      expect(onInvalidSubmit).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          ready: false,
-          errorsByPath: { amount: [InvalidNumericDraftMessage] },
-        }),
-      );
-    },
-  );
+      expect(onInvalidSubmit).not.toHaveBeenCalled();
+      finishCheck();
+    });
+
+    expect(onValidSubmit).not.toHaveBeenCalled();
+    expect(onInvalidSubmit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        ready: false,
+        errorsByPath: { amount: [InvalidNumericDraftMessage] },
+      }),
+    );
+  });
 });

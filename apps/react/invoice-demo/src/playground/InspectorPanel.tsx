@@ -21,13 +21,7 @@ function formatValue(value: unknown): string {
   }
 }
 
-export function InspectorPanel({
-  engine,
-  compiled,
-  fieldPaths,
-  selectedPath,
-  onSelectPath,
-}: InspectorPanelProps) {
+export function InspectorPanel({ engine, compiled, fieldPaths, selectedPath, onSelectPath }: InspectorPanelProps) {
   const [filterText, setFilterText] = useState('');
 
   let structuredJson = '{}';
@@ -71,9 +65,7 @@ export function InspectorPanel({
     <div className="space-y-4">
       <section className="space-y-2">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold text-foreground">
-            State (`toStructuredData()` including computed)
-          </h3>
+          <h3 className="text-xs font-semibold text-foreground">State (`toStructuredData()` including computed)</h3>
           <span className="text-xs font-mono text-muted">read-only</span>
         </div>
         {structuredError ? (
@@ -145,10 +137,7 @@ export function InspectorPanel({
         ) : null}
 
         {explanation ? (
-          <div
-            data-testid="explain-panel"
-            className="rounded border border-line bg-page p-3 space-y-2 text-xs"
-          >
+          <div data-testid="explain-panel" className="rounded border border-line bg-page p-3 space-y-2 text-xs">
             <div className="flex items-center justify-between border-b border-line pb-1.5">
               <span className="font-mono font-semibold text-foreground">{explanation.path}</span>
               <span
@@ -164,9 +153,7 @@ export function InspectorPanel({
 
             <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1.5">
               <dt className="text-muted">value</dt>
-              <dd className="font-mono text-foreground break-all">
-                {formatValue(explanation.value)}
-              </dd>
+              <dd className="font-mono text-foreground break-all">{formatValue(explanation.value)}</dd>
 
               <dt className="text-muted">rule</dt>
               <dd className="font-mono text-foreground break-all">

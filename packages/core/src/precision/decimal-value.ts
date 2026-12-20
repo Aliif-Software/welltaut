@@ -3,10 +3,7 @@ import { isExactNumeric, type ExactNumeric, type DecimalArithmetic } from './big
 
 export type RuntimeValue = Primitive | ExactNumeric | RuntimeValue[];
 
-export function encodeValue(
-  value: RuntimeValue,
-  arithmetic: DecimalArithmetic,
-): Extract<ValueNode, { kind: 'value' }> {
+export function encodeValue(value: RuntimeValue, arithmetic: DecimalArithmetic): Extract<ValueNode, { kind: 'value' }> {
   if (isExactNumeric(value)) {
     return { kind: 'value', value: arithmetic.materialize(value).toString(), decimal: true };
   }

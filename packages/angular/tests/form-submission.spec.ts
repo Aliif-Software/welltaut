@@ -1,10 +1,6 @@
 import '@angular/compiler';
 import { DestroyRef, runInInjectionContext, signal } from '@angular/core';
-import {
-  InvalidNumericDraftMessage,
-  ValidationRuleName,
-  type ValidationSummary,
-} from '@welltaut/core';
+import { InvalidNumericDraftMessage, ValidationRuleName, type ValidationSummary } from '@welltaut/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { WtFormComponent } from '../src/components';
@@ -71,50 +67,47 @@ describe('form submission', () => {
     expect(emitted).toHaveLength(0);
   });
 
-  it.each([false, true])(
-    'rejects a draft entered during submit (pending validator: %s)',
-    async (pending) => {
-      const scope = createFormScope();
-      const schema: NgWtSchema = {
-        version: '1',
-        fields: { amount: { type: WtFieldType.Number, value: 10 } },
-      };
-      const form = runInInjectionContext(scope.injector, () => new WtFormComponent());
-      bindInput(form, 'schema', signal(schema));
-      form.ngOnInit();
-      const onValid = vi.fn();
-      const onInvalid = vi.fn();
-      form.submitted.subscribe(onValid);
-      form.invalidSubmit.subscribe(onInvalid);
+  it.each([false, true])('rejects a draft entered during submit (pending validator: %s)', async (pending) => {
+    const scope = createFormScope();
+    const schema: NgWtSchema = {
+      version: '1',
+      fields: { amount: { type: WtFieldType.Number, value: 10 } },
+    };
+    const form = runInInjectionContext(scope.injector, () => new WtFormComponent());
+    bindInput(form, 'schema', signal(schema));
+    form.ngOnInit();
+    const onValid = vi.fn();
+    const onInvalid = vi.fn();
+    form.submitted.subscribe(onValid);
+    form.invalidSubmit.subscribe(onInvalid);
 
-      let finishCheck = () => {};
-      const check = new Promise<readonly []>((resolve) => {
-        finishCheck = () => resolve([]);
+    let finishCheck = () => {};
+    const check = new Promise<readonly []>((resolve) => {
+      finishCheck = () => resolve([]);
+    });
+    if (pending) {
+      scope.engineService.getValidation()?.setAsyncValidationSource({
+        waitForPending: () => check,
+        getResolvedResults: () => [],
       });
-      if (pending) {
-        scope.engineService.getValidation()?.setAsyncValidationSource({
-          waitForPending: () => check,
-          getResolvedResults: () => [],
-        });
-      }
-      const submit = form.onSubmit();
-      scope.engineService.setDraft('amount', { text: '1e-', message: InvalidNumericDraftMessage });
-      expect(onValid).not.toHaveBeenCalled();
-      expect(onInvalid).not.toHaveBeenCalled();
-      finishCheck();
-      await submit;
+    }
+    const submit = form.onSubmit();
+    scope.engineService.setDraft('amount', { text: '1e-', message: InvalidNumericDraftMessage });
+    expect(onValid).not.toHaveBeenCalled();
+    expect(onInvalid).not.toHaveBeenCalled();
+    finishCheck();
+    await submit;
 
-      expect(onValid).not.toHaveBeenCalled();
-      expect(onInvalid).toHaveBeenCalledWith(
-        expect.objectContaining({
-          ready: false,
-          errorsByPath: { amount: [InvalidNumericDraftMessage] },
-        }),
-      );
-      form.ngOnDestroy();
-      scope.destroy();
-    },
-  );
+    expect(onValid).not.toHaveBeenCalled();
+    expect(onInvalid).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ready: false,
+        errorsByPath: { amount: [InvalidNumericDraftMessage] },
+      }),
+    );
+    form.ngOnDestroy();
+    scope.destroy();
+  });
 
   it('allows submitting valid boolean radio requiredTrue and respects programmatic setReadonly/setDisabled', async () => {
     const scope = createFormScope();

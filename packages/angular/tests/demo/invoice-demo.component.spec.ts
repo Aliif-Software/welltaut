@@ -4,10 +4,7 @@ import { HiddenValueBehavior } from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
 import { NgWtSchema } from '../../src/schema-transform';
-import {
-  WtFieldRegistryService,
-  provideWtFieldRenderers,
-} from '../../src/services/wt-field-registry.service';
+import { WtFieldRegistryService, provideWtFieldRenderers } from '../../src/services/wt-field-registry.service';
 import { createFormScope } from '../helpers/form-scope';
 
 const invoiceSchemaFixture: NgWtSchema = {
@@ -164,9 +161,7 @@ describe('Invoice workflow & WtFieldRegistryService integration', () => {
     const providers = provideWtFieldRenderers({
       currency: MockCurrencyRenderer as Type<unknown>,
     }).map((p) =>
-      typeof p === 'function'
-        ? ({ provide: p, useClass: p, deps: [] } as StaticProvider)
-        : (p as StaticProvider),
+      typeof p === 'function' ? ({ provide: p, useClass: p, deps: [] } as StaticProvider) : (p as StaticProvider),
     );
     const injector = Injector.create({ providers });
     const registry = runInInjectionContext(injector, () => new WtFieldRegistryService());

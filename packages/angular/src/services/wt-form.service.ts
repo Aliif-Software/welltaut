@@ -38,42 +38,21 @@ import {
 } from '@welltaut/core';
 
 import { WtDraftErrorKind, WtFieldType } from '../constants';
-import {
-  NgWtField,
-  NgWtSchema,
-  SchemaTransform,
-  SchemaTransformOptions,
-} from '../schema-transform';
+import { NgWtField, NgWtSchema, SchemaTransform, SchemaTransformOptions } from '../schema-transform';
 import { tryInjectOptional } from '../try-inject';
 import { READ_FIELD_DRAFT, WtEngineService } from './wt-engine.service';
 import { WtFocusController, type FocusRequestResult } from './wt-focus-controller';
 import { createFallbackInjector } from './wt-form-injector';
 import { WtFormModelBuilder, isTextInput, toNumberOrNull } from './wt-form-model';
 import { WtFormValidation } from './wt-form-validation';
-import type {
-  WtFormModel,
-  WtFormStatus,
-  WtFormValue,
-  WtSignalField,
-  WtSignalForm,
-} from './wt-form.types';
+import type { WtFormModel, WtFormStatus, WtFormValue, WtSignalField, WtSignalForm } from './wt-form.types';
 import { provideWtHistory } from './wt-history.service';
 import { WT_TEXT_RESOLVER } from './wt-text-resolver';
 
 export type { FocusRequestResult } from './wt-focus-controller';
-export type {
-  WtFormModel,
-  WtFormStatus,
-  WtFormValue,
-  WtSignalField,
-  WtSignalForm,
-} from './wt-form.types';
+export type { WtFormModel, WtFormStatus, WtFormValue, WtSignalField, WtSignalForm } from './wt-form.types';
 
-const READONLY_DISABLED_TYPES = new Set<string>([
-  WtFieldType.Select,
-  WtFieldType.Checkbox,
-  WtFieldType.Radio,
-]);
+const READONLY_DISABLED_TYPES = new Set<string>([WtFieldType.Select, WtFieldType.Checkbox, WtFieldType.Radio]);
 
 type FieldEdit = { kind: 'value'; value: EngineValue } | { kind: 'draft'; draft: FieldDraft };
 type ModelWrite = 'set' | 'update';
@@ -110,10 +89,7 @@ function isEnvironmentInjectorNode(candidate: unknown): candidate is InjectorWit
   return scopes instanceof Set && scopes.has(ENV_SCOPE_NAME);
 }
 
-function resolveFieldIdPrefix(
-  idSequence: WtFormIdSequence | null,
-  envInjector: EnvironmentInjector | null,
-): string {
+function resolveFieldIdPrefix(idSequence: WtFormIdSequence | null, envInjector: EnvironmentInjector | null): string {
   if (idSequence) {
     return idSequence.nextPrefix();
   }
@@ -130,8 +106,8 @@ function resolveFieldIdPrefix(
 }
 
 /**
- * Root-scoped sequence generating form DOM ID prefixes so each SSR request starts deterministically
- * at `wt-form-1` while sibling forms inside the same application get distinct prefixes.
+ * Root-scoped sequence generating form DOM ID prefixes so each SSR request starts deterministically at `wt-form-1`
+ * while sibling forms inside the same application get distinct prefixes.
  */
 @Injectable({ providedIn: 'root' })
 export class WtFormIdSequence {
@@ -145,8 +121,8 @@ export class WtFormIdSequence {
 /**
  * Bridges the WellTaut with Angular 22 Signal Forms (`@angular/forms/signals`).
  *
- * Uses a flat canonical path record (`WtFormModel`) as the `FieldTree` model signal, avoiding
- * `FormGroup` dot-splitting, control diffing, and manual `updateValueAndValidity` loops.
+ * Uses a flat canonical path record (`WtFormModel`) as the `FieldTree` model signal, avoiding `FormGroup`
+ * dot-splitting, control diffing, and manual `updateValueAndValidity` loops.
  */
 @Injectable()
 export class WtFormService implements OnDestroy {
@@ -221,9 +197,7 @@ export class WtFormService implements OnDestroy {
       if (result.errors.some(({ rule }) => rule === ValidationRuleName.Draft)) return true;
       const coreField = Object.hasOwn(schema, result.path) ? schema[result.path] : undefined;
       if (
-        (coreField?.rule !== undefined ||
-          coreField?.collection !== undefined ||
-          coreField?.group === true) &&
+        (coreField?.rule !== undefined || coreField?.collection !== undefined || coreField?.group === true) &&
         this.isFieldVisibleSafe(result.path)
       ) {
         return true;
@@ -249,11 +223,7 @@ export class WtFormService implements OnDestroy {
     this.engineService.version();
     const f = this.formSignal();
     if (!f || !this.engineService.isCompiled()) return false;
-    return (
-      f().valid() &&
-      !this.coreValidationStatus()?.pendingPaths.length &&
-      !this.hasNonModelValidationOrEvalError()
-    );
+    return f().valid() && !this.coreValidationStatus()?.pendingPaths.length && !this.hasNonModelValidationOrEvalError();
   });
 
   /** Computed signal indicating whether the Signal Form has any validation errors. */
@@ -446,9 +416,7 @@ export class WtFormService implements OnDestroy {
     ];
   }
 
-  private getVisibilityErrorForPath(
-    canonicalPath: string,
-  ): ValidationError.WithoutFieldTree | undefined {
+  private getVisibilityErrorForPath(canonicalPath: string): ValidationError.WithoutFieldTree | undefined {
     // A rule can fail or recover while the field stays hidden.
     this.engineService.version();
     const error = this.engineService.getEngine()?.getVisibilityError(canonicalPath);
@@ -484,9 +452,7 @@ export class WtFormService implements OnDestroy {
     return entry.errors.filter((e) => e.rule === ValidationRuleName.Async).map((e) => e.message);
   }
 
-  private getNonModelFieldErrors(
-    canonicalPath: string,
-  ): readonly ValidationError.WithoutFieldTree[] {
+  private getNonModelFieldErrors(canonicalPath: string): readonly ValidationError.WithoutFieldTree[] {
     const visibilityError = this.getVisibilityErrorForPath(canonicalPath);
     if (visibilityError) return [visibilityError];
     if (!this.isFieldVisibleSafe(canonicalPath)) return [];
@@ -531,8 +497,8 @@ export class WtFormService implements OnDestroy {
   }
 
   /**
-   * Focus the registered editable control at `path`, deferring once if eligible but unmounted.
-   * Returns `'unavailable'` for unknown, hidden, disabled, computed-only, or unusable targets.
+   * Focus the registered editable control at `path`, deferring once if eligible but unmounted. Returns `'unavailable'`
+   * for unknown, hidden, disabled, computed-only, or unusable targets.
    */
   public requestFocus(path: string): FocusRequestResult {
     return this.focusController.requestFocus(path, this.engineService.getEngine());
@@ -619,9 +585,7 @@ export class WtFormService implements OnDestroy {
 
         applyEach(rootPath, (fieldPath) => {
           disabled(fieldPath, {
-            when: (ctx) =>
-              this.isDisabled() ||
-              (this.isReadonly() && this.requiresDisabledForReadonly(ctx.key())),
+            when: (ctx) => this.isDisabled() || (this.isReadonly() && this.requiresDisabledForReadonly(ctx.key())),
           });
           hidden(fieldPath, {
             when: (ctx) => {
@@ -697,8 +661,7 @@ export class WtFormService implements OnDestroy {
         // unless the whole form was set or the update restored the committed model.
         if (write === 'set' || hasEdits === false) {
           for (const path of this.engineService.getValidation()?.getDrafts().keys() ?? []) {
-            if (Object.hasOwn(values, path) && drafts.has(path) === false)
-              drafts.set(path, undefined);
+            if (Object.hasOwn(values, path) && drafts.has(path) === false) drafts.set(path, undefined);
           }
         }
       });

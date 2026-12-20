@@ -34,27 +34,17 @@ export interface WtCollectionProps {
 }
 
 /**
- * Headless collection orchestrator for `@welltaut/react`. Exposes core transactional rows,
- * sparse-index-safe path resolution, and atomic `append` / `remove` / `removeByKey` / `clear`
- * helpers without imposing table markup.
+ * Headless collection orchestrator for `@welltaut/react`. Exposes core transactional rows, sparse-index-safe path
+ * resolution, and atomic `append` / `remove` / `removeByKey` / `clear` helpers without imposing table markup.
  */
 export function WtCollection({ engine: engineProp, path, children }: WtCollectionProps) {
   const engineCtx = useWtEngineContext();
-  const rawEngine = engineProp
-    ? 'engine' in engineProp
-      ? engineProp.engine
-      : engineProp
-    : engineCtx?.engine;
+  const rawEngine = engineProp ? ('engine' in engineProp ? engineProp.engine : engineProp) : engineCtx?.engine;
   if (!rawEngine) {
-    throw new Error(
-      `WtCollection at "${path}" requires either an engine prop or an enclosing <WtForm>.`,
-    );
+    throw new Error(`WtCollection at "${path}" requires either an engine prop or an enclosing <WtForm>.`);
   }
 
-  const { rows, resolveFieldPath, append, removeAt, removeByKey } = useWtCollection(
-    rawEngine,
-    path,
-  );
+  const { rows, resolveFieldPath, append, removeAt, removeByKey } = useWtCollection(rawEngine, path);
   const indices = rows.map((row) => row.index);
   const itemPath = (index: number, fieldKey: string) => `${path}[${index}].${fieldKey}`;
   const clear = () => {

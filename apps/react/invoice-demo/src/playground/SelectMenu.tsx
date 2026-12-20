@@ -42,9 +42,7 @@ export function SelectMenu({
       const idx = options.findIndex((opt) => opt.value === value);
       if (idx === -1 || options.length === 0) return;
       const nextIdx =
-        event.key === 'ArrowDown'
-          ? (idx + 1) % options.length
-          : (idx - 1 + options.length) % options.length;
+        event.key === 'ArrowDown' ? (idx + 1) % options.length : (idx - 1 + options.length) % options.length;
       const next = options[nextIdx];
       if (next) onChange(next.value);
     }
@@ -57,11 +55,7 @@ export function SelectMenu({
   };
 
   return (
-    <div
-      className={`relative inline-block ${className}`}
-      onKeyDown={handleKeyDown}
-      onBlur={handleBlur}
-    >
+    <div className={`relative inline-block ${className}`} onKeyDown={handleKeyDown} onBlur={handleBlur}>
       <button
         type="button"
         data-testid={testId}

@@ -424,13 +424,7 @@ describe('plugin replacement', () => {
       },
     };
     const apiRef: { current: UseWtEngineResult | null } = { current: null };
-    function OmittedPluginHarness({
-      precision,
-      includePlugin,
-    }: {
-      precision: PrecisionMode;
-      includePlugin: boolean;
-    }) {
+    function OmittedPluginHarness({ precision, includePlugin }: { precision: PrecisionMode; includePlugin: boolean }) {
       const options: UseWtEngineOptions = includePlugin
         ? { engineOptions: { defaultPrecision: precision, logger: {} }, plugins: [rawPlugin] }
         : { engineOptions: { defaultPrecision: precision, logger: {} } };
@@ -441,24 +435,18 @@ describe('plugin replacement', () => {
 
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const view = render(
-        <OmittedPluginHarness precision={PrecisionMode.Standard} includePlugin={true} />,
-      );
+      const view = render(<OmittedPluginHarness precision={PrecisionMode.Standard} includePlugin={true} />);
       const engineBefore = apiRef.current?.engine;
       expect(resource.active).toBe(true);
 
       // Intermediate render omits plugins without replacing engineOptions
-      view.rerender(
-        <OmittedPluginHarness precision={PrecisionMode.Standard} includePlugin={false} />,
-      );
+      view.rerender(<OmittedPluginHarness precision={PrecisionMode.Standard} includePlugin={false} />);
       expect(apiRef.current?.engine).toBe(engineBefore);
       expect(resource.active).toBe(true);
 
       let caught: unknown;
       try {
-        view.rerender(
-          <OmittedPluginHarness precision={PrecisionMode.Decimal} includePlugin={false} />,
-        );
+        view.rerender(<OmittedPluginHarness precision={PrecisionMode.Decimal} includePlugin={false} />);
       } catch (error) {
         caught = error;
       }

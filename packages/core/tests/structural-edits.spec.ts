@@ -41,9 +41,7 @@ describe('structural edits', () => {
     });
     shouldThrow = true;
     expect(() =>
-      runtimeEngine.preview([
-        { type: CommandType.AppendItem, path: 'items', origin: CommandOrigin.User },
-      ]),
+      runtimeEngine.preview([{ type: CommandType.AppendItem, path: 'items', origin: CommandOrigin.User }]),
     ).toThrow('boom');
     expect(Object.keys(runtimeEngine.getSchema())).toEqual(['items']);
     expect(runtimeEngine.getCollectionRows('items')).toEqual([]);

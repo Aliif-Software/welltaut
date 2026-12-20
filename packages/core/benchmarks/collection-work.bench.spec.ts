@@ -13,9 +13,7 @@ function countWork(run: () => void) {
     const original: unknown = Reflect.get(target, key);
     if (typeof original !== 'function') throw new Error(key);
     const own = Object.hasOwn(target, key);
-    restore.push(() =>
-      own ? Reflect.set(target, key, original) : Reflect.deleteProperty(target, key),
-    );
+    restore.push(() => (own ? Reflect.set(target, key, original) : Reflect.deleteProperty(target, key)));
     Reflect.set(target, key, function (this: unknown, ...args: unknown[]) {
       const result: unknown = Reflect.apply(original, this, args);
       work[kind] += kind === 'schema' && Array.isArray(result) ? result.length : 1;
@@ -78,8 +76,7 @@ function flat(size: number, mode: string) {
         if (mode === 'replace') dispatch(append);
       }
     });
-    if (engine.explain('total').value !== (mode === 'reverse' ? 0 : 3 * size))
-      throw new Error(mode);
+    if (engine.explain('total').value !== (mode === 'reverse' ? 0 : 3 * size)) throw new Error(mode);
   } else if (mode === 'patch') {
     engine.batch((dispatch) => {
       for (let i = 0; i < size; i++) {
@@ -97,11 +94,9 @@ function flat(size: number, mode: string) {
     });
     if (engine.explain('total').value !== String(3 * size)) throw new Error('patch');
     engine.batch((dispatch) => {
-      for (let index = size - 1; index >= 0; index--)
-        dispatch({ type: CommandType.RemoveItem, path: 'items', index });
+      for (let index = size - 1; index >= 0; index--) dispatch({ type: CommandType.RemoveItem, path: 'items', index });
     });
-    if (engine.explain('total').value !== 0 || engine.explain('items[0].extra').exists)
-      throw new Error('extras');
+    if (engine.explain('total').value !== 0 || engine.explain('items[0].extra').exists) throw new Error('extras');
   } else if (override) {
     engine.dispatch({
       type: CommandType.PatchMetadata,
@@ -124,8 +119,7 @@ function flat(size: number, mode: string) {
     const snapshot = engine.exportState();
     engine.importState({ version: 1, values: {}, errors: {} });
     engine.importState(snapshot);
-    if (engine.explain('total').value !== (exact ? String(size * 5) : size * 5))
-      throw new Error('import');
+    if (engine.explain('total').value !== (exact ? String(size * 5) : size * 5)) throw new Error('import');
   }
   if (!validation.getValidationStatus().ready) throw new Error('validation');
   engine.destroy();
@@ -156,8 +150,7 @@ function nested(size: number) {
     throw new Error('nested import');
   engine.importState(engine.exportState());
   engine.batch((dispatch) => {
-    for (let index = size - 1; index >= 0; index--)
-      dispatch({ type: CommandType.RemoveItem, path: 'orders', index });
+    for (let index = size - 1; index >= 0; index--) dispatch({ type: CommandType.RemoveItem, path: 'orders', index });
   });
   if (engine.getCollectionRows('orders').length) throw new Error('prune');
   engine.destroy();
@@ -175,9 +168,7 @@ function subtotals(size: number, mode: string) {
         itemSchema: {
           items: { collection: { itemSchema } },
           subtotal: { rule: 'SUM(items[*].p)' },
-          ...(validation
-            ? { check: { validations: [{ rule: 'SUM(items[*].p) == 0.1', message: 'amount' }] } }
-            : {}),
+          ...(validation ? { check: { validations: [{ rule: 'SUM(items[*].p) == 0.1', message: 'amount' }] } } : {}),
         },
       },
     },
@@ -227,10 +218,7 @@ function nestedPatch(size: number) {
         payload: { precision: decimal, value: '0.5' },
       });
   });
-  if (
-    engine.explain('total').value !== String(size * 1.5) ||
-    !validation.getValidationStatus().ready
-  )
+  if (engine.explain('total').value !== String(size * 1.5) || !validation.getValidationStatus().ready)
     throw new Error('nested patch');
   engine.destroy();
 }
@@ -288,8 +276,6 @@ it.each([
   const small = measure(256);
   const large = measure(1024);
   for (const key of ['maps', 'sets', 'slots', 'schema', 'precision', 'queries'] as const) {
-    expect(large[key], `${mode} ${key}: ${small[key]} -> ${large[key]}`).toBeLessThanOrEqual(
-      small[key] * 5,
-    );
+    expect(large[key], `${mode} ${key}: ${small[key]} -> ${large[key]}`).toBeLessThanOrEqual(small[key] * 5);
   }
 });

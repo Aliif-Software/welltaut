@@ -6,10 +6,7 @@ import { DestroyRef, WritableSignal, runInInjectionContext, signal } from '@angu
 import { ErrorCode, PrecisionMode, WtProtocolError } from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
-import {
-  WtCollectionComponent,
-  type WtCollectionOrder,
-} from '../../src/components/wt-collection.component';
+import { WtCollectionComponent, type WtCollectionOrder } from '../../src/components/wt-collection.component';
 import { WtFieldType } from '../../src/constants';
 import { NgWtSchema, SchemaTransformOptions } from '../../src/schema-transform';
 import { WtEngineService } from '../../src/services/wt-engine.service';
@@ -78,10 +75,7 @@ const inlineSchema: NgWtSchema = {
 
 describe('WtCollectionComponent (headless)', () => {
   it('ships no table markup or opinionated collection layout CSS in the package', () => {
-    const source = readFileSync(
-      path.join(__dirname, '../../src/components/wt-collection.component.ts'),
-      'utf8',
-    );
+    const source = readFileSync(path.join(__dirname, '../../src/components/wt-collection.component.ts'), 'utf8');
     const styles = readFileSync(path.join(__dirname, '../../styles.css'), 'utf8');
     expect(source).not.toMatch(/<table|<thead|<tbody|<tfoot|<button/i);
     expect(source).toContain('ng-template[wtCollectionTemplate]');
@@ -311,9 +305,7 @@ describe('WtCollectionComponent (headless)', () => {
       if (!orderRow) throw new Error('Expected order row');
       const linesPath = nestedHarness.component.resolveFieldPath(orderRow.key, 'lines');
       expect(linesPath).toBe('orders[0].lines');
-      expect(
-        nestedHarness.engineService.getEngine()?.getBlackboard().get(linesPath),
-      ).toBeUndefined();
+      expect(nestedHarness.engineService.getEngine()?.getBlackboard().get(linesPath)).toBeUndefined();
       nestedHarness.engineService.appendItem(linesPath, { sku: 'ABC', qty: 3 });
       expect(nestedHarness.engineService.getValue('orders[0].lines[0].sku')).toBe('ABC');
     } finally {

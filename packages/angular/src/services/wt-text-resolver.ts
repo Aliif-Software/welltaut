@@ -7,8 +7,8 @@ export type { WtTextResolver } from '@welltaut/core';
 export const WT_TEXT_RESOLVER = new InjectionToken<WtTextResolver>('WT_TEXT_RESOLVER');
 
 /**
- * Provide an `WtTextResolver` via a plain object (`useValue`) or an injectable service class
- * (`useExisting`, e.g. a `providedIn: 'root'` signal-backed i18n service).
+ * Provide an `WtTextResolver` via a plain object (`useValue`) or an injectable service class (`useExisting`, e.g. a
+ * `providedIn: 'root'` signal-backed i18n service).
  */
 export function provideWtTextResolver(resolver: WtTextResolver | Type<WtTextResolver>): Provider {
   if (typeof resolver === 'function') {

@@ -22,11 +22,7 @@ import {
   ShareMode,
 } from '../../../shared/playground/constants';
 import { createDeterministicEngineConfig } from '../../../shared/playground/determinism';
-import {
-  getPresetById,
-  getPresetsByFormat,
-  PLAYGROUND_PRESETS,
-} from '../../../shared/playground/presets';
+import { getPresetById, getPresetsByFormat, PLAYGROUND_PRESETS } from '../../../shared/playground/presets';
 import { decodeShareHash, encodeSharePayload } from '../../../shared/playground/share';
 import { PlaygroundWorkspace } from '../src/playground/PlaygroundWorkspace';
 
@@ -370,9 +366,7 @@ describe('PlaygroundWorkspace integration', () => {
 
     // Clicking the cause button requests deferred focus and switches to Live Form.
     const causeButton = screen.getByTestId('wt-validation-panel').querySelectorAll('button');
-    const targetBtn = Array.from(causeButton).find((btn) =>
-      btn.textContent?.includes('cause: items[0].qty'),
-    );
+    const targetBtn = Array.from(causeButton).find((btn) => btn.textContent?.includes('cause: items[0].qty'));
     expect(targetBtn).toBeTruthy();
     if (!targetBtn) return;
     fireEvent.click(targetBtn);

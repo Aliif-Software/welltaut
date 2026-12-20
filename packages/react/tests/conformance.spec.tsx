@@ -24,13 +24,7 @@ import { useWtEngine, type UseWtEngineResult } from '../src/use-wt-engine';
 
 afterEach(cleanup);
 
-const CONFORMANCE_KEY_FIELDS = [
-  'subtotal',
-  'discountAmount',
-  'taxableAmount',
-  'taxAmount',
-  'total',
-] as const;
+const CONFORMANCE_KEY_FIELDS = ['subtotal', 'discountAmount', 'taxableAmount', 'taxAmount', 'total'] as const;
 
 interface ConformanceCase {
   readonly id: string;
@@ -56,10 +50,7 @@ interface ConformanceFixture {
 }
 
 function loadFixture(): ConformanceFixture {
-  const raw = readFileSync(
-    resolve(__dirname, '../../../apps/shared/invoice-conformance.fixture.json'),
-    'utf8',
-  );
+  const raw = readFileSync(resolve(__dirname, '../../../apps/shared/invoice-conformance.fixture.json'), 'utf8');
   return JSON.parse(raw) as ConformanceFixture;
 }
 
@@ -187,18 +178,12 @@ describe('Cross-runtime invoice conformance (React useWtEngine)', () => {
 
   it('preserves migrated decimal values and sparse row keys in the React adapter', async () => {
     const { legacy, schema, expectedValues, expectedV2 } = JSON.parse(
-      readFileSync(
-        resolve(__dirname, '../../../apps/shared/legacy-invoice-state.fixture.json'),
-        'utf8',
-      ),
+      readFileSync(resolve(__dirname, '../../../apps/shared/legacy-invoice-state.fixture.json'), 'utf8'),
     ) as {
       legacy: ExportedEngineState;
       schema: AuthoringSchema;
       expectedValues: ExportedEngineState['values'];
-      expectedV2: Pick<
-        Extract<ExportedEngineState, { version: 2 }>,
-        'version' | 'order' | 'presentContainers'
-      >;
+      expectedV2: Pick<Extract<ExportedEngineState, { version: 2 }>, 'version' | 'order' | 'presentContainers'>;
     };
     const engineOptions = { defaultPrecision: PrecisionMode.Decimal };
     const { coreSchema, schemaVersion } = new SchemaTransform().transform(schema);

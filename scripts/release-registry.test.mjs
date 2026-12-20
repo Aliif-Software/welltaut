@@ -58,10 +58,7 @@ test('stages an absent package and resumes a published match without staging aga
 
   assert.equal(await stagePackage(options, stage, missingPackage), 'staged');
   assert.deepEqual(stage.mock.calls[0].arguments, [tarball, 'next']);
-  assert.equal(
-    await stagePackage(options, stage, () => packageResponse(core, integrity)),
-    'already published',
-  );
+  assert.equal(await stagePackage(options, stage, () => packageResponse(core, integrity)), 'already published');
   await assert.rejects(
     stagePackage(options, stage, () => packageResponse(core, 'different')),
     /differs from this release tarball/,

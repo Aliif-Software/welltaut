@@ -1,13 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  ArityKind,
-  CommandOrigin,
-  CommandType,
-  FieldMetadataKey,
-  HiddenValueBehavior,
-  WtEngine,
-} from '../src';
+import { ArityKind, CommandOrigin, CommandType, FieldMetadataKey, HiddenValueBehavior, WtEngine } from '../src';
 import { lookupAdapterField, subscribeAdapter } from '../src/adapter';
 
 describe('lookupAdapterField committed-only contract', () => {

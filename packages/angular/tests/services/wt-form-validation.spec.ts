@@ -136,9 +136,7 @@ describe('WtFormValidation required semantics', () => {
     });
 
     const errors = validation.evaluateFieldErrors('code');
-    expect(errors).toEqual([
-      { kind: 'wt', message: 'Validation rule "explodes" threw an unexpected error' },
-    ]);
+    expect(errors).toEqual([{ kind: 'wt', message: 'Validation rule "explodes" threw an unexpected error' }]);
     coreValidation.destroy();
     engine.destroy();
   });

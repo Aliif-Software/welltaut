@@ -3,10 +3,7 @@ import { InjectionToken, Type, runInInjectionContext } from '@angular/core';
 import { describe, expect, it } from 'vitest';
 
 import { WtEngineService } from '../../src/services/wt-engine.service';
-import {
-  WtFieldRegistryService,
-  provideWtFieldRenderers,
-} from '../../src/services/wt-field-registry.service';
+import { WtFieldRegistryService, provideWtFieldRenderers } from '../../src/services/wt-field-registry.service';
 import { WtFormService, provideWtForm } from '../../src/services/wt-form.service';
 import { WtHistoryService } from '../../src/services/wt-history.service';
 import { tryInjectOptional } from '../../src/try-inject';
@@ -28,9 +25,7 @@ describe('headless Angular DI safety', () => {
     ]);
 
     try {
-      expect(() => runInInjectionContext(injector, () => tryInjectOptional(failingToken))).toThrow(
-        'Factory boom',
-      );
+      expect(() => runInInjectionContext(injector, () => tryInjectOptional(failingToken))).toThrow('Factory boom');
     } finally {
       injector.destroy();
     }

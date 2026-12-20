@@ -51,7 +51,7 @@ class WtEngine implements IWtEngine {
     readonly maxCollectionIndex: number;
   }
   getSchema(): WtSchema
-  getCompileRevision(): number
+  getCompileRevision(): number // Advanced wrapper support for detached history
   getSchemaRevision(): number
   getSchemaVersion(): string | undefined
   updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError'>): void
@@ -125,10 +125,7 @@ interface FunctionRegistrationOptions {
   `items[2]` precedes `items[10]` even when row 10 was created first. If several rows fail, the
   first error in that order propagates to the calculation.
 - Wildcard precision promotion scans matching rows independently of declaration order. If no rows match, Core follows rule dependencies in the nearest applicable `itemSchema`, including siblings, nested collections, `$parent` references and root fields.
-- `WtEngine.getCompileRevision()` starts at zero and advances once per successful compilation
-  on that engine. Failed compiles, metadata edits and row changes leave it unchanged.
-  The method is optional on `IWtEngine`.
-- `WtEngine.getSchemaRevision()` advances on schema entry changes, including repeated identical metadata patches. Use the [adapter schema counter](#committed-adapter-snapshots) for committed declaration and binding changes. `WtEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
+- `WtEngine.getSchemaRevision()` advances on schema entry changes, including repeated identical metadata patches. Use the [adapter schema counter](#committed-adapter-snapshots) for committed declaration and binding changes. `WtEngine.exportCollectionRows()` returns committed row key mappings without cloning blackboard values.
 - `IWtEngine` includes `isComputedField(path)` and `updateRuntimeCallbacks(options?)`.
   Use the former to check whether the live declaration has a calculation rule.
 - `EngineOptions.clock` defaults to `() => Date.now()`, and `EngineOptions.idGenerator` overrides transaction ID generation.
@@ -993,10 +990,8 @@ On the same compilation, transforms keep the saved declarations for surviving fi
 Replay removes deleted rows and builds new rows from the saved collection templates.
 
 Use `history.migrate(policy, recompile?)` to keep undo and redo across a schema upgrade.
-The optional callback must compile the new schema synchronously. Engine wrappers can
-forward `getCompileRevision()` to let detached history detect same-version recompiles.
-If the wrapper omits that counter, use the callback for same-version or unversioned
-upgrades so history can observe the compile notification.
+The optional callback must compile the new schema synchronously. Application code
+can use this callback without tracking compilation counters.
 A failed compile leaves the prior checkpoints and subscriptions intact. A plain compile
 clears subscribed history.
 Without the callback, `migrate(policy)` transforms existing checkpoints. On the same compilation
@@ -1075,6 +1070,19 @@ const migrated = applyMigrations(state, targetSchema, '2.0', [
 // applyMigrations(state, targetSchema, '1.0', '2.0', migrations);
 engine.importState(migrated.state);
 ```
+
+#### Advanced engine wrappers and detached history
+
+If your wrapper hides Core's internal history hooks, forward the optional
+`IWtEngine.getCompileRevision()` method to the underlying `WtEngine`. This lets
+detached history detect recompilation even when the schema version is unchanged
+or absent. Without the method, pass the recompile callback to `history.migrate()`
+so history can observe the compile notification.
+
+The counter starts at zero for each engine and advances once per successful
+compilation. Failed compiles, metadata edits and row changes leave it unchanged.
+Use `schemaVersion` for persisted data and `history.migrate()` for application
+upgrades. The counter only identifies compilations within one engine instance.
 
 #### Migrating 0.1 snapshots
 

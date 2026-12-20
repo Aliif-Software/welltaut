@@ -14,9 +14,7 @@ export type NumericDraftResult =
 
 /** Convert common Arabic digits and the explicitly supplied decimal separator. */
 export function normalizeNumericText(raw: string, decimalSeparator = '.'): string {
-  const digits = raw.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) =>
-    String(digit.charCodeAt(0) & 15),
-  );
+  const digits = raw.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) => String(digit.charCodeAt(0) & 15));
   if (decimalSeparator === '' || decimalSeparator === '.') return digits;
   // A second separator should fail the decimal grammar rather than silently becoming a grouping mark.
   return digits.includes('.') ? digits : digits.replaceAll(decimalSeparator, '.');

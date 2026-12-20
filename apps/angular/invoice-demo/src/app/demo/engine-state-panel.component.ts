@@ -62,9 +62,7 @@ export interface EngineStateRow {
         </div>
       }
 
-      <div
-        class="mt-3 bg-page border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto"
-      >
+      <div class="mt-3 bg-page border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto">
         <table class="w-full text-xs font-mono">
           <thead class="bg-surface border-b border-line">
             <tr>

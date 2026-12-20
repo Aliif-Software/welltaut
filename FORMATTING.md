@@ -12,7 +12,7 @@ All rules are defined in `.oxfmtrc.json`.
 
 | Rule | Value | Description |
 |------|-------|-------------|
-| `printWidth` | `100` | Maximum line length before wrapping |
+| `printWidth` | `120` | Preferred width for code. Long strings, URLs and other unbreakable content may extend past it. |
 | `endOfLine` | `"lf"` | Unix-style line endings (LF) |
 | `insertFinalNewline` | `true` | Always insert newline at end of file |
 
@@ -56,7 +56,7 @@ All rules are defined in `.oxfmtrc.json`.
 
 | Rule | Value | Description |
 |------|-------|-------------|
-| `jsdoc.printWidth` | `80` | Wrap JSDoc comments at 80 characters |
+| `jsdoc.printWidth` | `120` | Wrap JSDoc at the same width as code |
 | `jsdoc.capitalizeDescriptions` | `true` | Capitalize first letter of descriptions |
 | `jsdoc.commentLineStrategy` | `"singleLine"` | Convert to single-line when possible |
 
@@ -110,17 +110,25 @@ const fn = (x) => x + 1;
 ## Running the Formatter
 
 ```bash
-# Format all files
+# Format workspace sources, tests, benchmarks and scripts
 pnpm run format
 
 # Check formatting (CI)
 pnpm run format:check
 ```
 
-## Performance
+## File length
 
-- Formats 34 files in ~150ms using 8 threads
-- Uses Rust-based Oxc parser for maximum speed
+Aim for fewer than 600 lines per file. Keep a larger module together when
+splitting it would scatter a single responsibility. The maximum is 800 lines.
+Count physical lines after formatting, including blank lines and comments.
+Group tests by behavior and extract shared fixtures when a suite grows.
+
+Run `pnpm run lint:lines` to see the files at or above the target. The check
+runs as part of `pnpm run lint` and fails only above 800 lines. It covers
+handwritten TypeScript, JavaScript, templates and styles, including tests,
+benchmarks and scripts. Build output, generated documentation and lockfiles
+are outside its scope.
 
 ## References
 

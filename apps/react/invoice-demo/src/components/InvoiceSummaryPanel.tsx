@@ -60,9 +60,7 @@ export function InvoiceSummaryPanel({
       ) : null}
       <div className="flex justify-between text-sm">
         <span className="text-dim">Taxable</span>
-        <span className="font-mono font-medium text-foreground">
-          {amount(summary.taxableAmount)}
-        </span>
+        <span className="font-mono font-medium text-foreground">{amount(summary.taxableAmount)}</span>
       </div>
       <div className="flex justify-between text-sm">
         <span className="text-dim">Tax ({formatPercent(summary.taxRate)})</span>
@@ -71,9 +69,7 @@ export function InvoiceSummaryPanel({
       <div className="h-px bg-line" />
       <div className="flex justify-between items-baseline">
         <span className="text-sm font-medium text-foreground">Total</span>
-        <span className="text-2xl font-semibold font-mono text-foreground">
-          {amount(summary.total)}
-        </span>
+        <span className="text-2xl font-semibold font-mono text-foreground">{amount(summary.total)}</span>
       </div>
 
       {validationError ? (
@@ -92,9 +88,7 @@ export function InvoiceSummaryPanel({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1 font-mono">
                         <span className="font-semibold">{issue.path}</span>
-                        {causes.length > 0 ? (
-                          <span className="text-danger">cause: {causes.join(', ')}</span>
-                        ) : null}
+                        {causes.length > 0 ? <span className="text-danger">cause: {causes.join(', ')}</span> : null}
                       </div>
                       <div className="text-danger">{formatValidationIssueMessage(issue)}</div>
                     </button>

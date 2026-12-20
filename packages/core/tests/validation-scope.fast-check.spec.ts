@@ -106,8 +106,7 @@ async function trace(nested: boolean, operations: Step[], counts: Record<string,
         shown = !shown;
         engine.dispatch({ type: CommandType.SetValue, path: 'show', payload: shown });
         if (!shown) certification = 'missing';
-      } else if (kind === 'budget')
-        engine.dispatch({ type: CommandType.SetValue, path: 'cap', payload: value });
+      } else if (kind === 'budget') engine.dispatch({ type: CommandType.SetValue, path: 'cap', payload: value });
       else if (kind === 'begin' && shown) {
         const node = engine.getBlackboard().get(code);
         if (node?.kind !== 'value') throw new Error('Missing code');
@@ -178,25 +177,17 @@ async function trace(nested: boolean, operations: Step[], counts: Record<string,
         choice === 0
           ? {}
           : {
-              scopes: Array.from(
-                { length: choice - 1 },
-                (_, i) => scopes[(n + i) % scopes.length],
-              ).filter((scope): scope is ValidationScope => scope !== undefined),
+              scopes: Array.from({ length: choice - 1 }, (_, i) => scopes[(n + i) % scopes.length]).filter(
+                (scope): scope is ValidationScope => scope !== undefined,
+              ),
             };
       const revision = validation.getValidationStatusRevision();
       const epoch = asyncService.getPathEpoch(code);
       const prior = validation.getDrafts();
       const actual = validation.getValidationStatus(query);
+      deepStrictEqual(actual, referenceStatus(validation, query, new Set(certification === 'missing' ? [code] : [])));
       deepStrictEqual(
-        actual,
-        referenceStatus(validation, query, new Set(certification === 'missing' ? [code] : [])),
-      );
-      deepStrictEqual(
-        [
-          validation.getValidationStatusRevision(),
-          asyncService.getPathEpoch(code),
-          validation.getDrafts(),
-        ],
+        [validation.getValidationStatusRevision(), asyncService.getPathEpoch(code), validation.getDrafts()],
         [revision, epoch, prior],
       );
     }
@@ -224,10 +215,7 @@ describe('scopes against a filtered full-form reference', () => {
             },
           );
           if (process.env.WT_SCOPE_COVERAGE)
-            appendFileSync(
-              process.env.WT_SCOPE_COVERAGE,
-              JSON.stringify({ seed, steps, runs, nested, counts }) + '\n',
-            );
+            appendFileSync(process.env.WT_SCOPE_COVERAGE, JSON.stringify({ seed, steps, runs, nested, counts }) + '\n');
         } finally {
           vi.useRealTimers();
         }

@@ -12,21 +12,14 @@ describe('untrusted decoded trees', () => {
     const get = vi.fn(() => {
       throw new Error('The reader invoked an accessor');
     });
-    const accessor = (target: object, key: string) =>
-      Object.defineProperty(target, key, { get, enumerable: true });
+    const accessor = (target: object, key: string) => Object.defineProperty(target, key, { get, enumerable: true });
     rejects(accessor(record({}), 'properties'), 'schema', 'properties', '/properties');
     rejects(field(accessor({ ...text }, 'enum')), 'schema', 'enum', at + '/enum');
     rejects(field({ ...text, enum: accessor(['a'], '0') }), 'schema', 'enum', at + '/enum/0');
     const { check } = compile(field(list(text)));
     issue(check(accessor({}, 'x')), 'type', 'type', at + '/type', '/x');
     issue(check({ x: accessor(['a'], '0') }), 'type', 'type', at + '/items/type', '/x/0');
-    issue(
-      check(accessor({}, 'other')),
-      'additional',
-      'additionalProperties',
-      '/additionalProperties',
-      '/other',
-    );
+    issue(check(accessor({}, 'other')), 'additional', 'additionalProperties', '/additionalProperties', '/other');
     expect(get).not.toHaveBeenCalled();
   });
 
@@ -56,8 +49,7 @@ describe('untrusted decoded trees', () => {
     rejects({ ...record({}), default: cyclic }, 'schema', 'self', '/default/self');
     const { check } = compile(field(list(record({}))));
     issue(check(hidden), 'additional', 'additionalProperties', '/additionalProperties', '/hidden');
-    for (const value of [exotic, new Date(), { [Symbol()]: 1 }])
-      issue(check(value), 'type', 'type', '/type', '');
+    for (const value of [exotic, new Date(), { [Symbol()]: 1 }]) issue(check(value), 'type', 'type', '/type', '');
     const data = {};
     issue(check({ x: [data, data] }), 'type', 'type', at + '/items/type', '/x/1');
     issue(check({ x: array }), 'type', 'type', at + '/items/type', '/x/0');
@@ -71,12 +63,7 @@ describe('untrusted decoded trees', () => {
     const { coreSchema, annotations } = compile(schema);
     expect(coreSchema.a).not.toBe(coreSchema.b);
     expect(annotations['/properties/a']?.default).not.toBe(annotations['/properties/b']?.default);
-    rejects(
-      { type: 'object', properties: schema.properties },
-      'openObject',
-      'additionalProperties',
-      '',
-    );
+    rejects({ type: 'object', properties: schema.properties }, 'openObject', 'additionalProperties', '');
     const large = { type: 'string', title: 'a'.repeat(524_288) };
     rejects(record({ a: large, b: large }), 'limit', 'title', '/properties/b/title');
   });
@@ -88,13 +75,7 @@ describe('untrusted decoded trees', () => {
       rejects({ ...record({}), default: data }, 'path', key, '/default/' + key);
       issue(check(data), 'additional', 'additionalProperties', '/additionalProperties', '/' + key);
     }
-    issue(
-      check({ '~/foo~1': 42 }),
-      'additional',
-      'additionalProperties',
-      '/additionalProperties',
-      '/~0~1foo~01',
-    );
+    issue(check({ '~/foo~1': 42 }), 'additional', 'additionalProperties', '/additionalProperties', '/~0~1foo~01');
     expect(Object.hasOwn(Object.prototype, 'polluted')).toBe(false);
   });
 
@@ -170,12 +151,7 @@ describe('bounded ASCII intersection of MATCH and Draft 2020-12', () => {
     ]) {
       rejects(matches(source), 'pattern', 'pattern', at + '/pattern');
     }
-    for (const source of [
-      'a'.repeat(201),
-      '('.repeat(17) + 'a' + ')'.repeat(17),
-      'a{101}',
-      '(abcdef){100}',
-    ])
+    for (const source of ['a'.repeat(201), '('.repeat(17) + 'a' + ')'.repeat(17), 'a{101}', '(abcdef){100}'])
       rejects(matches(source), 'limit', 'pattern', at + '/pattern');
     compile(matches('a'.repeat(200)));
     compile(matches('('.repeat(16) + 'a' + ')'.repeat(16)));

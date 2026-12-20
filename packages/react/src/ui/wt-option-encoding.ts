@@ -2,10 +2,7 @@ import type { EngineValue } from '@welltaut/core';
 
 import type { WtSelectOption } from './wt-field.types';
 
-/**
- * Detect whether any two options stringify to the same HTML DOM attribute value (e.g. `1` vs
- * `'1'`).
- */
+/** Detect whether any two options stringify to the same HTML DOM attribute value (e.g. `1` vs `'1'`). */
 export function hasOptionStringCollision(options: readonly WtSelectOption[] | undefined): boolean {
   if (!options || options.length < 2) return false;
   const seen = new Set<string>();
@@ -17,10 +14,7 @@ export function hasOptionStringCollision(options: readonly WtSelectOption[] | un
   return false;
 }
 
-export function encodeOptionValue(
-  value: EngineValue | undefined,
-  useTypedEncoding: boolean,
-): string {
+export function encodeOptionValue(value: EngineValue | undefined, useTypedEncoding: boolean): string {
   if (value === null || value === undefined) return '';
   return useTypedEncoding ? `${typeof value}:${String(value)}` : String(value);
 }

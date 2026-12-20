@@ -11,13 +11,7 @@ import type {
   FieldValidationRule,
   ValueNode,
 } from './model';
-import {
-  innermostRowOwner,
-  normalizeToWildcard,
-  rowSegments,
-  parseSnapshotRows,
-  type RowSegment,
-} from './path';
+import { innermostRowOwner, normalizeToWildcard, rowSegments, parseSnapshotRows, type RowSegment } from './path';
 import { StateVersion } from './state-version';
 import { cloneEvalError, cloneValue, setOwnProperty } from './transaction';
 
@@ -29,11 +23,10 @@ export function importedRowKeySequence(key: string): number {
   if (digits === undefined) return 0;
   const sequence = Number(digits);
   if (digits.length > MAX_ROW_KEY_DIGITS || Number.isSafeInteger(sequence) === false) {
-    throw new WtProtocolError(
-      ErrorCode.InvalidCommand,
-      'Imported row key sequence exceeds safe integer range.',
-      { operation: 'importState', reason: 'stateOrder' },
-    );
+    throw new WtProtocolError(ErrorCode.InvalidCommand, 'Imported row key sequence exceeds safe integer range.', {
+      operation: 'importState',
+      reason: 'stateOrder',
+    });
   }
   return sequence;
 }
@@ -50,11 +43,7 @@ export function buildExportedState(
   const errors: Record<string, EvalError> = {};
   for (const [path, node] of Object.entries(snapshot)) {
     if (node.kind === 'value') {
-      setOwnProperty(
-        values,
-        path,
-        Array.isArray(node.value) ? structuredClone(node.value) : node.value,
-      );
+      setOwnProperty(values, path, Array.isArray(node.value) ? structuredClone(node.value) : node.value);
     } else {
       // Keep the complete diagnostic, including patternProblem. Restore reevaluates rules.
       setOwnProperty(errors, path, cloneEvalError(node.error));
@@ -88,15 +77,11 @@ export function neededCollectionMaxIndex(state: ExportedEngineState): Map<string
 
 // A flat collection such as orders[0].items can exist without an orders template.
 // Its inferred ancestors do not require materialization during snapshot restoration.
-export function snapshotRowSegments(
-  schema: Readonly<WtSchema>,
-  path: string,
-): RowSegment[] | undefined {
+export function snapshotRowSegments(schema: Readonly<WtSchema>, path: string): RowSegment[] | undefined {
   const rows = parseSnapshotRows(path);
   if (rows === undefined) return undefined;
   const first = rows.findIndex(
-    ({ collectionPath }) =>
-      Object.hasOwn(schema, collectionPath) && schema[collectionPath]?.collection !== undefined,
+    ({ collectionPath }) => Object.hasOwn(schema, collectionPath) && schema[collectionPath]?.collection !== undefined,
   );
   return first < 0 ? [] : rows.slice(first);
 }
@@ -209,9 +194,7 @@ export interface ExplainInput {
 /** Assemble a FieldExplanation object from field metadata, dependencies, and current state. */
 export function buildFieldExplanation(input: ExplainInput): FieldExplanation {
   const { path, field, dependencies, dependents, node, visible } = input;
-  const validations: FieldValidationRule[] = field?.validations
-    ? field.validations.map((v) => ({ ...v }))
-    : [];
+  const validations: FieldValidationRule[] = field?.validations ? field.validations.map((v) => ({ ...v })) : [];
 
   const explanation: FieldExplanation = {
     path,
@@ -231,10 +214,7 @@ export function buildFieldExplanation(input: ExplainInput): FieldExplanation {
 }
 
 /** Find compiled field paths that depend directly or via wildcard on the given path. */
-export function findDependents(
-  path: string,
-  compiled: Iterable<{ path: string; dependencies: string[] }>,
-): string[] {
+export function findDependents(path: string, compiled: Iterable<{ path: string; dependencies: string[] }>): string[] {
   const normalized = normalizeToWildcard(path);
   const dependents: string[] = [];
   for (const c of compiled) {

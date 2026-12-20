@@ -175,9 +175,7 @@ describe('validation projections', () => {
         'total',
       ]);
       expect(view.getValidationStatus()).toStrictEqual(view.getValidationStatus({}));
-      expect(
-        view.getValidationStatus({ scopes: [{ kind: 'collection', path: 'lines' }] }).ready,
-      ).toBe(true);
+      expect(view.getValidationStatus({ scopes: [{ kind: 'collection', path: 'lines' }] }).ready).toBe(true);
       const exact = view.getValidationStatus(['total', 'lines', 'total', 'unknown']);
       expect(paths(exact)).toEqual(['total', 'lines', 'unknown']);
       expect(exact.issues.at(-1)).toMatchObject({
@@ -261,9 +259,7 @@ describe('validation projections', () => {
       expect(view.getValidationStatus([amount]).errorsByPath[amount]).toContain('Move up');
     });
     projection = undefined;
-    expect(other.withPreview(commands, (view) => view.getValidationStatus(query)).valid).toBe(
-      false,
-    );
+    expect(other.withPreview(commands, (view) => view.getValidationStatus(query)).valid).toBe(false);
     expect(engine.isFieldVisible(amount)).toBe(false);
     expect(engine.getPresentationRows('items')[1]?.key).toBe(rowKey);
   });
@@ -278,15 +274,9 @@ describe('validation projections', () => {
     const first = engine.getCollectionRowKey('items', 0) ?? '';
     const second = engine.getCollectionRowKey('items', 1) ?? '';
     const before = validation.getValidationStatus({});
-    validation.withPreview(
-      [{ type: CommandType.MoveItem, path: 'items', rowKey: second, toPosition: 0 }],
-      (view) => {
-        expect(view.getValidationStatus().issues.map((issue) => issue.rowKey)).toEqual([
-          second,
-          first,
-        ]);
-      },
-    );
+    validation.withPreview([{ type: CommandType.MoveItem, path: 'items', rowKey: second, toPosition: 0 }], (view) => {
+      expect(view.getValidationStatus().issues.map((issue) => issue.rowKey)).toEqual([second, first]);
+    });
     validation.withPreview(
       [
         { type: CommandType.RemoveItem, path: 'items', index: 0 },
@@ -333,49 +323,41 @@ describe('validation projections', () => {
     }
   });
 
-  it.each(Object.values(HiddenValueBehavior))(
-    'uses staged visibility, errors and %s policy',
-    (onHide) => {
-      const engine = setup({
-        divisor: { value: 1 },
-        show: { value: true },
-        qty: {
-          value: 2,
-          visibility: { rule: 'show', onHide },
-          validations: [{ rule: 'false', message: 'Check' }],
-        },
-        calc: { rule: '1 / divisor', visibility: { rule: 'show', onHide } },
-        broken: { value: 2, visibility: { rule: '1 / divisor > 0', onHide } },
+  it.each(Object.values(HiddenValueBehavior))('uses staged visibility, errors and %s policy', (onHide) => {
+    const engine = setup({
+      divisor: { value: 1 },
+      show: { value: true },
+      qty: {
+        value: 2,
+        visibility: { rule: 'show', onHide },
+        validations: [{ rule: 'false', message: 'Check' }],
+      },
+      calc: { rule: '1 / divisor', visibility: { rule: 'show', onHide } },
+      broken: { value: 2, visibility: { rule: '1 / divisor > 0', onHide } },
+    });
+    const validation = new WtValidation(engine);
+    validation.setDraft('qty', draft);
+    validation.withPreview([set('show', false), set('divisor', 0)], (view) => {
+      expect(view.isFieldVisible('qty')).toBe(false);
+      if (onHide === HiddenValueBehavior.Reset) expect(view.getValue('qty')).toMatchObject({ value: null });
+      expect(view.getValidationStatus(['qty', 'calc'])).toMatchObject({
+        results: [],
+        ready: true,
       });
-      const validation = new WtValidation(engine);
-      validation.setDraft('qty', draft);
-      validation.withPreview([set('show', false), set('divisor', 0)], (view) => {
-        expect(view.isFieldVisible('qty')).toBe(false);
-        if (onHide === HiddenValueBehavior.Reset)
-          expect(view.getValue('qty')).toMatchObject({ value: null });
-        expect(view.getValidationStatus(['qty', 'calc'])).toMatchObject({
-          results: [],
-          ready: true,
-        });
-        const status = view.getValidationStatus();
-        expect(status).toMatchObject({ valid: true, ready: false });
-        expect(Object.keys(status.evaluationErrors)).toEqual(['broken']);
-      });
-      expect(
-        validation.withPreview([set('divisor', 0)], (view) =>
-          Object.keys(view.getValidationStatus().evaluationErrors),
-        ),
-      ).toEqual(['broken', 'calc']);
-      expect(validation.getDrafts().get('qty')).toEqual(draft);
-      engine.dispatch(set('divisor', 0));
-      expect(
-        validation.withPreview([set('divisor', 1)], (view) =>
-          view.getValidationStatus(['broken', 'calc']),
-        ).ready,
-      ).toBe(true);
-      expect(validation.getValidationStatus({}).evaluationErrors.broken).toBeDefined();
-    },
-  );
+      const status = view.getValidationStatus();
+      expect(status).toMatchObject({ valid: true, ready: false });
+      expect(Object.keys(status.evaluationErrors)).toEqual(['broken']);
+    });
+    expect(
+      validation.withPreview([set('divisor', 0)], (view) => Object.keys(view.getValidationStatus().evaluationErrors)),
+    ).toEqual(['broken', 'calc']);
+    expect(validation.getDrafts().get('qty')).toEqual(draft);
+    engine.dispatch(set('divisor', 0));
+    expect(
+      validation.withPreview([set('divisor', 1)], (view) => view.getValidationStatus(['broken', 'calc'])).ready,
+    ).toBe(true);
+    expect(validation.getValidationStatus({}).evaluationErrors.broken).toBeDefined();
+  });
 
   it('uses staged precision and reports dynamic MATCH errors without storing them', () => {
     const engine = setup({
@@ -390,16 +372,11 @@ describe('validation projections', () => {
     const validation = new WtValidation(engine);
     const before = validation.getValidationStatus({});
     expect(before.errorsByPath.ok).toEqual(['Inexact']);
-    validation.withPreview(
-      [metadata('rate', { precision: PrecisionMode.Decimal }), set('source', '[')],
-      (view) => {
-        const status = view.getValidationStatus();
-        expect(status.errorsByPath.ok).toBeUndefined();
-        expect(status.results.find((r) => r.path === 'sku')?.errors[0]?.code).toBe(
-          ErrorCode.EvalInvalidArgument,
-        );
-      },
-    );
+    validation.withPreview([metadata('rate', { precision: PrecisionMode.Decimal }), set('source', '[')], (view) => {
+      const status = view.getValidationStatus();
+      expect(status.errorsByPath.ok).toBeUndefined();
+      expect(status.results.find((r) => r.path === 'sku')?.errors[0]?.code).toBe(ErrorCode.EvalInvalidArgument);
+    });
     expect(validation.getValidationStatus({})).toStrictEqual(before);
   });
 
@@ -532,9 +509,7 @@ describe('validation projections', () => {
         view.getCollectionRows,
         view.getPresentationRows,
       ])
-        expect(() => read(badPath)).toThrow(
-          expect.objectContaining({ code: ErrorCode.InvalidCommand }),
-        );
+        expect(() => read(badPath)).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
       for (const invalid of [
         Object.defineProperty({}, 'scopes', { get }),
         [1],

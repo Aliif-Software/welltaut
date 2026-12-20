@@ -10,15 +10,13 @@ export const WT_FIELD_RENDERERS = new InjectionToken<WtFieldRendererMap>('WT_FIE
 /**
  * Pluggable registry for Angular field renderer components.
  *
- * Pre-seeded with the built-in strongly typed Signal Form controls (`text`, `email`, `date`,
- * `number`, `textarea`, `select`, `checkbox`, `radio`, `computed`). Custom renderers provided via
- * `provideWtFieldRenderers(...)` can override any built-in type or add new component keys.
+ * Pre-seeded with the built-in strongly typed Signal Form controls (`text`, `email`, `date`, `number`, `textarea`,
+ * `select`, `checkbox`, `radio`, `computed`). Custom renderers provided via `provideWtFieldRenderers(...)` can override
+ * any built-in type or add new component keys.
  */
 @Injectable({ providedIn: 'root' })
 export class WtFieldRegistryService {
-  private readonly renderers = new Map<string, Type<unknown>>(
-    Object.entries(DEFAULT_WT_FIELD_RENDERERS),
-  );
+  private readonly renderers = new Map<string, Type<unknown>>(Object.entries(DEFAULT_WT_FIELD_RENDERERS));
 
   constructor() {
     const initial = tryInjectOptional(WT_FIELD_RENDERERS);

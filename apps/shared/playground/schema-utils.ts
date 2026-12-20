@@ -71,11 +71,7 @@ export function collectObjectScopes(schema: JsonObjectSchema): string[] {
     const primary = getPrimaryType(child.type);
     if (primary === 'object' && child.properties) {
       scopes.push(key);
-    } else if (
-      primary === 'array' &&
-      child.items &&
-      getPrimaryType(child.items.type) === 'object'
-    ) {
+    } else if (primary === 'array' && child.items && getPrimaryType(child.items.type) === 'object') {
       scopes.push(key);
     }
   }
@@ -92,11 +88,7 @@ export function collectSchemaFieldPaths(schema: JsonObjectSchema, prefix = ''): 
     const primary = getPrimaryType(child.type);
     if (primary === 'object' && child.properties) {
       paths.push(...collectSchemaFieldPaths(child, path));
-    } else if (
-      primary === 'array' &&
-      child.items &&
-      getPrimaryType(child.items.type) === 'object'
-    ) {
+    } else if (primary === 'array' && child.items && getPrimaryType(child.items.type) === 'object') {
       paths.push(path);
     } else {
       paths.push(path);
@@ -106,11 +98,7 @@ export function collectSchemaFieldPaths(schema: JsonObjectSchema, prefix = ''): 
 }
 
 function authoringFieldToNode(key: string, field: AuthoringField): JsonObjectSchema {
-  if (
-    field.type === 'collection' &&
-    field.collection?.itemSchema &&
-    typeof field.collection.itemSchema !== 'string'
-  ) {
+  if (field.type === 'collection' && field.collection?.itemSchema && typeof field.collection.itemSchema !== 'string') {
     const itemProps: Record<string, JsonObjectSchema> = {};
     for (const [childKey, childField] of Object.entries(field.collection.itemSchema.fields)) {
       itemProps[childKey] = authoringFieldToNode(childKey, childField);
@@ -150,16 +138,10 @@ function authoringFieldToNode(key: string, field: AuthoringField): JsonObjectSch
 
   const isDecimal = field.precision === PrecisionMode.Decimal;
   const primaryType =
-    field.type === 'checkbox'
-      ? 'boolean'
-      : field.type === 'number' && !isDecimal
-        ? 'number'
-        : 'string';
+    field.type === 'checkbox' ? 'boolean' : field.type === 'number' && !isDecimal ? 'number' : 'string';
 
   const enumValues =
-    field.ui?.options && field.ui.options.length > 0
-      ? field.ui.options.map((opt) => opt.value)
-      : undefined;
+    field.ui?.options && field.ui.options.length > 0 ? field.ui.options.map((opt) => opt.value) : undefined;
 
   return {
     type: primaryType,
@@ -196,11 +178,7 @@ function flatFieldToNode(key: string, field: WtField): JsonObjectSchema {
 
   const isDecimal = field.precision === PrecisionMode.Decimal;
   const primaryType =
-    typeof field.value === 'boolean'
-      ? 'boolean'
-      : typeof field.value === 'number' && !isDecimal
-        ? 'number'
-        : 'string';
+    typeof field.value === 'boolean' ? 'boolean' : typeof field.value === 'number' && !isDecimal ? 'number' : 'string';
 
   return {
     type: primaryType,
@@ -215,8 +193,8 @@ function flatFieldToNode(key: string, field: WtField): JsonObjectSchema {
 }
 
 /**
- * Converts a native WellTaut AuthoringSchema or flat WtSchema into the shared
- * JsonObjectSchema view model so both React and Angular form renderers stay unified.
+ * Converts a native WellTaut AuthoringSchema or flat WtSchema into the shared JsonObjectSchema view model so both React
+ * and Angular form renderers stay unified.
  */
 export function nativeSchemaToViewModel(schema: WtSchema | AuthoringSchema): JsonObjectSchema {
   const properties: Record<string, JsonObjectSchema> = {};
@@ -235,4 +213,3 @@ export function nativeSchemaToViewModel(schema: WtSchema | AuthoringSchema): Jso
     properties,
   };
 }
-

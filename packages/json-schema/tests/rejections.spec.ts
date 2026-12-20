@@ -11,12 +11,7 @@ describe('closed Draft 2020-12 profile', () => {
     rejects({ type: 'object', additionalProperties: false }, 'schema', 'properties', '');
     rejects({ ...record({}), properties: [] }, 'schema', 'properties', '/properties');
     rejects({ ...record({}), $defs: false }, 'schema', '$defs', '/$defs');
-    rejects(
-      { ...record({}), $schema: 'http://json-schema.org/draft-07/schema#' },
-      'dialect',
-      '$schema',
-      '/$schema',
-    );
+    rejects({ ...record({}), $schema: 'http://json-schema.org/draft-07/schema#' }, 'dialect', '$schema', '/$schema');
     compile({ ...record({}), $schema: dialect });
   });
 
@@ -72,12 +67,7 @@ describe('closed Draft 2020-12 profile', () => {
     ]) {
       const escaped = key.replaceAll('~', '~0').replaceAll('/', '~1');
       rejects(record({ [key]: { type: 'integer' } }), 'path', key, '/properties/' + escaped);
-      rejects(
-        { ...record({}), $defs: { [key]: { type: 'integer' } } },
-        'path',
-        key,
-        '/$defs/' + escaped,
-      );
+      rejects({ ...record({}), $defs: { [key]: { type: 'integer' } } }, 'path', key, '/$defs/' + escaped);
     }
     compile(
       record({
@@ -133,21 +123,8 @@ describe('closed Draft 2020-12 profile', () => {
 
   it('enforces reference shape, reachability and cycles', () => {
     rejects(ref('A'), 'ref', '$ref', '/$ref');
-    for (const $ref of [
-      '#',
-      'https://example.org',
-      '#A',
-      '#/$defs/X',
-      '#/$defs/A/type',
-      '#/$defs/%41',
-      42,
-    ]) {
-      rejects(
-        { ...field({ $ref }), $defs: { A: { type: 'string' } } },
-        'ref',
-        '$ref',
-        '/properties/x/$ref',
-      );
+    for (const $ref of ['#', 'https://example.org', '#A', '#/$defs/X', '#/$defs/A/type', '#/$defs/%41', 42]) {
+      rejects({ ...field({ $ref }), $defs: { A: { type: 'string' } } }, 'ref', '$ref', '/properties/x/$ref');
     }
     rejects(
       { ...field({ ...ref('A'), title: '' }), $defs: { A: { type: 'string' } } },
@@ -173,13 +150,7 @@ describe('closed Draft 2020-12 profile', () => {
     });
     const trace = ['/properties/x/$ref', '/$defs/Row/properties/part/$ref'];
     rejects(schema(ref('Missing')), 'ref', '$ref', '/$defs/Part/$ref', trace);
-    rejects(
-      schema({ ...ref('Row'), title: '' }),
-      'refSibling',
-      'title',
-      '/$defs/Part/title',
-      trace,
-    );
+    rejects(schema({ ...ref('Row'), title: '' }), 'refSibling', 'title', '/$defs/Part/title', trace);
     rejects(schema(ref('Part')), 'refCycle', '$ref', '/$defs/Part/$ref', trace);
   });
 
@@ -202,12 +173,7 @@ describe('closed Draft 2020-12 profile', () => {
       '/$defs/Part/items/x-welltaut',
       ['/properties/x/$ref'],
     );
-    rejects(
-      field({ type: 'integer', minimum: 'x', title: 42 }),
-      'schema',
-      'minimum',
-      '/properties/x/minimum',
-    );
+    rejects(field({ type: 'integer', minimum: 'x', title: 42 }), 'schema', 'minimum', '/properties/x/minimum');
   });
 
   it('uses deterministic phase and UTF-16 order, including numeric-looking unsupported members', () => {
@@ -247,12 +213,7 @@ describe('closed Draft 2020-12 profile', () => {
     [{ ...record({}), required: ['missing'] }, 'schema', 'required', '/required/0'],
     [{ ...field({ type: 'integer' }), required: ['x', 'x'] }, 'schema', 'required', '/required/1'],
     [{ type: 'number', minimum: '1' }, 'schema', 'minimum', '/minimum'],
-    [
-      { type: 'integer', exclusiveMaximum: true },
-      'schema',
-      'exclusiveMaximum',
-      '/exclusiveMaximum',
-    ],
+    [{ type: 'integer', exclusiveMaximum: true }, 'schema', 'exclusiveMaximum', '/exclusiveMaximum'],
     [{ type: 'integer', multipleOf: 0 }, 'schema', 'multipleOf', '/multipleOf'],
     [{ type: 'string', maxLength: -1 }, 'schema', 'maxLength', '/maxLength'],
     [{ type: 'string', format: 'uri' }, 'keyword', 'format', '/format'],
@@ -302,22 +263,12 @@ describe('closed Draft 2020-12 profile', () => {
     'pattern',
     'format',
   ])('rejects misplaced %s', (keyword) => {
-    rejects(
-      field({ type: 'integer', [keyword]: {} }),
-      'placement',
-      keyword,
-      '/properties/x/' + keyword,
-    );
+    rejects(field({ type: 'integer', [keyword]: {} }), 'placement', keyword, '/properties/x/' + keyword);
   });
   it.each(['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'])(
     'restricts %s to numbers',
     (keyword) => {
-      rejects(
-        field({ type: 'string', [keyword]: 1 }),
-        'placement',
-        keyword,
-        '/properties/x/' + keyword,
-      );
+      rejects(field({ type: 'string', [keyword]: 1 }), 'placement', keyword, '/properties/x/' + keyword);
     },
   );
 });

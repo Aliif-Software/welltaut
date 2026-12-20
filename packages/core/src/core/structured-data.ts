@@ -13,31 +13,17 @@ import type {
   StructuredValue,
 } from './model';
 import { parseTemplatePath } from './path';
-import {
-  type Location,
-  ROOT,
-  StructuredBoundary,
-  StructuredOperation,
-  element,
-  property,
-} from './structured-json';
+import { type Location, ROOT, StructuredBoundary, StructuredOperation, element, property } from './structured-json';
 import type { Shape } from './structured-shape';
 import { cloneEvalError } from './transaction';
 
 /** Project committed domain values in presentation order. Use exportState for persistence. */
-export function toStructuredData(
-  engine: WtEngine,
-  options?: StructuredExportOptions,
-): StructuredData {
+export function toStructuredData(engine: WtEngine, options?: StructuredExportOptions): StructuredData {
   return getEngineInternalHost(engine).toStructuredData(options);
 }
 
 /** Atomically replace or patch domain inputs. Every supplied collection receives new row keys. */
-export function importStructuredData(
-  engine: WtEngine,
-  data: unknown,
-  options: StructuredImportOptions,
-): ChangeSet {
+export function importStructuredData(engine: WtEngine, data: unknown, options: StructuredImportOptions): ChangeSet {
   return getEngineInternalHost(engine).importStructuredData(data, options);
 }
 
@@ -65,10 +51,7 @@ export function projectStructuredData(
 ): StructuredData {
   model.assertCompiled();
   if (active)
-    throw new WtProtocolError(
-      ErrorCode.TransactionAlreadyActive,
-      'Structured projection requires committed state.',
-    );
+    throw new WtProtocolError(ErrorCode.TransactionAlreadyActive, 'Structured projection requires committed state.');
   const json: StructuredBoundary = new StructuredBoundary(StructuredOperation.Export);
   const computed = json.includeComputed(options);
   assertShape(model, json);

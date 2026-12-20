@@ -8,9 +8,9 @@ export interface IssueFocusResult {
 }
 
 /**
- * Resolve and focus the first actionable path for an issue in deterministic order: proven
- * `causePaths` first, then the original `issue.path`. Stops on `'focused'` or `'pending'` so
- * later candidates never supersede an accepted deferred focus request.
+ * Resolve and focus the first actionable path for an issue in deterministic order: proven `causePaths` first, then the
+ * original `issue.path`. Stops on `'focused'` or `'pending'` so later candidates never supersede an accepted deferred
+ * focus request.
  */
 export function focusIssueTarget(
   issue: ValidationIssue,

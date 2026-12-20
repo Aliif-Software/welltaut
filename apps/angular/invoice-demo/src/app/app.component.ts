@@ -11,9 +11,7 @@ import { version as coreVersion } from '@welltaut/core/package.json';
     <div class="min-h-screen flex flex-col bg-page">
       <!-- Header -->
       <header class="sticky top-0 z-50 bg-surface/80 backdrop-blur border-b border-line">
-        <div
-          class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-14 flex items-center justify-between"
-        >
+        <div class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-14 flex items-center justify-between">
           <div class="flex items-center gap-3">
             <div class="w-8 h-8 rounded-lg bg-brand text-on-brand flex items-center justify-center">
               <svg
@@ -111,9 +109,7 @@ import { version as coreVersion } from '@welltaut/core/package.json';
 
       <!-- Footer -->
       <footer class="border-t border-line bg-surface">
-        <div
-          class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-12 flex items-center justify-between"
-        >
+        <div class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-12 flex items-center justify-between">
           <span class="text-xs text-muted"
             >Built with WellTaut Angular &middot; {{ currentYear }} &middot; MIT License</span
           >
@@ -126,9 +122,7 @@ import { version as coreVersion } from '@welltaut/core/package.json';
 export class AppComponent {
   readonly coreVersion = coreVersion;
   readonly currentYear = new Date().getFullYear();
-  readonly isDark = signal(
-    typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
-  );
+  readonly isDark = signal(typeof document !== 'undefined' && document.documentElement.classList.contains('dark'));
 
   toggleDark(): void {
     const html = document.documentElement;

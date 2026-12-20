@@ -1,10 +1,4 @@
-import {
-  CommandType,
-  importStructuredData,
-  PrecisionMode,
-  toStructuredData,
-  WtEngine,
-} from '@welltaut/core';
+import { CommandType, importStructuredData, PrecisionMode, toStructuredData, WtEngine } from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
 import { compile, dialect, extended, field, issue, list, record, ref, rejects } from './fixtures';
@@ -106,13 +100,7 @@ describe('declarations and boundary checks', () => {
         expect(out).toEqual(input);
         expect(check(out)).toEqual([]);
       }
-      issue(
-        check({ ...minimal, address: {} }),
-        'required',
-        'required',
-        '/properties/address/required',
-        '/address/zip',
-      );
+      issue(check({ ...minimal, address: {} }), 'required', 'required', '/properties/address/required', '/address/zip');
       issue(
         check({ ...minimal, address: { zip: '', 'a~/b': 1 } }),
         'additional',
@@ -120,20 +108,8 @@ describe('declarations and boundary checks', () => {
         '/properties/address/additionalProperties',
         '/address/a~0~1b',
       );
-      issue(
-        check({ ...minimal, address: null }),
-        'type',
-        'type',
-        '/properties/address/type',
-        '/address',
-      );
-      issue(
-        check({ ...minimal, counts: [1, '2'] }),
-        'type',
-        'type',
-        '/properties/counts/items/type',
-        '/counts/1',
-      );
+      issue(check({ ...minimal, address: null }), 'type', 'type', '/properties/address/type', '/address');
+      issue(check({ ...minimal, counts: [1, '2'] }), 'type', 'type', '/properties/counts/items/type', '/counts/1');
       issue(
         check({ ...minimal, counts: [-0, 0] }),
         'unique',
@@ -154,9 +130,7 @@ describe('declarations and boundary checks', () => {
   });
 
   it('checks presence, never auto-applies defaults, and permits writes to readOnly annotations', () => {
-    const { coreSchema, check } = compile(
-      record({ x: { type: 'string', default: 'filled', readOnly: true } }, ['x']),
-    );
+    const { coreSchema, check } = compile(record({ x: { type: 'string', default: 'filled', readOnly: true } }, ['x']));
     issue(check({}), 'required', 'required', '/required', '/x');
     expect(check({ x: '' })).toEqual([]);
     const engine = new WtEngine();
@@ -188,12 +162,10 @@ describe('declarations and boundary checks', () => {
     issue(lengths({ x: 'e\u0301' }), 'length', 'maxLength', '/properties/x/maxLength', '/x');
     issue(lengths({ x: '' }), 'length', 'minLength', '/properties/x/minLength', '/x');
     const choices = compile(field({ type: ['string', 'null'], enum: ['USD', 'EUR'] })).check;
-    for (const x of [null, 'usd'])
-      issue(choices({ x }), 'enum', 'enum', '/properties/x/enum', '/x');
+    for (const x of [null, 'usd']) issue(choices({ x }), 'enum', 'enum', '/properties/x/enum', '/x');
     const integer = compile(field({ type: 'integer' })).check;
     expect(integer({ x: 1.0 })).toEqual([]);
-    for (const x of [false, 1.1, '1'])
-      issue(integer({ x }), 'type', 'type', '/properties/x/type', '/x');
+    for (const x of [false, 1.1, '1']) issue(integer({ x }), 'type', 'type', '/properties/x/type', '/x');
     const flag = compile(field({ type: 'boolean', const: false })).check;
     expect(flag({ x: false })).toEqual([]);
     issue(flag({ x: true }), 'const', 'const', '/properties/x/const', '/x');
@@ -201,9 +173,7 @@ describe('declarations and boundary checks', () => {
   });
 
   it('enforces dense arrays, length bounds and record multiplicity', () => {
-    const { check } = compile(
-      field({ ...list(record({})), minItems: 1, maxItems: 2, uniqueItems: false }),
-    );
+    const { check } = compile(field({ ...list(record({})), minItems: 1, maxItems: 2, uniqueItems: false }));
     expect(check({ x: [{}] })).toEqual([]);
     expect(check({ x: [{}, {}] })).toEqual([]);
     issue(check({ x: [] }), 'items', 'minItems', '/properties/x/minItems', '/x');

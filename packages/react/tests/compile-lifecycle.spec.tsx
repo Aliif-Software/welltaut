@@ -13,12 +13,7 @@ import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // @vitest-environment jsdom
-import {
-  useEngineVersion,
-  useWtEngine,
-  type UseWtEngineOptions,
-  type UseWtEngineResult,
-} from '../src/use-wt-engine';
+import { useEngineVersion, useWtEngine, type UseWtEngineOptions, type UseWtEngineResult } from '../src/use-wt-engine';
 import { flushMicrotasks } from './helpers/flush-microtasks';
 
 afterEach(cleanup);
@@ -103,10 +98,7 @@ describe('compile lifecycle', () => {
   });
 
   describe('failed imperative compile', () => {
-    function expectInvalidCompile(
-      api: UseWtEngineResult,
-      options: Omit<UseWtEngineOptions, 'engineOptions'>,
-    ) {
+    function expectInvalidCompile(api: UseWtEngineResult, options: Omit<UseWtEngineOptions, 'engineOptions'>) {
       expect(() => act(() => api.compile({ broken: { rule: '1 +' } }, options))).toThrow(
         expect.objectContaining({ code: ErrorCode.CompileInvalidSyntax }),
       );
@@ -167,9 +159,7 @@ describe('compile lifecycle', () => {
       const { result } = renderHook(() => useWtEngine());
       const seed = 'SEED';
       const double = 'DOUBLE';
-      act(() =>
-        result.current.registerFunction(seed, { kind: ArityKind.Exact, count: 0 }, () => 5),
-      );
+      act(() => result.current.registerFunction(seed, { kind: ArityKind.Exact, count: 0 }, () => 5));
       const options: UseWtEngineOptions = {
         functions: [
           {
@@ -284,21 +274,14 @@ describe('compile lifecycle', () => {
     // Imperative compile() failure must restore prior validator and not retain failed extensions.
     expect(() =>
       act(() => {
-        result.current.compile(
-          { broken: { rule: '1 +' } },
-          { validators: { checkCode: brokenValidator } },
-        );
+        result.current.compile({ broken: { rule: '1 +' } }, { validators: { checkCode: brokenValidator } });
       }),
     ).toThrow();
     expect(result.current.validation.validateField('code').valid).toBe(true);
 
     // Swapping engineOptions to a custom registry that already defines DOUBLE_VAL must succeed.
     const preloadedRegistry = FunctionRegistry.createWithBuiltins();
-    preloadedRegistry.registerFunction(
-      'DOUBLE_VAL',
-      { kind: ArityKind.Exact, count: 1 },
-      ([v]) => Number(v) * 10,
-    );
+    preloadedRegistry.registerFunction('DOUBLE_VAL', { kind: ArityKind.Exact, count: 1 }, ([v]) => Number(v) * 10);
     rerender({
       registry: preloadedRegistry,
       validator: initialValidator,

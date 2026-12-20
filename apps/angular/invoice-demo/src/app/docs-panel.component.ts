@@ -12,9 +12,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
   template: `
     <div class="w-full pb-12">
       <details class="mb-6 rounded-lg border border-line bg-surface lg:hidden">
-        <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-foreground">
-          Documentation menu
-        </summary>
+        <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-foreground">Documentation menu</summary>
         <nav class="grid grid-cols-2 gap-4 border-t border-line p-4">
           @for (group of groups; track group.name) {
             <div>
@@ -41,9 +39,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
         </nav>
       </details>
 
-      <div
-        class="grid grid-cols-1 gap-10 lg:grid-cols-[180px_minmax(0,1fr)] xl:grid-cols-[180px_minmax(0,1fr)_200px]"
-      >
+      <div class="grid grid-cols-1 gap-10 lg:grid-cols-[180px_minmax(0,1fr)] xl:grid-cols-[180px_minmax(0,1fr)_200px]">
         <aside class="hidden lg:block">
           <div class="sticky top-20">
             @for (group of groups; track group.name) {
@@ -105,9 +101,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                 @if (section.table) {
                   <div class="overflow-x-auto rounded-lg border border-line">
                     <table class="w-full text-sm">
-                      <thead
-                        class="bg-surface-hover text-left text-xs uppercase tracking-wide text-muted"
-                      >
+                      <thead class="bg-surface-hover text-left text-xs uppercase tracking-wide text-muted">
                         <tr>
                           @for (column of section.table.columns; track $index) {
                             <th class="px-3 py-2 font-semibold">{{ column }}</th>
@@ -154,9 +148,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                               {{ link.label }} <span aria-hidden="true">↗</span>
                             </span>
                             @if (link.description) {
-                              <span class="mt-1 block text-xs text-muted">{{
-                                link.description
-                              }}</span>
+                              <span class="mt-1 block text-xs text-muted">{{ link.description }}</span>
                             }
                           </a>
                         } @else {
@@ -168,9 +160,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                               {{ link.label }} <span aria-hidden="true">→</span>
                             </span>
                             @if (link.description) {
-                              <span class="mt-1 block text-xs text-muted">{{
-                                link.description
-                              }}</span>
+                              <span class="mt-1 block text-xs text-muted">{{ link.description }}</span>
                             }
                           </a>
                         }
@@ -189,9 +179,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                 class="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover w-1/2"
               >
                 <span class="text-xs text-muted">Previous</span>
-                <span class="mt-1 block text-sm font-medium text-foreground">
-                  ← {{ previous.title }}
-                </span>
+                <span class="mt-1 block text-sm font-medium text-foreground"> ← {{ previous.title }} </span>
               </a>
             } @else {
               <span class="w-1/2"></span>
@@ -202,9 +190,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                 class="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover w-1/2 text-right"
               >
                 <span class="text-xs text-muted">Next</span>
-                <span class="mt-1 block text-sm font-medium text-foreground">
-                  {{ next.title }} →
-                </span>
+                <span class="mt-1 block text-sm font-medium text-foreground"> {{ next.title }} → </span>
               </a>
             }
           </nav>
@@ -212,9 +198,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
 
         <aside class="hidden xl:block">
           <div class="sticky top-20 border-l border-line pl-4">
-            <p class="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
-              On this page
-            </p>
+            <p class="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">On this page</p>
             <ul class="space-y-2">
               @for (section of page().sections; track section.title) {
                 <li>
@@ -249,9 +233,7 @@ export class DocsPanelComponent {
   };
 
   readonly pageSlug = computed(() => this.params().get('page') ?? 'overview');
-  readonly page = computed(
-    () => docsPages.find((item) => item.slug === this.pageSlug()) ?? this.fallbackPage,
-  );
+  readonly page = computed(() => docsPages.find((item) => item.slug === this.pageSlug()) ?? this.fallbackPage);
   readonly previousPage = computed(() => {
     const index = docsPages.indexOf(this.page());
     return index > 0 ? (docsPages[index - 1] ?? null) : null;

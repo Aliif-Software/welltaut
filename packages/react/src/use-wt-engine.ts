@@ -48,8 +48,7 @@ export { getEngineStoreSnapshot, subscribeEngine } from './engine-version';
 export type { WtFunctionRegistration, WtPluginFactory, WtPluginInput } from '@welltaut/core';
 
 // React 18 warns on server layout effects. Only a visible client commit owns plugins.
-const useVisibleLayoutEffect: typeof useLayoutEffect =
-  typeof document === 'undefined' ? () => {} : useLayoutEffect;
+const useVisibleLayoutEffect: typeof useLayoutEffect = typeof document === 'undefined' ? () => {} : useLayoutEffect;
 
 export type { UseWtEngineOptions } from './engine-options';
 
@@ -58,10 +57,7 @@ export interface UseWtEngineResult {
   readonly schemaVersion: string | undefined;
   readonly uiSchema: Readonly<AuthoringSchema> | undefined;
   resolveUiField: (path: string) => Readonly<AuthoringField> | undefined;
-  compile: (
-    schema: WtSchema | AuthoringSchema,
-    options?: Omit<UseWtEngineOptions, 'engineOptions'>,
-  ) => void;
+  compile: (schema: WtSchema | AuthoringSchema, options?: Omit<UseWtEngineOptions, 'engineOptions'>) => void;
   registerFunction: (
     name: string,
     arity: FunctionArity,
@@ -99,10 +95,7 @@ const cachedVisibilities = new WeakMap<
 const EMPTY_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({});
 const EMPTY_VISIBILITY: Readonly<Record<string, boolean>> = Object.freeze({});
 
-function getCachedEngineSnapshot(
-  engine: WtEngine,
-  version: number,
-): Readonly<Record<string, unknown>> {
+function getCachedEngineSnapshot(engine: WtEngine, version: number): Readonly<Record<string, unknown>> {
   if (!engine.isCompiled()) return EMPTY_SNAPSHOT;
   const cached = cachedSnapshots.get(engine);
   if (cached && cached.version === version) {
@@ -113,10 +106,7 @@ function getCachedEngineSnapshot(
   return value;
 }
 
-function getCachedEngineVisibility(
-  engine: WtEngine,
-  version: number,
-): Readonly<Record<string, boolean>> {
+function getCachedEngineVisibility(engine: WtEngine, version: number): Readonly<Record<string, boolean>> {
   if (!engine.isCompiled()) return EMPTY_VISIBILITY;
   const cached = cachedVisibilities.get(engine);
   if (cached && cached.version === version) {
@@ -166,10 +156,7 @@ export function useWtEngineLifecycle(
   const validation = owner.validation;
 
   const compile = useCallback(
-    (
-      schema: WtSchema | AuthoringSchema,
-      compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
-    ) => {
+    (schema: WtSchema | AuthoringSchema, compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>) => {
       owner.compile(validation, schema, compileOpts);
     },
     [engine, owner, validation],
@@ -203,10 +190,7 @@ export function useWtEngineLifecycle(
     },
     [engine, owner],
   );
-  const resolveUiField = useCallback(
-    (path: string) => resolveAuthoringUiField(getUiSchema(engine), path),
-    [engine],
-  );
+  const resolveUiField = useCallback((path: string) => resolveAuthoringUiField(getUiSchema(engine), path), [engine]);
   const dispatch = useCallback(
     (command: ActionCommand) => {
       return engine.dispatch(command);
@@ -320,8 +304,8 @@ export function useWtEngineLifecycle(
 }
 
 /**
- * Subscribes a React component to whole-store engine updates (`useSyncExternalStore`) while keeping
- * `snapshot` and `visibility` lazy and cached per store version.
+ * Subscribes a React component to whole-store engine updates (`useSyncExternalStore`) while keeping `snapshot` and
+ * `visibility` lazy and cached per store version.
  */
 export function useWtEngineSubscription(lifecycle: UseWtEngineResult): UseWtEngineResult {
   const { engine, validation } = lifecycle;
@@ -368,10 +352,7 @@ export function useWtEngineSubscription(lifecycle: UseWtEngineResult): UseWtEngi
   );
 }
 
-/**
- * Thin React hook around WtEngine and WtValidation. One engine per hook call, no render-time ref
- * writes.
- */
+/** Thin React hook around WtEngine and WtValidation. One engine per hook call, no render-time ref writes. */
 export function useWtEngine(
   initialSchema?: WtSchema | AuthoringSchema,
   options?: UseWtEngineOptions,
@@ -381,10 +362,7 @@ export function useWtEngine(
 }
 
 export function useEngineVersion(engine: WtEngine): number {
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => subscribeEngine(engine, onStoreChange),
-    [engine],
-  );
+  const subscribe = useCallback((onStoreChange: () => void) => subscribeEngine(engine, onStoreChange), [engine]);
   const getSnapshot = useCallback(() => getEngineSnapshot(engine), [engine]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

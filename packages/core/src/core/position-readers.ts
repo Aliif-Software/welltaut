@@ -5,12 +5,7 @@ import type { CompiledField } from './visibility-runtime';
 
 export const PositionSite = { Rule: 1, Visibility: 2, Validation: 4 } as const;
 
-export type PositionReader = (
-  path: string,
-  sites: number,
-  owner: RowSegment,
-  before: number | undefined,
-) => void;
+export type PositionReader = (path: string, sites: number, owner: RowSegment, before: number | undefined) => void;
 
 interface ObservedRow {
   readonly owner: RowSegment;
@@ -38,12 +33,7 @@ export class PositionReaders {
     this.update(field.path, field.validationPositions, PositionSite.Validation, remove);
   }
 
-  private update(
-    path: string,
-    bindings: readonly PositionBinding[] | undefined,
-    site: number,
-    remove: boolean,
-  ): void {
+  private update(path: string, bindings: readonly PositionBinding[] | undefined, site: number, remove: boolean): void {
     if (!bindings) return;
     for (const { owner } of bindings) {
       const { collectionPath, index } = owner;

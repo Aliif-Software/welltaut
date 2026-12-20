@@ -1,10 +1,5 @@
 import { ValidationError, emailError, requiredError } from '@angular/forms/signals';
-import {
-  ValidationRuleName,
-  type WtField,
-  type EngineValue,
-  type ValidationResult,
-} from '@welltaut/core';
+import { ValidationRuleName, type WtField, type EngineValue, type ValidationResult } from '@welltaut/core';
 
 import { WtFieldType } from '../constants';
 import type { NgWtField } from '../schema-transform';
@@ -37,10 +32,7 @@ export class WtFormValidation {
     const checkbox = this.deps.resolveField(path)?.type === WtFieldType.Checkbox;
     return this.getValidationsForPath(path).some(({ rule }) => {
       const name = rule.trim();
-      return (
-        name === ValidationRuleName.RequiredTrue ||
-        (!checkbox && name === ValidationRuleName.Required)
-      );
+      return name === ValidationRuleName.RequiredTrue || (!checkbox && name === ValidationRuleName.Required);
     });
   }
 

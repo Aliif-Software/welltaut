@@ -18,12 +18,7 @@ import type { JsonSchemaAnnotations } from './types';
 export { extension };
 const { Rule, Visibility, Precision, Validations } = FieldMetadataKey;
 
-function members(
-  value: unknown,
-  key: string,
-  site: Site,
-  allowed: readonly string[],
-): StructuredData {
+function members(value: unknown, key: string, site: Site, allowed: readonly string[]): StructuredData {
   if (!object(value)) fail('extension', key, site);
   for (const name of Object.keys(value).sort(compare)) {
     if (!allowed.includes(name)) invalid('extension', name, site);
@@ -44,20 +39,13 @@ function validation(data: unknown, site: Site): FieldValidationRule {
   const message = nonblank(entry, 'message', site);
   const rule = nonblank(entry, Rule, site);
   const { severity } = entry;
-  if (severity !== undefined && severity !== 'error' && severity !== 'warning')
-    invalid('extension', 'severity', site);
+  if (severity !== undefined && severity !== 'error' && severity !== 'warning') invalid('extension', 'severity', site);
   return Object.freeze(severity ? { message, rule, severity } : { message, rule });
 }
 
 export function extensions(node: Node, field: WtField): JsonSchemaAnnotations['ui'] {
   const site = child(node.site, extension);
-  const data = members(node.data[extension], extension, site, [
-    Precision,
-    Rule,
-    Visibility,
-    Validations,
-    'ui',
-  ]);
+  const data = members(node.data[extension], extension, site, [Precision, Rule, Visibility, Validations, 'ui']);
   let ui: JsonSchemaAnnotations['ui'];
   for (const key of Object.keys(data).sort(compare)) {
     const at = child(site, key);
@@ -67,8 +55,7 @@ export function extensions(node: Node, field: WtField): JsonSchemaAnnotations['u
         const spec = members(value, key, at, ['mode', 'integer', ...bounds]);
         if (spec.mode === undefined) fail('extension', 'mode', at);
         if (spec.mode !== PrecisionMode.Decimal) invalid('precision', 'mode', at);
-        if (spec.integer !== undefined && typeof spec.integer !== 'boolean')
-          invalid('extension', 'integer', at);
+        if (spec.integer !== undefined && typeof spec.integer !== 'boolean') invalid('extension', 'integer', at);
         node.numbers = { decimal: true, integer: spec.integer === true, tests: new Map() };
         for (const name of bounds) addBound(node.numbers, spec, at, name);
         field.precision = PrecisionMode.Decimal;
@@ -96,11 +83,8 @@ export function extensions(node: Node, field: WtField): JsonSchemaAnnotations['u
       case Validations: {
         if (!Array.isArray(value)) fail('extension', key, at);
         if (value.length > Limit.validations) fail('limit', key, at);
-        const validations = value.map((entry: unknown, index) =>
-          validation(entry, child(at, index)),
-        );
-        for (const entry of validations)
-          node.outputUnits += entry.rule.length + entry.message.length;
+        const validations = value.map((entry: unknown, index) => validation(entry, child(at, index)));
+        for (const entry of validations) node.outputUnits += entry.rule.length + entry.message.length;
         Object.freeze(validations);
         field.validations = validations;
         break;
@@ -121,8 +105,7 @@ export function interactions({ node, site }: Use, required: boolean) {
   const field = node.field;
   if (!field) return;
   const at = child(site, extension);
-  if (field.precision === PrecisionMode.Decimal && node.kind !== 'string')
-    invalid('conflict', Precision, at);
+  if (field.precision === PrecisionMode.Decimal && node.kind !== 'string') invalid('conflict', Precision, at);
   if (field.rule) {
     if (node.data.default !== undefined) invalid('conflict', 'default', site);
     if (node.data.readOnly === false) invalid('conflict', 'readOnly', site);

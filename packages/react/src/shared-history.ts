@@ -12,11 +12,7 @@ export function getSharedHistory(engine: WtEngine): EngineHistory {
   return history;
 }
 
-export function rebindSharedHistory(
-  previous: WtEngine,
-  next: WtEngine,
-  mode: 'restore' | 'replace',
-): void {
+export function rebindSharedHistory(previous: WtEngine, next: WtEngine, mode: 'restore' | 'replace'): void {
   const history = sharedHistories.get(previous);
   if (!history) return;
   sharedHistories.delete(previous);

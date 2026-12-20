@@ -149,7 +149,7 @@ it('counts exact validation and calculation patterns and drops resolved concrete
     other: { rule: 'SUM(orders[1].items[*].p)' },
   });
   const schema: unknown = Reflect.get(engine, 'model');
-  const dependencies: unknown = Reflect.get(validation, 'indexed');
+  const dependencies: unknown = validation['rules']['indexed'];
   if (!(schema instanceof EngineSchema) || !(dependencies instanceof IndexedDependencies))
     throw new Error('Missing index');
   const check = (expected: string[]) => {
@@ -185,62 +185,52 @@ it('counts exact validation and calculation patterns and drops resolved concrete
 
 it('matches a full scan for sparse, transitive and partially concrete dependencies', () => {
   fc.assert(
-    fc.property(
-      fc.array(fc.nat(63), { minLength: 2, maxLength: 16 }),
-      fc.boolean(),
-      (rows, reverse) => {
-        const itemSchema = {
-          amount: { value: 1 },
-          scaled: { rule: 'amount * 2' },
-          line: { rule: 'scaled + amount' },
-          optOut: { rule: 'line', precision: standard },
+    fc.property(fc.array(fc.nat(63), { minLength: 2, maxLength: 16 }), fc.boolean(), (rows, reverse) => {
+      const itemSchema = {
+        amount: { value: 1 },
+        scaled: { rule: 'amount * 2' },
+        line: { rule: 'scaled + amount' },
+        optOut: { rule: 'line', precision: standard },
+      };
+      const schema: WtSchema = {
+        amount: { precision: decimal, value: '1' },
+        orders: { collection: { itemSchema: { items: { collection: { itemSchema } } } } },
+        total: { rule: 'SUM(orders[*].items[*].line)' },
+      };
+      for (let parent = 0; parent < 2; parent++) {
+        const path = `orders[${parent}].items`;
+        schema[path] = {
+          collection: {
+            itemSchema: parent ? { ...itemSchema, amount: { precision: decimal, value: '1' } } : itemSchema,
+          },
         };
-        const schema: WtSchema = {
-          amount: { precision: decimal, value: '1' },
-          orders: { collection: { itemSchema: { items: { collection: { itemSchema } } } } },
-          total: { rule: 'SUM(orders[*].items[*].line)' },
-        };
-        for (let parent = 0; parent < 2; parent++) {
-          const path = `orders[${parent}].items`;
-          schema[path] = {
-            collection: {
-              itemSchema: parent
-                ? { ...itemSchema, amount: { precision: decimal, value: '1' } }
-                : itemSchema,
-            },
-          };
-          for (const [i, bits] of rows.entries()) {
-            const prefix = `${path}[${reverse ? rows.length - i : i}].`;
-            if (bits & 1)
-              schema[prefix + 'amount'] =
-                bits & 2 ? { precision: decimal, value: '1' } : { value: 1 };
-            if (bits & 4)
-              schema[prefix + 'scaled'] =
-                bits & 8 ? { rule: 'amount * 2', precision: standard } : itemSchema.scaled;
-            if (bits & 16)
-              schema[prefix + 'line'] = bits & 32 ? { rule: 'amount' } : itemSchema.line;
-            schema[prefix + 'optOut'] = itemSchema.optOut;
-          }
+        for (const [i, bits] of rows.entries()) {
+          const prefix = `${path}[${reverse ? rows.length - i : i}].`;
+          if (bits & 1) schema[prefix + 'amount'] = bits & 2 ? { precision: decimal, value: '1' } : { value: 1 };
+          if (bits & 4)
+            schema[prefix + 'scaled'] = bits & 8 ? { rule: 'amount * 2', precision: standard } : itemSchema.scaled;
+          if (bits & 16) schema[prefix + 'line'] = bits & 32 ? { rule: 'amount' } : itemSchema.line;
+          schema[prefix + 'optOut'] = itemSchema.optOut;
         }
-        const engine = new WtEngine();
-        engine.compile(schema, { allowUnresolvedDependencies: true });
-        const expected = referencePrecision(engine);
-        const check = () => {
-          for (const parent of ['*', 0, 1, 2])
-            for (const name of Object.keys(itemSchema)) {
-              const path = `orders[${parent}].items[*].${name}`;
-              expect(resolver(engine).isEffectiveDecimalPath(path), path).toBe(expected(path));
-            }
-          expect(resolver(engine).isEffectiveDecimalPath('total')).toBe(expected('total'));
-        };
-        check();
-        engine.appendItem('orders[0].items');
-        check();
-        engine.removeItem('orders', 1);
-        check();
-        engine.destroy();
-      },
-    ),
+      }
+      const engine = new WtEngine();
+      engine.compile(schema, { allowUnresolvedDependencies: true });
+      const expected = referencePrecision(engine);
+      const check = () => {
+        for (const parent of ['*', 0, 1, 2])
+          for (const name of Object.keys(itemSchema)) {
+            const path = `orders[${parent}].items[*].${name}`;
+            expect(resolver(engine).isEffectiveDecimalPath(path), path).toBe(expected(path));
+          }
+        expect(resolver(engine).isEffectiveDecimalPath('total')).toBe(expected('total'));
+      };
+      check();
+      engine.appendItem('orders[0].items');
+      check();
+      engine.removeItem('orders', 1);
+      check();
+      engine.destroy();
+    }),
     { seed: 1458, numRuns: 50 },
   );
 });

@@ -41,6 +41,9 @@ importers:
       daisyui:
         specifier: ^5.8.3
         version: 5.8.3
+      oxfmt:
+        specifier: 0.80.0
+        version: 0.80.0
       postcss:
         specifier: ^8.5.34
         version: 8.5.34

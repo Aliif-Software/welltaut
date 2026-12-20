@@ -142,9 +142,7 @@ describe('committed engine snapshots', () => {
     expect(() => stale.compile({ other: { value: 11 } })).toThrow(rejected);
     expect(() => stale.registerPlugin(plugin)).toThrow(rejected);
     expect(() => stale.registerValidator('stale', () => false)).toThrow(rejected);
-    expect(() =>
-      stale.registerFunction('STALE', { kind: ArityKind.Exact, count: 0 }, () => 0),
-    ).toThrow(rejected);
+    expect(() => stale.registerFunction('STALE', { kind: ArityKind.Exact, count: 0 }, () => 0)).toThrow(rejected);
     rerender(PrecisionMode.Standard);
     expect(result.current.getValue('x')).toBe(1);
     expect(result.current.getValue('other')).toBeUndefined();
@@ -169,9 +167,7 @@ describe('owned React engine lifecycle', () => {
     });
     let returned: unknown;
     act(() => {
-      returned = result.current.batch((dispatch) =>
-        dispatch({ type: CommandType.SetValue, path: 'qty', payload: 2 }),
-      );
+      returned = result.current.batch((dispatch) => dispatch({ type: CommandType.SetValue, path: 'qty', payload: 2 }));
     });
     expect(changed).toBe(false);
     expect(result.current.changeSet).toBe(returned);
@@ -197,9 +193,7 @@ describe('owned React engine lifecycle', () => {
         lateError = error;
       }
     };
-    expect(() => api.batch(callback)).toThrow(
-      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
-    );
+    expect(() => api.batch(callback)).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
     await Promise.resolve();
     expect(lateError).toMatchObject({ code: ErrorCode.NoActiveTransaction });
     expect(api.getValue('x')).toBe(1);
@@ -245,10 +239,7 @@ describe('owned React engine lifecycle', () => {
       function Child({ wt }: { wt: UseWtEngineResult }) {
         useLayoutEffect(() => {
           if (extra) {
-            wt.compile(
-              { answer: { rule: 'SEED() + BONUS()' } },
-              { functions: [bonus], plugins: [plugin] },
-            );
+            wt.compile({ answer: { rule: 'SEED() + BONUS()' } }, { functions: [bonus], plugins: [plugin] });
           } else {
             wt.compile(initial);
           }
@@ -298,9 +289,9 @@ describe('owned React engine lifecycle', () => {
         onDestroy: vi.fn(),
       });
       const options = { engineOptions: { registry }, functions: [fn] };
-      expect(() =>
-        renderHook(() => useWtEngine(schema, { ...options, plugins: [good, bad] })),
-      ).toThrow('Plugin init failed');
+      expect(() => renderHook(() => useWtEngine(schema, { ...options, plugins: [good, bad] }))).toThrow(
+        'Plugin init failed',
+      );
       expect(init).toHaveBeenCalled();
       expect(onDestroy).toHaveBeenCalledTimes(init.mock.calls.length);
       expect(registry.isFrozen()).toBe(false);
@@ -338,9 +329,7 @@ describe('owned React engine lifecycle', () => {
     expect(() => render(<Parent />)).toThrow('Parent activation failed');
     expect(registry.isFrozen()).toBe(false);
     expect(registry.get(fn.name)).toBeUndefined();
-    const { result } = renderHook(() =>
-      useWtEngine(undefined, { engineOptions: { registry }, functions: [fn] }),
-    );
+    const { result } = renderHook(() => useWtEngine(undefined, { engineOptions: { registry }, functions: [fn] }));
     expect(registry.isFrozen()).toBe(false);
     act(() => result.current.compile(initial));
     expect(registry.isFrozen()).toBe(true);
@@ -440,9 +429,7 @@ describe('owned React engine lifecycle', () => {
         return <output>{String(value)}</output>;
       }
       const stable = <Child />;
-      const activity = (mode: 'visible' | 'hidden') => (
-        <Activity mode={mode}>{cached ? stable : <Child />}</Activity>
-      );
+      const activity = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{cached ? stable : <Child />}</Activity>;
       const view = render(activity('visible'));
       view.rerender(activity('hidden'));
       await flushTeardown();

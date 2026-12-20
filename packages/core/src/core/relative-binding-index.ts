@@ -9,21 +9,15 @@ export type BindingChange =
   | { readonly declaredPath: string; readonly declarations: readonly string[] };
 
 /**
- * Index the possible local spelling even while a reference resolves to the root. For
- * orders[0].total reading groups[0].lines[0].price, the lookup key is
- * orders[0].groups[0].lines[0].price. Declaring the local collection base can also switch this
- * binding before its first row exists.
+ * Index the possible local spelling even while a reference resolves to the root. For orders[0].total reading
+ * groups[0].lines[0].price, the lookup key is orders[0].groups[0].lines[0].price. Declaring the local collection base
+ * can also switch this binding before its first row exists.
  */
 export class RelativeBindingIndex {
   private readonly targetsByLeaf = new Map<string, Set<string>>();
   private readonly leavesByTarget = new Map<string, Set<string>>();
 
-  add(
-    target: string,
-    itemPrefix: string | undefined,
-    names: readonly string[],
-    schema: Readonly<WtSchema>,
-  ): void {
+  add(target: string, itemPrefix: string | undefined, names: readonly string[], schema: Readonly<WtSchema>): void {
     if (!itemPrefix) return;
     for (const name of names) {
       if (name.startsWith('$')) continue;

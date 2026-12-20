@@ -8,9 +8,7 @@ import { compile, extended, field, issue, list, record, ref, rejects } from './f
 const at = '/properties/x';
 const scalar = () => ({ type: 'string' });
 const named = (n: number, make: (i: number) => unknown, prefix = 'p') =>
-  Object.fromEntries(
-    Array.from({ length: n }, (_, i) => [prefix + String(i).padStart(4, '0'), make(i)]),
-  );
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [prefix + String(i).padStart(4, '0'), make(i)]));
 const nest = (n: number, inner: unknown, key = 'x') => {
   let node = inner;
   for (let i = 0; i < n; i++) node = record({ [key]: node });
@@ -36,26 +34,15 @@ describe('preflight and terminal resource diagnostics', () => {
     const base = { ...record({}), default: [] };
     const nodes = Limit.sourceNodes - 1 - Object.keys(base).length;
     compile({ ...base, default: Array<null>(nodes).fill(null) });
-    rejects(
-      { ...base, default: Array<null>(nodes + 1).fill(null) },
-      'limit',
-      'default',
-      '/default',
-    );
+    rejects({ ...base, default: Array<null>(nodes + 1).fill(null) }, 'limit', 'default', '/default');
     const key = 'k'.repeat(Limit.key);
-    const size =
-      Limit.sourceUnits - Object.keys(base).join('').length - base.type.length - key.length;
+    const size = Limit.sourceUnits - Object.keys(base).join('').length - base.type.length - key.length;
     const value = '😀'.repeat(Math.floor(size / 2)) + 'a'.repeat(size % 2);
     compile({ ...base, default: { [key]: value } });
     rejects({ ...base, default: { [key]: value + 'a' } }, 'limit', 'type', '/type');
     rejects({ ...base, default: { [key + 'x']: null } }, 'limit', 'default', '/default');
     // Capacity rejection must precede enumeration, allocation and any later schema error.
-    rejects(
-      { ...record({}), default: Array(2 ** 32 - 1), z: true },
-      'limit',
-      'default',
-      '/default',
-    );
+    rejects({ ...record({}), default: Array(2 ** 32 - 1), z: true }, 'limit', 'default', '/default');
   });
 
   it('bounds JSON nesting separately from local and reference-expanded schema height', () => {
@@ -65,12 +52,7 @@ describe('preflight and terminal resource diagnostics', () => {
       return { ...record({}), default: value };
     };
     compile(annotation(Limit.jsonDepth));
-    rejects(
-      annotation(Limit.jsonDepth + 1),
-      'limit',
-      'default',
-      '/default' + '/0'.repeat(Limit.jsonDepth - 1),
-    );
+    rejects(annotation(Limit.jsonDepth + 1), 'limit', 'default', '/default' + '/0'.repeat(Limit.jsonDepth - 1));
     const depth = (n: number) => ({
       ...record({ x: nest(15, ref('Part')) }),
       $defs: { Part: nest(n, scalar()) },
@@ -84,17 +66,10 @@ describe('preflight and terminal resource diagnostics', () => {
   });
 
   it('caps schema nodes, definitions, chain height and actual path length', () => {
-    expect(Object.keys(compile(record(named(Limit.schemas - 1, scalar))).coreSchema)).toHaveLength(
-      Limit.schemas - 1,
-    );
+    expect(Object.keys(compile(record(named(Limit.schemas - 1, scalar))).coreSchema)).toHaveLength(Limit.schemas - 1);
     rejects(record(named(Limit.schemas, scalar)), 'limit', 'p4095', '/properties/p4095');
     compile({ ...record({}), $defs: named(Limit.definitions, scalar) });
-    rejects(
-      { ...record({}), $defs: named(Limit.definitions + 1, scalar) },
-      'limit',
-      '$defs',
-      '/$defs',
-    );
+    rejects({ ...record({}), $defs: named(Limit.definitions + 1, scalar) }, 'limit', '$defs', '/$defs');
     compile(chain(Limit.references));
     rejects(chain(Limit.references + 1), 'limit', '$ref', at + '/$ref');
     const key = 'k'.repeat(Limit.name);
@@ -124,8 +99,7 @@ describe('preflight and terminal resource diagnostics', () => {
     expect(Object.keys(compile(fan(127)).coreSchema)).toHaveLength(Limit.expanded - 1);
     rejects(fan(128), 'limit', 'z0127', '/properties/z0127');
     const defs: Record<string, unknown> = { d0: scalar() };
-    for (let i = 1; i <= 15; i++)
-      defs['d' + i] = record({ a: ref('d' + (i - 1)), b: ref('d' + (i - 1)) });
+    for (let i = 1; i <= 15; i++) defs['d' + i] = record({ a: ref('d' + (i - 1)), b: ref('d' + (i - 1)) });
     const error = overflow({ ...field(ref('d15')), $defs: defs });
     expect(error?.keyword).toBe('$ref');
   });
@@ -151,12 +125,7 @@ describe('preflight and terminal resource diagnostics', () => {
     rejects(annotated(size + 1), 'limit', '$ref', '/properties/p0007/$ref');
     const rule = '1'.padEnd(Limit.expression);
     compile(field(extended({ rule }, 'number')));
-    rejects(
-      field(extended({ rule: rule + ' ' }, 'number')),
-      'limit',
-      FieldMetadataKey.Rule,
-      at + '/x-welltaut/rule',
-    );
+    rejects(field(extended({ rule: rule + ' ' }, 'number')), 'limit', FieldMetadataKey.Rule, at + '/x-welltaut/rule');
     const validations = Array.from({ length: Limit.validations }, () => ({
       rule: ValidationRuleName.Required,
       message: 'required field',
@@ -214,9 +183,7 @@ describe('complete instance budgets', () => {
 
   it('bounds dense arrays and charges every container and element', { timeout: 30_000 }, () => {
     const { check } = compile(record(named(100, () => list({ type: 'boolean' }))));
-    const data = named(100, (i) =>
-      Array<boolean>(i === 99 ? Limit.array - 101 : Limit.array).fill(false),
-    );
+    const data = named(100, (i) => Array<boolean>(i === 99 ? Limit.array - 101 : Limit.array).fill(false));
     expect(check(data)).toEqual([]);
     data.p0099 = Array<boolean>(Limit.array - 100).fill(false);
     issue(check(data), 'limit', 'type', '/properties/p0099/type', '/p0099');

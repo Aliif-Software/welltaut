@@ -58,10 +58,7 @@ function layout(...elements: ControlElement[]): VerticalLayout {
   return { type: 'VerticalLayout', elements };
 }
 const detail = layout(control('qty'), control('price'), control('line'));
-export const ui = layout(
-  control('sections', layout(control('items', detail), control('subtotal'))),
-  control('total'),
-);
+export const ui = layout(control('sections', layout(control('items', detail), control('subtotal'))), control('total'));
 
 interface Item {
   qty: string;
@@ -134,8 +131,7 @@ export function createQuote(data: Quote = initial()) {
     // React strict mode can replay a reducer with the very same state and action.
     if (previous?.action === action && previous.state === state) return previous.result;
     const next = reduce(state, action);
-    if (action.type !== UPDATE_DATA)
-      return errors.length ? { ...next, additionalErrors: errors } : next;
+    if (action.type !== UPDATE_DATA) return errors.length ? { ...next, additionalErrors: errors } : next;
     const current: Quote = next.data;
     const context = action.context;
     if (context && isUpdateArrayContext(context) && context.type === 'MOVE') {

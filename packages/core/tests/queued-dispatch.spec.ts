@@ -38,12 +38,7 @@ describe('queued command snapshots', () => {
     const commits: ChangeSet[] = [];
     onNextCommit(engine, () => {
       engine.subscribe((change) => commits.push(change));
-      for (const command of [
-        unreadable,
-        { ...valid, payload: 1 },
-        { ...valid, payload: 2 },
-        unreadable,
-      ]) {
+      for (const command of [unreadable, { ...valid, payload: 1 }, { ...valid, payload: 2 }, unreadable]) {
         try {
           engine.dispatch(command);
         } catch (error) {
@@ -53,10 +48,7 @@ describe('queued command snapshots', () => {
     });
     engine.dispatch(valid);
     expect(commits.map(({ changes }) => changes.input)).toEqual([1, 2]);
-    expect(errors).toEqual([
-      failure,
-      expect.objectContaining({ code: ErrorCode.ReentrantTransaction }),
-    ]);
+    expect(errors).toEqual([failure, expect.objectContaining({ code: ErrorCode.ReentrantTransaction })]);
   });
 
   it('reserves capacity while a payload getter dispatches another command', () => {

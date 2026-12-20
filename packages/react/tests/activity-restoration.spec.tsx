@@ -93,15 +93,8 @@ describe('activity restoration', () => {
     );
     const engineBefore = apiRef.current?.engine;
     act(() => {
-      apiRef.current?.registerFunction(
-        'TRIPLE',
-        { kind: ArityKind.Exact, count: 1 },
-        ([val]) => Number(val) * 3,
-      );
-      apiRef.current?.registerValidator(
-        'impUnderTen',
-        (val) => typeof val === 'number' && val < 10,
-      );
+      apiRef.current?.registerFunction('TRIPLE', { kind: ArityKind.Exact, count: 1 }, ([val]) => Number(val) * 3);
+      apiRef.current?.registerValidator('impUnderTen', (val) => typeof val === 'number' && val < 10);
       apiRef.current?.registerPlugin(impFactory);
       apiRef.current?.compile(schema);
       apiRef.current?.setValue('x', 6);
@@ -318,11 +311,7 @@ describe('activity restoration', () => {
       </Activity>,
     );
     act(() => {
-      apiRef.current?.registerFunction(
-        'TRIPLE_IT',
-        { kind: ArityKind.Exact, count: 1 },
-        ([v]) => Number(v) * 3,
-      );
+      apiRef.current?.registerFunction('TRIPLE_IT', { kind: ArityKind.Exact, count: 1 }, ([v]) => Number(v) * 3);
       apiRef.current?.compile(schema);
       apiRef.current?.setValue('x', 10);
     });
@@ -388,11 +377,7 @@ describe('activity restoration', () => {
       </Activity>,
     );
     act(() => {
-      apiRef.current?.registerFunction(
-        'PLUS_ONE',
-        { kind: ArityKind.Exact, count: 1 },
-        ([v]) => Number(v) + 1,
-      );
+      apiRef.current?.registerFunction('PLUS_ONE', { kind: ArityKind.Exact, count: 1 }, ([v]) => Number(v) + 1);
     });
     expect(customRegistry.isFrozen()).toBe(false);
     const engineBefore = apiRef.current?.engine;

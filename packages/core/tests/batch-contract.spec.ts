@@ -84,41 +84,38 @@ describe('batch callback contract', () => {
   it.each([
     [patch, ErrorCode.CompileCycleDetected],
     [append, ErrorCode.CollectionLimitExceeded],
-  ] as const)(
-    'rolls back a caught failure in %o and permits a fresh transaction',
-    (command, code) => {
-      const { engine, notify, snapshot } = setup();
-      const before = snapshot();
-      let original: unknown;
-      let again: unknown;
-      const failure = caught(() =>
-        engine.batch((dispatch) => {
-          dispatch(write(-1));
-          dispatch(append);
-          original = caught(() => dispatch(command));
-          try {
-            dispatch(write(4));
-          } catch (error) {
-            again = error;
-          }
-        }),
-      );
-      expect(original).toMatchObject({ code });
-      expect(failure).toBe(original);
-      expect(again).toBe(original);
-      expect(engine.isInTransaction()).toBe(false);
-      expect(snapshot()).toEqual(before);
-      expect(notify).not.toHaveBeenCalled();
-      const next = engine.batch((dispatch) => {
+  ] as const)('rolls back a caught failure in %o and permits a fresh transaction', (command, code) => {
+    const { engine, notify, snapshot } = setup();
+    const before = snapshot();
+    let original: unknown;
+    let again: unknown;
+    const failure = caught(() =>
+      engine.batch((dispatch) => {
+        dispatch(write(-1));
         dispatch(append);
-        dispatch(write(3));
-      });
-      expect(next.changes).toMatchObject({ a: 3, b: 4, 'rows[0].price': 1 });
-      expect(engine.getCollectionRowKey('rows', 0)).toBe('rows#1');
-      expect(notify).toHaveBeenCalled();
-      engine.destroy();
-    },
-  );
+        original = caught(() => dispatch(command));
+        try {
+          dispatch(write(4));
+        } catch (error) {
+          again = error;
+        }
+      }),
+    );
+    expect(original).toMatchObject({ code });
+    expect(failure).toBe(original);
+    expect(again).toBe(original);
+    expect(engine.isInTransaction()).toBe(false);
+    expect(snapshot()).toEqual(before);
+    expect(notify).not.toHaveBeenCalled();
+    const next = engine.batch((dispatch) => {
+      dispatch(append);
+      dispatch(write(3));
+    });
+    expect(next.changes).toMatchObject({ a: 3, b: 4, 'rows[0].price': 1 });
+    expect(engine.getCollectionRowKey('rows', 0)).toBe('rows#1');
+    expect(notify).toHaveBeenCalled();
+    engine.destroy();
+  });
 
   it('keeps the first plugin error and stops subsequent dispatch before derivation', () => {
     const { engine, notify, snapshot } = setup();
@@ -159,9 +156,7 @@ describe('batch callback contract', () => {
         }),
       ).toThrow(expect.objectContaining({ code: ErrorCode.CompileCycleDetected }));
       engine.batch((inner) => {
-        expect(() => outer(patch)).toThrow(
-          expect.objectContaining({ code: ErrorCode.NoActiveTransaction }),
-        );
+        expect(() => outer(patch)).toThrow(expect.objectContaining({ code: ErrorCode.NoActiveTransaction }));
         inner(append);
       });
       outer(write(5));
@@ -183,9 +178,7 @@ describe('batch callback contract', () => {
           if (outcome === 'destroy') {
             engine.destroy();
             engine.compile({ a: { value: 1 } });
-            expect(() => dispatch(write(3))).toThrow(
-              expect.objectContaining({ code: ErrorCode.NoActiveTransaction }),
-            );
+            expect(() => dispatch(write(3))).toThrow(expect.objectContaining({ code: ErrorCode.NoActiveTransaction }));
           }
         });
       if (outcome === 'failure') expect(batch).toThrow('abort');
@@ -196,9 +189,7 @@ describe('batch callback contract', () => {
       const before = engine.getSchema();
       const revision = engine.getSchemaRevision();
       const reject = () =>
-        expect(() => expired(command)).toThrow(
-          expect.objectContaining({ code: ErrorCode.NoActiveTransaction }),
-        );
+        expect(() => expired(command)).toThrow(expect.objectContaining({ code: ErrorCode.NoActiveTransaction }));
       reject();
       engine.batch((dispatch) => {
         reject();
@@ -246,9 +237,7 @@ describe('batch callback contract', () => {
         throw error;
       }
     };
-    expect(() => engine.batch(callback)).toThrow(
-      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
-    );
+    expect(() => engine.batch(callback)).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(lateError).toMatchObject({ code: ErrorCode.NoActiveTransaction });
     expect(snapshot()).toEqual(before);
@@ -274,9 +263,7 @@ describe('batch callback contract', () => {
         },
       );
     };
-    expect(() => engine.batch(callback)).toThrow(
-      expect.objectContaining({ code: ErrorCode.InvalidCommand }),
-    );
+    expect(() => engine.batch(callback)).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
     expect(expired).toMatchObject({ code: ErrorCode.NoActiveTransaction });
     expect(snapshot()).toEqual(before);
     expect(notify).not.toHaveBeenCalled();

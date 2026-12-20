@@ -15,8 +15,7 @@ const timeout = 30_000;
 const fieldPaths = Symbol.for('welltaut.adapter.fields.v1');
 
 function report(record: object) {
-  if (process.env.WT_ADAPTER_COUNTS)
-    appendFileSync(process.env.WT_ADAPTER_COUNTS, JSON.stringify(record) + '\n');
+  if (process.env.WT_ADAPTER_COUNTS) appendFileSync(process.env.WT_ADAPTER_COUNTS, JSON.stringify(record) + '\n');
 }
 
 function fixture(n: number) {
@@ -65,15 +64,9 @@ function count(
     calls++;
     if (previous && event !== previous) broken++;
     previous = event;
-    if (
-      getAdapterSnapshot(engine, validation) !== event.snapshot ||
-      !Object.isFrozen(event.snapshot)
-    )
-      broken++;
+    if (getAdapterSnapshot(engine, validation) !== event.snapshot || !Object.isFrozen(event.snapshot)) broken++;
   };
-  const stops = Array.from({ length: listeners }, () =>
-    subscribeAdapter(engine, listener, validation),
-  );
+  const stops = Array.from({ length: listeners }, () => subscribeAdapter(engine, listener, validation));
   const freeze = Object.freeze;
   const snapshot = blackboard.snapshot;
   try {
@@ -83,8 +76,7 @@ function count(
     };
     Object.freeze = ((value: unknown) => {
       if (value && typeof value === 'object') {
-        if ('version' in value && 'draft' in value && 'validation' in value && 'state' in value)
-          snapshots++;
+        if ('version' in value && 'draft' in value && 'validation' in value && 'state' in value) snapshots++;
         if ('snapshot' in value && 'compiled' in value) events++;
       }
       return freeze(value);
@@ -108,8 +100,7 @@ function count(
       }
     });
     const changes = Object.keys(previous?.changeSet?.changes ?? {});
-    const affected =
-      previous && (Reflect.get(previous, fieldPaths) as readonly string[] | undefined);
+    const affected = previous && (Reflect.get(previous, fieldPaths) as readonly string[] | undefined);
     const record = {
       kind,
       n,

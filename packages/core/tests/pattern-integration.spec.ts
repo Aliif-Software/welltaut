@@ -28,53 +28,49 @@ const invalid = (path: string) =>
     code: ErrorCode.CompileInvalidSyntax,
     details: expect.objectContaining({ path, reason: PatternReason.Syntax, offset: 1 }),
   });
-const changePattern = (payload: string) =>
-  ({ type: CommandType.SetValue, path: 'pattern', payload }) as const;
+const changePattern = (payload: string) => ({ type: CommandType.SetValue, path: 'pattern', payload }) as const;
 
 describe('MATCH diagnostics', () => {
   it.each([
     { rule: bad },
     { visibility: { rule: bad, onHide: hidden } },
     { validations: [{ rule: bad, message: 'invalid' }] },
-  ] satisfies WtField[])(
-    'preflights dormant templates, patches and restored declarations %j',
-    (field) => {
-      const path = 'groups[*].rows[*].x';
-      const schema = {
-        groups: {
-          collection: { itemSchema: { rows: { collection: { itemSchema: { x: field } } } } },
-        },
-      };
-      expect(lintSchema(schema)).toMatchObject({
-        ok: false,
-        issues: expect.arrayContaining([
-          expect.objectContaining({ path, code: SchemaLintCode.PatternInvalid, severity: 'error' }),
-        ]),
-      });
-      const engine = new WtEngine();
-      engine.compile({ x: { value: true } });
-      const before = engine.exportState();
-      const revision = engine.getSchemaRevision();
-      const history = new EngineHistory(engine);
-      history.attach();
-      const listener = vi.fn();
-      engine.subscribe(listener);
-      expect(() => engine.compile(schema)).toThrowError(invalid(path));
-      const patch = { type: CommandType.PatchMetadata, path: 'x', payload: field } as const;
-      expect(() => engine.dispatch(patch)).toThrowError(invalid('x'));
-      expect(() => engine.preview([patch])).toThrowError(invalid('x'));
-      expect(() =>
-        getEngineInternalHost(engine).restoreHistoryCheckpoint?.(
-          { ...before, rowKeys: { groups: [] }, order: { groups: [] } },
-          { x: {}, ...schema },
-        ),
-      ).toThrowError(invalid(path));
-      expect(engine.getSchemaRevision()).toBe(revision);
-      expect(engine.exportState()).toEqual(before);
-      expect(listener).not.toHaveBeenCalled();
-      expect(history.undo()).toBe(false);
-    },
-  );
+  ] satisfies WtField[])('preflights dormant templates, patches and restored declarations %j', (field) => {
+    const path = 'groups[*].rows[*].x';
+    const schema = {
+      groups: {
+        collection: { itemSchema: { rows: { collection: { itemSchema: { x: field } } } } },
+      },
+    };
+    expect(lintSchema(schema)).toMatchObject({
+      ok: false,
+      issues: expect.arrayContaining([
+        expect.objectContaining({ path, code: SchemaLintCode.PatternInvalid, severity: 'error' }),
+      ]),
+    });
+    const engine = new WtEngine();
+    engine.compile({ x: { value: true } });
+    const before = engine.exportState();
+    const revision = engine.getSchemaRevision();
+    const history = new EngineHistory(engine);
+    history.attach();
+    const listener = vi.fn();
+    engine.subscribe(listener);
+    expect(() => engine.compile(schema)).toThrowError(invalid(path));
+    const patch = { type: CommandType.PatchMetadata, path: 'x', payload: field } as const;
+    expect(() => engine.dispatch(patch)).toThrowError(invalid('x'));
+    expect(() => engine.preview([patch])).toThrowError(invalid('x'));
+    expect(() =>
+      getEngineInternalHost(engine).restoreHistoryCheckpoint?.(
+        { ...before, rowKeys: { groups: [] }, order: { groups: [] } },
+        { x: {}, ...schema },
+      ),
+    ).toThrowError(invalid(path));
+    expect(engine.getSchemaRevision()).toBe(revision);
+    expect(engine.exportState()).toEqual(before);
+    expect(listener).not.toHaveBeenCalled();
+    expect(history.undo()).toBe(false);
+  });
 
   it('uses builtin identity through aliases and custom replacements', () => {
     const registry = new FunctionRegistry();

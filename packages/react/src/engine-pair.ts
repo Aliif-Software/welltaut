@@ -52,8 +52,8 @@ export function createEnginePair(options?: EngineOptions): OwnedEnginePair {
 }
 
 /**
- * Activity reuses the caller's storage. Retiring an engine clears its board, so keep the candidate
- * private until teardown has finished.
+ * Activity reuses the caller's storage. Retiring an engine clears its board, so keep the candidate private until
+ * teardown has finished.
  */
 export function prepareRestoredPair(options?: EngineOptions) {
   const board = options?.blackboard;

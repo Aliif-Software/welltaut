@@ -48,9 +48,7 @@ export function App() {
                 />
               </svg>
             </div>
-            <span className="text-sm font-semibold text-foreground">
-              WellTaut React Invoice Demo
-            </span>
+            <span className="text-sm font-semibold text-foreground">WellTaut React Invoice Demo</span>
             <nav className="ml-3 flex items-center gap-1">
               <NavLink
                 to="/"
@@ -58,9 +56,7 @@ export function App() {
                 data-cy="view-demo"
                 className={({ isActive }) =>
                   `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive
-                      ? 'border-brand text-foreground'
-                      : 'border-transparent text-muted hover:text-foreground'
+                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
                   }`
                 }
               >
@@ -71,9 +67,7 @@ export function App() {
                 data-cy="view-playground"
                 className={({ isActive }) =>
                   `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive
-                      ? 'border-brand text-foreground'
-                      : 'border-transparent text-muted hover:text-foreground'
+                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
                   }`
                 }
               >
@@ -84,9 +78,7 @@ export function App() {
                 data-cy="view-docs"
                 className={({ isActive }) =>
                   `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive
-                      ? 'border-brand text-foreground'
-                      : 'border-transparent text-muted hover:text-foreground'
+                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
                   }`
                 }
               >

@@ -42,10 +42,7 @@ export function requireContext(): HarnessContext {
   return activeContext;
 }
 
-export function depsEqual(
-  a: readonly unknown[] | undefined,
-  b: readonly unknown[] | undefined,
-): boolean {
+export function depsEqual(a: readonly unknown[] | undefined, b: readonly unknown[] | undefined): boolean {
   if (a === undefined || b === undefined) return false;
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -62,10 +59,7 @@ export interface MountedHarness<P, R> {
   unmount: () => void;
 }
 
-export function mountHook<R, P = undefined>(
-  renderFn: (props: P) => R,
-  initialProps?: P,
-): MountedHarness<P, R> {
+export function mountHook<R, P = undefined>(renderFn: (props: P) => R, initialProps?: P): MountedHarness<P, R> {
   let currentProps = initialProps as P;
   let latestResult: R;
   let isFlushingEffects = false;
@@ -108,9 +102,7 @@ export function mountHook<R, P = undefined>(
     try {
       let guard = 0;
       while (guard < 25) {
-        const dirtyEffects = ctx.slots.filter(
-          (s): s is HookEffectSlot => s.kind === 'effect' && s.dirty,
-        );
+        const dirtyEffects = ctx.slots.filter((s): s is HookEffectSlot => s.kind === 'effect' && s.dirty);
         if (dirtyEffects.length === 0) break;
         for (const eff of dirtyEffects) {
           eff.dirty = false;
@@ -179,10 +171,7 @@ export function isVNode(node: unknown): node is VNodeLike {
   );
 }
 
-export function findVNode(
-  root: unknown,
-  predicate: (node: VNodeLike) => boolean,
-): VNodeLike | null {
+export function findVNode(root: unknown, predicate: (node: VNodeLike) => boolean): VNodeLike | null {
   if (!root) return null;
   if (Array.isArray(root)) {
     for (const child of root) {

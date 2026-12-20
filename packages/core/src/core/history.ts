@@ -1,195 +1,29 @@
 import { MIGRATE_HISTORY, REBIND_HISTORY } from '../adapter-internal';
 import { CommandType, EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
 import { inferContainers } from './container-presence';
-import {
-  type MoveDelta,
-  ENGINE_INTERNAL_HOST,
-  type EngineWithInternalHost,
-  safeLogError,
-} from './engine-internal';
-import {
-  assertValidImportedStateStructure,
-  isRestorableInput,
-  resolveImportedCollectionRows,
-  validateImportedRows,
-} from './engine-state-io';
+import { ENGINE_INTERNAL_HOST, type EngineWithInternalHost, safeLogError } from './engine-internal';
+import { assertValidImportedStateStructure, isRestorableInput, validateImportedRows } from './engine-state-io';
 import { assertNotPreview, WtProtocolError } from './errors';
-import type {
-  ActionCommand,
-  ChangeSet,
-  CollectionRowEntry,
-  ExportedEngineState,
-  IWtEngine,
-  ValueNode,
-  WtSchema,
-} from './model';
-import { RowOrder } from './row-order';
-import { collectAllPresentCollectionIndices } from './state-io';
+import {
+  type Checkpoint,
+  type MigrationRetry,
+  type PublicReplay,
+  type FullCheckpoint,
+  type DeltaCheckpoint,
+  materializedState,
+  readCheckpoint,
+  checkpointSchema,
+  restorableRowsEqual,
+  lastFullCheckpointIndex,
+  areRowKeysEqual,
+  copyStateRecords,
+  applyDelta,
+} from './history-checkpoint';
+import type { ActionCommand, ChangeSet, ExportedEngineState, IWtEngine, WtSchema } from './model';
 import { StateVersion } from './state-version';
-import { cloneNode, setOwnProperty, valuesEqual } from './transaction';
-
+import { cloneNode, valuesEqual } from './transaction';
 const HistoryRebindMode = { Restore: 'restore', Replace: 'replace' } as const;
 type HistoryRebindMode = (typeof HistoryRebindMode)[keyof typeof HistoryRebindMode];
-
-type ValueDelta = readonly (readonly [path: string, node: ValueNode | undefined])[];
-type FullCheckpoint = {
-  readonly state: ExportedEngineState;
-  readonly runtimeSchema?: Readonly<WtSchema>;
-  // A row-changing transform leaves these declarations bound to the original rows.
-  readonly sourceRows?: ExportedEngineState['rowKeys'];
-  folded?: Map<string, RowOrder>;
-  // A same-compile transform can change the checkpoint without changing the live form.
-  liveAtMigration?: ExportedEngineState;
-};
-type DeltaCheckpoint = { readonly delta: ValueDelta; readonly moveDelta: MoveDelta | undefined };
-type Checkpoint = FullCheckpoint | DeltaCheckpoint;
-type PublicReplay = { first?: ChangeSet; checkpoints: FullCheckpoint[] };
-type MigrationRetry = {
-  readonly undo: readonly Checkpoint[];
-  readonly redo: readonly Checkpoint[];
-};
-
-function applyDelta(checkpoint: FullCheckpoint, { delta, moveDelta }: DeltaCheckpoint): void {
-  const { state } = checkpoint;
-  if (moveDelta && state.version === StateVersion.Ordered) {
-    for (const { collectionPath: path, rowKey, to } of moveDelta.moves) {
-      const keys = state.order[path];
-      if (!keys) continue;
-      // Build once per edited collection. Both depth eviction and bulk replay
-      // fold subsequent moves into the same sequence before listing any keys.
-      const orders = (checkpoint.folded ??= new Map());
-      let tree = orders.get(path);
-      if (!tree) {
-        tree = new RowOrder(new Map(keys.map((key, index) => [key, index])));
-        orders.set(path, tree);
-      }
-      tree.move(rowKey, to);
-    }
-  }
-  for (const [path, node] of delta) {
-    if (node?.kind === 'value') setOwnProperty(state.values, path, node.value);
-    else delete state.values[path];
-    if (node?.kind === 'error') setOwnProperty(state.errors, path, node.error);
-    else delete state.errors[path];
-  }
-}
-
-function materializedState(checkpoint: FullCheckpoint): ExportedEngineState {
-  const { state, folded } = checkpoint;
-  if (!folded || state.version !== StateVersion.Ordered) return state;
-  const order = { ...state.order };
-  for (const [path, tree] of folded) {
-    const keys: string[] = [];
-    tree.forEach((key) => keys.push(key));
-    setOwnProperty(order, path, keys);
-  }
-  return { ...state, order };
-}
-
-function copyStateRecords(state: ExportedEngineState): ExportedEngineState {
-  if (state.version === StateVersion.Ordered)
-    return {
-      ...state,
-      values: { ...state.values },
-      errors: { ...state.errors },
-      order: { ...state.order },
-    };
-  return { ...state, values: { ...state.values }, errors: { ...state.errors } };
-}
-
-function lastFullCheckpointIndex(stack: readonly Checkpoint[]): number {
-  for (let index = stack.length - 1; index >= 0; index -= 1) {
-    const checkpoint = stack[index];
-    if (checkpoint && 'state' in checkpoint) return index;
-  }
-  return -1;
-}
-
-function checkpointSchema(stack: readonly Checkpoint[]): Readonly<WtSchema> | undefined {
-  const baseline = stack[lastFullCheckpointIndex(stack)];
-  return baseline && 'state' in baseline ? baseline.runtimeSchema : undefined;
-}
-
-function readCheckpoint(stack: readonly Checkpoint[]): ExportedEngineState | undefined {
-  const index = lastFullCheckpointIndex(stack);
-  const baseline = stack[index];
-  if (!baseline || !('state' in baseline)) return undefined;
-  const base = materializedState(baseline);
-  if (index === stack.length - 1) return base;
-  const current: FullCheckpoint = { state: copyStateRecords(base) };
-  for (const checkpoint of stack.slice(index + 1)) {
-    if ('delta' in checkpoint) applyDelta(current, checkpoint);
-  }
-  return materializedState(current);
-}
-
-function areRowKeysEqual(
-  a: Readonly<Record<string, readonly CollectionRowEntry[]>> | undefined,
-  b: Readonly<Record<string, readonly CollectionRowEntry[]>> | undefined,
-): boolean {
-  const keysA = a ? Object.keys(a).filter((k) => (a[k]?.length ?? 0) > 0) : [];
-  const keysB = b ? Object.keys(b).filter((k) => (b[k]?.length ?? 0) > 0) : [];
-  if (keysA.length !== keysB.length) return false;
-  for (const collectionPath of keysA) {
-    const entriesA = a && Object.hasOwn(a, collectionPath) ? a[collectionPath] : undefined;
-    const entriesB = b && Object.hasOwn(b, collectionPath) ? b[collectionPath] : undefined;
-    if (!entriesA || !entriesB || entriesA.length !== entriesB.length) return false;
-    const indicesByKey = new Map(entriesB.map(({ key, index }) => [key, index]));
-    if (entriesA.some(({ key, index }) => indicesByKey.get(key) !== index)) return false;
-  }
-  return true;
-}
-
-function rowsByCollection(
-  state: ExportedEngineState,
-  schema: Readonly<WtSchema>,
-): Map<string, Map<number, string | undefined>> {
-  const result = new Map<string, Map<number, string | undefined>>();
-  const collections = resolveImportedCollectionRows(
-    schema,
-    collectAllPresentCollectionIndices(state, schema),
-  );
-  for (const [path, { indices, emptyTemplate }] of collections) {
-    const rows = new Map<number, string | undefined>();
-    const keys =
-      state.rowKeys && Object.hasOwn(state.rowKeys, path) ? state.rowKeys[path] : undefined;
-    for (const { key, index } of keys ?? []) {
-      if (indices.has(index) && !rows.has(index)) rows.set(index, key);
-    }
-    // Empty templates need explicit keys, even when a value path contains the row index.
-    if (!emptyTemplate) {
-      for (const index of indices) {
-        if (!rows.has(index)) rows.set(index, undefined);
-      }
-    }
-    if (rows.size > 0) result.set(path, rows);
-  }
-  return result;
-}
-
-function restorableRowsEqual(
-  checkpoint: ExportedEngineState,
-  live: ExportedEngineState,
-  schema: Readonly<WtSchema>,
-): boolean {
-  const expected = rowsByCollection(checkpoint, schema);
-  const actual = rowsByCollection(live, schema);
-  if (expected.size !== actual.size) return false;
-  for (const [path, rows] of expected) {
-    const liveRows = actual.get(path);
-    if (!liveRows || rows.size !== liveRows.size) return false;
-    for (const [index, key] of rows) {
-      // Legacy imports without a rowKeys record reuse the live key at an existing index.
-      if (
-        !liveRows.has(index) ||
-        (checkpoint.rowKeys !== undefined && liveRows.get(index) !== key)
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
 
 export type MigrationPolicy =
   | { readonly kind: typeof MigrationPolicyKind.Clear }
@@ -208,16 +42,13 @@ export interface HistorySnapshot {
 export interface EngineHistoryOptions {
   /** Max undo steps retained (default 50). */
   maxDepth?: number;
-  /**
-   * When true (default), record each committed change. Disable and call `checkpoint()` manually for
-   * coarser history.
-   */
+  /** When true (default), record each committed change. Disable and call `checkpoint()` manually for coarser history. */
   autoCheckpoint?: boolean;
 }
 
 /**
- * Undo/redo stack with compact value deltas between full runtime checkpoints. Attach after
- * `compile()` and detach when disposing the form.
+ * Undo/redo stack with compact value deltas between full runtime checkpoints. Attach after `compile()` and detach when
+ * disposing the form.
  */
 export class EngineHistory {
   private undoStack: Checkpoint[] = [];
@@ -254,10 +85,7 @@ export class EngineHistory {
   attach(): void {
     assertNotPreview(this.host?.isInPreview?.());
     if (!this.engine.isCompiled()) {
-      throw new WtProtocolError(
-        ErrorCode.EngineNotCompiled,
-        'Engine not compiled. Call compile() first.',
-      );
+      throw new WtProtocolError(ErrorCode.EngineNotCompiled, 'Engine not compiled. Call compile() first.');
     }
     this.detach();
     this.resetBaseline();
@@ -332,11 +160,7 @@ export class EngineHistory {
 
   private compileIdentity(): number | string | undefined {
     // The public schema revision also changes on metadata edits.
-    return (
-      this.host?.getCompileRevision() ??
-      this.engine.getCompileRevision?.() ??
-      this.engine.getSchemaVersion()
-    );
+    return this.host?.getCompileRevision() ?? this.engine.getCompileRevision?.() ?? this.engine.getSchemaVersion();
   }
 
   private isCurrentCompile(): boolean {
@@ -350,14 +174,11 @@ export class EngineHistory {
 
   private lastRecordedState(): ExportedEngineState | undefined {
     const tip = this.undoStack.at(-1);
-    return tip && 'state' in tip
-      ? (tip.liveAtMigration ?? materializedState(tip))
-      : readCheckpoint(this.undoStack);
+    return tip && 'state' in tip ? (tip.liveAtMigration ?? materializedState(tip)) : readCheckpoint(this.undoStack);
   }
 
   private committedSchema(): Readonly<WtSchema> {
-    if (this.engine.isInTransaction() && this.host?.captureRuntimeSchema)
-      return this.host.captureRuntimeSchema();
+    if (this.engine.isInTransaction() && this.host?.captureRuntimeSchema) return this.host.captureRuntimeSchema();
     return this.host?.getReadonlySchema() ?? this.engine.getSchema();
   }
 
@@ -371,10 +192,7 @@ export class EngineHistory {
     const schema = this.committedSchema();
     if (right.version === StateVersion.Ordered) {
       if (left.version === StateVersion.Ordered) {
-        if (
-          !valuesEqual(left.order, right.order) ||
-          !valuesEqual(left.presentContainers, right.presentContainers)
-        )
+        if (!valuesEqual(left.order, right.order) || !valuesEqual(left.presentContainers, right.presentContainers))
           return false;
       } else {
         // A v1 import resets display order to ascending slots and infers containers from schema and inputs.
@@ -383,9 +201,7 @@ export class EngineHistory {
           if (rows.some(({ key }, i) => right.order[path]?.[i] !== key)) return false;
           if (rows.length > 0) nonEmptyRoots.push(path);
         }
-        const inferred = [
-          ...inferContainers(schema, (path) => Object.hasOwn(left.values, path), nonEmptyRoots),
-        ].sort();
+        const inferred = [...inferContainers(schema, (path) => Object.hasOwn(left.values, path), nonEmptyRoots)].sort();
         if (!valuesEqual(inferred, right.presentContainers)) return false;
       }
     }
@@ -394,10 +210,7 @@ export class EngineHistory {
       if (!isRestorableInput(field)) continue;
       const hasLeft = Object.hasOwn(left.values, path);
       const hasRight = Object.hasOwn(right.values, path);
-      if (
-        hasLeft !== hasRight ||
-        (hasLeft && !valuesEqual(left.values[path], right.values[path]))
-      ) {
+      if (hasLeft !== hasRight || (hasLeft && !valuesEqual(left.values[path], right.values[path]))) {
         return false;
       }
     }
@@ -420,9 +233,7 @@ export class EngineHistory {
     };
     if (!host) {
       const compile = this.engine.subscribeToCompiles(onCompile);
-      const values = this.autoCheckpoint
-        ? this.engine.subscribe((cs) => this.record(cs))
-        : undefined;
+      const values = this.autoCheckpoint ? this.engine.subscribe((cs) => this.record(cs)) : undefined;
       this.unsub = () => {
         compile();
         values?.();
@@ -451,8 +262,7 @@ export class EngineHistory {
         const delta =
           valueOnly &&
           tip &&
-          ('delta' in tip ||
-            (!tip.liveAtMigration && !tip.sourceRows && tip.state.version === StateVersion.Ordered))
+          ('delta' in tip || (!tip.liveAtMigration && !tip.sourceRows && tip.state.version === StateVersion.Ordered))
             ? {
                 moveDelta: details?.moveDelta,
                 delta: [
@@ -492,9 +302,7 @@ export class EngineHistory {
     // the materialized rows and declarations as soon as this commit is visible.
     if (this.host?.restoreHistoryCheckpoint && (!tip.runtimeSchema || tip.sourceRows)) {
       this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(
-        tip.sourceRows || tip.state.rowKeys === undefined
-          ? this.engine.exportState()
-          : materializedState(tip),
+        tip.sourceRows || tip.state.rowKeys === undefined ? this.engine.exportState() : materializedState(tip),
       );
     } else {
       delete tip.liveAtMigration;
@@ -536,9 +344,7 @@ export class EngineHistory {
     if (!hasPayloadChanges && !this.runtimeSchemaChanged()) {
       const previous = this.undoStack[lastFullCheckpointIndex(this.undoStack)];
       const rowKeys =
-        previous && 'state' in previous
-          ? (previous.liveAtMigration ?? previous.state).rowKeys
-          : undefined;
+        previous && 'state' in previous ? (previous.liveAtMigration ?? previous.state).rowKeys : undefined;
       if (this.engine.exportCollectionRows) {
         if (areRowKeysEqual(this.engine.exportCollectionRows(), rowKeys)) {
           return;
@@ -719,10 +525,7 @@ export class EngineHistory {
           });
     try {
       if (recompile) this.recompileForMigration(recompile);
-      this.migrateCheckpoints(
-        policy,
-        !compiled && previous === this.engine && this.isCurrentCompile(),
-      );
+      this.migrateCheckpoints(policy, !compiled && previous === this.engine && this.isCurrentCompile());
     } catch (error) {
       if (this.unsub && this.undoStack.length === 0) {
         this.clear();
@@ -759,10 +562,7 @@ export class EngineHistory {
     try {
       const next = recompile();
       if (!next.isCompiled()) {
-        throw new WtProtocolError(
-          ErrorCode.EngineNotCompiled,
-          'Migration requires a compiled engine.',
-        );
+        throw new WtProtocolError(ErrorCode.EngineNotCompiled, 'Migration requires a compiled engine.');
       }
       // Distinct engines can have the same numeric compile revision.
       if (next !== previous) this.baselineCompile = null;
@@ -906,20 +706,13 @@ export class EngineHistory {
   private assertVersion(state: ExportedEngineState): void {
     const current = this.engine.getSchemaVersion();
     if (current !== state.schemaVersion) {
-      throw new WtProtocolError(
-        ErrorCode.HistorySchemaVersionMismatch,
-        ErrorCode.HistorySchemaVersionMismatch,
-      );
+      throw new WtProtocolError(ErrorCode.HistorySchemaVersionMismatch, ErrorCode.HistorySchemaVersionMismatch);
     }
   }
 
   private canReplayMove(step: Checkpoint): boolean {
     return Boolean(
-      this.autoCheckpoint &&
-      this.unsub &&
-      'delta' in step &&
-      step.moveDelta &&
-      this.host?.replayHistoryCommands,
+      this.autoCheckpoint && this.unsub && 'delta' in step && step.moveDelta && this.host?.replayHistoryCommands,
     );
   }
 

@@ -1,63 +1,25 @@
-import { AstNodeType, EngineLimit, ErrorCode } from '../constants';
+import { AstNodeType, ErrorCode } from '../constants';
 import { WtProtocolError } from '../core/errors';
 import { parseRowIndex } from '../core/path';
-import type {
-  ASTNode,
-  BinaryExpressionNode,
-  CallExpressionNode,
-  LiteralNode,
-  ParseResult,
-} from './ast';
-
-export const MAX_EXPRESSION_DEPTH = EngineLimit.MaxExpressionDepth;
-
-export type ParserBinaryOperator = BinaryExpressionNode['operator'];
-
-export type Associativity = 'left' | 'right' | 'none';
-
-export interface BinaryOperatorConfig {
-  precedence: number;
-  associativity: Associativity;
-}
-
-export interface ParserOptions {
-  keywordLiterals?: Readonly<Record<string, LiteralNode['value']>>;
-  stringEscapes?: Readonly<Record<string, string>>;
-  operators?: Partial<Record<ParserBinaryOperator, BinaryOperatorConfig>>;
-  maxDepth?: number;
-}
-
-type BinaryOperator = ParserBinaryOperator;
-
-const DEFAULT_BINARY_OPERATORS: Readonly<Record<BinaryOperator, BinaryOperatorConfig>> = {
-  '||': { precedence: 0, associativity: 'left' },
-  '&&': { precedence: 1, associativity: 'left' },
-  '==': { precedence: 2, associativity: 'none' },
-  '!=': { precedence: 2, associativity: 'none' },
-  '>=': { precedence: 2, associativity: 'none' },
-  '<=': { precedence: 2, associativity: 'none' },
-  '>': { precedence: 2, associativity: 'none' },
-  '<': { precedence: 2, associativity: 'none' },
-  '+': { precedence: 3, associativity: 'left' },
-  '-': { precedence: 3, associativity: 'left' },
-  '*': { precedence: 4, associativity: 'left' },
-  '/': { precedence: 4, associativity: 'left' },
-};
-
-const DEFAULT_KEYWORD_LITERALS: Readonly<Record<string, LiteralNode['value']>> = {
-  true: true,
-  false: false,
-  null: null,
-};
-
-const DEFAULT_STRING_ESCAPES: Readonly<Record<string, string>> = {
-  n: '\n',
-  t: '\t',
-  r: '\r',
-  '\\': '\\',
-  '"': '"',
-  "'": "'",
-};
+import type { ASTNode, BinaryExpressionNode, CallExpressionNode, LiteralNode, ParseResult } from './ast';
+import {
+  type BinaryOperator,
+  type BinaryOperatorConfig,
+  type ParserOptions,
+  MAX_EXPRESSION_DEPTH,
+  DEFAULT_BINARY_OPERATORS,
+  DEFAULT_STRING_ESCAPES,
+  DEFAULT_KEYWORD_LITERALS,
+  sortOperatorTokens,
+  mergeOperatorTables,
+} from './parser-options';
+export {
+  MAX_EXPRESSION_DEPTH,
+  type ParserBinaryOperator,
+  type BinaryOperatorConfig,
+  type ParserOptions,
+  type Associativity,
+} from './parser-options';
 
 export class Parser {
   private input: string = '';
@@ -221,9 +183,7 @@ export class Parser {
         }
 
         const nextMinimumPrecedence =
-          operatorConfig.associativity === 'right'
-            ? operatorConfig.precedence
-            : operatorConfig.precedence + 1;
+          operatorConfig.associativity === 'right' ? operatorConfig.precedence : operatorConfig.precedence + 1;
 
         const right = this.parseBinaryExpression(nextMinimumPrecedence);
         left = this.createBinaryExpression(operator, left, right);
@@ -409,11 +369,7 @@ export class Parser {
     const token = this.parseNumberString();
     const index = parseRowIndex(token);
     if (index === undefined) {
-      this.error(
-        token.startsWith('0')
-          ? 'Padded indices are not supported'
-          : 'Index exceeds safe integer range',
-      );
+      this.error(token.startsWith('0') ? 'Padded indices are not supported' : 'Index exceeds safe integer range');
     }
 
     this.skipWhitespace();
@@ -607,11 +563,7 @@ export class Parser {
     return this.isDigit(current) || current === '.';
   }
 
-  private createBinaryExpression(
-    operator: BinaryOperator,
-    left: ASTNode,
-    right: ASTNode,
-  ): BinaryExpressionNode {
+  private createBinaryExpression(operator: BinaryOperator, left: ASTNode, right: ASTNode): BinaryExpressionNode {
     return { type: AstNodeType.BinaryExpression, operator, left, right };
   }
 
@@ -629,32 +581,4 @@ class ParseErrorException extends Error {
     super(message);
     this.name = 'ParseErrorException';
   }
-}
-
-function mergeOperatorTables(
-  defaults: Readonly<Record<BinaryOperator, BinaryOperatorConfig>>,
-  overrides?: Partial<Record<BinaryOperator, BinaryOperatorConfig>>,
-): Readonly<Record<BinaryOperator, BinaryOperatorConfig>> {
-  if (overrides === undefined) {
-    return defaults;
-  }
-
-  const merged: Record<BinaryOperator, BinaryOperatorConfig> = { ...defaults };
-
-  for (const [operator, config] of Object.entries(overrides) as [
-    BinaryOperator,
-    BinaryOperatorConfig | undefined,
-  ][]) {
-    if (config !== undefined) {
-      merged[operator] = config;
-    } else {
-      delete merged[operator];
-    }
-  }
-
-  return merged;
-}
-
-function sortOperatorTokens(operators: BinaryOperator[]): BinaryOperator[] {
-  return operators.slice().sort((left, right) => right.length - left.length);
 }

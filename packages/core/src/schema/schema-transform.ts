@@ -17,21 +17,14 @@ export interface AuthoringSchema {
   metadata?: Record<string, unknown>;
 }
 
-/**
- * Optional text resolver for localized labels, hints, validation messages, and option labels across
- * UI adapters.
- */
+/** Optional text resolver for localized labels, hints, validation messages, and option labels across UI adapters. */
 export interface WtTextResolver {
   /** Normalize localized numeric edit text to ASCII without converting it to a number. */
   readonly numericInput?: (raw: string, path: string, field: AuthoringField) => string;
   label?(path: string, field: AuthoringField): string | undefined;
   hint?(path: string, field: AuthoringField): string | undefined;
   error?(messageOrCode: string, path: string, field: AuthoringField): string | undefined;
-  option?(
-    value: string | number | boolean,
-    fallbackLabel: string,
-    path: string,
-  ): string | undefined;
+  option?(value: string | number | boolean, fallbackLabel: string, path: string): string | undefined;
 }
 
 export interface AuthoringField {
@@ -120,10 +113,7 @@ export function isAuthoringSchema(schema: WtSchema | AuthoringSchema): schema is
     typeof (schema as AuthoringSchema).fields === 'object' &&
     (schema as AuthoringSchema).fields !== null &&
     !Array.isArray((schema as AuthoringSchema).fields) &&
-    !(
-      'rule' in (schema as AuthoringSchema).fields &&
-      typeof (schema as AuthoringSchema).fields['rule'] === 'string'
-    )
+    !('rule' in (schema as AuthoringSchema).fields && typeof (schema as AuthoringSchema).fields['rule'] === 'string')
   );
 }
 
@@ -141,14 +131,7 @@ export class SchemaTransform {
     const visitedCoreSchemas = new Set<object>([authoring]);
     const visitedUiSchemas = new Set<object>([authoring]);
 
-    this.transformFields(
-      authoring.fields,
-      '',
-      coreFields,
-      toCanonical,
-      toAuthoring,
-      visitedCoreSchemas,
-    );
+    this.transformFields(authoring.fields, '', coreFields, toCanonical, toAuthoring, visitedCoreSchemas);
     const resolvedUiSchema = this.resolveUiSchema(authoring, '', visitedUiSchemas);
 
     return {
@@ -164,8 +147,7 @@ export class SchemaTransform {
       return itemSchema;
     }
     const registry = this.options.schemaRegistry;
-    const resolved =
-      registry && Object.hasOwn(registry, itemSchema) ? registry[itemSchema] : undefined;
+    const resolved = registry && Object.hasOwn(registry, itemSchema) ? registry[itemSchema] : undefined;
     if (!resolved) {
       throw new WtProtocolError(
         ErrorCode.CompileInvalidMetadata,
@@ -205,11 +187,7 @@ export class SchemaTransform {
     return clone;
   }
 
-  private resolveUiField(
-    field: AuthoringField,
-    path: string,
-    visited: Set<object>,
-  ): AuthoringField {
+  private resolveUiField(field: AuthoringField, path: string, visited: Set<object>): AuthoringField {
     const clone: AuthoringField = { type: field.type };
     for (const [key, value] of Object.entries(field)) {
       if (key === 'type' || key === 'collection' || key === 'fields') continue;
@@ -306,16 +284,12 @@ export class SchemaTransform {
       assertSafeAuthoringKey(key, currentPath);
 
       if (key.trim() === '') {
-        throw new WtProtocolError(
-          ErrorCode.CompileInvalidMetadata,
-          'Authoring field keys cannot be empty',
-        );
+        throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, 'Authoring field keys cannot be empty');
       }
       if (key.includes('.') || isValidDeclarationPath(key, true) === false) {
         throw new WtProtocolError(
           ErrorCode.CompileInvalidMetadata,
-          `Invalid field key "${key}" at path "${currentPath}". ` +
-            'Keys cannot contain ".", "[", or "]"',
+          `Invalid field key "${key}" at path "${currentPath}". ` + 'Keys cannot contain ".", "[", or "]"',
         );
       }
 
@@ -342,14 +316,7 @@ export class SchemaTransform {
         }
         visited.add(field.fields);
         try {
-          this.transformFields(
-            field.fields,
-            currentPath,
-            coreFields,
-            toCanonical,
-            toAuthoring,
-            visited,
-          );
+          this.transformFields(field.fields, currentPath, coreFields, toCanonical, toAuthoring, visited);
         } finally {
           visited.delete(field.fields);
         }
@@ -362,10 +329,7 @@ export class SchemaTransform {
     }
   }
 
-  private transformToCoreFields(
-    fields: Record<string, AuthoringField>,
-    visited: Set<object>,
-  ): Record<string, WtField> {
+  private transformToCoreFields(fields: Record<string, AuthoringField>, visited: Set<object>): Record<string, WtField> {
     const coreFields: Record<string, WtField> = {};
     this.transformFields(fields, '', coreFields, new Map(), new Map(), visited);
     return coreFields;
@@ -391,9 +355,7 @@ export class SchemaTransform {
 
   validatePath(path: string): boolean {
     const parts = parseTemplatePath(path);
-    return (
-      parts !== undefined && parts.every((part) => part.kind !== 'field' || /^\w+$/.test(part.name))
-    );
+    return parts !== undefined && parts.every((part) => part.kind !== 'field' || /^\w+$/.test(part.name));
   }
 }
 
@@ -480,8 +442,8 @@ function freezePlainInPlace(value: unknown): void {
 }
 
 /**
- * Recursively freeze a cloned `WtSchema` or `AuthoringSchema` snapshot in place without performing
- * a second deep clone. Call only on already-cloned objects.
+ * Recursively freeze a cloned `WtSchema` or `AuthoringSchema` snapshot in place without performing a second deep clone.
+ * Call only on already-cloned objects.
  */
 export function freezeSchemaSnapshot<T extends WtSchema | AuthoringSchema>(schema: T): Readonly<T> {
   freezePlainInPlace(schema);
@@ -489,8 +451,8 @@ export function freezeSchemaSnapshot<T extends WtSchema | AuthoringSchema>(schem
 }
 
 /**
- * Resolve authoring UI field metadata by canonical path, normalizing concrete collection indices
- * and guarding every property lookup with `Object.hasOwn()`.
+ * Resolve authoring UI field metadata by canonical path, normalizing concrete collection indices and guarding every
+ * property lookup with `Object.hasOwn()`.
  */
 export function resolveAuthoringUiField(
   schema: Readonly<AuthoringSchema> | undefined,

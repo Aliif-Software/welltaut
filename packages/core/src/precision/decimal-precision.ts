@@ -1,7 +1,6 @@
 /**
- * Deterministic decimal and significant-figure precision utilities for @welltaut/core. Avoids
- * IEEE-754 binary rounding drift (e.g., 1.005 * 100 = 100.49999999999999) using exact decimal
- * string scaling with BigInt arithmetic.
+ * Deterministic decimal and significant-figure precision utilities for @welltaut/core. Avoids IEEE-754 binary rounding
+ * drift (e.g., 1.005 * 100 = 100.49999999999999) using exact decimal string scaling with BigInt arithmetic.
  */
 
 import { EngineLimit, RoundingMode } from '../constants';
@@ -42,10 +41,7 @@ function parseDecimal(input: number | string): ParsedDecimal {
     return { negative: false, digits: '0', scale: 0 };
   }
 
-  if (
-    Math.abs(scale) >
-    EngineLimit.MaxDecimalExponentMagnitude + EngineLimit.MaxDecimalPrecisionDigits
-  ) {
+  if (Math.abs(scale) > EngineLimit.MaxDecimalExponentMagnitude + EngineLimit.MaxDecimalPrecisionDigits) {
     throw new RangeError(`Decimal scale exceeds safe limit`);
   }
 
@@ -57,12 +53,7 @@ function parseDecimal(input: number | string): ParsedDecimal {
   return { negative, digits, scale };
 }
 
-function divideAndRound(
-  numerator: bigint,
-  divisor: bigint,
-  negative: boolean,
-  mode: RoundingModeType,
-): bigint {
+function divideAndRound(numerator: bigint, divisor: bigint, negative: boolean, mode: RoundingModeType): bigint {
   const quotient = numerator / divisor;
   const remainder = numerator % divisor;
   if (remainder === 0n) return quotient;
@@ -137,11 +128,7 @@ export function roundSignificant(
   sigFigs: number,
   mode: RoundingModeType = RoundingMode.HalfUp,
 ): string {
-  if (
-    !Number.isInteger(sigFigs) ||
-    sigFigs < 1 ||
-    sigFigs > EngineLimit.MaxDecimalPrecisionDigits
-  ) {
+  if (!Number.isInteger(sigFigs) || sigFigs < 1 || sigFigs > EngineLimit.MaxDecimalPrecisionDigits) {
     throw new RangeError(
       `sigFigs must be an integer between 1 and ${EngineLimit.MaxDecimalPrecisionDigits}, received ${sigFigs}`,
     );

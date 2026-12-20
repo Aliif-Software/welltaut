@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  type ActionCommand,
-  CommandType,
-  EngineHistory,
-  MigrationPolicyKind,
-  WtEngine,
-} from '../src';
+import { type ActionCommand, CommandType, EngineHistory, MigrationPolicyKind, WtEngine } from '../src';
 
 const edit = (payload: number) => ({ type: CommandType.SetValue, path: 'x', payload }) as const;
 const append = { type: CommandType.AppendItem, path: 'items' } as const;
@@ -167,53 +161,47 @@ describe('history subscriptions', () => {
     },
   );
 
-  it.each([false, true])(
-    'invalidates a detached snapshot after destroy with recompile=%s',
-    (recompile) => {
-      const { engine, history } = setup();
-      const listener = vi.fn();
-      const stop = history.subscribe(listener);
-      engine.dispatch(edit(1));
-      stop();
-      expect(history.getSnapshot().canUndo).toBe(true);
-      listener.mockClear();
-      engine.destroy();
-      if (recompile) engine.compile({ x: { value: 2 } });
-      const snapshot = history.getSnapshot();
-      expect(snapshot.depth).toEqual({ undo: 0, redo: 0 });
-      expect(snapshot.canUndo).toBe(false);
-      expect(history.getSnapshot()).toBe(snapshot);
-      expect(listener).not.toHaveBeenCalled();
-      engine.destroy();
-    },
-  );
+  it.each([false, true])('invalidates a detached snapshot after destroy with recompile=%s', (recompile) => {
+    const { engine, history } = setup();
+    const listener = vi.fn();
+    const stop = history.subscribe(listener);
+    engine.dispatch(edit(1));
+    stop();
+    expect(history.getSnapshot().canUndo).toBe(true);
+    listener.mockClear();
+    engine.destroy();
+    if (recompile) engine.compile({ x: { value: 2 } });
+    const snapshot = history.getSnapshot();
+    expect(snapshot.depth).toEqual({ undo: 0, redo: 0 });
+    expect(snapshot.canUndo).toBe(false);
+    expect(history.getSnapshot()).toBe(snapshot);
+    expect(listener).not.toHaveBeenCalled();
+    engine.destroy();
+  });
 
-  it.each(['undo', 'redo'] as const)(
-    'publishes a final snapshot when destroy invalidates %s',
-    (operation) => {
-      const { engine, history } = setup();
-      const listener = vi.fn(() => history.getSnapshot());
-      const stop = history.subscribe(listener);
-      engine.dispatch(edit(1));
-      if (operation === 'redo') history.undo();
-      const prior = history.getSnapshot();
-      listener.mockClear();
-      engine.destroy();
-      const final = history.getSnapshot();
-      expect(final).toEqual({
-        version: prior.version + 1,
-        canUndo: false,
-        canRedo: false,
-        depth: { undo: 0, redo: 0 },
-      });
-      expect(listener).toHaveBeenCalledTimes(1);
-      expect(listener).toHaveReturnedWith(final);
-      expect(history[operation]()).toBe(false);
-      engine.compile({ x: { value: 2 } });
-      expect(history.getSnapshot()).toBe(final);
-      expect(history.depth()).toEqual(final.depth);
-      stop();
-      engine.destroy();
-    },
-  );
+  it.each(['undo', 'redo'] as const)('publishes a final snapshot when destroy invalidates %s', (operation) => {
+    const { engine, history } = setup();
+    const listener = vi.fn(() => history.getSnapshot());
+    const stop = history.subscribe(listener);
+    engine.dispatch(edit(1));
+    if (operation === 'redo') history.undo();
+    const prior = history.getSnapshot();
+    listener.mockClear();
+    engine.destroy();
+    const final = history.getSnapshot();
+    expect(final).toEqual({
+      version: prior.version + 1,
+      canUndo: false,
+      canRedo: false,
+      depth: { undo: 0, redo: 0 },
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveReturnedWith(final);
+    expect(history[operation]()).toBe(false);
+    engine.compile({ x: { value: 2 } });
+    expect(history.getSnapshot()).toBe(final);
+    expect(history.depth()).toEqual(final.depth);
+    stop();
+    engine.destroy();
+  });
 });

@@ -7,12 +7,7 @@ export type CollectionLimits = Readonly<
 >;
 
 /** Check the target counts, including any new row. Replacements do not consume two slots. */
-export function assertRowCounts(
-  limits: CollectionLimits,
-  path: string,
-  rows: number,
-  total: number,
-): void {
+export function assertRowCounts(limits: CollectionLimits, path: string, rows: number, total: number): void {
   if (rows > limits.maxCollectionRows)
     throw new WtProtocolError(
       ErrorCode.CollectionLimitExceeded,

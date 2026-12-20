@@ -180,9 +180,7 @@ describe('schema and compile options', () => {
       return <span data-testid="inline-y">{String(wt.getValue('y'))}</span>;
     }
 
-    const view = render(
-      <InlineOptionsHarness tick={1} precision={PrecisionMode.Standard} omitPersistent={false} />,
-    );
+    const view = render(<InlineOptionsHarness tick={1} precision={PrecisionMode.Standard} omitPersistent={false} />);
     const engineBefore = apiRef.current?.engine;
     const validationBefore = apiRef.current?.validation;
     act(() => {
@@ -190,16 +188,10 @@ describe('schema and compile options', () => {
     });
     expect(apiRef.current?.getValue('y')).toBe(42);
 
-    view.rerender(
-      <InlineOptionsHarness tick={2} precision={PrecisionMode.Standard} omitPersistent={false} />,
-    );
-    view.rerender(
-      <InlineOptionsHarness tick={3} precision={PrecisionMode.Standard} omitPersistent={false} />,
-    );
+    view.rerender(<InlineOptionsHarness tick={2} precision={PrecisionMode.Standard} omitPersistent={false} />);
+    view.rerender(<InlineOptionsHarness tick={3} precision={PrecisionMode.Standard} omitPersistent={false} />);
     // Omitting functions and plugins on later renders does not unregister them or recompile
-    view.rerender(
-      <InlineOptionsHarness tick={4} precision={PrecisionMode.Standard} omitPersistent={true} />,
-    );
+    view.rerender(<InlineOptionsHarness tick={4} precision={PrecisionMode.Standard} omitPersistent={true} />);
     expect(apiRef.current?.engine).toBe(engineBefore);
     expect(apiRef.current?.validation).toBe(validationBefore);
     expect(apiRef.current?.getValue('x')).toBe(41);
@@ -210,9 +202,7 @@ describe('schema and compile options', () => {
     expect(onDestroy).toHaveBeenCalledTimes(0);
 
     // Persistent initial function and plugin factory replay once on engineOptions replacement
-    view.rerender(
-      <InlineOptionsHarness tick={5} precision={PrecisionMode.Decimal} omitPersistent={true} />,
-    );
+    view.rerender(<InlineOptionsHarness tick={5} precision={PrecisionMode.Decimal} omitPersistent={true} />);
     expect(apiRef.current?.engine).not.toBe(engineBefore);
     expect(apiRef.current?.getValue('y')).toBe(2);
     expect(onInit).toHaveBeenCalledTimes(2);
@@ -283,18 +273,12 @@ describe('schema and compile options', () => {
       expect(apiRef.current?.schemaVersion).toBe('good-v1');
 
       // Failed imperative compile leaves prior schema and compile config untouched
-      expect(() =>
-        apiRef.current?.compile(missingRefSchema, { schemaVersion: 'bad-imp' }),
-      ).toThrow();
+      expect(() => apiRef.current?.compile(missingRefSchema, { schemaVersion: 'bad-imp' })).toThrow();
       expect(apiRef.current?.schemaVersion).toBe('good-v1');
 
       // Subsequent engineOptions swap with schema omitted still compiles the prior valid schema & config
       view.rerender(
-        <Harness
-          precision={PrecisionMode.Decimal}
-          schemaVersion="good-v1"
-          schemaRegistry={{ Line: itemSchema }}
-        />,
+        <Harness precision={PrecisionMode.Decimal} schemaVersion="good-v1" schemaRegistry={{ Line: itemSchema }} />,
       );
       expect(apiRef.current?.schemaVersion).toBe('good-v1');
       act(() => {
@@ -369,9 +353,7 @@ describe('schema and compile options', () => {
     const view = render(<Harness schemaVersion="prop-v1" schemaRegistry={{ Row: itemV1 }} />);
     expect(apiRef.current?.compiled).toBe(false);
 
-    view.rerender(
-      <Harness activeSchema={schema} schemaVersion="prop-v1" schemaRegistry={{ Row: itemV1 }} />,
-    );
+    view.rerender(<Harness activeSchema={schema} schemaVersion="prop-v1" schemaRegistry={{ Row: itemV1 }} />);
     expect(apiRef.current?.schemaVersion).toBe('prop-v1');
     act(() => {
       apiRef.current?.appendItem('items');
@@ -390,20 +372,12 @@ describe('schema and compile options', () => {
     const inlineRegCopy: Record<string, AuthoringSchema> = {
       Row: JSON.parse(JSON.stringify(itemV1)) as AuthoringSchema,
     };
-    view.rerender(
-      <Harness
-        activeSchema={inlineSchemaCopy}
-        schemaVersion="prop-v1"
-        schemaRegistry={inlineRegCopy}
-      />,
-    );
+    view.rerender(<Harness activeSchema={inlineSchemaCopy} schemaVersion="prop-v1" schemaRegistry={inlineRegCopy} />);
     expect(apiRef.current?.schemaVersion).toBe('imp-v2');
     expect(apiRef.current?.getValue('total')).toBe(99);
 
     // Explicit declarative schemaRegistry change overrides active registry
-    view.rerender(
-      <Harness activeSchema={schema} schemaVersion="prop-v1" schemaRegistry={{ Row: itemV2 }} />,
-    );
+    view.rerender(<Harness activeSchema={schema} schemaVersion="prop-v1" schemaRegistry={{ Row: itemV2 }} />);
     act(() => {
       apiRef.current?.appendItem('items');
     });
@@ -523,9 +497,7 @@ describe('schema and compile options', () => {
     // Failed declarative schemaBad leaves lastObservedSchema and active imperative schemaB intact
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const failView = render(
-        <Harness schema={schemaA} precision={PrecisionMode.Standard} tick={1} />,
-      );
+      const failView = render(<Harness schema={schemaA} precision={PrecisionMode.Standard} tick={1} />);
       act(() => {
         apiRef.current?.compile(schemaB, { schemaVersion: 'imp-b' });
         apiRef.current?.setValue('b', 77);
@@ -533,9 +505,7 @@ describe('schema and compile options', () => {
       const liveEngine = apiRef.current?.engine;
       let caught: unknown;
       try {
-        failView.rerender(
-          <Harness schema={schemaBad} precision={PrecisionMode.Standard} tick={2} />,
-        );
+        failView.rerender(<Harness schema={schemaBad} precision={PrecisionMode.Standard} tick={2} />);
       } catch (error) {
         caught = error;
       }

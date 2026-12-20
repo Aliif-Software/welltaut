@@ -15,10 +15,7 @@ import {
   type WtSchema,
 } from '../src';
 
-function getEvalIssue(
-  validation: WtValidation,
-  path: string,
-): Extract<ValidationIssue, { kind: 'evaluation' }> {
+function getEvalIssue(validation: WtValidation, path: string): Extract<ValidationIssue, { kind: 'evaluation' }> {
   const status = validation.getValidationStatus();
   const issue = status.issues.find(
     (entry): entry is Extract<ValidationIssue, { kind: 'evaluation' }> =>
@@ -114,12 +111,8 @@ describe('evaluation causePaths', () => {
     // Remove row 0 so the remaining failing row sits at sparse index 1.
     engine.removeItem('groups[1].items', 0);
 
-    expect(getEvalIssue(validation, 'groups[1].items[1].lineTotal').causePaths).toEqual([
-      'groups[1].items[1].qty',
-    ]);
-    expect(getEvalIssue(validation, 'groups[1].subtotal').causePaths).toEqual([
-      'groups[1].items[1].qty',
-    ]);
+    expect(getEvalIssue(validation, 'groups[1].items[1].lineTotal').causePaths).toEqual(['groups[1].items[1].qty']);
+    expect(getEvalIssue(validation, 'groups[1].subtotal').causePaths).toEqual(['groups[1].items[1].qty']);
     expect(getEvalIssue(validation, 'grandTotal').causePaths).toEqual(['groups[1].items[1].qty']);
     engine.destroy();
   });
@@ -263,8 +256,7 @@ describe('evaluation causePaths', () => {
     engine.compile(schema);
     const status = validation.getValidationStatus();
     const evalIssues = status.issues.filter(
-      (entry): entry is Extract<ValidationIssue, { kind: 'evaluation' }> =>
-        entry.kind === 'evaluation',
+      (entry): entry is Extract<ValidationIssue, { kind: 'evaluation' }> => entry.kind === 'evaluation',
     );
     expect(evalIssues).toHaveLength(count);
     const withCauses = evalIssues.filter((entry) => entry.causePaths !== undefined);
@@ -288,8 +280,7 @@ describe('evaluation causePaths', () => {
     engine.compile(schema);
     const status = validation.getValidationStatus();
     const evalIssues = status.issues.filter(
-      (entry): entry is Extract<ValidationIssue, { kind: 'evaluation' }> =>
-        entry.kind === 'evaluation',
+      (entry): entry is Extract<ValidationIssue, { kind: 'evaluation' }> => entry.kind === 'evaluation',
     );
     expect(evalIssues).toHaveLength(fanout + 1);
     for (const entry of evalIssues) {

@@ -117,10 +117,7 @@ export function exportEngineState(
   presentContainers: readonly string[],
 ): EngineStateV2 {
   if (!host.isCompiled()) {
-    throw new WtProtocolError(
-      ErrorCode.EngineNotCompiled,
-      'Engine not compiled. Call compile() first.',
-    );
+    throw new WtProtocolError(ErrorCode.EngineNotCompiled, 'Engine not compiled. Call compile() first.');
   }
   const rows = registry.exportRows();
   for (const [path, field] of Object.entries(schema)) {
@@ -132,18 +129,10 @@ export function exportEngineState(
     registry.order(path)?.forEach((key) => keys.push(key));
     setOwnProperty(order, path, keys);
   }
-  return buildExportedState(
-    host.getBlackboard().snapshot(),
-    host.getSchemaVersion(),
-    rows,
-    order,
-    presentContainers,
-  );
+  return buildExportedState(host.getBlackboard().snapshot(), host.getSchemaVersion(), rows, order, presentContainers);
 }
 
-export function assertValidImportedStateStructure(
-  state: unknown,
-): asserts state is ExportedEngineState {
+export function assertValidImportedStateStructure(state: unknown): asserts state is ExportedEngineState {
   if (!isPlainRecord(state)) {
     throw new WtProtocolError(ErrorCode.InvalidCommand, 'Imported state must be a plain object');
   }
@@ -154,8 +143,7 @@ export function assertValidImportedStateStructure(
   const schemaVersion = Object.getOwnPropertyDescriptor(state, 'schemaVersion');
   if (
     schemaVersion &&
-    (!('value' in schemaVersion) ||
-      (schemaVersion.value !== undefined && typeof schemaVersion.value !== 'string'))
+    (!('value' in schemaVersion) || (schemaVersion.value !== undefined && typeof schemaVersion.value !== 'string'))
   ) {
     throw new WtProtocolError(
       ErrorCode.InvalidCommand,
@@ -207,10 +195,7 @@ export function importEngineState(
   checkpoint?: RuntimeCheckpoint,
 ): ChangeSet {
   if (!host.isCompiled()) {
-    throw new WtProtocolError(
-      ErrorCode.EngineNotCompiled,
-      'Engine not compiled. Call compile() first.',
-    );
+    throw new WtProtocolError(ErrorCode.EngineNotCompiled, 'Engine not compiled. Call compile() first.');
   }
   assertValidImportedStateStructure(state);
   const engineSchemaVersion = host.getSchemaVersion();
@@ -248,9 +233,7 @@ export function importEngineState(
       const keys =
         state.rowKeys &&
         Object.fromEntries(
-          Object.entries(state.rowKeys).filter(
-            ([path]) => targetRows.has(path) || !resolveCollection(schema, path),
-          ),
+          Object.entries(state.rowKeys).filter(([path]) => targetRows.has(path) || !resolveCollection(schema, path)),
         );
       hooks.restoreCollectionRows?.(keys);
     }
@@ -314,9 +297,7 @@ export function resolveImportedCollectionRows(
     if (!collection) continue;
     const parents = snapshotRowSegments(schema, path);
     if (!parents) continue;
-    const missingParent = parents.some(
-      ({ collectionPath, index }) => !result.get(collectionPath)?.indices.has(index),
-    );
+    const missingParent = parents.some(({ collectionPath, index }) => !result.get(collectionPath)?.indices.has(index));
     if (!missingParent) {
       result.set(path, { indices, emptyTemplate: Object.keys(collection.itemSchema).length === 0 });
     }
@@ -360,9 +341,7 @@ function ensureCollectionStructure(
   const exportedRows = host.exportCollectionRows?.() ?? {};
   for (const [collectionPath, { indices }] of targetRows) {
     const schema = hooks.getReadonlySchema();
-    const collection = Object.hasOwn(schema, collectionPath)
-      ? schema[collectionPath]?.collection
-      : undefined;
+    const collection = Object.hasOwn(schema, collectionPath) ? schema[collectionPath]?.collection : undefined;
     if (!collection) continue;
     const fields = Object.keys(collection.itemSchema);
     const keyedRows = Object.hasOwn(exportedRows, collectionPath)
@@ -376,10 +355,7 @@ function ensureCollectionStructure(
       const prefix = `${collectionPath}[${index}].`;
       if (partial?.has(prefix)) continue;
       const existing = keyedRows?.has(index) === true;
-      const complete =
-        fields.length === 0
-          ? existing
-          : fields.every((name) => Object.hasOwn(schema, prefix + name));
+      const complete = fields.length === 0 ? existing : fields.every((name) => Object.hasOwn(schema, prefix + name));
       if (complete) continue;
       const added = hooks.materializeItem(collectionPath, index, {
         existingRow: existing,
@@ -389,10 +365,7 @@ function ensureCollectionStructure(
       appended = true;
     }
     if (appended) {
-      hooks.recomputeCollectionDependents(
-        collectionPath,
-        touchedPaths.length > 0 ? touchedPaths : undefined,
-      );
+      hooks.recomputeCollectionDependents(collectionPath, touchedPaths.length > 0 ? touchedPaths : undefined);
     }
   }
 }

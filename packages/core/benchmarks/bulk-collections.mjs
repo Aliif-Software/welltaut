@@ -115,8 +115,7 @@ function collectionPass(operation, rows, samples) {
     } else {
       engine.batch((dispatch) => {
         for (let i = rows - 1; i >= (mixed ? 1 : 0); i--) {
-          if (remove || replace)
-            dispatch({ type: CommandType.RemoveItem, path, index: replace ? rows - 1 : i });
+          if (remove || replace) dispatch({ type: CommandType.RemoveItem, path, index: replace ? rows - 1 : i });
           if (!remove) dispatch({ type: CommandType.AppendItem, path });
         }
       });

@@ -22,17 +22,10 @@ describe('staged validation work with unrelated dirty fields, drafts and pending
         const owner = validationFixture(n);
         try {
           owner.dirty();
-          function check(
-            label: string,
-            scopes: readonly ValidationScope[],
-            count: number,
-            listed = 0,
-          ) {
+          function check(label: string, scopes: readonly ValidationScope[], count: number, listed = 0) {
             owner.calls.length = 0;
             const sample = observeValidation(owner, label, n, () =>
-              owner.validation.withPreview([...commands], (view) =>
-                view.getValidationStatus({ scopes }),
-              ),
+              owner.validation.withPreview([...commands], (view) => view.getValidationStatus({ scopes })),
             );
             const width = 3 * count + (listed ? 1 : 0);
             expect(sample.results).toBe(width);
@@ -80,9 +73,7 @@ describe('staged validation work with unrelated dirty fields, drafts and pending
           expect(owner.validation.getDrafts().size).toBe(drafts);
           expect(owner.remote.getPendingPaths()).toHaveLength(pending);
           const sample = observeValidation(owner, 'preview-' + dimension, n, () =>
-            owner.validation.withPreview([...commands], (view) =>
-              view.getValidationStatus({ scopes: [first] }),
-            ),
+            owner.validation.withPreview([...commands], (view) => view.getValidationStatus({ scopes: [first] })),
           );
           expect(owner.calls).toEqual([target]);
           expect(sample.fields).toBe(3);
@@ -110,9 +101,7 @@ describe('staged validation work with unrelated dirty fields, drafts and pending
         const sample = observeValidation(owner, 'preview-repeat', repeats, () => {
           let last: ValidationStatus | undefined;
           for (let i = 0; i < repeats; i++) {
-            last = owner.validation.withPreview([...commands], (view) =>
-              view.getValidationStatus(query),
-            );
+            last = owner.validation.withPreview([...commands], (view) => view.getValidationStatus(query));
           }
           if (!last?.ready) throw new Error('Expected the final preview to be ready');
           return last;

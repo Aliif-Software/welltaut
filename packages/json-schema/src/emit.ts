@@ -19,9 +19,7 @@ function preflight(top: Node, detached?: Node) {
     references += (site.trace?.length ?? 0) - (parent?.trace?.length ?? 0);
     if (++occurrences > Limit.expanded || references > Limit.expanded || units > Limit.output) {
       if (source.target) {
-        const edge = parent?.trace
-          ? { pointer: source.site.pointer, trace: parent.trace }
-          : source.site;
+        const edge = parent?.trace ? { pointer: source.site.pointer, trace: parent.trace } : source.site;
         invalid('limit', '$ref', edge);
       }
       fail('limit', key, site);
@@ -29,8 +27,7 @@ function preflight(top: Node, detached?: Node) {
     for (const [name, property] of node.properties) {
       const path = length + name.length + (length ? 1 : 0);
       units += path;
-      if (++fields > Limit.fields || path > Limit.path)
-        fail('limit', name, use(property, site).site);
+      if (++fields > Limit.fields || path > Limit.path) fail('limit', name, use(property, site).site);
       count(property, path, name, site);
     }
     if (node.item) count(node.item, length + 3, 'items', site);
@@ -81,13 +78,7 @@ export function emit(top: Node, definitions: ReadonlyMap<string, Node>, nodes: r
   function annotate(node: Node) {
     if (node.annotations) annotations[node.site.pointer] = node.annotations;
   }
-  function declare(
-    current: Use,
-    schema: WtSchema,
-    prefix: string,
-    scope: string,
-    publish: boolean,
-  ) {
+  function declare(current: Use, schema: WtSchema, prefix: string, scope: string, publish: boolean) {
     const { node, site } = current;
     for (const [key, property] of node.properties) {
       const path = prefix + key;

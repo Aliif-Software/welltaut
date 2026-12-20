@@ -3,8 +3,8 @@ import { ROW_WILDCARD, parseFieldPath, type RowScope } from './path';
 import { RowMap } from './row-index';
 
 /**
- * A concrete branch contains only actual declarations. The item branch is independent of them,
- * including when an old slot is about to be reused.
+ * A concrete branch contains only actual declarations. The item branch is independent of them, including when an old
+ * slot is about to be reused.
  */
 export interface Shape {
   field?: WtField;
@@ -17,11 +17,7 @@ export interface Shape {
 
 export function validKey(name: string): boolean {
   return (
-    name !== 'constructor' &&
-    name !== 'prototype' &&
-    name !== '__proto__' &&
-    name.trim() !== '' &&
-    !/[.[\]]/.test(name)
+    name !== 'constructor' && name !== 'prototype' && name !== '__proto__' && name.trim() !== '' && !/[.[\]]/.test(name)
   );
 }
 
@@ -41,8 +37,8 @@ function child(parent: Shape, name: string): Shape {
 }
 
 /**
- * Maintained alongside compiled fields, including structural undo. An incompatible flat declaration
- * only prevents using structured I/O.
+ * Maintained alongside compiled fields, including structural undo. An incompatible flat declaration only prevents using
+ * structured I/O.
  */
 export class StructuredShape {
   root: Shape = {};
@@ -144,9 +140,7 @@ export class StructuredShape {
         (node.rows?.size && !node.field?.collection && !node.item);
       if (incompatible) {
         const prefix = path.slice(0, end);
-        const invalid = node.item?.invalid
-          ? prefix + ROW_WILDCARD + '.' + node.item.invalid
-          : prefix;
+        const invalid = node.item?.invalid ? prefix + ROW_WILDCARD + '.' + node.item.invalid : prefix;
         if (root === this.root) this.issues.set(node, invalid);
         else root.invalid ??= invalid;
       } else if (this.issues.size) this.issues.delete(node);
@@ -179,8 +173,7 @@ export class StructuredShape {
     let node = this.root;
     for (const part of parseFieldPath(path) ?? []) {
       if (part.kind === 'wildcard') return;
-      const next =
-        part.kind === 'field' ? node.children?.get(part.name) : node.rows?.get(part.index);
+      const next = part.kind === 'field' ? node.children?.get(part.name) : node.rows?.get(part.index);
       if (!next) return;
       stack.push([node, part.kind === 'field' ? part.name : part.index]);
       node = next;

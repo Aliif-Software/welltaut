@@ -57,14 +57,7 @@ const playgroundTheme = EditorView.theme({
   },
 });
 
-export function CodeEditor({
-  value,
-  onChange,
-  onSubmit,
-  readOnly = false,
-  ariaLabel,
-  testId,
-}: CodeEditorProps) {
+export function CodeEditor({ value, onChange, onSubmit, readOnly = false, ariaLabel, testId }: CodeEditorProps) {
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const onSubmitRef = useRef(onSubmit);

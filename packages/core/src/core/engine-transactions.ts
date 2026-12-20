@@ -2,12 +2,7 @@ import { ErrorCode } from '../constants';
 import { EngineCompiler } from './engine-compiler';
 import { type ActiveTransactionTrace, EngineEvaluation } from './engine-evaluation';
 import { EngineEvents } from './engine-events';
-import {
-  type CommitDetails,
-  type MoveDelta,
-  type EngineLifecycleObserver,
-  safeLogError,
-} from './engine-internal';
+import { type CommitDetails, type MoveDelta, type EngineLifecycleObserver, safeLogError } from './engine-internal';
 import { EngineSchema } from './engine-schema';
 import { assertNotPreview, WtProtocolError } from './errors';
 import type {
@@ -29,10 +24,7 @@ import {
 } from './transaction';
 import { TransactionSession } from './transaction-session';
 
-function beginNestedObserver(
-  frame: TransactionFrameSavepoint,
-  observer: EngineLifecycleObserver,
-): void {
+function beginNestedObserver(frame: TransactionFrameSavepoint, observer: EngineLifecycleObserver): void {
   if (observer.beginNestedTransaction) {
     (frame.nestedHandles ??= []).push(observer.beginNestedTransaction());
   }
@@ -96,11 +88,7 @@ export class EngineTransactions {
     >,
     private readonly evaluation: Pick<
       EngineEvaluation,
-      | 'applyHiddenResets'
-      | 'commitFailureCauses'
-      | 'flushDirty'
-      | 'precision'
-      | 'resolveFieldVisibilityLive'
+      'applyHiddenResets' | 'commitFailureCauses' | 'flushDirty' | 'precision' | 'resolveFieldVisibilityLive'
     >,
     private readonly compiler: Pick<EngineCompiler, 'applyStructuralUndoOp'>,
     private readonly apply: (command: ActionCommand) => ActionCommand,
@@ -202,10 +190,7 @@ export class EngineTransactions {
 
   preview(commands: ActionCommand[]): ChangeSet;
   preview<Result>(commands: ActionCommand[], project: PreviewCallback<Result>): Result;
-  preview<Result>(
-    commands: ActionCommand[],
-    project?: PreviewCallback<Result>,
-  ): ChangeSet | Result {
+  preview<Result>(commands: ActionCommand[], project?: PreviewCallback<Result>): ChangeSet | Result {
     const operation = project ? 'withPreview' : 'preview';
     this.events.assertNotEmitting(operation);
     this.model.assertCompiled();
@@ -321,8 +306,7 @@ export class EngineTransactions {
   }
 
   private captureMoves(frame: TransactionFrameSavepoint): MoveDelta | undefined {
-    if (!Array.from(this.events.lifecycleObservers).some((observer) => observer.recordMoves))
-      return undefined;
+    if (!Array.from(this.events.lifecycleObservers).some((observer) => observer.recordMoves)) return undefined;
     const moves = frame.structuralUndoOps.filter((op) => op.kind === 'move');
     if (!moves.length) return undefined;
     const before = new Map<string, ValueNode | undefined>();
@@ -399,8 +383,7 @@ export class EngineTransactions {
       const order = this.model.rowRegistry.orderChanges(frame.collectionRowBaseline);
       const presence = isOutermost ? this.model.containers.changes(frame) : [];
       if (isOutermost) {
-        schemaChanged =
-          this.model.schemaRevision - schemaRevisionAtStart !== frame.unchangedMetadataWrites;
+        schemaChanged = this.model.schemaRevision - schemaRevisionAtStart !== frame.unchangedMetadataWrites;
         valueOnly =
           !presence.length &&
           !frame.importedState &&
@@ -488,39 +471,20 @@ export class EngineTransactions {
               try {
                 observer.onAfterImportCommit?.();
               } catch (error) {
-                safeLogError(
-                  this.events.logger,
-                  'Lifecycle observer onAfterImportCommit error:',
-                  error,
-                );
+                safeLogError(this.events.logger, 'Lifecycle observer onAfterImportCommit error:', error);
               }
             }
           }
           if (this.events.destroyGeneration !== genAtStart) return;
           if (hasChanges) {
-            this.events.prepareEmit(
-              committedChangeSet,
-              resetPaths,
-              unchangedWrites,
-              valueOnly,
-              details,
-            );
+            this.events.prepareEmit(committedChangeSet, resetPaths, unchangedWrites, valueOnly, details);
           } else {
             for (const observer of Array.from(this.events.lifecycleObservers)) {
               if (this.events.destroyGeneration !== genAtStart) return;
               try {
-                observer.onAfterSilentCommit?.(
-                  committedChangeSet,
-                  resetPaths,
-                  unchangedWrites,
-                  schemaChanged,
-                );
+                observer.onAfterSilentCommit?.(committedChangeSet, resetPaths, unchangedWrites, schemaChanged);
               } catch (error) {
-                safeLogError(
-                  this.events.logger,
-                  'Lifecycle observer onAfterSilentCommit error:',
-                  error,
-                );
+                safeLogError(this.events.logger, 'Lifecycle observer onAfterSilentCommit error:', error);
               }
             }
           }
@@ -549,8 +513,7 @@ export class EngineTransactions {
         }
       }
 
-      if (hasChanges && this.events.destroyGeneration === genAtStart)
-        this.events.emit(committedChangeSet);
+      if (hasChanges && this.events.destroyGeneration === genAtStart) this.events.emit(committedChangeSet);
     });
     return committedChangeSet;
   }

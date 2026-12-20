@@ -8,8 +8,7 @@ import { WtValidation } from '../src/validation/wt-validation';
 /**
  * E2E Integration Tests
  *
- * These tests simulate real-world usage scenarios with complex forms, async validation, and
- * concurrent operations.
+ * These tests simulate real-world usage scenarios with complex forms, async validation, and concurrent operations.
  */
 
 interface SnapshotEntry {

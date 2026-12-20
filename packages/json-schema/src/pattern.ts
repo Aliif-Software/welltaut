@@ -31,11 +31,7 @@ export function pattern(value: unknown, site: Site) {
   if (typeof value !== 'string') invalid('schema', 'pattern', site);
   const result = checkPattern(value);
   if (!result.ok)
-    invalid(
-      result.reason === 'syntax' || result.reason === 'unsupported' ? 'pattern' : 'limit',
-      'pattern',
-      site,
-    );
+    invalid(result.reason === 'syntax' || result.reason === 'unsupported' ? 'pattern' : 'limit', 'pattern', site);
   if (!commonAtoms(value)) invalid('pattern', 'pattern', site);
 }
 
@@ -45,8 +41,7 @@ export class PatternBudget {
 
   match(source: string, input: string, site: Site, instance: string) {
     this.work += Math.min(Limit.patternStepCap, (input.length + 1) * Limit.patternStepsPerUnit);
-    if (++this.calls > Limit.patternCalls || this.work > Limit.patternWork)
-      invalid('limit', 'pattern', site, instance);
+    if (++this.calls > Limit.patternCalls || this.work > Limit.patternWork) invalid('limit', 'pattern', site, instance);
     const result = testPattern(input, source);
     if (!result.ok) invalid('limit', 'pattern', site, instance);
     if (!result.value) invalid('pattern', 'pattern', site, instance);

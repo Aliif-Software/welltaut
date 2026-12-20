@@ -52,10 +52,7 @@ export function referenceStatus(
   else
     for (const scope of query.scopes) {
       const { kind, path } = scope;
-      const index =
-        kind === 'row'
-          ? state.rowKeys[path]?.find((row) => row.key === scope.rowKey)?.index
-          : undefined;
+      const index = kind === 'row' ? state.rowKeys[path]?.find((row) => row.key === scope.rowKey)?.index : undefined;
       for (const name of sorted) {
         const match =
           kind === 'row'
@@ -77,9 +74,7 @@ export function referenceStatus(
         warnings: [],
       },
   );
-  const errorsByPath = Object.fromEntries(
-    Object.entries(full.errorsByPath).filter(([path]) => visible.includes(path)),
-  );
+  const errorsByPath = Object.fromEntries(Object.entries(full.errorsByPath).filter(([path]) => visible.includes(path)));
   const evaluationErrors = Object.fromEntries(
     Object.entries(full.evaluationErrors).filter(([path]) => selection.has(path)),
   );

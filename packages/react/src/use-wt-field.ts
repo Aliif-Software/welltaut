@@ -39,9 +39,9 @@ export interface UseWtFieldResult {
 }
 
 /**
- * Field-level hook bound to a useWtEngine() result, a WtValidation instance, or a raw WtEngine. The
- * external-store snapshot is cached per field (value + visibility + validation), so unrelated field
- * edits produce zero extra renders in memoized consumers.
+ * Field-level hook bound to a useWtEngine() result, a WtValidation instance, or a raw WtEngine. The external-store
+ * snapshot is cached per field (value + visibility + validation), so unrelated field edits produce zero extra renders
+ * in memoized consumers.
  */
 export function useWtField(
   engineSource: WtEngineSource,
@@ -70,10 +70,7 @@ export function useWtField(
     },
     [engine, path],
   );
-  const getExplanation = useCallback(
-    () => (engine.isCompiled() ? engine.explain(path) : null),
-    [engine, path],
-  );
+  const getExplanation = useCallback(() => (engine.isCompiled() ? engine.explain(path) : null), [engine, path]);
 
   return {
     value: slice.value,

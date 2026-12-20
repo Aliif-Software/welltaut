@@ -13,6 +13,7 @@ import {
 import { RowMap } from '../src/core/row-index';
 import { StateVersion } from '../src/core/state-version';
 import type { Shape } from '../src/core/structured-shape';
+import { ValidationReader } from '../src/validation/validation-reader';
 import { measure, model } from './order-work';
 
 export const sizes = [256, 1024, 4096];
@@ -59,9 +60,7 @@ export function validationFixture(n: number) {
   function dirty(drafts = n, pending = n) {
     calls.length = 0;
     version++;
-    engine.execute(
-      edits.map((path): ActionCommand => ({ type: CommandType.SetValue, path, payload: version })),
-    );
+    engine.execute(edits.map((path): ActionCommand => ({ type: CommandType.SetValue, path, payload: version })));
     expect(calls).toEqual([]);
     for (let i = 0; i < n; i++) {
       const path = sibling(i);
@@ -110,12 +109,12 @@ export function observeValidation(
   }
   record(index);
   const sensitive = new WeakSet<object>([
-    validation['syncResultCache'],
-    validation['fieldSliceCache'],
-    validation['drafts'],
-    validation['pendingDirtyPaths'],
-    validation['pendingCandidatePaths'],
-    validation['impureValidationPaths'],
+    validation['rules'].syncResultCache,
+    validation['rules'].fieldSliceCache,
+    validation['inputs'].drafts,
+    validation['batch'].pendingDirtyPaths,
+    validation['batch'].pendingCandidatePaths,
+    validation['rules'].impureValidationPaths,
     owner.remote['asyncValidators'],
     owner.remote['epochByPath'],
     owner.remote['pendingValidations'],
@@ -123,11 +122,7 @@ export function observeValidation(
     owner.remote['evidence'],
   ]);
   const restore: Array<() => void> = [];
-  function intercept(
-    prototype: object,
-    name: PropertyKey,
-    before: (source: object, arg: unknown) => void,
-  ) {
+  function intercept(prototype: object, name: PropertyKey, before: (source: object, arg: unknown) => void) {
     const original: unknown = Reflect.get(prototype, name);
     if (typeof original !== 'function') throw new Error(String(name));
     restore.push(() => Reflect.set(prototype, name, original));
@@ -161,13 +156,14 @@ export function observeValidation(
       intercept(RowMap.prototype, 'get', (map) => {
         if (rows.has(map)) counts.slots++;
       });
-      intercept(WtValidation.prototype, 'asyncEvidence', () => {
+      intercept(ValidationReader.prototype, 'asyncEvidence', () => {
         counts.asyncReads++;
       });
-      for (const method of ['validateField', 'previewResult'])
-        intercept(WtValidation.prototype, method, () => {
-          counts.fields++;
-        });
+      const countField = () => {
+        counts.fields++;
+      };
+      intercept(WtValidation.prototype, 'validateField', countField);
+      intercept(ValidationReader.prototype, 'previewResult', countField);
       results = read().results.length;
     } finally {
       for (const undo of restore.reverse()) undo();
@@ -194,9 +190,7 @@ export function observeValidation(
       work.resultLists +
       work.sibling,
   };
-  const output = label.startsWith('preview-')
-    ? process.env.WT_PREVIEW_COUNTS
-    : process.env.WT_VALIDATION_COUNTS;
+  const output = label.startsWith('preview-') ? process.env.WT_PREVIEW_COUNTS : process.env.WT_VALIDATION_COUNTS;
   if (output) appendFileSync(output, JSON.stringify({ label, n, ...sample }) + '\n');
   expect(sample.unrelated + counts.siblingReads + counts.scans).toBe(0);
   return sample;

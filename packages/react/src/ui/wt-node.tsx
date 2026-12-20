@@ -19,8 +19,8 @@ export interface WtNodeProps {
 const DEFAULT_NODE_LABELS: WtNodeLabels = { add: 'Add', remove: 'Remove' };
 
 /**
- * Recursive schema renderer. Reads the resolved authoring schema from the engine and renders
- * objects, collections, and leaf fields without duplicating schema knowledge in the page.
+ * Recursive schema renderer. Reads the resolved authoring schema from the engine and renders objects, collections, and
+ * leaf fields without duplicating schema knowledge in the page.
  */
 export function WtNode({ path, engine: engineProp, labels }: WtNodeProps) {
   const engineCtx = useWtEngineContext();
@@ -50,12 +50,7 @@ export function WtNode({ path, engine: engineProp, labels }: WtNodeProps) {
               <div key={row.key}>
                 {itemSchema && typeof itemSchema === 'object'
                   ? Object.keys(itemSchema.fields).map((key) => (
-                      <WtNode
-                        key={key}
-                        {...engineProps}
-                        path={resolveFieldPath(row.key, key)}
-                        labels={nodeLabels}
-                      />
+                      <WtNode key={key} {...engineProps} path={resolveFieldPath(row.key, key)} labels={nodeLabels} />
                     ))
                   : null}
                 <button type="button" onClick={() => removeByKey(row.key)}>

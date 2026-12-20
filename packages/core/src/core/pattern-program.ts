@@ -9,9 +9,8 @@ type Task =
   | { kind: 'loop'; split: number; star: boolean };
 
 /**
- * Emit backwards, passing the index of the known continuation to each child. A concatenation needs
- * no jump or patch list. Only a loop's own split needs a fixup. A counted repetition pushes
- * references, never copied subtrees.
+ * Emit backwards, passing the index of the known continuation to each child. A concatenation needs no jump or patch
+ * list. Only a loop's own split needs a fixup. A counted repetition pushes references, never copied subtrees.
  */
 export function emitPattern({ root, intervals }: PatternPlan): Uint16Array {
   const count = root.states + 1;
@@ -34,12 +33,7 @@ export function emitPattern({ root, intervals }: PatternPlan): Uint16Array {
     if (!node) break;
     switch (node.kind) {
       case 'atom':
-        entry = emit(
-          node.op,
-          entry,
-          node.op === Op.Class ? table + node.operand : node.operand,
-          node.count,
-        );
+        entry = emit(node.op, entry, node.op === Op.Class ? table + node.operand : node.operand, node.count);
         break;
       case 'concat':
         tasks.push(node.left, node.right);

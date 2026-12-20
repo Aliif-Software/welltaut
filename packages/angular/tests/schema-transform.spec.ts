@@ -1,12 +1,7 @@
 import { HiddenValueBehavior, PrecisionMode } from '@welltaut/core';
 import { describe, it, expect } from 'vitest';
 
-import {
-  SchemaTransform,
-  NgWtSchema,
-  createCanonicalPath,
-  parseCanonicalPath,
-} from '../src/schema-transform';
+import { SchemaTransform, NgWtSchema, createCanonicalPath, parseCanonicalPath } from '../src/schema-transform';
 
 describe('SchemaTransform', () => {
   const transform = new SchemaTransform();
@@ -151,15 +146,11 @@ describe('SchemaTransform', () => {
       // uiSchema must have resolved NgWtSchema objects, not raw strings
       expect(typeof result.uiSchema.fields.items?.collection?.itemSchema).toBe('object');
       expect(result.uiSchema.fields.items?.collection?.itemSchema).toEqual(lineItem);
-      expect(
-        typeof result.uiSchema.fields.nestedGroup?.fields?.subItems?.collection?.itemSchema,
-      ).toBe('object');
+      expect(typeof result.uiSchema.fields.nestedGroup?.fields?.subItems?.collection?.itemSchema).toBe('object');
 
       // Caller's authoring object must not be mutated
       expect(authoring.fields.items?.collection?.itemSchema).toBe('LineItem');
-      expect(authoring.fields.nestedGroup?.fields?.subItems?.collection?.itemSchema).toBe(
-        'LineItem',
-      );
+      expect(authoring.fields.nestedGroup?.fields?.subItems?.collection?.itemSchema).toBe('LineItem');
     });
 
     it('should throw when a named collection schema reference is not in registry', () => {
@@ -173,9 +164,7 @@ describe('SchemaTransform', () => {
         },
       };
 
-      expect(() => transform.transform(authoring)).toThrow(
-        'Unknown collection schema reference "MissingSchema"',
-      );
+      expect(() => transform.transform(authoring)).toThrow('Unknown collection schema reference "MissingSchema"');
     });
 
     it('should transform nested object structure', () => {

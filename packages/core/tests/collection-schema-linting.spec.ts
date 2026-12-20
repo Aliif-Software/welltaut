@@ -43,9 +43,7 @@ describe('collection schema linting', () => {
       'items[0].sub': { rule: 'qty * sharedFactor' },
       grandTotal: { rule: 'SUM(items[*].sub)' },
     });
-    const unusedPaths = noFalseUnused.issues
-      .filter((i) => i.code === SchemaLintCode.UnusedComputed)
-      .map((i) => i.path);
+    const unusedPaths = noFalseUnused.issues.filter((i) => i.code === SchemaLintCode.UnusedComputed).map((i) => i.path);
     expect(unusedPaths).toEqual(['grandTotal']);
   });
 });

@@ -79,11 +79,7 @@ describe('FunctionRegistry', () => {
     });
 
     it('should register a raw-value function with exact arity', () => {
-      registry.registerFunction(
-        'DOUBLE',
-        { kind: ArityKind.Exact, count: 1 },
-        ([value]) => Number(value) * 2,
-      );
+      registry.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([value]) => Number(value) * 2);
 
       const fn = eager(registry.get('DOUBLE'));
 

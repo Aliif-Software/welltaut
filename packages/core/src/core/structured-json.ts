@@ -45,8 +45,8 @@ export function isObject(value: unknown): value is StructuredData {
 }
 
 /**
- * Reflection never reads an accessor on an ordinary object. Proxy traps and duplicate keys already
- * dropped by a decoder are outside this boundary.
+ * Reflection never reads an accessor on an ordinary object. Proxy traps and duplicate keys already dropped by a decoder
+ * are outside this boundary.
  */
 export class StructuredBoundary {
   private nodes = 0;
@@ -55,11 +55,7 @@ export class StructuredBoundary {
 
   constructor(
     readonly operation: Operation,
-    private readonly onField?: (
-      at: Location,
-      target: Shape | undefined,
-      value: StructuredValue,
-    ) => void,
+    private readonly onField?: (at: Location, target: Shape | undefined, value: StructuredValue) => void,
   ) {}
 
   fail(
@@ -111,13 +107,7 @@ export class StructuredBoundary {
     return Object.freeze({ mode, applyDefaults: flag === true });
   }
 
-  limit(
-    at: Location,
-    actual: number,
-    limit: number,
-    units: string,
-    code: ErrorCode = ErrorCode.InvalidCommand,
-  ): void {
+  limit(at: Location, actual: number, limit: number, units: string, code: ErrorCode = ErrorCode.InvalidCommand): void {
     if (actual > limit) this.fail('resource', at, code, { actual, limit, units });
   }
 
@@ -146,16 +136,10 @@ export class StructuredBoundary {
   }
 
   /**
-   * For input, copy before planning or invoking plugins. For projection, call only on included
-   * leaves, counting emitted containers separately.
+   * For input, copy before planning or invoking plugins. For projection, call only on included leaves, counting emitted
+   * containers separately.
    */
-  copy(
-    value: unknown,
-    at: Location,
-    key?: string,
-    shape?: Shape,
-    seen = this.seen,
-  ): StructuredValue {
+  copy(value: unknown, at: Location, key?: string, shape?: Shape, seen = this.seen): StructuredValue {
     this.enter(at, key);
     if (value === null || typeof value === 'boolean') return value;
     if (typeof value === 'string') {
@@ -163,8 +147,7 @@ export class StructuredBoundary {
       return value;
     }
     if (typeof value === 'number') {
-      if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))
-        this.fail('number', at);
+      if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) this.fail('number', at);
       return value === 0 ? 0 : value;
     }
     if (typeof value !== 'object' || seen.has(value)) this.fail('json', at);
@@ -215,12 +198,10 @@ export class StructuredBoundary {
       const entry = this.copy(this.own(value, name, child), child, name, target, seen);
       // Finish this property before examining the next sibling. An invalid
       // value later in the document must not mask a prior domain error.
-      if (shape && !shape.item && (!shape.field || shape.field.group))
-        this.onField?.(child, target, entry);
+      if (shape && !shape.item && (!shape.field || shape.field.group)) this.onField?.(child, target, entry);
       copy[name] = entry;
     }
-    if (first !== undefined)
-      this.limit(property(at, first), first.length, MAX_KEY, 'key UTF-16 units');
+    if (first !== undefined) this.limit(property(at, first), first.length, MAX_KEY, 'key UTF-16 units');
     return Object.freeze(copy);
   }
 }

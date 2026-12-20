@@ -44,11 +44,7 @@ function toStaticProviders(): StaticProvider[] {
 export function createFormScope(extraProviders: StaticProvider[] = []) {
   const { destroyRef, destroy: destroyRefCallbacks } = createTestDestroyRef();
   const injector = Injector.create({
-    providers: [
-      ...toStaticProviders(),
-      ...extraProviders,
-      { provide: DestroyRef, useValue: destroyRef },
-    ],
+    providers: [...toStaticProviders(), ...extraProviders, { provide: DestroyRef, useValue: destroyRef }],
   });
   const engineService = injector.get(WtEngineService);
   const formService = runInInjectionContext(injector, () => new WtFormService());

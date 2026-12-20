@@ -1,11 +1,6 @@
 import { expect } from 'vitest';
 
-import {
-  compileJsonSchema,
-  type CompiledJsonSchema,
-  type JsonSchemaCode,
-  type JsonSchemaIssue,
-} from '../src';
+import { compileJsonSchema, type CompiledJsonSchema, type JsonSchemaCode, type JsonSchemaIssue } from '../src';
 
 export const dialect = 'https://json-schema.org/draft/2020-12/schema';
 export const record = (properties: Record<string, unknown>, required: string[] = []) => ({

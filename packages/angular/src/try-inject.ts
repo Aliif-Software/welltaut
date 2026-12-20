@@ -4,8 +4,8 @@ const NG0203_ERROR_CODE = 203;
 const NG0203_MESSAGE_TOKEN = 'NG0203';
 
 /**
- * Safely calls Angular's `inject(token, { optional: true })` without throwing `NG0203` when a
- * service is instantiated directly in headless unit tests outside an injection context.
+ * Safely calls Angular's `inject(token, { optional: true })` without throwing `NG0203` when a service is instantiated
+ * directly in headless unit tests outside an injection context.
  */
 export function tryInjectOptional<T>(token: ProviderToken<T>): T | null {
   try {

@@ -4,10 +4,7 @@ import type { EvalRuntimeContext } from './model/function';
 
 export function validateTimeZone(timeZone: string): void {
   if (typeof timeZone !== 'string' || timeZone.length === 0 || timeZone.trim() !== timeZone) {
-    throw new WtProtocolError(
-      ErrorCode.InvalidTimeZone,
-      `Invalid IANA timeZone: "${String(timeZone)}"`,
-    );
+    throw new WtProtocolError(ErrorCode.InvalidTimeZone, `Invalid IANA timeZone: "${String(timeZone)}"`);
   }
   if (timeZone === TimeZone.Utc) {
     return;
@@ -73,11 +70,7 @@ export function createDateFormatter(timeZone: string): (epochMs: number) => stri
     const isBc = era.includes('B');
     // Astronomical year 0 is formatted as "1 BC" by Intl.DateTimeFormat('en-US').
     const astronomicalYear = isBc ? 1 - numericYear : numericYear;
-    if (
-      !Number.isInteger(astronomicalYear) ||
-      astronomicalYear < MIN_ISO_YEAR ||
-      astronomicalYear > MAX_ISO_YEAR
-    ) {
+    if (!Number.isInteger(astronomicalYear) || astronomicalYear < MIN_ISO_YEAR || astronomicalYear > MAX_ISO_YEAR) {
       throw new RangeError('Date year out of supported YYYY-MM-DD range [0000, 9999]');
     }
     return `${String(astronomicalYear).padStart(DateConstant.IsoYearLength, '0')}-${month.padStart(DateConstant.IsoDatePartLength, '0')}-${day.padStart(DateConstant.IsoDatePartLength, '0')}`;

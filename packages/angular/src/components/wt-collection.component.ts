@@ -11,11 +11,7 @@ import {
 } from '@angular/core';
 import type { EngineValue } from '@welltaut/core';
 
-import {
-  WtEngineService,
-  type WtCollectionOrder,
-  type WtCollectionRow,
-} from '../services/wt-engine.service';
+import { WtEngineService, type WtCollectionOrder, type WtCollectionRow } from '../services/wt-engine.service';
 import { WtFormService } from '../services/wt-form.service';
 
 export type { WtCollectionOrder, WtCollectionRow } from '../services/wt-engine.service';
@@ -23,9 +19,8 @@ export type { WtCollectionOrder, WtCollectionRow } from '../services/wt-engine.s
 /**
  * Typed context exposed to `<ng-template wtCollectionTemplate>` inside `<wt-collection>`.
  *
- * Rows follow `order` (`'presentation'` by default, or `'numeric'` for sparse slot order).
- * `moveByKey(rowKey, targetPosition)` always expects a zero-based rank in the current presentation
- * order, never a concrete sparse index.
+ * Rows follow `order` (`'presentation'` by default, or `'numeric'` for sparse slot order). `moveByKey(rowKey,
+ * targetPosition)` always expects a zero-based rank in the current presentation order, never a concrete sparse index.
  */
 export interface WtCollectionTemplateContext {
   readonly $implicit: readonly WtCollectionRow[];
@@ -41,8 +36,8 @@ export interface WtCollectionTemplateContext {
 }
 
 /**
- * Marks the consumer-provided row template for a headless `<wt-collection>` host and narrows the
- * template context under strict Angular template type checking.
+ * Marks the consumer-provided row template for a headless `<wt-collection>` host and narrows the template context under
+ * strict Angular template type checking.
  */
 @Directive({
   selector: 'ng-template[wtCollectionTemplate]',
@@ -60,9 +55,9 @@ export class WtCollectionTemplateDirective {
 /**
  * Headless collection orchestrator for `@welltaut/angular`.
  *
- * Exposes core transactional row descriptors, sparse-index-safe path resolution, and atomic
- * `append`, `removeByKey`, `moveByKey`, and `clear` helpers to a consumer-provided `<ng-template
- * wtCollectionTemplate>` without imposing table markup or pagination styles.
+ * Exposes core transactional row descriptors, sparse-index-safe path resolution, and atomic `append`, `removeByKey`,
+ * `moveByKey`, and `clear` helpers to a consumer-provided `<ng-template wtCollectionTemplate>` without imposing table
+ * markup or pagination styles.
  */
 @Component({
   selector: 'wt-collection',
@@ -81,20 +76,18 @@ export class WtCollectionComponent {
   /** Row order projected into `rows`. Defaults to `'presentation'` so moves reorder visibly. */
   readonly order = input<WtCollectionOrder>('presentation');
 
-  readonly templateRef = contentChild<
+  readonly templateRef = contentChild<WtCollectionTemplateDirective, TemplateRef<WtCollectionTemplateContext>>(
     WtCollectionTemplateDirective,
-    TemplateRef<WtCollectionTemplateContext>
-  >(WtCollectionTemplateDirective, {
-    read: TemplateRef,
-    descendants: false,
-  });
+    {
+      read: TemplateRef,
+      descendants: false,
+    },
+  );
 
   private readonly engineService = inject(WtEngineService);
   private readonly formService = inject(WtFormService);
 
-  readonly mutationDisabled = computed<boolean>(
-    () => this.formService.isDisabled() || this.formService.isReadonly(),
-  );
+  readonly mutationDisabled = computed<boolean>(() => this.formService.isDisabled() || this.formService.isReadonly());
 
   readonly rows = computed<readonly WtCollectionRow[]>(() =>
     this.engineService.collectionRows(this.collectionPath(), this.order())(),
@@ -119,9 +112,8 @@ export class WtCollectionComponent {
   };
 
   /**
-   * Move `rowKey` to a zero-based `targetPosition` in the current presentation order while
-   * preserving its key and concrete sparse index. Delegates range and invalid-key validation
-   * directly to Core `moveItemByKey`.
+   * Move `rowKey` to a zero-based `targetPosition` in the current presentation order while preserving its key and
+   * concrete sparse index. Delegates range and invalid-key validation directly to Core `moveItemByKey`.
    */
   readonly moveByKey = (rowKey: string, targetPosition: number): void => {
     if (this.mutationDisabled()) return;

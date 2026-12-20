@@ -7,8 +7,7 @@ import { compile, extended, field, issue, rejects } from './fixtures';
 
 const at = '/properties/x';
 const precision = at + '/x-welltaut/precision';
-const decimal = (options: object = {}) =>
-  field(extended({ precision: { mode: PrecisionMode.Decimal, ...options } }));
+const decimal = (options: object = {}) => field(extended({ precision: { mode: PrecisionMode.Decimal, ...options } }));
 
 function coefficient(text: string) {
   const [raw = '', exp = '0'] = text.split('e');
@@ -49,22 +48,9 @@ describe('exact numeric profile', () => {
   });
 
   it('rejects unsafe numbers and preserves the actual decoded value', () => {
-    for (const x of [
-      Number.NaN,
-      Infinity,
-      -Infinity,
-      Number.MAX_SAFE_INTEGER + 1,
-      1e-37,
-      Number.MIN_VALUE,
-    ]) {
+    for (const x of [Number.NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1, 1e-37, Number.MIN_VALUE]) {
       rejects(field({ type: 'number', minimum: x }), 'precision', 'minimum', at + '/minimum');
-      issue(
-        compile(field({ type: 'number' })).check({ x }),
-        'precision',
-        'type',
-        at + '/type',
-        '/x',
-      );
+      issue(compile(field({ type: 'number' })).check({ x }), 'precision', 'type', at + '/type', '/x');
     }
     const { check } = compile(field({ type: 'integer', const: 1 }));
     expect(check({ x: JSON.parse('1.00000000000000001') })).toEqual([]);
@@ -72,8 +58,7 @@ describe('exact numeric profile', () => {
     expect(compile(field({ type: 'integer' })).check({ x: Number.MAX_SAFE_INTEGER })).toEqual([]);
     const tenths = compile(field({ type: 'number', multipleOf: 0.1 }));
     for (const x of [0.3, -0.3, 0, -0]) expect(tenths.check({ x })).toEqual([]);
-    for (const x of [0.31, 0.1 + 0.2])
-      issue(tenths.check({ x }), 'multiple', 'multipleOf', at + '/multipleOf', '/x');
+    for (const x of [0.31, 0.1 + 0.2]) issue(tenths.check({ x }), 'multiple', 'multipleOf', at + '/multipleOf', '/x');
   });
 
   it('requires canonical Decimal strings after ordinary string checks', () => {
@@ -117,8 +102,7 @@ describe('exact numeric profile', () => {
     const step = '0.' + '0'.repeat(EngineLimit.MaxDecimalScale - 1) + '1';
     const high = '9'.repeat(EngineLimit.MaxDecimalInputDigits);
     const { check } = compile(decimal({ minimum: step, maximum: high, multipleOf: step }));
-    for (const x of [step, high, '1', '1.000000000000000000000000000000000001'])
-      expect(check({ x })).toEqual([]);
+    for (const x of [step, high, '1', '1.000000000000000000000000000000000001']) expect(check({ x })).toEqual([]);
     issue(check({ x: '0' }), 'bound', 'minimum', precision + '/minimum', '/x');
     rejects(
       decimal({ minimum: '9'.repeat(EngineLimit.MaxDecimalInputDigits + 1) }),
@@ -145,16 +129,10 @@ describe('exact numeric profile', () => {
           const expected = stepOracle(x, step);
           const value = new Reference(x);
           expect(value.mod(step).isZero()).toBe(expected);
-          expect(
-            compile(field({ type: 'number', multipleOf: step })).check({ x }).length === 0,
-          ).toBe(expected);
+          expect(compile(field({ type: 'number', multipleOf: step })).check({ x }).length === 0).toBe(expected);
           const text = new Reference(step).toFixed();
-          const precise = compile(
-            decimal({ minimum: '-25', exclusiveMaximum: '30', multipleOf: text }),
-          );
-          expect(precise.check({ x: value.toFixed() }).length === 0).toBe(
-            value.gte(-25) && value.lt(30) && expected,
-          );
+          const precise = compile(decimal({ minimum: '-25', exclusiveMaximum: '30', multipleOf: text }));
+          expect(precise.check({ x: value.toFixed() }).length === 0).toBe(value.gte(-25) && value.lt(30) && expected);
         },
       ),
       { seed: 23017, numRuns: 400 },

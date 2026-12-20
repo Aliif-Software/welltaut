@@ -1,21 +1,9 @@
-import {
-  canonicalDecimal,
-  EngineLimit,
-  FieldMetadataKey,
-  type Primitive,
-  type StructuredData,
-} from '@welltaut/core';
+import { canonicalDecimal, EngineLimit, FieldMetadataKey, type Primitive, type StructuredData } from '@welltaut/core';
 
 import { child, fail, invalid, type Site } from './issue';
 import { extension } from './limits';
 
-export const bounds = [
-  'exclusiveMaximum',
-  'exclusiveMinimum',
-  'maximum',
-  'minimum',
-  'multipleOf',
-] as const;
+export const bounds = ['exclusiveMaximum', 'exclusiveMinimum', 'maximum', 'minimum', 'multipleOf'] as const;
 type Bound = (typeof bounds)[number];
 interface Exact {
   coefficient: bigint;
@@ -56,23 +44,14 @@ export function addBound(rules: NumericRules, data: StructuredData, parent: Site
   const { tests, decimal } = rules;
   const value = data[key];
   if (value === undefined) return;
-  if (
-    (typeof value !== 'number' && typeof value !== 'string') ||
-    decimal !== (typeof value === 'string')
-  )
+  if ((typeof value !== 'number' && typeof value !== 'string') || decimal !== (typeof value === 'string'))
     invalid(decimal ? 'extension' : 'schema', key, parent);
   const number = exact(value, child(parent, key), key);
-  if (key === 'multipleOf' && number.coefficient <= 0n)
-    invalid(decimal ? 'precision' : 'schema', key, parent);
+  if (key === 'multipleOf' && number.coefficient <= 0n) invalid(decimal ? 'precision' : 'schema', key, parent);
   tests.set(key, number);
 }
 
-export function checkNumber(
-  rules: NumericRules,
-  input: number | string,
-  site: Site,
-  instance: string,
-) {
+export function checkNumber(rules: NumericRules, input: number | string, site: Site, instance: string) {
   const key = rules.decimal ? FieldMetadataKey.Precision : 'type';
   const at = rules.decimal ? child(site, extension) : site;
   const value = exact(input, child(at, key), key, instance);
@@ -87,15 +66,7 @@ export function checkNumber(
     const b = bound.coefficient * 10n ** BigInt(scale - bound.scale);
     if (name === 'multipleOf') {
       if (a % b !== 0n) invalid('multiple', name, parent, instance);
-    } else if (
-      name === 'minimum'
-        ? a < b
-        : name === 'maximum'
-          ? a > b
-          : name === 'exclusiveMinimum'
-            ? a <= b
-            : a >= b
-    )
+    } else if (name === 'minimum' ? a < b : name === 'maximum' ? a > b : name === 'exclusiveMinimum' ? a <= b : a >= b)
       invalid('bound', name, parent, instance);
   }
 }

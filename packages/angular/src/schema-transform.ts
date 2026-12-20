@@ -1,9 +1,4 @@
-export {
-  SchemaTransform,
-  createCanonicalPath,
-  parseCanonicalPath,
-  isAuthoringSchema,
-} from '@welltaut/core';
+export { SchemaTransform, createCanonicalPath, parseCanonicalPath, isAuthoringSchema } from '@welltaut/core';
 export type {
   AuthoringSchema,
   AuthoringField,

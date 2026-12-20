@@ -1,9 +1,5 @@
 import type { WtEngine } from '@welltaut/core';
-import {
-  lookupAdapterField,
-  subscribeAdapter,
-  type AdapterRowAncestor,
-} from '@welltaut/core/adapter';
+import { lookupAdapterField, subscribeAdapter, type AdapterRowAncestor } from '@welltaut/core/adapter';
 
 export type FocusRequestResult = 'focused' | 'pending' | 'unavailable';
 
@@ -16,7 +12,7 @@ interface PendingFocusRequest {
   readonly path: string;
   readonly identity: FocusIdentity;
   readonly ownerGeneration: number;
-  readonly compileRevision: number;
+  readonly observedSchemaRevision: number;
   armed: boolean;
 }
 
@@ -122,16 +118,16 @@ function tryFocusElement(element: HTMLElement): boolean {
 /**
  * Owner-scoped validation-to-focus controller for `@welltaut/react`.
  *
- * Tracks mounted primary focusable targets by canonical path without global registries or
- * document-wide DOM queries, enforces structural row identity across sparse and nested collections,
- * and handles single-slot deferred focus requests safely.
+ * Tracks mounted primary focusable targets by canonical path without global registries or document-wide DOM queries,
+ * enforces structural row identity across sparse and nested collections, and handles single-slot deferred focus
+ * requests safely.
  */
 export class WtFocusController {
   private readonly targets = new Map<string, RegisteredTarget>();
   private readonly mountedFields = new Map<string, Set<MountedFieldToken>>();
   private engine: WtEngine | null = null;
   private ownerGeneration = 0;
-  private compileRevision = 0;
+  private observedSchemaRevision = 0;
   private pending: PendingFocusRequest | null = null;
   private attached = false;
   private disposed = false;
@@ -179,13 +175,13 @@ export class WtFocusController {
     this.detachEngineListeners();
     this.engine = engine;
     this.attached = true;
-    this.compileRevision = engine.getSchemaRevision();
+    this.observedSchemaRevision = engine.getSchemaRevision();
     this.unsubAdapter = subscribeAdapter(engine, () => {
       if (this.engine === engine && this.attached) this.revalidatePending();
     });
     this.unsubCompile = engine.subscribeToCompiles(() => {
       if (this.engine !== engine || !this.attached) return;
-      this.compileRevision = engine.getSchemaRevision();
+      this.observedSchemaRevision = engine.getSchemaRevision();
       this.cancelFocusRequest();
       onCompile?.();
     });
@@ -288,7 +284,7 @@ export class WtFocusController {
       path,
       identity,
       ownerGeneration: this.ownerGeneration,
-      compileRevision: this.compileRevision,
+      observedSchemaRevision: this.observedSchemaRevision,
       armed: false,
     };
     this.pending = request;
@@ -312,7 +308,7 @@ export class WtFocusController {
       !this.attached ||
       !this.engine ||
       req.ownerGeneration !== this.ownerGeneration ||
-      req.compileRevision !== this.compileRevision ||
+      req.observedSchemaRevision !== this.observedSchemaRevision ||
       !matchesIdentity(this.engine, req.identity)
     ) {
       this.cancelFocusRequest();
@@ -323,21 +319,14 @@ export class WtFocusController {
     const entries = this.mountedFields.get(path);
     if (!entries) return false;
     for (const entry of entries) {
-      if (
-        entry.ownerGeneration === this.ownerGeneration &&
-        (entry.engine === undefined || entry.engine === engine)
-      ) {
+      if (entry.ownerGeneration === this.ownerGeneration && (entry.engine === undefined || entry.engine === engine)) {
         return true;
       }
     }
     return false;
   }
 
-  private tryFulfillPending(
-    path: string,
-    element: HTMLElement,
-    targetEngine: WtEngine | undefined,
-  ): void {
+  private tryFulfillPending(path: string, element: HTMLElement, targetEngine: WtEngine | undefined): void {
     const req = this.pending;
     if (!req || req.path !== path) return;
     // Ignore targets from a different engine without cancelling the active owner's request.
@@ -352,7 +341,7 @@ export class WtFocusController {
       !this.attached ||
       !this.engine ||
       req.ownerGeneration !== this.ownerGeneration ||
-      req.compileRevision !== this.compileRevision ||
+      req.observedSchemaRevision !== this.observedSchemaRevision ||
       !matchesIdentity(this.engine, req.identity) ||
       !isElementFocusable(element)
     ) {

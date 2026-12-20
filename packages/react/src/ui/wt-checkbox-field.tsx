@@ -39,10 +39,7 @@ export function WtCheckboxField({
 }: WtCheckboxFieldProps) {
   return (
     <div style={fieldStyle}>
-      <label
-        htmlFor={id}
-        style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}
-      >
+      <label htmlFor={id} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <input
           ref={controlRef}
           id={id}
@@ -68,11 +65,7 @@ export function WtCheckboxField({
         </span>
       </label>
       {hasError && error ? (
-        <span
-          id={errorId}
-          role="alert"
-          style={{ color: 'var(--wt-color-danger, currentColor)', fontSize: 12 }}
-        >
+        <span id={errorId} role="alert" style={{ color: 'var(--wt-color-danger, currentColor)', fontSize: 12 }}>
           {error}
         </span>
       ) : hint && hintId ? (

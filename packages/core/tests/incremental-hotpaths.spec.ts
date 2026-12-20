@@ -24,9 +24,7 @@ describe('Incremental hot paths and two-tier savepoints', () => {
 
   it('imports an 800-field scalar snapshot without cloning the schema', () => {
     const engine = new WtEngine();
-    engine.compile(
-      Object.fromEntries(Array.from({ length: 800 }, (_, i) => [`field${i}`, { value: i }])),
-    );
+    engine.compile(Object.fromEntries(Array.from({ length: 800 }, (_, i) => [`field${i}`, { value: i }])));
     const snapshot = engine.exportState();
     snapshot.values['field799'] = 900;
     const getSchema = vi.spyOn(engine, 'getSchema');

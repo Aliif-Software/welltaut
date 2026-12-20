@@ -116,8 +116,8 @@ Inside `itemSchema`, declare `price` once. If you used literal brackets in field
 names, rename those keys in the schema and saved data before importing. See the
 [migration guidance](./docs/LIMITATIONS.md#state-export-import-and-history).
 When migrating undo and redo history across compilations, set each transformed
-checkpoint's `schemaVersion` to the target schema version. Engine wrappers can
-forward `getCompileRevision()` to detect recompiles while history is detached.
+checkpoint's `schemaVersion` to the target schema version. Pass the compile
+callback to `history.migrate(policy, recompile)` to preserve both stacks.
 
 ## Transactions
 

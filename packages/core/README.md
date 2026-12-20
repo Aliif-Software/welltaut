@@ -272,8 +272,6 @@ moves a collection and its rows to an unused path. V1 skips malformed paths. V2 
    If migration fails after compilation, retry from the original checkpoints with
    `history.migrate(correctedPolicy)`.
    The first new edit starts fresh history and can be undone to the recompiled state.
-   Wrappers that support detached migrations should forward `getCompileRevision()`
-   so history can distinguish recompiles from metadata edits.
 
 V1 applies defaults to missing inputs. V2 keeps them absent. Pass `applyDefaults`
 to `importState()` to override the default for either format.

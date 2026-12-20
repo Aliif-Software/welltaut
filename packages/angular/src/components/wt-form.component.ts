@@ -16,12 +16,7 @@ import { type ValidationSummary, ValidationRuleName, type WtValidation } from '@
 import { WtDraftErrorKind } from '../constants';
 import { NgWtField, NgWtSchema } from '../schema-transform';
 import { WtEngineService } from '../services/wt-engine.service';
-import {
-  WtFormModel,
-  WtFormService,
-  WtFormStatus,
-  WtSignalForm,
-} from '../services/wt-form.service';
+import { WtFormModel, WtFormService, WtFormStatus, WtSignalForm } from '../services/wt-form.service';
 import { WtNodeComponent } from './wt-node.component';
 
 export interface WtRootNodeEntry {
@@ -32,9 +27,8 @@ export interface WtRootNodeEntry {
 /**
  * Host component for WellTaut-powered Angular Signal Forms (`@angular/forms/signals`).
  *
- * Automatically renders the full schema tree via `<wt-node>` when no custom content is projected
- * into `<wt-form [schema]="schema" />`, or renders custom projected layouts when children are
- * provided.
+ * Automatically renders the full schema tree via `<wt-node>` when no custom content is projected into `<wt-form
+ * [schema]="schema" />`, or renders custom projected layouts when children are provided.
  */
 @Component({
   selector: 'wt-form',
@@ -146,8 +140,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
       validation?.subscribeToValidationStatus(() => {
         // A pending check can start without changing validation results. Ignore
         // teardown of an old engine and let in-progress model sync emit at the end.
-        if (validation !== this.engineService.getValidation() || this.formService.isSyncingModel())
-          return;
+        if (validation !== this.engineService.getValidation() || this.formService.isSyncingModel()) return;
         const engine = this.engineService.getEngine();
         // A recompile can settle pending validation before the service publishes its new model.
         if (engine?.getSchemaRevision() !== this.observedSchemaRevision) return;
@@ -156,10 +149,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
           // synchronously for value edits. A silent commit can still clear a draft.
           const version = this.engineService.version();
           queueMicrotask(() => {
-            if (
-              validation === this.observedValidation &&
-              version === this.engineService.version()
-            ) {
+            if (validation === this.observedValidation && version === this.engineService.version()) {
               this.emitFormChanges();
             }
           });

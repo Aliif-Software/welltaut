@@ -129,12 +129,7 @@ describe('container membership', () => {
     ).toThrow('abort');
     expect(engine.exportState()).toEqual(snapshot);
     engine.removeItem(items, 0);
-    expect(engine.exportState().presentContainers).toEqual([
-      'address',
-      'address.location',
-      'invoice',
-      items,
-    ]);
+    expect(engine.exportState().presentContainers).toEqual(['address', 'address.location', 'invoice', items]);
     history.undo();
     expect(engine.exportState()).toEqual(snapshot);
     history.redo();
@@ -175,9 +170,7 @@ describe('container membership', () => {
       },
     ];
     for (const bad of malformed) {
-      expect(() => engine.importState(bad)).toThrowError(
-        expect.objectContaining({ code: ErrorCode.InvalidCommand }),
-      );
+      expect(() => engine.importState(bad)).toThrowError(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
       expect(deriveCommands).not.toHaveBeenCalled();
       expect(engine.getPresentationRows(items)).toBe(listing);
       expect(engine.getSchemaRevision()).toBe(revision);
@@ -198,10 +191,7 @@ describe('container membership', () => {
     const state = engine.exportState();
     expect(state.errors.failed?.code).toBe(ErrorCode.EvalDivisionByZero);
     for (const path of ['failed', 'rows', 'nested..item', '__proto__.x']) {
-      for (const change of [
-        () => renamePath(state, 'old', path),
-        () => ensureDefault(state, path, 1),
-      ]) {
+      for (const change of [() => renamePath(state, 'old', path), () => ensureDefault(state, path, 1)]) {
         expect(change).toThrowError(expect.objectContaining({ code: ErrorCode.MigrationError }));
       }
     }
@@ -225,9 +215,7 @@ describe('container membership', () => {
       'doc.nested.items[0].meta.tags',
     ]);
     const withDefault = ensureDefault(state, 'address.location.lat', 0);
-    expect(withDefault.version === 2 && withDefault.presentContainers).toContain(
-      'address.location',
-    );
+    expect(withDefault.version === 2 && withDefault.presentContainers).toContain('address.location');
     for (const path of ['computed.tax', 'invalid..name', '__proto__.x']) {
       expect(() => renamePath(state, city, path)).toThrowError(
         expect.objectContaining({ code: ErrorCode.MigrationError }),

@@ -70,18 +70,9 @@ function freezeDraft(change: FieldDraftChange): FieldDraftChange {
   });
 }
 
-function selectPaths(
-  changeSet: ChangeSet | undefined,
-  notice: Notice | undefined,
-  declarations?: DeclarationPaths,
-) {
+function selectPaths(changeSet: ChangeSet | undefined, notice: Notice | undefined, declarations?: DeclarationPaths) {
   const draft = notice?.draft;
-  if (
-    declarations === 'all' ||
-    (notice && !notice.paths) ||
-    (draft?.kind === 'reset' && !draft.paths)
-  )
-    return;
+  if (declarations === 'all' || (notice && !notice.paths) || (draft?.kind === 'reset' && !draft.paths)) return;
   const paths = new Set(notice?.paths);
   if (declarations) for (const path of declarations) paths.add(path);
   if (changeSet) {
@@ -145,10 +136,7 @@ export class AdapterPublisher {
 
   assertWritable(owner?: WtValidation): void {
     if (this.delivering && !(owner && this.owners.get(owner)?.disposed)) {
-      throw new WtProtocolError(
-        ErrorCode.ReentrantTransaction,
-        'Cannot mutate during adapter delivery.',
-      );
+      throw new WtProtocolError(ErrorCode.ReentrantTransaction, 'Cannot mutate during adapter delivery.');
     }
   }
 
@@ -166,8 +154,7 @@ export class AdapterPublisher {
   private read(channel: Channel): AdapterSnapshot {
     const { version, state, schema } = this;
     const { last, validation, draft } = channel;
-    if (last && last.version === version && last.validation === validation && last.draft === draft)
-      return last;
+    if (last && last.version === version && last.validation === validation && last.draft === draft) return last;
     return (channel.last = Object.freeze({ version, state, schema, validation, draft }));
   }
 
@@ -212,13 +199,7 @@ export class AdapterPublisher {
     }
     const declarations = this.listeners.size ? getDeclarations?.() : undefined;
     // Without a concrete declaration list a schema change invalidates every field.
-    this.flush(
-      publication,
-      changeSet,
-      schema,
-      compiled,
-      declarations ?? (schema ? 'all' : undefined),
-    );
+    this.flush(publication, changeSet, schema, compiled, declarations ?? (schema ? 'all' : undefined));
   }
 
   afterPreparation(run: () => void): void {
@@ -252,8 +233,7 @@ export class AdapterPublisher {
     if (this.listeners.size && (all || notices.size)) {
       // Standalone edits visit only the selected owner. A multi-owner silent
       // commit keeps the global registration order, skipping unaffected pairs.
-      const live =
-        !all && notices.size === 1 ? notices.keys().next().value?.listeners : this.listeners;
+      const live = !all && notices.size === 1 ? notices.keys().next().value?.listeners : this.listeners;
       const events = new Map<Channel, AdapterEvent>();
       this.delivering = true;
       try {

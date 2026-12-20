@@ -1,15 +1,7 @@
 import { canonicalDecimal, DecimalError, type NumericDraftOptions } from '@welltaut/core';
 import { ValidationRuleName, type FieldDraft, type WtEngine } from '@welltaut/core';
 import { hasValidationRule } from '@welltaut/core/adapter';
-import {
-  useCallback,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ComponentType,
-} from 'react';
+import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from 'react';
 
 import {
   getNumericEditResetRevision,
@@ -44,11 +36,7 @@ interface WtSubscribedCustomFieldProps extends WtCustomFieldBridgeProps {
   readonly lifecycle: UseWtEngineResult;
 }
 
-function WtSubscribedCustomField({
-  CustomRenderer,
-  lifecycle,
-  ...props
-}: WtSubscribedCustomFieldProps) {
+function WtSubscribedCustomField({ CustomRenderer, lifecycle, ...props }: WtSubscribedCustomFieldProps) {
   const subscribedEngine = useWtEngineSubscription(lifecycle);
   return <CustomRenderer {...props} engine={subscribedEngine} />;
 }
@@ -61,13 +49,7 @@ function WtCustomFieldBridge({ CustomRenderer, ...props }: WtCustomFieldBridgePr
       `WtField custom renderer at "${props.path}" requires either an engine prop or an enclosing <WtForm>.`,
     );
   }
-  return (
-    <WtSubscribedCustomField
-      {...props}
-      CustomRenderer={CustomRenderer}
-      lifecycle={formCtx.engine}
-    />
-  );
+  return <WtSubscribedCustomField {...props} CustomRenderer={CustomRenderer} lifecycle={formCtx.engine} />;
 }
 
 function normalizeUiOptions(
@@ -81,8 +63,8 @@ function normalizeUiOptions(
 }
 
 /**
- * Controlled field bound to a WellTaut engine path. Resolves engine, field type, required state,
- * optional localized text, and pluggable renderers, then delegates to a focused input renderer.
+ * Controlled field bound to a WellTaut engine path. Resolves engine, field type, required state, optional localized
+ * text, and pluggable renderers, then delegates to a focused input renderer.
  */
 export function WtField({
   engine: engineProp,
@@ -108,9 +90,7 @@ export function WtField({
   const validation = engineProp ? engineProp.validation : engineCtx?.validation;
   const resolveUiField = engineProp ? engineProp.resolveUiField : engineCtx?.resolveUiField;
   if (!rawEngine || !resolveUiField || !validation) {
-    throw new Error(
-      `WtField at "${path}" requires either an engine prop or an enclosing <WtForm>.`,
-    );
+    throw new Error(`WtField at "${path}" requires either an engine prop or an enclosing <WtForm>.`);
   }
   const ownsFormFocus = formCtx !== null && formCtx.engine.engine === rawEngine;
   const registerFocusTarget = ownsFormFocus ? formCtx.registerFocusTarget : undefined;
@@ -149,17 +129,12 @@ export function WtField({
   }, [rawEngine, path]);
   const fieldKind = useSyncExternalStore(subscribeToField, getFieldKind, getFieldKind);
   const decimalInput = fieldKind === 'decimal';
-  const resolvedType =
-    typeProp ?? (uiField?.type as WtFieldType | undefined) ?? (decimalInput ? 'number' : 'text');
+  const resolvedType = typeProp ?? (uiField?.type as WtFieldType | undefined) ?? (decimalInput ? 'number' : 'text');
   const type: WtFieldType | (string & {}) = fieldKind === 'computed' ? 'computed' : resolvedType;
   const label =
-    labelProp ??
-    (uiField && textResolver?.label ? textResolver.label(path, uiField) : undefined) ??
-    uiField?.ui?.label;
+    labelProp ?? (uiField && textResolver?.label ? textResolver.label(path, uiField) : undefined) ?? uiField?.ui?.label;
   const hint =
-    hintProp ??
-    (uiField && textResolver?.hint ? textResolver.hint(path, uiField) : undefined) ??
-    uiField?.ui?.hint;
+    hintProp ?? (uiField && textResolver?.hint ? textResolver.hint(path, uiField) : undefined) ?? uiField?.ui?.hint;
   const placeholder = rest.placeholder ?? uiField?.ui?.placeholder;
   const rawOptions = optionsProp ?? normalizeUiOptions(uiField?.ui?.options);
   const options = rawOptions?.map((option) => ({
@@ -190,27 +165,20 @@ export function WtField({
             exact,
             integer,
             ...(exact ? { decimal: rawEngine.getDecimalOptions() } : {}),
-            ...(uiField && normalize
-              ? { normalize: (text) => normalize(text, path, uiField) }
-              : {}),
+            ...(uiField && normalize ? { normalize: (text) => normalize(text, path, uiField) } : {}),
           }
         : undefined,
     [numeric, exact, integer, rawEngine, uiField, normalize, path],
   );
   const subscribeToReset = useCallback(
-    (listener: () => void) =>
-      numeric ? subscribeNumericEditReset(validation, path, listener) : () => {},
+    (listener: () => void) => (numeric ? subscribeNumericEditReset(validation, path, listener) : () => {}),
     [numeric, validation, path],
   );
   const getResetRevision = useCallback(
     () => (numeric ? getNumericEditResetRevision(validation, path) : 0),
     [numeric, validation, path],
   );
-  const draftResetRevision = useSyncExternalStore(
-    subscribeToReset,
-    getResetRevision,
-    getResetRevision,
-  );
+  const draftResetRevision = useSyncExternalStore(subscribeToReset, getResetRevision, getResetRevision);
   const generatedId = useId();
   const [localState, setLocalState] = useState<{
     readonly path: string;
@@ -232,11 +200,7 @@ export function WtField({
 
   let interacted = localState.interacted;
   let rawDraft = localState.rawDraft;
-  if (
-    localState.path !== path ||
-    localState.engine !== rawEngine ||
-    localState.visible !== field.visible
-  ) {
+  if (localState.path !== path || localState.engine !== rawEngine || localState.visible !== field.visible) {
     interacted = false;
     rawDraft = null;
     setLocalState({
@@ -248,10 +212,7 @@ export function WtField({
       interacted: false,
       rawDraft: null,
     });
-  } else if (
-    localState.draftResetRevision !== draftResetRevision ||
-    !Object.is(localState.value, field.value)
-  ) {
+  } else if (localState.draftResetRevision !== draftResetRevision || !Object.is(localState.value, field.value)) {
     rawDraft = null;
     setLocalState({
       ...localState,
@@ -269,8 +230,7 @@ export function WtField({
     const value = node?.kind === 'value' ? node.value : undefined;
     const rawDraft = Object.is(value, parsedValue) ? next : null;
     // A restored row can keep its mounted editor after removal evicted its reset entry.
-    const revision =
-      rawDraft === null ? getResetRevision() : trackNumericEditReset(validation, path);
+    const revision = rawDraft === null ? getResetRevision() : trackNumericEditReset(validation, path);
     setLocalState((prev) => ({
       ...prev,
       draftResetRevision: revision,
@@ -417,8 +377,7 @@ export function WtField({
     );
   }
 
-  const setOptionValue: typeof field.setValue = (value) =>
-    field.setValue(decimalInput && value === '' ? null : value);
+  const setOptionValue: typeof field.setValue = (value) => field.setValue(decimalInput && value === '' ? null : value);
   const matchingOption =
     decimalInput && (type === 'select' || type === 'radio') && typeof field.value === 'string'
       ? options?.find(({ value }) => {
@@ -455,13 +414,7 @@ export function WtField({
   }
 
   if (type === 'radio') {
-    const {
-      disabled,
-      name,
-      required: _required,
-      placeholder: _placeholder,
-      ...radioRest
-    } = mergedRest;
+    const { disabled, name, required: _required, placeholder: _placeholder, ...radioRest } = mergedRest;
     return (
       <WtRadioField
         {...common}

@@ -8,6 +8,8 @@ Formatting rules are configured in `.oxfmtrc.json` and documented in
 
 - Keep behavior changes separate from readability refactors when possible.
 - Prefer small, named helpers over long methods with nested control flow.
+- Aim for fewer than 600 lines per file and keep each file at or below 800.
+  Follow the 120-character wrapping target in `FORMATTING.md`.
 - Use early returns for invalid states, completed parsing/evaluation paths, and
   simple guard clauses.
 - Keep public APIs stable during internal refactors unless the change is

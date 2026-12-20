@@ -18,8 +18,8 @@ function extractEvalError(node: unknown): EvalError | null {
 }
 
 /**
- * Derives the first active validation or visible calculation error from already-published reactive
- * snapshots, without re-running validators or triggering async summary queries.
+ * Derives the first active validation or visible calculation error from already-published reactive snapshots, without
+ * re-running validators or triggering async summary queries.
  */
 export function deriveValidationBannerError(params: {
   readonly validations: readonly ValidationResult[];

@@ -3,11 +3,7 @@ import type { FocusEventHandler, SelectHTMLAttributes } from 'react';
 
 import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './wt-field-parts';
 import type { WtSelectOption } from './wt-field.types';
-import {
-  decodeOptionValue,
-  encodeOptionValue,
-  hasOptionStringCollision,
-} from './wt-option-encoding';
+import { decodeOptionValue, encodeOptionValue, hasOptionStringCollision } from './wt-option-encoding';
 
 export interface WtSelectFieldProps {
   id: string;

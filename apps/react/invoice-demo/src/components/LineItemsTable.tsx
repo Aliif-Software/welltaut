@@ -4,17 +4,10 @@ import { memo } from 'react';
 
 import { fmtMoney } from '../invoice.models';
 
-const LineTotalCell = memo(function LineTotalCell({
-  engine,
-  path,
-}: {
-  engine: WtEngine;
-  path: string;
-}) {
+const LineTotalCell = memo(function LineTotalCell({ engine, path }: { engine: WtEngine; path: string }) {
   const field = useWtField(engine, path);
   const money = fmtMoney(field.value);
-  const display =
-    money === '—' ? money : money.startsWith('-') ? `-$${money.slice(1)}` : `$${money}`;
+  const display = money === '—' ? money : money.startsWith('-') ? `-$${money.slice(1)}` : `$${money}`;
   return (
     <td className="px-3 py-2 align-top font-mono text-sm">
       <span className="flex h-9 items-center">{display}</span>
@@ -22,13 +15,7 @@ const LineTotalCell = memo(function LineTotalCell({
   );
 });
 
-export function LineItemsTable({
-  engine,
-  onClearAll,
-}: {
-  engine: WtEngine;
-  onClearAll: () => void;
-}) {
+export function LineItemsTable({ engine, onClearAll }: { engine: WtEngine; onClearAll: () => void }) {
   const { rows, count, resolveFieldPath, append, removeByKey } = useWtCollection(engine, 'items');
 
   return (
@@ -61,9 +48,7 @@ export function LineItemsTable({
             <thead className="bg-page border-b border-line">
               <tr>
                 <th className="px-3 py-2 text-left text-xs font-semibold text-muted">#</th>
-                <th className="px-3 py-2 text-left text-xs font-semibold text-muted">
-                  Description
-                </th>
+                <th className="px-3 py-2 text-left text-xs font-semibold text-muted">Description</th>
                 <th className="px-3 py-2 text-left text-xs font-semibold text-muted">Quantity</th>
                 <th className="px-3 py-2 text-left text-xs font-semibold text-muted">Unit Price</th>
                 <th className="px-3 py-2 text-left text-xs font-semibold text-muted">Line Total</th>
@@ -77,11 +62,7 @@ export function LineItemsTable({
                     <span className="flex h-9 items-center">{rowNum + 1}</span>
                   </td>
                   <td className="px-3 py-2 align-top">
-                    <WtField
-                      path={resolveFieldPath(row.key, 'description')}
-                      label=""
-                      showErrorsOnTouchOnly
-                    />
+                    <WtField path={resolveFieldPath(row.key, 'description')} label="" showErrorsOnTouchOnly />
                   </td>
                   <td className="px-3 py-2 align-top">
                     <WtField

@@ -13,6 +13,8 @@ pnpm run check
 ```
 
 - `pnpm run check` runs `typecheck`, `lint`, `format:check`, `test`, `benchmark`, `build`, `verify:pack`, `docs:check`, and `verify:release`.
+- Run `pnpm run format` before checking file lengths with `pnpm run lint:lines`.
+  See [formatting rules](./FORMATTING.md#file-length) for the 600-line target and 800-line limit.
 - All checks must pass before a pull request is ready.
 
 ## Layout

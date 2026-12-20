@@ -216,9 +216,8 @@ describe('history subscriptions', () => {
       expect(initial.history.undo()).toBe(true);
     });
     expect(result.current.wt.getValue('a')).toBe(1);
-    result.current.history.migrate(
-      { kind: MigrationPolicyKind.Transform, transform: (state) => state },
-      () => rerender(30),
+    result.current.history.migrate({ kind: MigrationPolicyKind.Transform, transform: (state) => state }, () =>
+      rerender(30),
     );
     expect(result.current.history.depth).toEqual({ undo: 0, redo: 1 });
     act(() => {
@@ -248,8 +247,7 @@ describe('history subscriptions', () => {
                   kind: MigrationPolicyKind.Transform,
                   transform: (state) => ({ ...renamePath(state, 'a', 'b'), schemaVersion: '2' }),
                 },
-                () =>
-                  wt.compile({ b: { value: 2 }, total: { rule: 'b * 5' } }, { schemaVersion: '2' }),
+                () => wt.compile({ b: { value: 2 }, total: { rule: 'b * 5' } }, { schemaVersion: '2' }),
               )
             }
           >
@@ -260,8 +258,7 @@ describe('history subscriptions', () => {
       );
     }
     render(<Probe />);
-    for (const label of ['Second', 'Third', 'Undo', 'Migrate'])
-      fireEvent.click(screen.getByText(label));
+    for (const label of ['Second', 'Third', 'Undo', 'Migrate']) fireEvent.click(screen.getByText(label));
     expect(screen.getByRole('status').textContent).toBe('10 1/1');
     fireEvent.click(screen.getByText('Undo'));
     expect(screen.getByRole('status').textContent).toBe('5 0/2');

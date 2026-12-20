@@ -1,11 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  afterNextRender,
-  computed,
-  inject,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, afterNextRender, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import {
   WtEngineService,
@@ -28,23 +21,11 @@ import {
   type ValidationIssue,
 } from '@welltaut/core';
 
-import {
-  INVOICE_SCENARIOS,
-  InvoiceScenarioId,
-  getInvoiceScenario,
-} from '../../../../../shared/invoice-scenarios';
+import { INVOICE_SCENARIOS, InvoiceScenarioId, getInvoiceScenario } from '../../../../../shared/invoice-scenarios';
 import { normalizeInvoiceNumericInput } from '../../../../../shared/invoice-schema';
-import {
-  deriveValidationBannerError,
-  invoiceCalculationPaths,
-} from '../../../../../shared/invoice-validation';
+import { deriveValidationBannerError, invoiceCalculationPaths } from '../../../../../shared/invoice-validation';
 import { focusIssueTarget } from '../../../../../shared/issue-focus';
-import {
-  PresetId,
-  SHARE_PAYLOAD_VERSION,
-  SchemaFormat,
-  ShareMode,
-} from '../../../../../shared/playground/constants';
+import { PresetId, SHARE_PAYLOAD_VERSION, SchemaFormat, ShareMode } from '../../../../../shared/playground/constants';
 import { encodeSharePayload } from '../../../../../shared/playground/share';
 import { SelectMenuComponent } from '../playground/select-menu.component';
 import { EngineStatePanelComponent } from './engine-state-panel.component';
@@ -142,9 +123,7 @@ import { invoiceSchema } from './invoice.schema';
             <div class="text-xs font-medium text-muted">Status</div>
             <div
               [class]="
-                formReady()
-                  ? 'mt-0.5 text-sm font-semibold text-ok'
-                  : 'mt-0.5 text-sm font-semibold text-danger'
+                formReady() ? 'mt-0.5 text-sm font-semibold text-ok' : 'mt-0.5 text-sm font-semibold text-danger'
               "
             >
               {{ formReady() ? 'Valid' : 'Needs Review' }}
@@ -311,14 +290,9 @@ export class InvoiceDemoComponent {
     const start = this.historyCurrentPage() * this.historyPageSize;
     return this.finalizedInvoices().slice(start, start + this.historyPageSize);
   });
-  readonly historyTotalPages = computed(() =>
-    Math.ceil(this.finalizedInvoices().length / this.historyPageSize),
-  );
+  readonly historyTotalPages = computed(() => Math.ceil(this.finalizedInvoices().length / this.historyPageSize));
   readonly historyEndIndex = computed(() =>
-    Math.min(
-      (this.historyCurrentPage() + 1) * this.historyPageSize,
-      this.finalizedInvoices().length,
-    ),
+    Math.min((this.historyCurrentPage() + 1) * this.historyPageSize, this.finalizedInvoices().length),
   );
   private nextInvoiceId = 1;
 
@@ -341,9 +315,7 @@ export class InvoiceDemoComponent {
   private readonly calculationStatus = this.engineService.selectValidationStatus(() =>
     invoiceCalculationPaths(this.engineService.getEngine()?.getCollectionRows('items') ?? []),
   );
-  readonly amountsReady = computed(
-    () => this.isFinalized() || this.calculationStatus()?.ready === true,
-  );
+  readonly amountsReady = computed(() => this.isFinalized() || this.calculationStatus()?.ready === true);
   readonly summary = computed<InvoiceSummary>(() => this.snapshot() ?? this.captureSummary());
 
   readonly formReady = computed(() => this.coreValidationStatus()?.ready === true);
@@ -424,9 +396,7 @@ export class InvoiceDemoComponent {
     this.scenarioId.set(scenario.id);
     this.showValidationBanner.set(nextId === InvoiceScenarioId.ValidationError);
     const engine = this.engineService.getEngine();
-    const descending = [...(engine?.getCollectionRows('items') ?? [])]
-      .map((row) => row.index)
-      .sort((a, b) => b - a);
+    const descending = [...(engine?.getCollectionRows('items') ?? [])].map((row) => row.index).sort((a, b) => b - a);
     this.engineService.batch((dispatch) => {
       for (const index of descending) {
         dispatch({

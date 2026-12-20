@@ -12,11 +12,7 @@ import {
   type ValidationPreviewCallback,
   type ValidationPreviewView,
 } from '../src';
-import {
-  compileWithExtensions,
-  subscribeToDraftChanges,
-  subscribeToEditReset,
-} from '../src/adapter';
+import { compileWithExtensions, subscribeToDraftChanges, subscribeToEditReset } from '../src/adapter';
 import { previewMutation } from '../src/core/errors';
 import { PreviewCommandLimit } from '../src/validation/validation-preview';
 import { metadata, rejected, rows, setup } from './structured-fixtures';
@@ -28,14 +24,7 @@ const mutation = previewMutation;
 const invalid = expect.objectContaining({ code: ErrorCode.InvalidCommand });
 
 function expired(view: ValidationPreviewView) {
-  const {
-    getValidationStatus,
-    getValue,
-    explain,
-    isFieldVisible,
-    getCollectionRows,
-    getPresentationRows,
-  } = view;
+  const { getValidationStatus, getValue, explain, isFieldVisible, getCollectionRows, getPresentationRows } = view;
   for (const read of [
     () => view.isCompiled,
     () => getValidationStatus(),
@@ -101,8 +90,7 @@ describe('validation preview lifetime', () => {
     const validation = new WtValidation(engine);
     const callback = vi.fn();
     const nested = () => validation.withPreview([], callback);
-    const active = () =>
-      expect(nested).toThrow(expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }));
+    const active = () => expect(nested).toThrow(expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }));
     engine.batch(active);
     engine.withPreview([], active);
     validation.withPreview([], active);
@@ -116,9 +104,7 @@ describe('validation preview lifetime', () => {
     });
     engine.dispatch(edit);
     expect(emitted).toMatchObject({ code: ErrorCode.ReentrantTransaction });
-    expect(() =>
-      validation.withPreview([], null as unknown as ValidationPreviewCallback<unknown>),
-    ).toThrow(invalid);
+    expect(() => validation.withPreview([], null as unknown as ValidationPreviewCallback<unknown>)).toThrow(invalid);
     validation.destroy();
     expect(nested).toThrow(rejected('disposed'));
     expect(validation.getValidationStatus({}).ready).toBe(false);
@@ -189,11 +175,11 @@ describe('validation preview lifetime', () => {
       parserInput: engine['model'].parser['input'],
       statusRevision: validation.getValidationStatusRevision(),
       drafts: validation.getDrafts(),
-      fields: [...validation['fieldSliceCache']],
-      results: [...validation['syncResultCache']],
-      impure: [...validation['impureValidationPaths']],
-      dirty: [...validation['pendingDirtyPaths']],
-      candidates: [...validation['pendingCandidatePaths']],
+      fields: [...validation['rules'].fieldSliceCache],
+      results: [...validation['rules'].syncResultCache],
+      impure: [...validation['rules'].impureValidationPaths],
+      dirty: [...validation['batch'].pendingDirtyPaths],
+      candidates: [...validation['batch'].pendingCandidatePaths],
       precision: [...engine['evaluation'].precision['cache']],
       slots: [...patterns['slots']],
       depth: patterns['depth'],
@@ -212,9 +198,7 @@ describe('validation preview lifetime', () => {
       return view.getCollectionRows('items');
     };
     const project = vi.fn();
-    expect(() => validation.withPreview([...changes, oversized], project)).toThrow(
-      rejected('resource'),
-    );
+    expect(() => validation.withPreview([...changes, oversized], project)).toThrow(rejected('resource'));
     expect(project).not.toHaveBeenCalled();
     expect(capture()).toStrictEqual(before);
     expect(service['pendingValidations'].get('source')).toBe(request);
@@ -229,9 +213,9 @@ describe('validation preview lifetime', () => {
           throw new Error('abort');
         }),
       ).toThrow('abort');
-      expect(() =>
-        validation.withPreview([...changes, { ...edit, path: 'calc' }], project),
-      ).toThrow(expect.objectContaining({ code: ErrorCode.ReadOnlyComputedField }));
+      expect(() => validation.withPreview([...changes, { ...edit, path: 'calc' }], project)).toThrow(
+        expect.objectContaining({ code: ErrorCode.ReadOnlyComputedField }),
+      );
       expect(project).not.toHaveBeenCalled();
     }
     expect(notify).not.toHaveBeenCalled();
@@ -366,12 +350,8 @@ describe('M5 preview mutation guards', () => {
     ];
     for (const write of writes) {
       attempt = write;
-      expect(() => engine.withPreview([edit], () => validation.getValidationStatus())).toThrow(
-        rejected(mutation),
-      );
-      expect(() => validation.withPreview([edit], (view) => view.getValidationStatus())).toThrow(
-        rejected(mutation),
-      );
+      expect(() => engine.withPreview([edit], () => validation.getValidationStatus())).toThrow(rejected(mutation));
+      expect(() => validation.withPreview([edit], (view) => view.getValidationStatus())).toThrow(rejected(mutation));
     }
     attempt = undefined;
     engine.registerPlugin({
@@ -414,9 +394,7 @@ describe('M5 preview mutation guards', () => {
       x: { value: 'A', validations: [{ rule: 'CHECK_EXPR(value)', message: 'Bad' }] },
     });
     mutateDuringExpr = true;
-    expect(() => validation.withPreview([edit], (view) => view.getValidationStatus())).toThrow(
-      rejected(mutation),
-    );
+    expect(() => validation.withPreview([edit], (view) => view.getValidationStatus())).toThrow(rejected(mutation));
     mutateDuringExpr = false;
 
     let emittingError: unknown;

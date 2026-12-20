@@ -54,19 +54,14 @@ function setup() {
       items: rows,
       plain: rows,
       sibling: rows,
-      ...Object.fromEntries(
-        rows.map(({ key, index }) => [`items[${index}].parts`, [{ key: `P${key}`, index: 1 }]]),
-      ),
+      ...Object.fromEntries(rows.map(({ key, index }) => [`items[${index}].parts`, [{ key: `P${key}`, index: 1 }]])),
     },
   });
   return { engine, validation };
 }
 
 function countSync(validation: WtValidation) {
-  return vi.spyOn(
-    validation as unknown as { computeSyncValidation(path: string): unknown },
-    'computeSyncValidation',
-  );
+  return vi.spyOn(validation['rules'], 'computeSyncValidation');
 }
 
 describe('position-dependent validation', () => {
@@ -135,17 +130,10 @@ describe('position-dependent validation', () => {
         });
         dispatch(move('D', 3, 'sibling'));
       });
-      expect(engine.getPresentationRows('items').map((row) => row.key)).toEqual([
-        'C',
-        'B',
-        'A',
-        'D',
-      ]);
+      expect(engine.getPresentationRows('items').map((row) => row.key)).toEqual(['C', 'B', 'A', 'D']);
       expect(validation.getFieldSlice(line(1))).toBe(unchanged);
       expect(validation.getFieldSlice(line(2)).isValid).toBe(true);
-      expect(count.mock.calls.map(([path]) => path).sort()).toEqual(
-        [0, 2].flatMap((i) => [line(i), part(i)]).sort(),
-      );
+      expect(count.mock.calls.map(([path]) => path).sort()).toEqual([0, 2].flatMap((i) => [line(i), part(i)]).sort());
     } finally {
       count.mockRestore();
       engine.destroy();
@@ -226,9 +214,7 @@ describe('position-dependent validation', () => {
     expect((await other).errors.some((error) => error.message === 'Remote')).toBe(true);
     engine.moveItemByKey('items', 'C', 2);
     expect(validation.getValidationState(target)?.valid).toBe(false);
-    expect(
-      validation.getValidationState(line(3))?.errors.some((error) => error.message === 'Remote'),
-    ).toBe(true);
+    expect(validation.getValidationState(line(3))?.errors.some((error) => error.message === 'Remote')).toBe(true);
     expect(validation.getValidationStatus().pendingPaths).toEqual([]);
     expect(service.getPathEpoch(target)).toBe(epoch);
     expect(validation.getDrafts().get(line(1))).toEqual(text);

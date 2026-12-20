@@ -137,7 +137,7 @@ export function App() {
 - `<WtForm>` publishes one immutable snapshot per committed transaction through `useSyncExternalStore` without mutating React context internals during render.
 - `<WtNode path="group" />` renders a schema subtree recursively.
 - `useWtHistory()` wraps `EngineHistory` with `undo`, `redo`, `clear`, and `migrate`.
-- Component contract tests live in `tests/components.spec.tsx` and use jsdom with `@testing-library/react`.
+- Component contract tests live in `tests/components*.spec.tsx` and use jsdom with `@testing-library/react`.
 
 ## Calculation Readiness
 

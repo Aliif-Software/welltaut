@@ -10,8 +10,7 @@ export function useWtValidationStatus(
   paths?: readonly string[],
 ): ValidationStatus {
   const context = useWtEngineContext();
-  const validation =
-    source && 'validation' in source ? source.validation : (source ?? context?.validation);
+  const validation = source && 'validation' in source ? source.validation : (source ?? context?.validation);
   if (!validation) {
     throw new Error('useWtValidationStatus requires a validation source or an enclosing WtForm');
   }

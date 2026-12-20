@@ -58,22 +58,16 @@ export function EngineStatePanel({
             <dl className="rounded border border-line bg-page p-2.5 text-xs space-y-1">
               <div className="flex items-baseline justify-between gap-2">
                 <dt className="text-muted">value</dt>
-                <dd className="font-mono font-semibold text-foreground">
-                  {String(explanation.value ?? 'null')}
-                </dd>
+                <dd className="font-mono font-semibold text-foreground">{String(explanation.value ?? 'null')}</dd>
               </div>
               <div>
                 <dt className="text-muted">rule</dt>
-                <dd className="font-mono text-foreground break-all">
-                  {explanation.rule ?? 'input'}
-                </dd>
+                <dd className="font-mono text-foreground break-all">{explanation.rule ?? 'input'}</dd>
               </div>
               <div>
                 <dt className="text-muted">deps</dt>
                 <dd className="font-mono text-dim">
-                  {explanation.dependencies.length > 0
-                    ? explanation.dependencies.join(', ')
-                    : 'none'}
+                  {explanation.dependencies.length > 0 ? explanation.dependencies.join(', ') : 'none'}
                 </dd>
               </div>
             </dl>

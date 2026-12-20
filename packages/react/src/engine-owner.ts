@@ -10,11 +10,7 @@ import {
   WtValidation,
   ErrorCode,
 } from '@welltaut/core';
-import {
-  attachRestoredPlugins,
-  restoreOwnedState,
-  type AdapterCompileOptions,
-} from '@welltaut/core/adapter';
+import { attachRestoredPlugins, restoreOwnedState, type AdapterCompileOptions } from '@welltaut/core/adapter';
 
 import {
   type UseWtEngineOptions,
@@ -82,8 +78,7 @@ function replayRegisteredExtensions(
   targetValidation: WtValidation,
   options?: { readonly skipExistingFunctions?: boolean },
 ): void {
-  const registryView =
-    options?.skipExistingFunctions === true ? targetEngine.getFunctionRegistry() : undefined;
+  const registryView = options?.skipExistingFunctions === true ? targetEngine.getFunctionRegistry() : undefined;
   for (const fn of extensions.functions.values()) {
     if (registryView?.get(fn.name) !== undefined) continue;
     targetEngine.registerFunction(
@@ -136,20 +131,11 @@ export class EngineOwner {
 
   registerAndRecordFunction(target: WtEngine, fn: WtFunctionRegistration): void {
     this.assertCurrentEngine(target);
-    target.registerFunction(
-      fn.name,
-      fn.arity,
-      fn.evaluate,
-      fn.pure !== undefined ? { pure: fn.pure } : undefined,
-    );
+    target.registerFunction(fn.name, fn.arity, fn.evaluate, fn.pure !== undefined ? { pure: fn.pure } : undefined);
     recordFunction(this.extensions, fn);
   }
 
-  registerAndRecordValidator(
-    validation: WtValidation,
-    name: string,
-    validate: CustomValidatorFn,
-  ): void {
+  registerAndRecordValidator(validation: WtValidation, name: string, validate: CustomValidatorFn): void {
     this.assertCurrentEngine(validation.engine);
     validation.registerValidator(name, validate);
     this.extensions.validators.set(name.trim(), validate);
@@ -162,9 +148,7 @@ export class EngineOwner {
     this.extensions.plugins.push(entry);
   }
 
-  private resolveEffectiveCompileOptions(
-    nextPropOptions?: UseWtEngineOptions,
-  ): OwnedCompileOptions | undefined {
+  private resolveEffectiveCompileOptions(nextPropOptions?: UseWtEngineOptions): OwnedCompileOptions | undefined {
     if (this.lastSchema === undefined) {
       return extractCompileOptions(nextPropOptions);
     }
@@ -172,10 +156,7 @@ export class EngineOwner {
       nextPropOptions?.schemaVersion !== this.lastOptions?.schemaVersion
         ? nextPropOptions?.schemaVersion
         : this.lastCompileOptions?.schemaVersion;
-    const schemaRegistry = haveSchemaRegistryChanged(
-      this.lastOptions?.schemaRegistry,
-      nextPropOptions?.schemaRegistry,
-    )
+    const schemaRegistry = haveSchemaRegistryChanged(this.lastOptions?.schemaRegistry, nextPropOptions?.schemaRegistry)
       ? nextPropOptions?.schemaRegistry
       : this.lastCompileOptions?.schemaRegistry;
     const allowUnresolvedDependencies =
@@ -219,8 +200,7 @@ export class EngineOwner {
       plugins: [...previous.plugins, ...(plugins ?? [])],
     };
     for (const fn of functions ?? []) recordFunction(candidate, fn);
-    for (const [name, validate] of validators ?? [])
-      candidate.validators.set(name.trim(), validate);
+    for (const [name, validate] of validators ?? []) candidate.validators.set(name.trim(), validate);
     this.extensions = candidate;
     try {
       compileIntoEngine(validation, schema, options, extensions);
@@ -332,8 +312,7 @@ export class EngineOwner {
   ): void {
     if (this.destroyed || !this.initialized) return;
     const prevLastSchema = this.lastSchema;
-    const propSchemaRefChanged =
-      initialSchema !== undefined && initialSchema !== this.lastObservedSchema;
+    const propSchemaRefChanged = initialSchema !== undefined && initialSchema !== this.lastObservedSchema;
     let propSchemaChanged = false;
     let nextObservedSignature = this.lastObservedSchemaSignature;
     if (propSchemaRefChanged) {
@@ -345,19 +324,13 @@ export class EngineOwner {
       propSchemaChanged = !sameObservedInlineSchema;
     }
 
-    const engineOptsChanged = haveEngineOptionsChanged(
-      this.lastOptions?.engineOptions,
-      options?.engineOptions,
-    );
+    const engineOptsChanged = haveEngineOptionsChanged(this.lastOptions?.engineOptions, options?.engineOptions);
     const compileOptsChanged = haveCompileOptionsChanged(this.lastOptions, options);
     const targetSchema = propSchemaChanged ? initialSchema : prevLastSchema;
 
     if (engineOptsChanged) {
       if (this.engine.isEmitting()) {
-        throw new WtProtocolError(
-          ErrorCode.ReentrantTransaction,
-          'Cannot replace the engine during publication.',
-        );
+        throw new WtProtocolError(ErrorCode.ReentrantTransaction, 'Cannot replace the engine during publication.');
       }
       if (
         options?.engineOptions?.blackboard !== undefined &&
@@ -388,10 +361,7 @@ export class EngineOwner {
       const nextPair = createEnginePair(options?.engineOptions);
       const { engine: nextEngine, validation: nextValidation } = nextPair;
 
-      const stagedValidatorInputs = collectChangedPropValidators(
-        this.lastOptions?.validators,
-        options?.validators,
-      );
+      const stagedValidatorInputs = collectChangedPropValidators(this.lastOptions?.validators, options?.validators);
       const effectiveCompileOpts = this.resolveEffectiveCompileOptions(options);
       const registry = options?.engineOptions?.registry;
       // Core owns registration rollback when compiling a schema.
@@ -403,9 +373,7 @@ export class EngineOwner {
       try {
         if (targetSchema) {
           compileIntoEngine(nextValidation, targetSchema, effectiveCompileOpts, {
-            functions: [...this.extensions.functions.values()].filter(
-              (fn) => registry?.get(fn.name) === undefined,
-            ),
+            functions: [...this.extensions.functions.values()].filter((fn) => registry?.get(fn.name) === undefined),
             validators: [...this.extensions.validators, ...stagedValidatorInputs],
             plugins: this.extensions.plugins,
           });
@@ -427,9 +395,7 @@ export class EngineOwner {
       }
       Object.assign(this, nextPair);
       this.lastSchema = targetSchema;
-      this.lastSchemaSignature = propSchemaChanged
-        ? nextObservedSignature
-        : this.lastSchemaSignature;
+      this.lastSchemaSignature = propSchemaChanged ? nextObservedSignature : this.lastSchemaSignature;
       this.lastObservedSchema = initialSchema;
       this.lastObservedSchemaSignature = initialSchema !== undefined ? nextObservedSignature : null;
       this.lastCompileOptions = targetSchema ? effectiveCompileOpts : undefined;
@@ -441,10 +407,7 @@ export class EngineOwner {
     }
 
     this.engine.updateRuntimeCallbacks(options?.engineOptions);
-    const changedValidators = collectChangedPropValidators(
-      this.lastOptions?.validators,
-      options?.validators,
-    );
+    const changedValidators = collectChangedPropValidators(this.lastOptions?.validators, options?.validators);
 
     if (propSchemaChanged || (compileOptsChanged && targetSchema)) {
       const activeValidation = this.validation;
@@ -454,12 +417,9 @@ export class EngineOwner {
           validators: changedValidators,
         });
         this.lastSchema = targetSchema;
-        this.lastSchemaSignature = propSchemaChanged
-          ? nextObservedSignature
-          : this.lastSchemaSignature;
+        this.lastSchemaSignature = propSchemaChanged ? nextObservedSignature : this.lastSchemaSignature;
         this.lastObservedSchema = initialSchema;
-        this.lastObservedSchemaSignature =
-          initialSchema !== undefined ? nextObservedSignature : null;
+        this.lastObservedSchemaSignature = initialSchema !== undefined ? nextObservedSignature : null;
         this.lastCompileOptions = effectiveCompileOpts;
         this.lastOptions = options;
       }

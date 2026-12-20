@@ -140,9 +140,7 @@ describe('validation updates', () => {
     await scope.engineService.getValidationSummary();
     expect(scope.formService.valid()).toBe(false);
     expect(scope.formService.hasError('username')).toBe(true);
-    expect(scope.formService.getErrors('username').some((e) => e.message === 'Already taken')).toBe(
-      true,
-    );
+    expect(scope.formService.getErrors('username').some((e) => e.message === 'Already taken')).toBe(true);
   });
 
   it('clears async results in the signal and observable immediately on cancellation', async () => {

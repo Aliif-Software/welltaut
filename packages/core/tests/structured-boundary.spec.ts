@@ -56,12 +56,10 @@ describe('owned structured input and output', () => {
     const array = [1, 2];
     const group = { x: array };
     for (const options of [replace, patch]) {
-      expect(() => importStructuredData(engine, { a: group, b: group }, options)).toThrowError(
-        rejected('json', '/b'),
+      expect(() => importStructuredData(engine, { a: group, b: group }, options)).toThrowError(rejected('json', '/b'));
+      expect(() => importStructuredData(engine, { a: group, b: { x: array } }, options)).toThrowError(
+        rejected('json', '/b/x'),
       );
-      expect(() =>
-        importStructuredData(engine, { a: group, b: { x: array } }, options),
-      ).toThrowError(rejected('json', '/b/x'));
     }
     expect(toStructuredData(engine)).toStrictEqual({});
   });
@@ -111,9 +109,9 @@ describe('owned structured input and output', () => {
     const getter = vi.fn();
     const accessor = { enumerable: true, get: getter };
     for (const bad of [undefined, {}, { mode: 'merge' }, { mode: 0 }]) {
-      expect(() =>
-        importStructuredData(engine, { x: 1 }, bad as StructuredImportOptions),
-      ).toThrowError(rejected('mode'));
+      expect(() => importStructuredData(engine, { x: 1 }, bad as StructuredImportOptions)).toThrowError(
+        rejected('mode'),
+      );
     }
     for (const bad of [
       null,
@@ -126,9 +124,9 @@ describe('owned structured input and output', () => {
       Object.defineProperty({}, 'mode', accessor),
       Object.defineProperty({ ...patch }, 'applyDefaults', accessor),
     ]) {
-      expect(() =>
-        importStructuredData(engine, { x: 1 }, bad as StructuredImportOptions),
-      ).toThrowError(rejected('options'));
+      expect(() => importStructuredData(engine, { x: 1 }, bad as StructuredImportOptions)).toThrowError(
+        rejected('options'),
+      );
     }
     for (const bad of [
       null,
@@ -136,9 +134,7 @@ describe('owned structured input and output', () => {
       { includeComputed: null },
       Object.defineProperty({}, 'includeComputed', accessor),
     ]) {
-      expect(() => toStructuredData(engine, bad as StructuredExportOptions)).toThrowError(
-        rejected('options'),
-      );
+      expect(() => toStructuredData(engine, bad as StructuredExportOptions)).toThrowError(rejected('options'));
     }
     expect(getter).not.toHaveBeenCalled();
     expect(toStructuredData(engine)).toStrictEqual({});
@@ -147,9 +143,7 @@ describe('owned structured input and output', () => {
   it('rejects forbidden segments and uses escaped pointers for shape errors', () => {
     const engine = setup({ 'a/b~': {}, items: rows({ x: {} }), 'nested.y': {} });
     for (const key of ['', ' ', 'x.y', 'x[1]', 'x]', '__proto__', 'constructor', 'prototype']) {
-      expect(() => importStructuredData(engine, { [key]: 0 }, patch)).toThrowError(
-        rejected('key', '/' + key),
-      );
+      expect(() => importStructuredData(engine, { [key]: 0 }, patch)).toThrowError(rejected('key', '/' + key));
     }
     for (const [bad, pointer] of [
       [{ 'a/b~': {} }, '/a~1b~0'],
@@ -158,15 +152,11 @@ describe('owned structured input and output', () => {
       [{ items: null }, '/items'],
       [{ nested: null }, '/nested'],
     ] as const)
-      expect(() => importStructuredData(engine, bad, patch)).toThrowError(
-        rejected('shape', pointer),
-      );
-    expect(() =>
-      importStructuredData(engine, { items: [{ x: 0 }, { '~a/b': 1 }] }, patch),
-    ).toThrowError(rejected('unknownKey', '/items/1/~0a~1b'));
-    expect(() => importStructuredData(engine, { z: 1, a: 2 }, patch)).toThrowError(
-      rejected('unknownKey', '/a'),
+      expect(() => importStructuredData(engine, bad, patch)).toThrowError(rejected('shape', pointer));
+    expect(() => importStructuredData(engine, { items: [{ x: 0 }, { '~a/b': 1 }] }, patch)).toThrowError(
+      rejected('unknownKey', '/items/1/~0a~1b'),
     );
+    expect(() => importStructuredData(engine, { z: 1, a: 2 }, patch)).toThrowError(rejected('unknownKey', '/a'));
   });
 
   it('normalizes signed zeros recursively and exports a detached, deeply frozen plain tree', () => {
@@ -179,17 +169,13 @@ describe('owned structured input and output', () => {
     function frozen(value: unknown) {
       if (!value || typeof value !== 'object') return;
       expect(Object.isFrozen(value)).toBe(true);
-      expect(Object.getPrototypeOf(value)).toBe(
-        Array.isArray(value) ? Array.prototype : Object.prototype,
-      );
+      expect(Object.getPrototypeOf(value)).toBe(Array.isArray(value) ? Array.prototype : Object.prototype);
       for (const child of Object.values(value)) frozen(child);
     }
     frozen(data);
     expect(toStructuredData(engine).nested).not.toBe(data.nested);
     for (const bad of [Number.NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-      expect(() => importStructuredData(engine, { y: [bad] }, patch)).toThrowError(
-        rejected('number', '/y/0'),
-      );
+      expect(() => importStructuredData(engine, { y: [bad] }, patch)).toThrowError(rejected('number', '/y/0'));
     }
     engine.dispatch({
       type: CommandType.SetValue,
@@ -247,9 +233,7 @@ describe('symmetric JSON budgets', () => {
     const shared = [true];
     let deep: EngineValue = shared;
     for (let depth = 2; depth < maxDepth; depth++) deep = [deep];
-    expect(() => projectArray([shared, deep])).toThrowError(
-      rejected('resource', '/x/1' + '/0'.repeat(maxDepth - 1)),
-    );
+    expect(() => projectArray([shared, deep])).toThrowError(rejected('resource', '/x/1' + '/0'.repeat(maxDepth - 1)));
   });
 
   it('charges nodes and UTF-16 units for every emitted copy of a shared array', () => {
@@ -270,9 +254,7 @@ describe('symmetric JSON budgets', () => {
           importStructuredData(engine, { x: value }, patch);
           expect(toStructuredData(engine)).toStrictEqual({ x: value });
         } else {
-          expect(() => importStructuredData(engine, { x: value }, patch)).toThrowError(
-            rejected('resource'),
-          );
+          expect(() => importStructuredData(engine, { x: value }, patch)).toThrowError(rejected('resource'));
           engine.dispatch({ type: CommandType.SetValue, path: 'x', payload: value });
           expect(() => toStructuredData(engine)).toThrowError(rejected('resource'));
         }
@@ -290,9 +272,7 @@ describe('symmetric JSON budgets', () => {
           importStructuredData(engine, data, patch);
           expect(toStructuredData(engine)).toStrictEqual(data);
         } else {
-          expect(() => importStructuredData(engine, data, patch)).toThrowError(
-            rejected('resource'),
-          );
+          expect(() => importStructuredData(engine, data, patch)).toThrowError(rejected('resource'));
           expect(() => toStructuredData(engine)).toThrowError(rejected('resource'));
         }
       }
@@ -302,17 +282,13 @@ describe('symmetric JSON budgets', () => {
   it('checks node budgets before allocating output or processing enormous sparse arrays', () => {
     const engine = setup({ x: {} });
     const length = maxNodes - 2;
-    expect(() => importStructuredData(engine, { x: Array(maxNodes * 10) }, patch)).toThrowError(
-      rejected('resource'),
-    );
+    expect(() => importStructuredData(engine, { x: Array(maxNodes * 10) }, patch)).toThrowError(rejected('resource'));
     for (const count of [length - 1, length]) {
       importStructuredData(engine, { x: Array<null>(count).fill(null) }, patch);
       expect(toStructuredData(engine).x).toHaveLength(count);
     }
     const tooMany = Array<null>(length + 1).fill(null);
-    expect(() => importStructuredData(engine, { x: tooMany }, patch)).toThrowError(
-      rejected('resource'),
-    );
+    expect(() => importStructuredData(engine, { x: tooMany }, patch)).toThrowError(rejected('resource'));
     engine.dispatch({ type: CommandType.SetValue, path: 'x', payload: tooMany });
     expect(() => toStructuredData(engine)).toThrowError(rejected('resource'));
   }, 30_000);
@@ -329,9 +305,7 @@ it('finds the first invalid sibling even when a later sibling is malformed JSON'
     [{ items: [{ amount: 2 }, true], z: undefined }, 'decimal', '/items/0/amount'],
     [{ items: [false, { amount: '!' }], z: undefined }, 'shape', '/items/0'],
   ] as const) {
-    expect(() => importStructuredData(engine, payload, patch)).toThrowError(
-      rejected(reason, pointer),
-    );
+    expect(() => importStructuredData(engine, payload, patch)).toThrowError(rejected(reason, pointer));
   }
 });
 
@@ -372,9 +346,7 @@ it('checks significant digits, scale and signed exponents independently at the c
         expect(toStructuredData(engine)).toEqual(values);
       } else {
         const before = engine.exportState();
-        expect(() => importStructuredData(engine, data, patch)).toThrowError(
-          rejected('decimal', '/items/0/x'),
-        );
+        expect(() => importStructuredData(engine, data, patch)).toThrowError(rejected('decimal', '/items/0/x'));
         expect(engine.exportState()).toEqual(before);
       }
     }
@@ -388,9 +360,7 @@ it('reports oversized keys in UTF-16 order without masking an earlier field erro
     { [last]: 1, [first]: 2 },
     { [first]: 2, [last]: 1 },
   ]) {
-    expect(() => importStructuredData(engine, record, patch)).toThrowError(
-      rejected('resource', '/' + first),
-    );
+    expect(() => importStructuredData(engine, record, patch)).toThrowError(rejected('resource', '/' + first));
     expect(() => importStructuredData(engine, { ...record, amount: 5 }, patch)).toThrowError(
       rejected('decimal', '/amount'),
     );

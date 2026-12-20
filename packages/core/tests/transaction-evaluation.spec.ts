@@ -78,10 +78,7 @@ describe('transaction evaluation', () => {
 
   it('plans only the dirty ancestors of a staged read despite a wide downstream graph', () => {
     const engine = new WtEngine();
-    const consumers = Array.from(
-      { length: 100 },
-      (_, i) => [`consumer${i}`, { rule: `base + ${i}` }] as const,
-    );
+    const consumers = Array.from({ length: 100 }, (_, i) => [`consumer${i}`, { rule: `base + ${i}` }] as const);
     engine.compile({
       input: { value: 1 },
       base: { rule: 'input * 2' },
@@ -326,15 +323,12 @@ describe('WtEngine.withPreview()', () => {
     engine.execute([append, append]);
     const rows = engine.getCollectionRows('items');
     const snapshot = vi.spyOn(blackboard, 'snapshot');
-    engine.withPreview(
-      [{ type: CommandType.RemoveItem, path: 'items', index: 0 }],
-      (view, delta) => {
-        expect(view.getCollectionRows('items')).toEqual(rows.slice(1));
-        expect(view.getValue('items[0].p')).toBeUndefined();
-        expect(view.explain('s').value).toBe(7);
-        expect(delta.changes.s).toBe(7);
-      },
-    );
+    engine.withPreview([{ type: CommandType.RemoveItem, path: 'items', index: 0 }], (view, delta) => {
+      expect(view.getCollectionRows('items')).toEqual(rows.slice(1));
+      expect(view.getValue('items[0].p')).toBeUndefined();
+      expect(view.explain('s').value).toBe(7);
+      expect(delta.changes.s).toBe(7);
+    });
     expect(snapshot).not.toHaveBeenCalled();
     expect(engine.getCollectionRows('items')).toEqual(rows);
     expect(engine.explain('s').value).toBe(2);
@@ -365,8 +359,7 @@ describe('WtEngine.withPreview()', () => {
       engine.compile(schema);
       const listener = vi.fn();
       const unsubscribe = engine[method](listener);
-      const notify =
-        method === 'subscribe' ? () => engine.execute([append]) : () => engine.compile(schema);
+      const notify = method === 'subscribe' ? () => engine.execute([append]) : () => engine.compile(schema);
 
       expect(() => engine.withPreview([], () => unsubscribe())).toThrow(
         expect.objectContaining({ code: ErrorCode.InvalidCommand }),
@@ -433,9 +426,7 @@ describe('WtEngine.withPreview()', () => {
     const project = vi.fn();
     const preview = () => engine.withPreview([], project);
     engine.batch(() => {
-      expect(preview).toThrow(
-        expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }),
-      );
+      expect(preview).toThrow(expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }));
     });
     let error: unknown;
     engine.subscribe(() => {

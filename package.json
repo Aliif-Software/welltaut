@@ -9,7 +9,7 @@
     "demo:angular": "pnpm --filter @welltaut/angular-invoice-demo run start",
     "demo:react": "pnpm --filter @welltaut/react-invoice-demo run start",
     "typecheck": "pnpm --filter @welltaut/core run build:types && pnpm -r run typecheck",
-    "test": "node --test scripts/release-registry.test.mjs && pnpm -r run test",
+    "test": "node --test scripts/*.test.mjs && pnpm -r run test",
     "benchmark": "pnpm --filter @welltaut/core run benchmark && pnpm --filter @welltaut/react run benchmark && pnpm --filter @welltaut/json-schema run benchmark",
     "benchmark:report": "pnpm --filter @welltaut/core run build && node --expose-gc packages/core/benchmarks/run-benchmarks.mjs && pnpm --filter @welltaut/json-schema run build && node --expose-gc packages/json-schema/benchmarks/report.mjs",
     "build": "pnpm -r run build",
@@ -17,10 +17,12 @@
     "verify:release": "node scripts/verify-release.mjs",
     "docs:generate": "node scripts/generate-llms.mjs",
     "docs:check": "node scripts/generate-llms.mjs --check",
-    "lint": "pnpm -r run lint",
+    "lint": "pnpm -r run lint && pnpm run lint:lines",
+    "lint:lines": "node scripts/check-file-length.mjs",
     "lint:fix": "pnpm -r run lint:fix",
-    "format": "pnpm -r run format",
-    "format:check": "pnpm -r run format:check",
+    "format": "pnpm -r run format && pnpm run format:shared --write",
+    "format:check": "pnpm -r run format:check && pnpm run format:shared --check",
+    "format:shared": "oxfmt \"scripts/**/*.mjs\" \"apps/shared/**/*.{ts,css}\" \"packages/*/styles.css\" \"packages/welltaut/*.{ts,mts,mjs,js}\" \"apps/angular/invoice-demo/cypress/**/*.ts\"",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run benchmark && pnpm run build && pnpm run verify:pack && pnpm run docs:check && pnpm run verify:release"
   },
   "devDependencies": {
@@ -35,6 +37,7 @@
     "@tailwindcss/postcss": "^4.3.5",
     "autoprefixer": "^10.7.0",
     "daisyui": "^5.8.3",
+    "oxfmt": "0.80.0",
     "postcss": "^8.5.34",
     "publint": "^0.3.25",
     "tailwindcss": "^4.3.5"

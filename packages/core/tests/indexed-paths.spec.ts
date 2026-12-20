@@ -60,9 +60,7 @@ describe('indexed paths', () => {
       bad: { rule: 'items.price' },
     });
     expect(lintMissingWildcard.ok).toBe(false);
-    expect(
-      lintMissingWildcard.issues.some((i) => i.code === SchemaLintCode.UndefinedDependency),
-    ).toBe(true);
+    expect(lintMissingWildcard.issues.some((i) => i.code === SchemaLintCode.UndefinedDependency)).toBe(true);
   });
 
   it('preserves object-group visibility in SchemaTransform as a non-editable group node', () => {

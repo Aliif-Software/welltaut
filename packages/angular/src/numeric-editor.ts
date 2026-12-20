@@ -76,8 +76,7 @@ export function createWtNumericEditor(
           if (options.commit) options.commit(parsed.value);
           else service.setValue(fieldPath, parsed.value);
         } catch (error) {
-          if (!(error instanceof WtProtocolError) || error.code !== ErrorCode.InvalidCommand)
-            throw error;
+          if (!(error instanceof WtProtocolError) || error.code !== ErrorCode.InvalidCommand) throw error;
           reject(fieldPath, raw);
           return;
         }

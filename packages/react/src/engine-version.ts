@@ -85,11 +85,7 @@ export function clearEngineChangeSet(engine: WtEngine): void {
   delete store.snapshot;
 }
 
-function recordEditorReset(
-  validation: WtValidation,
-  change: FieldDraftChange | undefined,
-  revision: number,
-): void {
+function recordEditorReset(validation: WtValidation, change: FieldDraftChange | undefined, revision: number): void {
   const resets = numericEditResets.get(validation);
   if (!resets || change?.kind !== 'reset') return;
   if (change.paths) {
@@ -103,10 +99,7 @@ function recordEditorReset(
   for (const path of change.removedPaths ?? []) resets.byPath.delete(path);
 }
 
-export function getNumericEditResetRevision(
-  validation: WtValidation | undefined,
-  path: string,
-): number {
+export function getNumericEditResetRevision(validation: WtValidation | undefined, path: string): number {
   const resets = validation && numericEditResets.get(validation);
   return Math.max(resets?.byPath.get(path) ?? 0, resets?.allResetRevision ?? 0);
 }
@@ -130,11 +123,7 @@ export function trackNumericEditReset(validation: WtValidation | undefined, path
   return revision;
 }
 
-export function subscribeNumericEditReset(
-  validation: WtValidation,
-  path: string,
-  listener: () => void,
-): () => void {
+export function subscribeNumericEditReset(validation: WtValidation, path: string, listener: () => void): () => void {
   trackNumericEditReset(validation, path);
   return subscribeToEditReset(validation, path, listener);
 }
@@ -155,11 +144,7 @@ function cloneBareValue(value: EngineValue): EngineValue {
   return Object.freeze(value.map((item) => cloneBareValue(item))) as EngineValue;
 }
 
-export function getEngineFieldSlice(
-  engine: WtEngine,
-  path: string,
-  validation?: WtValidation,
-): FieldSlice {
+export function getEngineFieldSlice(engine: WtEngine, path: string, validation?: WtValidation): FieldSlice {
   const activeValidation = validation ?? getRegisteredValidation(engine);
   if (activeValidation) {
     return activeValidation.getFieldSlice(path);
@@ -169,8 +154,7 @@ export function getEngineFieldSlice(
   const value = node?.kind === 'value' ? node.value : undefined;
   const visible = compiled ? engine.isFieldVisible(path) : true;
   const evaluationError = compiled
-    ? (engine.getVisibilityError(path) ??
-      (visible && node?.kind === 'error' ? node.error : undefined))
+    ? (engine.getVisibilityError(path) ?? (visible && node?.kind === 'error' ? node.error : undefined))
     : undefined;
   let byPath = bareFieldSlices.get(engine);
   if (!byPath) {
@@ -192,8 +176,7 @@ export function getEngineFieldSlice(
         evaluationError.dependencyPath === cached.evaluationError.dependencyPath &&
         evaluationError.rowKey === cached.evaluationError.rowKey &&
         (evaluationError.dependencyChain === cached.evaluationError.dependencyChain ||
-          (evaluationError.dependencyChain?.length ===
-            cached.evaluationError.dependencyChain?.length &&
+          (evaluationError.dependencyChain?.length === cached.evaluationError.dependencyChain?.length &&
             evaluationError.dependencyChain?.every(
               (value, index) => value === cached.evaluationError?.dependencyChain?.[index],
             ) === true)))) &&
@@ -239,11 +222,7 @@ function notifyPaths(subscriptions: Subscriptions, paths: readonly string[] | un
   }
 }
 
-export function subscribeCollection(
-  engine: WtEngine,
-  path: string,
-  listener: () => void,
-): () => void {
+export function subscribeCollection(engine: WtEngine, path: string, listener: () => void): () => void {
   return subscribePath(engine, path, listener, undefined, true);
 }
 
@@ -340,9 +319,8 @@ const numeric = new WeakMap<WtEngine, Map<string, Rows>>();
 const presentation = new WeakMap<WtEngine, Map<string, Rows>>();
 
 /**
- * Returns a referentially stable frozen snapshot of collection rows for useSyncExternalStore.
- * Unrelated field edits leave the core row array reference unchanged, producing zero extra
- * renders.
+ * Returns a referentially stable frozen snapshot of collection rows for useSyncExternalStore. Unrelated field edits
+ * leave the core row array reference unchanged, producing zero extra renders.
  */
 export function getCachedCollectionRows(
   engine: WtEngine,

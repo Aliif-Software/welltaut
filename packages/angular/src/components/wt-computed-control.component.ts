@@ -42,11 +42,7 @@ export class WtComputedControlComponent extends WtControlBase {
   readonly decimalDisplay = computed(() => {
     const value = this.computedValue();
     this.observeEngine();
-    if (
-      typeof value !== 'string' ||
-      !this.engineService.getEngine()?.isDecimalResult(this.fieldName())
-    )
-      return null;
+    if (typeof value !== 'string' || !this.engineService.getEngine()?.isDecimalResult(this.fieldName())) return null;
     return Number.isFinite(Number(value))
       ? String(Reflect.apply(this.moneyFormat.format, undefined, [value]))
       : roundFixed(value, 2);

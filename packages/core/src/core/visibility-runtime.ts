@@ -2,13 +2,7 @@ import { ErrorCode } from '../constants';
 import { wildcardMatcher } from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
-import {
-  HiddenValueBehavior,
-  type WtField,
-  type WtSchema,
-  type EvalError,
-  type ValueNode,
-} from './model';
+import { HiddenValueBehavior, type WtField, type WtSchema, type EvalError, type ValueNode } from './model';
 import {
   wildcardColumn,
   selectedWildcard,
@@ -38,17 +32,13 @@ export interface CompiledField {
 export type VisibilityEvaluatorResolver = (compiled: CompiledField) => Evaluator;
 
 /** Bind `$index`, `$item.index`, and ancestor `$parent*.index` entries for a concrete item path. */
-export function bindRowIndexAliases(
-  indexMatches: readonly RowSegment[],
-  context: Record<string, ValueNode>,
-): void {
+export function bindRowIndexAliases(indexMatches: readonly RowSegment[], context: Record<string, ValueNode>): void {
   if (indexMatches.length === 0) return;
 
   for (let level = indexMatches.length - 2; level >= 0; level--) {
     const match = indexMatches[level];
     if (!match) continue;
-    const alias =
-      level === indexMatches.length - 2 ? '$parent' : `$parent${indexMatches.length - 1 - level}`;
+    const alias = level === indexMatches.length - 2 ? '$parent' : `$parent${indexMatches.length - 1 - level}`;
     context[`${alias}.index`] = { kind: 'value', value: match.index };
   }
 
@@ -61,8 +51,8 @@ export function bindRowIndexAliases(
 }
 
 /**
- * Build a scoped evaluation context reading only the declared dependencies of `path`, preserving
- * row index aliases, sibling/ancestor short names, and indexed wildcard concrete paths.
+ * Build a scoped evaluation context reading only the declared dependencies of `path`, preserving row index aliases,
+ * sibling/ancestor short names, and indexed wildcard concrete paths.
  */
 export function buildScopedEvaluationContextForPath(params: {
   readonly path: string;
@@ -102,10 +92,8 @@ export function buildScopedEvaluationContextForPath(params: {
       const normalizedWildcard = wildcardColumn(resolvedWildcard);
       const concretePaths = wildcardConcretePaths.get(normalizedWildcard);
       if (concretePaths) {
-        const matcher =
-          normalizedWildcard === resolvedWildcard ? null : wildcardMatcher(resolvedWildcard);
-        const parentMatch =
-          resolvedWildcard !== rawDep ? rawDep.match(/^(\$parent\d*\.)(.+)$/) : null;
+        const matcher = normalizedWildcard === resolvedWildcard ? null : wildcardMatcher(resolvedWildcard);
+        const parentMatch = resolvedWildcard !== rawDep ? rawDep.match(/^(\$parent\d*\.)(.+)$/) : null;
         let aliasPrefix: string | null = null;
         let stripPrefix = '';
         if (parentMatch) {
@@ -126,9 +114,7 @@ export function buildScopedEvaluationContextForPath(params: {
         // Custom lazy evaluators can provide their own scope. Keep those on
         // the same explicit matching path as standalone evaluation.
         const selected: string[] | undefined =
-          !params.hasCustomRegistry && bindings.names.length === 1 && resolvedWildcard === rawDep
-            ? []
-            : undefined;
+          !params.hasCustomRegistry && bindings.names.length === 1 && resolvedWildcard === rawDep ? [] : undefined;
         for (const concretePath of concretePaths) {
           if (matcher !== null && !matcher(concretePath)) continue;
           const node = readNode(concretePath);
@@ -179,9 +165,7 @@ export function buildScopedEvaluationContextForPath(params: {
     if (sepIdx > 0) {
       const rootKey = rawDep.slice(0, sepIdx);
       const resolvedRoot =
-        itemPrefix !== undefined
-          ? canonicalizeSingleDependency(path, rootKey, indices, itemPrefix, schema)
-          : rootKey;
+        itemPrefix !== undefined ? canonicalizeSingleDependency(path, rootKey, indices, itemPrefix, schema) : rootKey;
       const rootNode = readNode(resolvedRoot);
       if (rootNode !== undefined) {
         context[rootKey] = rootNode;
@@ -193,8 +177,8 @@ export function buildScopedEvaluationContextForPath(params: {
 }
 
 /**
- * Build an evaluation context snapshot merging pending changes, deletions, and collection sibling
- * short-name aliases for `col[i].field` paths.
+ * Build an evaluation context snapshot merging pending changes, deletions, and collection sibling short-name aliases
+ * for `col[i].field` paths.
  */
 export function buildEvaluationContextForPath(
   path: string,
@@ -230,8 +214,7 @@ export function buildEvaluationContextForPath(
       const match = indexMatches[level];
       if (match === undefined) continue;
       const rowPrefix = `${path.slice(0, match.end)}.`;
-      const alias =
-        level === indexMatches.length - 2 ? '$parent' : `$parent${indexMatches.length - 1 - level}`;
+      const alias = level === indexMatches.length - 2 ? '$parent' : `$parent${indexMatches.length - 1 - level}`;
       for (const [fullPath, node] of Object.entries(context)) {
         if (fullPath.startsWith(rowPrefix)) {
           const shortName = fullPath.slice(rowPrefix.length);
@@ -274,8 +257,8 @@ export function evaluateFieldVisibility(
 }
 
 /**
- * Evaluate visibility for all fields in schema. Reuses `baseContext` for scalar paths and builds
- * per-item context for collection item paths (`col[i].field`) so sibling short names resolve.
+ * Evaluate visibility for all fields in schema. Reuses `baseContext` for scalar paths and builds per-item context for
+ * collection item paths (`col[i].field`) so sibling short names resolve.
  */
 export function evaluateAllVisibility(
   schema: WtSchema,
@@ -315,8 +298,8 @@ export interface VisibilityEvaluation {
 }
 
 /**
- * Owns indexed `Omit` and `Reset` visibility path sets, committed `visibilityCache`, and
- * per-transaction `txVisibilityCache` memoization and invalidation.
+ * Owns indexed `Omit` and `Reset` visibility path sets, committed `visibilityCache`, and per-transaction
+ * `txVisibilityCache` memoization and invalidation.
  */
 export class VisibilityStateStore {
   private omitPaths = new Set<string>();
@@ -434,8 +417,8 @@ export class VisibilityStateStore {
   }
 
   /**
-   * Apply precomputed visibility cache updates after `transactionCoordinator.commit()` so
-   * visibility evaluation runs while the transaction is still rollable.
+   * Apply precomputed visibility cache updates after `transactionCoordinator.commit()` so visibility evaluation runs
+   * while the transaction is still rollable.
    */
   prepareVisibilityCommit(
     affectedPaths: ReadonlySet<string>,
@@ -485,11 +468,7 @@ export class VisibilityStateStore {
         setOwnProperty(visibilityChanges, path, result.visible);
       }
       if (!evalErrorsEqual(previous?.error, result.error)) {
-        setOwnProperty(
-          visibilityErrorChanges,
-          path,
-          result.error ? cloneEvalError(result.error) : null,
-        );
+        setOwnProperty(visibilityErrorChanges, path, result.error ? cloneEvalError(result.error) : null);
       }
       toSet.push([path, result]);
     }

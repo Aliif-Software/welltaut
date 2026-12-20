@@ -1,12 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  inject,
-  input,
-  output,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { toStructuredData, type FieldExplanation } from '@welltaut/core';
 
 import { CodeEditorComponent } from './code-editor.component';
@@ -22,9 +14,7 @@ import { SelectMenuComponent } from './select-menu.component';
     <div class="space-y-4">
       <section class="space-y-2">
         <div class="flex items-center justify-between">
-          <h3 class="text-xs font-semibold text-foreground">
-            State (toStructuredData() including computed)
-          </h3>
+          <h3 class="text-xs font-semibold text-foreground">State (toStructuredData() including computed)</h3>
           <span class="text-xs font-mono text-muted">read-only</span>
         </div>
         @if (structuredView().error; as err) {
@@ -92,10 +82,7 @@ import { SelectMenuComponent } from './select-menu.component';
         }
 
         @if (explanation(); as exp) {
-          <div
-            data-testid="explain-panel"
-            class="rounded border border-line bg-page p-3 space-y-2 text-xs"
-          >
+          <div data-testid="explain-panel" class="rounded border border-line bg-page p-3 space-y-2 text-xs">
             <div class="flex items-center justify-between border-b border-line pb-1.5">
               <span class="font-mono font-semibold text-foreground">{{ exp.path }}</span>
               <span
@@ -230,9 +217,7 @@ export class InspectorPanelComponent {
     return query ? paths.filter((path) => path.toLowerCase().includes(query)) : paths;
   });
 
-  readonly filteredOptions = computed(() =>
-    this.filteredPaths().map((path) => ({ value: path, label: path })),
-  );
+  readonly filteredOptions = computed(() => this.filteredPaths().map((path) => ({ value: path, label: path })));
 
   readonly computedShortcuts = computed<readonly string[]>(() => {
     this.engineService.version();

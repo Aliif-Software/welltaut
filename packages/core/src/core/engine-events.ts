@@ -3,15 +3,7 @@ import { AdapterPublisher } from './adapter-publication';
 import { type CommitDetails, type EngineLifecycleObserver, safeLogError } from './engine-internal';
 import { type EngineOptions } from './engine-options';
 import { WtProtocolError } from './errors';
-import {
-  WtSchema,
-  ActionCommand,
-  ChangeSet,
-  WtPlugin,
-  WtPluginInput,
-  ReadonlyEngineView,
-  EngineLogger,
-} from './model';
+import { WtSchema, ActionCommand, ChangeSet, WtPlugin, WtPluginInput, ReadonlyEngineView, EngineLogger } from './model';
 
 function snapshotCommand(command: ActionCommand): ActionCommand {
   const copies = new WeakMap<object, object>();
@@ -20,9 +12,7 @@ function snapshotCommand(command: ActionCommand): ActionCommand {
       const cached = copies.get(value);
       if (cached) return cached;
       // structuredClone would turn invalid class instances into valid plain records.
-      const result: object = Array.isArray(value)
-        ? []
-        : Object.create(Object.getPrototypeOf(value));
+      const result: object = Array.isArray(value) ? [] : Object.create(Object.getPrototypeOf(value));
       copies.set(value, result);
       for (const key of Reflect.ownKeys(value)) {
         const entry = Object.getOwnPropertyDescriptor(value, key);
@@ -196,11 +186,7 @@ export class EngineEvents {
     }
   }
 
-  applyWithDerivations(
-    command: ActionCommand,
-    apply: (command: ActionCommand) => ActionCommand,
-    depth = 0,
-  ): void {
+  applyWithDerivations(command: ActionCommand, apply: (command: ActionCommand) => ActionCommand, depth = 0): void {
     command = apply(command);
     if (this.plugins.length === 0 || !this.readonlyView) return;
     const derivedCommands: ActionCommand[] = [];
@@ -219,10 +205,7 @@ export class EngineEvents {
     }
     if (derivedCommands.length === 0) return;
     if (depth >= this.maxDerivationPasses) {
-      throw new WtProtocolError(
-        ErrorCode.MaxDerivationPassesExceeded,
-        ErrorCode.MaxDerivationPassesExceeded,
-      );
+      throw new WtProtocolError(ErrorCode.MaxDerivationPassesExceeded, ErrorCode.MaxDerivationPassesExceeded);
     }
     for (const next of derivedCommands) {
       this.applyWithDerivations(next, apply, depth + 1);
@@ -298,10 +281,7 @@ export class EngineEvents {
       if (this.destroyGeneration !== genAtStart) return;
       const view = this.readonlyView;
       if (plugin.afterTransaction && view)
-        this.invoke(
-          () => plugin.afterTransaction?.(changeSet, view),
-          'Plugin afterTransaction error:',
-        );
+        this.invoke(() => plugin.afterTransaction?.(changeSet, view), 'Plugin afterTransaction error:');
     }
     for (const listener of Array.from(this.listeners)) {
       if (this.destroyGeneration !== genAtStart) return;

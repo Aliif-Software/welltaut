@@ -1,12 +1,6 @@
 import { EngineLimit } from '../constants';
 import { type DecimalOptions } from '../precision/big-decimal';
-import {
-  ActionCommand,
-  EvaluationTraceEvent,
-  EngineLogger,
-  IBlackboard,
-  PrecisionMode,
-} from './model';
+import { ActionCommand, EvaluationTraceEvent, EngineLogger, IBlackboard, PrecisionMode } from './model';
 import { IFunctionRegistry } from './registry';
 
 export interface EngineOptions {
@@ -37,8 +31,7 @@ export function engineLimits(options: EngineOptions) {
   const derivationPasses = options.maxDerivationPasses ?? EngineLimit.MaxDerivationPasses;
   const hiddenResetPasses = options.maxHiddenResetPasses ?? EngineLimit.MaxHiddenResetPasses;
   const maxCollectionRows = options.maxCollectionRows ?? EngineLimit.MaxCollectionRows;
-  const maxTotalCollectionRows =
-    options.maxTotalCollectionRows ?? EngineLimit.MaxTotalCollectionRows;
+  const maxTotalCollectionRows = options.maxTotalCollectionRows ?? EngineLimit.MaxTotalCollectionRows;
   const maxCollectionIndex = options.maxCollectionIndex ?? EngineLimit.MaxCollectionIndex;
   const maxDerivedCommands = options.maxDerivedCommands ?? EngineLimit.MaxDerivedCommands;
   for (const [name, value] of [

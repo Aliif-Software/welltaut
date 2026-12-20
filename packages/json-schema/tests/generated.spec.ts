@@ -21,20 +21,11 @@ type Data = Record<string, unknown>;
 // Compare actual own keys and values, including presence and array order.
 function sameJson(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
-  if (
-    !a ||
-    !b ||
-    typeof a !== 'object' ||
-    typeof b !== 'object' ||
-    Array.isArray(a) !== Array.isArray(b)
-  )
-    return false;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a) && Array.isArray(b) && a.length !== b.length) return false;
   return (
     Object.keys(a).length === Object.keys(b).length &&
-    Object.entries(a).every(
-      ([key, value]) => Object.hasOwn(b, key) && sameJson(value, (b as Data)[key]),
-    )
+    Object.entries(a).every(([key, value]) => Object.hasOwn(b, key) && sameJson(value, (b as Data)[key]))
   );
 }
 
@@ -48,10 +39,10 @@ function schema(p: Profile) {
     readOnly: true,
   };
   const amount = { type: 'number', minimum: -p.limit, exclusiveMaximum: p.limit, multipleOf: 0.5 };
-  const row = record(
-    { name: ref('Name'), qty: { type: 'integer', exclusiveMinimum: 0, maximum: p.limit } },
-    ['name', 'qty'],
-  );
+  const row = record({ name: ref('Name'), qty: { type: 'integer', exclusiveMinimum: 0, maximum: p.limit } }, [
+    'name',
+    'qty',
+  ]);
   return {
     ...record(
       {
@@ -74,8 +65,7 @@ function schema(p: Profile) {
 // Direct semantics for the generator's combinations. No production traversal,
 // reference resolver, matcher, Set key encoder or Ajv-generated code is reused.
 function accepts(p: Profile, input: Data): boolean {
-  const object = (value: unknown): value is Data =>
-    !!value && typeof value === 'object' && !Array.isArray(value);
+  const object = (value: unknown): value is Data => !!value && typeof value === 'object' && !Array.isArray(value);
   const name = (value: unknown) =>
     value === null
       ? p.nullable
@@ -87,12 +77,7 @@ function accepts(p: Profile, input: Data): boolean {
   return Object.entries(input).every(([key, value]) => {
     switch (key) {
       case 'amount':
-        return (
-          typeof value === 'number' &&
-          value >= -p.limit &&
-          value < p.limit &&
-          Number.isInteger(value * 2)
-        );
+        return typeof value === 'number' && value >= -p.limit && value < p.limit && Number.isInteger(value * 2);
       case 'active':
         return value === true;
       case 'address':
@@ -118,8 +103,7 @@ function accepts(p: Profile, input: Data): boolean {
           (!p.bounded || (value.length >= 1 && value.length <= 3)) &&
           value.every(
             (item: unknown, i) =>
-              (item === null || item === 'a' || item === 'b') &&
-              (!p.unique || value.indexOf(item) === i),
+              (item === null || item === 'a' || item === 'b') && (!p.unique || value.indexOf(item) === i),
           )
         );
       default:
@@ -144,56 +128,52 @@ const changes = fc.oneof(
 );
 
 describe('generated complete-input differential and structured round trips', () => {
-  it.each(seeds)(
-    'agrees with the independent model and Ajv at seed %i',
-    { timeout: 30_000 },
-    (seed) => {
-      const ajv = new Ajv2020({
-        strict: true,
-        validateFormats: false,
-        useDefaults: false,
-        removeAdditional: false,
-        coerceTypes: false,
-      });
-      fc.assert(
-        fc.property(profile, fc.array(changes, { minLength: 40, maxLength: 40 }), (p, steps) => {
-          const source = schema(p);
-          const validate = ajv.compile(source);
-          const { check, coreSchema } = compile(source);
-          let id = 0;
-          const engine = new WtEngine({ clock: () => 0, idGenerator: () => String(++id) });
-          try {
-            engine.compile(coreSchema);
-            let state: Data = { amount: 0 };
-            for (const [index, step] of steps.entries()) {
-              const input: Data = Object.keys(step).length ? { ...state, ...step } : {};
-              const expected = accepts(p, input);
-              const actual = check(input);
-              const reference = validate(input);
-              if (expected !== reference || expected !== (actual.length === 0))
-                throw new Error(
-                  JSON.stringify({
-                    source,
-                    index,
-                    input,
-                    expected,
-                    actual,
-                    errors: validate.errors,
-                  }),
-                );
-              if (!expected) continue;
-              importStructuredData(engine, input, { mode: 'replace', applyDefaults: true });
-              const output = toStructuredData(engine);
-              if (!sameJson(input, output) || check(output).length || !accepts(p, output))
-                throw new Error(JSON.stringify({ source, index, input, output }));
-              state = input;
-            }
-          } finally {
-            engine.destroy();
+  it.each(seeds)('agrees with the independent model and Ajv at seed %i', { timeout: 30_000 }, (seed) => {
+    const ajv = new Ajv2020({
+      strict: true,
+      validateFormats: false,
+      useDefaults: false,
+      removeAdditional: false,
+      coerceTypes: false,
+    });
+    fc.assert(
+      fc.property(profile, fc.array(changes, { minLength: 40, maxLength: 40 }), (p, steps) => {
+        const source = schema(p);
+        const validate = ajv.compile(source);
+        const { check, coreSchema } = compile(source);
+        let id = 0;
+        const engine = new WtEngine({ clock: () => 0, idGenerator: () => String(++id) });
+        try {
+          engine.compile(coreSchema);
+          let state: Data = { amount: 0 };
+          for (const [index, step] of steps.entries()) {
+            const input: Data = Object.keys(step).length ? { ...state, ...step } : {};
+            const expected = accepts(p, input);
+            const actual = check(input);
+            const reference = validate(input);
+            if (expected !== reference || expected !== (actual.length === 0))
+              throw new Error(
+                JSON.stringify({
+                  source,
+                  index,
+                  input,
+                  expected,
+                  actual,
+                  errors: validate.errors,
+                }),
+              );
+            if (!expected) continue;
+            importStructuredData(engine, input, { mode: 'replace', applyDefaults: true });
+            const output = toStructuredData(engine);
+            if (!sameJson(input, output) || check(output).length || !accepts(p, output))
+              throw new Error(JSON.stringify({ source, index, input, output }));
+            state = input;
           }
-        }),
-        { seed, numRuns: 100 },
-      );
-    },
-  );
+        } finally {
+          engine.destroy();
+        }
+      }),
+      { seed, numRuns: 100 },
+    );
+  });
 });

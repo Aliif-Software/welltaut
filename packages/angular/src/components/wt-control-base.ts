@@ -30,10 +30,7 @@ export abstract class WtControlBase {
   protected readonly textResolver = tryInjectOptional(WT_TEXT_RESOLVER);
 
   readonly resolvedLabel = computed(
-    () =>
-      this.textResolver?.label?.(this.fieldName(), this.field()) ??
-      this.field().ui?.label ??
-      this.fieldName(),
+    () => this.textResolver?.label?.(this.fieldName(), this.field()) ?? this.field().ui?.label ?? this.fieldName(),
   );
 
   /** Subscribe a computed accessor to engine state changes. */

@@ -94,38 +94,35 @@ describe('notifications during history replay', () => {
     engine.destroy();
   });
 
-  describe.each(['undo', 'redo'] as const)(
-    'queued edits during %s through a public wrapper',
-    (replay) => {
-      it.each([false, true])('keeps each edit in order (listener first=%s)', (first) => {
-        const engine = publicEngine(new WtEngine(), true);
-        engine.compile(schema);
-        const history = new EngineHistory(engine);
-        let armed = false;
-        const queue = () => {
-          if (!armed) return;
-          armed = false;
-          engine.dispatch(edit(2));
-          engine.dispatch(edit(3));
-        };
-        if (first) engine.subscribe(queue);
-        history.attach();
-        if (!first) engine.subscribe(queue);
-        engine.dispatch(edit(1));
-        if (replay === 'redo') history.undo();
-        armed = true;
-        expect(history[replay]()).toBe(true);
-        expect(engine.exportState().values.a).toBe(3);
-        expect(history.depth()).toEqual({ undo: replay === 'undo' ? 2 : 3, redo: 0 });
-        expect(history.getSnapshot().depth).toEqual(history.depth());
-        expect(history.undo()).toBe(true);
-        expect(engine.exportState().values.a).toBe(2);
-        expect(history.undo()).toBe(true);
-        expect(engine.exportState().values.a).toBe(replay === 'undo' ? 0 : 1);
-        engine.destroy();
-      });
-    },
-  );
+  describe.each(['undo', 'redo'] as const)('queued edits during %s through a public wrapper', (replay) => {
+    it.each([false, true])('keeps each edit in order (listener first=%s)', (first) => {
+      const engine = publicEngine(new WtEngine(), true);
+      engine.compile(schema);
+      const history = new EngineHistory(engine);
+      let armed = false;
+      const queue = () => {
+        if (!armed) return;
+        armed = false;
+        engine.dispatch(edit(2));
+        engine.dispatch(edit(3));
+      };
+      if (first) engine.subscribe(queue);
+      history.attach();
+      if (!first) engine.subscribe(queue);
+      engine.dispatch(edit(1));
+      if (replay === 'redo') history.undo();
+      armed = true;
+      expect(history[replay]()).toBe(true);
+      expect(engine.exportState().values.a).toBe(3);
+      expect(history.depth()).toEqual({ undo: replay === 'undo' ? 2 : 3, redo: 0 });
+      expect(history.getSnapshot().depth).toEqual(history.depth());
+      expect(history.undo()).toBe(true);
+      expect(engine.exportState().values.a).toBe(2);
+      expect(history.undo()).toBe(true);
+      expect(engine.exportState().values.a).toBe(replay === 'undo' ? 0 : 1);
+      engine.destroy();
+    });
+  });
 
   it('records the first queued edit even when the public import is silent', () => {
     let armed = false;
@@ -235,84 +232,78 @@ describe('history migration recovery', () => {
     },
   );
 
-  it.each([false, true])(
-    'preserves a detached retry across resubscription (public wrapper %s)',
-    (wrapped) => {
-      const engine = wrapped ? publicEngine(new WtEngine()) : new WtEngine();
-      engine.compile(schema, { schemaVersion: sourceVersion });
-      const history = new EngineHistory(engine);
-      history.attach();
-      engine.dispatch(edit(1));
-      history.detach();
-      engine.compile(schema, { schemaVersion: targetVersion });
-      expect(() =>
-        history.migrate({ kind: MigrationPolicyKind.Transform, transform: (state) => state }),
-      ).toThrow(ErrorCode.HistorySchemaVersionMismatch);
-      expect(history.getSnapshot().depth).toEqual(history.depth());
-      expect(history.getSnapshot().canUndo).toBe(false);
-      const stop = history.subscribe(() => {});
-      history.migrate({ kind: MigrationPolicyKind.Transform, transform: upgrade });
-      expect(history.undo()).toBe(true);
-      expect(engine.exportState().values.a).toBe(1);
-      stop();
-      engine.destroy();
-    },
-  );
+  it.each([false, true])('preserves a detached retry across resubscription (public wrapper %s)', (wrapped) => {
+    const engine = wrapped ? publicEngine(new WtEngine()) : new WtEngine();
+    engine.compile(schema, { schemaVersion: sourceVersion });
+    const history = new EngineHistory(engine);
+    history.attach();
+    engine.dispatch(edit(1));
+    history.detach();
+    engine.compile(schema, { schemaVersion: targetVersion });
+    expect(() => history.migrate({ kind: MigrationPolicyKind.Transform, transform: (state) => state })).toThrow(
+      ErrorCode.HistorySchemaVersionMismatch,
+    );
+    expect(history.getSnapshot().depth).toEqual(history.depth());
+    expect(history.getSnapshot().canUndo).toBe(false);
+    const stop = history.subscribe(() => {});
+    history.migrate({ kind: MigrationPolicyKind.Transform, transform: upgrade });
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.a).toBe(1);
+    stop();
+    engine.destroy();
+  });
 
-  it.each([false, true])(
-    'keeps the original stacks after malformed row metadata (retry %s)',
-    (retry) => {
-      const engine = new WtEngine();
-      engine.compile(schema, { schemaVersion: sourceVersion });
-      const history = new EngineHistory(engine);
-      history.attach();
-      engine.dispatch(edit(1));
-      engine.dispatch(edit(2));
-      history.undo();
-      const recompile = () => engine.compile({ a: { value: 1 } }, { schemaVersion: targetVersion });
-      if (retry) {
-        expect(() =>
-          history.migrate({ kind: MigrationPolicyKind.Transform, transform: fail }, recompile),
-        ).toThrow('Failed transform');
-      }
-      const before = history.getSnapshot();
-      const notify = vi.fn();
-      const stop = history.subscribe(notify);
-      expect(() =>
-        history.migrate(
-          {
-            kind: MigrationPolicyKind.Transform,
-            transform: (state) => {
-              const next = upgrade(state);
-              if (next.values.a === 1) Reflect.set(next, 'rowKeys', { items: null });
-              next.values.a = 40;
-              return next;
-            },
+  it.each([false, true])('keeps the original stacks after malformed row metadata (retry %s)', (retry) => {
+    const engine = new WtEngine();
+    engine.compile(schema, { schemaVersion: sourceVersion });
+    const history = new EngineHistory(engine);
+    history.attach();
+    engine.dispatch(edit(1));
+    engine.dispatch(edit(2));
+    history.undo();
+    const recompile = () => engine.compile({ a: { value: 1 } }, { schemaVersion: targetVersion });
+    if (retry) {
+      expect(() => history.migrate({ kind: MigrationPolicyKind.Transform, transform: fail }, recompile)).toThrow(
+        'Failed transform',
+      );
+    }
+    const before = history.getSnapshot();
+    const notify = vi.fn();
+    const stop = history.subscribe(notify);
+    expect(() =>
+      history.migrate(
+        {
+          kind: MigrationPolicyKind.Transform,
+          transform: (state) => {
+            const next = upgrade(state);
+            if (next.values.a === 1) Reflect.set(next, 'rowKeys', { items: null });
+            next.values.a = 40;
+            return next;
           },
-          retry ? undefined : recompile,
-        ),
-      ).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
-      expect(notify).toHaveBeenCalledTimes(retry ? 0 : 1);
-      if (retry) expect(history.getSnapshot()).toBe(before);
-      expect(history.depth()).toEqual({ undo: 0, redo: 0 });
-      expect(history.getSnapshot().depth).toEqual(history.depth());
-      const transform = vi.fn(upgrade);
-      history.migrate({ kind: MigrationPolicyKind.Transform, transform });
-      expect(transform.mock.calls.map(([state]) => state.schemaVersion)).toEqual([
-        sourceVersion,
-        sourceVersion,
-        sourceVersion,
-      ]);
-      expect(history.depth()).toEqual({ undo: 1, redo: 1 });
-      expect(history.undo()).toBe(true);
-      expect(engine.exportState().values.a).toBe(0);
-      expect(history.redo()).toBe(true);
-      expect(history.redo()).toBe(true);
-      expect(engine.exportState().values.a).toBe(2);
-      stop();
-      engine.destroy();
-    },
-  );
+        },
+        retry ? undefined : recompile,
+      ),
+    ).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+    expect(notify).toHaveBeenCalledTimes(retry ? 0 : 1);
+    if (retry) expect(history.getSnapshot()).toBe(before);
+    expect(history.depth()).toEqual({ undo: 0, redo: 0 });
+    expect(history.getSnapshot().depth).toEqual(history.depth());
+    const transform = vi.fn(upgrade);
+    history.migrate({ kind: MigrationPolicyKind.Transform, transform });
+    expect(transform.mock.calls.map(([state]) => state.schemaVersion)).toEqual([
+      sourceVersion,
+      sourceVersion,
+      sourceVersion,
+    ]);
+    expect(history.depth()).toEqual({ undo: 1, redo: 1 });
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.a).toBe(0);
+    expect(history.redo()).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values.a).toBe(2);
+    stop();
+    engine.destroy();
+  });
 
   it('retries the original checkpoints if capturing the live schema fails after transformation', () => {
     const engine = new WtEngine();
@@ -331,9 +322,9 @@ describe('history migration recovery', () => {
       throw new Error('Failed schema capture');
     });
     try {
-      expect(() =>
-        history.migrate({ kind: MigrationPolicyKind.Transform, transform: upgrade }),
-      ).toThrow('Failed schema capture');
+      expect(() => history.migrate({ kind: MigrationPolicyKind.Transform, transform: upgrade })).toThrow(
+        'Failed schema capture',
+      );
     } finally {
       capture.mockRestore();
     }
@@ -341,10 +332,7 @@ describe('history migration recovery', () => {
     expect(history.depth()).toEqual(before.depth);
     const transform = vi.fn(upgrade);
     history.migrate({ kind: MigrationPolicyKind.Transform, transform });
-    expect(transform.mock.calls.map(([state]) => state.schemaVersion)).toEqual([
-      sourceVersion,
-      sourceVersion,
-    ]);
+    expect(transform.mock.calls.map(([state]) => state.schemaVersion)).toEqual([sourceVersion, sourceVersion]);
     expect(history.undo()).toBe(true);
     expect(engine.exportState().values.a).toBe(0);
     engine.destroy();
@@ -362,9 +350,9 @@ describe('history migration recovery', () => {
       throw new Error('Cannot capture schema');
     });
     try {
-      expect(() =>
-        history.migrate({ kind: MigrationPolicyKind.Transform, transform: upgrade }),
-      ).toThrow('Cannot capture schema');
+      expect(() => history.migrate({ kind: MigrationPolicyKind.Transform, transform: upgrade })).toThrow(
+        'Cannot capture schema',
+      );
     } finally {
       capture.mockRestore();
     }
@@ -414,8 +402,7 @@ describe('history migration recovery', () => {
     for (const state of transform.mock.results) {
       if (state.type !== 'return') throw new Error('Expected a migrated checkpoint');
       const value = state.value.values.a;
-      if (!Array.isArray(value) || !Array.isArray(value[0]))
-        throw new Error('Expected nested input');
+      if (!Array.isArray(value) || !Array.isArray(value[0])) throw new Error('Expected nested input');
       value[0].push(999);
     }
     expect(history.undo()).toBe(true);

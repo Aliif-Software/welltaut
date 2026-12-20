@@ -1,12 +1,4 @@
-import {
-  DestroyRef,
-  Injectable,
-  InjectionToken,
-  OnDestroy,
-  Provider,
-  Signal,
-  computed,
-} from '@angular/core';
+import { DestroyRef, Injectable, InjectionToken, OnDestroy, Provider, Signal, computed } from '@angular/core';
 import {
   ActionCommand,
   AuthoringField,
@@ -45,12 +37,7 @@ import {
 import { tryInjectOptional } from '../try-inject';
 import { OBSERVE_EDIT_RESET } from './edit-reset';
 import { EngineOwner } from './engine-owner';
-import {
-  EngineSignals,
-  EMPTY_STATE,
-  type WtCollectionOrder,
-  type WtCollectionRow,
-} from './engine-signals';
+import { EngineSignals, EMPTY_STATE, type WtCollectionOrder, type WtCollectionRow } from './engine-signals';
 
 export type { WtCollectionOrder, WtCollectionRow } from './engine-signals';
 
@@ -71,18 +58,13 @@ export const WT_ENGINE_OPTIONS = new InjectionToken<EngineOptions | null>('WT_EN
 /** Typed provider for optional compile and schema-transform options used with `WT_SCHEMA`. */
 export const WT_COMPILE_OPTIONS = new InjectionToken<WtCompileOptions | null>('WT_COMPILE_OPTIONS');
 
-/**
- * Multi-provider token for custom domain functions registered before `compile()` freezes the
- * registry.
- */
-export const WT_FUNCTIONS = new InjectionToken<readonly (readonly WtFunctionRegistration[])[]>(
-  'WT_FUNCTIONS',
-);
+/** Multi-provider token for custom domain functions registered before `compile()` freezes the registry. */
+export const WT_FUNCTIONS = new InjectionToken<readonly (readonly WtFunctionRegistration[])[]>('WT_FUNCTIONS');
 
 /** Multi-provider token for custom named validators registered before `compile()`. */
-export const WT_VALIDATORS = new InjectionToken<
-  readonly Readonly<Record<string, CustomValidatorFn>>[]
->('WT_VALIDATORS');
+export const WT_VALIDATORS = new InjectionToken<readonly Readonly<Record<string, CustomValidatorFn>>[]>(
+  'WT_VALIDATORS',
+);
 
 /** Multi-provider token for engine plugins or plugin factories registered before `compile()`. */
 export const WT_PLUGINS = new InjectionToken<readonly (readonly WtPluginInput[])[]>('WT_PLUGINS');
@@ -93,8 +75,8 @@ export type WtPathSource = string | Signal<string> | (() => string);
 export const READ_FIELD_DRAFT = Symbol.for('welltaut.angular.readFieldDraft.v1');
 
 /**
- * Injectable service wrapping the WellTaut engine for Angular with Signal and Observable state
- * streams. Scope per form host via `providers: provideWtForm()` or `provideWtEngine()`.
+ * Injectable service wrapping the WellTaut engine for Angular with Signal and Observable state streams. Scope per form
+ * host via `providers: provideWtForm()` or `provideWtEngine()`.
  */
 @Injectable()
 export class WtEngineService implements OnDestroy {
@@ -103,10 +85,7 @@ export class WtEngineService implements OnDestroy {
     () => this.validation,
     () => this.owner.activeLogger,
   );
-  private readonly owner = new EngineOwner(
-    tryInjectOptional(WT_ENGINE_OPTIONS) ?? undefined,
-    this.signals,
-  );
+  private readonly owner = new EngineOwner(tryInjectOptional(WT_ENGINE_OPTIONS) ?? undefined, this.signals);
   private readonly destroyRef = tryInjectOptional(DestroyRef);
 
   private get engine(): WtEngine | null {
@@ -139,12 +118,7 @@ export class WtEngineService implements OnDestroy {
     if (functionGroups) {
       for (const group of functionGroups) {
         for (const fn of group) {
-          this.registerFunction(
-            fn.name,
-            fn.arity,
-            fn.evaluate,
-            fn.pure === undefined ? undefined : { pure: fn.pure },
-          );
+          this.registerFunction(fn.name, fn.arity, fn.evaluate, fn.pure === undefined ? undefined : { pure: fn.pure });
         }
       }
     }
@@ -176,8 +150,8 @@ export class WtEngineService implements OnDestroy {
   }
 
   /**
-   * Register a custom domain function. Must be called before `compile()` freezes the engine's
-   * function registry; calling after compile surfaces core's `RegistryFrozen` error.
+   * Register a custom domain function. Must be called before `compile()` freezes the engine's function registry;
+   * calling after compile surfaces core's `RegistryFrozen` error.
    */
   public registerFunction(
     name: string,
@@ -194,8 +168,8 @@ export class WtEngineService implements OnDestroy {
   }
 
   /**
-   * Register an engine plugin instance or per-engine plugin factory (`() => WtPlugin`). Use a
-   * factory when replacing `engineOptions` on a live service so each engine owns fresh state.
+   * Register an engine plugin instance or per-engine plugin factory (`() => WtPlugin`). Use a factory when replacing
+   * `engineOptions` on a live service so each engine owns fresh state.
    */
   public registerPlugin(plugin: WtPluginInput): void {
     this.owner.registerPlugin(plugin);
@@ -224,8 +198,8 @@ export class WtEngineService implements OnDestroy {
   }
 
   /**
-   * Cached read-only snapshot of the compiled schema, refreshed only when compiled schema structure
-   * changes. Avoids cloning on form hot paths.
+   * Cached read-only snapshot of the compiled schema, refreshed only when compiled schema structure changes. Avoids
+   * cloning on form hot paths.
    */
   public getCachedSchema(): Readonly<WtSchema> {
     return this.owner.getCachedSchema();
@@ -282,8 +256,8 @@ export class WtEngineService implements OnDestroy {
   }
 
   /**
-   * Field-scoped reactive selector backed by core's cached `getFieldSlice(path)` with `Object.is`
-   * equality so unrelated field edits or async validations trigger zero downstream recomputations.
+   * Field-scoped reactive selector backed by core's cached `getFieldSlice(path)` with `Object.is` equality so unrelated
+   * field edits or async validations trigger zero downstream recomputations.
    */
   public selectFieldSlice(path: WtPathSource): Signal<FieldSlice> {
     return this.signals.committed(
@@ -291,10 +265,7 @@ export class WtEngineService implements OnDestroy {
         () => {
           const resolvedPath = this.readPath(path);
           this.signals.field(resolvedPath).revision();
-          return (
-            this.validation?.getFieldSlice(resolvedPath) ??
-            this.signals.getEmptyFieldSlice(resolvedPath)
-          );
+          return this.validation?.getFieldSlice(resolvedPath) ?? this.signals.getEmptyFieldSlice(resolvedPath);
         },
         { equal: Object.is },
       ),
@@ -303,8 +274,8 @@ export class WtEngineService implements OnDestroy {
   }
 
   /**
-   * Concrete indices present in a collection, highest first (matching engine removal order). Reads
-   * the reactive engine version so callers can wrap it in `computed()`.
+   * Concrete indices present in a collection, highest first (matching engine removal order). Reads the reactive engine
+   * version so callers can wrap it in `computed()`.
    */
   public collectionIndices(collectionPath: string): number[] {
     this.version();
@@ -324,32 +295,22 @@ export class WtEngineService implements OnDestroy {
   }
 
   /**
-   * Stable row keys owned by the core engine, cached per collection path with structural equality
-   * so repeated template reads reuse one signal and unrelated edits avoid downstream
-   * recomputation.
+   * Stable row keys owned by the core engine, cached per collection path with structural equality so repeated template
+   * reads reuse one signal and unrelated edits avoid downstream recomputation.
    */
-  public collectionRowKeys(
-    collectionPath: string,
-    order: WtCollectionOrder = 'numeric',
-  ): Signal<readonly string[]> {
-    return this.signals.collectionRowKeys(
-      collectionPath,
-      order === 'presentation' ? 'presentation' : 'numeric',
-    );
+  public collectionRowKeys(collectionPath: string, order: WtCollectionOrder = 'numeric'): Signal<readonly string[]> {
+    return this.signals.collectionRowKeys(collectionPath, order === 'presentation' ? 'presentation' : 'numeric');
   }
 
   /**
-   * Frozen collection row descriptors owned by the core engine, cached per collection path and
-   * order. Local field edits leave row descriptors and array references unchanged.
+   * Frozen collection row descriptors owned by the core engine, cached per collection path and order. Local field edits
+   * leave row descriptors and array references unchanged.
    */
   public collectionRows(
     collectionPath: string,
     order: WtCollectionOrder = 'numeric',
   ): Signal<readonly WtCollectionRow[]> {
-    return this.signals.collectionRows(
-      collectionPath,
-      order === 'presentation' ? 'presentation' : 'numeric',
-    );
+    return this.signals.collectionRows(collectionPath, order === 'presentation' ? 'presentation' : 'numeric');
   }
 
   /** Returns the stable key assigned to a concrete engine row index, or undefined if absent. */
@@ -525,10 +486,7 @@ export class WtEngineService implements OnDestroy {
 
   private requireEngine(): WtEngine {
     if (!this.engine) {
-      throw new WtProtocolError(
-        ErrorCode.EngineNotCompiled,
-        'Engine not compiled. Call compile() first.',
-      );
+      throw new WtProtocolError(ErrorCode.EngineNotCompiled, 'Engine not compiled. Call compile() first.');
     }
     return this.engine;
   }
@@ -539,10 +497,7 @@ export class WtEngineService implements OnDestroy {
 }
 
 /** Providers for a form-scoped engine (+ optional initial schema and compile options). */
-export function provideWtEngine(
-  schema?: WtSchema | AuthoringSchema,
-  options?: WtCompileOptions,
-): Provider[] {
+export function provideWtEngine(schema?: WtSchema | AuthoringSchema, options?: WtCompileOptions): Provider[] {
   const providers: Provider[] = [
     {
       provide: WtEngineService,
@@ -580,9 +535,7 @@ export function provideWtFunctions(functions: readonly WtFunctionRegistration[])
 }
 
 /** Composable multi-provider for registering custom named validators before `compile()`. */
-export function provideWtValidators(
-  validators: Readonly<Record<string, CustomValidatorFn>>,
-): Provider {
+export function provideWtValidators(validators: Readonly<Record<string, CustomValidatorFn>>): Provider {
   return {
     provide: WT_VALIDATORS,
     useValue: validators,

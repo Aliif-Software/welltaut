@@ -4,10 +4,7 @@ import { CommandOrigin, CommandType, ErrorCode } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
 import { WtProtocolError } from '../src/core/errors';
 import { HiddenValueBehavior } from '../src/core/model';
-import {
-  AsyncValidationService,
-  type AsyncValidationResponse,
-} from '../src/validation/async-validation';
+import { AsyncValidationService, type AsyncValidationResponse } from '../src/validation/async-validation';
 import { WtValidation } from '../src/validation/wt-validation';
 
 interface Deferred<T> {
@@ -214,9 +211,7 @@ describe('WtEngine explain / export / import', () => {
       errors: {},
       rowKeys: { emptyItems: [{ key: 'emptyItems#2', index: 1 }] },
     });
-    expect(emptyColEngine.getCollectionRows('emptyItems')).toEqual([
-      { key: 'emptyItems#2', index: 1 },
-    ]);
+    expect(emptyColEngine.getCollectionRows('emptyItems')).toEqual([{ key: 'emptyItems#2', index: 1 }]);
 
     unsub();
     emptyColEngine.destroy();
@@ -471,9 +466,7 @@ describe('WtEngine explain / export / import', () => {
     const pending = asyncService.validateAsync('name', 'taken');
     responseDeferred.resolve({ path: 'name', valid: false, message: 'Already taken' });
     await pending;
-    expect(validation.getValidationResults()).toEqual([
-      expect.objectContaining({ path: 'name', valid: false }),
-    ]);
+    expect(validation.getValidationResults()).toEqual([expect.objectContaining({ path: 'name', valid: false })]);
 
     const validationListener = vi.fn();
     const stateListener = vi.fn();

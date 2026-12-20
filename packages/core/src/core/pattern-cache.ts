@@ -41,8 +41,7 @@ export class PatternCache {
     records: for (const start of this.slots) {
       if (words[start + 1] !== source.length) continue;
       const key = start + header;
-      for (let i = 0; i < source.length; i++)
-        if (words[key + i] !== source.charCodeAt(i)) continue records;
+      for (let i = 0; i < source.length; i++) if (words[key + i] !== source.charCodeAt(i)) continue records;
       const reason = patternProblems[(words[start + 2] as number) - 1];
       if (reason) return { ok: false, reason, offset: words[start + 3] as number };
       return words.subarray(key + source.length, start + (words[start] as number));

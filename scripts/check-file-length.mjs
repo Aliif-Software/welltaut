@@ -1,0 +1,35 @@
+import { globSync, readFileSync } from 'node:fs';
+
+const target = 600;
+const limit = 800;
+const extensions = '{ts,tsx,mts,cts,js,jsx,mjs,cjs,css,scss,html}';
+const sources = [
+  '*',
+  'packages/*/*',
+  'packages/*/{src,tests,benchmarks}/**/*',
+  'apps/*/*/*',
+  'apps/*/*/{src,tests,cypress}/**/*',
+  'apps/shared/**/*',
+  'scripts/**/*',
+];
+const files = globSync(sources.map((source) => `${source}.${extensions}`));
+let overTarget = 0;
+let violations = 0;
+
+for (const path of files.sort()) {
+  const text = readFileSync(path, 'utf8');
+  const lines = text.split('\n').length - Number(text.endsWith('\n'));
+  if (lines < target) continue;
+  overTarget++;
+  if (lines <= limit) {
+    console.log(`${path} has ${lines} lines (target below ${target}).`);
+    continue;
+  }
+  console.error(`${path} has ${lines} lines (maximum ${limit}).`);
+  violations++;
+}
+
+console.log(
+  `Checked ${files.length} files. ${overTarget} have ${target} or more lines. ${violations} exceed ${limit}.`,
+);
+if (violations > 0) process.exitCode = 1;

@@ -1,0 +1,394 @@
+<div class="space-y-4">
+  <!-- Toolbar -->
+  <div class="rounded border border-line bg-surface p-3 space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <h1 class="text-base font-semibold text-foreground">WellTaut Playground</h1>
+        <span
+          class="rounded border border-brand bg-brand-soft px-2 py-0.5 font-mono text-xs font-medium text-foreground"
+        >
+          {{ versionLabel }}
+        </span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-xs">
+          <button
+            type="button"
+            data-testid="format-json-schema"
+            [attr.aria-pressed]="schemaFormat() === SchemaFormat.JsonSchema"
+            (click)="switchFormat(SchemaFormat.JsonSchema)"
+            [class]="
+              schemaFormat() === SchemaFormat.JsonSchema
+                ? 'cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 font-semibold text-on-brand transition-colors'
+                : 'cursor-pointer rounded border border-line bg-surface px-2.5 py-1 font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+            "
+          >
+            JSON Schema
+          </button>
+          <button
+            type="button"
+            data-testid="format-welltaut"
+            [attr.aria-pressed]="schemaFormat() === SchemaFormat.WellTaut"
+            (click)="switchFormat(SchemaFormat.WellTaut)"
+            [class]="
+              schemaFormat() === SchemaFormat.WellTaut
+                ? 'cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 font-semibold text-on-brand transition-colors'
+                : 'cursor-pointer rounded border border-line bg-surface px-2.5 py-1 font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+            "
+          >
+            WellTaut
+          </button>
+        </div>
+
+        <app-select-menu
+          ariaLabel="Select preset"
+          testId="preset-selector"
+          [value]="presetId()"
+          [options]="presetOptions()"
+          (valueChange)="selectPreset($event)"
+          hostClass="min-w-[210px]"
+        />
+
+        <div class="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-xs">
+          <button
+            type="button"
+            data-testid="share-mode-inputs"
+            [attr.aria-pressed]="shareMode() === ShareMode.Inputs"
+            (click)="shareMode.set(ShareMode.Inputs)"
+            [class]="
+              shareMode() === ShareMode.Inputs
+                ? 'cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 font-semibold text-on-brand transition-colors'
+                : 'cursor-pointer rounded border border-line bg-surface px-2.5 py-1 font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+            "
+          >
+            Inputs
+          </button>
+          <button
+            type="button"
+            data-testid="share-mode-state"
+            [attr.aria-pressed]="shareMode() === ShareMode.State"
+            (click)="shareMode.set(ShareMode.State)"
+            [class]="
+              shareMode() === ShareMode.State
+                ? 'cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 font-semibold text-on-brand transition-colors'
+                : 'cursor-pointer rounded border border-line bg-surface px-2.5 py-1 font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+            "
+          >
+            Exact State
+          </button>
+        </div>
+
+        <button
+          type="button"
+          data-testid="share-link-btn"
+          (click)="shareLink()"
+          class="cursor-pointer rounded bg-brand px-3 py-1.5 text-xs font-semibold text-on-brand hover:bg-brand-hover transition-colors"
+        >
+          Share Link
+        </button>
+
+        <button
+          type="button"
+          (click)="downloadJson()"
+          class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors"
+        >
+          Download JSON
+        </button>
+
+        <button
+          type="button"
+          (click)="openFilePicker()"
+          class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors"
+        >
+          Load JSON
+        </button>
+        <input
+          #fileInput
+          type="file"
+          accept="application/json,.json"
+          class="hidden"
+          (change)="onLoadJsonFile($event)"
+        />
+
+        <button
+          type="button"
+          data-testid="reset-preset-btn"
+          (click)="selectPreset(presetId())"
+          class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors"
+        >
+          Reset
+        </button>
+      </div>
+    </div>
+
+    <p class="text-xs text-muted">{{ activePreset().description }}</p>
+
+    @if (shareStatus(); as status) {
+      <div
+        role="status"
+        data-testid="share-status-banner"
+        [class]="
+          status.kind === 'error'
+            ? 'flex flex-wrap items-center justify-between gap-2 rounded border border-danger bg-danger-soft px-3 py-2 text-xs text-danger'
+            : 'flex flex-wrap items-center justify-between gap-2 rounded border border-line border-l-4 border-l-brand bg-surface px-3 py-2 text-xs font-medium text-foreground'
+        "
+      >
+        <span>{{ status.message }}</span>
+        @if (status.showDownload) {
+          <button
+            type="button"
+            (click)="downloadJson()"
+            class="rounded border border-danger bg-surface px-2 py-0.5 text-xs font-medium text-danger hover:bg-danger-soft"
+          >
+            Download JSON fallback
+          </button>
+        }
+      </div>
+    }
+  </div>
+
+  <!-- Main Split Workspace -->
+  <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+    <!-- Left Pane: Inputs -->
+    <section class="flex flex-col rounded border border-line bg-surface min-h-[540px]">
+      <div class="flex items-center justify-between border-b border-line px-3 py-2">
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="input-tab-schema"
+            [attr.aria-pressed]="inputTab() === InputTab.Schema"
+            (click)="inputTab.set(InputTab.Schema)"
+            [class]="
+              inputTab() === InputTab.Schema
+                ? 'cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-xs font-semibold text-on-brand transition-colors'
+                : 'cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+            "
+          >
+            Schema (JSON)
+          </button>
+          <button
+            type="button"
+            data-testid="input-tab-data"
+            [attr.aria-pressed]="inputTab() === InputTab.Data"
+            (click)="inputTab.set(InputTab.Data)"
+            [class]="
+              inputTab() === InputTab.Data
+                ? 'cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-xs font-semibold text-on-brand transition-colors'
+                : 'cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+            "
+          >
+            Data (JSON)
+            @if (dataDirtyFromForm()) {
+              <span
+                data-testid="data-dirty-badge"
+                [class]="
+                  inputTab() === InputTab.Data
+                    ? 'ml-1.5 rounded border border-on-brand/40 bg-brand-hover px-1.5 py-0.5 text-xs font-semibold text-on-brand'
+                    : 'ml-1.5 rounded bg-brand px-1.5 py-0.5 text-xs text-on-brand'
+                "
+              >
+                Form changed
+              </span>
+            }
+          </button>
+        </div>
+
+        @if (inputTab() === InputTab.Data) {
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="sync-from-form-btn"
+              (click)="syncFromForm()"
+              class="cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover"
+            >
+              Sync from Form
+            </button>
+            <button
+              type="button"
+              data-testid="apply-data-btn"
+              (click)="applyData()"
+              class="cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-xs font-semibold text-on-brand hover:bg-brand-hover"
+            >
+              Apply Data
+            </button>
+          </div>
+        } @else {
+          @if (schemaParseError() || compileIssues().length > 0) {
+            <span class="text-xs font-medium text-danger">Error · last valid active</span>
+          } @else {
+            <span class="text-xs text-muted">Auto-compiles as you edit</span>
+          }
+        }
+      </div>
+
+      <div class="flex-1 flex flex-col p-3 gap-2">
+        @if (inputTab() === InputTab.Schema) {
+          @if (schemaParseError(); as err) {
+            <div
+              role="alert"
+              data-testid="schema-error-banner"
+              class="rounded border border-danger bg-danger-soft px-3 py-2 text-xs text-danger"
+            >
+              <strong class="font-semibold">JSON syntax error:</strong> {{ err }}
+              <div class="text-xs mt-0.5">Keeping last valid compiled schema mounted.</div>
+            </div>
+          }
+          @if (compileIssues().length > 0) {
+            <div
+              role="alert"
+              data-testid="schema-compile-banner"
+              class="rounded border border-danger bg-danger-soft px-3 py-2 text-xs text-danger space-y-1"
+            >
+              <div class="font-semibold">
+                Compile failed ({{ compileIssues().length }} {{ compileIssues().length === 1 ? 'issue' : 'issues' }}) —
+                last valid schema remains active.
+              </div>
+              @for (issue of compileIssues(); track $index) {
+                <div class="font-mono text-xs">{{ issue.schemaPointer }} · {{ issue.message }}</div>
+              }
+            </div>
+          }
+          @if (compiledState()?.lintDiagnostics?.length && compileIssues().length === 0) {
+            <div class="rounded border border-line bg-page px-3 py-2 text-xs text-dim space-y-1">
+              <div class="font-semibold text-foreground">
+                Schema lint ({{ compiledState()?.lintDiagnostics?.length }})
+              </div>
+              @for (diag of compiledState()?.lintDiagnostics?.slice(0, 4) ?? []; track $index) {
+                <div class="font-mono">[{{ diag.severity }}] {{ diag.path }}: {{ diag.message }}</div>
+              }
+            </div>
+          }
+          <div class="flex-1 min-h-[380px]">
+            <app-code-editor
+              [value]="schemaText()"
+              (valueChange)="onSchemaTextChange($event)"
+              ariaLabel="JSON Schema editor"
+              testId="schema-editor"
+            />
+          </div>
+        } @else {
+          @if (dataError(); as err) {
+            <div
+              role="alert"
+              data-testid="data-error-banner"
+              class="rounded border border-danger bg-danger-soft px-3 py-2 text-xs text-danger"
+            >
+              {{ err }}
+            </div>
+          }
+          <p class="text-xs text-muted">
+            Edits apply only when you click <strong>Apply Data</strong> or press
+            <kbd class="rounded border border-line bg-page px-1 font-mono">Cmd/Ctrl+Enter</kbd>. Form edits never
+            overwrite unsaved JSON here.
+          </p>
+          <div class="flex-1 min-h-[380px]">
+            <app-code-editor
+              [value]="dataText()"
+              (valueChange)="dataText.set($event)"
+              (submitShortcut)="applyData()"
+              ariaLabel="Domain data JSON editor"
+              testId="data-editor"
+            />
+          </div>
+        }
+      </div>
+    </section>
+
+    <!-- Right Pane: Live Output -->
+    <section class="flex flex-col rounded border border-line bg-surface min-h-[540px]">
+      <div class="flex items-center justify-between border-b border-line px-3 py-2">
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="output-tab-form"
+            [attr.aria-pressed]="outputTab() === OutputTab.Form"
+            (click)="outputTab.set(OutputTab.Form)"
+            [class]="
+              outputTab() === OutputTab.Form
+                ? 'cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-xs font-semibold text-on-brand transition-colors'
+                : 'cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+            "
+          >
+            Live Form
+          </button>
+          <button
+            type="button"
+            data-testid="output-tab-inspect"
+            [attr.aria-pressed]="outputTab() === OutputTab.Inspect"
+            (click)="outputTab.set(OutputTab.Inspect)"
+            [class]="
+              outputTab() === OutputTab.Inspect
+                ? 'cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-xs font-semibold text-on-brand transition-colors'
+                : 'cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+            "
+          >
+            State &amp; explain()
+          </button>
+          <button
+            type="button"
+            data-testid="output-tab-validation"
+            [attr.aria-pressed]="outputTab() === OutputTab.Validation"
+            (click)="outputTab.set(OutputTab.Validation)"
+            [class]="
+              outputTab() === OutputTab.Validation
+                ? 'cursor-pointer rounded border border-brand bg-brand px-2.5 py-1 text-xs font-semibold text-on-brand transition-colors'
+                : 'cursor-pointer rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+            "
+          >
+            Validation &amp; Preview
+            @if (stagedCommands().length > 0) {
+              <span
+                [class]="
+                  outputTab() === OutputTab.Validation
+                    ? 'ml-1.5 rounded border border-on-brand/40 bg-brand-hover px-1.5 py-0.5 text-xs font-semibold text-on-brand'
+                    : 'ml-1.5 rounded bg-brand px-1.5 py-0.5 text-xs text-on-brand'
+                "
+              >
+                {{ stagedCommands().length }}
+              </span>
+            }
+          </button>
+        </div>
+        <span class="text-xs font-mono text-muted">UTC · 2026-01-15</span>
+      </div>
+
+      <div class="flex-1 overflow-auto p-3">
+        @if (outputTab() === OutputTab.Form) {
+          @if (compiledState(); as state) {
+            <form class="space-y-3" (submit)="$event.preventDefault()">
+              <app-playground-form-renderer
+                [schema]="state.schemaObject"
+                (inspectPath)="onInspectField($event)"
+                (formEdit)="dataDirtyFromForm.set(true)"
+              />
+            </form>
+          } @else {
+            <p class="text-xs text-muted">No compiled schema available.</p>
+          }
+        } @else if (outputTab() === OutputTab.Inspect) {
+          <app-inspector-panel
+            [fieldPaths]="fieldPaths()"
+            [selectedPath]="selectedInspectPath()"
+            (selectPath)="selectedInspectPath.set($event)"
+          />
+        } @else {
+          <app-validation-panel
+            [schemaFormat]="schemaFormat()"
+            [compiledSchema]="compiledState()?.compiled ?? null"
+            [dataForCheck]="parsedDataForCheck()"
+            [fieldPaths]="fieldPaths()"
+            [objectScopes]="objectScopes()"
+            [stagedCommands]="stagedCommands()"
+            [sampleCommands]="activePreset().samplePreviewCommands ?? []"
+            [stressTest]="activePreset().stressTest"
+            (stagedCommandsChange)="stagedCommands.set($event)"
+            (runStressTest)="runStressTest()"
+            (focusIssue)="focusIssue($event)"
+            (committed)="dataDirtyFromForm.set(true)"
+          />
+        }
+      </div>
+    </section>
+  </div>
+</div>

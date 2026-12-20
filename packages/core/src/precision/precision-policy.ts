@@ -7,10 +7,7 @@ export interface IPrecisionPolicy {
 }
 
 export class PrecisionPolicy implements IPrecisionPolicy {
-  private static readonly ORDER: readonly PrecisionMode[] = [
-    PrecisionMode.Standard,
-    PrecisionMode.Decimal,
-  ];
+  private static readonly ORDER: readonly PrecisionMode[] = [PrecisionMode.Standard, PrecisionMode.Decimal];
 
   constructor(public promotionEnabled: boolean = false) {}
 

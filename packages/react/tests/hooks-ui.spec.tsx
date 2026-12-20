@@ -133,9 +133,7 @@ describe('React hook isolation and core-backed row identity', () => {
           <button onClick={() => collection.removeAt(0)}>remove-0</button>
           <button onClick={() => history.undo()}>undo</button>
           <button onClick={() => history.redo()}>redo</button>
-          <span data-testid="keys">
-            {collection.rows.map((row) => `${row.key}@${row.index}`).join(',')}
-          </span>
+          <span data-testid="keys">{collection.rows.map((row) => `${row.key}@${row.index}`).join(',')}</span>
         </div>
       );
     }
@@ -161,30 +159,22 @@ describe('React hook isolation and core-backed row identity', () => {
     });
     expect(keysText()).toBe(`${secondKey}@1`);
     expect(requireCollection(latestCollection).resolveFieldPath(firstKey, 'name')).toBe('');
-    expect(requireCollection(latestCollection).resolveFieldPath(secondKey, 'name')).toBe(
-      'items[1].name',
-    );
+    expect(requireCollection(latestCollection).resolveFieldPath(secondKey, 'name')).toBe('items[1].name');
 
     // Undo restores both exact keys at concrete indices 0 and 1
     act(() => {
       view.getByText('undo').click();
     });
     expect(keysText()).toBe(`${firstKey}@0,${secondKey}@1`);
-    expect(requireCollection(latestCollection).resolveFieldPath(firstKey, 'name')).toBe(
-      'items[0].name',
-    );
-    expect(requireCollection(latestCollection).resolveFieldPath(secondKey, 'name')).toBe(
-      'items[1].name',
-    );
+    expect(requireCollection(latestCollection).resolveFieldPath(firstKey, 'name')).toBe('items[0].name');
+    expect(requireCollection(latestCollection).resolveFieldPath(secondKey, 'name')).toBe('items[1].name');
 
     // Redo restores sparse row at index 1 with exact secondKey
     act(() => {
       view.getByText('redo').click();
     });
     expect(keysText()).toBe(`${secondKey}@1`);
-    expect(requireCollection(latestCollection).resolveFieldPath(secondKey, 'name')).toBe(
-      'items[1].name',
-    );
+    expect(requireCollection(latestCollection).resolveFieldPath(secondKey, 'name')).toBe('items[1].name');
   });
 
   it('surfaces async validation updates in useWtField without firing ChangeSet or mutating history', async () => {
@@ -308,9 +298,7 @@ describe('React hook isolation and core-backed row identity', () => {
           >
             seed
           </button>
-          <span data-testid="rows">
-            {collection.rows.map((r) => `${r.key}@${r.index}`).join(',')}
-          </span>
+          <span data-testid="rows">{collection.rows.map((r) => `${r.key}@${r.index}`).join(',')}</span>
         </div>
       );
     }
@@ -327,9 +315,7 @@ describe('React hook isolation and core-backed row identity', () => {
       requireCollection(latestCollection).removeByKey(first.key);
     });
     expect(view.getByTestId('rows').textContent).toBe(`${second.key}@1`);
-    expect(requireCollection(latestCollection).resolveFieldPath(second.key, 'name')).toBe(
-      'items[1].name',
-    );
+    expect(requireCollection(latestCollection).resolveFieldPath(second.key, 'name')).toBe('items[1].name');
 
     // Deleting an already-removed key is a clean no-op
     act(() => {
@@ -427,11 +413,7 @@ describe('React hook isolation and core-backed row identity', () => {
 
     let caught: unknown;
     try {
-      requireEngine(latestWt).registerFunction(
-        'TOO_LATE',
-        { kind: ArityKind.Exact, count: 1 },
-        ([v]) => v ?? null,
-      );
+      requireEngine(latestWt).registerFunction('TOO_LATE', { kind: ArityKind.Exact, count: 1 }, ([v]) => v ?? null);
     } catch (err) {
       caught = err;
     }

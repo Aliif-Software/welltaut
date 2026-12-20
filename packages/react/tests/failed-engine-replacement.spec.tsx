@@ -31,9 +31,7 @@ describe('failed engine replacement', () => {
       { initialProps: false },
     );
     const original = result.current.engine;
-    expect(() => rerender(true)).toThrow(
-      expect.objectContaining({ code: ErrorCode.CompileInvalidSyntax }),
-    );
+    expect(() => rerender(true)).toThrow(expect.objectContaining({ code: ErrorCode.CompileInvalidSyntax }));
     expect(factory).toHaveBeenCalledOnce();
     expect(init).toHaveBeenCalledOnce();
     expect(onDestroy).not.toHaveBeenCalled();
@@ -58,9 +56,7 @@ describe('failed engine replacement', () => {
         { initialProps: false },
       );
       const original = result.current.engine;
-      expect(() => rerender(true)).toThrow(
-        expect.objectContaining({ code: ErrorCode.InvalidValidatorName }),
-      );
+      expect(() => rerender(true)).toThrow(expect.objectContaining({ code: ErrorCode.InvalidValidatorName }));
       expect(result.current.engine).toBe(original);
       expect(factory).toHaveBeenCalledTimes(1);
       expect(init).toHaveBeenCalledTimes(1);
@@ -164,10 +160,7 @@ describe('failed engine replacement', () => {
       }
 
       const viewA = render(
-        <FlakyHarness
-          precision={PrecisionMode.Standard}
-          validators={{ noteCheck: (v) => v === 'edited' }}
-        />,
+        <FlakyHarness precision={PrecisionMode.Standard} validators={{ noteCheck: (v) => v === 'edited' }} />,
       );
       const engineA = apiA.current?.engine;
       const validationA = apiA.current?.validation;
@@ -180,10 +173,7 @@ describe('failed engine replacement', () => {
       let caughtA: unknown;
       try {
         viewA.rerender(
-          <FlakyHarness
-            precision={PrecisionMode.Decimal}
-            validators={{ noteCheck: (v) => v === 'ONLY_CANDIDATE' }}
-          />,
+          <FlakyHarness precision={PrecisionMode.Decimal} validators={{ noteCheck: (v) => v === 'ONLY_CANDIDATE' }} />,
         );
       } catch (error) {
         caughtA = error;
@@ -292,13 +282,7 @@ describe('failed engine replacement', () => {
       };
       const sharedBb = new InMemoryBlackboard();
       const apiRef: { current: UseWtEngineResult | null } = { current: null };
-      function BbHarness({
-        precision,
-        blackboard,
-      }: {
-        precision: PrecisionMode;
-        blackboard: InMemoryBlackboard;
-      }) {
+      function BbHarness({ precision, blackboard }: { precision: PrecisionMode; blackboard: InMemoryBlackboard }) {
         const wt = useWtEngine(schema, {
           engineOptions: { defaultPrecision: precision, blackboard, logger: {} },
         });

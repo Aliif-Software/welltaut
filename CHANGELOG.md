@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `WtEngine.getCompileRevision()` counts successful compiles. Wrappers can forward this
-  optional `IWtEngine` method so detached history can detect same-version recompiles.
+- Advanced engine wrappers can forward the optional `IWtEngine.getCompileRevision()`
+  counter so detached history can detect same-version recompiles.
 
 ### Changed
 

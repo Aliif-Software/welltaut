@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  CommandOrigin,
-  CommandType,
-  ErrorCode,
-  HiddenValueBehavior,
-  WtEngine,
-  WtProtocolError,
-} from '../src';
+import { CommandOrigin, CommandType, ErrorCode, HiddenValueBehavior, WtEngine, WtProtocolError } from '../src';
 
 describe('wildcard dependencies', () => {
   it('rewires dynamic wildcard edges when PATCH_METADATA updates a rule', () => {
@@ -106,9 +99,7 @@ describe('wildcard dependencies', () => {
     });
     engine.appendItem('items');
     engine.appendItem('items');
-    engine.preview([
-      { type: CommandType.RemoveItem, path: 'items', index: 0, origin: CommandOrigin.User },
-    ]);
+    engine.preview([{ type: CommandType.RemoveItem, path: 'items', index: 0, origin: CommandOrigin.User }]);
     engine.dispatch({
       type: CommandType.SetValue,
       path: 'items[1].price',

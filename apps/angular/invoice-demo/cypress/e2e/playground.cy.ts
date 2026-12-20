@@ -26,9 +26,7 @@ describe('Playground route', () => {
     // Clear an editable line-item qty to trigger an evaluation issue with causePaths.
     cy.get('input[data-wt-path="items[0].qty"]').clear();
     cy.contains('button', 'Validation & Preview').click();
-    cy.get('[data-testid="wt-validation-panel"]')
-      .contains('button', 'cause: items[0].qty')
-      .click();
+    cy.get('[data-testid="wt-validation-panel"]').contains('button', 'cause: items[0].qty').click();
     cy.focused().should('have.attr', 'data-wt-path', 'items[0].qty');
   });
 

@@ -46,10 +46,7 @@ export function getAdapterSnapshot(engine: WtEngine, validation?: WtValidation):
   return engine[ENGINE_INTERNAL_HOST].adapters.snapshot(validation);
 }
 
-/**
- * Subscribe without an initial event. Reread the snapshot after subscribing to close a mounting
- * race.
- */
+/** Subscribe without an initial event. Reread the snapshot after subscribing to close a mounting race. */
 export function subscribeAdapter(
   engine: WtEngine,
   listener: (event: AdapterEvent) => void,
@@ -82,11 +79,7 @@ export function subscribeToDraftChanges(
 }
 
 /** Discard local editor formatting when Core resets this path. */
-export function subscribeToEditReset(
-  validation: WtValidation,
-  path: string,
-  listener: () => void,
-): () => void {
+export function subscribeToEditReset(validation: WtValidation, path: string, listener: () => void): () => void {
   return validation[SUBSCRIBE_RESET](path, listener);
 }
 
@@ -108,9 +101,9 @@ export interface AdapterFieldLookup {
 }
 
 /**
- * Inspect one field's committed declaration flags, visibility, and row-ancestor keys without
- * cloning the schema or scanning unrelated fields or rows. Returns undefined when the engine is
- * uncompiled, destroyed, missing the field, or inside any active transaction or preview.
+ * Inspect one field's committed declaration flags, visibility, and row-ancestor keys without cloning the schema or
+ * scanning unrelated fields or rows. Returns undefined when the engine is uncompiled, destroyed, missing the field, or
+ * inside any active transaction or preview.
  */
 export function lookupAdapterField(engine: WtEngine, path: string): AdapterFieldLookup | undefined {
   return engine[ENGINE_INTERNAL_HOST].lookupField(path);
@@ -132,14 +125,10 @@ export function attachRestoredPlugins(engine: WtEngine, plugins: readonly WtPlug
 }
 
 /**
- * Use restore only after replaying the exact runtime schema and state. Replace starts a new
- * baseline unless a synchronous history migration is handling the replacement.
+ * Use restore only after replaying the exact runtime schema and state. Replace starts a new baseline unless a
+ * synchronous history migration is handling the replacement.
  */
-export function rebindOwnedHistory(
-  history: EngineHistory,
-  next: IWtEngine,
-  mode: 'restore' | 'replace',
-): void {
+export function rebindOwnedHistory(history: EngineHistory, next: IWtEngine, mode: 'restore' | 'replace'): void {
   history[REBIND_HISTORY](next, mode);
 }
 

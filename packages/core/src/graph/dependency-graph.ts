@@ -1,4 +1,4 @@
-import { AstNodeType, ErrorCode } from '../constants';
+import { ErrorCode } from '../constants';
 import { WtProtocolError } from '../core/errors';
 import {
   normalizeToWildcard,
@@ -9,7 +9,8 @@ import {
   PartialWildcards,
 } from '../core/path';
 import { RowMap, RowSet } from '../core/row-index';
-import type { ASTNode, CallExpressionNode } from '../parser/ast';
+
+export { extractDependencies, extractCalledFunctions, visitCalls } from './ast-dependencies';
 
 export interface IDependencyGraph {
   register(target: string, dependencies: string[]): void;
@@ -112,10 +113,7 @@ export class DependencyGraph implements IDependencyGraph {
   clearDynamicEdgesForPrefix(prefix: string): void {
     for (const [target, buckets] of this.dynamicEdges) {
       for (const [wildcardPath, concretePaths] of buckets) {
-        if (
-          wildcardPath.startsWith(prefix) ||
-          normalizeToWildcard(wildcardPath).startsWith(prefix)
-        ) {
+        if (wildcardPath.startsWith(prefix) || normalizeToWildcard(wildcardPath).startsWith(prefix)) {
           for (const concretePath of concretePaths) {
             this.removeDynamicReverseEdge(concretePath, target);
           }
@@ -153,8 +151,7 @@ export class DependencyGraph implements IDependencyGraph {
       copy.dynamicReverseEdges.set(dep, new Map(targetCounts));
     }
 
-    for (const pattern of this.partialWildcardKeys.patterns())
-      copy.partialWildcardKeys.update(pattern, true);
+    for (const pattern of this.partialWildcardKeys.patterns()) copy.partialWildcardKeys.update(pattern, true);
     return copy;
   }
 
@@ -203,10 +200,7 @@ export class DependencyGraph implements IDependencyGraph {
         if (wildcardTargets) {
           for (const target of wildcardTargets) dependents.add(target);
         }
-        if (
-          !path.includes(ROW_WILDCARD) ||
-          path.indexOf(ROW_WILDCARD) === path.length - ROW_WILDCARD.length
-        ) {
+        if (!path.includes(ROW_WILDCARD) || path.indexOf(ROW_WILDCARD) === path.length - ROW_WILDCARD.length) {
           for (const partialKey of this.partialWildcardKeys.matches(normalized, path)) {
             const targets = this.staticReverseEdges.get(partialKey);
             if (targets) for (const target of targets) dependents.add(target);
@@ -283,18 +277,13 @@ export class DependencyGraph implements IDependencyGraph {
   }
 
   // Wire dynamic edges for a single target's wildcard dependencies against existing concrete paths.
-  wireWildcardEdgesForTarget(
-    target: string,
-    wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>,
-  ): void {
+  wireWildcardEdgesForTarget(target: string, wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>): void {
     const dependencies = this.staticEdges.get(target);
     if (dependencies === undefined) return;
     for (const dep of dependencies) {
       if (!dep.includes('[*]')) continue;
       const normalized =
-        wildcardConcretePaths instanceof WildcardColumns
-          ? wildcardColumn(dep)
-          : normalizeToWildcard(dep);
+        wildcardConcretePaths instanceof WildcardColumns ? wildcardColumn(dep) : normalizeToWildcard(dep);
       const concretePaths = wildcardConcretePaths.get(normalized);
       if (!concretePaths || concretePaths.size === 0) continue;
       const matcher = normalized === dep ? null : wildcardMatcher(dep);
@@ -305,11 +294,7 @@ export class DependencyGraph implements IDependencyGraph {
     }
   }
 
-  private addWildcardEdgeForTarget(
-    target: string,
-    wildcardKey: string,
-    concretePath: string,
-  ): void {
+  private addWildcardEdgeForTarget(target: string, wildcardKey: string, concretePath: string): void {
     let buckets = this.dynamicEdges.get(target);
     if (!buckets) {
       buckets = new Map<string, RowSet>();
@@ -596,142 +581,4 @@ function sortByInDegree(
 
   if (result.length === inDegree.size) return result;
   throw new WtProtocolError(ErrorCode.CompileCycleDetected, 'Cycle detected in dependency graph');
-}
-
-// Extract dependencies from AST
-export function extractDependencies(ast: ASTNode): string[] {
-  const deps = new Set<string>();
-
-  const extract = (node: ASTNode): void => {
-    switch (node.type) {
-      case AstNodeType.Identifier:
-        deps.add(node.name);
-        break;
-
-      case AstNodeType.UnaryExpression:
-        extract(node.argument);
-        break;
-
-      case AstNodeType.MemberExpression: {
-        const parentPath = getPathFromNode(node.object);
-        if (parentPath === null) {
-          extract(node.object);
-        } else {
-          deps.add(`${parentPath}.${node.property}`);
-        }
-        break;
-      }
-
-      case AstNodeType.IndexExpression: {
-        const objPath = getPathFromNode(node.object);
-        if (objPath === null) {
-          extract(node.object);
-        } else if (objPath.includes(ROW_WILDCARD)) {
-          // Terminal subscripts index the array produced by the wildcard. Bind the
-          // whole column so sparse membership changes also invalidate the result.
-          let column = node.object;
-          while (column.type === AstNodeType.IndexExpression) column = column.object;
-          extract(column);
-        } else {
-          deps.add(`${objPath}[${node.index}]`);
-        }
-        break;
-      }
-
-      case AstNodeType.WildcardExpression: {
-        const wildcardObjPath = getPathFromNode(node.object);
-        if (wildcardObjPath === null) {
-          extract(node.object);
-        } else {
-          deps.add(`${wildcardObjPath}[*]`);
-        }
-        break;
-      }
-
-      case AstNodeType.BinaryExpression:
-        extract(node.left);
-        extract(node.right);
-        break;
-
-      case AstNodeType.ConditionalExpression:
-        extract(node.test);
-        extract(node.consequent);
-        extract(node.alternate);
-        break;
-
-      case AstNodeType.CallExpression:
-        for (const arg of node.args) {
-          extract(arg);
-        }
-        break;
-
-      case AstNodeType.Literal:
-        break;
-    }
-  };
-
-  const getPathFromNode = (node: ASTNode): string | null => {
-    switch (node.type) {
-      case AstNodeType.Identifier:
-        return node.name;
-      case AstNodeType.MemberExpression: {
-        const base = getPathFromNode(node.object);
-        return base === null ? null : `${base}.${node.property}`;
-      }
-      case AstNodeType.IndexExpression: {
-        const base = getPathFromNode(node.object);
-        return base === null ? null : `${base}[${node.index}]`;
-      }
-      case AstNodeType.WildcardExpression: {
-        const base = getPathFromNode(node.object);
-        return base === null ? null : `${base}[*]`;
-      }
-      default:
-        return null;
-    }
-  };
-
-  extract(ast);
-  return Array.from(deps);
-}
-
-export function extractCalledFunctions(ast: ASTNode): string[] {
-  const callees = new Set<string>();
-  visitCalls(ast, (node) => callees.add(node.callee));
-  return Array.from(callees);
-}
-
-export function visitCalls(ast: ASTNode, onCall: (call: CallExpressionNode) => void): void {
-  const visit = (node: ASTNode): void => {
-    switch (node.type) {
-      case AstNodeType.Literal:
-      case AstNodeType.Identifier:
-        break;
-      case AstNodeType.UnaryExpression:
-        visit(node.argument);
-        break;
-      case AstNodeType.BinaryExpression:
-        visit(node.left);
-        visit(node.right);
-        break;
-      case AstNodeType.ConditionalExpression:
-        visit(node.test);
-        visit(node.consequent);
-        visit(node.alternate);
-        break;
-      case AstNodeType.MemberExpression:
-      case AstNodeType.IndexExpression:
-      case AstNodeType.WildcardExpression:
-        visit(node.object);
-        break;
-      case AstNodeType.CallExpression:
-        onCall(node);
-        for (const arg of node.args) {
-          visit(arg);
-        }
-        break;
-    }
-  };
-
-  visit(ast);
 }

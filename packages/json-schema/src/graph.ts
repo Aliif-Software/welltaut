@@ -73,11 +73,7 @@ function measure(top: Node, definitions: ReadonlyMap<string, Node>) {
           };
       const target = visit(node.target, next, level, depth + 1);
       size = { ...target, depth: target.depth + 1, refs: target.refs + 1 };
-      if (
-        size.depth > Limit.references ||
-        size.refs > Limit.expanded ||
-        level + size.height > Limit.nesting
-      )
+      if (size.depth > Limit.references || size.refs > Limit.expanded || level + size.height > Limit.nesting)
         invalid('limit', '$ref', site);
     } else {
       const add = (entry: Node, key: string) => {
@@ -89,11 +85,7 @@ function measure(top: Node, definitions: ReadonlyMap<string, Node>) {
         // Stop at the first overflowing edge. Never multiply or materialize the remaining fan-out.
         size.nodes += sub.nodes;
         size.refs += sub.refs;
-        if (
-          level + size.height > Limit.nesting ||
-          size.nodes > Limit.expanded ||
-          size.refs > Limit.expanded
-        ) {
+        if (level + size.height > Limit.nesting || size.nodes > Limit.expanded || size.refs > Limit.expanded) {
           if (entry.target) invalid('limit', '$ref', at);
           fail('limit', key, at);
         }

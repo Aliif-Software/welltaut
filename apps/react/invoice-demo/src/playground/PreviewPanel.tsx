@@ -149,8 +149,7 @@ export function PreviewPanel({
   const [draftValue, setDraftValue] = useState('');
   const [applyError, setApplyError] = useState<string | null>(null);
 
-  const selectedDraftPath =
-    draftPath && fieldPaths.includes(draftPath) ? draftPath : (fieldPaths[0] ?? '');
+  const selectedDraftPath = draftPath && fieldPaths.includes(draftPath) ? draftPath : (fieldPaths[0] ?? '');
 
   const preview = computePreview(engine, validation, compiled, stagedCommands);
 
@@ -193,9 +192,7 @@ export function PreviewPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-semibold text-foreground">Stage Preview (`withPreview()`)</h3>
-          <p className="text-xs text-muted">
-            Buffer `ActionCommand[]` edits without mutating committed state.
-          </p>
+          <p className="text-xs text-muted">Buffer `ActionCommand[]` edits without mutating committed state.</p>
         </div>
         <div className="flex items-center gap-1.5">
           {sampleCommands && sampleCommands.length > 0 ? (
@@ -286,9 +283,7 @@ export function PreviewPanel({
       {stagedCommands.length > 0 ? (
         <div className="space-y-2">
           <div className="space-y-1">
-            <h4 className="text-xs font-semibold text-dim">
-              Staged Queue ({stagedCommands.length})
-            </h4>
+            <h4 className="text-xs font-semibold text-dim">Staged Queue ({stagedCommands.length})</h4>
             <ul className="space-y-1">
               {stagedCommands.map((cmd, idx) => (
                 <li
@@ -297,16 +292,12 @@ export function PreviewPanel({
                 >
                   <span>
                     {cmd.type}{' '}
-                    {'path' in cmd ? (
-                      <span className="font-semibold text-foreground">{cmd.path}</span>
-                    ) : null}
+                    {'path' in cmd ? <span className="font-semibold text-foreground">{cmd.path}</span> : null}
                     {'payload' in cmd ? ` = ${formatPreviewValue(cmd.payload)}` : ''}
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      onChangeStagedCommands(stagedCommands.filter((_, i) => i !== idx))
-                    }
+                    onClick={() => onChangeStagedCommands(stagedCommands.filter((_, i) => i !== idx))}
                     className="cursor-pointer rounded border border-danger bg-surface px-2 py-0.5 text-xs font-medium text-danger hover:bg-danger-soft"
                     aria-label={`Remove staged command ${idx + 1}`}
                   >
@@ -340,9 +331,7 @@ export function PreviewPanel({
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div className="rounded border border-line bg-surface p-2 text-xs">
-              <div className="font-semibold text-dim mb-1">
-                Committed issues ({preview.committedIssues.length})
-              </div>
+              <div className="font-semibold text-dim mb-1">Committed issues ({preview.committedIssues.length})</div>
               {preview.committedIssues.length === 0 ? (
                 <span className="text-ok">Ready</span>
               ) : (
@@ -356,9 +345,7 @@ export function PreviewPanel({
               )}
             </div>
             <div className="rounded border border-line bg-surface p-2 text-xs">
-              <div className="font-semibold text-dim mb-1">
-                Projected issues ({preview.projectedIssues.length})
-              </div>
+              <div className="font-semibold text-dim mb-1">Projected issues ({preview.projectedIssues.length})</div>
               {preview.projectedIssues.length === 0 ? (
                 <span className="text-ok">Ready</span>
               ) : (

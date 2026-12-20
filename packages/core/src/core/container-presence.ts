@@ -66,11 +66,7 @@ export class ContainerPresence {
     eachParent(path, (parent) => this.set(parent, true, frame));
   }
 
-  removeRow(
-    prefix: string,
-    paths: readonly string[],
-    frame: TransactionFrameSavepoint | undefined,
-  ): void {
+  removeRow(prefix: string, paths: readonly string[], frame: TransactionFrameSavepoint | undefined): void {
     for (const path of paths) {
       this.set(path, false, frame);
       eachParent(path, (parent) => {
@@ -87,8 +83,7 @@ export class ContainerPresence {
   changes(frame: TransactionFrameSavepoint): string[] {
     const changed: string[] = [];
     if (frame.containers) {
-      for (const [path, initial] of frame.containers)
-        if (this.paths.has(path) !== initial) changed.push(path);
+      for (const [path, initial] of frame.containers) if (this.paths.has(path) !== initial) changed.push(path);
     }
     return changed;
   }

@@ -1,19 +1,10 @@
-import {
-  AfterViewInit,
-  Directive,
-  ElementRef,
-  OnChanges,
-  OnDestroy,
-  inject,
-  input,
-} from '@angular/core';
+import { AfterViewInit, Directive, ElementRef, OnChanges, OnDestroy, inject, input } from '@angular/core';
 
 import { WtFormService } from '../services/wt-form.service';
 
 /**
- * Registers a primary focusable DOM element with the enclosing `WtFormService` focus controller.
- * Custom control renderers can attach `[wtFocusTarget]="fieldName()"` to participate in
- * `requestFocus(path)`.
+ * Registers a primary focusable DOM element with the enclosing `WtFormService` focus controller. Custom control
+ * renderers can attach `[wtFocusTarget]="fieldName()"` to participate in `requestFocus(path)`.
  */
 @Directive({
   selector: '[wtFocusTarget]',

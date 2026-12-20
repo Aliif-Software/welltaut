@@ -21,21 +21,13 @@ export function setup(schema: WtSchema, options?: EngineOptions) {
   return engine;
 }
 
-export const metadata = (
-  path: string,
-  payload: PatchMetadataCommand['payload'],
-): PatchMetadataCommand => ({
+export const metadata = (path: string, payload: PatchMetadataCommand['payload']): PatchMetadataCommand => ({
   type: CommandType.PatchMetadata,
   path,
   payload,
 });
 
-export function rejected(
-  reason: string,
-  pointer?: string,
-  code: ErrorCode = ErrorCode.InvalidCommand,
-  path?: string,
-) {
+export function rejected(reason: string, pointer?: string, code: ErrorCode = ErrorCode.InvalidCommand, path?: string) {
   return expect.objectContaining({
     code,
     details: expect.objectContaining({

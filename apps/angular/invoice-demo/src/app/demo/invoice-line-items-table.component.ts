@@ -14,8 +14,8 @@ const ITEM_COLUMNS = [
 ] as const;
 
 /**
- * Application-owned invoice line-items table consuming headless `<wt-collection>`. Keeps invoice
- * markup, pagination, and alignment styles strictly inside the demo app.
+ * Application-owned invoice line-items table consuming headless `<wt-collection>`. Keeps invoice markup, pagination,
+ * and alignment styles strictly inside the demo app.
  */
 @Component({
   selector: 'wt-invoice-line-items-table',
@@ -62,9 +62,7 @@ const ITEM_COLUMNS = [
           </div>
 
           @if (count > 0) {
-            <div
-              class="overflow-x-auto overflow-y-auto max-h-[480px] rounded-lg border border-line"
-            >
+            <div class="overflow-x-auto overflow-y-auto max-h-[480px] rounded-lg border border-line">
               <table class="w-full border-collapse text-sm">
                 <thead class="sticky top-0 z-10">
                   <tr class="border-b border-line bg-page">
@@ -85,10 +83,7 @@ const ITEM_COLUMNS = [
                       </td>
                       @for (col of columns; track col.key) {
                         <td class="min-w-[140px] px-3 py-2 align-top">
-                          <wt-field
-                            [fieldName]="resolveFieldPath(row.key, col.key)"
-                            [hideLabel]="true"
-                          />
+                          <wt-field [fieldName]="resolveFieldPath(row.key, col.key)" [hideLabel]="true" />
                         </td>
                       }
                       <td class="px-3 py-2 align-top text-center">

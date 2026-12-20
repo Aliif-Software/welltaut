@@ -42,9 +42,7 @@ describe('InvoiceWorkspace integration', () => {
     const { container } = render(<InvoiceWorkspace />);
     fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
     fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
-    const price = container.querySelector<HTMLInputElement>(
-      'input[data-wt-input-path$=".unitPrice"]',
-    );
+    const price = container.querySelector<HTMLInputElement>('input[data-wt-input-path$=".unitPrice"]');
     if (!price) throw new Error('Missing unit price input');
     fireEvent.change(price, { target: { value: '9007199254740993.005' } });
     fireEvent.blur(price);
@@ -89,9 +87,7 @@ describe('InvoiceWorkspace integration', () => {
 
     fireEvent.change(quantity, { target: { value: '41' } });
     fireEvent.submit(form);
-    await waitFor(() =>
-      expect(screen.getByText('Invoice finalized.', { exact: true })).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByText('Invoice finalized.', { exact: true })).toBeTruthy());
   });
 
   it('finalizes a valid invoice, records history, and resets in one batch', async () => {
@@ -145,8 +141,7 @@ describe('InvoiceWorkspace integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
     await waitFor(() =>
       expect(
-        screen.getAllByText(/numeric overflow|unsafe integer|exceeds configured arithmetic limits/i)
-          .length,
+        screen.getAllByText(/numeric overflow|unsafe integer|exceeds configured arithmetic limits/i).length,
       ).toBeGreaterThan(0),
     );
     expect(screen.queryByText('Invoice finalized.')).toBeNull();
@@ -222,9 +217,7 @@ describe('InvoiceWorkspace integration', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
     expect(screen.queryByText('Invoice finalized.')).toBeNull();
-    expect((screen.getByLabelText(/Customer Name/i) as HTMLInputElement).value).toBe(
-      'Grace Hopper Labs',
-    );
+    expect((screen.getByLabelText(/Customer Name/i) as HTMLInputElement).value).toBe('Grace Hopper Labs');
     expect(screen.getByText('Line Items (10)')).toBeTruthy();
   });
 

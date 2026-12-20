@@ -20,10 +20,7 @@ describe('input synchronization', () => {
           price: { type: WtFieldType.Number, precision: PrecisionMode.Decimal, value: '7.25' },
         },
       });
-      engineService.importState(
-        { version: 1, schemaVersion: '1', values: {}, errors: {} },
-        { applyDefaults: false },
-      );
+      engineService.importState({ version: 1, schemaVersion: '1', values: {}, errors: {} }, { applyDefaults: false });
       expect(engineService.getValue('code')).toBeUndefined();
       expect(formService.value()).toEqual({ code: '', price: null });
       expect(history.undo()).toBe(true);

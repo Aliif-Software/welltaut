@@ -37,20 +37,13 @@ export async function stagePackage({ name, version, tag, tarball }, stage, reque
 }
 
 export async function findUnpublishedPackages(version, request = fetch) {
-  const published = await Promise.all(
-    packageNames.map((name) => getPublishedPackage(name, version, request)),
-  );
+  const published = await Promise.all(packageNames.map((name) => getPublishedPackage(name, version, request)));
   return packageNames.filter((_, index) => published[index] === null);
 }
 
 export async function waitForPublishedPackages(
   version,
-  {
-    request = fetch,
-    checks = maxChecks,
-    pause = () => setTimeout(pollIntervalMs),
-    log = console.log,
-  } = {},
+  { request = fetch, checks = maxChecks, pause = () => setTimeout(pollIntervalMs), log = console.log } = {},
 ) {
   for (let check = 1; check <= checks; check += 1) {
     try {
@@ -62,19 +55,13 @@ export async function waitForPublishedPackages(
     }
     if (check < checks) await pause();
   }
-  throw new Error(
-    `npm release ${version} is incomplete. Approve the remaining packages and rerun the failed job.`,
-  );
+  throw new Error(`npm release ${version} is incomplete. Approve the remaining packages and rerun the failed job.`);
 }
 
 function npmStage(tarball, tag) {
-  const result = spawnSync(
-    'npm',
-    ['stage', 'publish', tarball, '--access', 'public', '--tag', tag],
-    {
-      stdio: 'inherit',
-    },
-  );
+  const result = spawnSync('npm', ['stage', 'publish', tarball, '--access', 'public', '--tag', tag], {
+    stdio: 'inherit',
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`npm stage publish failed for ${tarball}`);
 }
@@ -87,8 +74,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if (command === 'wait' && first) {
     await waitForPublishedPackages(first);
   } else {
-    throw new Error(
-      'Use release-registry.mjs stage <package> <version> <tag> <tarball> or wait <version>',
-    );
+    throw new Error('Use release-registry.mjs stage <package> <version> <tag> <tarball> or wait <version>');
   }
 }

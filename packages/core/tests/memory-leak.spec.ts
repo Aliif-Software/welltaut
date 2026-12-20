@@ -455,8 +455,7 @@ describe('memory leak tests', () => {
       for (let i = 0; i < 1000; i++) engine.appendItem('items', { qty: 1 });
       for (let i = 999; i >= 0; i--) engine.removeItem('items', i);
 
-      const edges: string[] =
-        getEngineInternals(engine).dependencyGraph.getDependencies('grandTotal');
+      const edges: string[] = getEngineInternals(engine).dependencyGraph.getDependencies('grandTotal');
       expect(edges.filter((path) => /^items\[\d+\]/.test(path))).toEqual([]);
       expect(engine.getBlackboard().get('grandTotal')).toMatchObject({ kind: 'value', value: 0 });
 

@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  CommandType,
-  WtEngine,
-  WtValidation,
-  type ExportedEngineState,
-  type WtSchema,
-} from '../src';
+import { CommandType, WtEngine, WtValidation, type ExportedEngineState, type WtSchema } from '../src';
 
 // Count iterator advances during the synchronous operation so scheduler noise and GC
 // cannot mask a scan of every existing row on each insertion.
@@ -149,14 +143,11 @@ function appendWithRebinding(size: number, layout: (typeof Layout)[keyof typeof 
 }
 
 describe('collection scaling', () => {
-  it.each(['append', 'import'] as const)(
-    'bounds %s map traversal at four times the rows',
-    (operation) => {
-      const small = work(operation, 256);
-      expect(small).toBeGreaterThan(0);
-      expect(work(operation, 1024)).toBeLessThanOrEqual(5 * small);
-    },
-  );
+  it.each(['append', 'import'] as const)('bounds %s map traversal at four times the rows', (operation) => {
+    const small = work(operation, 256);
+    expect(small).toBeGreaterThan(0);
+    expect(work(operation, 1024)).toBeLessThanOrEqual(5 * small);
+  });
 
   it.each([false, true])(
     'bounds append traversal under an implicit ancestor (relative bindings: %s)',
@@ -167,12 +158,9 @@ describe('collection scaling', () => {
     },
   );
 
-  it.each(Object.values(Layout))(
-    'bounds traversal when every append rebinds a reader in %s',
-    (layout) => {
-      const small = appendWithRebinding(256, layout);
-      expect(small).toBeGreaterThan(0);
-      expect(appendWithRebinding(1024, layout)).toBeLessThanOrEqual(5 * small);
-    },
-  );
+  it.each(Object.values(Layout))('bounds traversal when every append rebinds a reader in %s', (layout) => {
+    const small = appendWithRebinding(256, layout);
+    expect(small).toBeGreaterThan(0);
+    expect(appendWithRebinding(1024, layout)).toBeLessThanOrEqual(5 * small);
+  });
 });

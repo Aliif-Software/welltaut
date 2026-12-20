@@ -119,9 +119,7 @@ function CollectionNode({ name, path, node, onInspectPath, onFormEdit }: Collect
   return (
     <WtCollection path={path}>
       {({ rows: _numericRows, resolveFieldPath, append, removeByKey }) => {
-        const rows = engineCtx?.engine.isCompiled()
-          ? engineCtx.engine.getPresentationRows(path)
-          : _numericRows;
+        const rows = engineCtx?.engine.isCompiled() ? engineCtx.engine.getPresentationRows(path) : _numericRows;
         return (
           <div className="space-y-2 rounded border border-line bg-page p-3">
             <div className="flex items-center justify-between gap-2">
@@ -240,9 +238,7 @@ export function PlaygroundFormRenderer({
 }: PlaygroundFormRendererProps) {
   const properties = schema.properties;
   if (!properties) {
-    return (
-      <p className="text-xs text-muted">No properties declared in the compiled JSON Schema.</p>
-    );
+    return <p className="text-xs text-muted">No properties declared in the compiled JSON Schema.</p>;
   }
   const requiredSet = new Set(schema.required ?? []);
 

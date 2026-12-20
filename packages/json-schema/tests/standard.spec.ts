@@ -33,9 +33,7 @@ function profile(keyword: string, group: number, schema: object, data: unknown) 
     case 'minItems':
     case 'maxItems':
     case 'uniqueItems':
-      return wrap(
-        list({ type: Array.isArray(data) && typeof data[0] === 'string' ? 'string' : 'number' }),
-      );
+      return wrap(list({ type: Array.isArray(data) && typeof data[0] === 'string' ? 'string' : 'number' }));
     case 'items':
       return wrap({ type: 'array' });
     default:
@@ -97,10 +95,7 @@ describe('independent Draft 2020-12 oracles', () => {
       ),
       $schema: dialect,
       $defs: {
-        Customer: record(
-          { zip: { type: 'string', format: 'email', title: 'Contact', description: '' } },
-          ['zip'],
-        ),
+        Customer: record({ zip: { type: 'string', format: 'email', title: 'Contact', description: '' } }, ['zip']),
       },
     };
     const validate = reference.compile(schema);

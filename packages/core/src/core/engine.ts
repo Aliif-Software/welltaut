@@ -18,11 +18,7 @@ import {
 } from './engine-internal';
 import { engineLimits, type EngineOptions } from './engine-options';
 import { EngineSchema } from './engine-schema';
-import {
-  type EngineStateBackup,
-  exportEngineState,
-  type RuntimeCheckpoint,
-} from './engine-state-io';
+import { type EngineStateBackup, exportEngineState, type RuntimeCheckpoint } from './engine-state-io';
 import { EngineTransactions } from './engine-transactions';
 import { WtProtocolError } from './errors';
 import {
@@ -129,12 +125,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       isFrozen: () => this.functionRegistry.isFrozen(),
     });
 
-    this.model = new EngineSchema(
-      options,
-      limits,
-      () => this.evaluation.precision.clear(),
-      this.functionRegistryView,
-    );
+    this.model = new EngineSchema(options, limits, () => this.evaluation.precision.clear(), this.functionRegistryView);
     this.tx = new TransactionSession(options, () => this.schema);
     this.events = new EngineEvents(
       options.logger ?? console,
@@ -160,19 +151,8 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       limits.hiddenResetPasses,
       options.timeZone ?? TimeZone.Utc,
     );
-    this.compiler = new EngineCompiler(
-      this.model,
-      this.tx,
-      this.evaluation,
-      this.events.lifecycleObservers,
-    );
-    this.commands = new EngineCommands(
-      this.model,
-      this.tx,
-      this.compiler,
-      this.evaluation,
-      this.events,
-    );
+    this.compiler = new EngineCompiler(this.model, this.tx, this.evaluation, this.events.lifecycleObservers);
+    this.commands = new EngineCommands(this.model, this.tx, this.compiler, this.evaluation, this.events);
     this.transactions = new EngineTransactions(
       this.model,
       this.tx,
@@ -277,10 +257,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     this.functionRegistry.registerFunction(name, arity, evaluate, options);
   }
 
-  compile(
-    schemaInput: WtSchema | AuthoringSchema,
-    options?: CompileOptions & SchemaTransformOptions,
-  ): void {
+  compile(schemaInput: WtSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void {
     const { schema, schemaVersion, analysis } = this.prepareSchema(schemaInput, options);
     this.compileSchema(schema, schemaVersion, analysis);
   }
@@ -293,9 +270,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     const { schema, schemaVersion, analysis } = this.prepareSchema(schemaInput, options);
     // Adapter callbacks have not been installed yet. Check direct aliases
     // before invoking any plugin factory, including those in dormant rows.
-    const aliases = options.functions?.filter((fn) =>
-      isBuiltinEvaluator(FunctionName.Match, fn.evaluate),
-    );
+    const aliases = options.functions?.filter((fn) => isBuiltinEvaluator(FunctionName.Match, fn.evaluate));
     if (aliases?.length) {
       const names = new Set(aliases.map((fn) => fn.name));
       validateRegisteredPatterns(analysis, {
@@ -314,10 +289,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     this.transactions.assertWritable();
     this.events.assertNotEmitting('compile');
     if (this.isInTransaction()) {
-      throw new WtProtocolError(
-        ErrorCode.RecompileInsideBatch,
-        'Cannot call compile() while inside an active batch.',
-      );
+      throw new WtProtocolError(ErrorCode.RecompileInsideBatch, 'Cannot call compile() while inside an active batch.');
     }
 
     return this.model.prepareSchema(schemaInput, options);
@@ -372,8 +344,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
           );
         }
         // Custom registries may normalize names or substitute definitions.
-        if (this.model.hasCustomRegistry)
-          validateRegisteredPatterns(analysis, this.functionRegistryView);
+        if (this.model.hasCustomRegistry) validateRegisteredPatterns(analysis, this.functionRegistryView);
       }
       this.compiler.initializeComputedValues();
       this.model.compiled = true;
@@ -582,9 +553,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     this.evaluation.flushDirty(path);
     const compiled = this.compiledFields.get(path);
     const field = Object.hasOwn(this.schema, path) ? this.schema[path] : undefined;
-    const node = this.transactionCoordinator.isActive()
-      ? this.evaluation.readRawNode(path)
-      : this.blackboard.get(path);
+    const node = this.transactionCoordinator.isActive() ? this.evaluation.readRawNode(path) : this.blackboard.get(path);
     return buildFieldExplanation({
       path,
       field,
@@ -621,9 +590,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
 
   appendItem(collectionPath: string, overrides: Record<string, EngineValue> = {}): ChangeSet {
     this.model.assertCompiled();
-    return this.execute([
-      { type: CommandType.AppendItem, path: collectionPath, payload: overrides },
-    ]);
+    return this.execute([{ type: CommandType.AppendItem, path: collectionPath, payload: overrides }]);
   }
 
   /** Reorder a key without changing any concrete index or numeric wildcard. */
@@ -676,7 +643,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     return cloneSchema(this.schema);
   }
 
-  /** Counts successful compilations of this engine, including unversioned schemas. */
+  /** Advanced wrapper support for detached history. Counts successful compilations on this engine. */
   getCompileRevision(): number {
     return this.compileRevision;
   }
@@ -718,8 +685,8 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
   }
 
   /**
-   * Stable row identity for a collection path. Keys survive removals of other rows and map directly
-   * to their sparse concrete engine indices across rollback, undo, redo, and importState.
+   * Stable row identity for a collection path. Keys survive removals of other rows and map directly to their sparse
+   * concrete engine indices across rollback, undo, redo, and importState.
    */
   getCollectionRows(collectionPath: string): readonly CollectionRowEntry[] {
     return this.model.rowRegistry.getRows(collectionPath);
@@ -737,8 +704,6 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
 
   /** Exported row identity for persistence and history snapshots. */
   exportCollectionRows(): Record<string, readonly CollectionRowEntry[]> {
-    return this.model
-      .committedStructure(this.tx.frameManager.activeFrames)
-      .rowRegistry.exportRows();
+    return this.model.committedStructure(this.tx.frameManager.activeFrames).rowRegistry.exportRows();
   }
 }

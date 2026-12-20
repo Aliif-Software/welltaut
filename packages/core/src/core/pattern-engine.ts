@@ -17,11 +17,7 @@ function failure(patternProblem: PatternProblem): EvalResult<boolean> {
   };
 }
 
-export function matchPattern(
-  input: unknown,
-  pattern: unknown,
-  cache?: PatternCache,
-): EvalResult<boolean> {
+export function matchPattern(input: unknown, pattern: unknown, cache?: PatternCache): EvalResult<boolean> {
   if (typeof input !== 'string' || typeof pattern !== 'string')
     return {
       ok: false,

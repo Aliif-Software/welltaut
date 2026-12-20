@@ -3,11 +3,9 @@ import { provideRouter, withInMemoryScrolling } from '@angular/router';
 
 import { AppComponent } from './app/app.component';
 
-const loadInvoiceDemo = () =>
-  import('./app/demo/invoice-demo.component').then((m) => m.InvoiceDemoComponent);
+const loadInvoiceDemo = () => import('./app/demo/invoice-demo.component').then((m) => m.InvoiceDemoComponent);
 const loadDocsPanel = () => import('./app/docs-panel.component').then((m) => m.DocsPanelComponent);
-const loadPlayground = () =>
-  import('./app/playground/playground.component').then((m) => m.PlaygroundComponent);
+const loadPlayground = () => import('./app/playground/playground.component').then((m) => m.PlaygroundComponent);
 
 const routes = [
   { path: '', loadComponent: loadInvoiceDemo },

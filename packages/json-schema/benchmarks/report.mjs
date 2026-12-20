@@ -9,9 +9,7 @@ const sampleCount = 7;
 const warmup = 256;
 const record = (properties) => ({ type: 'object', additionalProperties: false, properties });
 const fields = (size, make) =>
-  Object.fromEntries(
-    Array.from({ length: size }, (_, i) => ['p' + String(i).padStart(4, '0'), make()]),
-  );
+  Object.fromEntries(Array.from({ length: size }, (_, i) => ['p' + String(i).padStart(4, '0'), make()]));
 const number = () => ({ type: 'number' });
 const compile = (schema) => {
   const result = compileJsonSchema(schema);
@@ -52,9 +50,7 @@ function fan(size) {
   return () => compile(schema);
 }
 function unique(size) {
-  const { check } = compile(
-    record({ items: { type: 'array', items: { type: 'string' }, uniqueItems: true } }),
-  );
+  const { check } = compile(record({ items: { type: 'array', items: { type: 'string' }, uniqueItems: true } }));
   const prefix = 'x'.repeat(250);
   const input = {
     items: Array.from({ length: size }, (_, i) => prefix + String(i).padStart(5, '0')),
@@ -68,9 +64,7 @@ function unique(size) {
 
 function stats(values) {
   const sorted = values.toSorted((a, b) => a - b);
-  return [sorted[Math.floor(sorted.length / 2)], sorted[0], sorted.at(-1)]
-    .map((value) => value.toFixed(2))
-    .join(' / ');
+  return [sorted[Math.floor(sorted.length / 2)], sorted[0], sorted.at(-1)].map((value) => value.toFixed(2)).join(' / ');
 }
 function report(label, make, sizes) {
   make(warmup)();

@@ -66,15 +66,10 @@ function placement(node: Node) {
   }
   if (kind === 'object') {
     if (!Object.hasOwn(data, 'properties')) fail('schema', 'properties', site);
-    if (!Object.hasOwn(data, 'additionalProperties'))
-      fail('openObject', 'additionalProperties', site);
+    if (!Object.hasOwn(data, 'additionalProperties')) fail('openObject', 'additionalProperties', site);
     if (data.additionalProperties !== false)
       invalid(
-        data.additionalProperties === true
-          ? 'openObject'
-          : object(data.additionalProperties)
-            ? 'placement'
-            : 'schema',
+        data.additionalProperties === true ? 'openObject' : object(data.additionalProperties) ? 'placement' : 'schema',
         'additionalProperties',
         site,
       );
@@ -84,17 +79,14 @@ function placement(node: Node) {
     const item = use(node.item);
     if (!item.node.kind) classify(item.node);
     if (item.node.kind === 'array') fail('type', 'items', item.site);
-    if (item.node.kind === 'object' && data.uniqueItems === true)
-      invalid('placement', 'uniqueItems', site);
+    if (item.node.kind === 'object' && data.uniqueItems === true) invalid('placement', 'uniqueItems', site);
     if (item.node.data[extension] !== undefined) invalid('placement', extension, item.site);
   }
 }
 
 export function compatible(node: Node, value: Primitive): boolean {
   if (value === null) return node.nullable;
-  return node.kind === 'integer'
-    ? typeof value === 'number' && Number.isInteger(value)
-    : typeof value === node.kind;
+  return node.kind === 'integer' ? typeof value === 'number' && Number.isInteger(value) : typeof value === node.kind;
 }
 
 function scalar(value: unknown, key: string, at: Site): Primitive {
@@ -107,8 +99,7 @@ function scalar(value: unknown, key: string, at: Site): Primitive {
 function assertions(node: Node) {
   const { site, data, kind } = node;
   const field: WtField = { precision: PrecisionMode.Standard };
-  if (kind === 'integer' || kind === 'number')
-    node.numbers = { decimal: false, integer: false, tests: new Map() };
+  if (kind === 'integer' || kind === 'number') node.numbers = { decimal: false, integer: false, tests: new Map() };
   const metadata: Record<string, StructuredData[string]> = {};
   for (const key of node.keys) {
     const value = data[key];
@@ -139,8 +130,7 @@ function assertions(node: Node) {
       case 'maxLength':
       case 'minItems':
       case 'maxItems':
-        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
-          fail('schema', key, at);
+        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) fail('schema', key, at);
         break;
       case 'uniqueItems':
         if (typeof value !== 'boolean') fail('schema', key, at);
@@ -173,10 +163,7 @@ function assertions(node: Node) {
       case 'description':
       case 'readOnly':
       case 'default':
-        if (
-          value === undefined ||
-          (key !== 'default' && typeof value !== (key === 'readOnly' ? 'boolean' : 'string'))
-        )
+        if (value === undefined || (key !== 'default' && typeof value !== (key === 'readOnly' ? 'boolean' : 'string')))
           fail('schema', key, at);
         metadata[key] = value;
         break;
@@ -197,8 +184,7 @@ function assertions(node: Node) {
 
 function conflicts(node: Node) {
   const { data, site } = node;
-  if (data.const !== undefined && !compatible(node, data.const as Primitive))
-    invalid('conflict', 'const', site);
+  if (data.const !== undefined && !compatible(node, data.const as Primitive)) invalid('conflict', 'const', site);
   if (Array.isArray(data.enum)) {
     for (const [index, entry] of data.enum.entries()) {
       if (!compatible(node, entry)) fail('conflict', 'enum', child(child(site, 'enum'), index));

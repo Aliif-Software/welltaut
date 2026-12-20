@@ -5,12 +5,7 @@ import { resolveSnapshotField } from './collection-template';
 import { eachParent } from './container-presence';
 import { resolveCollection } from './engine-state-io';
 import { WtProtocolError } from './errors';
-import {
-  type PrecisionMode,
-  type WtSchema,
-  type EngineValue,
-  type ExportedEngineState,
-} from './model';
+import { type PrecisionMode, type WtSchema, type EngineValue, type ExportedEngineState } from './model';
 import { hasForbiddenProtoSegment, isDescendantPath, isValidDeclarationPath } from './path';
 import { cloneSchema } from './schema-validator';
 import { snapshotRowSegments } from './state-io';
@@ -22,10 +17,7 @@ export interface SchemaMigration {
   from: string;
   /** Target version after migration. */
   to: string;
-  /**
-   * Transform persisted values (and optionally mutate a cloned schema definition). Return the new
-   * exported state.
-   */
+  /** Transform persisted values (and optionally mutate a cloned schema definition). Return the new exported state. */
   migrate: (state: ExportedEngineState, schema: WtSchema) => ExportedEngineState;
 }
 
@@ -37,8 +29,8 @@ export interface MigrationResult {
 }
 
 /**
- * Apply an ordered chain of migrations from `fromVersion` (or `state.schemaVersion`) until
- * `toVersion`. Throws if a step is missing.
+ * Apply an ordered chain of migrations from `fromVersion` (or `state.schemaVersion`) until `toVersion`. Throws if a
+ * step is missing.
  */
 export function applyMigrations(
   state: ExportedEngineState,
@@ -81,10 +73,7 @@ export function applyMigrations(
   const byFrom = new Map<string, SchemaMigration>();
   for (const m of migrations) {
     if (byFrom.has(m.from)) {
-      throw new WtProtocolError(
-        ErrorCode.MigrationError,
-        `Duplicate migration from version "${m.from}"`,
-      );
+      throw new WtProtocolError(ErrorCode.MigrationError, `Duplicate migration from version "${m.from}"`);
     }
     byFrom.set(m.from, m);
   }
@@ -126,20 +115,14 @@ function assertTarget(path: string): void {
 }
 
 /** Rename a field or collection path, including its descendants, in exported state. */
-export function renamePath(
-  state: ExportedEngineState,
-  fromPath: string,
-  toPath: string,
-): ExportedEngineState {
+export function renamePath(state: ExportedEngineState, fromPath: string, toPath: string): ExportedEngineState {
   assertTarget(toPath);
   const next = cloneState(state);
   if (fromPath === toPath) {
     return next;
   }
   const rename = (path: string): string =>
-    path === fromPath || isDescendantPath(path, fromPath)
-      ? toPath + path.slice(fromPath.length)
-      : path;
+    path === fromPath || isDescendantPath(path, fromPath) ? toPath + path.slice(fromPath.length) : path;
   const destination = (path: string): string => {
     const target = rename(path);
     if (target !== path) assertUnused(state, target);
@@ -162,8 +145,7 @@ export function renamePath(
   for (const error of Object.values(next.errors)) {
     if (error.path !== undefined) error.path = rename(error.path);
     if (error.dependencyPath !== undefined) error.dependencyPath = rename(error.dependencyPath);
-    if (error.dependencyChain !== undefined)
-      error.dependencyChain = error.dependencyChain.map(rename);
+    if (error.dependencyChain !== undefined) error.dependencyChain = error.dependencyChain.map(rename);
   }
   return next;
 }
@@ -200,11 +182,7 @@ function renameEntries<T>(record: Record<string, T>, rename: (path: string) => s
 }
 
 /** Inject a default when a path is missing. */
-export function ensureDefault(
-  state: ExportedEngineState,
-  path: string,
-  value: EngineValue,
-): ExportedEngineState {
+export function ensureDefault(state: ExportedEngineState, path: string, value: EngineValue): ExportedEngineState {
   const next = cloneState(state);
   if (!Object.hasOwn(next.values, path)) {
     assertTarget(path);
@@ -268,19 +246,10 @@ export function migrateLegacyDecimalState(
     if (segments.some(({ collectionPath }) => !resolveCollection(schema, collectionPath))) continue;
     const candidate = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
     try {
-      setOwnProperty(
-        next.values,
-        path,
-        normalizeDecimalInput(candidate, arithmetic, ErrorCode.MigrationError),
-      );
+      setOwnProperty(next.values, path, normalizeDecimalInput(candidate, arithmetic, ErrorCode.MigrationError));
     } catch (error) {
-      if (!(error instanceof WtProtocolError) || error.code !== ErrorCode.MigrationError)
-        throw error;
-      throw new WtProtocolError(
-        error.code,
-        `Cannot migrate decimal field "${path}": ${error.message}`,
-        { path },
-      );
+      if (!(error instanceof WtProtocolError) || error.code !== ErrorCode.MigrationError) throw error;
+      throw new WtProtocolError(error.code, `Cannot migrate decimal field "${path}": ${error.message}`, { path });
     }
   }
   return next;
@@ -302,9 +271,7 @@ function cloneState(state: ExportedEngineState): ExportedEngineState {
           values,
           errors,
           rowKeys: {},
-          order: Object.fromEntries(
-            Object.entries(state.order).map(([path, keys]) => [path, [...keys]]),
-          ),
+          order: Object.fromEntries(Object.entries(state.order).map(([path, keys]) => [path, [...keys]])),
           presentContainers: [...state.presentContainers],
         }
       : { version: state.version, values, errors };

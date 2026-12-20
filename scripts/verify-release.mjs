@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Version-agnostic release hygiene gate for @welltaut/{core,json-schema,angular,react} and welltaut. Usage:
- * node scripts/verify-release.mjs
+ * Version-agnostic release hygiene gate for @welltaut/{core,json-schema,angular,react} and welltaut. Usage: node
+ * scripts/verify-release.mjs
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -78,7 +78,9 @@ function verifyReactDemoChunkBudget() {
   for (const chunk of chunks) {
     const bytes = fs.statSync(path.join(directory, chunk)).size;
     if (bytes > REACT_DEMO_CHUNK_BUDGET_BYTES) {
-      errors.push(`React invoice demo: ${chunk} is ${bytes} bytes and exceeds the ${REACT_DEMO_CHUNK_BUDGET_BYTES}-byte chunk budget`);
+      errors.push(
+        `React invoice demo: ${chunk} is ${bytes} bytes and exceeds the ${REACT_DEMO_CHUNK_BUDGET_BYTES}-byte chunk budget`,
+      );
     }
   }
 }
@@ -218,9 +220,7 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
       errors.push(`${pkgName}: failed to locate packed tarball from pnpm pack output`);
       return;
     }
-    const tarballPath = path.isAbsolute(tarballName)
-      ? tarballName
-      : path.join(tempDir, path.basename(tarballName));
+    const tarballPath = path.isAbsolute(tarballName) ? tarballName : path.join(tempDir, path.basename(tarballName));
     const packedEntries = execFileSync('tar', ['-tf', tarballPath], {
       encoding: 'utf8',
     })
@@ -281,9 +281,7 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
       if (!deps || typeof deps !== 'object') continue;
       for (const [depName, spec] of Object.entries(deps)) {
         if (typeof spec === 'string' && spec.includes('workspace:')) {
-          errors.push(
-            `${pkgName}: packed ${section}["${depName}"] leaked unresolved specifier "${spec}"`,
-          );
+          errors.push(`${pkgName}: packed ${section}["${depName}"] leaked unresolved specifier "${spec}"`);
         }
       }
     }
@@ -305,8 +303,7 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
     }
     if (isAdapter) {
       const resolvedCore =
-        packedManifest.dependencies?.['@welltaut/core'] ??
-        packedManifest.peerDependencies?.['@welltaut/core'];
+        packedManifest.dependencies?.['@welltaut/core'] ?? packedManifest.peerDependencies?.['@welltaut/core'];
       if (resolvedCore !== targetVersion && resolvedCore !== `^${targetVersion}`) {
         errors.push(
           `${pkgName}: packed @welltaut/core dependency must resolve to ${targetVersion} or ^${targetVersion} (found: ${resolvedCore})`,
@@ -340,9 +337,7 @@ async function verifyAngularPartialIvyArtifacts(angularDir) {
     const dts = fs.readFileSync(engineDtsPath, 'utf8');
     for (const sym of ['ɵfac', 'ɵprov']) {
       if (!dts.includes(sym)) {
-        errors.push(
-          `@welltaut/angular: "dist/services/wt-engine.service.d.ts" is missing "${sym}"`,
-        );
+        errors.push(`@welltaut/angular: "dist/services/wt-engine.service.d.ts" is missing "${sym}"`);
       }
     }
   }
@@ -372,9 +367,7 @@ async function verifyAngularPartialIvyArtifacts(angularDir) {
   // Run Angular's official partial-Ivy Babel linker resolved from packages/angular
   try {
     const angularRequire = createRequire(path.join(angularDir, 'package.json'));
-    const linkerBabelUrl = pathToFileURL(
-      angularRequire.resolve('@angular/compiler-cli/linker/babel'),
-    ).href;
+    const linkerBabelUrl = pathToFileURL(angularRequire.resolve('@angular/compiler-cli/linker/babel')).href;
     const compilerCliUrl = pathToFileURL(angularRequire.resolve('@angular/compiler-cli')).href;
     const { createEs2015LinkerPlugin } = await import(linkerBabelUrl);
     const { ConsoleLogger, LogLevel, NodeJSFileSystem } = await import(compilerCliUrl);
@@ -383,9 +376,7 @@ async function verifyAngularPartialIvyArtifacts(angularDir) {
     try {
       babel = angularRequire('@babel/core');
     } catch {
-      const demoRequire = createRequire(
-        path.join(root, 'apps/angular/invoice-demo', 'package.json'),
-      );
+      const demoRequire = createRequire(path.join(root, 'apps/angular/invoice-demo', 'package.json'));
       const angularBuildPath = demoRequire.resolve('@angular/build');
       babel = createRequire(angularBuildPath)('@babel/core');
     }
@@ -405,9 +396,7 @@ async function verifyAngularPartialIvyArtifacts(angularDir) {
         compact: false,
       });
       if (!result?.code || result.code.includes('ɵɵngDeclare')) {
-        errors.push(
-          `@welltaut/angular: Angular linker left unlinked ɵɵngDeclare calls in "${relPath}"`,
-        );
+        errors.push(`@welltaut/angular: Angular linker left unlinked ɵɵngDeclare calls in "${relPath}"`);
       }
     }
   } catch (err) {
@@ -439,16 +428,11 @@ async function verifyEdgeDecimalArtifact() {
       }),
     });
     const result = await response.json();
-    if (
-      response.status !== 200 ||
-      result.values?.['items[0].lineTotal'] !== '400000000000000000005'
-    ) {
+    if (response.status !== 200 || result.values?.['items[0].lineTotal'] !== '400000000000000000005') {
       errors.push(`Edge Worker exact decimal response failed (HTTP ${response.status}): ${JSON.stringify(result)}`);
     }
   } catch (error) {
-    errors.push(
-      `Edge Worker smoke check failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    errors.push(`Edge Worker smoke check failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -532,9 +516,7 @@ for (const pkg of PACKAGES) {
 
   const expectedNode = pkg === 'angular' ? ANGULAR_NODE_ENGINE : CONSUMER_NODE_ENGINE;
   if (manifest.engines?.node !== expectedNode) {
-    errors.push(
-      `${manifest.name}: expected engines.node "${expectedNode}", found "${manifest.engines?.node}"`,
-    );
+    errors.push(`${manifest.name}: expected engines.node "${expectedNode}", found "${manifest.engines?.node}"`);
   }
 
   if (pkg !== 'core') {

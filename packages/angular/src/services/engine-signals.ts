@@ -1,12 +1,4 @@
-import {
-  Signal,
-  WritableSignal,
-  computed,
-  isWritableSignal,
-  linkedSignal,
-  signal,
-  untracked,
-} from '@angular/core';
+import { Signal, WritableSignal, computed, isWritableSignal, linkedSignal, signal, untracked } from '@angular/core';
 import { ErrorCode, WtProtocolError } from '@welltaut/core';
 import type {
   ChangeSet,
@@ -17,12 +9,7 @@ import type {
   ValidationResult,
   CollectionRowEntry,
 } from '@welltaut/core';
-import {
-  getAdapterSnapshot,
-  subscribeAdapter,
-  type AdapterEvent,
-  type AdapterSnapshot,
-} from '@welltaut/core/adapter';
+import { getAdapterSnapshot, subscribeAdapter, type AdapterEvent, type AdapterSnapshot } from '@welltaut/core/adapter';
 import { Observable, Subject } from 'rxjs';
 
 interface FieldSignals {
@@ -62,10 +49,7 @@ function current<T>(subject: Subject<T>, read: Signal<T>): Observable<T> {
   });
 }
 
-function readPresentationRows(
-  engine: WtEngine | null,
-  path: string,
-): readonly CollectionRowEntry[] | undefined {
+function readPresentationRows(engine: WtEngine | null, path: string): readonly CollectionRowEntry[] | undefined {
   if (!engine?.isCompiled()) return undefined;
   try {
     return engine.getPresentationRows(path);
@@ -146,23 +130,20 @@ export class EngineSignals {
       this.generation.update(increment);
     } else {
       const affected = Reflect.get(event, fields) as readonly string[] | undefined;
-      for (const path of affected ?? this.selectors.keys())
-        this.selectors.get(path)?.revision.update(increment);
+      for (const path of affected ?? this.selectors.keys()) this.selectors.get(path)?.revision.update(increment);
       if (draftChange?.kind === 'reset') {
         for (const path of draftChange.paths ?? this.selectors.keys())
           this.selectors.get(path)?.reset.update(increment);
         for (const path of draftChange.removedPaths ?? []) this.selectors.delete(path);
       }
-      for (const path of changeSet?.orderChangedPaths ?? [])
-        this.rows.get(path)?.revision.update(increment);
+      for (const path of changeSet?.orderChangedPaths ?? []) this.rows.get(path)?.revision.update(increment);
     }
     if (state) this.stateVersion.update(increment);
     if (version) this.version.update(increment);
     if (status) this.validationStatusVersion.update(increment);
     if (compiled) this.notifyListeners(this.compileListeners, 'Compile listener error:');
     if (changeSet) this.changeSubject.next(changeSet);
-    if (status && this.validationSubject.observed)
-      this.validationSubject.next(untracked(this.validations));
+    if (status && this.validationSubject.observed) this.validationSubject.next(untracked(this.validations));
     if (state && this.stateSubject.observed) this.stateSubject.next(untracked(this.state));
     if (version) this.notifyListeners(this.stateListeners, 'State listener error:');
   }
@@ -220,10 +201,7 @@ export class EngineSignals {
         this.generation();
         this.rowSignals(path).revision();
         const engine = this.getEngine();
-        const rows =
-          order === 'presentation'
-            ? readPresentationRows(engine, path)
-            : engine?.getCollectionRows(path);
+        const rows = order === 'presentation' ? readPresentationRows(engine, path) : engine?.getCollectionRows(path);
         if (source !== rows) {
           source = rows;
           keys = Object.freeze(rows?.map((row) => row.key) ?? []);
@@ -269,10 +247,7 @@ export class EngineSignals {
             const rowPath = `${path}[${entry.index}]`;
             const prev = byKey.get(entry.key);
             const descriptor =
-              prev &&
-              prev.index === entry.index &&
-              prev.position === position &&
-              prev.path === rowPath
+              prev && prev.index === entry.index && prev.position === position && prev.path === rowPath
                 ? prev
                 : Object.freeze({
                     key: entry.key,

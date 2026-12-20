@@ -168,20 +168,14 @@ describe('E2E Integration', () => {
   describe('Precision Policy Integration', () => {
     it('should enforce precision without promotion', () => {
       const policy = new PrecisionPolicy(false);
-      expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Standard)).toBe(
-        PrecisionMode.Standard,
-      );
+      expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Standard)).toBe(PrecisionMode.Standard);
       expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Decimal)).toBeNull();
     });
 
     it('should promote precision when enabled', () => {
       const policy = new PrecisionPolicy(true);
-      expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Decimal)).toBe(
-        PrecisionMode.Decimal,
-      );
-      expect(policy.getResultPrecision(PrecisionMode.Decimal, PrecisionMode.Standard)).toBe(
-        PrecisionMode.Decimal,
-      );
+      expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Decimal)).toBe(PrecisionMode.Decimal);
+      expect(policy.getResultPrecision(PrecisionMode.Decimal, PrecisionMode.Standard)).toBe(PrecisionMode.Decimal);
     });
 
     it('should wire precision into engine evaluation', () => {

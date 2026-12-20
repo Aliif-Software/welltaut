@@ -8,7 +8,6 @@ import {
   SchemaFormat,
   ShareMode,
 } from './constants';
-
 import { getPresetById, PLAYGROUND_PRESETS } from './presets';
 
 export interface InputsSharePayload {
@@ -85,10 +84,7 @@ function base64UrlToBytes(input: string): Uint8Array | null {
   }
 }
 
-async function readStreamWithLimit(
-  stream: ReadableStream<Uint8Array>,
-  maxBytes: number,
-): Promise<Uint8Array | null> {
+async function readStreamWithLimit(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<Uint8Array | null> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -134,10 +130,7 @@ async function compressDeflateRaw(raw: Uint8Array): Promise<Uint8Array | null> {
   }
 }
 
-async function decompressDeflateRaw(
-  compressed: Uint8Array,
-  maxBytes: number,
-): Promise<Uint8Array | null> {
+async function decompressDeflateRaw(compressed: Uint8Array, maxBytes: number): Promise<Uint8Array | null> {
   if (typeof DecompressionStream === 'undefined') return null;
   try {
     const stream = new DecompressionStream('deflate-raw');
@@ -159,10 +152,7 @@ const TABLE_TAG = '$t';
 
 function compactTables(value: unknown): unknown {
   if (Array.isArray(value)) {
-    if (
-      value.length >= 2 &&
-      value.every((entry) => isPlainObject(entry))
-    ) {
+    if (value.length >= 2 && value.every((entry) => isPlainObject(entry))) {
       const first = value[0];
       if (isPlainObject(first)) {
         const cols = Object.keys(first).sort();
@@ -284,9 +274,7 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
     };
   }
   const schemaFormat: SchemaFormat =
-    value.schemaFormat === SchemaFormat.WellTaut
-      ? SchemaFormat.WellTaut
-      : SchemaFormat.JsonSchema;
+    value.schemaFormat === SchemaFormat.WellTaut ? SchemaFormat.WellTaut : SchemaFormat.JsonSchema;
 
   if (value.mode === ShareMode.Inputs) {
     if (!isPlainObject(value.data)) {
@@ -436,8 +424,7 @@ export async function decodeShareHash(hash: string): Promise<ShareDecodeResult> 
       return {
         ok: false,
         reason: 'oversized',
-        message:
-          'Share link could not be decompressed or exceeds the decompressed size ceiling (128 KiB).',
+        message: 'Share link could not be decompressed or exceeds the decompressed size ceiling (128 KiB).',
       };
     }
   } else if (bytes.byteLength > SHARE_MAX_DECOMPRESSED_BYTES) {

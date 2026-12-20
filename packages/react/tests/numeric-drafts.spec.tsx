@@ -287,8 +287,7 @@ describe('numeric drafts', () => {
     const input = screen.getByLabelText('First') as HTMLInputElement;
     expect(input.value).toBe('42');
 
-    const setRawNumericDraft = (el: HTMLInputElement, raw: string) =>
-      fireEvent.input(el, { target: { value: raw } });
+    const setRawNumericDraft = (el: HTMLInputElement, raw: string) => fireEvent.input(el, { target: { value: raw } });
 
     // Type non-finite draft (stored locally, engine still holds 42)
     setRawNumericDraft(input, '1e309');

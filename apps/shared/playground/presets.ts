@@ -1,10 +1,4 @@
-import {
-  CommandOrigin,
-  CommandType,
-  HiddenValueBehavior,
-  PrecisionMode,
-  type ActionCommand,
-} from '@welltaut/core';
+import { CommandOrigin, CommandType, HiddenValueBehavior, PrecisionMode, type ActionCommand } from '@welltaut/core';
 
 import {
   JSON_SCHEMA_DRAFT_2020_12,
@@ -158,8 +152,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
   {
     id: PresetId.ConditionalVisibility,
     name: 'Conditional Visibility',
-    description:
-      'Compare HiddenValueBehavior omit, preserve, and reset side-by-side when toggling visibility.',
+    description: 'Compare HiddenValueBehavior omit, preserve, and reset side-by-side when toggling visibility.',
     schemaFormat: SchemaFormat.JsonSchema,
     schema: {
       $schema: JSON_SCHEMA_DRAFT_2020_12,

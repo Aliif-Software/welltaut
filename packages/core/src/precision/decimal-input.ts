@@ -3,19 +3,14 @@ import { WtProtocolError } from '../core/errors';
 import { PrecisionMode, type EngineValue, type WtField, type WtSchema } from '../core/model';
 import { DecimalArithmetic, DecimalError, type DecimalOptions } from './big-decimal';
 
-export function isDecimalInput(
-  field: WtField | undefined,
-  defaultPrecision?: PrecisionMode,
-): boolean {
+export function isDecimalInput(field: WtField | undefined, defaultPrecision?: PrecisionMode): boolean {
   return (
     field !== undefined &&
     field.rule === undefined &&
     field.collection === undefined &&
     field.group !== true &&
     (field.precision === PrecisionMode.Decimal ||
-      (field.precision === undefined &&
-        field.numericInput === true &&
-        defaultPrecision === PrecisionMode.Decimal))
+      (field.precision === undefined && field.numericInput === true && defaultPrecision === PrecisionMode.Decimal))
   );
 }
 
@@ -44,14 +39,9 @@ export function normalizeDecimalDefaults(
 ): void {
   for (const field of Object.values(schema)) {
     if (isDecimalInput(field, defaultPrecision) && field.value !== undefined) {
-      field.value = normalizeDecimalInput(
-        field.value,
-        arithmetic,
-        ErrorCode.CompileInvalidMetadata,
-      );
+      field.value = normalizeDecimalInput(field.value, arithmetic, ErrorCode.CompileInvalidMetadata);
     }
-    if (field.collection)
-      normalizeDecimalDefaults(field.collection.itemSchema, defaultPrecision, arithmetic);
+    if (field.collection) normalizeDecimalDefaults(field.collection.itemSchema, defaultPrecision, arithmetic);
   }
 }
 

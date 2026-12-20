@@ -1,18 +1,5 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  inject,
-  input,
-  output,
-  signal,
-} from '@angular/core';
-import {
-  toStructuredData,
-  type ActionCommand,
-  type ValidationIssue,
-  type ValidationQuery,
-} from '@welltaut/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { toStructuredData, type ActionCommand, type ValidationIssue, type ValidationQuery } from '@welltaut/core';
 import type { CompiledJsonSchema, JsonSchemaIssue } from '@welltaut/json-schema';
 
 import { formatValidationIssueMessage } from '../../../../../shared/issue-focus';
@@ -29,9 +16,7 @@ import { SelectMenuComponent } from './select-menu.component';
   template: `
     <div class="space-y-4">
       @if (stressTest(); as st) {
-        <div
-          class="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-page px-3 py-2"
-        >
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-page px-3 py-2">
           <div class="text-xs">
             <span class="font-semibold text-foreground">Bounded NFA Stress Test</span>
             <span class="ml-2 font-mono text-xs text-muted">{{ st.pattern }}</span>
@@ -48,10 +33,7 @@ import { SelectMenuComponent } from './select-menu.component';
       }
 
       <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <section
-          data-testid="json-schema-check-panel"
-          class="rounded border border-line bg-surface p-3 space-y-2"
-        >
+        <section data-testid="json-schema-check-panel" class="rounded border border-line bg-surface p-3 space-y-2">
           <div class="flex items-center justify-between gap-2">
             <div>
               <h3 class="text-xs font-semibold text-foreground">1. JSON Schema check()</h3>
@@ -102,10 +84,7 @@ import { SelectMenuComponent } from './select-menu.component';
           }
         </section>
 
-        <section
-          data-testid="wt-validation-panel"
-          class="rounded border border-line bg-surface p-3 space-y-2"
-        >
+        <section data-testid="wt-validation-panel" class="rounded border border-line bg-surface p-3 space-y-2">
           <div class="flex items-center justify-between gap-2">
             <div>
               <h3 class="text-xs font-semibold text-foreground">2. Engine WtValidation</h3>
@@ -157,9 +136,7 @@ import { SelectMenuComponent } from './select-menu.component';
                       <span class="text-muted">{{ issue.kind }}</span>
                     </div>
                     @if (getCausePaths(issue).length > 0) {
-                      <div class="mt-0.5 font-mono text-danger">
-                        cause: {{ getCausePaths(issue).join(', ') }}
-                      </div>
+                      <div class="mt-0.5 font-mono text-danger">cause: {{ getCausePaths(issue).join(', ') }}</div>
                     }
                     <div class="text-danger">{{ formatIssue(issue) }}</div>
                   </button>
@@ -211,24 +188,22 @@ export class ValidationPanelComponent {
     ...this.objectScopes().map((scope) => ({ value: scope, label: scope })),
   ]);
 
-  readonly jsonCheck = computed<{ issues: readonly JsonSchemaIssue[]; error: string | null }>(
-    () => {
-      this.engineService.version();
-      const compiled = this.compiledSchema();
-      if (!compiled) return { issues: [], error: null };
-      try {
-        const candidate = this.engineService.engine.isCompiled()
-          ? toStructuredData(this.engineService.engine, { includeComputed: false })
-          : this.dataForCheck();
-        return { issues: compiled.check(candidate), error: null };
-      } catch (error) {
-        return {
-          issues: [],
-          error: error instanceof Error ? error.message : 'Unable to evaluate JSON Schema check().',
-        };
-      }
-    },
-  );
+  readonly jsonCheck = computed<{ issues: readonly JsonSchemaIssue[]; error: string | null }>(() => {
+    this.engineService.version();
+    const compiled = this.compiledSchema();
+    if (!compiled) return { issues: [], error: null };
+    try {
+      const candidate = this.engineService.engine.isCompiled()
+        ? toStructuredData(this.engineService.engine, { includeComputed: false })
+        : this.dataForCheck();
+      return { issues: compiled.check(candidate), error: null };
+    } catch (error) {
+      return {
+        issues: [],
+        error: error instanceof Error ? error.message : 'Unable to evaluate JSON Schema check().',
+      };
+    }
+  });
 
   readonly engineValidation = computed<{
     issues: readonly ValidationIssue[];
@@ -237,8 +212,7 @@ export class ValidationPanelComponent {
     this.engineService.version();
     if (!this.engineService.engine.isCompiled()) return { issues: [], ready: false };
     const scope = this.selectedScope();
-    const query: ValidationQuery =
-      scope === 'all' ? {} : { scopes: [{ kind: 'object', path: scope }] };
+    const query: ValidationQuery = scope === 'all' ? {} : { scopes: [{ kind: 'object', path: scope }] };
     try {
       const status = this.engineService.validation.getValidationStatus(query);
       return { issues: status.issues, ready: status.ready };

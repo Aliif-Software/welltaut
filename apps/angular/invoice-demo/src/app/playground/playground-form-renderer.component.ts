@@ -91,9 +91,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
             </div>
 
             @if (getRows(entry.path).length === 0) {
-              <p
-                class="rounded border border-dashed border-line bg-surface px-3 py-4 text-center text-xs text-muted"
-              >
+              <p class="rounded border border-dashed border-line bg-surface px-3 py-4 text-center text-xs text-muted">
                 No items. Click Add row to insert one.
               </p>
             } @else {
@@ -138,17 +136,11 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                     </div>
 
                     <div class="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-                      @for (
-                        itemEntry of getItemEntries(entry.node, entry.path, row.key);
-                        track itemEntry.path
-                      ) {
+                      @for (itemEntry of getItemEntries(entry.node, entry.path, row.key); track itemEntry.path) {
                         @if (isVisible(itemEntry.path)) {
                           <div class="min-w-0 space-y-1">
                             <div class="flex items-center justify-between gap-2">
-                              <label
-                                [attr.for]="'pg-' + itemEntry.path"
-                                class="text-xs font-medium text-foreground"
-                              >
+                              <label [attr.for]="'pg-' + itemEntry.path" class="text-xs font-medium text-foreground">
                                 {{ itemEntry.label }}
                                 @if (itemEntry.required && !itemEntry.isComputed) {
                                   <span class="text-danger">*</span>
@@ -159,13 +151,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                                 (click)="inspectPath.emit(itemEntry.path)"
                                 class="cursor-pointer rounded border border-line bg-page px-1.5 py-0.5 text-xs font-mono text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
                               >
-                                {{
-                                  itemEntry.isComputed
-                                    ? 'rule'
-                                    : itemEntry.isDecimal
-                                      ? 'decimal'
-                                      : 'field'
-                                }}
+                                {{ itemEntry.isComputed ? 'rule' : itemEntry.isDecimal ? 'decimal' : 'field' }}
                               </button>
                             </div>
                             @if (itemEntry.isComputed) {
@@ -335,21 +321,13 @@ export class PlaygroundFormRendererComponent {
     return this.engineService.engine.getPresentationRows(collectionPath);
   }
 
-  getItemEntries(
-    collectionSchema: JsonObjectSchema,
-    collectionPath: string,
-    rowKey: string,
-  ): readonly SchemaEntry[] {
+  getItemEntries(collectionSchema: JsonObjectSchema, collectionPath: string, rowKey: string): readonly SchemaEntry[] {
     const itemSchema = collectionSchema.items;
     if (!itemSchema?.properties) return [];
     const requiredSet = new Set(itemSchema.required ?? []);
     const result: SchemaEntry[] = [];
     for (const [fieldKey, fieldNode] of Object.entries(itemSchema.properties)) {
-      const path = this.engineService.engine.resolveCollectionPath(
-        collectionPath,
-        rowKey,
-        fieldKey,
-      );
+      const path = this.engineService.engine.resolveCollectionPath(collectionPath, rowKey, fieldKey);
       if (!path) continue;
       result.push({
         key: fieldKey,
@@ -363,9 +341,7 @@ export class PlaygroundFormRendererComponent {
         isComputed: isComputedNode(fieldNode),
         isDecimal: isDecimalNode(fieldNode),
         primaryType: getPrimaryType(fieldNode.type),
-        enumOptions: (fieldNode.enum ?? []).filter(
-          (v): v is string | number | boolean => v !== null,
-        ),
+        enumOptions: (fieldNode.enum ?? []).filter((v): v is string | number | boolean => v !== null),
       });
     }
     return result;

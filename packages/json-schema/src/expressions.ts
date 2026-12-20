@@ -21,11 +21,7 @@ import { use, type Node, type Use } from './graph';
 import { child, fail, root, type Site } from './issue';
 
 const { Rule, Validations, Visibility } = FieldMetadataKey;
-const names = new Set<string>([
-  ValidationRuleName.Required,
-  ValidationRuleName.RequiredTrue,
-  ValidationRuleName.Email,
-]);
+const names = new Set<string>([ValidationRuleName.Required, ValidationRuleName.RequiredTrue, ValidationRuleName.Email]);
 const predicates = new Set<string>([
   FunctionName.Any,
   FunctionName.All,
@@ -33,12 +29,7 @@ const predicates = new Set<string>([
   FunctionName.IsNull,
   FunctionName.Match,
 ]);
-const iterators = new Set<string>([
-  FunctionName.Any,
-  FunctionName.All,
-  FunctionName.SumIf,
-  FunctionName.CountIf,
-]);
+const iterators = new Set<string>([FunctionName.Any, FunctionName.All, FunctionName.SumIf, FunctionName.CountIf]);
 
 interface Expression {
   source: string;
@@ -101,15 +92,9 @@ function calls(node: ASTNode, site: Site, registry: FunctionRegistry, bound = fa
       ) {
         const result = checkPattern(pattern.value);
         if (!result.ok)
-          fail(
-            result.reason === 'syntax' || result.reason === 'unsupported' ? 'expression' : 'limit',
-            Rule,
-            site,
-          );
+          fail(result.reason === 'syntax' || result.reason === 'unsupported' ? 'expression' : 'limit', Rule, site);
       }
-      node.args.forEach((arg, i) =>
-        calls(arg, site, registry, bound || (i > 0 && iterators.has(node.callee))),
-      );
+      node.args.forEach((arg, i) => calls(arg, site, registry, bound || (i > 0 && iterators.has(node.callee))));
       break;
     }
     case AstNodeType.UnaryExpression:
@@ -206,12 +191,9 @@ function predicate(
       const trailing = /^(.+)\[\d+\]$/.exec(name);
       const target = trailing?.[1] ?? name;
       const resolved = resolveFieldKey(target, path, paths);
-      const field =
-        paths.get(resolved)?.node ??
-        (allowValue && target === FieldMetadataKey.Value ? self : undefined);
+      const field = paths.get(resolved)?.node ?? (allowValue && target === FieldMetadataKey.Value ? self : undefined);
       if (!field) return false;
-      if (trailing)
-        return field.kind === 'array' && !!field.item && use(field.item).node.kind === 'boolean';
+      if (trailing) return field.kind === 'array' && !!field.item && use(field.item).node.kind === 'boolean';
       return field.kind === 'boolean';
     }
   }
@@ -225,8 +207,7 @@ export function analyze(schema: WtSchema, paths: ReadonlyMap<string, Use>) {
     const prior = parsed.get(source);
     if (prior) return prior;
     const ast = parser.parse(source);
-    if (!ast.ok)
-      fail(ast.error.code === ErrorCode.ParseMaxDepthExceeded ? 'limit' : 'expression', Rule, site);
+    if (!ast.ok) fail(ast.error.code === ErrorCode.ParseMaxDepthExceeded ? 'limit' : 'expression', Rule, site);
     calls(ast.node, site, registry);
     parsed.set(source, ast.node);
     return ast.node;
@@ -235,10 +216,7 @@ export function analyze(schema: WtSchema, paths: ReadonlyMap<string, Use>) {
     if (!node.field) continue;
     for (const entry of expressions(node.field, site)) {
       const ast = parse(entry);
-      if (
-        (entry.validation || entry.visibility) &&
-        !predicate(ast, path, paths, node, !!entry.validation)
-      )
+      if ((entry.validation || entry.visibility) && !predicate(ast, path, paths, node, !!entry.validation))
         fail('expression', Rule, entry.site);
     }
   }
@@ -268,8 +246,7 @@ export function analyze(schema: WtSchema, paths: ReadonlyMap<string, Use>) {
     if (problem.message.startsWith('Visibility')) return entry.visibility;
     if (problem.message.startsWith('Validation'))
       return (
-        entry.validation &&
-        extractDependencies(parse(entry)).some((dep) => problem.message.endsWith('"' + dep + '"'))
+        entry.validation && extractDependencies(parse(entry)).some((dep) => problem.message.endsWith('"' + dep + '"'))
       );
     if (problem.message.startsWith('Rule')) return !entry.validation && !entry.visibility;
     if (problem.code === SchemaLintCode.UndefinedDependency) {

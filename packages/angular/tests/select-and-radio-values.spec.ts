@@ -49,18 +49,12 @@ describe('select and radio values', () => {
     const numEncoded = encodeOptionDomValue(1, tierOptions);
     expect(strEncoded).not.toBe(numEncoded);
 
-    const selectControl = runInInjectionContext(
-      scopeA.injector,
-      () => new WtSelectControlComponent(),
-    );
+    const selectControl = runInInjectionContext(scopeA.injector, () => new WtSelectControlComponent());
     bindInput(selectControl, 'field', signal(schema.fields['tier']));
     expect(selectControl.encodeOptionValue('1')).toBe(strEncoded);
     expect(selectControl.encodeOptionValue(1)).toBe(numEncoded);
 
-    const radioControl = runInInjectionContext(
-      scopeA.injector,
-      () => new WtRadioControlComponent(),
-    );
+    const radioControl = runInInjectionContext(scopeA.injector, () => new WtRadioControlComponent());
     bindInput(radioControl, 'field', signal(schema.fields['active']));
     expect(radioControl.encodeOptionValue(true)).toBe('true');
 
@@ -74,9 +68,7 @@ describe('select and radio values', () => {
     expect(scopeA.engineService.getValue('active')).toBe(false);
 
     // Distinct fieldIdPrefix ensures separate radio input names across sibling hosts
-    expect(scopeA.formService.getField('active')?.().name()).not.toBe(
-      scopeB.formService.getField('active')?.().name(),
-    );
+    expect(scopeA.formService.getField('active')?.().name()).not.toBe(scopeB.formService.getField('active')?.().name());
   });
 
   it('preserves null and avoids double-encoding colliding select/radio options on unrelated edits', () => {

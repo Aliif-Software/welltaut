@@ -9,8 +9,7 @@ export function DocsPanel() {
   const page = docsPages.find((item) => item.slug === (pageSlug ?? 'overview')) ?? defaultPage;
   const pageIndex = docsPages.findIndex((item) => item.slug === page.slug);
   const previousPage = pageIndex > 0 ? docsPages[pageIndex - 1] : undefined;
-  const nextPage =
-    pageIndex >= 0 && pageIndex < docsPages.length - 1 ? docsPages[pageIndex + 1] : undefined;
+  const nextPage = pageIndex >= 0 && pageIndex < docsPages.length - 1 ? docsPages[pageIndex + 1] : undefined;
   const groups = docsGroups.map((name) => ({
     name,
     pages: docsPages.filter((item) => item.group === name),
@@ -30,15 +29,11 @@ export function DocsPanel() {
   return (
     <div className="w-full pb-12">
       <details className="mb-6 rounded-lg border border-line bg-surface lg:hidden">
-        <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-foreground">
-          Documentation menu
-        </summary>
+        <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-foreground">Documentation menu</summary>
         <nav className="grid grid-cols-2 gap-4 border-t border-line p-4">
           {groups.map((group) => (
             <div key={group.name}>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                {group.name}
-              </p>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">{group.name}</p>
               <ul className="space-y-1">
                 {group.pages.map((item) => (
                   <li key={item.slug}>
@@ -62,9 +57,7 @@ export function DocsPanel() {
           <div className="sticky top-20">
             {groups.map((group) => (
               <div key={group.name} className="mb-6">
-                <p className="mb-2 px-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                  {group.name}
-                </p>
+                <p className="mb-2 px-2 text-xs font-semibold uppercase tracking-wide text-muted">{group.name}</p>
                 <ul className="space-y-1">
                   {group.pages.map((item) => (
                     <li key={item.slug}>
@@ -87,22 +80,14 @@ export function DocsPanel() {
         <article className="min-w-0 max-w-3xl">
           <header className="mb-8 border-b border-line pb-6">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted">{page.group}</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
-              {page.title}
-            </h1>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">{page.title}</h1>
             <p className="mt-2 text-sm text-muted">{page.summary}</p>
           </header>
 
           <div className="space-y-10">
             {page.sections.map((section) => (
-              <section
-                key={section.title}
-                id={sectionId(section.title)}
-                className="scroll-mt-20 space-y-3"
-              >
-                <h2 className="text-lg font-semibold tracking-tight text-foreground">
-                  {section.title}
-                </h2>
+              <section key={section.title} id={sectionId(section.title)} className="scroll-mt-20 space-y-3">
+                <h2 className="text-lg font-semibold tracking-tight text-foreground">{section.title}</h2>
 
                 {section.paragraphs?.map((paragraph) => (
                   <p key={paragraph} className="text-sm leading-relaxed text-dim">
@@ -169,9 +154,7 @@ export function DocsPanel() {
                               {link.label} <span aria-hidden="true">↗</span>
                             </span>
                             {link.description ? (
-                              <span className="mt-1 block text-xs text-muted">
-                                {link.description}
-                              </span>
+                              <span className="mt-1 block text-xs text-muted">{link.description}</span>
                             ) : null}
                           </a>
                         ) : (
@@ -184,9 +167,7 @@ export function DocsPanel() {
                               {link.label} <span aria-hidden="true">→</span>
                             </span>
                             {link.description ? (
-                              <span className="mt-1 block text-xs text-muted">
-                                {link.description}
-                              </span>
+                              <span className="mt-1 block text-xs text-muted">{link.description}</span>
                             ) : null}
                           </Link>
                         )}
@@ -206,9 +187,7 @@ export function DocsPanel() {
                 className="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover w-1/2"
               >
                 <span className="text-xs text-muted">Previous</span>
-                <span className="mt-1 block text-sm font-medium text-foreground">
-                  ← {previousPage.title}
-                </span>
+                <span className="mt-1 block text-sm font-medium text-foreground">← {previousPage.title}</span>
               </Link>
             ) : (
               <span className="w-1/2" />
@@ -220,9 +199,7 @@ export function DocsPanel() {
                 className="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover w-1/2 text-right"
               >
                 <span className="text-xs text-muted">Next</span>
-                <span className="mt-1 block text-sm font-medium text-foreground">
-                  {nextPage.title} →
-                </span>
+                <span className="mt-1 block text-sm font-medium text-foreground">{nextPage.title} →</span>
               </Link>
             ) : null}
           </nav>
@@ -230,9 +207,7 @@ export function DocsPanel() {
 
         <aside className="hidden xl:block">
           <div className="sticky top-20 border-l border-line pl-4">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
-              On this page
-            </p>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">On this page</p>
             <ul className="space-y-2">
               {page.sections.map((section) => (
                 <li key={section.title}>

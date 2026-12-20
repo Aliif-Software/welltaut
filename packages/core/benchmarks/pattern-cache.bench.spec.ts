@@ -7,10 +7,8 @@ import { PatternCache } from '../src/core/pattern-cache';
 import { PatternLimit as limit, PatternReason, WordBytes } from '../src/core/pattern-limits';
 import { record } from './pattern-work';
 
-const source = (i: number, invalid = false) =>
-  'key' + String(i).padStart(4, '0') + (invalid ? '[' : '');
-const set = (payload: string, path = 'p') =>
-  ({ type: CommandType.SetValue, path, payload }) as const;
+const source = (i: number, invalid = false) => 'key' + String(i).padStart(4, '0') + (invalid ? '[' : '');
+const set = (payload: string, path = 'p') => ({ type: CommandType.SetValue, path, payload }) as const;
 const timeout = 60000;
 
 interface Storage {
@@ -110,10 +108,7 @@ describe('instance pattern cache under pressure', () => {
                   engine.explain('result');
                   engine.batch((inner) => {
                     inner(set('['));
-                    assert.equal(
-                      engine.explain('result').error?.patternProblem,
-                      PatternReason.Syntax,
-                    );
+                    assert.equal(engine.explain('result').error?.patternProblem, PatternReason.Syntax);
                   });
                   assert(cache.get(oldest));
                   throw cancel;

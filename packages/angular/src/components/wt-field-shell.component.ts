@@ -1,12 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  OnChanges,
-  OnDestroy,
-  OnInit,
-  computed,
-  input,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnChanges, OnDestroy, OnInit, computed, input } from '@angular/core';
 
 import { WtFieldType } from '../constants';
 import { NgWtField } from '../schema-transform';
@@ -17,8 +9,8 @@ import { tryInjectOptional } from '../try-inject';
 /**
  * Shared layout shell for WellTaut form fields.
  *
- * Centralizes label rendering, required indicators, level-based typography, hints, and validation
- * error alerts so control renderers only focus on the form input itself.
+ * Centralizes label rendering, required indicators, level-based typography, hints, and validation error alerts so
+ * control renderers only focus on the form input itself.
  */
 @Component({
   selector: 'wt-field-shell',
@@ -106,25 +98,15 @@ export class WtFieldShellComponent implements OnInit, OnChanges, OnDestroy {
   );
 
   readonly showHeaderLabel = computed(
-    () =>
-      Boolean(this.resolvedLabel()) &&
-      !this.hideLabel() &&
-      this.field().type !== WtFieldType.Checkbox,
+    () => Boolean(this.resolvedLabel()) && !this.hideLabel() && this.field().type !== WtFieldType.Checkbox,
   );
 
   readonly hasLabelableControl = computed(() => {
     const f = this.field();
-    return (
-      f.type !== WtFieldType.Radio &&
-      f.type !== WtFieldType.Computed &&
-      !f.rule &&
-      !this.isComputed()
-    );
+    return f.type !== WtFieldType.Radio && f.type !== WtFieldType.Computed && !f.rule && !this.isComputed();
   });
 
   readonly showHint = computed(() => Boolean(this.resolvedHint()) && !this.hideLabel());
 
-  readonly labelClass = computed(() =>
-    this.level() > 0 ? 'wt-field-label-nested' : 'wt-field-label',
-  );
+  readonly labelClass = computed(() => (this.level() > 0 ? 'wt-field-label-nested' : 'wt-field-label'));
 }

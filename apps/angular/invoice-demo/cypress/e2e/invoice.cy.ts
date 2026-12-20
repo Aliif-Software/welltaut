@@ -1,9 +1,8 @@
 /**
  * Invoice Demo: E2E Tests
  *
- * Runs against a live dev server at http://localhost:4200. Selectors use semantic
- * [data-wt-field] and [data-wt-action] attributes on published library controls alongside
- * demo-shell [data-cy] controls.
+ * Runs against a live dev server at http://localhost:4200. Selectors use semantic [data-wt-field] and [data-wt-action]
+ * attributes on published library controls alongside demo-shell [data-cy] controls.
  */
 function clearInitialItems(): void {
   cy.get('[data-wt-action="clear-items"]').click();
@@ -64,7 +63,9 @@ describe('Invoice Demo', () => {
       cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".quantity"]').clear().type('1');
       cy.get('wt-collection tbody tr').first().find('[data-wt-field$=".unitPrice"]').clear().type('100').blur();
 
-      cy.contains('span.text-dim', /^Tax(?: \(.*\))?$/).siblings().should('contain', '8.00');
+      cy.contains('span.text-dim', /^Tax(?: \(.*\))?$/)
+        .siblings()
+        .should('contain', '8.00');
     });
 
     it('hides the discount section when subtotal is <= 1000 and shows it when subtotal exceeds 1000', () => {

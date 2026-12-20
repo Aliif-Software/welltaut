@@ -54,10 +54,7 @@ export {
 
 const FORBIDDEN_PROTO_KEY = '__proto__';
 
-export function rejectDiagnostic(
-  { error, message, reason, path, offset }: SchemaDiagnostic,
-  operation: string,
-): never {
+export function rejectDiagnostic({ error, message, reason, path, offset }: SchemaDiagnostic, operation: string): never {
   throw new WtProtocolError(
     error,
     `${error}: ${message}`,
@@ -118,20 +115,13 @@ export function validateCommand(
 
   const commandType = command['type'];
   if (typeof commandType !== 'string' || !VALID_COMMAND_TYPES.has(commandType)) {
-    throw new WtProtocolError(
-      ErrorCode.InvalidCommand,
-      `Unknown command type: ${String(commandType)}`,
-    );
+    throw new WtProtocolError(ErrorCode.InvalidCommand, `Unknown command type: ${String(commandType)}`);
   }
 
   const path = command['path'];
-  if (commandType === CommandType.MoveItem)
-    assertCollection(schema, path as string, 'moveItemByKey');
+  if (commandType === CommandType.MoveItem) assertCollection(schema, path as string, 'moveItemByKey');
   if (typeof path !== 'string' || path.trim().length === 0) {
-    throw new WtProtocolError(
-      ErrorCode.InvalidCommand,
-      `Command "${commandType}" requires a non-empty string path`,
-    );
+    throw new WtProtocolError(ErrorCode.InvalidCommand, `Command "${commandType}" requires a non-empty string path`);
   }
   if (hasForbiddenProtoSegment(path)) {
     throw new WtProtocolError(
@@ -142,10 +132,7 @@ export function validateCommand(
 
   const origin = command['origin'];
   if (origin !== undefined && (typeof origin !== 'string' || !VALID_COMMAND_ORIGINS.has(origin))) {
-    throw new WtProtocolError(
-      ErrorCode.InvalidCommand,
-      `Invalid command origin: ${String(origin)}`,
-    );
+    throw new WtProtocolError(ErrorCode.InvalidCommand, `Invalid command origin: ${String(origin)}`);
   }
 
   const typedCommand = command as unknown as ActionCommand;
@@ -186,10 +173,7 @@ export function validateCommand(
     }
     case CommandType.Delete: {
       if (!Object.hasOwn(schema, path)) {
-        throw new WtProtocolError(
-          ErrorCode.InvalidCommand,
-          `Cannot delete undeclared path "${path}".`,
-        );
+        throw new WtProtocolError(ErrorCode.InvalidCommand, `Cannot delete undeclared path "${path}".`);
       }
       const field = schema[path];
       if (field?.collection !== undefined) {
@@ -199,10 +183,7 @@ export function validateCommand(
         );
       }
       if (field?.group === true) {
-        throw new WtProtocolError(
-          ErrorCode.InvalidCommand,
-          `Cannot delete object group field "${path}" directly.`,
-        );
+        throw new WtProtocolError(ErrorCode.InvalidCommand, `Cannot delete object group field "${path}" directly.`);
       }
       if (field?.rule !== undefined) {
         throw new WtProtocolError(
@@ -223,10 +204,7 @@ export function validateCommand(
           );
         }
         const rawScope = payload['scope'];
-        if (
-          rawScope !== undefined &&
-          (typeof rawScope !== 'string' || !VALID_RESET_SCOPES.has(rawScope))
-        ) {
+        if (rawScope !== undefined && (typeof rawScope !== 'string' || !VALID_RESET_SCOPES.has(rawScope))) {
           throw new WtProtocolError(
             ErrorCode.InvalidCommand,
             `Invalid ${CommandType.Reset} scope: ${String(rawScope)}`,
@@ -237,31 +215,19 @@ export function validateCommand(
         }
         const mode = payload['mode'];
         if (mode !== undefined && (typeof mode !== 'string' || !VALID_RESET_MODES.has(mode))) {
-          throw new WtProtocolError(
-            ErrorCode.InvalidCommand,
-            `Invalid ${CommandType.Reset} mode: ${String(mode)}`,
-          );
+          throw new WtProtocolError(ErrorCode.InvalidCommand, `Invalid ${CommandType.Reset} mode: ${String(mode)}`);
         }
       }
       if (scope === ResetScope.Path) {
         if (!Object.hasOwn(schema, path)) {
-          throw new WtProtocolError(
-            ErrorCode.InvalidCommand,
-            `Cannot reset undeclared path "${path}".`,
-          );
+          throw new WtProtocolError(ErrorCode.InvalidCommand, `Cannot reset undeclared path "${path}".`);
         }
         const field = schema[path];
         if (field?.collection !== undefined) {
-          throw new WtProtocolError(
-            ErrorCode.InvalidCommand,
-            `Cannot reset collection field "${path}" directly.`,
-          );
+          throw new WtProtocolError(ErrorCode.InvalidCommand, `Cannot reset collection field "${path}" directly.`);
         }
         if (field?.group === true) {
-          throw new WtProtocolError(
-            ErrorCode.InvalidCommand,
-            `Cannot reset object group field "${path}" directly.`,
-          );
+          throw new WtProtocolError(ErrorCode.InvalidCommand, `Cannot reset object group field "${path}" directly.`);
         }
         if (field?.rule !== undefined) {
           throw new WtProtocolError(
@@ -307,10 +273,8 @@ export function validateCommand(
       const existingField = Object.hasOwn(schema, path) ? schema[path] : undefined;
       if (
         (existingField?.collection !== undefined || existingField?.group === true) &&
-        ((Object.hasOwn(payload, FieldMetadataKey.Value) &&
-          payload[FieldMetadataKey.Value] !== undefined) ||
-          (Object.hasOwn(payload, FieldMetadataKey.Rule) &&
-            payload[FieldMetadataKey.Rule] !== undefined))
+        ((Object.hasOwn(payload, FieldMetadataKey.Value) && payload[FieldMetadataKey.Value] !== undefined) ||
+          (Object.hasOwn(payload, FieldMetadataKey.Rule) && payload[FieldMetadataKey.Rule] !== undefined))
       ) {
         const kindLabel = existingField?.group === true ? 'Group' : 'Collection';
         throw new WtProtocolError(
@@ -318,12 +282,7 @@ export function validateCommand(
           `${kindLabel} field "${path}" cannot accept "${FieldMetadataKey.Value}" or "${FieldMetadataKey.Rule}" via ${CommandType.PatchMetadata}`,
         );
       }
-      const validationError = validatePatchMetadataCommand(
-        typedCommand,
-        parser,
-        positionBindings,
-        registry,
-      );
+      const validationError = validatePatchMetadataCommand(typedCommand, parser, positionBindings, registry);
       if (validationError) {
         throw new WtProtocolError(
           validationError.code,
@@ -396,10 +355,7 @@ export function validatePatchMetadataCommand(
         if (positionBindings && positionLevel(dep) !== undefined) continue;
         const error = scopedBindingError(dep, command.path);
         if (error !== undefined) {
-          throw new WtProtocolError(
-            ErrorCode.CompileUndefinedIdentifier,
-            `COMPILE_UNDEFINED_IDENTIFIER: ${error}`,
-          );
+          throw new WtProtocolError(ErrorCode.CompileUndefinedIdentifier, `COMPILE_UNDEFINED_IDENTIFIER: ${error}`);
         }
       }
     }
@@ -408,17 +364,11 @@ export function validatePatchMetadataCommand(
   const rawRule: unknown = payload.rule;
   if (rawRule !== undefined) {
     if (typeof rawRule !== 'string' || rawRule.trim() === '') {
-      return compileMetadataError(
-        command.path,
-        `Empty or non-string rule in PATCH_METADATA at path "${command.path}"`,
-      );
+      return compileMetadataError(command.path, `Empty or non-string rule in PATCH_METADATA at path "${command.path}"`);
     }
     const parseResult = parseRule(rawRule);
     if (!parseResult.ok) {
-      return compileMetadataError(
-        command.path,
-        `Invalid rule syntax: ${parseResult.error.message}`,
-      );
+      return compileMetadataError(command.path, `Invalid rule syntax: ${parseResult.error.message}`);
     }
   }
 
@@ -446,35 +396,22 @@ export function validatePatchMetadataCommand(
     }
     const parseResult = parseRule(visRule);
     if (!parseResult.ok) {
-      return compileMetadataError(
-        command.path,
-        `Invalid visibility rule syntax: ${parseResult.error.message}`,
-      );
+      return compileMetadataError(command.path, `Invalid visibility rule syntax: ${parseResult.error.message}`);
     }
   }
 
   const rawPrecision: unknown = payload.precision;
   if (rawPrecision !== undefined && isPrecisionMode(rawPrecision) === false) {
-    return compileMetadataError(
-      command.path,
-      `Invalid precision mode in PATCH_METADATA at path "${command.path}"`,
-    );
+    return compileMetadataError(command.path, `Invalid precision mode in PATCH_METADATA at path "${command.path}"`);
   }
 
   const rawValidations: unknown = payload.validations;
   if (rawValidations !== undefined) {
     if (!Array.isArray(rawValidations)) {
-      return compileMetadataError(
-        command.path,
-        `Invalid validations list in PATCH_METADATA at path "${command.path}"`,
-      );
+      return compileMetadataError(command.path, `Invalid validations list in PATCH_METADATA at path "${command.path}"`);
     }
     for (const entry of rawValidations) {
-      if (
-        isValidationRule(entry) === false ||
-        entry.rule.trim() === '' ||
-        parseRule(entry.rule).ok === false
-      ) {
+      if (isValidationRule(entry) === false || entry.rule.trim() === '' || parseRule(entry.rule).ok === false) {
         return compileMetadataError(
           command.path,
           `Invalid validation rule entry in PATCH_METADATA at path "${command.path}"`,
@@ -587,16 +524,10 @@ export function createReadOnlyBlackboardView(
       return node ? freezeClonedValueNode(cloneNode(node)) : undefined;
     },
     set: () => {
-      throw new WtProtocolError(
-        ErrorCode.ReadOnlyBlackboard,
-        'Blackboard is read-only through the public engine API',
-      );
+      throw new WtProtocolError(ErrorCode.ReadOnlyBlackboard, 'Blackboard is read-only through the public engine API');
     },
     delete: () => {
-      throw new WtProtocolError(
-        ErrorCode.ReadOnlyBlackboard,
-        'Blackboard is read-only through the public engine API',
-      );
+      throw new WtProtocolError(ErrorCode.ReadOnlyBlackboard, 'Blackboard is read-only through the public engine API');
     },
     snapshot: () => {
       const snapshot: Record<string, ValueNode> = {};

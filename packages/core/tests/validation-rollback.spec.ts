@@ -30,42 +30,39 @@ function pair() {
 }
 
 describe('rollback across validation owners', () => {
-  it.each([false, true])(
-    'publishes both validation counters before callbacks (reverse=%s)',
-    (reverse) => {
-      const { engine, a, b } = pair();
-      const bare = getAdapterSnapshot(engine);
-      const first = getAdapterSnapshot(engine, a);
-      const second = getAdapterSnapshot(engine, b);
-      const log: string[] = [];
-      const listen = (owner: WtValidation, label: string) => {
-        subscribeAdapter(
-          engine,
-          () => {
-            const left = getAdapterSnapshot(engine, a).validation - first.validation;
-            const right = getAdapterSnapshot(engine, b).validation - second.validation;
-            log.push(`${label} ${left} ${right}`);
-          },
-          owner,
-        );
-      };
-      if (reverse) listen(b, 'B');
-      listen(a, 'A');
-      if (!reverse) listen(b, 'B');
-      a.subscribeToValidations(() => log.push('results A'));
-      b.subscribeToValidations(() => log.push('results B'));
-      abort(engine, () => {
-        a.registerValidator('check', () => false);
-        b.registerValidator('check', () => false);
-      });
-      const adapters = ['A 1 1', 'B 1 1'];
-      expect(log).toEqual([...(reverse ? adapters.reverse() : adapters), 'results A', 'results B']);
-      expect(getAdapterSnapshot(engine)).toBe(bare);
-      expect(a.validateField('x').valid).toBe(false);
-      expect(b.validateField('x').valid).toBe(false);
-      engine.destroy();
-    },
-  );
+  it.each([false, true])('publishes both validation counters before callbacks (reverse=%s)', (reverse) => {
+    const { engine, a, b } = pair();
+    const bare = getAdapterSnapshot(engine);
+    const first = getAdapterSnapshot(engine, a);
+    const second = getAdapterSnapshot(engine, b);
+    const log: string[] = [];
+    const listen = (owner: WtValidation, label: string) => {
+      subscribeAdapter(
+        engine,
+        () => {
+          const left = getAdapterSnapshot(engine, a).validation - first.validation;
+          const right = getAdapterSnapshot(engine, b).validation - second.validation;
+          log.push(`${label} ${left} ${right}`);
+        },
+        owner,
+      );
+    };
+    if (reverse) listen(b, 'B');
+    listen(a, 'A');
+    if (!reverse) listen(b, 'B');
+    a.subscribeToValidations(() => log.push('results A'));
+    b.subscribeToValidations(() => log.push('results B'));
+    abort(engine, () => {
+      a.registerValidator('check', () => false);
+      b.registerValidator('check', () => false);
+    });
+    const adapters = ['A 1 1', 'B 1 1'];
+    expect(log).toEqual([...(reverse ? adapters.reverse() : adapters), 'results A', 'results B']);
+    expect(getAdapterSnapshot(engine)).toBe(bare);
+    expect(a.validateField('x').valid).toBe(false);
+    expect(b.validateField('x').valid).toBe(false);
+    engine.destroy();
+  });
 
   it.each(['draft', 'registration', 'request'])(
     'discards a staged %s before a queued write can commit it',

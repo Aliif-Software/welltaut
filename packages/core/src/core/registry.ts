@@ -39,16 +39,12 @@ export class FunctionRegistry implements IFunctionRegistry {
     if (this.frozen) {
       throw new WtProtocolError(
         ErrorCode.RegistryFrozen,
-        `Cannot register function "${def.name}": registry is frozen. ` +
-          'Registration must occur before compile().',
+        `Cannot register function "${def.name}": registry is frozen. ` + 'Registration must occur before compile().',
       );
     }
 
     if (this.definitions.has(def.name)) {
-      throw new WtProtocolError(
-        ErrorCode.DuplicateFunction,
-        `Function "${def.name}" is already registered`,
-      );
+      throw new WtProtocolError(ErrorCode.DuplicateFunction, `Function "${def.name}" is already registered`);
     }
 
     const frozenDef: FunctionDefinition = Object.freeze({
@@ -101,17 +97,13 @@ export class FunctionRegistry implements IFunctionRegistry {
   }
 }
 
-function normalizeFunctionResult(
-  result: EngineValue | EvalResult<EngineValue>,
-): EvalResult<EngineValue> {
+function normalizeFunctionResult(result: EngineValue | EvalResult<EngineValue>): EvalResult<EngineValue> {
   if (isEvalResult(result)) {
     return result;
   }
   return { ok: true, value: result };
 }
 
-function isEvalResult(
-  result: EngineValue | EvalResult<EngineValue>,
-): result is EvalResult<EngineValue> {
+function isEvalResult(result: EngineValue | EvalResult<EngineValue>): result is EvalResult<EngineValue> {
   return typeof result === 'object' && result !== null && !Array.isArray(result) && 'ok' in result;
 }

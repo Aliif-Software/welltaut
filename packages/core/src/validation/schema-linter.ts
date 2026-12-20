@@ -1,13 +1,7 @@
 import { AstNodeType, SchemaLintCode } from '../constants';
 import { isBuiltinEvaluator } from '../core/builtins';
 import { resolveFieldPrecision } from '../core/engine-precision';
-import {
-  FunctionName,
-  PrecisionMode,
-  type WtField,
-  type WtSchema,
-  type IFunctionRegistryView,
-} from '../core/model';
+import { FunctionName, PrecisionMode, type WtField, type WtSchema, type IFunctionRegistryView } from '../core/model';
 import { ROW_WILDCARD, normalizeToWildcard, wildcardMatcher } from '../core/path';
 import { FunctionRegistry } from '../core/registry';
 import { analyzeSchema } from '../core/schema-analyzer';
@@ -43,15 +37,14 @@ interface PrecisionField {
 }
 
 /**
- * Static analysis for WellTaut schemas (no engine compile required for basic checks). Detects empty
- * rules, unparseable expressions, missing dependencies, dependency cycles, unused fields, and calls
- * to functions declared with `pure: false`.
+ * Static analysis for WellTaut schemas (no engine compile required for basic checks). Detects empty rules, unparseable
+ * expressions, missing dependencies, dependency cycles, unused fields, and calls to functions declared with `pure:
+ * false`.
  */
 export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintResult {
   const issues: SchemaLintIssue[] = [];
   const parser = new Parser();
-  const registry: IFunctionRegistryView =
-    options?.registry ?? FunctionRegistry.createWithBuiltins();
+  const registry: IFunctionRegistryView = options?.registry ?? FunctionRegistry.createWithBuiltins();
   const { fields } = analyzeSchema(
     schema,
     parser,
@@ -63,12 +56,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
   const referenced = new Set<string>();
   const precisionFields = new Map<string, PrecisionField>();
   for (const [path, { field, rule, visibility, validations }] of fields) {
-    if (
-      field.value !== undefined &&
-      field.rule !== undefined &&
-      !field.collection &&
-      field.group !== true
-    ) {
+    if (field.value !== undefined && field.rule !== undefined && !field.collection && field.group !== true) {
       issues.push({
         severity: 'warning',
         code: SchemaLintCode.RedundantFieldValue,
@@ -76,10 +64,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
         message: `Field "${path}" defines both "value" and "rule". The rule overwrites the value at compile time.`,
       });
     }
-    precisionFields.set(
-      path,
-      rule ? { field, rule: rule.node, dependencies: rule.dependencies } : { field },
-    );
+    precisionFields.set(path, rule ? { field, rule: rule.node, dependencies: rule.dependencies } : { field });
     const inspect = (expression: typeof rule, label: string): void => {
       if (expression === undefined) return;
       lintImpureCalls(expression.node, path, label, registry, issues);
@@ -90,9 +75,7 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
     };
     inspect(rule, 'Rule');
     inspect(visibility, 'Visibility rule');
-    validations?.forEach((validation, index) =>
-      inspect(validation, `Validation rule #${index + 1}`),
-    );
+    validations?.forEach((validation, index) => inspect(validation, `Validation rule #${index + 1}`));
   }
 
   const decimalPaths = resolveDecimalLintPaths(precisionFields, options?.defaultPrecision);
@@ -151,11 +134,7 @@ const RATIONAL_PRESERVING_CALLS = new Set<string>([
   FunctionName.Power,
 ]);
 
-function hasImplicitDecimalDivision(
-  node: ASTNode,
-  registry: IFunctionRegistryView,
-  exactContext = false,
-): boolean {
+function hasImplicitDecimalDivision(node: ASTNode, registry: IFunctionRegistryView, exactContext = false): boolean {
   switch (node.type) {
     case AstNodeType.BinaryExpression: {
       const comparesExactly = ['==', '!=', '<', '<=', '>', '>='].includes(node.operator);
@@ -174,16 +153,11 @@ function hasImplicitDecimalDivision(
       if (
         exactContext === false &&
         node.callee === FunctionName.Power &&
-        (exponent?.type !== AstNodeType.Literal ||
-          typeof exponent.value !== 'number' ||
-          exponent.value < 0)
+        (exponent?.type !== AstNodeType.Literal || typeof exponent.value !== 'number' || exponent.value < 0)
       ) {
         return true;
       }
-      if (
-        node.callee === FunctionName.Sqrt ||
-        (exactContext === false && node.callee === FunctionName.Avg)
-      ) {
+      if (node.callee === FunctionName.Sqrt || (exactContext === false && node.callee === FunctionName.Avg)) {
         return true;
       }
       const exactArguments =
@@ -191,9 +165,7 @@ function hasImplicitDecimalDivision(
         node.callee === FunctionName.IsNull ||
         (exactContext && RATIONAL_PRESERVING_CALLS.has(node.callee));
       const explicitRounding =
-        node.callee === FunctionName.Round ||
-        node.callee === FunctionName.Floor ||
-        node.callee === FunctionName.Ceil;
+        node.callee === FunctionName.Round || node.callee === FunctionName.Floor || node.callee === FunctionName.Ceil;
       return node.args.some((arg, index) => {
         if (
           explicitRounding &&
@@ -205,11 +177,7 @@ function hasImplicitDecimalDivision(
         ) {
           return arg.args.some((operand) => hasImplicitDecimalDivision(operand, registry, true));
         }
-        return hasImplicitDecimalDivision(
-          arg,
-          registry,
-          exactArguments || (index === 0 && explicitRounding),
-        );
+        return hasImplicitDecimalDivision(arg, registry, exactArguments || (index === 0 && explicitRounding));
       });
     }
     case AstNodeType.UnaryExpression:

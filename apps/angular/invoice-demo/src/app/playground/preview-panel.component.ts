@@ -1,19 +1,5 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  inject,
-  input,
-  output,
-  signal,
-} from '@angular/core';
-import {
-  CommandOrigin,
-  CommandType,
-  type ActionCommand,
-  type EngineValue,
-  type ValidationIssue,
-} from '@welltaut/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { CommandOrigin, CommandType, type ActionCommand, type EngineValue, type ValidationIssue } from '@welltaut/core';
 
 import { PlaygroundEngineService } from './playground-engine.service';
 import { SelectMenuComponent } from './select-menu.component';
@@ -67,9 +53,7 @@ function parseCommandValue(raw: string): EngineValue {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-xs font-semibold text-foreground">Stage Preview (withPreview())</h3>
-          <p class="text-xs text-muted">
-            Buffer ActionCommand[] edits without mutating committed state.
-          </p>
+          <p class="text-xs text-muted">Buffer ActionCommand[] edits without mutating committed state.</p>
         </div>
         <div class="flex items-center gap-1.5">
           @if (sampleCommands().length > 0) {
@@ -191,33 +175,25 @@ function parseCommandValue(raw: string): EngineValue {
 
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div class="rounded border border-line bg-surface p-2 text-xs">
-              <div class="font-semibold text-dim mb-1">
-                Committed issues ({{ preview().committedIssues.length }})
-              </div>
+              <div class="font-semibold text-dim mb-1">Committed issues ({{ preview().committedIssues.length }})</div>
               @if (preview().committedIssues.length === 0) {
                 <span class="text-ok">Ready</span>
               } @else {
                 <ul class="space-y-1">
                   @for (issue of preview().committedIssues; track $index) {
-                    <li class="text-danger font-mono">
-                      {{ issue.path }}: {{ formatIssue(issue) }}
-                    </li>
+                    <li class="text-danger font-mono">{{ issue.path }}: {{ formatIssue(issue) }}</li>
                   }
                 </ul>
               }
             </div>
             <div class="rounded border border-line bg-surface p-2 text-xs">
-              <div class="font-semibold text-dim mb-1">
-                Projected issues ({{ preview().projectedIssues.length }})
-              </div>
+              <div class="font-semibold text-dim mb-1">Projected issues ({{ preview().projectedIssues.length }})</div>
               @if (preview().projectedIssues.length === 0) {
                 <span class="text-ok">Ready</span>
               } @else {
                 <ul class="space-y-1">
                   @for (issue of preview().projectedIssues; track $index) {
-                    <li class="text-danger font-mono">
-                      {{ issue.path }}: {{ formatIssue(issue) }}
-                    </li>
+                    <li class="text-danger font-mono">{{ issue.path }}: {{ formatIssue(issue) }}</li>
                   }
                 </ul>
               }
@@ -251,9 +227,7 @@ export class PreviewPanelComponent {
     return current && paths.includes(current) ? current : (paths[0] ?? '');
   });
 
-  readonly fieldPathOptions = computed(() =>
-    this.fieldPaths().map((path) => ({ value: path, label: path })),
-  );
+  readonly fieldPathOptions = computed(() => this.fieldPaths().map((path) => ({ value: path, label: path })));
 
   readonly preview = computed<PreviewSummary>(() => {
     this.engineService.version();
@@ -371,9 +345,7 @@ export class PreviewPanelComponent {
       this.stagedCommandsChange.emit([]);
       this.committed.emit();
     } catch (error) {
-      this.applyError.set(
-        error instanceof Error ? error.message : 'Failed to apply staged commands.',
-      );
+      this.applyError.set(error instanceof Error ? error.message : 'Failed to apply staged commands.');
     }
   }
 

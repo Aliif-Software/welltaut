@@ -11,17 +11,16 @@ export const DEFAULT_INVOICE_DATE = '2026-01-01';
 /**
  * Decimal scale (minor currency units / cents) enforced across invoice calculations.
  *
- * Monetary rounding policy: multiplicative monetary rules (`items[*].lineTotal`, `discountAmount`,
- * and `taxAmount`) round half-away-from-zero to 2 decimal places via `ROUND(..., 2)` under
- * `PrecisionMode.Decimal`. Additive totals (`subtotal`, `taxableAmount`, and `total`) sum or
- * subtract those rounded cent values directly so ledger outputs match formatted UI currency without
- * sub-cent drift.
+ * Monetary rounding policy: multiplicative monetary rules (`items[*].lineTotal`, `discountAmount`, and `taxAmount`)
+ * round half-away-from-zero to 2 decimal places via `ROUND(..., 2)` under `PrecisionMode.Decimal`. Additive totals
+ * (`subtotal`, `taxableAmount`, and `total`) sum or subtract those rounded cent values directly so ledger outputs match
+ * formatted UI currency without sub-cent drift.
  */
 export const INVOICE_CURRENCY_SCALE = 2;
 
 /**
- * Portable invoice authoring schema shared across the Angular demo, React demo, and Cloudflare
- * Workers Hono edge API so client and server execute identical AST and DAG rules.
+ * Portable invoice authoring schema shared across the Angular demo, React demo, and Cloudflare Workers Hono edge API so
+ * client and server execute identical AST and DAG rules.
  */
 export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE): AuthoringSchema {
   return {
@@ -198,9 +197,8 @@ export function normalizeInvoiceNumericInput(raw: string): string {
   const locale = globalThis.navigator?.language;
   if (cachedDecimalSeparator === undefined || cachedLocale !== locale) {
     cachedLocale = locale;
-    cachedDecimalSeparator = new Intl.NumberFormat(locale)
-      .formatToParts(1.1)
-      .find((part) => part.type === 'decimal')?.value ?? '.';
+    cachedDecimalSeparator =
+      new Intl.NumberFormat(locale).formatToParts(1.1).find((part) => part.type === 'decimal')?.value ?? '.';
   }
   return normalizeNumericText(raw, cachedDecimalSeparator);
 }

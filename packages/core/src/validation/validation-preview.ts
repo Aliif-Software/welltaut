@@ -65,8 +65,7 @@ class CommandSnapshot {
 
   copyData(value: unknown, depth: number): unknown {
     if (value === null || typeof value !== 'object') {
-      if (typeof value === 'symbol' || typeof value === 'function' || typeof value === 'bigint')
-        invalid();
+      if (typeof value === 'symbol' || typeof value === 'function' || typeof value === 'bigint') invalid();
       if (typeof value === 'string') this.text(value);
       return value;
     }
@@ -141,8 +140,7 @@ export function projectValidation<Result>(
   }
   function reader(path: string) {
     const { view } = active();
-    if (typeof path !== 'string')
-      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Expected a preview path.');
+    if (typeof path !== 'string') throw new WtProtocolError(ErrorCode.InvalidCommand, 'Expected a preview path.');
     return view;
   }
   const view = Object.freeze<ValidationPreviewView>({
@@ -176,11 +174,9 @@ export function previewValidator(
       path,
       get engine(): never {
         accessed = true;
-        throw new WtProtocolError(
-          ErrorCode.InvalidCommand,
-          'The engine is unavailable to a staged validator.',
-          { reason: 'stagedRead' },
-        );
+        throw new WtProtocolError(ErrorCode.InvalidCommand, 'The engine is unavailable to a staged validator.', {
+          reason: 'stagedRead',
+        });
       },
     });
     if (!observeThenable(answer) && !accessed) return answer === true ? 'valid' : 'failed';

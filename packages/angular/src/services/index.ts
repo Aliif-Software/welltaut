@@ -32,11 +32,7 @@ export type {
   WtSignalField,
   WtSignalForm,
 } from './wt-form.service';
-export {
-  WtFieldRegistryService,
-  WT_FIELD_RENDERERS,
-  provideWtFieldRenderers,
-} from './wt-field-registry.service';
+export { WtFieldRegistryService, WT_FIELD_RENDERERS, provideWtFieldRenderers } from './wt-field-registry.service';
 export type { WtFieldRendererMap } from './wt-field-registry.service';
 export { WT_TEXT_RESOLVER, provideWtTextResolver } from './wt-text-resolver';
 export type { WtTextResolver } from './wt-text-resolver';

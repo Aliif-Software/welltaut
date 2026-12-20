@@ -136,9 +136,9 @@ describe('engine lifecycle', () => {
 
     // Failed candidate init() must preserve exact live engine, patched rule, and resource
     shouldFailInit = true;
-    expect(() =>
-      service.compile(schemaV2, { engineOptions: { defaultPrecision: PrecisionMode.Decimal } }),
-    ).toThrow('init boom on candidate');
+    expect(() => service.compile(schemaV2, { engineOptions: { defaultPrecision: PrecisionMode.Decimal } })).toThrow(
+      'init boom on candidate',
+    );
     expect(service.getEngine()).toBe(prevEngine);
     expect(service.getValue('calc')).toBe(10);
     expect(compileListener).not.toHaveBeenCalled();
@@ -263,9 +263,7 @@ describe('engine lifecycle', () => {
     service.registerPlugin(factory);
     service.registerFunction(FunctionName.Sum, arity, () => 7);
     const schema = { total: { rule: 'SUM(3)' } };
-    expect(() => service.compile(schema)).toThrowError(
-      expect.objectContaining({ code: ErrorCode.DuplicateFunction }),
-    );
+    expect(() => service.compile(schema)).toThrowError(expect.objectContaining({ code: ErrorCode.DuplicateFunction }));
     expect(service.getEngine()).toBeNull();
     expect(factory).not.toHaveBeenCalled();
     const registry = new FunctionRegistry();
@@ -286,11 +284,7 @@ describe('engine lifecycle', () => {
     const custom = new WtEngineService();
     custom.registerFunction(FunctionName.Sum, { kind: ArityKind.Exact, count: 1 }, () => 1);
     expect(() =>
-      custom.registerFunction(
-        FunctionName.Sum,
-        { kind: ArityKind.Exact, count: 1 },
-        ([v]) => v ?? 0,
-      ),
+      custom.registerFunction(FunctionName.Sum, { kind: ArityKind.Exact, count: 1 }, ([v]) => v ?? 0),
     ).toThrowError(expect.objectContaining({ code: ErrorCode.DuplicateFunction }));
     custom.ngOnDestroy();
 
@@ -301,9 +295,9 @@ describe('engine lifecycle', () => {
       init: rawInit,
       onDestroy: rawDestroy,
     });
-    expect(() =>
-      engineService.compile({ a: { rule: 'b + 1' }, b: { rule: 'a + 1' } }),
-    ).toThrowError(expect.objectContaining({ code: ErrorCode.CompileCycleDetected }));
+    expect(() => engineService.compile({ a: { rule: 'b + 1' }, b: { rule: 'a + 1' } })).toThrowError(
+      expect.objectContaining({ code: ErrorCode.CompileCycleDetected }),
+    );
     expect(rawInit).not.toHaveBeenCalled();
     expect(rawDestroy).not.toHaveBeenCalled();
 
@@ -346,10 +340,7 @@ describe('engine lifecycle', () => {
 
     const regScope = createFormScope();
     const sharedRegistry = FunctionRegistry.createWithBuiltins();
-    regScope.engineService.compile(
-      { x: { value: 10 } },
-      { engineOptions: { registry: sharedRegistry, logger: {} } },
-    );
+    regScope.engineService.compile({ x: { value: 10 } }, { engineOptions: { registry: sharedRegistry, logger: {} } });
     expect(() =>
       regScope.engineService.compile(
         { x: { value: 10 } },

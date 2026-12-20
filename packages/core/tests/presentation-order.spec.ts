@@ -343,17 +343,13 @@ describe('presentation order', () => {
       expect(rows.map(({ index }) => engine.explain(`items[${index}].weighted`).value)).toEqual(
         total === 170 ? [10, 40, 120] : total === 120 ? [20, 60, 40] : [40, 40],
       );
-      expect(
-        rows.map(({ index }) => engine.getCollectionRowKey(`items[${index}].lines`, 2)),
-      ).toEqual(rows.map(({ key }) => 'L' + key));
-      expect(
-        rows.map(({ index }) => engine.explain(`items[${index}].lines[2].rank`).value),
-      ).toEqual(ranks);
+      expect(rows.map(({ index }) => engine.getCollectionRowKey(`items[${index}].lines`, 2))).toEqual(
+        rows.map(({ key }) => 'L' + key),
+      );
+      expect(rows.map(({ index }) => engine.explain(`items[${index}].lines[2].rank`).value)).toEqual(ranks);
       for (const name of ['note', 'lines[2].badge']) {
         expect(
-          rows
-            .filter(({ index }) => engine.isFieldVisible(`items[${index}].${name}`))
-            .map((row) => row.key),
+          rows.filter(({ index }) => engine.isFieldVisible(`items[${index}].${name}`)).map((row) => row.key),
         ).toEqual([keys[0]]);
       }
     }
@@ -364,9 +360,10 @@ describe('presentation order', () => {
     const draft = { text: '20.', message: 'Complete the price' };
     validation.setDraft('items[3].price', draft);
     expect(engine.preview([move('C', 0)]).orderChangedPaths).toEqual(['items']);
-    expect(
-      engine.withPreview([move('C', 0)], (view) => [display(view), view.explain('sum').value]),
-    ).toEqual([['C', 'A', 'B'], 120]);
+    expect(engine.withPreview([move('C', 0)], (view) => [display(view), view.explain('sum').value])).toEqual([
+      ['C', 'A', 'B'],
+      120,
+    ]);
     expect(() =>
       engine.batch((dispatch) => {
         dispatch(move('C', 0));

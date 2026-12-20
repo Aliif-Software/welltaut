@@ -4,39 +4,17 @@ import type { ASTNode } from '../parser/ast';
 import { Parser } from '../parser/parser';
 import { DecimalArithmetic } from '../precision/big-decimal';
 import { normalizeDecimalDefaults, isDecimalInput } from '../precision/decimal-input';
-import {
-  type AuthoringSchema,
-  type SchemaTransformOptions,
-  SchemaTransform,
-  isAuthoringSchema,
-} from '../schema';
+import { type AuthoringSchema, type SchemaTransformOptions, SchemaTransform, isAuthoringSchema } from '../schema';
 import { type CollectionLimits, assertRowCounts, assertRowIndex } from './collection-limits';
 import { CollectionRowRegistry } from './collection-runtime';
 import { ContainerPresence } from './container-presence';
 import type { EngineLimits, EngineOptions } from './engine-options';
 import { differsFromColumn } from './engine-precision';
-import {
-  type EngineStateBackup,
-  createEngineStateBackup,
-  restoreEngineStateBackup,
-} from './engine-state-io';
+import { type EngineStateBackup, createEngineStateBackup, restoreEngineStateBackup } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import { IndexedDependencies } from './indexed-dependencies';
-import {
-  type IFunctionRegistryView,
-  type CompileOptions,
-  WtSchema,
-  WtField,
-  PrecisionMode,
-} from './model';
-import {
-  type RowScope,
-  WildcardColumns,
-  columnKeys,
-  addColumnPath,
-  deleteColumnPath,
-  rowSegments,
-} from './path';
+import { type IFunctionRegistryView, type CompileOptions, WtSchema, WtField, PrecisionMode } from './model';
+import { type RowScope, WildcardColumns, columnKeys, addColumnPath, deleteColumnPath, rowSegments } from './path';
 import { PositionReaders } from './position-readers';
 import { RelativeBindingIndex } from './relative-binding-index';
 import { RowMap } from './row-index';
@@ -94,9 +72,7 @@ export class EngineSchema {
         return (typeof key === 'string' && added.has(key)) || Reflect.has(target, key);
       },
       get(target, key) {
-        return typeof key === 'string' && added.has(key)
-          ? added.get(key)
-          : Reflect.get(target, key);
+        return typeof key === 'string' && added.has(key) ? added.get(key) : Reflect.get(target, key);
       },
       getOwnPropertyDescriptor(target, key) {
         if (typeof key === 'string' && added.has(key)) {
@@ -108,15 +84,12 @@ export class EngineSchema {
       // If schema writes ever use defineProperty, trap it too so a staged key can't also
       // appear on the base object and be returned twice by ownKeys.
       set(target, key, value: WtField) {
-        if (typeof key !== 'string' || Object.hasOwn(target, key))
-          return Reflect.set(target, key, value);
+        if (typeof key !== 'string' || Object.hasOwn(target, key)) return Reflect.set(target, key, value);
         added.set(key, value);
         return true;
       },
       deleteProperty(target, key) {
-        return (
-          (typeof key === 'string' && added.delete(key)) || Reflect.deleteProperty(target, key)
-        );
+        return (typeof key === 'string' && added.delete(key)) || Reflect.deleteProperty(target, key);
       },
       ownKeys(target) {
         return [...Reflect.ownKeys(target), ...added.keys()];
@@ -141,10 +114,7 @@ export class EngineSchema {
     return this.hasCustomRegistry && extractCalledFunctions(node).length > 0;
   }
 
-  prepareSchema(
-    schemaInput: WtSchema | AuthoringSchema,
-    options?: CompileOptions & SchemaTransformOptions,
-  ) {
+  prepareSchema(schemaInput: WtSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions) {
     // Validate candidate schema before mutating prior engine state so failed compiles are atomic.
     let schema: WtSchema;
     let nextSchemaVersion: string | undefined;
@@ -190,19 +160,13 @@ export class EngineSchema {
       this.positionDeclarations.index(field, positionOrder);
     }
     // Backup restoration clones compiled fields and declarations independently.
-    this.shape.add(
-      field.path,
-      scope ? field.field : (this.schema[field.path] ?? field.field),
-      this.schema,
-      scope,
-    );
+    this.shape.add(field.path, scope ? field.field : (this.schema[field.path] ?? field.field), this.schema, scope);
     this.indexColumns(field, scope);
     this.indexed.materialize(field.path);
     this.indexed.add(field.dependencies, this.schema);
     const prefix = field.rowScope?.itemPrefix;
     if (!prefix) return;
-    if (field.ruleBindings)
-      this.relativeBindings.add(field.path, prefix, field.ruleBindings.names, this.schema);
+    if (field.ruleBindings) this.relativeBindings.add(field.path, prefix, field.ruleBindings.names, this.schema);
     if (field.visibilityBindings)
       this.relativeBindings.add(field.path, prefix, field.visibilityBindings.names, this.schema);
   }
@@ -211,8 +175,7 @@ export class EngineSchema {
     if (!field.path.includes('[')) return;
     for (const key of columnKeys(field.path, scope?.indices)) {
       addColumnPath(this.wildcardConcretePaths, key, field.path);
-      if (differsFromColumn(this.schema, key, field))
-        addColumnPath(this.divergent, key, field.path);
+      if (differsFromColumn(this.schema, key, field)) addColumnPath(this.divergent, key, field.path);
       else deleteColumnPath(this.divergent, key, field.path);
     }
   }
@@ -324,10 +287,7 @@ export class EngineSchema {
 
   assertCompiled(): void {
     if (!this.compiled) {
-      throw new WtProtocolError(
-        ErrorCode.EngineNotCompiled,
-        'Engine not compiled. Call compile() first.',
-      );
+      throw new WtProtocolError(ErrorCode.EngineNotCompiled, 'Engine not compiled. Call compile() first.');
     }
   }
 
@@ -344,15 +304,11 @@ export class EngineSchema {
 
   /** Whether writes to this input use canonical decimal strings. */
   isDecimalInput(path: string): boolean {
-    return (
-      Object.hasOwn(this.schema, path) && isDecimalInput(this.schema[path], this.defaultPrecision)
-    );
+    return Object.hasOwn(this.schema, path) && isDecimalInput(this.schema[path], this.defaultPrecision);
   }
 
   /** Reconstruct the structure matching the committed blackboard only on a mid-frame export. */
-  committedStructure(
-    frames: readonly TransactionFrameSavepoint[],
-  ): Pick<EngineSchema, 'schema' | 'rowRegistry'> {
+  committedStructure(frames: readonly TransactionFrameSavepoint[]): Pick<EngineSchema, 'schema' | 'rowRegistry'> {
     if (!frames.length) return this;
     const ops = frames.flatMap((frame) => frame.structuralUndoOps);
     if (!ops.length) return this;
@@ -412,8 +368,7 @@ export class EngineSchema {
 
   assertCompiledCollectionLimits(): void {
     for (const schemaKey of Object.keys(this.schema)) {
-      for (const { collectionPath, index } of rowSegments(schemaKey))
-        this.assertCollectionIndex(collectionPath, index);
+      for (const { collectionPath, index } of rowSegments(schemaKey)) this.assertCollectionIndex(collectionPath, index);
     }
     let totalRows = 0;
     for (const [collectionPath, rows] of this.rowRegistry.getTrackedCollections()) {

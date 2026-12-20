@@ -1,20 +1,13 @@
 import assert from 'node:assert/strict';
 import { appendFileSync } from 'node:fs';
 
-import {
-  InstructionWords,
-  Op,
-  PatternIssue,
-  PatternLimit,
-  PatternReason,
-} from '../src/core/pattern-limits';
+import { InstructionWords, Op, PatternIssue, PatternLimit, PatternReason } from '../src/core/pattern-limits';
 import { PatternMachine } from '../src/core/pattern-machine';
 import { planPattern } from '../src/core/pattern-parser';
 import { emitPattern } from '../src/core/pattern-program';
 
 export function record(data: object) {
-  if (process.env.WT_PATTERN_COUNTS)
-    appendFileSync(process.env.WT_PATTERN_COUNTS, JSON.stringify(data) + '\n');
+  if (process.env.WT_PATTERN_COUNTS) appendFileSync(process.env.WT_PATTERN_COUNTS, JSON.stringify(data) + '\n');
 }
 
 export function compile(source: string) {
@@ -48,10 +41,7 @@ export function observe(program: Uint16Array, subject: string) {
   const m = machine as unknown as Machine;
   const { charge, enqueue, inClass } = m;
   const states = Number(program[1]);
-  const workspace = [m.current, m.pending].reduce(
-    (sum, f) => sum + f.queue.byteLength + f.generation.byteLength,
-    0,
-  );
+  const workspace = [m.current, m.pending].reduce((sum, f) => sum + f.queue.byteLength + f.generation.byteLength, 0);
   const counts = {
     resets: 0,
     injections: 0,
@@ -101,12 +91,7 @@ export function observe(program: Uint16Array, subject: string) {
     };
     m.enqueue = (target, pc, generation) => {
       assert(!check);
-      edge =
-        counts.injections < counts.resets
-          ? 'injections'
-          : target === m.current
-            ? 'epsilon'
-            : 'consuming';
+      edge = counts.injections < counts.resets ? 'injections' : target === m.current ? 'epsilon' : 'consuming';
       const duplicate = target.generation[pc] === generation;
       const size = target.size;
       const before = m.remaining;

@@ -21,9 +21,7 @@ function readChangelog() {
     if (!unlisted.delete(filename)) {
       throw new Error(`Missing or repeated release file in CHANGELOG.md: ${filename}`);
     }
-    const markdown = readFileSync(new URL(filename, releaseDirectory), 'utf8')
-      .replaceAll('\r\n', '\n')
-      .trimEnd();
+    const markdown = readFileSync(new URL(filename, releaseDirectory), 'utf8').replaceAll('\r\n', '\n').trimEnd();
     const headingEnd = markdown.indexOf('\n');
     const heading = headingEnd < 0 ? markdown : markdown.slice(0, headingEnd);
     if (releaseHeading.exec(heading)?.[1] !== version) {

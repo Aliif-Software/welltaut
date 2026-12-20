@@ -98,9 +98,7 @@ describe('position bindings', () => {
           details: expect.objectContaining({ reason: 'positionScope' }),
         });
         expect(() => engine.compile(schema, options)).toThrowError(invalid);
-        expect(() => engine.dispatch(patch(path, field))).toThrowError(
-          positionError(path, dep, 'positionScope'),
-        );
+        expect(() => engine.dispatch(patch(path, field))).toThrowError(positionError(path, dep, 'positionScope'));
         expect(lintSchema(schema, options).issues).toContainEqual(
           expect.objectContaining({ code: SchemaLintCode.InvalidFieldMetadata }),
         );
@@ -133,12 +131,7 @@ describe('position bindings', () => {
     const last = key(engine, 'items', 2);
     evaluated.length = 0;
     engine.moveItemByKey('items', last, 1);
-    expect(evaluated.sort()).toEqual([
-      'items[1].first',
-      'items[1].rank',
-      'items[2].first',
-      'items[2].rank',
-    ]);
+    expect(evaluated.sort()).toEqual(['items[1].first', 'items[1].rank', 'items[2].first', 'items[2].rank']);
     evaluated.length = 0;
     engine.batch((dispatch) => {
       engine.moveItemByKey('items', last, 0);
@@ -196,11 +189,7 @@ describe('position bindings', () => {
       engine.moveItemByKey('items[1].children', key(engine, 'items[1].children', 1), 0);
       expect(rank()).toBe(1);
       expect(engine.isFieldVisible(prefix + 'badge')).toBe(true);
-      engine.moveItemByKey(
-        'items[1].children[1].lines',
-        key(engine, 'items[1].children[1].lines', 1),
-        0,
-      );
+      engine.moveItemByKey('items[1].children[1].lines', key(engine, 'items[1].children[1].lines', 1), 0);
       expect(rank()).toBe(0);
     });
     expect(engine.explain(prefix + 'slot').value).toBe(111);
@@ -211,10 +200,7 @@ describe('position bindings', () => {
 describe('incremental position declaration checks', () => {
   it('checks dormant template readers without waiting for child rows', () => {
     const engine = new WtEngine();
-    engine.compile(
-      { items: rows({ children: rows({ rank: { rule: '$parent.position' } }) }) },
-      options,
-    );
+    engine.compile({ items: rows({ children: rows({ rank: { rule: '$parent.position' } }) }) }, options);
     engine.appendItem('items');
     engine.dispatch(patch('items', { visibility: show('1 == 1') }));
     const before = engine.exportState();
@@ -266,9 +252,7 @@ describe('incremental position declaration checks', () => {
     expect(conflict).toThrowError(diagnostic);
     expect(conflict).toThrowError(diagnostic);
     engine.dispatch(patch(first, { visibility: undefined }));
-    expect(conflict).toThrowError(
-      positionError('items[0].children[0].b', '$parent.position', 'positionCollision'),
-    );
+    expect(conflict).toThrowError(positionError('items[0].children[0].b', '$parent.position', 'positionCollision'));
   });
 
   it('keeps the first $position reader on a value patch and releases it on removal', () => {
@@ -284,9 +268,7 @@ describe('incremental position declaration checks', () => {
     );
     engine.dispatch(patch(path, { value: 2 }));
     const declaration = patch('$position', { value: 4 });
-    expect(() => engine.dispatch(declaration)).toThrowError(
-      positionError(path, '$position', 'positionCollision'),
-    );
+    expect(() => engine.dispatch(declaration)).toThrowError(positionError(path, '$position', 'positionCollision'));
     engine.removeItem('items', 0);
     engine.dispatch(declaration);
     expect(engine.explain('$position').value).toBe(4);
@@ -298,10 +280,7 @@ describe('incremental position declaration checks', () => {
     { validations: [{ rule: '$parent2.position == 0', message: 'Rank' }] },
   ])('rejects an ancestor template collision on a sparse patch of %o', (payload) => {
     const engine = new WtEngine();
-    engine.compile(
-      { items: rows({ position: {}, children: rows({ lines: rows({ input: {} }) }) }) },
-      options,
-    );
+    engine.compile({ items: rows({ position: {}, children: rows({ lines: rows({ input: {} }) }) }) }, options);
     const before = engine.exportState();
     const path = 'items[7].children[3].lines[1].input';
     expect(() => engine.dispatch(patch(path, payload))).toThrowError(
@@ -314,10 +293,7 @@ describe('incremental position declaration checks', () => {
   it('rolls back failed checks in either preview and in nested batches', () => {
     const engine = new WtEngine();
     const validation = new WtValidation(engine);
-    engine.compile(
-      { keep: { value: 0 }, items: rows({ children: rows({ input: { value: 1 } }) }) },
-      options,
-    );
+    engine.compile({ keep: { value: 0 }, items: rows({ children: rows({ input: { value: 1 } }) }) }, options);
     engine.appendItem('items');
     engine.appendItem('items[0].children');
     const path = 'items[0].children[0].input';
@@ -335,10 +311,7 @@ describe('incremental position declaration checks', () => {
     engine.subscribe(events);
     for (const [invalid, error] of [
       [declaration, positionError(path, '$parent.position', 'positionCollision')],
-      [
-        patch(path, { rule: '$parent2.position' }),
-        positionError(path, '$parent2.position', 'positionScope'),
-      ],
+      [patch(path, { rule: '$parent2.position' }), positionError(path, '$parent2.position', 'positionScope')],
     ] as const) {
       expect(() => engine.preview([reader, invalid])).toThrowError(error);
       expect(() => engine.withPreview([reader, invalid], project)).toThrowError(error);

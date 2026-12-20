@@ -17,17 +17,9 @@ describe('scoped validation work after bulk edits', () => {
       for (const n of sizes) {
         const owner = validationFixture(n);
         try {
-          function check(
-            label: string,
-            scopes: ValidationScope[],
-            width: number,
-            checks: number,
-            listed = 0,
-          ) {
+          function check(label: string, scopes: ValidationScope[], width: number, checks: number, listed = 0) {
             owner.dirty();
-            const sample = observeValidation(owner, label, n, () =>
-              owner.validation.getValidationStatus({ scopes }),
-            );
+            const sample = observeValidation(owner, label, n, () => owner.validation.getValidationStatus({ scopes }));
             expect(sample.results).toBe(width);
             expect(sample.fields).toBe(width);
             expect(sample.asyncReads).toBe(width);

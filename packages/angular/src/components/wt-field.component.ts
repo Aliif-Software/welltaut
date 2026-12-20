@@ -1,13 +1,5 @@
 import { NgComponentOutlet } from '@angular/common';
-import {
-  ChangeDetectionStrategy,
-  Component,
-  type Signal,
-  Type,
-  computed,
-  inject,
-  input,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, type Signal, Type, computed, inject, input } from '@angular/core';
 import type { EngineValue } from '@welltaut/core';
 
 import { WtFieldType, WtValidationRule } from '../constants';
@@ -25,11 +17,11 @@ import { WtTextControlComponent } from './wt-text-control.component';
 import { WtTextareaControlComponent } from './wt-textarea-control.component';
 
 /**
- * Renders a single WellTaut field by wrapping the resolved control renderer from
- * `WtFieldRegistryService` inside `<wt-field-shell>`.
+ * Renders a single WellTaut field by wrapping the resolved control renderer from `WtFieldRegistryService` inside
+ * `<wt-field-shell>`.
  *
- * The authoring field is optional: when omitted it is resolved from the schema by `fieldName`.
- * Visibility and validation rules are read from the engine and Signal Form.
+ * The authoring field is optional: when omitted it is resolved from the schema by `fieldName`. Visibility and
+ * validation rules are read from the engine and Signal Form.
  */
 @Component({
   selector: 'wt-field',
@@ -117,9 +109,7 @@ export class WtFieldComponent {
     const resolved = this.fieldRegistry?.get(type);
     if (
       (isTextInput(type) || isTextInput(field?.type)) &&
-      (resolved === undefined ||
-        resolved === WtTextControlComponent ||
-        resolved === WtTextareaControlComponent)
+      (resolved === undefined || resolved === WtTextControlComponent || resolved === WtTextareaControlComponent)
     ) {
       this.engineService.version();
       if (this.engineService.getEngine()?.isDecimalInput(this.fieldName())) {
@@ -130,9 +120,7 @@ export class WtFieldComponent {
     return type === WtFieldType.Computed ? WtComputedControlComponent : WtTextControlComponent;
   });
 
-  readonly inputId = computed(
-    () => `${this.formService.getFieldIdPrefix()}-wt-field-${this.controlName()}`,
-  );
+  readonly inputId = computed(() => `${this.formService.getFieldIdPrefix()}-wt-field-${this.controlName()}`);
   readonly errorId = computed(() => `${this.inputId()}-error`);
   readonly hintId = computed(() => `${this.inputId()}-hint`);
 
@@ -198,9 +186,7 @@ export class WtFieldComponent {
     return WtFieldType.Text;
   });
 
-  readonly computedValue: Signal<EngineValue | undefined> = this.engineService.selectValue(() =>
-    this.fieldName(),
-  );
+  readonly computedValue: Signal<EngineValue | undefined> = this.engineService.selectValue(() => this.fieldName());
   readonly isNumericComputed = computed(() => {
     const value = this.computedValue();
     if (typeof value !== 'string') return typeof value === 'number';
@@ -231,10 +217,7 @@ export class WtFieldComponent {
     return (
       field?.validations?.some((v) => {
         const rule = v.rule.trim();
-        return (
-          rule === WtValidationRule.RequiredTrue ||
-          (!checkbox && rule === WtValidationRule.Required)
-        );
+        return rule === WtValidationRule.RequiredTrue || (!checkbox && rule === WtValidationRule.Required);
       }) ?? false
     );
   }

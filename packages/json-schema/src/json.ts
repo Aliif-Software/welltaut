@@ -37,12 +37,7 @@ interface Container {
 }
 
 function malformed({ site, keyword, instance, extension }: Visit): never {
-  fail(
-    instance !== undefined ? 'type' : extension ? 'extension' : 'schema',
-    keyword,
-    site,
-    instance,
-  );
+  fail(instance !== undefined ? 'type' : extension ? 'extension' : 'schema', keyword, site, instance);
 }
 
 export function own(input: object, key: string | number, visit: Visit): unknown {
@@ -88,12 +83,9 @@ export class JsonReader {
     this.seen.add(value);
     const proto: unknown = Object.getPrototypeOf(value);
     const array = Array.isArray(value);
-    if (array ? proto !== Array.prototype : proto !== null && proto !== Object.prototype)
-      malformed(visit);
+    if (array ? proto !== Array.prototype : proto !== null && proto !== Object.prototype) malformed(visit);
     const names = array ? undefined : Reflect.ownKeys(value);
-    const size: unknown = names
-      ? names.length
-      : Object.getOwnPropertyDescriptor(value, 'length')?.value;
+    const size: unknown = names ? names.length : Object.getOwnPropertyDescriptor(value, 'length')?.value;
     if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) malformed(visit);
     this.nodes += size;
     if (
@@ -141,8 +133,7 @@ export function snapshot(schema: unknown): StructuredValue {
           extension: extension || (!isData && key === extensionKey),
           data: isData,
         };
-        if (key === 'constructor' || key === 'prototype' || key === '__proto__')
-          fail('path', key, at.site);
+        if (key === 'constructor' || key === 'prototype' || key === '__proto__') fail('path', key, at.site);
         output[key] = copy(own(input, key, at), at, depth + 1);
       }
       return Object.freeze(output);

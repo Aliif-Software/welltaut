@@ -50,16 +50,10 @@ describe('published ChangeSet', () => {
         writes.push(Reflect.set(matrix[0], 0, 99));
       }
       if (error?.dependencyChain) {
-        writes.push(
-          Reflect.set(error, 'message', 'wrong'),
-          Reflect.set(error.dependencyChain, 0, 'other'),
-        );
+        writes.push(Reflect.set(error, 'message', 'wrong'), Reflect.set(error.dependencyChain, 0, 'other'));
       }
       if (diagnostic?.dependencyChain && cs.visibilityErrorChanges) {
-        writes.push(
-          Reflect.set(diagnostic, 'message', 'wrong'),
-          Reflect.set(diagnostic.dependencyChain, 0, 'other'),
-        );
+        writes.push(Reflect.set(diagnostic, 'message', 'wrong'), Reflect.set(diagnostic.dependencyChain, 0, 'other'));
         writes.push(Reflect.set(cs.visibilityErrorChanges, 'visible', null));
       }
       writes.push(

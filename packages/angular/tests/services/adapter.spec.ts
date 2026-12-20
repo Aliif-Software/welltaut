@@ -1,13 +1,6 @@
 import '@angular/compiler';
 import { computed, isSignal, isWritableSignal, signal } from '@angular/core';
-import {
-  CommandType,
-  ErrorCode,
-  ValidationRuleName,
-  WtEngine,
-  type ChangeSet,
-  type WtSchema,
-} from '@welltaut/core';
+import { CommandType, ErrorCode, ValidationRuleName, WtEngine, type ChangeSet, type WtSchema } from '@welltaut/core';
 import { getAdapterSnapshot, subscribeAdapter } from '@welltaut/core/adapter';
 import { assert, describe, expect, it, vi } from 'vitest';
 
@@ -173,9 +166,7 @@ describe('Angular committed adapter', () => {
         expect(numeric()).toBe(committed);
         expect(count()).toBe(0);
         for (const read of [rows, field, status, service.validations, results]) {
-          expect(read).toThrow(
-            expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }),
-          );
+          expect(read).toThrow(expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }));
         }
       };
       try {
@@ -350,12 +341,8 @@ describe('Angular committed adapter', () => {
       path.set('b');
       scope.set(['b']);
       service.batch(() => {
-        expect(() => slice()).toThrow(
-          expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }),
-        );
-        expect(() => status()).toThrow(
-          expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }),
-        );
+        expect(() => slice()).toThrow(expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }));
+        expect(() => status()).toThrow(expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }));
         expect(service.validations()).toBe(custom);
       });
     } finally {

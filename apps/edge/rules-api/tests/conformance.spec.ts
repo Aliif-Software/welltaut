@@ -130,8 +130,7 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
   });
 
   it('evaluates monetary inputs from a migrated sparse v0.1.0 snapshot', async () => {
-    const { legacy, schema, migrated, invoiceDate, expectedValues, expectedV2 } =
-      loadMigratedInvoiceFixture();
+    const { legacy, schema, migrated, invoiceDate, expectedValues, expectedV2 } = loadMigratedInvoiceFixture();
     const engine = new WtEngine(createConformanceEngineOptions());
     const validation = new WtValidation(engine);
     try {
@@ -183,9 +182,7 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
       for (const [position, row] of rows.entries()) {
         expect(body.state.rowKeys.items?.[position]?.index).toBe(position);
         for (const field of ['quantity', 'unitPrice', 'lineTotal']) {
-          expect(body.values[`items[${position}].${field}`]).toBe(
-            expectedValues[`items[${row.index}].${field}`],
-          );
+          expect(body.values[`items[${position}].${field}`]).toBe(expectedValues[`items[${row.index}].${field}`]);
         }
       }
     } finally {
@@ -285,12 +282,8 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
         const summary = await validation.getValidationSummary();
         expect(summary.valid).toBe(false);
         expect(summary.ready).toBe(false);
-        expect(summary.errorsByPath['items[0].description']).toContain(
-          'Description must be non-empty text',
-        );
-        expect(summary.errorsByPath['customerName']).toContain(
-          'Customer name must be non-empty text',
-        );
+        expect(summary.errorsByPath['items[0].description']).toContain('Description must be non-empty text');
+        expect(summary.errorsByPath['customerName']).toContain('Customer name must be non-empty text');
       }
     } finally {
       validation.destroy();

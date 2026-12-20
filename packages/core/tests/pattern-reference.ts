@@ -111,9 +111,7 @@ export function recognize(tree: Expression, text: string): boolean {
         }
         const accepts = units[node.source];
         if (!accepts) throw new Error(node.source);
-        return identity.map((bit, i) =>
-          i < text.length && accepts(text.charAt(i)) ? bit << 1 : 0,
-        );
+        return identity.map((bit, i) => (i < text.length && accepts(text.charAt(i)) ? bit << 1 : 0));
       }
       case 'seq':
         return compose(solve(node.left), solve(node.right));
@@ -144,10 +142,7 @@ export const common = fc
   .tuple(
     fc.boolean(),
     fc.boolean(),
-    fc.shuffledSubarray(
-      ['a', 'b', '[c-f]', '\\d', '\\s', '\\|', '\\/', '\\uD800', '\\x2E'] as const,
-      { maxLength: 5 },
-    ),
+    fc.shuffledSubarray(['a', 'b', '[c-f]', '\\d', '\\s', '\\|', '\\/', '\\uD800', '\\x2E'] as const, { maxLength: 5 }),
     fc.array(fc.constantFrom('', '?', '+', '*', '{2,3}'), { minLength: 5, maxLength: 5 }),
   )
   .map(([first, last, atoms, quantifiers]) => {
@@ -155,8 +150,7 @@ export const common = fc
     for (const [index, source] of atoms.entries()) {
       const leaf = { kind: 'leaf' as const, source };
       const repeat = quantifiers[index];
-      const range =
-        repeat === '{2,3}' ? ([repeat, 2, 3] as const) : counts.find(([token]) => token === repeat);
+      const range = repeat === '{2,3}' ? ([repeat, 2, 3] as const) : counts.find(([token]) => token === repeat);
       tree = {
         kind: 'seq',
         left: tree,

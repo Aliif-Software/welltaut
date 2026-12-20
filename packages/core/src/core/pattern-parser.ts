@@ -47,11 +47,7 @@ function atom(op: AtomOp, operand = 0, count = 0): PatternNode {
   return { kind: 'atom', op, operand, count, nodes: 1, states: 1 };
 }
 
-function combine(
-  kind: 'concat' | 'choice',
-  left: PatternNode | undefined,
-  right: PatternNode,
-): PatternNode {
+function combine(kind: 'concat' | 'choice', left: PatternNode | undefined, right: PatternNode): PatternNode {
   if (!left) return right;
   return {
     kind,
@@ -106,11 +102,7 @@ function repeat(source: PatternSource, child: PatternNode, assertion: boolean): 
   let maximum = marker === '?' ? 1 : Infinity;
   if (marker === '{') {
     minimum = bound(source, start);
-    maximum = source.take(',')
-      ? source.peek() === '}'
-        ? Infinity
-        : bound(source, start)
-      : minimum;
+    maximum = source.take(',') ? (source.peek() === '}' ? Infinity : bound(source, start)) : minimum;
     if (!source.take('}')) rejectPattern(PatternReason.Syntax, source.pos);
     if (minimum > maximum) rejectPattern(PatternReason.Syntax, start);
   }

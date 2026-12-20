@@ -30,11 +30,7 @@ describe('global retirement plan', () => {
   ] as const) {
     it(`retires all regions before allocating ${grow} at the total cap`, () => {
       const engine = setup({ a: list, z: list, other: rows({}) }, { maxTotalCollectionRows: 5 });
-      importStructuredData(
-        engine,
-        { [grow]: [{}], [shrink]: [{ children: [{}, {}] }], other: [{}] },
-        replace,
-      );
+      importStructuredData(engine, { [grow]: [{}], [shrink]: [{ children: [{}, {}] }], other: [{}] }, replace);
       const fixed = engine.getCollectionRows('other');
       const commands: ActionCommand[] = [];
       subscribe(engine, (command) => {
@@ -167,9 +163,7 @@ describe('derivation and identity isolation', () => {
 
   it('does not let an unrelated derivation consume reserved capacity', () => {
     const engine = setup(schema, { maxTotalCollectionRows: 1 });
-    subscribe(engine, (c) =>
-      c.path === 'a' ? [{ type: CommandType.AppendItem, path: 'other' }] : [],
-    );
+    subscribe(engine, (c) => (c.path === 'a' ? [{ type: CommandType.AppendItem, path: 'other' }] : []));
     const before = engine.exportState();
     expect(() => importStructuredData(engine, { a: 1, ...data }, patch)).toThrowError(
       expect.objectContaining({ code: ErrorCode.CollectionLimitExceeded }),
@@ -200,9 +194,7 @@ describe('derivation and identity isolation', () => {
     const revision = validation.getValidationStatusRevision();
     const prior = engine.exportState();
     engine.preview([{ type: CommandType.RemoveItem, path: 'items', index: 0 }]);
-    expect(() => importStructuredData(engine, { ...data, z: 1 }, patch)).toThrowError(
-      rejected('targetChanged'),
-    );
+    expect(() => importStructuredData(engine, { ...data, z: 1 }, patch)).toThrowError(rejected('targetChanged'));
     expect(engine.exportState()).toEqual(prior);
     expect(validation.getValidationStatusRevision()).toBe(revision);
     expect(validation.getDrafts().get(item)).toEqual(draft);
@@ -219,9 +211,7 @@ describe('derivation and identity isolation', () => {
     expect(validation.getValidationStatus().pendingPaths).toEqual(['out']);
     await Promise.allSettled([pending, other]);
     expect(service.getResolvedResults().map((result) => result.path)).toEqual(['out']);
-    expect(service.getResolvedResults()[0]?.errors.some((error) => error.message === 'stale')).toBe(
-      true,
-    );
+    expect(service.getResolvedResults()[0]?.errors.some((error) => error.message === 'stale')).toBe(true);
     engine.destroy();
   });
 });
@@ -285,12 +275,7 @@ it('checks the remaining safe row key sequence before retiring any keys', () => 
   subscribe(engine, sent);
   const before = engine.exportState();
   expect(() => importStructuredData(engine, { items: [{ children: [{}] }] }, patch)).toThrowError(
-    rejected(
-      'resource',
-      '/items/0/children',
-      ErrorCode.CollectionLimitExceeded,
-      'items[0].children',
-    ),
+    rejected('resource', '/items/0/children', ErrorCode.CollectionLimitExceeded, 'items[0].children'),
   );
   expect(sent).not.toHaveBeenCalled();
   expect(engine.exportState()).toEqual(before);
@@ -334,9 +319,7 @@ it('rejects snapshot identity remapping during append before a plugin can claim 
       });
     return [];
   });
-  expect(() => importStructuredData(engine, { items: [{}] }, patch)).toThrowError(
-    rejected('targetChanged'),
-  );
+  expect(() => importStructuredData(engine, { items: [{}] }, patch)).toThrowError(rejected('targetChanged'));
   expect(engine.exportState()).toEqual(before);
 });
 it('protects absent parents from derived writes before and after the presence step', () => {
@@ -346,9 +329,7 @@ it('protects absent parents from derived writes before and after the presence st
     const publish = vi.fn();
     engine.subscribe(publish);
     subscribe(engine, (command) =>
-      command.path === trigger
-        ? [{ type: CommandType.SetValue, path: 'q.info.x', payload: 3 }]
-        : [],
+      command.path === trigger ? [{ type: CommandType.SetValue, path: 'q.info.x', payload: 3 }] : [],
     );
     engine.batch((send) => {
       expect(() => importStructuredData(engine, { [trigger]: 1 }, replace)).toThrowError(
@@ -369,9 +350,7 @@ it('rejects a derived reset into a missing object in a newly appended row', () =
   const engine = setup({ items: rows({ 'q.x': { value: 2 } }) });
   const before = engine.exportState();
   subscribe(engine, (command) =>
-    command.type === CommandType.AppendItem
-      ? [{ type: CommandType.Reset, path: 'items[0].q.x' }]
-      : [],
+    command.type === CommandType.AppendItem ? [{ type: CommandType.Reset, path: 'items[0].q.x' }] : [],
   );
   expect(() => importStructuredData(engine, { items: [{}] }, patch)).toThrowError(
     rejected('targetChanged', '/items/0/q/x'),

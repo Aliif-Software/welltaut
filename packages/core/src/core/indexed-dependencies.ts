@@ -2,8 +2,8 @@ import type { WtSchema } from './model';
 import { RowMap } from './row-index';
 
 /**
- * Count distinct readers of the original spelling, including concrete references that can become
- * unresolved on removal. Only missing paths need sampling.
+ * Count distinct readers of the original spelling, including concrete references that can become unresolved on removal.
+ * Only missing paths need sampling.
  */
 export class IndexedDependencies {
   private readonly readers = new RowMap<string, number>();

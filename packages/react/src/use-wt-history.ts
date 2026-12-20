@@ -31,10 +31,7 @@ export function useWtHistory(engine?: WtEngine): UseWtHistoryResult {
 
   const history = getSharedHistory(target);
 
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => history.subscribe(onStoreChange),
-    [history],
-  );
+  const subscribe = useCallback((onStoreChange: () => void) => history.subscribe(onStoreChange), [history]);
   const getSnapshot = useCallback(() => history.getSnapshot(), [history]);
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_HISTORY_SNAPSHOT);
 

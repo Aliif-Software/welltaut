@@ -1,10 +1,5 @@
 import { FieldMetadataKey } from '../constants';
-import {
-  HiddenValueBehavior,
-  PrecisionMode,
-  type EngineValue,
-  type FieldValidationRule,
-} from './model';
+import { HiddenValueBehavior, PrecisionMode, type EngineValue, type FieldValidationRule } from './model';
 
 export function isPlainRecord<T>(value: T): value is T & Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -14,9 +9,7 @@ export function isPlainRecord<T>(value: T): value is T & Record<string, unknown>
 
 export function isHiddenValueBehavior(value: unknown): value is HiddenValueBehavior {
   return (
-    value === HiddenValueBehavior.Omit ||
-    value === HiddenValueBehavior.Preserve ||
-    value === HiddenValueBehavior.Reset
+    value === HiddenValueBehavior.Omit || value === HiddenValueBehavior.Preserve || value === HiddenValueBehavior.Reset
   );
 }
 
@@ -29,9 +22,7 @@ export function isValidationRule(value: unknown): value is FieldValidationRule {
     isPlainRecord(value) &&
     typeof value[FieldMetadataKey.Rule] === 'string' &&
     typeof value['message'] === 'string' &&
-    (value['severity'] === undefined ||
-      value['severity'] === 'error' ||
-      value['severity'] === 'warning')
+    (value['severity'] === undefined || value['severity'] === 'error' || value['severity'] === 'warning')
   );
 }
 
@@ -48,10 +39,7 @@ export function isValidEngineValue(
   if (active.has(value) || (checkArray && !checkArray(value))) return false;
   active.add(value);
   for (let i = 0; i < value.length; i++) {
-    if (
-      Object.hasOwn(value, i) === false ||
-      isValidEngineValue(value[i], active, checkArray) === false
-    ) {
+    if (Object.hasOwn(value, i) === false || isValidEngineValue(value[i], active, checkArray) === false) {
       return false;
     }
   }

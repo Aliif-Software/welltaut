@@ -164,19 +164,13 @@ export function WtForm({
     [api.engine, focusController],
   );
   const getCompileGeneration = useCallback(() => compileGenerationRef.current, []);
-  const compileGeneration = useSyncExternalStore(
-    subscribeFormLifecycle,
-    getCompileGeneration,
-    getCompileGeneration,
-  );
+  const compileGeneration = useSyncExternalStore(subscribeFormLifecycle, getCompileGeneration, getCompileGeneration);
   const [submittedState, setSubmittedState] = useState<{
     readonly engine: WtEngine;
     readonly generation: number;
   } | null>(null);
   const submitted =
-    submittedState !== null &&
-    submittedState.engine === api.engine &&
-    submittedState.generation === compileGeneration;
+    submittedState !== null && submittedState.engine === api.engine && submittedState.generation === compileGeneration;
   const submittingRef = useRef(false);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -228,22 +222,10 @@ export function WtForm({
       registerFieldMount,
       ...(renderers ? { renderers } : {}),
     }),
-    [
-      api,
-      submitted,
-      requestFocus,
-      cancelFocusRequest,
-      registerFocusTarget,
-      registerFieldMount,
-      renderers,
-    ],
+    [api, submitted, requestFocus, cancelFocusRequest, registerFocusTarget, registerFieldMount, renderers],
   );
   const renderedChildren =
-    typeof children === 'function' ? (
-      <WtFormRenderProp lifecycle={api} render={children} />
-    ) : (
-      children
-    );
+    typeof children === 'function' ? <WtFormRenderProp lifecycle={api} render={children} /> : children;
 
   return (
     <WtEngineContext.Provider value={engineContextValue}>

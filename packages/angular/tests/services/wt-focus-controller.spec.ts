@@ -66,9 +66,7 @@ function createFakeDom() {
       return listeners.get(type)?.size ?? 0;
     },
   };
-  const makeElement = (
-    overrides?: Partial<{ disabled: boolean; hidden: boolean; connected: boolean }>,
-  ) => {
+  const makeElement = (overrides?: Partial<{ disabled: boolean; hidden: boolean; connected: boolean }>) => {
     const el = {
       disabled: overrides?.disabled ?? false,
       isConnected: overrides?.connected ?? true,
@@ -250,10 +248,7 @@ describe('Angular WtFormService validation-to-focus contract', () => {
     expect(freshScope.formService.requestFocus('name')).toBe('pending');
     freshScope.engineService.compile(schema);
     const afterRecompile = dom.makeElement();
-    const unregisterAfterRecompile = freshScope.formService.registerFocusTarget(
-      'name',
-      afterRecompile,
-    );
+    const unregisterAfterRecompile = freshScope.formService.registerFocusTarget('name', afterRecompile);
     expect(dom.getActive()).toBeNull();
 
     // Mounted field without a registered focus target returns unavailable (not pending).

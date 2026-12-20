@@ -131,9 +131,7 @@ it('prepares compile before legacy callbacks and keeps a new request alive', asy
     [false, before.validation + 2],
   ]);
   expect(errors).toEqual(
-    Array.from({ length: 2 }, () =>
-      expect.objectContaining({ code: ErrorCode.ReentrantTransaction }),
-    ),
+    Array.from({ length: 2 }, () => expect.objectContaining({ code: ErrorCode.ReentrantTransaction })),
   );
   expect(trace[1]).toMatchObject({ pending: [] });
   expect(trace[2]).toStrictEqual(read());

@@ -20,8 +20,7 @@ const schema = (source: string) => ({
   source: { value: source },
   matched: { rule: formula },
 });
-const change = (payload: string, path = 'source') =>
-  ({ type: CommandType.SetValue, path, payload }) as const;
+const change = (payload: string, path = 'source') => ({ type: CommandType.SetValue, path, payload }) as const;
 function cache(engine: WtEngine): PatternCache {
   return (engine as unknown as { tx: { patterns: PatternCache } }).tx.patterns;
 }
@@ -50,9 +49,7 @@ describe('pattern cache isolation', () => {
     const validation = new WtValidation(engine);
     const functions = [{ name: 'RX', arity: def.arity, evaluate: def.evaluate }];
     const factory = vi.fn(() => ({ name: 'observer', init() {}, onDestroy() {} }));
-    expect(() =>
-      compileWithExtensions(validation, aliased, { functions, plugins: [factory] }),
-    ).toThrowError(rejection);
+    expect(() => compileWithExtensions(validation, aliased, { functions, plugins: [factory] })).toThrowError(rejection);
     expect(factory).not.toHaveBeenCalled();
     expect(engine.getFunctionRegistry().get('RX')).toBeUndefined();
     engine.registerFunction('RX', def.arity, def.evaluate);
@@ -138,8 +135,7 @@ describe('pattern cache isolation', () => {
       expect(lookup.get(candidate)).toBeDefined();
       throw abort;
     });
-    const failing = () =>
-      engine.compile({ ...schema(candidate), late: { rule: 'ABORT(MATCH(text,source))' } });
+    const failing = () => engine.compile({ ...schema(candidate), late: { rule: 'ABORT(MATCH(text,source))' } });
     expect(failing).toThrow(abort);
     expect(storage(engine).arena).toBeUndefined();
     engine.compile(schema('a'));

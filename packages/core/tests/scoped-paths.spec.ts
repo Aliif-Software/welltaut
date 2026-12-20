@@ -53,9 +53,7 @@ describe('scoped field paths', () => {
     expect(lintSchema(schema).issues).toContainEqual(
       expect.objectContaining({ code: SchemaLintCode.InvalidPath, path }),
     );
-    expect(() => engine.compile(schema)).toThrow(
-      expect.objectContaining({ code: ErrorCode.CompileInvalidMetadata }),
-    );
+    expect(() => engine.compile(schema)).toThrow(expect.objectContaining({ code: ErrorCode.CompileInvalidMetadata }));
     expect(() =>
       engine.batch((dispatch) => {
         dispatch({ type: CommandType.SetValue, path: 'base', payload: 2 });
@@ -101,9 +99,7 @@ describe('scoped field paths', () => {
     const concrete = 'items[0].matrix[0][1]';
     const template = 'items[*].matrix[0][1]';
     expect(normalizeToWildcard(concrete)).toBe(template);
-    expect(templateRows(template)).toEqual([
-      { collectionPath: 'items', start: 5, end: 8, index: '*' },
-    ]);
+    expect(templateRows(template)).toEqual([{ collectionPath: 'items', start: 5, end: 8, index: '*' }]);
     expect(parseCanonicalPath(template)).toEqual(['items', '*', 'matrix', 0, 1]);
     expect(createCanonicalPath(['items', 0, 'matrix', 0, 1])).toBe(concrete);
     expect(new SchemaTransform().canonicalize('items.0.matrix.0.1')).toBe(concrete);
@@ -132,9 +128,7 @@ describe('scoped field paths', () => {
     engine.compile({ rates, ratesUSD: { value: 42, validations } });
     engine.appendItem('rates', { amount: 11 });
     engine.dispatch({ type: CommandType.SetValue, path: 'ratesUSD', payload: 99 });
-    expect(validation.validateSubtree('rates').map(({ path }) => path)).toEqual([
-      'rates[0].amount',
-    ]);
+    expect(validation.validateSubtree('rates').map(({ path }) => path)).toEqual(['rates[0].amount']);
     const renamed = renamePath(engine.exportState(), 'rates', 'quotes');
     expect(renamed.values).toEqual({ 'quotes[0].amount': 11, ratesUSD: 99 });
     engine.dispatch({

@@ -59,8 +59,7 @@ describe('bounded pattern language', () => {
 
   it('checks dot, shorthand sets and complements on all 65,536 UTF-16 units', () => {
     const digit = (c: string) => '0123456789'.includes(c);
-    const word = (c: string) =>
-      digit(c) || '_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'.includes(c);
+    const word = (c: string) => digit(c) || '_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'.includes(c);
     const space = (c: string) => c.trim() === '';
     const patterns: Record<string, (unit: string) => boolean> = {
       '.': (c) => !'\n\r\u2028\u2029'.includes(c),
@@ -80,8 +79,7 @@ describe('bounded pattern language', () => {
       const program = emitPattern(plan);
       for (let i = 0; i <= 0xffff; i++) {
         const text = String.fromCharCode(i);
-        if (new PatternMachine(program).run(text) !== accepts(text))
-          assert.fail(source + ' at ' + i);
+        if (new PatternMachine(program).run(text) !== accepts(text)) assert.fail(source + ' at ' + i);
       }
     }
   });
@@ -167,11 +165,7 @@ describe('bounded pattern language', () => {
     ['\\a', PatternReason.Unsupported, 0],
     ['\\-', PatternReason.Unsupported, 0],
     ['x'.repeat(PatternLimit.Source + 1), PatternReason.Length, PatternLimit.Source],
-    [
-      '('.repeat(PatternLimit.Depth + 1) + ')'.repeat(PatternLimit.Depth + 1),
-      PatternReason.Depth,
-      PatternLimit.Depth,
-    ],
+    ['('.repeat(PatternLimit.Depth + 1) + ')'.repeat(PatternLimit.Depth + 1), PatternReason.Depth, PatternLimit.Depth],
     ['x{101}', PatternReason.Repeat, 1],
     ['a{99999999999999999999}', PatternReason.Repeat, 1],
     ['(a{100}){100}', PatternReason.Expansion, 8],

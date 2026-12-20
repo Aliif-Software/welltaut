@@ -159,29 +159,20 @@ describe('input isolation', () => {
     };
     const transformed = new SchemaTransform().transform(authoring);
     expect(transformed.coreSchema['tags']?.value).not.toBe(authoring.fields['tags']?.value);
-    expect(transformed.coreSchema['tags']?.validations).not.toBe(
-      authoring.fields['tags']?.validations,
-    );
+    expect(transformed.coreSchema['tags']?.validations).not.toBe(authoring.fields['tags']?.validations);
 
     const liveSchema: WtSchema = { old: { value: 1 } };
-    applyMigrations(
-      { version: 1, schemaVersion: '1.0', values: {}, errors: {} },
-      liveSchema,
-      '2.0',
-      [
-        {
-          from: '1.0',
-          to: '2.0',
-          migrate: (state, s) => {
-            s['mutated'] = { value: 99 };
-            return state;
-          },
+    applyMigrations({ version: 1, schemaVersion: '1.0', values: {}, errors: {} }, liveSchema, '2.0', [
+      {
+        from: '1.0',
+        to: '2.0',
+        migrate: (state, s) => {
+          s['mutated'] = { value: 99 };
+          return state;
         },
-      ],
-    );
+      },
+    ]);
     expect(Object.hasOwn(liveSchema, 'mutated')).toBe(false);
-    expect(isAuthoringSchema({ version: '1.0', fields: [] } as unknown as AuthoringSchema)).toBe(
-      false,
-    );
+    expect(isAuthoringSchema({ version: '1.0', fields: [] } as unknown as AuthoringSchema)).toBe(false);
   });
 });

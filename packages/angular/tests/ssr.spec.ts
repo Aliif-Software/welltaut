@@ -83,20 +83,11 @@ describe('Angular SSR / non-DOM runtime smoke test', () => {
 
   it('scopes form DOM ID prefixes per root injector for deterministic SSR hydration', () => {
     const requestOneRoot = createNgModule(SsrRootModule);
-    const requestOneFirstFormInjector = createEnvironmentInjector(
-      [...provideWtForm()],
-      requestOneRoot.injector,
-    );
-    const requestOneSecondFormInjector = createEnvironmentInjector(
-      [...provideWtForm()],
-      requestOneRoot.injector,
-    );
+    const requestOneFirstFormInjector = createEnvironmentInjector([...provideWtForm()], requestOneRoot.injector);
+    const requestOneSecondFormInjector = createEnvironmentInjector([...provideWtForm()], requestOneRoot.injector);
 
     const requestTwoRoot = createNgModule(SsrRootModule);
-    const requestTwoFirstFormInjector = createEnvironmentInjector(
-      [...provideWtForm()],
-      requestTwoRoot.injector,
-    );
+    const requestTwoFirstFormInjector = createEnvironmentInjector([...provideWtForm()], requestTwoRoot.injector);
 
     try {
       const req1Form1 = requestOneFirstFormInjector.get(WtFormService);

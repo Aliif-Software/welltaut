@@ -3,9 +3,8 @@ import { Directive, computed, inject, input } from '@angular/core';
 import { WtEngineService } from '../services/wt-engine.service';
 
 /**
- * Attribute directive that conditionally shows/hides elements based on WellTaut engine visibility
- * rules using declarative host bindings and computed signals (no imperative effect() or
- * Renderer2).
+ * Attribute directive that conditionally shows/hides elements based on WellTaut engine visibility rules using
+ * declarative host bindings and computed signals (no imperative effect() or Renderer2).
  *
  * Usage: `<div [wtVisibility]="'discountRate'">...</div>`
  */

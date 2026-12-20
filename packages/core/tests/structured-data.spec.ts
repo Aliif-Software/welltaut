@@ -89,21 +89,11 @@ describe('structured projection', () => {
     for (const [invalid, error] of [
       [
         projected,
-        rejected(
-          'computed',
-          '/quote/lines/0/double',
-          ErrorCode.ReadOnlyComputedField,
-          'quote.lines[0].double',
-        ),
+        rejected('computed', '/quote/lines/0/double', ErrorCode.ReadOnlyComputedField, 'quote.lines[0].double'),
       ],
       [
         { quote: { lines: [first, { amount: 2 }] } },
-        rejected(
-          'decimal',
-          '/quote/lines/1/amount',
-          ErrorCode.InvalidCommand,
-          'quote.lines[1].amount',
-        ),
+        rejected('decimal', '/quote/lines/1/amount', ErrorCode.InvalidCommand, 'quote.lines[1].amount'),
       ],
     ] as const) {
       expect(() => importStructuredData(copy, invalid, replace)).toThrowError(error);
@@ -250,9 +240,7 @@ describe('structured projection', () => {
       }
     });
     importStructuredData(engine, { x: 1 }, patch);
-    expect(seen).toHaveBeenCalledWith(
-      expect.objectContaining({ code: ErrorCode.ReentrantTransaction }),
-    );
+    expect(seen).toHaveBeenCalledWith(expect.objectContaining({ code: ErrorCode.ReentrantTransaction }));
   });
 });
 
@@ -303,9 +291,7 @@ describe('shape and container lifecycle', () => {
     const old = { items: [{ cost: 2, extra: { y: 5 }, sub: [{ value: 3 }] }] };
     expect(toStructuredData(engine)).toEqual(old);
     const dense = { items: [{ cost: '1.05' }] };
-    expect(() => importStructuredData(engine, old, patch)).toThrowError(
-      rejected('decimal', '/items/0/cost'),
-    );
+    expect(() => importStructuredData(engine, old, patch)).toThrowError(rejected('decimal', '/items/0/cost'));
     importStructuredData(engine, dense, patch);
     expect(toStructuredData(engine)).toEqual(dense);
     expect(history.undo()).toBe(true);
@@ -324,9 +310,7 @@ describe('shape and container lifecycle', () => {
           throw new Error('undo');
         }),
       ).toThrow('undo');
-      expect(() => importStructuredData(engine, { a: {} }, patch)).toThrowError(
-        rejected('unknownKey', '/a'),
-      );
+      expect(() => importStructuredData(engine, { a: {} }, patch)).toThrowError(rejected('unknownKey', '/a'));
       importStructuredData(engine, { price: 2 }, patch);
     });
     expect(toStructuredData(engine)).toEqual({ ...dense, price: 2 });
@@ -334,9 +318,7 @@ describe('shape and container lifecycle', () => {
     engine.importState(snapshot);
     expect(toStructuredData(engine)).toEqual(dense);
     engine.preview([metadata('x.y', { value: 7 })]);
-    expect(() => importStructuredData(engine, { x: {} }, patch)).toThrowError(
-      rejected('unknownKey', '/x'),
-    );
+    expect(() => importStructuredData(engine, { x: {} }, patch)).toThrowError(rejected('unknownKey', '/x'));
     expect(() => engine.compile({ x: { rule: 'x' } })).toThrow();
     expect(toStructuredData(engine)).toEqual(dense);
   });

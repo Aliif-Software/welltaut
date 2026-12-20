@@ -43,9 +43,7 @@ export function measure<T>(label: string, n: number, run: () => T) {
     const original: unknown = Reflect.get(target, key);
     if (typeof original !== 'function') throw new Error('Missing operation ' + key);
     const own = Object.hasOwn(target, key);
-    restore.push(() =>
-      own ? Reflect.set(target, key, original) : Reflect.deleteProperty(target, key),
-    );
+    restore.push(() => (own ? Reflect.set(target, key, original) : Reflect.deleteProperty(target, key)));
     Reflect.set(target, key, function (this: unknown, ...args: unknown[]) {
       if (key === 'sort' && args[0] === compare) {
         args[0] = (a: string, b: string) => {
@@ -85,25 +83,14 @@ export function measure<T>(label: string, n: number, run: () => T) {
         if (work.expanded) work.contextVisits++;
         else work.graphVisits++;
       }
-      if (
-        typeof key === 'string' &&
-        result instanceof Node &&
-        result.site.pointer.startsWith('/$defs/')
-      )
-        work.links++;
+      if (typeof key === 'string' && result instanceof Node && result.site.pointer.startsWith('/$defs/')) work.links++;
     });
     install(Map.prototype, 'has', () => {
       work.mapSteps++;
     });
     install(Map.prototype, 'set', ([key, entry]) => {
       work.mapSteps++;
-      if (
-        key instanceof Node &&
-        entry &&
-        typeof entry === 'object' &&
-        'nodes' in entry &&
-        'refs' in entry
-      ) {
+      if (key instanceof Node && entry && typeof entry === 'object' && 'nodes' in entry && 'refs' in entry) {
         work.schemas++;
         if (key.site.pointer === '') {
           work.expanded = Number(entry.nodes);
@@ -126,8 +113,7 @@ export function measure<T>(label: string, n: number, run: () => T) {
       work.mapSteps++;
       if (result && typeof result === 'object' && 'value' in result) {
         const { value } = result;
-        if (value instanceof Node || (Array.isArray(value) && value[1] instanceof Node))
-          work.traversal++;
+        if (value instanceof Node || (Array.isArray(value) && value[1] instanceof Node)) work.traversal++;
       }
     });
     install(Object.getPrototypeOf(new Set().values()), 'next', () => {

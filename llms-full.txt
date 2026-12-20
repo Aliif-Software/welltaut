@@ -122,8 +122,8 @@ Inside `itemSchema`, declare `price` once. If you used literal brackets in field
 names, rename those keys in the schema and saved data before importing. See the
 [migration guidance](./docs/LIMITATIONS.md#state-export-import-and-history).
 When migrating undo and redo history across compilations, set each transformed
-checkpoint's `schemaVersion` to the target schema version. Engine wrappers can
-forward `getCompileRevision()` to detect recompiles while history is detached.
+checkpoint's `schemaVersion` to the target schema version. Pass the compile
+callback to `history.migrate(policy, recompile)` to preserve both stacks.
 
 ## Transactions
 
@@ -383,15 +383,15 @@ an entry here, update this table first.
 | Area | Invariant | Source |
 | --- | --- | --- |
 | Function registry | `FunctionRegistry.createWithBuiltins()` is constructed per engine instance, so there is no module global leakage. | `packages/core/src/core/engine.ts` (`FunctionRegistry.createWithBuiltins`) |
-| Async validation | 300 ms debounce plus `requestId`, `AbortController`, and `isCurrentRequest()` after each `await`. A stale response test exists. | `packages/core/src/validation/async-validation.ts` (`isCurrentRequest`), `packages/core/tests/validation.spec.ts` |
+| Async validation | 300 ms debounce plus `requestId`, `AbortController`, and `isCurrentRequest()` after each `await`. A stale response test exists. | `packages/core/src/validation/async-validation.ts` (`isCurrentRequest`), `packages/core/tests/validation-async.spec.ts` |
 | State import | `importEngineState()` prunes excess collections first, skips rule bearing fields, resets or deletes absent non-rule scalar and surviving collection fields, and recomputes dependents. V1 and V2 recompute derived values. V2 validates order and presence before writes. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
 | Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine-evaluation.ts` |
-| Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM`, `REMOVE_ITEM` and `MOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine-transactions.ts`, `packages/core/src/core/engine-compiler.ts`, `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
+| Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM`, `REMOVE_ITEM` and `MOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine-transactions.ts`, `packages/core/src/core/engine-compiler.ts`, `packages/core/src/core/transaction-frame.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
 | Incremental DAG | `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and runs index-pointer Kahn topological sorting over affected nodes only. `explain()` reads `getDependents()` directly. | `packages/core/src/graph/dependency-graph.ts` (`getDependents`, `getExecutionPlan`), `packages/core/tests/dependency-graph.spec.ts` |
 | Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/wt-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
 | React number draft | `WtInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/wt-input-field.tsx` (`rawDraft`) |
-| Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys (no `0..length-1` holes) and propagates the first errored item node (`EvalError`), matching direct identifier lookups. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
+| Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys (no `0..length-1` holes) and propagates the first errored item node (`EvalError`), matching direct identifier lookups. | `packages/core/src/parser/value-evaluation.ts` (`evaluateWildcardPath`) |
 | UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/wt-collection.component.ts`, `packages/react/src/use-wt-collection.ts` |
 | Adapter snapshots | Core owns committed `AdapterSnapshot` counters (`version`, `state`, `schema`, `validation`, `draft`) via `AdapterPublisher` in `@welltaut/core/adapter`, deduplicating reads and routing field/collection invalidations across React and Angular. | `packages/core/src/core/adapter-publication.ts`, `packages/react/src/engine-version.ts`, `packages/angular/src/services/engine-signals.ts` |
 
@@ -1438,7 +1438,7 @@ class WtEngine implements IWtEngine {
     readonly maxCollectionIndex: number;
   }
   getSchema(): WtSchema
-  getCompileRevision(): number
+  getCompileRevision(): number // Advanced wrapper support for detached history
   getSchemaRevision(): number
   getSchemaVersion(): string | undefined
   updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError'>): void
@@ -1512,10 +1512,7 @@ interface FunctionRegistrationOptions {
   `items[2]` precedes `items[10]` even when row 10 was created first. If several rows fail, the
   first error in that order propagates to the calculation.
 - Wildcard precision promotion scans matching rows independently of declaration order. If no rows match, Core follows rule dependencies in the nearest applicable `itemSchema`, including siblings, nested collections, `$parent` references and root fields.
-- `WtEngine.getCompileRevision()` starts at zero and advances once per successful compilation
-  on that engine. Failed compiles, metadata edits and row changes leave it unchanged.
-  The method is optional on `IWtEngine`.
-- `WtEngine.getSchemaRevision()` advances on schema entry changes, including repeated identical metadata patches. Use the [adapter schema counter](#committed-adapter-snapshots) for committed declaration and binding changes. `WtEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
+- `WtEngine.getSchemaRevision()` advances on schema entry changes, including repeated identical metadata patches. Use the [adapter schema counter](#committed-adapter-snapshots) for committed declaration and binding changes. `WtEngine.exportCollectionRows()` returns committed row key mappings without cloning blackboard values.
 - `IWtEngine` includes `isComputedField(path)` and `updateRuntimeCallbacks(options?)`.
   Use the former to check whether the live declaration has a calculation rule.
 - `EngineOptions.clock` defaults to `() => Date.now()`, and `EngineOptions.idGenerator` overrides transaction ID generation.
@@ -2380,10 +2377,8 @@ On the same compilation, transforms keep the saved declarations for surviving fi
 Replay removes deleted rows and builds new rows from the saved collection templates.
 
 Use `history.migrate(policy, recompile?)` to keep undo and redo across a schema upgrade.
-The optional callback must compile the new schema synchronously. Engine wrappers can
-forward `getCompileRevision()` to let detached history detect same-version recompiles.
-If the wrapper omits that counter, use the callback for same-version or unversioned
-upgrades so history can observe the compile notification.
+The optional callback must compile the new schema synchronously. Application code
+can use this callback without tracking compilation counters.
 A failed compile leaves the prior checkpoints and subscriptions intact. A plain compile
 clears subscribed history.
 Without the callback, `migrate(policy)` transforms existing checkpoints. On the same compilation
@@ -2462,6 +2457,19 @@ const migrated = applyMigrations(state, targetSchema, '2.0', [
 // applyMigrations(state, targetSchema, '1.0', '2.0', migrations);
 engine.importState(migrated.state);
 ```
+
+#### Advanced engine wrappers and detached history
+
+If your wrapper hides Core's internal history hooks, forward the optional
+`IWtEngine.getCompileRevision()` method to the underlying `WtEngine`. This lets
+detached history detect recompilation even when the schema version is unchanged
+or absent. Without the method, pass the recompile callback to `history.migrate()`
+so history can observe the compile notification.
+
+The counter starts at zero for each engine and advances once per successful
+compilation. Failed compiles, metadata edits and row changes leave it unchanged.
+Use `schemaVersion` for persisted data and `history.migrate()` for application
+upgrades. The counter only identifies compilations within one engine instance.
 
 #### Migrating 0.1 snapshots
 
@@ -4945,8 +4953,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `WtEngine.getCompileRevision()` counts successful compiles. Wrappers can forward this
-  optional `IWtEngine` method so detached history can detect same-version recompiles.
+- Advanced engine wrappers can forward the optional `IWtEngine.getCompileRevision()`
+  counter so detached history can detect same-version recompiles.
 
 ### Changed
 
@@ -6207,6 +6215,8 @@ pnpm run check
 ```
 
 - `pnpm run check` runs `typecheck`, `lint`, `format:check`, `test`, `benchmark`, `build`, `verify:pack`, `docs:check`, and `verify:release`.
+- Run `pnpm run format` before checking file lengths with `pnpm run lint:lines`.
+  See [formatting rules](./FORMATTING.md#file-length) for the 600-line target and 800-line limit.
 - All checks must pass before a pull request is ready.
 
 ## Layout

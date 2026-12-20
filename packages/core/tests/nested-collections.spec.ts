@@ -20,9 +20,7 @@ describe('nested collections', () => {
   it.each([false, true])(
     'preserves wildcard columns in sparse, mixed and relative scopes with a supplied registry %s',
     (supplied) => {
-      const engine = new WtEngine(
-        supplied ? { registry: FunctionRegistry.createWithBuiltins() } : {},
-      );
+      const engine = new WtEngine(supplied ? { registry: FunctionRegistry.createWithBuiltins() } : {});
       engine.compile({
         groups: {
           collection: {
@@ -103,9 +101,7 @@ describe('nested collections', () => {
       'groups[0].items[0].price': { rule: 'groups[0].total + 1' },
     };
     const engine = new WtEngine();
-    expect(() => engine.compile(schema)).toThrow(
-      expect.objectContaining({ code: ErrorCode.CompileCycleDetected }),
-    );
+    expect(() => engine.compile(schema)).toThrow(expect.objectContaining({ code: ErrorCode.CompileCycleDetected }));
     engine.compile({ ...schema, 'groups[0].total': { value: 2 } });
     engine.destroy();
   });
@@ -212,10 +208,7 @@ describe('nested collections', () => {
       path: 'groups[0].items[3].price',
       payload: { value: 4 },
     });
-    const keys = [
-      engine.getCollectionRowKey('groups[0].items', 3),
-      engine.getCollectionRowKey('groups[1].items', 0),
-    ];
+    const keys = [engine.getCollectionRowKey('groups[0].items', 3), engine.getCollectionRowKey('groups[1].items', 0)];
     expect(engine.exportState().values).toMatchObject({
       keys,
       'groups[0].size': 1,
@@ -325,32 +318,29 @@ describe('nested collections', () => {
     engine.destroy();
   });
 
-  it.each([
-    '$parent0.index',
-    '$parent1.index',
-    '$parent0.price',
-    '$parent1.price',
-    '$parent01.price',
-  ])('rejects %s during compilation and runtime patching', (rule) => {
-    const engine = new WtEngine();
-    const price = { value: 1 };
-    expect(() =>
-      engine.compile({ rows: { collection: { itemSchema: { price, bad: { rule } } } } }),
-    ).toThrow(ErrorCode.CompileUndefinedIdentifier);
-    engine.compile({ rows: { collection: { itemSchema: { price } } } });
-    engine.appendItem('rows');
-    for (const payload of [
-      { rule },
-      { visibility: { rule, onHide: HiddenValueBehavior.Preserve } },
-      { validations: [{ rule, message: 'Invalid alias' }] },
-    ]) {
-      expect(() =>
-        engine.dispatch({ type: CommandType.PatchMetadata, path: 'rows[0].price', payload }),
-      ).toThrow(ErrorCode.CompileUndefinedIdentifier);
-    }
-    expect(engine.exportState().values['rows[0].price']).toBe(1);
-    engine.destroy();
-  });
+  it.each(['$parent0.index', '$parent1.index', '$parent0.price', '$parent1.price', '$parent01.price'])(
+    'rejects %s during compilation and runtime patching',
+    (rule) => {
+      const engine = new WtEngine();
+      const price = { value: 1 };
+      expect(() => engine.compile({ rows: { collection: { itemSchema: { price, bad: { rule } } } } })).toThrow(
+        ErrorCode.CompileUndefinedIdentifier,
+      );
+      engine.compile({ rows: { collection: { itemSchema: { price } } } });
+      engine.appendItem('rows');
+      for (const payload of [
+        { rule },
+        { visibility: { rule, onHide: HiddenValueBehavior.Preserve } },
+        { validations: [{ rule, message: 'Invalid alias' }] },
+      ]) {
+        expect(() => engine.dispatch({ type: CommandType.PatchMetadata, path: 'rows[0].price', payload })).toThrow(
+          ErrorCode.CompileUndefinedIdentifier,
+        );
+      }
+      expect(engine.exportState().values['rows[0].price']).toBe(1);
+      engine.destroy();
+    },
+  );
 
   it.each(['$parent.base', '$parent2.base'])(
     'rejects root-level %s during compile and metadata patching while keeping depth >= 1 valid',
@@ -464,9 +454,7 @@ describe('nested collections', () => {
           expect.objectContaining({ code: ErrorCode.InvalidCommand }),
         );
       }
-      expect(engine.getCollectionRows('groups')).toEqual(
-        path === items ? [] : [expect.objectContaining({ index: 0 })],
-      );
+      expect(engine.getCollectionRows('groups')).toEqual(path === items ? [] : [expect.objectContaining({ index: 0 })]);
       engine.dispatch({
         type: CommandType.PatchMetadata,
         path,
@@ -553,553 +541,6 @@ describe('nested collections', () => {
     expect(engine.getBlackboard().get('groups[0].items[0].parentLabel')).toMatchObject({
       kind: 'value',
       value: 'B',
-    });
-
-    engine.destroy();
-  });
-
-  it('wires $parent2 dependencies across three collection levels', () => {
-    const engine = new WtEngine();
-    engine.compile({
-      regions: {
-        collection: {
-          itemSchema: {
-            label: { value: 'R' },
-            groups: {
-              collection: {
-                itemSchema: {
-                  items: {
-                    collection: {
-                      itemSchema: {
-                        amount: { value: 0 },
-                        regionLabel: { rule: '$parent2.label' },
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    engine.appendItem('regions');
-    engine.appendItem('regions[0].groups');
-    engine.appendItem('regions[0].groups[0].items', { amount: 1 });
-    expect(engine.getBlackboard().get('regions[0].groups[0].items[0].regionLabel')).toMatchObject({
-      kind: 'value',
-      value: 'R',
-    });
-
-    engine.dispatch({
-      type: CommandType.SetValue,
-      path: 'regions[0].label',
-      payload: 'S',
-      origin: CommandOrigin.User,
-    });
-    expect(engine.getBlackboard().get('regions[0].groups[0].items[0].regionLabel')).toMatchObject({
-      kind: 'value',
-      value: 'S',
-    });
-
-    engine.destroy();
-  });
-
-  it('wires nested object dependencies inside collection items', () => {
-    const engine = new WtEngine();
-    engine.compile({
-      items: {
-        collection: {
-          itemSchema: {
-            'meta.sku': { value: 'A' },
-            display: { rule: 'meta.sku' },
-          },
-        },
-      },
-    });
-    engine.appendItem('items', { 'meta.sku': 'B' });
-    expect(engine.getBlackboard().get('items[0].display')).toMatchObject({
-      kind: 'value',
-      value: 'B',
-    });
-
-    engine.dispatch({
-      type: CommandType.SetValue,
-      path: 'items[0].meta.sku',
-      payload: 'C',
-      origin: CommandOrigin.User,
-    });
-    expect(engine.getBlackboard().get('items[0].display')).toMatchObject({
-      kind: 'value',
-      value: 'C',
-    });
-
-    engine.destroy();
-  });
-
-  it('preserves wildcard edges for sibling groups', () => {
-    const engine = new WtEngine();
-    engine.compile({
-      groups: {
-        collection: {
-          itemSchema: {
-            items: {
-              collection: {
-                itemSchema: {
-                  amount: { value: 0 },
-                },
-              },
-            },
-          },
-        },
-      },
-      groupTotal: { rule: 'SUM(groups[*].items[*].amount)' },
-    });
-
-    engine.appendItem('groups');
-    engine.appendItem('groups');
-    engine.appendItem('groups[0].items', { amount: 10 });
-    engine.appendItem('groups[1].items', { amount: 20 });
-
-    const graph = getDependencyGraph(engine);
-    const edges: string[] = graph.getDependencies('groupTotal');
-    expect(edges).toContain('groups[0].items[0].amount');
-    expect(edges).toContain('groups[1].items[0].amount');
-
-    engine.removeItem('groups[0].items', 0);
-    const after: string[] = graph.getDependencies('groupTotal');
-    expect(after).not.toContain('groups[0].items[0].amount');
-    expect(after).toContain('groups[1].items[0].amount');
-
-    engine.destroy();
-  });
-
-  it('recomputes every row when a root scalar changes', () => {
-    const engine = new WtEngine();
-    engine.compile({
-      goldSpotPrice: { value: 10 },
-      items: {
-        collection: {
-          itemSchema: {
-            grams: { value: 0 },
-            value: { rule: 'grams * goldSpotPrice' },
-          },
-        },
-      },
-      total: { rule: 'SUM(items[*].value)' },
-    });
-
-    engine.appendItem('items', { grams: 2 });
-    engine.appendItem('items', { grams: 3 });
-    expect(engine.getBlackboard().get('items[0].value')).toMatchObject({ value: 20 });
-    expect(engine.getBlackboard().get('items[1].value')).toMatchObject({ value: 30 });
-    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 50 });
-
-    engine.dispatch({
-      type: CommandType.SetValue,
-      path: 'goldSpotPrice',
-      payload: 20,
-      origin: CommandOrigin.User,
-    });
-    expect(engine.getBlackboard().get('items[0].value')).toMatchObject({ value: 40 });
-    expect(engine.getBlackboard().get('items[1].value')).toMatchObject({ value: 60 });
-    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 100 });
-
-    engine.destroy();
-  });
-
-  it('updates row visibility and omitted totals when a root scalar changes', () => {
-    const engine = new WtEngine();
-    engine.compile({
-      madhhab: { value: 'shafi' },
-      items: {
-        collection: {
-          itemSchema: {
-            amount: {
-              value: 10,
-              visibility: {
-                rule: "madhhab == 'hanafi'",
-                onHide: HiddenValueBehavior.Omit,
-              },
-            },
-          },
-        },
-      },
-      total: { rule: 'SUM(items[*].amount)' },
-    });
-
-    engine.appendItem('items');
-    expect(engine.isFieldVisible('items[0].amount')).toBe(false);
-    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 0 });
-
-    engine.dispatch({
-      type: CommandType.SetValue,
-      path: 'madhhab',
-      payload: 'hanafi',
-      origin: CommandOrigin.User,
-    });
-    expect(engine.isFieldVisible('items[0].amount')).toBe(true);
-    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 10 });
-
-    engine.destroy();
-  });
-
-  it('keeps a local sibling field shadowing a root field of the same name', () => {
-    const engine = new WtEngine();
-    engine.compile({
-      rate: { value: 10 },
-      items: {
-        collection: {
-          itemSchema: {
-            rate: { value: 2 },
-            value: { rule: 'rate * 3' },
-          },
-        },
-      },
-    });
-
-    engine.appendItem('items');
-    expect(engine.getBlackboard().get('items[0].value')).toMatchObject({ value: 6 });
-
-    engine.destroy();
-  });
-
-  it('preserves stable rowKey invariants across sparse deletion, nested recalculation, and export/import', () => {
-    const engine = new WtEngine();
-    const schema = {
-      groups: {
-        collection: {
-          itemSchema: {
-            factor: { value: 1 },
-            items: {
-              collection: {
-                itemSchema: {
-                  qty: { value: 1 },
-                  total: { rule: 'qty * $parent.factor' },
-                },
-              },
-            },
-          },
-        },
-      },
-      grandTotal: { rule: 'SUM(groups[*].items[*].total)' },
-    };
-
-    engine.compile(schema, { schemaVersion: '1.0' });
-    engine.appendItem('groups', { factor: 2 });
-    engine.appendItem('groups', { factor: 3 });
-
-    const groupRows = engine.getCollectionRows('groups');
-    expect(groupRows).toHaveLength(2);
-    const group0Key = groupRows[0]?.key ?? '';
-    const group1Key = groupRows[1]?.key ?? '';
-
-    engine.appendItem('groups[0].items', { qty: 4 });
-    engine.appendItem('groups[0].items', { qty: 5 });
-    engine.appendItem('groups[0].items', { qty: 6 });
-    engine.appendItem('groups[1].items', { qty: 10 });
-
-    const g0Before = engine.getCollectionRows('groups[0].items');
-    expect(g0Before).toHaveLength(3);
-    const firstItemKey = g0Before[0]?.key ?? '';
-    const middleItemKey = g0Before[1]?.key ?? '';
-    const lastItemKey = g0Before[2]?.key ?? '';
-
-    // Sparse deletion of middle child row by stable rowKey
-    engine.removeItemByKey('groups[0].items', middleItemKey);
-    expect(engine.getCollectionRows('groups[0].items')).toEqual([
-      { key: firstItemKey, index: 0 },
-      { key: lastItemKey, index: 2 },
-    ]);
-    expect(engine.resolveCollectionPath('groups[0].items', middleItemKey, 'qty')).toBe('');
-    expect(engine.resolveCollectionPath('groups[0].items', lastItemKey, 'qty')).toBe(
-      'groups[0].items[2].qty',
-    );
-    // (4 + 6) * 2 + 10 * 3 = 50
-    expect(engine.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 50 });
-
-    // Parent update recomputes surviving sparse child rows only
-    engine.dispatch({
-      type: CommandType.SetValue,
-      path: engine.resolveCollectionPath('groups', group0Key, 'factor'),
-      payload: 4,
-      origin: CommandOrigin.User,
-    });
-    // (4 + 6) * 4 + 10 * 3 = 70
-    expect(engine.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 70 });
-
-    // Round-trip through exportState() / importState() into a fresh engine preserves exact rowKeys
-    const snapshot = engine.exportState();
-    const rehydrated = new WtEngine();
-    rehydrated.compile(schema, { schemaVersion: '1.0' });
-    rehydrated.importState(snapshot);
-
-    expect(rehydrated.getCollectionRows('groups')).toEqual([
-      { key: group0Key, index: 0 },
-      { key: group1Key, index: 1 },
-    ]);
-    expect(rehydrated.getCollectionRows('groups[0].items')).toEqual([
-      { key: firstItemKey, index: 0 },
-      { key: lastItemKey, index: 2 },
-    ]);
-    expect(rehydrated.resolveCollectionPath('groups[0].items', lastItemKey, 'total')).toBe(
-      'groups[0].items[2].total',
-    );
-    expect(rehydrated.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 70 });
-
-    // Appending after rehydration mints a strictly fresh key without colliding with restored keys
-    rehydrated.appendItem('groups[0].items', { qty: 1 });
-    const g0After = rehydrated.getCollectionRows('groups[0].items');
-    expect(g0After).toHaveLength(3);
-    const newestKey = g0After[2]?.key ?? '';
-    expect(newestKey).not.toBe(firstItemKey);
-    expect(newestKey).not.toBe(middleItemKey);
-    expect(newestKey).not.toBe(lastItemKey);
-    expect(g0After[2]?.index).toBe(3);
-
-    rehydrated.destroy();
-    engine.destroy();
-  });
-
-  it('evaluates and incrementally updates partially concrete wildcards like SUM(groups[0].items[*].total)', () => {
-    const schema = {
-      groups: {
-        collection: {
-          itemSchema: {
-            label: { value: '' },
-            items: {
-              collection: {
-                itemSchema: {
-                  qty: { value: 1 },
-                  price: { value: 0 },
-                  total: { rule: 'qty * price' },
-                },
-              },
-            },
-          },
-        },
-      },
-      firstGroupTotal: { rule: 'SUM(groups[0].items[*].total)' },
-      allGroupsTotal: { rule: 'SUM(groups[*].items[*].total)' },
-    };
-
-    const engine = new WtEngine();
-    engine.compile(schema, { schemaVersion: '1.0' });
-    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 0 });
-    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 0 });
-
-    engine.appendItem('groups', { label: 'G0' });
-    engine.appendItem('groups', { label: 'G1' });
-
-    engine.appendItem('groups[0].items', { qty: 2, price: 10 });
-    engine.appendItem('groups[0].items', { qty: 3, price: 20 });
-    engine.appendItem('groups[1].items', { qty: 5, price: 100 });
-
-    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 80 });
-    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 580 });
-
-    // Editing a group 0 item updates both sums
-    engine.dispatch({
-      type: CommandType.SetValue,
-      path: 'groups[0].items[0].price',
-      payload: 25,
-      origin: CommandOrigin.User,
-    });
-    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 110 });
-    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 610 });
-
-    // Editing a group 1 item updates allGroupsTotal without changing firstGroupTotal
-    const g1Edit = engine.dispatch({
-      type: CommandType.SetValue,
-      path: 'groups[1].items[0].price',
-      payload: 40,
-      origin: CommandOrigin.User,
-    });
-    expect(g1Edit.changes['firstGroupTotal']).toBeUndefined();
-    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 110 });
-    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 310 });
-
-    // Removing an item from group 0 recomputes firstGroupTotal accurately
-    engine.removeItem('groups[0].items', 1);
-    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 50 });
-    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 250 });
-
-    // Round-trip via exportState() / importState() keeps partially concrete wildcard totals intact
-    const snapshot = engine.exportState();
-    const rehydrated = new WtEngine();
-    rehydrated.compile(schema, { schemaVersion: '1.0' });
-    rehydrated.importState(snapshot);
-    expect(rehydrated.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 50 });
-    expect(rehydrated.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 250 });
-
-    rehydrated.destroy();
-    engine.destroy();
-  });
-
-  it('recursively removes nested descendants on parent removal, rolls back cleanly, and round-trips state', () => {
-    const schema = {
-      groups: {
-        collection: {
-          itemSchema: {
-            label: { value: '' },
-            items: {
-              collection: {
-                itemSchema: {
-                  qty: { value: 1 },
-                  price: { value: 0 },
-                  total: { rule: 'qty * price' },
-                },
-              },
-            },
-          },
-        },
-      },
-      firstGroupTotal: { rule: 'SUM(groups[0].items[*].total)' },
-      allGroupsTotal: { rule: 'SUM(groups[*].items[*].total)' },
-    };
-
-    const engine = new WtEngine();
-    engine.compile(schema, { schemaVersion: '1.0' });
-    engine.appendItem('groups', { label: 'G0' });
-    engine.appendItem('groups', { label: 'G1' });
-    engine.appendItem('groups[0].items', { qty: 2, price: 15 });
-    engine.appendItem('groups[0].items', { qty: 1, price: 20 });
-    engine.appendItem('groups[1].items', { qty: 4, price: 25 });
-
-    const preRollbackNestedRows = engine.getCollectionRows('groups[0].items');
-    expect(preRollbackNestedRows).toHaveLength(2);
-
-    // Atomic rollback restores parent row, nested descendants, nested row keys, and totals
-    expect(() =>
-      engine.batch((dispatch) => {
-        dispatch({
-          type: CommandType.RemoveItem,
-          path: 'groups',
-          index: 0,
-          origin: CommandOrigin.User,
-        });
-        throw new Error('force rollback');
-      }),
-    ).toThrow('force rollback');
-
-    expect(engine.getCollectionRows('groups')).toHaveLength(2);
-    expect(engine.getCollectionRows('groups[0].items')).toEqual(preRollbackNestedRows);
-    expect(engine.getSchema()['groups[0].items[0].total']).toBeDefined();
-    expect(engine.getSchema()['groups[0].items[1].price']).toBeDefined();
-    expect(engine.getBlackboard().get('groups[0].items[0].total')).toEqual({
-      kind: 'value',
-      value: 30,
-    });
-    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 50 });
-    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 150 });
-
-    // Forward parent removal clears parent and all nested descendant paths/rows
-    const removeCs = engine.removeItem('groups', 0);
-    expect(removeCs.deletedPaths).toContain('groups[0].label');
-    expect(removeCs.deletedPaths).toContain('groups[0].items[0].qty');
-    expect(removeCs.deletedPaths).toContain('groups[0].items[0].total');
-    expect(removeCs.deletedPaths).toContain('groups[0].items[1].total');
-
-    const schemaAfterRemove = engine.getSchema();
-    expect(Object.keys(schemaAfterRemove).some((p) => p.startsWith('groups[0].'))).toBe(false);
-    expect(engine.getCollectionRows('groups[0].items')).toEqual([]);
-    expect(engine.getBlackboard().get('groups[0].items[0].total')).toBeUndefined();
-    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 0 });
-    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 100 });
-
-    // Round-trip via exportState() / importState() has no orphaned descendants
-    const exported = engine.exportState();
-    expect(Object.keys(exported.values).some((p) => p.startsWith('groups[0].'))).toBe(false);
-    expect(exported.rowKeys?.['groups[0].items']).toBeUndefined();
-
-    const rehydrated = new WtEngine();
-    rehydrated.compile(schema, { schemaVersion: '1.0' });
-    rehydrated.importState(exported);
-    expect(Object.keys(rehydrated.getSchema()).some((p) => p.startsWith('groups[0].'))).toBe(false);
-    expect(rehydrated.getCollectionRows('groups[0].items')).toEqual([]);
-    expect(rehydrated.getCollectionRows('groups[1].items')).toHaveLength(1);
-    expect(rehydrated.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 0 });
-    expect(rehydrated.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 100 });
-
-    rehydrated.destroy();
-    engine.destroy();
-  });
-
-  it('restores wildcard dynamic edges when nested dependents follow source items during RemoveItem rollback', () => {
-    const engine = new WtEngine();
-    engine.compile({
-      groups: {
-        collection: {
-          itemSchema: {
-            items: {
-              collection: {
-                itemSchema: {
-                  qty: { value: 1 },
-                  price: { value: 0 },
-                  total: { rule: 'qty * price' },
-                },
-              },
-            },
-            // Declared after items so groups[0].items[0].total precedes groups[0].summaries[0].groupSum in removedEntries
-            summaries: {
-              collection: {
-                itemSchema: {
-                  groupSum: { value: 0 },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    engine.appendItem('groups');
-    engine.appendItem('groups[0].items', { qty: 2, price: 15 });
-    engine.appendItem('groups[0].summaries');
-    engine.dispatch({
-      type: CommandType.PatchMetadata,
-      path: 'groups[0].summaries[0].groupSum',
-      payload: { rule: 'SUM(groups[0].items[*].total)' },
-      origin: CommandOrigin.User,
-    });
-    expect(engine.getBlackboard().get('groups[0].summaries[0].groupSum')).toEqual({
-      kind: 'value',
-      value: 30,
-    });
-
-    expect(() =>
-      engine.batch((dispatch) => {
-        dispatch({
-          type: CommandType.RemoveItem,
-          path: 'groups',
-          index: 0,
-          origin: CommandOrigin.User,
-        });
-        throw new Error('rollback group removal');
-      }),
-    ).toThrow('rollback group removal');
-
-    // Pass 2 must restore the dynamic wildcard edge into groups[0].summaries[0].groupSum
-    const graph = (
-      engine as unknown as { dependencyGraph: { getDependencies(p: string): string[] } }
-    ).dependencyGraph;
-    expect(graph.getDependencies('groups[0].summaries[0].groupSum')).toContain(
-      'groups[0].items[0].total',
-    );
-    expect(engine.explain('groups[0].summaries[0].groupSum').dependencies).toEqual([
-      'groups[0].items[*].total',
-    ]);
-
-    engine.dispatch({
-      type: CommandType.SetValue,
-      path: 'groups[0].items[0].price',
-      payload: 25,
-      origin: CommandOrigin.User,
-    });
-    expect(engine.getBlackboard().get('groups[0].summaries[0].groupSum')).toEqual({
-      kind: 'value',
-      value: 50,
     });
 
     engine.destroy();

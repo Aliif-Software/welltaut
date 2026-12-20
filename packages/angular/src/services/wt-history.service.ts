@@ -1,19 +1,5 @@
-import {
-  DestroyRef,
-  Injectable,
-  OnDestroy,
-  Optional,
-  Provider,
-  computed,
-  signal,
-} from '@angular/core';
-import {
-  EngineHistory,
-  ErrorCode,
-  WtProtocolError,
-  type MigrationPolicy,
-  type WtEngine,
-} from '@welltaut/core';
+import { DestroyRef, Injectable, OnDestroy, Optional, Provider, computed, signal } from '@angular/core';
+import { EngineHistory, ErrorCode, WtProtocolError, type MigrationPolicy, type WtEngine } from '@welltaut/core';
 import { migrateHistoryToEngine } from '@welltaut/core/adapter';
 
 import { tryInjectOptional } from '../try-inject';
@@ -41,21 +27,17 @@ export class WtHistoryService implements OnDestroy {
 
   readonly canUndo = computed(() => this.historyState()?.canUndo ?? false);
   readonly canRedo = computed(() => this.historyState()?.canRedo ?? false);
-  readonly depth = computed<{ undo: number; redo: number }>(
-    () => this.historyState()?.depth ?? { undo: 0, redo: 0 },
-  );
+  readonly depth = computed<{ undo: number; redo: number }>(() => this.historyState()?.depth ?? { undo: 0, redo: 0 });
 
   /**
-   * Accepts an explicit service so plain `new WtHistoryService(service)` works outside an Angular
-   * injection context. With DI, the listeners are registered at construction time, so a history
-   * created before `compile()` still attaches when the engine becomes available.
+   * Accepts an explicit service so plain `new WtHistoryService(service)` works outside an Angular injection context.
+   * With DI, the listeners are registered at construction time, so a history created before `compile()` still attaches
+   * when the engine becomes available.
    */
   constructor(@Optional() explicitEngineService?: WtEngineService) {
     const engineService = explicitEngineService ?? tryInjectOptional(WtEngineService);
     if (!engineService) {
-      throw new Error(
-        'WtHistoryService requires a WtEngineService provider or an explicit instance.',
-      );
+      throw new Error('WtHistoryService requires a WtEngineService provider or an explicit instance.');
     }
     this.engineService = engineService;
 
@@ -100,10 +82,7 @@ export class WtHistoryService implements OnDestroy {
         recompile();
         const next = this.engineService.getEngine();
         if (!next || !next.isCompiled()) {
-          throw new WtProtocolError(
-            ErrorCode.EngineNotCompiled,
-            'Migration requires a compiled engine.',
-          );
+          throw new WtProtocolError(ErrorCode.EngineNotCompiled, 'Migration requires a compiled engine.');
         }
         this.engine = next;
         return next;

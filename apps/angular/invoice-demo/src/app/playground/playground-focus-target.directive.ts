@@ -1,18 +1,10 @@
-import {
-  AfterViewInit,
-  Directive,
-  ElementRef,
-  OnChanges,
-  OnDestroy,
-  inject,
-  input,
-} from '@angular/core';
+import { AfterViewInit, Directive, ElementRef, OnChanges, OnDestroy, inject, input } from '@angular/core';
 
 import { PlaygroundEngineService } from './playground-engine.service';
 
 /**
- * Registers a playground control's DOM element and field mount with `PlaygroundEngineService`'s
- * `WtFocusController` so `/playground` uses the real adapter focus contract.
+ * Registers a playground control's DOM element and field mount with `PlaygroundEngineService`'s `WtFocusController` so
+ * `/playground` uses the real adapter focus contract.
  */
 @Directive({
   selector: '[appPlaygroundFocusTarget]',
@@ -52,9 +44,6 @@ export class PlaygroundFocusTargetDirective implements AfterViewInit, OnChanges,
     const path = this.appPlaygroundFocusTarget();
     if (!path || !this.engineService) return;
     this.unregisterMount = this.engineService.registerFieldMount(path);
-    this.unregisterTarget = this.engineService.registerFocusTarget(
-      path,
-      this.elementRef.nativeElement,
-    );
+    this.unregisterTarget = this.engineService.registerFocusTarget(path, this.elementRef.nativeElement);
   }
 }

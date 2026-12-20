@@ -124,14 +124,7 @@ describe('indexed validation scopes', () => {
     expect(paths(status(row('B')))).toEqual(b);
     expect(paths(status(collection(lines)))).toEqual(all);
     expect(paths(status(object('bill')))).toEqual([...info, ...all, 'bill.title']);
-    const union = status(
-      row('A'),
-      field(taxes),
-      object('bill'),
-      collection(lines),
-      row('B'),
-      object('bill'),
-    );
+    const union = status(row('A'), field(taxes), object('bill'), collection(lines), row('B'), object('bill'));
     expect(paths(union)).toEqual([...a, taxes, ...info, lines, b[0], b[2], b[3], 'bill.title']);
     expect(union.issues.map(({ path, rowKey }) => [path, rowKey])).toEqual([
       ['bill.info', undefined],
@@ -177,14 +170,7 @@ describe('indexed validation scopes', () => {
     engine.dispatch(metadata(lines + '[1].detail.note', { validations: [required] }));
     expect(paths(status(row('A')))).toContain(lines + '[1].detail.note');
     engine.removeItemByKey(lines, 'B');
-    const stale = status(
-      row('B'),
-      row('B'),
-      row('C'),
-      field('unknown'),
-      object('other'),
-      collection('absent'),
-    );
+    const stale = status(row('B'), row('B'), row('C'), field('unknown'), object('other'), collection('absent'));
     expect(stale.issues.map(({ kind, path, rowKey }) => [kind, path, rowKey])).toEqual(
       [[lines, 'B'], [lines, 'C'], ['unknown'], ['other'], ['absent']].map(([path, key]) => [
         ValidationRuleName.Unavailable,
@@ -238,8 +224,7 @@ describe('indexed validation scopes', () => {
     const read = vi.fn(() => {
       throw new Error('getter invoked');
     });
-    const accessor = (key: string) =>
-      Object.defineProperty({}, key, { get: read, enumerable: true });
+    const accessor = (key: string) => Object.defineProperty({}, key, { get: read, enumerable: true });
     const badQueries: unknown[] = [
       null,
       0,
@@ -295,12 +280,10 @@ describe('indexed validation scopes', () => {
     const check = vi.spyOn(validation, 'validateField');
     try {
       for (const bad of badScopes)
-        expect(() =>
-          validation.getValidationStatus(query(field('billing'), bad as ValidationScope)),
-        ).toThrow(invalid(1));
-      expect(() =>
-        validation.getValidationStatus(['cap', field('cap')] as unknown as string[]),
-      ).toThrow(invalid(1));
+        expect(() => validation.getValidationStatus(query(field('billing'), bad as ValidationScope))).toThrow(
+          invalid(1),
+        );
+      expect(() => validation.getValidationStatus(['cap', field('cap')] as unknown as string[])).toThrow(invalid(1));
       expect(read).not.toHaveBeenCalled();
       expect(check).not.toHaveBeenCalled();
     } finally {
@@ -308,43 +291,40 @@ describe('indexed validation scopes', () => {
     }
   });
 
-  it.each(Object.values(HiddenValueBehavior))(
-    'honors %s, drafts, visibility failures and ordered issues',
-    (onHide) => {
-      const engine = setup({
-        show: { value: true },
-        'page.cost': {
-          value: '',
-          visibility: { rule: 'show', onHide },
-          validations: [{ rule: 'false', message: 'Fail' }, required],
-        },
-        'page.calc': { rule: '1 / 0', visibility: { rule: 'show', onHide } },
-        'other.cost': { value: 1 },
-        broken: { visibility: { rule: '1 / 0 > 1', onHide } },
-      });
-      const validation = new WtValidation(engine);
-      const page = query(object('page'));
-      validation.setDraft('page.cost', drafted);
-      validation.setDraft('other.cost', drafted);
-      const visible = validation.getValidationStatus(page);
-      expect(visible.issues.map((i) => i.kind)).toEqual(['evaluation', 'incomplete', 'invalid']);
-      expect(visible.errorsByPath['page.cost']).toEqual(['Fail', 'Required', drafted.message]);
-      expect(validation.getDrafts().size).toBe(2);
-      engine.dispatch({ type: CommandType.SetValue, path: 'show', payload: false });
-      expect(validation.getValidationStatus(page)).toMatchObject({
-        valid: true,
-        ready: true,
-        results: [],
-        issues: [],
-      });
-      expect(validation.getValidationStatus(query(field('broken')))).toMatchObject({
-        valid: true,
-        ready: false,
-        issues: [{ kind: 'evaluation', path: 'broken' }],
-      });
-      expect(validation.getDrafts().get('other.cost')).toEqual(drafted);
-    },
-  );
+  it.each(Object.values(HiddenValueBehavior))('honors %s, drafts, visibility failures and ordered issues', (onHide) => {
+    const engine = setup({
+      show: { value: true },
+      'page.cost': {
+        value: '',
+        visibility: { rule: 'show', onHide },
+        validations: [{ rule: 'false', message: 'Fail' }, required],
+      },
+      'page.calc': { rule: '1 / 0', visibility: { rule: 'show', onHide } },
+      'other.cost': { value: 1 },
+      broken: { visibility: { rule: '1 / 0 > 1', onHide } },
+    });
+    const validation = new WtValidation(engine);
+    const page = query(object('page'));
+    validation.setDraft('page.cost', drafted);
+    validation.setDraft('other.cost', drafted);
+    const visible = validation.getValidationStatus(page);
+    expect(visible.issues.map((i) => i.kind)).toEqual(['evaluation', 'incomplete', 'invalid']);
+    expect(visible.errorsByPath['page.cost']).toEqual(['Fail', 'Required', drafted.message]);
+    expect(validation.getDrafts().size).toBe(2);
+    engine.dispatch({ type: CommandType.SetValue, path: 'show', payload: false });
+    expect(validation.getValidationStatus(page)).toMatchObject({
+      valid: true,
+      ready: true,
+      results: [],
+      issues: [],
+    });
+    expect(validation.getValidationStatus(query(field('broken')))).toMatchObject({
+      valid: true,
+      ready: false,
+      issues: [{ kind: 'evaluation', path: 'broken' }],
+    });
+    expect(validation.getDrafts().get('other.cost')).toEqual(drafted);
+  });
 
   it('leaves unrelated dirty validators for their first read after a bulk edit', () => {
     const engine = new WtEngine();
@@ -357,9 +337,7 @@ describe('indexed validation scopes', () => {
     const entry = { value: 1, validations: [{ rule: 'seen', message: 'Seen' }] };
     engine.compile({ one: entry, two: entry, three: entry });
     visits.length = 0;
-    engine.execute(
-      ['one', 'two', 'three'].map((path) => ({ type: CommandType.SetValue, path, payload: 2 })),
-    );
+    engine.execute(['one', 'two', 'three'].map((path) => ({ type: CommandType.SetValue, path, payload: 2 })));
     validation.getValidationStatus(query(field('two'), field('two')));
     expect(visits).toEqual(['two']);
     validation.getValidationStatus(query(field('two')));

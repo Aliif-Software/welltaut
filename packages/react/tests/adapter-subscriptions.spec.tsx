@@ -12,19 +12,8 @@ import { getAdapterSnapshot } from '@welltaut/core/adapter';
 import { StrictMode, useLayoutEffect } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import {
-  getEngineSnapshot,
-  subscribeEngine,
-  useEngineVersion,
-  useWtCollection,
-  useWtEngine,
-  useWtField,
-} from '../src';
-import {
-  getEngineStoreSnapshot,
-  subscribeCollection,
-  subscribeEngineField,
-} from '../src/engine-version';
+import { getEngineSnapshot, subscribeEngine, useEngineVersion, useWtCollection, useWtEngine, useWtField } from '../src';
+import { getEngineStoreSnapshot, subscribeCollection, subscribeEngineField } from '../src/engine-version';
 
 afterEach(cleanup);
 
@@ -132,10 +121,7 @@ it('closes a bare schema subscription gap in Strict Mode and catches up across u
 it('rebinds across equal revisions without retaining the old source or emitting a synthetic change', () => {
   const hook = renderHook(
     ({ cap }) => {
-      const api = useWtEngine(
-        { qty: { value: cap } },
-        { engineOptions: { maxCollectionRows: cap } },
-      );
+      const api = useWtEngine({ qty: { value: cap } }, { engineOptions: { maxCollectionRows: cap } });
       return { api, field: useWtField(api, 'qty'), version: useEngineVersion(api.engine) };
     },
     { initialProps: { cap: 2 }, wrapper: StrictMode },
@@ -205,9 +191,7 @@ it('keeps batched async notifications local to their target', async () => {
   const asyncChecks = new AsyncValidationService(validation, { debounceMs: 0 });
   asyncChecks.registerAsyncValidator('code', async () => ({ path: 'code', valid: true }));
   const seen: string[] = [];
-  const stops = ['code', 'other'].map((path) =>
-    subscribeEngineField(engine, path, () => seen.push(path), validation),
-  );
+  const stops = ['code', 'other'].map((path) => subscribeEngineField(engine, path, () => seen.push(path), validation));
   try {
     let answer: ReturnType<typeof asyncChecks.validateAsync> | undefined;
     engine.batch(() => {
@@ -300,10 +284,7 @@ it('keeps nested collection indices, removeAt and field paths numeric across mov
 it('invalidates a custom validator that reads the engine and preserves unrelated pure slices', () => {
   const engine = new WtEngine();
   const validation = new WtValidation(engine);
-  validation.registerValidator(
-    'enabled',
-    (_value, context) => context.engine.explain('flag').value === true,
-  );
+  validation.registerValidator('enabled', (_value, context) => context.engine.explain('flag').value === true);
   engine.compile({
     flag: { value: false },
     code: { value: 1, validations: [{ rule: 'enabled', message: 'Disabled' }] },

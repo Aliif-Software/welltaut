@@ -1,11 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  forwardRef,
-  inject,
-  input,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, forwardRef, inject, input } from '@angular/core';
 
 import { WtFieldType } from '../constants';
 import { NgWtField } from '../schema-transform';
@@ -34,12 +27,7 @@ export interface WtChildNodeEntry {
 @Component({
   selector: 'wt-node',
   standalone: true,
-  imports: [
-    WtFieldComponent,
-    WtCollectionComponent,
-    WtCollectionTemplateDirective,
-    forwardRef(() => WtNodeComponent),
-  ],
+  imports: [WtFieldComponent, WtCollectionComponent, WtCollectionTemplateDirective, forwardRef(() => WtNodeComponent)],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (resolvedField()) {
@@ -75,14 +63,7 @@ export interface WtChildNodeEntry {
                 let-removeByKey="removeByKey"
                 let-disabled="disabled"
               >
-                <button
-                  type="button"
-                  data-wt-action="add-item"
-                  [disabled]="disabled"
-                  (click)="append()"
-                >
-                  Add
-                </button>
+                <button type="button" data-wt-action="add-item" [disabled]="disabled" (click)="append()">Add</button>
                 @for (row of rows; track row.key) {
                   <div>
                     @for (key of itemFieldKeys(); track key) {
@@ -177,7 +158,5 @@ export class WtNodeComponent {
     }));
   });
 
-  readonly groupContainerClass = computed(() =>
-    this.level() === 0 ? 'wt-node-root' : 'wt-node-nested',
-  );
+  readonly groupContainerClass = computed(() => (this.level() === 0 ? 'wt-node-root' : 'wt-node-nested'));
 }

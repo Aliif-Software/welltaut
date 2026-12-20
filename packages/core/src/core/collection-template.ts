@@ -13,8 +13,7 @@ export function findWildcardTemplateField(
   for (let i = rows.length - 1; i >= 0; i--) {
     const owner = rows[i];
     if (owner === undefined || Object.hasOwn(schema, owner.collectionPath) === false) continue;
-    let fields: Readonly<WtSchema> | undefined =
-      schema[owner.collectionPath]?.collection?.itemSchema;
+    let fields: Readonly<WtSchema> | undefined = schema[owner.collectionPath]?.collection?.itemSchema;
     let offset = owner.end + 1;
     for (let j = i + 1; fields && j < rows.length; j++) {
       const child = rows[j];
@@ -31,10 +30,7 @@ export function findWildcardTemplateField(
   return undefined;
 }
 
-export function resolveSnapshotField(
-  schema: Readonly<WtSchema>,
-  path: string,
-): WtField | undefined {
+export function resolveSnapshotField(schema: Readonly<WtSchema>, path: string): WtField | undefined {
   return Object.hasOwn(schema, path)
     ? schema[path]
     : findWildcardTemplateField(schema, path, () => true, true, 'snapshot');

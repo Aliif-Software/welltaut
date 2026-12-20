@@ -5,11 +5,7 @@ import { CollectionRowRegistry } from '../src/core/collection-runtime';
 import { EngineCompiler } from '../src/core/engine-compiler';
 import { RowMap } from '../src/core/row-index';
 import { RowOrder } from '../src/core/row-order';
-import {
-  type Location,
-  StructuredBoundary,
-  StructuredOperation,
-} from '../src/core/structured-json';
+import { type Location, StructuredBoundary, StructuredOperation } from '../src/core/structured-json';
 import { StructuredShape } from '../src/core/structured-shape';
 import { TransactionFrameManager, type TransactionFrameSavepoint } from '../src/core/transaction';
 import { height, measure, model } from './order-work';
@@ -126,8 +122,7 @@ export function observe(engine: WtEngine, label: string, n: number, action: () =
     hook(TransactionFrameManager.prototype, 'popFrame', (_, __, value) => {
       const frame = value as TransactionFrameSavepoint | undefined;
       if (frame) {
-        counts.pendingJournal +=
-          (frame.pendingContextUndo?.size ?? 0) + (frame.pendingDeletedUndo?.size ?? 0);
+        counts.pendingJournal += (frame.pendingContextUndo?.size ?? 0) + (frame.pendingDeletedUndo?.size ?? 0);
         counts.presenceJournal += frame.containers?.size ?? 0;
       }
     });
@@ -139,10 +134,7 @@ export function observe(engine: WtEngine, label: string, n: number, action: () =
     }
     for (const type of ['add', 'delete'])
       hook(RowOrder.prototype, type, (_, tree) => {
-        counts.maxHeight = Math.max(
-          counts.maxHeight,
-          (tree as { root?: { height: number } }).root?.height ?? 0,
-        );
+        counts.maxHeight = Math.max(counts.maxHeight, (tree as { root?: { height: number } }).root?.height ?? 0);
       });
     // Use the same ECMAScript string order for default string sorts. Measure
     // actual comparisons and the common prefix inspected by each comparison.
@@ -189,10 +181,7 @@ export function observe(engine: WtEngine, label: string, n: number, action: () =
     counts.maxHeight = Math.max(counts.maxHeight, counts.finalHeight);
     const result = { ...counts, ...work };
     if (process.env.WT_STRUCTURED_COUNTS)
-      appendFileSync(
-        process.env.WT_STRUCTURED_COUNTS,
-        JSON.stringify({ label, n, ...result }) + '\n',
-      );
+      appendFileSync(process.env.WT_STRUCTURED_COUNTS, JSON.stringify({ label, n, ...result }) + '\n');
     return result;
   } finally {
     for (const undo of cleanup.reverse()) undo();

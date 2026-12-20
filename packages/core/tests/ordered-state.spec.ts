@@ -102,8 +102,7 @@ describe('ordered state', () => {
       );
       expect(engine.exportState()).toEqual(before);
     }
-    for (const items of [['B'], ['B', 'B'], ['A', 'C'], ['A', 'B', 'B']])
-      reject({ order: { ...before.order, items } });
+    for (const items of [['B'], ['B', 'B'], ['A', 'C'], ['A', 'B', 'B']]) reject({ order: { ...before.order, items } });
     reject({ order: {} });
     reject({ order: { ...before.order, unknown: [] } });
     for (const items of [
@@ -190,9 +189,7 @@ describe('ordered state', () => {
     engine.importState(state);
     expect(engine.exportState()).toEqual(state);
     expect(engine.explain('items[3].derived').exists).toBe(false);
-    expect(() =>
-      engine.importState({ ...state, values: { ...state.values, 'items[3].derived': 2 } }),
-    ).toThrow();
+    expect(() => engine.importState({ ...state, values: { ...state.values, 'items[3].derived': 2 } })).toThrow();
 
     const fresh = new WtEngine();
     fresh.compile({ items: schema.items }, { positionBindings: true });
@@ -221,9 +218,7 @@ describe('ordered state', () => {
     expect(Object.keys(state.rowKeys)).toEqual(['sections[2].items']);
     engine.importState(state);
     expect(engine.exportState()).toEqual(state);
-    expect(() =>
-      engine.importState({ ...state, values: { 'sections[3].items[4].x': 9 } }),
-    ).toThrow();
+    expect(() => engine.importState({ ...state, values: { 'sections[3].items[4].x': 9 } })).toThrow();
   });
 
   it('rejects an extra ancestor registry even when the numeric prefix occurs in a flat declaration', () => {
@@ -236,9 +231,7 @@ describe('ordered state', () => {
         rowKeys: { ...state.rowKeys, sections: [{ index: 2, key: 'unexpected' }] },
         order: { ...state.order, sections: ['unexpected'] },
       }),
-    ).toThrowError(
-      expect.objectContaining({ details: expect.objectContaining({ reason: 'stateOrder' }) }),
-    );
+    ).toThrowError(expect.objectContaining({ details: expect.objectContaining({ reason: 'stateOrder' }) }));
     expect(engine.exportState()).toEqual(state);
   });
 
@@ -297,9 +290,7 @@ describe('ordered state', () => {
       expect(target.exportState()).toEqual(state);
       expect(target.getCollectionRowKey('items', 4)).toBeUndefined();
       expect(() => target.importState({ ...state, values: { 'items[5].x': 1 } })).toThrow();
-      expect(() =>
-        target.importState({ ...state, rowKeys: { items: [] }, order: { items: [] } }),
-      ).toThrow();
+      expect(() => target.importState({ ...state, rowKeys: { items: [] }, order: { items: [] } })).toThrow();
       expect(target.exportState()).toEqual(state);
     }
   });

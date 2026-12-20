@@ -5,18 +5,8 @@ import { assertNotPreview } from '../core/errors';
 import { ChangeSet, EngineValue } from '../core/model';
 import { innermostRowOwner } from '../core/path';
 import { cloneValue, valuesEqual } from '../core/transaction';
-import {
-  ATTACH_ASYNC_INDEX,
-  type AsyncEvidence,
-  NOTIFY_VALIDATION_STATUS,
-  STAGE_ASYNC,
-} from './validation-internal';
-import {
-  createValidResult,
-  freezeValidationResult,
-  type WtValidation,
-  type ValidationResult,
-} from './wt-validation';
+import { ATTACH_ASYNC_INDEX, type AsyncEvidence, NOTIFY_VALIDATION_STATUS, STAGE_ASYNC } from './validation-internal';
+import { createValidResult, freezeValidationResult, type WtValidation, type ValidationResult } from './wt-validation';
 
 export interface AsyncValidationRequest {
   path: string;
@@ -91,8 +81,7 @@ export class AsyncValidationService {
     this.asyncValidators.set(path, existing);
     // The append-only list length is the registration generation. A request
     // for the previous list can no longer certify the field.
-    if (this.pendingValidations.has(path) || this.resolvedResults.has(path))
-      this.cancelPendingValidation(path);
+    if (this.pendingValidations.has(path) || this.resolvedResults.has(path)) this.cancelPendingValidation(path);
     else if (existing.length === 1) this.validation[NOTIFY_VALIDATION_STATUS]();
   }
 
@@ -200,11 +189,7 @@ export class AsyncValidationService {
             this.finalizeRequest(path, pendingEntry, { kind: 'resolved', outcome, abort: false });
           })
           .catch((error) => {
-            if (
-              pendingEntry.finalized ||
-              abortController.signal.aborted ||
-              !this.isCurrentEpoch(path, epoch)
-            ) {
+            if (pendingEntry.finalized || abortController.signal.aborted || !this.isCurrentEpoch(path, epoch)) {
               this.finalizeRequest(path, pendingEntry, { kind: 'cancelled', abort: false });
               return;
             }
@@ -358,18 +343,10 @@ export class AsyncValidationService {
         try {
           pending.abortController.abort();
         } catch (error) {
-          safeLogError(
-            getEngineInternalHost(this.engine).getLogger(),
-            'Async validation abort error:',
-            error,
-          );
+          safeLogError(getEngineInternalHost(this.engine).getLogger(), 'Async validation abort error:', error);
         }
       }
-      if (
-        resolution.kind === 'resolved' &&
-        !this.destroyed &&
-        this.getPathEpoch(path) === expectedEpoch
-      ) {
+      if (resolution.kind === 'resolved' && !this.destroyed && this.getPathEpoch(path) === expectedEpoch) {
         this.resolvedResults.set(path, resolution.outcome.asyncOnly);
         const evidence = this.evidence.get(path);
         if (evidence?.epoch === pending.epoch)
@@ -387,11 +364,7 @@ export class AsyncValidationService {
     }
   }
 
-  private buildFailureOutcome(
-    path: string,
-    value: EngineValue,
-    asyncMessage: string,
-  ): ValidationRunOutcome {
+  private buildFailureOutcome(path: string, value: EngineValue, asyncMessage: string): ValidationRunOutcome {
     let syncErrors: readonly { message: string; rule: string }[] = [];
     let syncWarnings: readonly { message: string; rule: string }[] = [];
     try {
@@ -426,11 +399,7 @@ export class AsyncValidationService {
     return this.buildFailureOutcome(path, value, 'Async validation timed out');
   }
 
-  private buildErrorOutcome(
-    path: string,
-    value: EngineValue,
-    error: unknown,
-  ): ValidationRunOutcome {
+  private buildErrorOutcome(path: string, value: EngineValue, error: unknown): ValidationRunOutcome {
     const message = error instanceof Error ? error.message : String(error);
     return this.buildFailureOutcome(path, value, `Async validation error: ${message}`);
   }
@@ -503,9 +472,7 @@ export class AsyncValidationService {
 
   private isCurrentRequest(path: string, epoch: number): boolean {
     const current = this.pendingValidations.get(path);
-    return Boolean(
-      !this.destroyed && current && current.epoch === epoch && this.epochByPath.get(path) === epoch,
-    );
+    return Boolean(!this.destroyed && current && current.epoch === epoch && this.epochByPath.get(path) === epoch);
   }
 
   destroy(): void {
@@ -524,10 +491,7 @@ export class AsyncValidationService {
 }
 
 // Example async validators
-export const createRemoteValidator = (
-  apiUrl: string,
-  options: { timeoutMs?: number } = {},
-): AsyncValidator => {
+export const createRemoteValidator = (apiUrl: string, options: { timeoutMs?: number } = {}): AsyncValidator => {
   const timeoutMs = options.timeoutMs ?? EngineLimit.AsyncValidationTimeoutMs;
 
   return async ({ path, value, signal }) => {

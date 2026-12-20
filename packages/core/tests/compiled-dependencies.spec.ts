@@ -148,12 +148,7 @@ describe('relative indexed bindings across sparse structural edits', () => {
     };
   }
 
-  function expectFresh(
-    engine: WtEngine,
-    validation: WtValidation,
-    value: number,
-    dependency: string,
-  ) {
+  function expectFresh(engine: WtEngine, validation: WtValidation, value: number, dependency: string) {
     // Recompile declarations with the committed inputs, without importing derived values.
     const schema = engine.getSchema();
     for (const [path, input] of Object.entries(engine.exportState().values)) {
@@ -166,9 +161,7 @@ describe('relative indexed bindings across sparse structural edits', () => {
     const expected = { value, dependencies: [dependency], visible: value > 20 };
     expect(fresh.explain(total)).toMatchObject(expected);
     expect(engine.explain(total)).toMatchObject(expected);
-    expect(validation.getValidationStatus().errorsByPath).toEqual(
-      reference.getValidationStatus().errorsByPath,
-    );
+    expect(validation.getValidationStatus().errorsByPath).toEqual(reference.getValidationStatus().errorsByPath);
     expect(validation.getValidationStatus().ready).toBe(value > 20);
     fresh.destroy();
   }

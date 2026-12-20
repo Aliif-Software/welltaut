@@ -55,8 +55,7 @@ describe('separate compile and check work', { timeout }, () => {
         expect(work.graphVisits).toBe(n);
         expect(work.visits).toBe(5 + (n - 1) * 2);
         expect(work.units).toBe(
-          'typeobjectpropertiesrequiredadditionalProperties'.length +
-            (n - 1) * 'p0000typenumber'.length,
+          'typeobjectpropertiesrequiredadditionalProperties'.length + (n - 1) * 'p0000typenumber'.length,
         );
         expect(work.emitted).toBe(n - 1);
         expect(work.pathUnits).toBe((n - 1) * name(0).length);
@@ -68,38 +67,35 @@ describe('separate compile and check work', { timeout }, () => {
     );
   });
 
-  it.each([false, true])(
-    'isolates path, expression and expansion costs with nested collections %s',
-    (nested) => {
-      const rule = 'qty * 2';
-      const items = () => record({ qty: scalar(), double: extended({ rule }, 'number') });
-      linear(
-        widths.map((n) => {
-          const schema = nested
-            ? {
-                ...record(fields(n, () => ref('Section'))),
-                $defs: { Section: list(record({ items: list(items()) })) },
-              }
-            : record({ qty: scalar(), ...fields(n, () => extended({ rule }, 'number')) });
-          const work = count(nested ? 'nested' : 'flat', n, schema);
-          const perUse = nested
-            ? ['p0000', 'p0000[*].items', 'p0000[*].items[*].qty', 'p0000[*].items[*].double']
-            : ['p0000'];
-          const paths = perUse.join('').length * n + (nested ? 0 : 'qty'.length);
-          expect(work.paths).toBe(perUse.length * n + (nested ? 0 : 1));
-          expect(work.pathUnits).toBe(paths);
-          expect(work.emitted).toBe(work.paths);
-          expect(work.outputUnits).toBe(paths + rule.length * n);
-          expect(work.analysisEdges).toBe(n);
-          expect(work.expanded).toBe(nested ? 6 * n + 1 : n + 2);
-          expect(work.links).toBe(nested ? n : 0);
-          expect(work.refs).toBe(nested ? n : 0);
-          sorting(work, n);
-          return work;
-        }),
-      );
-    },
-  );
+  it.each([false, true])('isolates path, expression and expansion costs with nested collections %s', (nested) => {
+    const rule = 'qty * 2';
+    const items = () => record({ qty: scalar(), double: extended({ rule }, 'number') });
+    linear(
+      widths.map((n) => {
+        const schema = nested
+          ? {
+              ...record(fields(n, () => ref('Section'))),
+              $defs: { Section: list(record({ items: list(items()) })) },
+            }
+          : record({ qty: scalar(), ...fields(n, () => extended({ rule }, 'number')) });
+        const work = count(nested ? 'nested' : 'flat', n, schema);
+        const perUse = nested
+          ? ['p0000', 'p0000[*].items', 'p0000[*].items[*].qty', 'p0000[*].items[*].double']
+          : ['p0000'];
+        const paths = perUse.join('').length * n + (nested ? 0 : 'qty'.length);
+        expect(work.paths).toBe(perUse.length * n + (nested ? 0 : 1));
+        expect(work.pathUnits).toBe(paths);
+        expect(work.emitted).toBe(work.paths);
+        expect(work.outputUnits).toBe(paths + rule.length * n);
+        expect(work.analysisEdges).toBe(n);
+        expect(work.expanded).toBe(nested ? 6 * n + 1 : n + 2);
+        expect(work.links).toBe(nested ? n : 0);
+        expect(work.refs).toBe(nested ? n : 0);
+        sorting(work, n);
+        return work;
+      }),
+    );
+  });
 
   it('bounds memoized reference resolution separately from expanded output', () => {
     for (const n of [4, 8, 16]) {
@@ -133,32 +129,23 @@ describe('separate compile and check work', { timeout }, () => {
     );
   });
 
-  it.each([true, false])(
-    'uses one tagged key per examined primitive, late duplicate %s',
-    (duplicate) => {
-      const { check } = compile(field({ ...list({ type: 'string' }), uniqueItems: true }));
-      const prefix = 'common-prefix-'.padEnd(250, 'a');
-      linear(
-        sizes.map((n) => {
-          const x = Array.from(
-            { length: n },
-            (_, i) => prefix + name(duplicate && i === n - 1 ? 0 : i),
-          );
-          const { value, work } = measure(duplicate ? 'late duplicate' : 'unique', n, () =>
-            check({ x }),
-          );
-          if (duplicate)
-            expect(value).toMatchObject([{ code: 'unique', instancePointer: '/x/' + (n - 1) }]);
-          else expect(value).toEqual([]);
-          expect(work.attempts).toBe(n);
-          expect(work.inserts).toBe(n - (duplicate ? 1 : 0));
-          expect(work.uniqueUnits).toBe(n * (1 + prefix.length + name(0).length));
-          expect(work.visits).toBe(n + 2);
-          return work;
-        }),
-      );
-    },
-  );
+  it.each([true, false])('uses one tagged key per examined primitive, late duplicate %s', (duplicate) => {
+    const { check } = compile(field({ ...list({ type: 'string' }), uniqueItems: true }));
+    const prefix = 'common-prefix-'.padEnd(250, 'a');
+    linear(
+      sizes.map((n) => {
+        const x = Array.from({ length: n }, (_, i) => prefix + name(duplicate && i === n - 1 ? 0 : i));
+        const { value, work } = measure(duplicate ? 'late duplicate' : 'unique', n, () => check({ x }));
+        if (duplicate) expect(value).toMatchObject([{ code: 'unique', instancePointer: '/x/' + (n - 1) }]);
+        else expect(value).toEqual([]);
+        expect(work.attempts).toBe(n);
+        expect(work.inserts).toBe(n - (duplicate ? 1 : 0));
+        expect(work.uniqueUnits).toBe(n * (1 + prefix.length + name(0).length));
+        expect(work.visits).toBe(n + 2);
+        return work;
+      }),
+    );
+  });
 
   it('shares the analysis budget across disconnected definitions', () => {
     const $defs = {
@@ -166,9 +153,7 @@ describe('separate compile and check work', { timeout }, () => {
       Group: record(fields(128, () => ref('Line'))),
       ...fields(64, () => record({ data: ref('Group') })),
     };
-    const { value, work } = measure('disconnected expansion', 64, () =>
-      compileJsonSchema({ ...record({}), $defs }),
-    );
+    const { value, work } = measure('disconnected expansion', 64, () => compileJsonSchema({ ...record({}), $defs }));
     expect(value).toMatchObject({ ok: false, issues: [{ code: 'limit' }] });
     expect(work.graphVisits).toBe(work.schemas + work.links);
     expect(work.contextVisits).toBeLessThanOrEqual(work.schemas + work.links);
@@ -180,8 +165,7 @@ describe('separate compile and check work', { timeout }, () => {
 
   it('never materializes an over-budget subtree or starts Core expression analysis', () => {
     const dag: Record<string, unknown> = { D0: scalar() };
-    for (let i = 1; i <= 15; i++)
-      dag['D' + i] = record({ a: ref('D' + (i - 1)), b: ref('D' + (i - 1)) });
+    for (let i = 1; i <= 15; i++) dag['D' + i] = record({ a: ref('D' + (i - 1)), b: ref('D' + (i - 1)) });
     let deep: unknown = null;
     for (let i = 0; i < 20_000; i++) deep = [deep];
     const cases: [string, unknown, number][] = [
@@ -209,9 +193,7 @@ describe('separate compile and check work', { timeout }, () => {
       [
         'diagnostics',
         record(
-          fields(1024, (i) =>
-            i ? { type: 'string', minLength: -1 } : { type: 'integer', enum: Array(257).fill(0) },
-          ),
+          fields(1024, (i) => (i ? { type: 'string', minLength: -1 } : { type: 'integer', enum: Array(257).fill(0) })),
         ),
         3400,
       ],

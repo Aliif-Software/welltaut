@@ -1,25 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-
 import { WtEngine, ErrorCode, PrecisionMode, TimeZone } from '@welltaut/core';
-import { rolldown } from 'rolldown';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiErrorCode, HttpStatus, RequestLimit, app } from '../src/index';
 
 const FIXED_CLOCK_MS = Date.UTC(2026, 2, 15, 12, 0, 0);
-const EDGE_API_SOURCE_PATH = fileURLToPath(new URL('../src/index.ts', import.meta.url));
-const SHARED_SCHEMA_SOURCE_PATH = fileURLToPath(
-  new URL('../../../shared/invoice-schema.ts', import.meta.url),
-);
-const CORE_ENTRY_PATH = fileURLToPath(
-  new URL('../../../../packages/core/src/index.ts', import.meta.url),
-);
-
-function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
-}
-
 async function postJson(path: string, body: unknown): Promise<Response> {
   return app.request(path, {
     method: 'POST',
@@ -207,9 +191,7 @@ describe('Cloudflare Workers Hono rules API', () => {
       error: { code: string; errorsByPath: Record<string, string[]> };
     };
     expect(qtyBody.error.code).toBe(ApiErrorCode.ValidationFailed);
-    expect(qtyBody.error.errorsByPath['items[0].quantity']).toContain(
-      'Quantity must be greater than 0',
-    );
+    expect(qtyBody.error.errorsByPath['items[0].quantity']).toContain('Quantity must be greater than 0');
 
     const missingDescription = await postJson('/evaluate', {
       items: [{ quantity: 1, unitPrice: '100' }],
@@ -219,9 +201,7 @@ describe('Cloudflare Workers Hono rules API', () => {
       error: { code: string; errorsByPath: Record<string, string[]> };
     };
     expect(descBody.error.code).toBe(ApiErrorCode.ValidationFailed);
-    expect(descBody.error.errorsByPath['items[0].description']).toContain(
-      'Description is required',
-    );
+    expect(descBody.error.errorsByPath['items[0].description']).toContain('Description is required');
 
     const excessiveDiscount = await postJson('/evaluate', {
       items: [{ description: 'Enterprise', quantity: 2, unitPrice: '600' }],
@@ -248,9 +228,7 @@ describe('Cloudflare Workers Hono rules API', () => {
       error: { code: string; evaluationErrors: Record<string, { code: string }> };
     };
     expect(overflowBody.error.code).toBe(ApiErrorCode.EvaluationFailed);
-    expect(overflowBody.error.evaluationErrors['items[0].lineTotal']?.code).toBe(
-      ErrorCode.EvalNumericOverflow,
-    );
+    expect(overflowBody.error.evaluationErrors['items[0].lineTotal']?.code).toBe(ErrorCode.EvalNumericOverflow);
 
     const invalidDateAndTaxAndEmptyItems = await postJson('/evaluate', {
       invoiceDate: '01/15/2026',
@@ -262,12 +240,8 @@ describe('Cloudflare Workers Hono rules API', () => {
       error: { code: string; errorsByPath: Record<string, string[]> };
     };
     expect(multiBody.error.code).toBe(ApiErrorCode.ValidationFailed);
-    expect(multiBody.error.errorsByPath['invoiceDate']).toContain(
-      'Invoice date must be a valid YYYY-MM-DD date',
-    );
-    expect(multiBody.error.errorsByPath['itemCount']).toContain(
-      'At least one line item is required',
-    );
+    expect(multiBody.error.errorsByPath['invoiceDate']).toContain('Invoice date must be a valid YYYY-MM-DD date');
+    expect(multiBody.error.errorsByPath['itemCount']).toContain('At least one line item is required');
     expect(multiBody.error.errorsByPath['taxRate']).toContain('Tax rate cannot exceed 100%');
 
     const impossibleDate = await postJson('/evaluate', {
@@ -279,9 +253,7 @@ describe('Cloudflare Workers Hono rules API', () => {
       error: { code: string; errorsByPath: Record<string, string[]> };
     };
     expect(impossibleBody.error.code).toBe(ApiErrorCode.ValidationFailed);
-    expect(impossibleBody.error.errorsByPath['invoiceDate']).toContain(
-      'Invoice date must be a valid YYYY-MM-DD date',
-    );
+    expect(impossibleBody.error.errorsByPath['invoiceDate']).toContain('Invoice date must be a valid YYYY-MM-DD date');
 
     const nonLeapYearDate = await postJson('/evaluate', {
       invoiceDate: '2026-02-29',
@@ -292,9 +264,7 @@ describe('Cloudflare Workers Hono rules API', () => {
       error: { code: string; errorsByPath: Record<string, string[]> };
     };
     expect(nonLeapBody.error.code).toBe(ApiErrorCode.ValidationFailed);
-    expect(nonLeapBody.error.errorsByPath['invoiceDate']).toContain(
-      'Invoice date must be a valid YYYY-MM-DD date',
-    );
+    expect(nonLeapBody.error.errorsByPath['invoiceDate']).toContain('Invoice date must be a valid YYYY-MM-DD date');
 
     const leapYearDate = await postJson('/evaluate', {
       invoiceDate: '2024-02-29',
@@ -427,12 +397,8 @@ describe('Cloudflare Workers Hono rules API', () => {
       error: { code: string; errorsByPath: Record<string, string[]> };
     };
     expect(blankBody.error.code).toBe(ApiErrorCode.ValidationFailed);
-    expect(blankBody.error.errorsByPath['items[0].description']).toContain(
-      'Description must be non-empty text',
-    );
-    expect(blankBody.error.errorsByPath['customerName']).toContain(
-      'Customer name must be non-empty text',
-    );
+    expect(blankBody.error.errorsByPath['items[0].description']).toContain('Description must be non-empty text');
+    expect(blankBody.error.errorsByPath['customerName']).toContain('Customer name must be non-empty text');
   });
 
   it('aborts streaming requests once cumulative bytes exceed MaxBodyBytes without buffering the rest', async () => {
@@ -497,58 +463,6 @@ describe('Cloudflare Workers Hono rules API', () => {
     expect(splitRes.status).toBe(HttpStatus.Ok);
     const splitBody = (await splitRes.json()) as { values: Record<string, unknown> };
     expect(splitBody.values['items[0].description']).toBe('Café \u{1F4C4}');
-  });
-
-  it('bundles Core for workers without a runtime regular expression constructor', async () => {
-    // The HTTP router generates its own route expressions. Inspect just Core.
-    const bundle = await rolldown({ input: CORE_ENTRY_PATH, platform: 'neutral' });
-    try {
-      const { output } = await bundle.generate({ format: 'esm' });
-      const chunks = output.filter((item) => item.type === 'chunk');
-      expect(chunks.some((chunk) => chunk.exports.includes('testPattern'))).toBe(true);
-      for (const chunk of chunks) expect(/\bRegExp\s*\(/.test(chunk.code)).toBe(false);
-    } finally {
-      await bundle.close();
-    }
-  });
-
-  it('bundles as a platform-neutral ESM Worker with zero node:* imports and zero DOM globals', async () => {
-    expect('window' in globalThis).toBe(false);
-    expect('document' in globalThis).toBe(false);
-
-    const sources = [
-      readFileSync(EDGE_API_SOURCE_PATH, 'utf8'),
-      readFileSync(SHARED_SCHEMA_SOURCE_PATH, 'utf8'),
-    ];
-    for (const source of sources) {
-      const code = stripComments(source);
-      expect(code).not.toMatch(/['"]node:/);
-      expect(code).not.toMatch(/\b(window|document|localStorage|process|Buffer)\b/);
-    }
-
-    const bundle = await rolldown({
-      input: EDGE_API_SOURCE_PATH,
-      platform: 'neutral',
-      treeshake: true,
-      resolve: {
-        alias: {
-          '@welltaut/core': CORE_ENTRY_PATH,
-        },
-      },
-    });
-    try {
-      const { output } = await bundle.generate({ format: 'esm' });
-      const bundledCode = output
-        .filter((item) => item.type === 'chunk')
-        .map((chunk) => stripComments(chunk.code))
-        .join('\n');
-
-      expect(bundledCode.length).toBeGreaterThan(0);
-      expect(bundledCode).not.toMatch(/['"]node:/);
-      expect(bundledCode).not.toMatch(/\b(window|document|localStorage|process|Buffer)\b/);
-    } finally {
-      await bundle.close();
-    }
   });
 
   it('evaluates multi-item invoices inside a single flat engine transaction', async () => {

@@ -63,9 +63,7 @@ describe('preview readiness', () => {
       const check = vi.spyOn(service, 'validateAsync');
       const cancel = vi.spyOn(service, 'cancelPendingValidation');
       const committed = vi.spyOn(service, 'getResolvedResults');
-      const untouched = validation.withPreview([], (view) =>
-        view.getValidationStatus(['c', 'a', 'b', 'a']),
-      );
+      const untouched = validation.withPreview([], (view) => view.getValidationStatus(['c', 'a', 'b', 'a']));
       expect(untouched).toMatchObject({
         valid: true,
         ready: false,
@@ -103,8 +101,7 @@ describe('preview readiness', () => {
             expect(excluded).not.toHaveProperty('unverifiedPaths');
             const rowKey = view.getCollectionRows('items')[0]?.key ?? '';
             expect(
-              view.getValidationStatus({ scopes: [{ kind: 'row', path: 'items', rowKey }] })
-                .unverifiedPaths,
+              view.getValidationStatus({ scopes: [{ kind: 'row', path: 'items', rowKey }] }).unverifiedPaths,
             ).toEqual([added]);
             if (abort) throw new Error('abort');
           },
@@ -121,8 +118,7 @@ describe('preview readiness', () => {
         ),
       ).toThrow();
       expect(vi.getTimerCount()).toBe(timers);
-      for (const call of [check, cancel, committed, aborted, notify])
-        expect(call).not.toHaveBeenCalled();
+      for (const call of [check, cancel, committed, aborted, notify]) expect(call).not.toHaveBeenCalled();
       expect(validator).toHaveBeenCalledTimes(3);
       expect(registered.map((path) => service.getPathEpoch(path))).toEqual(epochs);
       expect(validation.getValidationStatus({})).toStrictEqual(before);
@@ -130,9 +126,7 @@ describe('preview readiness', () => {
       expect((await pending).valid).toBe(true);
       expect(service.getPendingPaths()).toEqual([]);
       expect(aborted).not.toHaveBeenCalled();
-      expect(validation.getValidationStatus({ scopes: [{ kind: 'field', path: 'c' }] }).ready).toBe(
-        true,
-      );
+      expect(validation.getValidationStatus({ scopes: [{ kind: 'field', path: 'c' }] }).ready).toBe(true);
     } finally {
       engine.destroy();
       vi.useRealTimers();
@@ -168,9 +162,7 @@ describe('preview readiness', () => {
       const replacement = validation.withPreview([...commands], (view) => {
         const rowKey = view.getCollectionRows('items')[0]?.key ?? '';
         expect(rowKey).not.toBe(original);
-        expect(
-          view.getValidationStatus({ scopes: [{ kind: 'row', path: 'items', rowKey }] }),
-        ).toMatchObject({
+        expect(view.getValidationStatus({ scopes: [{ kind: 'row', path: 'items', rowKey }] })).toMatchObject({
           ready: false,
           valid: true,
           issues: [],
@@ -178,8 +170,7 @@ describe('preview readiness', () => {
           unverifiedPaths: [path],
         });
         expect(
-          view.getValidationStatus({ scopes: [{ kind: 'row', path: 'items', rowKey: original }] })
-            .issues[0],
+          view.getValidationStatus({ scopes: [{ kind: 'row', path: 'items', rowKey: original }] }).issues[0],
         ).toMatchObject({ kind: ValidationRuleName.Unavailable, rowKey: original });
         return rowKey;
       });

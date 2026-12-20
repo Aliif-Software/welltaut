@@ -221,11 +221,7 @@ function schema({ decimal, nested }: Shape): WtSchema {
   };
 }
 
-function checkView(
-  view: Pick<PreviewView, 'getPresentationRows' | 'explain'>,
-  items: Row[],
-  shape: Shape,
-) {
+function checkView(view: Pick<PreviewView, 'getPresentationRows' | 'explain'>, items: Row[], shape: Shape) {
   const { state } = project(items, shape);
   assert.deepEqual(
     view.getPresentationRows('items').map((r) => r.key),
@@ -250,19 +246,14 @@ function trace(shape: Shape, operations: Step[], count: (event: string) => void)
     init() {},
     onDestroy() {},
     deriveCommands(command) {
-      return reject && command.type === CommandType.MoveItem
-        ? [{ ...command, rowKey: 'missing' }]
-        : [];
+      return reject && command.type === CommandType.MoveItem ? [{ ...command, rowKey: 'missing' }] : [];
     },
   });
   const { nested, decimal } = shape;
   let items = [make('a#100', 0, 10), make('b', 3, 20), make('c', 8, 40)];
   if (nested) {
     for (const row of items) {
-      row.parts = [
-        make('part1', 2, 0, [make('p', 1), make('q', 4)]),
-        make('part2', 5, 0, [make('r', 2)]),
-      ];
+      row.parts = [make('part1', 2, 0, [make('p', 1), make('q', 4)]), make('part2', 5, 0, [make('r', 2)])];
     }
   }
   settle(items);
@@ -309,23 +300,17 @@ function trace(shape: Shape, operations: Step[], count: (event: string) => void)
         replay = true;
         const undo = kind === 'undo';
         const target = (undo ? past : future).pop();
-        assert.equal(
-          undo ? (history?.undo() ?? false) : (history?.redo() ?? false),
-          Boolean(target),
-        );
+        assert.equal(undo ? (history?.undo() ?? false) : (history?.redo() ?? false), Boolean(target));
         if (target) {
           count('applied ' + kind);
           (undo ? future : past).push(entry);
           items = target;
         }
       } else if (kind === 'corrupt') {
-        assert.throws(() =>
-          engine.importState({ ...before, order: { ...before.order, items: ['unknown'] } }),
-        );
+        assert.throws(() => engine.importState({ ...before, order: { ...before.order, items: ['unknown'] } }));
       } else if (kind === 'legacy' || kind === 'restore') {
         if (kind === 'legacy') {
-          for (const group of lists(items, nested).values())
-            group.sort((x, y) => x.index - y.index);
+          for (const group of lists(items, nested).values()) group.sort((x, y) => x.index - y.index);
           engine.importState({
             version: 1,
             values: before.values,
@@ -335,8 +320,7 @@ function trace(shape: Shape, operations: Step[], count: (event: string) => void)
         } else engine.importState(structuredClone(before));
       } else if (kind === 'append' || kind === 'patch' || !row) {
         const last = Math.max(-1, ...items.map((r) => r.index));
-        const index =
-          kind === 'patch' ? ([1, 4, 13, EngineLimit.MaxCollectionIndex][a % 4] ?? 1) : last + 1;
+        const index = kind === 'patch' ? ([1, 4, 13, EngineLimit.MaxCollectionIndex][a % 4] ?? 1) : last + 1;
         const value = price(c, decimal);
         const prior = items.find((r) => r.index === index);
         if (prior) {
@@ -379,9 +363,7 @@ function trace(shape: Shape, operations: Step[], count: (event: string) => void)
       } else if (kind === 'invalid' || kind === 'reject') {
         count('rejected ' + kind);
         reject = kind === 'reject';
-        assert.throws(() =>
-          engine.execute(reject ? [cmd] : [cmd, { ...cmd, toPosition: rows.length }]),
-        );
+        assert.throws(() => engine.execute(reject ? [cmd] : [cmd, { ...cmd, toPosition: rows.length }]));
         reject = false;
       } else if (kind === 'preview') {
         move(rows, from, to);
@@ -438,9 +420,7 @@ function trace(shape: Shape, operations: Step[], count: (event: string) => void)
       }
       assert.deepEqual(engine.exportState(), state);
       assert.equal(events.length, Number(changed));
-      const paths = [
-        ...new Set([...Object.keys(before.order), ...Object.keys(state.order)]),
-      ].filter(
+      const paths = [...new Set([...Object.keys(before.order), ...Object.keys(state.order)])].filter(
         (root) =>
           !isDeepStrictEqual(before.rowKeys[root] ?? [], state.rowKeys[root] ?? []) ||
           !isDeepStrictEqual(before.order[root] ?? [], state.order[root] ?? []),
@@ -463,12 +443,9 @@ function trace(shape: Shape, operations: Step[], count: (event: string) => void)
         );
         assert.deepEqual(engine.getCollectionRows(root), state.rowKeys[root]);
       }
-      for (const [field, expected] of visible)
-        assert.equal(engine.isFieldVisible(field), expected, field);
-      for (const [field, expected] of valid)
-        assert.equal(validation.validateField(field).valid, expected, field);
-      for (const current of items)
-        assert.equal(engine.isDecimalResult(location(current.index) + '.weighted'), decimal);
+      for (const [field, expected] of visible) assert.equal(engine.isFieldVisible(field), expected, field);
+      for (const [field, expected] of valid) assert.equal(validation.validateField(field).valid, expected, field);
+      for (const current of items) assert.equal(engine.isDecimalResult(location(current.index) + '.weighted'), decimal);
     }
   } finally {
     history?.detach();
@@ -498,9 +475,7 @@ describe('presentation order against a fresh calculation model', () => {
             if (report) counts.set(event, (counts.get(event) ?? 0) + 1);
           }
           fc.assert(
-            fc.property(fc.array(operation, { minLength: steps, maxLength: steps }), (ops) =>
-              trace(shape, ops, count),
-            ),
+            fc.property(fc.array(operation, { minLength: steps, maxLength: steps }), (ops) => trace(shape, ops, count)),
             {
               seed,
               numRuns: runs,
@@ -510,8 +485,7 @@ describe('presentation order against a fresh calculation model', () => {
           if (report)
             appendFileSync(
               report,
-              JSON.stringify({ shape, seed, runs, steps, counts: Object.fromEntries(counts) }) +
-                '\n',
+              JSON.stringify({ shape, seed, runs, steps, counts: Object.fromEntries(counts) }) + '\n',
             );
         },
         120_000,

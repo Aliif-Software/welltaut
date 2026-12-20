@@ -2,13 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { CommandOrigin, CommandType } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
-import {
-  ArityKind,
-  type ChangeSet,
-  type WtSchema,
-  HiddenValueBehavior,
-  type ValueNode,
-} from '../src/core/model';
+import { ArityKind, type ChangeSet, type WtSchema, HiddenValueBehavior, type ValueNode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import {
   buildEvaluationContextForPath,
@@ -25,12 +19,7 @@ describe('buildEvaluationContextForPath', () => {
       'groups[0].items[2].amount': { kind: 'value', value: 100 },
     };
 
-    const context = buildEvaluationContextForPath(
-      'groups[0].items[2].amount',
-      snapshot,
-      {},
-      new Set(),
-    );
+    const context = buildEvaluationContextForPath('groups[0].items[2].amount', snapshot, {}, new Set());
 
     expect(context['$parent.name']).toMatchObject({ kind: 'value', value: 'A' });
     expect(context['$parent.index']).toMatchObject({ kind: 'value', value: 0 });

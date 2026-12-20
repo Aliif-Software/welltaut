@@ -25,9 +25,8 @@ import type { StructuredShape } from './structured-shape';
 import type { RowMove } from './transaction';
 
 /**
- * Internal symbol seam for composed core runtimes (such as `WtValidation`) to observe engine
- * lifecycle events and run read-only field expression queries without subclassing `WtEngine`. Not
- * exported from the public package entrypoint.
+ * Internal symbol seam for composed core runtimes (such as `WtValidation`) to observe engine lifecycle events and run
+ * read-only field expression queries without subclassing `WtEngine`. Not exported from the public package entrypoint.
  */
 export { ENGINE_INTERNAL_HOST };
 
@@ -84,11 +83,7 @@ export interface EngineInternalHost {
   readonly validationIndex: ValidationIndex;
   toStructuredData(options?: StructuredExportOptions): StructuredData;
   importStructuredData(data: unknown, options: StructuredImportOptions): ChangeSet;
-  compileWithExtensions(
-    schema: WtSchema,
-    options: AdapterCompileOptions,
-    installValidators: () => void,
-  ): void;
+  compileWithExtensions(schema: WtSchema, options: AdapterCompileOptions, installValidators: () => void): void;
   isInPreview?(): boolean;
   isProjectingValidation(): boolean;
   beginValidationProjection(): ReadonlySet<string>;
@@ -132,11 +127,7 @@ export function getEngineInternalHost(engine: object): EngineInternalHost {
 }
 
 /** Non-throwing diagnostic error logger so custom loggers cannot break post-commit isolation. */
-export function safeLogError(
-  logger: EngineLogger | undefined,
-  message: string,
-  error: unknown,
-): void {
+export function safeLogError(logger: EngineLogger | undefined, message: string, error: unknown): void {
   try {
     logger?.error?.(message, error);
   } catch {

@@ -6,11 +6,7 @@ import type { EngineEvaluation } from './engine-evaluation';
 import { EngineEvents } from './engine-events';
 import { resolveWildcardTemplateField } from './engine-precision';
 import { EngineSchema } from './engine-schema';
-import {
-  importEngineState,
-  type EngineStateIoHost,
-  type RuntimeCheckpoint,
-} from './engine-state-io';
+import { importEngineState, type EngineStateIoHost, type RuntimeCheckpoint } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import {
   WtSchema,
@@ -29,13 +25,7 @@ import {
   MoveItemCommand,
   ExportedEngineState,
 } from './model';
-import {
-  innermostRowOwner,
-  normalizeToWildcard,
-  rowSegments,
-  type RowSegment,
-  ROW_WILDCARD,
-} from './path';
+import { innermostRowOwner, normalizeToWildcard, rowSegments, type RowSegment, ROW_WILDCARD } from './path';
 import { collectFields, type SchemaDiagnostic } from './schema-analyzer';
 import { cloneField, validateCommand, rejectDiagnostic } from './schema-validator';
 import { StateVersion } from './state-version';
@@ -86,28 +76,21 @@ export class EngineCommands {
   applyValidatedCommand(command: ActionCommand): ActionCommand {
     const planned = this.structured?.checkCommand(command);
     this.assertValidCommand(command);
-    if (planned && command.type === CommandType.AppendItem)
-      return this.applyAppendItemCommand(command, false);
+    if (planned && command.type === CommandType.AppendItem) return this.applyAppendItemCommand(command, false);
     if (
       command.type === CommandType.SetValue &&
       isDecimalInput(this.model.schema[command.path], this.model.defaultPrecision)
     ) {
       command = {
         ...command,
-        payload: normalizeDecimalInput(
-          command.payload,
-          this.model.decimalArithmetic,
-          ErrorCode.InvalidCommand,
-        ),
+        payload: normalizeDecimalInput(command.payload, this.model.decimalArithmetic, ErrorCode.InvalidCommand),
       };
     }
     return this.applyCommand(command);
   }
 
   private readonly commandHandlers: {
-    readonly [K in CommandType]: (
-      command: Extract<ActionCommand, { type: K }>,
-    ) => ActionCommand | void;
+    readonly [K in CommandType]: (command: Extract<ActionCommand, { type: K }>) => ActionCommand | void;
   } = {
     [CommandType.SetValue]: (command) => this.applySetValueCommand(command),
     [CommandType.Delete]: (command) => this.applyDeleteCommand(command),
@@ -120,14 +103,9 @@ export class EngineCommands {
 
   private applyCommand(command: ActionCommand): ActionCommand {
     if (!Object.hasOwn(this.commandHandlers, command.type)) {
-      throw new WtProtocolError(
-        ErrorCode.InvalidCommand,
-        `Unknown command type: ${String(command.type)}`,
-      );
+      throw new WtProtocolError(ErrorCode.InvalidCommand, `Unknown command type: ${String(command.type)}`);
     }
-    const handler = this.commandHandlers[command.type] as (
-      target: ActionCommand,
-    ) => ActionCommand | void;
+    const handler = this.commandHandlers[command.type] as (target: ActionCommand) => ActionCommand | void;
     return handler(command) ?? command;
   }
 
@@ -197,11 +175,7 @@ export class EngineCommands {
     }
     const decimal = isDecimalInput(newField, this.model.defaultPrecision);
     if (decimal && newField.value !== undefined) {
-      newField.value = normalizeDecimalInput(
-        newField.value,
-        this.model.decimalArithmetic,
-        ErrorCode.InvalidCommand,
-      );
+      newField.value = normalizeDecimalInput(newField.value, this.model.decimalArithmetic, ErrorCode.InvalidCommand);
     }
     if (decimal && command.payload.value !== undefined) {
       command = { ...command, payload: { ...command.payload, value: newField.value } };
@@ -241,11 +215,7 @@ export class EngineCommands {
         }
       } else if (current?.kind === 'value') {
         const value = decimal
-          ? normalizeDecimalInput(
-              current.value,
-              this.model.decimalArithmetic,
-              ErrorCode.InvalidCommand,
-            )
+          ? normalizeDecimalInput(current.value, this.model.decimalArithmetic, ErrorCode.InvalidCommand)
           : current.value;
         if (value !== current.value || current.decimal !== undefined) {
           const node: ValueNode = { kind: 'value', value };
@@ -280,9 +250,7 @@ export class EngineCommands {
       this.model.containers.include(command.path, this.tx.frameManager.currentFrame());
     }
     const declared = !fieldExists || addedPaths.length > 0;
-    const reboundPaths = declared
-      ? this.compiler.rebindAfterFieldDeclaration(command.path, addedPaths)
-      : [];
+    const reboundPaths = declared ? this.compiler.rebindAfterFieldDeclaration(command.path, addedPaths) : [];
     if (declared && rows.length > 0) {
       const targets = new Set<string>();
       const collectMembership = (path: string) => {
@@ -344,17 +312,13 @@ export class EngineCommands {
           this.compiler.recompileField(collectionPath, collectionField);
           this.model.containers.include(collectionPath, this.tx.frameManager.currentFrame(), true);
           addedPaths.push(collectionPath);
-          if (collectionField.visibility)
-            this.tx.frameManager.markAffectedVisibility(collectionPath);
+          if (collectionField.visibility) this.tx.frameManager.markAffectedVisibility(collectionPath);
         }
       }
       if (!collectionField?.collection?.itemSchema) continue;
       if (template !== undefined) {
         // Container visibility and child rules need the same row inputs as scalar rules.
-        const added = this.compiler.handleAppendItem(
-          { type: CommandType.AppendItem, path: collectionPath },
-          index,
-        );
+        const added = this.compiler.handleAppendItem({ type: CommandType.AppendItem, path: collectionPath }, index);
         for (const item of added) addedPaths.push(item);
         continue;
       }
@@ -374,14 +338,10 @@ export class EngineCommands {
   private notifyPrecisionChanged(plan: readonly string[]): void {
     if (this.tx.inPreview) return;
     // A null intermediate can keep its value while its consumers switch to Decimal.
-    for (const observer of Array.from(this.events.lifecycleObservers))
-      observer.onPrecisionChanged?.(plan);
+    for (const observer of Array.from(this.events.lifecycleObservers)) observer.onPrecisionChanged?.(plan);
   }
 
-  private applyAppendItemCommand(
-    command: AppendItemCommand,
-    applyDefaults = true,
-  ): AppendItemCommand {
+  private applyAppendItemCommand(command: AppendItemCommand, applyDefaults = true): AppendItemCommand {
     this.evaluation.captureCollectionPrecision();
     const addedPaths = this.compiler.handleAppendItem(command, undefined, applyDefaults);
     if (this.tx.activeTrace !== null) {
@@ -412,22 +372,14 @@ export class EngineCommands {
       !rowKey.trim() ||
       registry.getConcreteIndex(path, rowKey) === undefined
     ) {
-      throw new WtProtocolError(
-        ErrorCode.InvalidCommand,
-        'Expected a live row key in this collection.',
-        {
-          operation,
-          path,
-          rowKey,
-          reason: 'rowKey',
-        },
-      );
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Expected a live row key in this collection.', {
+        operation,
+        path,
+        rowKey,
+        reason: 'rowKey',
+      });
     }
-    if (
-      !Number.isSafeInteger(toPosition) ||
-      toPosition < 0 ||
-      toPosition >= registry.getRowCount(path)
-    ) {
+    if (!Number.isSafeInteger(toPosition) || toPosition < 0 || toPosition >= registry.getRowCount(path)) {
       throw new WtProtocolError(ErrorCode.InvalidCommand, 'Expected a valid final row position.', {
         operation,
         path,
@@ -517,10 +469,7 @@ export class EngineCommands {
     this.evaluation.markDirty(this.model.dependencyGraph.getDependents(changedPath));
   }
 
-  private recomputeCollectionDependents(
-    collectionPath: string,
-    touchedPaths: readonly string[] | undefined,
-  ): void {
+  private recomputeCollectionDependents(collectionPath: string, touchedPaths: readonly string[] | undefined): void {
     if (touchedPaths?.length) {
       const rebound = this.compiler.rebindImplicitAncestors(collectionPath, touchedPaths);
       if (rebound) this.refreshReboundFields(rebound, touchedPaths);
@@ -540,10 +489,7 @@ export class EngineCommands {
       affectedPaths.add(path);
     }
     for (const path of this.tx.transactionCoordinator.getDeletedPaths()) {
-      if (
-        !this.tx.frameManager.isPendingDeleted(path) ||
-        this.tx.frameManager.hasPendingValue(path)
-      ) {
+      if (!this.tx.frameManager.isPendingDeleted(path) || this.tx.frameManager.hasPendingValue(path)) {
         this.evaluation.stagePendingDeletion(path);
       }
       affectedPaths.add(path);
@@ -552,18 +498,10 @@ export class EngineCommands {
   }
 
   private assertValidCommand(command: ActionCommand): void {
-    validateCommand(
-      command,
-      this.model.schema,
-      this.model.parser,
-      this.model.registry,
-      this.model.positionBindings,
-    );
+    validateCommand(command, this.model.schema, this.model.parser, this.model.registry, this.model.positionBindings);
   }
 
-  private isNoOpSetValue(
-    command: Extract<ActionCommand, { type: typeof CommandType.SetValue }>,
-  ): boolean {
+  private isNoOpSetValue(command: Extract<ActionCommand, { type: typeof CommandType.SetValue }>): boolean {
     if (this.tx.frameManager.isPendingDeleted(command.path)) return false;
     const staged = this.tx.frameManager.readPendingNode(command.path);
     const current = staged ?? this.tx.blackboard.get(command.path);
@@ -584,9 +522,7 @@ export class EngineCommands {
       host,
       {
         // A checkpoint includes the results of plugin derivations, even after migration.
-        ...(checkpoint
-          ? { replayCommand: (cmd: ActionCommand) => this.applyValidatedCommand(cmd) }
-          : {}),
+        ...(checkpoint ? { replayCommand: (cmd: ActionCommand) => this.applyValidatedCommand(cmd) } : {}),
         // A derivation can read the rank after each command. Only unobserved
         // import pruning can defer shifted owners until the grouped rebind.
         ...(this.model.positionBindings && (!this.events.hasPlugins || checkpoint)
@@ -606,8 +542,7 @@ export class EngineCommands {
         materializeItem: (collectionPath, index, { existingRow, applyDefaults }) => {
           if (existingRow) {
             // Rollback must restore the original dependency and validation indexes too.
-            if (partialRows.size === 0)
-              this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
+            if (partialRows.size === 0) this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
             partialRows.add(`${collectionPath}[${index}].`);
           }
           this.evaluation.captureCollectionPrecision();
@@ -622,14 +557,10 @@ export class EngineCommands {
           this.recomputeCollectionDependents(collectionPath, touchedPaths);
         },
         restoreCollectionRows: (rows) => {
-          this.restoreCollectionRows(
-            rows,
-            state.version === StateVersion.Ordered ? state.order : undefined,
-          );
+          this.restoreCollectionRows(rows, state.version === StateVersion.Ordered ? state.order : undefined);
           if (partialRows.size > 0) this.rebindRestoredRows(partialRows);
         },
-        restorePresence: (containers) =>
-          this.model.containers.replace(containers, this.tx.frameManager.currentFrame()),
+        restorePresence: (containers) => this.model.containers.replace(containers, this.tx.frameManager.currentFrame()),
         markStateImported: () => {
           if (state.version === StateVersion.Legacy) {
             this.model.containers.replace(
@@ -678,12 +609,7 @@ export class EngineCommands {
   /** Rebuild derived indexes inside the import frame without firing compile or resetting history. */
   private restoreRuntimeSchema(target: Readonly<WtSchema>): void {
     this.tx.frameManager.ensureFullBackup(() => this.model.createStateBackup());
-    collectFields(
-      target,
-      this.model.parser,
-      (issue) => rejectDiagnostic(issue, 'importState'),
-      this.model.registry,
-    );
+    collectFields(target, this.model.parser, (issue) => rejectDiagnostic(issue, 'importState'), this.model.registry);
     const previous = this.model.replaceRuntimeSchema(target);
     for (const [path, field] of Object.entries(previous)) {
       const removed = !Object.hasOwn(target, path);
@@ -692,8 +618,7 @@ export class EngineCommands {
         this.tx.transactionCoordinator.stageDeletion(path);
       }
       if (removed) {
-        for (const observer of Array.from(this.events.lifecycleObservers))
-          observer.onFieldRemoved?.(path);
+        for (const observer of Array.from(this.events.lifecycleObservers)) observer.onFieldRemoved?.(path);
       } else if (field.visibility) {
         this.tx.frameManager.markAffectedVisibility(path);
       }
@@ -715,9 +640,7 @@ export class EngineCommands {
     this.model.positions.rebuild(this.evaluation.positionChanged);
     if (this.model.rowRegistry.hasSnapshotChanged(before)) {
       this.model.visibilityStore.clearTxCache();
-      const rowDeps = Array.from(this.model.indexed.pending).filter((dep) =>
-        dep.endsWith(ROW_WILDCARD),
-      );
+      const rowDeps = Array.from(this.model.indexed.pending).filter((dep) => dep.endsWith(ROW_WILDCARD));
       if (rowDeps.length > 0) {
         this.evaluation.markDirty(rowDeps);
       }

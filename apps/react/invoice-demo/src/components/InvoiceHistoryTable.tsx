@@ -46,9 +46,7 @@ export function InvoiceHistoryTable({
                 <td className="px-4 py-3 text-muted">{invoice.invoiceDate}</td>
                 <td className="px-4 py-3 text-right font-mono">{invoice.itemCount}</td>
                 <td className="px-4 py-3 text-right font-mono">${fmtMoney(invoice.subtotal)}</td>
-                <td className="px-4 py-3 text-right font-mono font-medium">
-                  ${fmtMoney(invoice.total)}
-                </td>
+                <td className="px-4 py-3 text-right font-mono font-medium">${fmtMoney(invoice.total)}</td>
                 <td className="px-4 py-3 text-right">
                   <button
                     type="button"

@@ -1,12 +1,7 @@
 import type { DecimalOptions } from '../../precision/big-decimal';
 import type { EngineOptions } from '../engine';
 import type { ActionCommand } from './command';
-import type {
-  FunctionArity,
-  FunctionCallback,
-  FunctionRegistrationOptions,
-  IFunctionRegistryView,
-} from './function';
+import type { FunctionArity, FunctionCallback, FunctionRegistrationOptions, IFunctionRegistryView } from './function';
 import type {
   ChangeSet,
   CollectionRowEntry,
@@ -19,13 +14,10 @@ import type {
 } from './state';
 import type { WtSchema, EngineValue, EvalError, ReadonlyBlackboard } from './value';
 
-type SynchronousResult<Result> = Result &
-  (Extract<Result, PromiseLike<unknown>> extends never ? unknown : never);
+type SynchronousResult<Result> = Result & (Extract<Result, PromiseLike<unknown>> extends never ? unknown : never);
 
 /** The dispatcher is valid only during this synchronous callback. */
-export type BatchCallback<Result = unknown> = (
-  dispatch: (command: ActionCommand) => void,
-) => SynchronousResult<Result>;
+export type BatchCallback<Result = unknown> = (dispatch: (command: ActionCommand) => void) => SynchronousResult<Result>;
 
 /** Staged reads are valid only during the synchronous projection callback. */
 export interface PreviewView extends ReadonlyEngineView {
@@ -33,10 +25,7 @@ export interface PreviewView extends ReadonlyEngineView {
   getCollectionRows(collectionPath: string): readonly CollectionRowEntry[];
 }
 
-export type PreviewCallback<Result> = (
-  view: PreviewView,
-  changeSet: ChangeSet,
-) => SynchronousResult<Result>;
+export type PreviewCallback<Result> = (view: PreviewView, changeSet: ChangeSet) => SynchronousResult<Result>;
 
 export interface IExecutionEngine {
   execute(commands: ActionCommand[]): ChangeSet;
@@ -51,7 +40,7 @@ export interface IWtEngine extends IExecutionEngine {
     options?: FunctionRegistrationOptions,
   ): void;
   compile(schema: WtSchema, options?: CompileOptions): void;
-  /** Forward this counter to let detached history detect same-version recompilation. */
+  /** Advanced wrappers can forward this counter so detached history detects same-version recompilation. */
   getCompileRevision?(): number;
   getSchemaRevision(): number;
   getSchemaVersion(): string | undefined;

@@ -13,11 +13,7 @@ export interface SelectMenuOption {
   imports: [PlaygroundFocusTargetDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div
-      [class]="'relative inline-block ' + hostClass()"
-      (keydown)="onKeyDown($event)"
-      (focusout)="onFocusOut($event)"
-    >
+    <div [class]="'relative inline-block ' + hostClass()" (keydown)="onKeyDown($event)" (focusout)="onFocusOut($event)">
       <button
         type="button"
         [attr.data-testid]="testId() ?? null"
@@ -107,8 +103,7 @@ export class SelectMenuComponent {
       const list = this.options();
       const idx = list.findIndex((opt) => opt.value === this.value());
       if (idx === -1 || list.length === 0) return;
-      const nextIdx =
-        event.key === 'ArrowDown' ? (idx + 1) % list.length : (idx - 1 + list.length) % list.length;
+      const nextIdx = event.key === 'ArrowDown' ? (idx + 1) % list.length : (idx - 1 + list.length) % list.length;
       const next = list[nextIdx];
       if (next) this.valueChange.emit(next.value);
     }

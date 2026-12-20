@@ -130,10 +130,7 @@ describe('ordered history and command lifecycle', () => {
           transform: (state) => renamePath(state, 'items', 'lines'),
         },
         () => {
-          engine.compile(
-            { lines: { collection: { itemSchema } }, counter: { value: 0 } },
-            { positionBindings: true },
-          );
+          engine.compile({ lines: { collection: { itemSchema } }, counter: { value: 0 } }, { positionBindings: true });
           engine.importState(current);
         },
       );

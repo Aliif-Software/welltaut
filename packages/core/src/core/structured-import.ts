@@ -33,11 +33,7 @@ interface Replacement {
 
 type Step = ActionCommand | { path: string; present: boolean };
 
-function checkLeaf(
-  value: StructuredValue,
-  at: Location,
-  json: StructuredBoundary,
-): asserts value is EngineValue {
+function checkLeaf(value: StructuredValue, at: Location, json: StructuredBoundary): asserts value is EngineValue {
   if (isObject(value)) json.fail('shape', at);
   if (Array.isArray(value)) {
     for (const [i, child] of value.entries()) checkLeaf(child, element(at, i), json);
@@ -45,13 +41,12 @@ function checkLeaf(
 }
 
 /**
- * Plan the entire input without opening a frame, reserving keys or changing any registry. Execution
- * uses ordinary commands in one batch/savepoint.
+ * Plan the entire input without opening a frame, reserving keys or changing any registry. Execution uses ordinary
+ * commands in one batch/savepoint.
  */
 export class StructuredImport {
-  private readonly json: StructuredBoundary = new StructuredBoundary(
-    StructuredOperation.Import,
-    (at, target, value) => this.accept(at, target, value),
+  private readonly json: StructuredBoundary = new StructuredBoundary(StructuredOperation.Import, (at, target, value) =>
+    this.accept(at, target, value),
   );
   private readonly limits;
   private readonly options;
@@ -141,18 +136,13 @@ export class StructuredImport {
       } else if (replace && data && this.options.applyDefaults && field.value !== undefined) {
         // An array default can legitimately be shared by every row template.
         const local = Array.isArray(field.value) ? new WeakSet<object>() : undefined;
-        const payload = this.input(
-          field,
-          at,
-          this.json.copy(field.value, at, name, undefined, local),
-        );
+        const payload = this.input(field, at, this.json.copy(field.value, at, name, undefined, local));
         this.steps.push({ type: CommandType.SetValue, path, payload });
       } else {
         // A derived write before a later presence step would otherwise
         // leave a stored input under an absent parent, invalid even in V2.
         if (!data) this.absentParentInputs.add(path);
-        if (!fresh && this.evaluation.readRawNode(path))
-          this.steps.push({ type: CommandType.Delete, path });
+        if (!fresh && this.evaluation.readRawNode(path)) this.steps.push({ type: CommandType.Delete, path });
       }
     }
   }
@@ -172,12 +162,7 @@ export class StructuredImport {
     return value;
   }
 
-  private collection(
-    item: Shape,
-    at: Location,
-    rows: readonly StructuredValue[],
-    fresh: boolean,
-  ): void {
+  private collection(item: Shape, at: Location, rows: readonly StructuredValue[], fresh: boolean): void {
     const { path } = at;
     const count = rows.length;
     this.quota(at, count, this.limits.maxCollectionRows, 'rows');
@@ -190,8 +175,7 @@ export class StructuredImport {
         this.retired += registry.subtreeRowCount(path, index);
         retired.push(index);
       });
-      for (const index of retired.reverse())
-        this.retirements.push({ type: CommandType.RemoveItem, path, index });
+      for (const index of retired.reverse()) this.retirements.push({ type: CommandType.RemoveItem, path, index });
     }
     for (const [slot, row] of rows.entries()) {
       const location = element(at, slot, slot);
@@ -202,9 +186,8 @@ export class StructuredImport {
   }
 
   /**
-   * Consume the planned command exactly once. Plugins (even if they return the same command object)
-   * cannot rewrite supplied inputs or redefine a replacement region. Ordinary business writes to
-   * other inputs are allowed.
+   * Consume the planned command exactly once. Plugins (even if they return the same command object) cannot rewrite
+   * supplied inputs or redefine a replacement region. Ordinary business writes to other inputs are allowed.
    */
   checkCommand(command: ActionCommand): boolean {
     if (this.planned === command) {
@@ -215,11 +198,7 @@ export class StructuredImport {
     const { path, type } = command;
     const bracket = path.indexOf('[');
     const withinReplacement = bracket !== -1 && this.regions.has(path.slice(0, bracket));
-    if (
-      type === CommandType.SetValue ||
-      type === CommandType.Delete ||
-      type === CommandType.Reset
-    ) {
+    if (type === CommandType.SetValue || type === CommandType.Delete || type === CommandType.Reset) {
       if (
         this.supplied.has(path) ||
         (type !== CommandType.Delete && this.absentParentInputs.has(path)) ||
@@ -246,10 +225,7 @@ export class StructuredImport {
     this.json.fail('targetChanged', { ...at, path });
   }
 
-  apply(
-    send: (command: ActionCommand) => void,
-    frame: TransactionFrameSavepoint | undefined,
-  ): void {
+  apply(send: (command: ActionCommand) => void, frame: TransactionFrameSavepoint | undefined): void {
     const { containers, rowRegistry } = this.model;
     const dispatch = (command: ActionCommand) => {
       this.planned = { ...command, origin: CommandOrigin.System };
@@ -293,11 +269,6 @@ export class StructuredImport {
     for (const step of this.steps) {
       if ('present' in step && containers.has(step.path) !== step.present) this.conflict(step.path);
     }
-    this.quota(
-      ROOT,
-      rowRegistry.getTotalRowCount(),
-      this.limits.maxTotalCollectionRows,
-      'total rows',
-    );
+    this.quota(ROOT, rowRegistry.getTotalRowCount(), this.limits.maxTotalCollectionRows, 'total rows');
   }
 }

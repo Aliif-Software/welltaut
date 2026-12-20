@@ -19,8 +19,8 @@ function frontier(length: number): Frontier {
 }
 
 /**
- * Two queues share all search starts. Mark before enqueueing, even on epsilon transitions. A
- * generation fits in 16 bits at the input ceiling.
+ * Two queues share all search starts. Mark before enqueueing, even on epsilon transitions. A generation fits in 16 bits
+ * at the input ceiling.
  */
 export class PatternMachine {
   private remaining: number = PatternLimit.Steps;
@@ -29,8 +29,7 @@ export class PatternMachine {
 
   constructor(private readonly program: Uint16Array) {
     const states = program[1] as number;
-    if (workspaceWords(states) * WordBytes > PatternLimit.WorkspaceBytes)
-      rejectPattern(PatternReason.Storage, 0);
+    if (workspaceWords(states) * WordBytes > PatternLimit.WorkspaceBytes) rejectPattern(PatternReason.Storage, 0);
     this.current = frontier(states + 1);
     this.pending = frontier(states + 1);
   }
@@ -93,10 +92,7 @@ export class PatternMachine {
         } else if (op === Op.Start || op === Op.End) {
           this.charge();
           if (at === (op === Op.Start ? 0 : input.length)) this.enqueue(queue, target, generation);
-        } else if (
-          at < input.length &&
-          this.matches(op, input, at, operand, words[index + 3] as number)
-        ) {
+        } else if (at < input.length && this.matches(op, input, at, operand, words[index + 3] as number)) {
           this.enqueue(next, target, generation + 1);
         }
       }

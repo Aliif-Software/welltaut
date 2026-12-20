@@ -116,10 +116,8 @@ function compareEvent(events: ChangeSet[], before: EngineStateV2, state: EngineS
   if (flips.length) assert(Object.isFrozen(event.presenceChangedPaths));
   else assert.equal(event.presenceChangedPaths, undefined);
   assert.deepEqual([...(event.presenceChangedPaths ?? [])].sort(), flips.sort());
-  for (const [path, value] of Object.entries(event.changes))
-    assert.deepEqual(value, state.values[path]);
-  for (const [path, error] of Object.entries(event.errors))
-    assert.deepEqual(error, state.errors[path]);
+  for (const [path, value] of Object.entries(event.changes)) assert.deepEqual(value, state.values[path]);
+  for (const [path, error] of Object.entries(event.errors)) assert.deepEqual(error, state.errors[path]);
   for (const path of event.deletedPaths) {
     assert(!Object.hasOwn(state.values, path));
     assert(!Object.hasOwn(state.errors, path));
@@ -136,9 +134,7 @@ function compareEvent(events: ChangeSet[], before: EngineStateV2, state: EngineS
     )
       continue;
     assert(
-      Object.hasOwn(event.changes, path) ||
-        Object.hasOwn(event.errors, path) ||
-        event.deletedPaths.includes(path),
+      Object.hasOwn(event.changes, path) || Object.hasOwn(event.errors, path) || event.deletedPaths.includes(path),
       path,
     );
   }
@@ -156,8 +152,7 @@ function trace(shape: Scenario, operations: Step[], count: (event: string) => vo
     init() {},
     onDestroy() {},
     deriveCommands(command) {
-      if (conflict && command.path === 'items[1].amount')
-        return [metadata('items[0].amount', { rule: '1' })];
+      if (conflict && command.path === 'items[1].amount') return [metadata('items[0].amount', { rule: '1' })];
       return [];
     },
   });
@@ -267,9 +262,7 @@ function trace(shape: Scenario, operations: Step[], count: (event: string) => vo
         engine.removeItemByKey('items', owner.key);
       } else if (kind === 'override' && owner) {
         owner.rankOffset = owner.rankOffset === 1 ? 101 : 1;
-        engine.dispatch(
-          metadata(`items[${owner.index}].rank`, { rule: '$position + ' + owner.rankOffset }),
-        );
+        engine.dispatch(metadata(`items[${owner.index}].rank`, { rule: '$position + ' + owner.rankOffset }));
       } else if (kind === 'write') {
         document.flag = c % 2 === 0;
         engine.dispatch({ type: CommandType.SetValue, path: 'flag', payload: document.flag });
@@ -353,8 +346,7 @@ describe('structured data against plain records and ordered lists', () => {
               ...(process.env.WT_STRUCTURED_PATH ? { path: process.env.WT_STRUCTURED_PATH } : {}),
             },
           );
-          if (report)
-            appendFileSync(report, JSON.stringify({ seed, label, runs, steps, counts }) + '\n');
+          if (report) appendFileSync(report, JSON.stringify({ seed, label, runs, steps, counts }) + '\n');
         },
         60000,
       );

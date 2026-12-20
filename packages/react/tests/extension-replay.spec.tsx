@@ -1,11 +1,5 @@
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
-import {
-  ArityKind,
-  ErrorCode,
-  PrecisionMode,
-  WtProtocolError,
-  type AuthoringSchema,
-} from '@welltaut/core';
+import { ArityKind, ErrorCode, PrecisionMode, WtProtocolError, type AuthoringSchema } from '@welltaut/core';
 import { afterEach, describe, expect, it } from 'vitest';
 
 // @vitest-environment jsdom
@@ -87,8 +81,7 @@ describe('extension replay', () => {
           },
         ],
         validators: {
-          withinLimit: (val) =>
-            (typeof val === 'number' || typeof val === 'string') && Number(val) <= 1,
+          withinLimit: (val) => (typeof val === 'number' || typeof val === 'string') && Number(val) <= 1,
         },
       });
     });
@@ -129,9 +122,7 @@ describe('extension replay', () => {
     const schema = {
       answer: { rule: `${twice.name}(3)`, validations: [{ rule, message: 'Rejected' }] },
     };
-    const unsubscribe = api.engine.subscribeToCompiles(() =>
-      api.registerValidator(rule, () => false),
-    );
+    const unsubscribe = api.engine.subscribeToCompiles(() => api.registerValidator(rule, () => false));
     act(() => api.compile(schema, { functions: [twice], validators: { [rule]: () => true } }));
     unsubscribe();
     const expected = 6;
@@ -234,9 +225,7 @@ describe('extension replay', () => {
     }
 
     const initialMap = { customCheck: initialValidator };
-    const view = render(
-      <ValidatorHarness precision={PrecisionMode.Standard} validators={initialMap} />,
-    );
+    const view = render(<ValidatorHarness precision={PrecisionMode.Standard} validators={initialMap} />);
     expect(apiRef.current?.validation.validateField('tag').valid).toBe(false);
 
     act(() => {
@@ -265,10 +254,7 @@ describe('extension replay', () => {
 
     // Updated prop validator callback overrides normalized key on engineOptions swap
     view.rerender(
-      <ValidatorHarness
-        precision={PrecisionMode.Standard}
-        validators={{ ' customCheck ': propOverrideValidator }}
-      />,
+      <ValidatorHarness precision={PrecisionMode.Standard} validators={{ ' customCheck ': propOverrideValidator }} />,
     );
     expect(apiRef.current?.validation.validateField('tag').valid).toBe(false);
     act(() => {
@@ -299,20 +285,12 @@ describe('extension replay', () => {
 
     const view = render(<RejectedFnHarness precision={PrecisionMode.Standard} />);
     act(() => {
-      apiRef.current?.registerFunction(
-        'DOUBLE',
-        { kind: ArityKind.Exact, count: 1 },
-        ([val]) => Number(val) * 2,
-      );
+      apiRef.current?.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([val]) => Number(val) * 2);
     });
 
     let dupError: unknown;
     try {
-      apiRef.current?.registerFunction(
-        'DOUBLE',
-        { kind: ArityKind.Exact, count: 1 },
-        ([val]) => Number(val) * 999,
-      );
+      apiRef.current?.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([val]) => Number(val) * 999);
     } catch (error) {
       dupError = error;
     }
@@ -335,11 +313,7 @@ describe('extension replay', () => {
 
     let frozenDupError: unknown;
     try {
-      apiRef.current?.registerFunction(
-        'DOUBLE',
-        { kind: ArityKind.Exact, count: 1 },
-        ([val]) => Number(val) * 500,
-      );
+      apiRef.current?.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([val]) => Number(val) * 500);
     } catch (error) {
       frozenDupError = error;
     }

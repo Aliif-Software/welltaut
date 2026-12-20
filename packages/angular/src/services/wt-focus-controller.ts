@@ -1,9 +1,5 @@
 import type { WtEngine } from '@welltaut/core';
-import {
-  lookupAdapterField,
-  subscribeAdapter,
-  type AdapterRowAncestor,
-} from '@welltaut/core/adapter';
+import { lookupAdapterField, subscribeAdapter, type AdapterRowAncestor } from '@welltaut/core/adapter';
 
 export type FocusRequestResult = 'focused' | 'pending' | 'unavailable';
 
@@ -16,7 +12,7 @@ interface PendingFocusRequest {
   readonly path: string;
   readonly identity: FocusIdentity;
   readonly ownerGeneration: number;
-  readonly compileRevision: number;
+  readonly observedSchemaRevision: number;
   armed: boolean;
 }
 
@@ -120,15 +116,15 @@ function tryFocusElement(element: HTMLElement): boolean {
 /**
  * Owner-scoped validation-to-focus controller for `@welltaut/angular`.
  *
- * Scoped per `WtFormService` instance with no global target registry, no document-wide DOM queries,
- * and SSR-safe client checks.
+ * Scoped per `WtFormService` instance with no global target registry, no document-wide DOM queries, and SSR-safe client
+ * checks.
  */
 export class WtFocusController {
   private readonly targets = new Map<string, RegisteredTarget>();
   private readonly mountedFields = new Map<string, Set<MountedFieldToken>>();
   private engine: WtEngine | null = null;
   private ownerGeneration = 0;
-  private compileRevision = 0;
+  private observedSchemaRevision = 0;
   private pending: PendingFocusRequest | null = null;
   private disposed = false;
   private programmaticFocus = false;
@@ -155,13 +151,13 @@ export class WtFocusController {
     this.mountedFields.clear();
     this.engine = engine;
     if (!engine) return;
-    this.compileRevision = engine.getSchemaRevision();
+    this.observedSchemaRevision = engine.getSchemaRevision();
     this.unsubAdapter = subscribeAdapter(engine, () => {
       if (this.engine === engine) this.revalidatePending();
     });
     this.unsubCompile = engine.subscribeToCompiles(() => {
       if (this.engine !== engine) return;
-      this.compileRevision = engine.getSchemaRevision();
+      this.observedSchemaRevision = engine.getSchemaRevision();
       this.cancelFocusRequest();
     });
   }
@@ -239,7 +235,7 @@ export class WtFocusController {
       path,
       identity,
       ownerGeneration: this.ownerGeneration,
-      compileRevision: this.compileRevision,
+      observedSchemaRevision: this.observedSchemaRevision,
       armed: false,
     };
     this.pending = request;
@@ -263,7 +259,7 @@ export class WtFocusController {
       !this.engine ||
       this.isFormDisabled() ||
       req.ownerGeneration !== this.ownerGeneration ||
-      req.compileRevision !== this.compileRevision ||
+      req.observedSchemaRevision !== this.observedSchemaRevision ||
       !matchesIdentity(this.engine, req.identity)
     ) {
       this.cancelFocusRequest();
@@ -290,7 +286,7 @@ export class WtFocusController {
       !this.engine ||
       this.isFormDisabled() ||
       req.ownerGeneration !== this.ownerGeneration ||
-      req.compileRevision !== this.compileRevision ||
+      req.observedSchemaRevision !== this.observedSchemaRevision ||
       !matchesIdentity(this.engine, req.identity) ||
       !isElementFocusable(element)
     ) {

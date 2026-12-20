@@ -31,9 +31,7 @@ export function createSequentialIdGenerator(prefix: string = CONFORMANCE_ID_PREF
   };
 }
 
-export function createConformanceEngineOptions(
-  prefix: string = CONFORMANCE_ID_PREFIX,
-): EngineOptions {
+export function createConformanceEngineOptions(prefix: string = CONFORMANCE_ID_PREFIX): EngineOptions {
   return {
     defaultPrecision: PrecisionMode.Decimal,
     clock: () => CONFORMANCE_CLOCK_MS,
@@ -43,11 +41,7 @@ export function createConformanceEngineOptions(
 }
 
 export interface InvoiceConformanceCase {
-  readonly id:
-    | 'standard-discount-decimal'
-    | 'monetary-rounding-half-away'
-    | 'decimal-overflow'
-    | 'validation-failure';
+  readonly id: 'standard-discount-decimal' | 'monetary-rounding-half-away' | 'decimal-overflow' | 'validation-failure';
   readonly invoiceDate: string;
   readonly items: readonly Readonly<Record<string, EngineValue>>[];
   readonly inputs: Readonly<Record<string, EngineValue>>;
@@ -91,9 +85,7 @@ export const INVOICE_CONFORMANCE_KEY_FIELDS = [
   'total',
 ] as const;
 
-export function pickConformanceValues(
-  values: Readonly<Record<string, EngineValue>>,
-): Record<string, EngineValue> {
+export function pickConformanceValues(values: Readonly<Record<string, EngineValue>>): Record<string, EngineValue> {
   const picked: Record<string, EngineValue> = {};
   for (const key of INVOICE_CONFORMANCE_KEY_FIELDS) {
     if (Object.hasOwn(values, key) && values[key] !== undefined) {
@@ -129,8 +121,7 @@ export function extractEvaluationErrorCodes(
   return codes;
 }
 
-export const INVOICE_CONFORMANCE_CASES: readonly InvoiceConformanceCase[] =
-  loadInvoiceConformanceFixture().cases;
+export const INVOICE_CONFORMANCE_CASES: readonly InvoiceConformanceCase[] = loadInvoiceConformanceFixture().cases;
 
 export function loadMigratedInvoiceFixture() {
   // Exported by v0.1.0 after removing a line and two nested adjustments.
@@ -148,8 +139,7 @@ export function loadMigratedInvoiceFixture() {
     {
       from: '2.0',
       to: schemaVersion,
-      migrate: (state, target) =>
-        migrateLegacyDecimalState(state, target, createConformanceEngineOptions()),
+      migrate: (state, target) => migrateLegacyDecimalState(state, target, createConformanceEngineOptions()),
     },
   ]);
   return { legacy, schema, migrated, invoiceDate, expectedValues, expectedV2 };

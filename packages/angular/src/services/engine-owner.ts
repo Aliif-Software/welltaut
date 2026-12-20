@@ -47,10 +47,7 @@ function trackRawPlugin(plugin: WtPlugin, destroyed: WeakSet<WtPlugin>): WtPlugi
 const EMPTY_SCHEMA: Readonly<WtSchema> = Object.freeze({});
 
 function duplicateFunction(name: string): WtProtocolError {
-  return new WtProtocolError(
-    ErrorCode.DuplicateFunction,
-    `Function "${name}" is already registered.`,
-  );
+  return new WtProtocolError(ErrorCode.DuplicateFunction, `Function "${name}" is already registered.`);
 }
 
 function normalizeValidatorName(name: string): string {
@@ -105,8 +102,8 @@ export class EngineOwner {
   }
 
   /**
-   * Register a custom domain function. Must be called before `compile()` freezes the engine's
-   * function registry; calling after compile surfaces core's `RegistryFrozen` error.
+   * Register a custom domain function. Must be called before `compile()` freezes the engine's function registry;
+   * calling after compile surfaces core's `RegistryFrozen` error.
    */
   public registerFunction(
     name: string,
@@ -142,8 +139,8 @@ export class EngineOwner {
   }
 
   /**
-   * Register an engine plugin instance or per-engine plugin factory (`() => WtPlugin`). Use a
-   * factory when replacing `engineOptions` on a live service so each engine owns fresh state.
+   * Register an engine plugin instance or per-engine plugin factory (`() => WtPlugin`). Use a factory when replacing
+   * `engineOptions` on a live service so each engine owns fresh state.
    */
   public registerPlugin(plugin: WtPluginInput): void {
     this.assertRegistrationAllowed('plugin');
@@ -156,10 +153,7 @@ export class EngineOwner {
   /** Initialize or recompile the engine with a flat WtSchema or versioned AuthoringSchema. */
   public compile(schema: WtSchema | AuthoringSchema, options?: WtCompileOptions): void {
     if (this.destroyed) {
-      throw new WtProtocolError(
-        ErrorCode.InvalidCommand,
-        'Cannot call compile() on a destroyed WtEngineService.',
-      );
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Cannot call compile() on a destroyed WtEngineService.');
     }
     const { engineOptions: callEngineOptions, ...compileOptions } = options ?? {};
 
@@ -214,10 +208,7 @@ export class EngineOwner {
         : undefined;
 
     if (this.engine?.isEmitting()) {
-      throw new WtProtocolError(
-        ErrorCode.ReentrantTransaction,
-        'Cannot call compile() while inside emit().',
-      );
+      throw new WtProtocolError(ErrorCode.ReentrantTransaction, 'Cannot call compile() while inside emit().');
     }
     if (this.engine?.isInTransaction()) {
       throw new WtProtocolError(
@@ -236,10 +227,7 @@ export class EngineOwner {
           'Cannot replace live engineOptions while reusing the same custom blackboard instance.',
         );
       }
-      if (
-        engineOptions?.registry !== undefined &&
-        engineOptions.registry === this.activeEngineOptions?.registry
-      ) {
+      if (engineOptions?.registry !== undefined && engineOptions.registry === this.activeEngineOptions?.registry) {
         throw new WtProtocolError(
           ErrorCode.InvalidCommand,
           'Cannot replace live engineOptions while reusing the same custom function registry instance.',
@@ -255,11 +243,7 @@ export class EngineOwner {
         'Cannot replace live engineOptions while raw WtPlugin instances are registered; register plugin factories (() => WtPlugin) instead.',
       );
     }
-    if (
-      this.pendingPlugins.some(
-        (entry) => typeof entry !== 'function' && this.destroyedRawPlugins.has(entry),
-      )
-    ) {
+    if (this.pendingPlugins.some((entry) => typeof entry !== 'function' && this.destroyedRawPlugins.has(entry))) {
       throw new WtProtocolError(
         ErrorCode.InvalidCommand,
         'Cannot reuse a raw WtPlugin instance that was destroyed after a failed compile; register plugin factories (() => WtPlugin) instead.',
@@ -291,9 +275,7 @@ export class EngineOwner {
         functions,
         validators: [...this.pendingValidators],
         plugins: this.pendingPlugins.map((entry) =>
-          typeof entry === 'function'
-            ? entry
-            : () => trackRawPlugin(entry, this.destroyedRawPlugins),
+          typeof entry === 'function' ? entry : () => trackRawPlugin(entry, this.destroyedRawPlugins),
         ),
       });
       connection = this.signals.attach(candidateEngine, candidateValidation);
@@ -327,8 +309,8 @@ export class EngineOwner {
   }
 
   /**
-   * Cached read-only snapshot of the compiled schema, refreshed only when compiled schema structure
-   * changes. Avoids cloning on form hot paths.
+   * Cached read-only snapshot of the compiled schema, refreshed only when compiled schema structure changes. Avoids
+   * cloning on form hot paths.
    */
   public getCachedSchema(): Readonly<WtSchema> {
     if (!this.engine) return EMPTY_SCHEMA;
@@ -342,11 +324,7 @@ export class EngineOwner {
     return this.cachedSchema;
   }
 
-  private disposeEnginePair(
-    engine: WtEngine,
-    validation: WtValidation | null,
-    stopAdapter: (() => void) | null,
-  ): void {
+  private disposeEnginePair(engine: WtEngine, validation: WtValidation | null, stopAdapter: (() => void) | null): void {
     try {
       stopAdapter?.();
       validation?.destroy();

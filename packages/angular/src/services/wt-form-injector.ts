@@ -1,10 +1,7 @@
 import { DestroyRef, Injector } from '@angular/core';
 
 /** Test-friendly injector wrapper that supplies tokens a bare StaticInjector lacks. */
-export function createFallbackInjector(
-  base: Injector,
-  destroyCallbacks: Array<() => void>,
-): Injector {
+export function createFallbackInjector(base: Injector, destroyCallbacks: Array<() => void>): Injector {
   const fallbackDestroyRef: DestroyRef = {
     destroyed: false,
     onDestroy: (cb: () => void) => {
@@ -23,11 +20,7 @@ export function createFallbackInjector(
   return {
     get: <T>(token: unknown, notFoundValue?: T, options?: unknown): T => {
       try {
-        const resolved = (base.get as (t: unknown, n?: unknown, o?: unknown) => T)(
-          token,
-          notFoundValue,
-          options,
-        );
+        const resolved = (base.get as (t: unknown, n?: unknown, o?: unknown) => T)(token, notFoundValue, options);
         if (resolved !== undefined) return resolved;
       } catch {
         // Fallback for bare StaticInjector in headless unit tests
@@ -44,11 +37,7 @@ function resolveFallbackToken<T>(
   fallbackScheduler: unknown,
 ): T {
   const tokenName =
-    typeof token === 'function'
-      ? token.name
-      : typeof token === 'object' && token !== null
-        ? String(token)
-        : '';
+    typeof token === 'function' ? token.name : typeof token === 'object' && token !== null ? String(token) : '';
 
   if (token === DestroyRef || tokenName.includes('DestroyRef')) {
     return fallbackDestroyRef as unknown as T;

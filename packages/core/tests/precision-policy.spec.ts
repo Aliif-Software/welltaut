@@ -10,29 +10,21 @@ import { PrecisionPolicy, type DecimalOptions } from '../src/precision';
 describe('PrecisionPolicy', () => {
   it('should enforce precision without promotion', () => {
     const policy = new PrecisionPolicy(false);
-    expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Standard)).toBe(
-      PrecisionMode.Standard,
-    );
+    expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Standard)).toBe(PrecisionMode.Standard);
     expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Decimal)).toBeNull();
   });
 
   it('should promote precision when enabled', () => {
     const policy = new PrecisionPolicy(true);
-    expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Decimal)).toBe(
-      PrecisionMode.Decimal,
-    );
-    expect(policy.getResultPrecision(PrecisionMode.Decimal, PrecisionMode.Standard)).toBe(
-      PrecisionMode.Decimal,
-    );
+    expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Decimal)).toBe(PrecisionMode.Decimal);
+    expect(policy.getResultPrecision(PrecisionMode.Decimal, PrecisionMode.Standard)).toBe(PrecisionMode.Decimal);
     expect(policy.getDefaultPrecision()).toBe(PrecisionMode.Standard);
   });
 
   it('allows assignment to a higher precision only under promotion', () => {
     for (const enabled of [false, true]) {
       const policy = new PrecisionPolicy(enabled);
-      expect(policy.validateAssignment(PrecisionMode.Decimal, PrecisionMode.Standard)).toBe(
-        enabled,
-      );
+      expect(policy.validateAssignment(PrecisionMode.Decimal, PrecisionMode.Standard)).toBe(enabled);
       expect(policy.validateAssignment(PrecisionMode.Standard, PrecisionMode.Decimal)).toBe(false);
       expect(policy.validateAssignment(PrecisionMode.Decimal, PrecisionMode.Decimal)).toBe(true);
     }
@@ -93,10 +85,8 @@ describe('PrecisionPolicy', () => {
       {
         policy,
         getPrecision: (path) => {
-          if (path === 'decC' || path === 'amounts' || path === 'amounts[0]')
-            return PrecisionMode.Decimal;
-          if (path === 'stdA' || path === 'stdB' || path === 'row.cost')
-            return PrecisionMode.Standard;
+          if (path === 'decC' || path === 'amounts' || path === 'amounts[0]') return PrecisionMode.Decimal;
+          if (path === 'stdA' || path === 'stdB' || path === 'row.cost') return PrecisionMode.Standard;
           return undefined;
         },
       },
@@ -118,64 +108,56 @@ describe('PrecisionPolicy', () => {
   it.each([
     { arithmetic: PrecisionMode.Standard, expected: 5 },
     { arithmetic: PrecisionMode.Decimal, expected: '5' },
-  ])(
-    'binds iterator precision in $arithmetic predicates and projections',
-    ({ arithmetic, expected }) => {
-      const exact = arithmetic === PrecisionMode.Decimal;
-      const getPrecision = vi.fn((path: string) =>
-        path === 'amounts' || path === 'fee' ? PrecisionMode.Decimal : PrecisionMode.Standard,
-      );
-      const policy = new PrecisionPolicy(false);
-      const evaluator = new Evaluator(
-        FunctionRegistry.createWithBuiltins(),
-        { policy, getPrecision },
-        undefined,
-        exact ? {} : undefined,
-      );
-      const values: Record<string, ValueNode> = {
-        amounts: exact
-          ? { kind: 'value', value: ['3'], decimal: [true] }
-          : { kind: 'value', value: [3] },
-        fee: exact ? { kind: 'value', value: '2', decimal: true } : { kind: 'value', value: 2 },
-        units: { kind: 'value', value: [1] },
-        count: { kind: 'value', value: 1 },
-      };
-      const evaluate = (expression: string) => {
-        const parsed = new Parser().parse(expression);
-        if (!parsed.ok) throw new Error(parsed.error.message);
-        return evaluator.evaluate(parsed.node, values);
-      };
-      expect(evaluate('SUM_IF(amounts, true, SUM($item, fee))')).toMatchObject({
-        ok: true,
-        value: expected,
-      });
-      expect(evaluate('COUNT_IF(amounts, $item == fee)')).toMatchObject({
-        ok: true,
-        value: exact ? '0' : 0,
-      });
-      expect(
-        evaluate(
-          'SUM_IF(amounts, $item > fee && ANY(units, $item == count), IF(true, $item + fee, 1 / 0))',
-        ),
-      ).toMatchObject({ ok: true, value: expected });
-      expect(getPrecision).not.toHaveBeenCalledWith('$item');
-      policy.promotionEnabled = true;
-      getPrecision.mockClear();
-      expect(evaluate('SUM_IF(amounts, $item > count, $item + fee)')).toMatchObject({
-        ok: true,
-        value: expected,
-      });
-      expect(getPrecision).not.toHaveBeenCalled();
-    },
-  );
+  ])('binds iterator precision in $arithmetic predicates and projections', ({ arithmetic, expected }) => {
+    const exact = arithmetic === PrecisionMode.Decimal;
+    const getPrecision = vi.fn((path: string) =>
+      path === 'amounts' || path === 'fee' ? PrecisionMode.Decimal : PrecisionMode.Standard,
+    );
+    const policy = new PrecisionPolicy(false);
+    const evaluator = new Evaluator(
+      FunctionRegistry.createWithBuiltins(),
+      { policy, getPrecision },
+      undefined,
+      exact ? {} : undefined,
+    );
+    const values: Record<string, ValueNode> = {
+      amounts: exact ? { kind: 'value', value: ['3'], decimal: [true] } : { kind: 'value', value: [3] },
+      fee: exact ? { kind: 'value', value: '2', decimal: true } : { kind: 'value', value: 2 },
+      units: { kind: 'value', value: [1] },
+      count: { kind: 'value', value: 1 },
+    };
+    const evaluate = (expression: string) => {
+      const parsed = new Parser().parse(expression);
+      if (!parsed.ok) throw new Error(parsed.error.message);
+      return evaluator.evaluate(parsed.node, values);
+    };
+    expect(evaluate('SUM_IF(amounts, true, SUM($item, fee))')).toMatchObject({
+      ok: true,
+      value: expected,
+    });
+    expect(evaluate('COUNT_IF(amounts, $item == fee)')).toMatchObject({
+      ok: true,
+      value: exact ? '0' : 0,
+    });
+    expect(
+      evaluate('SUM_IF(amounts, $item > fee && ANY(units, $item == count), IF(true, $item + fee, 1 / 0))'),
+    ).toMatchObject({ ok: true, value: expected });
+    expect(getPrecision).not.toHaveBeenCalledWith('$item');
+    policy.promotionEnabled = true;
+    getPrecision.mockClear();
+    expect(evaluate('SUM_IF(amounts, $item > count, $item + fee)')).toMatchObject({
+      ok: true,
+      value: expected,
+    });
+    expect(getPrecision).not.toHaveBeenCalled();
+  });
 
   it('ignores predicates and rounding options when inferring built-in result precision', () => {
     const evaluator = new Evaluator(
       FunctionRegistry.createWithBuiltins(),
       {
         policy: new PrecisionPolicy(false),
-        getPrecision: (path) =>
-          path === 'amount' ? PrecisionMode.Decimal : PrecisionMode.Standard,
+        getPrecision: (path) => (path === 'amount' ? PrecisionMode.Decimal : PrecisionMode.Standard),
       },
       undefined,
       {},
@@ -209,9 +191,7 @@ describe('PrecisionPolicy', () => {
   });
 
   it('skips precision lookups only for the built-in promoting policy', () => {
-    const getPrecision = vi.fn((path: string) =>
-      path === 'a' ? PrecisionMode.Standard : PrecisionMode.Decimal,
-    );
+    const getPrecision = vi.fn((path: string) => (path === 'a' ? PrecisionMode.Standard : PrecisionMode.Decimal));
     const parsed = new Parser().parse('(a + 1) * b');
     if (!parsed.ok) throw new Error(parsed.error.message);
     const values = { a: { kind: 'value', value: 1 }, b: { kind: 'value', value: 3 } } as const;
@@ -255,11 +235,7 @@ describe('Evaluator arithmetic', () => {
   const parser = new Parser();
   const registry = FunctionRegistry.createWithBuiltins();
   const decimal = new Evaluator(registry, undefined, undefined, {});
-  function evaluate(
-    expression: string,
-    context: Record<string, ValueNode> = {},
-    evaluator = decimal,
-  ) {
+  function evaluate(expression: string, context: Record<string, ValueNode> = {}, evaluator = decimal) {
     const parsed = parser.parse(expression);
     if (!parsed.ok) throw new Error(parsed.error.message);
     return evaluator.evaluate(parsed.node, context);
@@ -331,18 +307,14 @@ describe('Evaluator arithmetic', () => {
       value: '0.6',
       decimal: true,
     });
-    expect(
-      evaluate('SUM_IF(items, $item > 0)', { items: { kind: 'value', value: 5 } }),
-    ).toMatchObject({
+    expect(evaluate('SUM_IF(items, $item > 0)', { items: { kind: 'value', value: 5 } })).toMatchObject({
       ok: false,
       error: {
         code: ErrorCode.EvalTypeMismatch,
         message: expect.stringContaining('expected array'),
       },
     });
-    expect(
-      evaluate('SUM_IF(items, $item)', { items: { kind: 'value', value: [1] } }),
-    ).toMatchObject({
+    expect(evaluate('SUM_IF(items, $item)', { items: { kind: 'value', value: [1] } })).toMatchObject({
       ok: false,
       error: {
         code: ErrorCode.EvalTypeMismatch,

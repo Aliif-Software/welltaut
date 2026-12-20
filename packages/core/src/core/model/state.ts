@@ -1,13 +1,6 @@
 import type { StateVersion } from '../state-version';
 import type { ActionCommand } from './command';
-import type {
-  WtSchema,
-  EngineValue,
-  EvalError,
-  FieldValidationRule,
-  Primitive,
-  ValueNode,
-} from './value';
+import type { WtSchema, EngineValue, EvalError, FieldValidationRule, Primitive, ValueNode } from './value';
 
 /** A published value, including every nested array. Inputs remain mutable EngineValue objects. */
 export type ReadonlyEngineValue = Primitive | readonly ReadonlyEngineValue[];

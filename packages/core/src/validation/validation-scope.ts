@@ -118,11 +118,7 @@ class Selection {
     }
     // A flat schema can declare both a scalar and its descendants. Select the
     // complete dotted prefix for an object, retaining the scalar's diagnostics.
-    if (
-      kind === 'collection'
-        ? !collection
-        : collection || (!node.children?.size && !node.field?.group)
-    )
+    if (kind === 'collection' ? !collection : collection || (!node.children?.size && !node.field?.group))
       invalid(offset);
     this.walk(path, node);
   }
@@ -146,8 +142,7 @@ class Selection {
         // belong to the containing prefix and to an all-declarations query.
         if (ordered.length < node.rows.size && this.index.shape.issue() !== undefined) {
           for (const [index, row] of node.rows)
-            if (this.index.rows.getRowKey(path, index) === undefined)
-              ordered.push([`${path}[${index}]`, row]);
+            if (this.index.rows.getRowKey(path, index) === undefined) ordered.push([`${path}[${index}]`, row]);
         }
         for (const entry of ordered.reverse()) stack.push(entry);
       }

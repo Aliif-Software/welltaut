@@ -32,11 +32,7 @@ describe('generated pattern checks', () => {
               const source = render(tree);
               const expected = recognize(tree, text);
               if (name === 'common')
-                assert.equal(
-                  new RegExp(source).test(text),
-                  expected,
-                  JSON.stringify({ source, text }),
-                );
+                assert.equal(new RegExp(source).test(text), expected, JSON.stringify({ source, text }));
               assert.deepEqual(
                 testPattern(text, source),
                 { ok: true, value: expected },
@@ -77,8 +73,5 @@ describe('generated pattern checks', () => {
 
 function record(result: Record<string, number | string>) {
   if (process.env.WT_PATTERN_COUNTS)
-    appendFileSync(
-      process.env.WT_PATTERN_COUNTS,
-      JSON.stringify({ ...result, cases: runs * trace.minLength }) + '\n',
-    );
+    appendFileSync(process.env.WT_PATTERN_COUNTS, JSON.stringify({ ...result, cases: runs * trace.minLength }) + '\n');
 }

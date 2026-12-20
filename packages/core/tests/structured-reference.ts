@@ -86,9 +86,7 @@ export function declarations({ decimal, nested }: Scenario): WtSchema {
     secret: { visibility: { rule: '$position == 0', onHide: HiddenValueBehavior.Omit } },
     'tag.note': {},
   };
-  const itemSchema = nested
-    ? { ...fields, children: { collection: { itemSchema: fields } } }
-    : fields;
+  const itemSchema = nested ? { ...fields, children: { collection: { itemSchema: fields } } } : fields;
   return { flag: {}, 'info.note': { value: noteDefault }, items: { collection: { itemSchema } } };
 }
 
@@ -109,15 +107,12 @@ export function generate(a: number, b: number, c: number, shape: Scenario): Payl
     const item: Entry = {};
     if (n % 4 !== 0) item.tag = detail(n);
     if (n % 5 !== 0) item.secret = n;
-    if (nested && n % 4 !== 1)
-      item.children = Array.from({ length: n % 3 }, (_, i) => entry(n + i + 1, false));
+    if (nested && n % 4 !== 1) item.children = Array.from({ length: n % 3 }, (_, i) => entry(n + i + 1, false));
     if (n % 7 !== 0) item.amount = n % 7 === 1 ? null : price(n, shape.decimal);
     return item;
   }
   return {
-    ...(a % 4 !== 0
-      ? { items: Array.from({ length: b % 4 }, (_, i) => entry(c + i, shape.nested)) }
-      : {}),
+    ...(a % 4 !== 0 ? { items: Array.from({ length: b % 4 }, (_, i) => entry(c + i, shape.nested)) } : {}),
     ...(b % 5 !== 0 ? { info: detail(b) } : {}),
     ...(a % 3 !== 0 ? { flag: c % 4 === 0 ? null : c % 2 === 0 } : {}),
   };
@@ -146,14 +141,7 @@ export function rowAt(
   allocate: (path: string, slot: number) => string,
   materialize = false,
 ): Row {
-  const amount =
-    entry.amount === undefined
-      ? defaults
-        ? shape.decimal
-          ? '1.50'
-          : 15
-        : missing
-      : entry.amount;
+  const amount = entry.amount === undefined ? (defaults ? (shape.decimal ? '1.50' : 15) : missing) : entry.amount;
   const root = `items[${index}].children`;
   return {
     key,
@@ -180,8 +168,7 @@ export function ingest(
 ) {
   const replace = options.mode === 'replace';
   const defaults = options.applyDefaults === true;
-  if (replace || data.flag !== undefined)
-    document.flag = data.flag === undefined ? missing : data.flag;
+  if (replace || data.flag !== undefined) document.flag = data.flag === undefined ? missing : data.flag;
   if (replace) document.info = readGroup(data.info, defaults);
   else if (data.info) {
     document.info.present = true;
@@ -190,9 +177,7 @@ export function ingest(
   if (replace || data.items !== undefined) {
     document.items = {
       present: data.items !== undefined,
-      rows: (data.items ?? []).map((item, i) =>
-        rowAt(i, allocate('items', i), item, defaults, shape, allocate),
-      ),
+      rows: (data.items ?? []).map((item, i) => rowAt(i, allocate('items', i), item, defaults, shape, allocate)),
     };
   }
 }
@@ -205,8 +190,8 @@ function twice(amount: string | number) {
 }
 
 /**
- * Recalculate all outputs from plain records. No engine reads or production path, shape, ordering,
- * precision, history, or traversal helpers.
+ * Recalculate all outputs from plain records. No engine reads or production path, shape, ordering, precision, history,
+ * or traversal helpers.
  */
 export function render(document: Document, shape: Scenario, computed = true) {
   const values: Record<string, EngineValue> = {};
@@ -223,17 +208,10 @@ export function render(document: Document, shape: Scenario, computed = true) {
     if (group.note !== missing) values[path + '.note'] = obj.note = group.note;
     return obj;
   }
-  function list(
-    path: string,
-    pointer: string,
-    items: List,
-    nested: boolean,
-  ): Record<string, unknown>[] {
+  function list(path: string, pointer: string, items: List, nested: boolean): Record<string, unknown>[] {
     if (items.present) presentContainers.push(path);
     order[path] = items.rows.map((row) => row.key);
-    rowKeys[path] = items.rows
-      .map(({ index, key }) => ({ index, key }))
-      .sort((a, b) => a.index - b.index);
+    rowKeys[path] = items.rows.map(({ index, key }) => ({ index, key })).sort((a, b) => a.index - b.index);
     return items.rows.map((row, position) => {
       const output: Record<string, unknown> = {};
       const base = `${path}[${row.index}].`;
@@ -248,9 +226,7 @@ export function render(document: Document, shape: Scenario, computed = true) {
         const absent = row.amount === missing;
         errors[field] = {
           code: absent ? ErrorCode.EvalUndefinedRuntimeValue : ErrorCode.EvalNullOperand,
-          message: absent
-            ? 'Identifier "amount" is not defined'
-            : 'Operator * cannot be applied to null',
+          message: absent ? 'Identifier "amount" is not defined' : 'Operator * cannot be applied to null',
           phase: EvalPhase.Evaluate,
           path: field,
           rowKey: row.key,

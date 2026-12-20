@@ -60,13 +60,10 @@ export function ValidationPanel({
   let jsonCheckError: string | null = null;
   if (compiledSchema) {
     try {
-      const candidate = compiled
-        ? toStructuredData(engine, { includeComputed: false })
-        : dataForCheck;
+      const candidate = compiled ? toStructuredData(engine, { includeComputed: false }) : dataForCheck;
       jsonCheckIssues = compiledSchema.check(candidate);
     } catch (error) {
-      jsonCheckError =
-        error instanceof Error ? error.message : 'Unable to evaluate JSON Schema check().';
+      jsonCheckError = error instanceof Error ? error.message : 'Unable to evaluate JSON Schema check().';
     }
   }
 
@@ -110,10 +107,7 @@ export function ValidationPanel({
       ) : null}
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <section
-          data-testid="json-schema-check-panel"
-          className="rounded border border-line bg-surface p-3 space-y-2"
-        >
+        <section data-testid="json-schema-check-panel" className="rounded border border-line bg-surface p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold text-foreground">1. JSON Schema `check()`</h3>
@@ -164,16 +158,11 @@ export function ValidationPanel({
           )}
         </section>
 
-        <section
-          data-testid="wt-validation-panel"
-          className="rounded border border-line bg-surface p-3 space-y-2"
-        >
+        <section data-testid="wt-validation-panel" className="rounded border border-line bg-surface p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold text-foreground">2. Engine `WtValidation`</h3>
-              <p className="text-xs text-muted">
-                Visibility-aware rules, `MATCH()`, and scoped checks
-              </p>
+              <p className="text-xs text-muted">Visibility-aware rules, `MATCH()`, and scoped checks</p>
             </div>
             <span
               className={`rounded px-1.5 py-0.5 font-mono text-xs ${
@@ -213,10 +202,7 @@ export function ValidationPanel({
                 const detail = formatValidationIssueMessage(issue);
                 const causes = issue.kind === 'evaluation' ? (issue.causePaths ?? []) : [];
                 return (
-                  <li
-                    key={`${issue.path}-${issue.kind}-${idx}`}
-                    className="rounded border border-line bg-page text-xs"
-                  >
+                  <li key={`${issue.path}-${issue.kind}-${idx}`} className="rounded border border-line bg-page text-xs">
                     <button
                       type="button"
                       onClick={() => onFocusIssue?.(issue)}
@@ -227,9 +213,7 @@ export function ValidationPanel({
                         <span className="text-muted">{issue.kind}</span>
                       </div>
                       {causes.length > 0 ? (
-                        <div className="mt-0.5 font-mono text-danger">
-                          cause: {causes.join(', ')}
-                        </div>
+                        <div className="mt-0.5 font-mono text-danger">cause: {causes.join(', ')}</div>
                       ) : null}
                       <div className="text-danger">{detail}</div>
                     </button>

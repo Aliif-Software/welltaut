@@ -25,9 +25,7 @@ interface NullableCompileOptionsInput {
   readonly positionBindings?: boolean | undefined;
 }
 
-export function serializeSchemaSignature(
-  schema: WtSchema | AuthoringSchema | undefined,
-): string | null {
+export function serializeSchemaSignature(schema: WtSchema | AuthoringSchema | undefined): string | null {
   if (schema === undefined) return null;
   try {
     return JSON.stringify(schema);
@@ -57,10 +55,7 @@ function shallowRecordEqualIgnoringFunctions(
   return true;
 }
 
-export function haveEngineOptionsChanged(
-  prev: EngineOptions | undefined,
-  next: EngineOptions | undefined,
-): boolean {
+export function haveEngineOptionsChanged(prev: EngineOptions | undefined, next: EngineOptions | undefined): boolean {
   if (prev === next) return false;
   if (!prev || !next) {
     const present = (prev ?? next) as Readonly<Record<string, unknown>> | undefined;
@@ -114,9 +109,7 @@ export function haveEngineOptionsChanged(
   );
 }
 
-export function extractCompileOptions(
-  options?: NullableCompileOptionsInput,
-): OwnedCompileOptions | undefined {
+export function extractCompileOptions(options?: NullableCompileOptionsInput): OwnedCompileOptions | undefined {
   if (!options) return undefined;
   const { schemaVersion, schemaRegistry, allowUnresolvedDependencies, positionBindings } = options;
   if (
@@ -156,9 +149,7 @@ export function haveCompileOptionsChanged(
   return haveSchemaRegistryChanged(prev?.schemaRegistry, next?.schemaRegistry);
 }
 
-function indexPropValidators(
-  validators?: Readonly<Record<string, CustomValidatorFn>>,
-): Map<string, CustomValidatorFn> {
+function indexPropValidators(validators?: Readonly<Record<string, CustomValidatorFn>>): Map<string, CustomValidatorFn> {
   const byTrimmedName = new Map<string, CustomValidatorFn>();
   if (!validators) return byTrimmedName;
   for (const [name, validate] of Object.entries(validators)) {

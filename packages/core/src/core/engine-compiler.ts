@@ -31,18 +31,8 @@ import {
   type AnalyzedExpression,
   type ExpressionBindings,
 } from './schema-analyzer';
-import {
-  cloneField,
-  bindExpression,
-  cloneCompiledField,
-  indexedDependencySource,
-} from './schema-validator';
-import {
-  setOwnProperty,
-  cloneValue,
-  type RemovedFieldSnapshot,
-  type StructuralUndoOp,
-} from './transaction';
+import { cloneField, bindExpression, cloneCompiledField, indexedDependencySource } from './schema-validator';
+import { setOwnProperty, cloneValue, type RemovedFieldSnapshot, type StructuralUndoOp } from './transaction';
 import { TransactionSession } from './transaction-session';
 import { type CompiledField } from './visibility-runtime';
 
@@ -52,11 +42,7 @@ function toConcreteWildcardKey(path: string): string | undefined {
   return normalized === path ? undefined : normalized;
 }
 
-function addDependencies(
-  bindings: ExpressionBindings,
-  schema: Readonly<WtSchema>,
-  dependencies: Set<string>,
-): void {
+function addDependencies(bindings: ExpressionBindings, schema: Readonly<WtSchema>, dependencies: Set<string>): void {
   for (const dep of bindings.paths) {
     dependencies.add(dep);
     const source = indexedDependencySource(dep, schema);
@@ -64,10 +50,7 @@ function addDependencies(
   }
 }
 
-function schemaHasDecimalField(
-  schema: WtSchema,
-  defaultPrecision: PrecisionMode | undefined,
-): boolean {
+function schemaHasDecimalField(schema: WtSchema, defaultPrecision: PrecisionMode | undefined): boolean {
   for (const field of Object.values(schema)) {
     if (resolveFieldPrecision(field, defaultPrecision) === PrecisionMode.Decimal) {
       return true;
@@ -107,10 +90,7 @@ export class EngineCompiler {
 
     if (analysis?.graph === undefined) {
       for (const path of this.model.compiledFields.keys()) {
-        this.model.dependencyGraph.wireWildcardEdgesForTarget(
-          path,
-          this.model.wildcardConcretePaths,
-        );
+        this.model.dependencyGraph.wireWildcardEdgesForTarget(path, this.model.wildcardConcretePaths);
       }
       this.model.assertAcyclic();
     }
@@ -145,9 +125,7 @@ export class EngineCompiler {
     parseResult: Extract<ReturnType<Parser['parse']>, { ok: true }>;
     bindings: ExpressionBindings;
   } {
-    const parseResult = analyzed
-      ? { ok: true as const, node: analyzed.node }
-      : this.model.parser.parse(expression);
+    const parseResult = analyzed ? { ok: true as const, node: analyzed.node } : this.model.parser.parse(expression);
     if (!parseResult.ok) {
       throw new WtProtocolError(
         ErrorCode.CompileInvalidSyntax,
@@ -244,19 +222,11 @@ export class EngineCompiler {
 
     const decimal = isDecimalInput(field, this.model.defaultPrecision);
     if (decimal && field.value !== undefined) {
-      field.value = normalizeDecimalInput(
-        field.value,
-        this.model.decimalArithmetic,
-        ErrorCode.CompileInvalidMetadata,
-      );
+      field.value = normalizeDecimalInput(field.value, this.model.decimalArithmetic, ErrorCode.CompileInvalidMetadata);
     }
     const initialValue =
       initialValueOverride !== undefined && decimal
-        ? normalizeDecimalInput(
-            initialValueOverride,
-            this.model.decimalArithmetic,
-            ErrorCode.InvalidCommand,
-          )
+        ? normalizeDecimalInput(initialValueOverride, this.model.decimalArithmetic, ErrorCode.InvalidCommand)
         : initialValueOverride !== undefined
           ? initialValueOverride
           : field.value;
@@ -301,14 +271,11 @@ export class EngineCompiler {
   }
 
   /**
-   * An explicit collection base always shadows its root counterpart, even when empty. With an
-   * implicit base (e.g. an order declares groups[0].lines but no groups), the presence of the exact
-   * local leaf decides how an indexed name resolves.
+   * An explicit collection base always shadows its root counterpart, even when empty. With an implicit base (e.g. an
+   * order declares groups[0].lines but no groups), the presence of the exact local leaf decides how an indexed name
+   * resolves.
    */
-  rebindImplicitAncestors(
-    collectionPath: string,
-    touchedPaths: readonly string[],
-  ): string[] | undefined {
+  rebindImplicitAncestors(collectionPath: string, touchedPaths: readonly string[]): string[] | undefined {
     // A row scope and an intervening indexed ancestor require at least two indices.
     if (collectionPath.indexOf('[') === collectionPath.lastIndexOf('[')) return;
     const rows = rowSegments(collectionPath);
@@ -323,10 +290,8 @@ export class EngineCompiler {
     const graph = this.model.dependencyGraph;
     const wildcards = this.model.wildcardConcretePaths;
     const changed: string[] = [];
-    for (const [path, field] of this.model.relativeBindings.affected(
-      this.model.compiledFields,
-      affected,
-      (path) => graph.getDependents(path),
+    for (const [path, field] of this.model.relativeBindings.affected(this.model.compiledFields, affected, (path) =>
+      graph.getDependents(path),
     )) {
       if (field.dependencies.length === 0) continue;
       const deps = new Set<string>();
@@ -335,22 +300,13 @@ export class EngineCompiler {
       for (const key of ['ruleBindings', 'visibilityBindings'] as const) {
         const previous = field[key];
         if (!previous) continue;
-        const bindings = bindExpression(
-          path,
-          previous.names,
-          schema,
-          field.rowScope,
-          previous.needsRowIndex,
-        );
+        const bindings = bindExpression(path, previous.names, schema, field.rowScope, previous.needsRowIndex);
         bindingChanged ||= bindings.paths.some((dep, i) => dep !== previous.paths[i]);
         field[key] = previous.positions ? { ...bindings, positions: previous.positions } : bindings;
         addDependencies(bindings, schema, deps);
       }
       this.model.indexColumns(field);
-      if (
-        deps.size === field.dependencies.length &&
-        field.dependencies.every((dep) => deps.has(dep))
-      ) {
+      if (deps.size === field.dependencies.length && field.dependencies.every((dep) => deps.has(dep))) {
         if (bindingChanged) changed.push(path);
         continue;
       }
@@ -393,11 +349,7 @@ export class EngineCompiler {
   applyStructuralUndoOp(op: StructuralUndoOp): void {
     if (op.kind === 'move') {
       this.model.rowRegistry.undoRowChange(op);
-      this.model.positions.shift(
-        op.collectionPath,
-        Math.min(op.from, op.to),
-        Math.max(op.from, op.to),
-      );
+      this.model.positions.shift(op.collectionPath, Math.min(op.from, op.to), Math.max(op.from, op.to));
       return;
     }
     if (op.kind === 'fullBackup') {
@@ -411,12 +363,7 @@ export class EngineCompiler {
     const wildcardConcretePaths = this.model.wildcardConcretePaths;
 
     if (op.kind === 'append') {
-      this.model.shape.removeRow(
-        op.collectionPath,
-        op.concreteIndex,
-        op.addedPaths,
-        op.didRegisterRow,
-      );
+      this.model.shape.removeRow(op.collectionPath, op.concreteIndex, op.addedPaths, op.didRegisterRow);
       for (const path of op.addedPaths) {
         dependencyGraph.unregister(path);
         this.model.removeField(path);
@@ -461,9 +408,7 @@ export class EngineCompiler {
       dependencyGraph.wireWildcardEdgesForTarget(entry.path, wildcardConcretePaths);
     }
     for (const entry of op.removedEntries) {
-      this.notifyLifecycleObservers((observer) =>
-        observer.onFieldCompiled?.(entry.path, entry.field),
-      );
+      this.notifyLifecycleObservers((observer) => observer.onFieldCompiled?.(entry.path, entry.field));
     }
 
     if (op.removedEntries.length > 0) {
@@ -491,8 +436,7 @@ export class EngineCompiler {
     const nextIndex = explicitIndex !== undefined ? explicitIndex : (prevMaxIndex ?? -1) + 1;
     this.model.assertCollectionIndex(command.path, nextIndex);
     const alreadyExists =
-      explicitIndex !== undefined &&
-      this.model.rowRegistry.getRowKey(command.path, nextIndex) !== undefined;
+      explicitIndex !== undefined && this.model.rowRegistry.getRowKey(command.path, nextIndex) !== undefined;
     if (!alreadyExists) this.model.assertRowCapacity(command.path);
     const undoOp: Extract<StructuralUndoOp, { readonly kind: 'append' }> = {
       kind: 'append',
@@ -529,8 +473,7 @@ export class EngineCompiler {
         if (addedKey !== undefined) {
           undoOp.didRegisterRow = true;
           this.model.containers.include(command.path, this.tx.frameManager.currentFrame(), true);
-          if (this.model.positionBindings)
-            this.model.positions.attach(command.path, materializedIndex);
+          if (this.model.positionBindings) this.model.positions.attach(command.path, materializedIndex);
           this.tx.frameManager.recordNewRow(command.path, addedKey);
         }
       },
@@ -570,8 +513,7 @@ export class EngineCompiler {
       if (!existingField) continue;
       const existingCompiled = compiledFields.get(itemPath);
       // Replacing a row at the same index can remove its visibility rule without deleting the path.
-      if (existingCompiled?.visibilityAST?.ok)
-        this.tx.frameManager.markAffectedVisibility(itemPath);
+      if (existingCompiled?.visibilityAST?.ok) this.tx.frameManager.markAffectedVisibility(itemPath);
       removedEntries.push({
         path: itemPath,
         field: cloneField(existingField),
@@ -609,8 +551,7 @@ export class EngineCompiler {
       command.index,
       this.tx.frameManager.rowBaseline(command.path),
     );
-    for (const nested of removedNestedRows)
-      this.tx.frameManager.recordRows(nested.path, nested.rows);
+    for (const nested of removedNestedRows) this.tx.frameManager.recordRows(nested.path, nested.rows);
     this.tx.frameManager.pushStructuralUndoOp({
       kind: 'remove',
       collectionPath: command.path,

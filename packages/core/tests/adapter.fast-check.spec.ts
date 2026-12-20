@@ -12,12 +12,7 @@ import {
   WtValidation,
   importStructuredData,
 } from '../src';
-import {
-  getAdapterSnapshot,
-  subscribeAdapter,
-  type AdapterEvent,
-  type AdapterSnapshot,
-} from '../src/adapter';
+import { getAdapterSnapshot, subscribeAdapter, type AdapterEvent, type AdapterSnapshot } from '../src/adapter';
 import { metadata, patch } from './structured-fixtures';
 
 const seeds = [23017, 78131, 12041, 20261217];
@@ -79,8 +74,7 @@ function source(path: string) {
 // No expected value depends on a Core change set, selector, frame or validation result.
 async function trace(nested: boolean, steps: Step[], counts: Record<string, number>) {
   const path = nested ? 'q.qty' : 'qty';
-  const set = (payload: string | number) =>
-    ({ type: CommandType.SetValue, path, payload }) as const;
+  const set = (payload: string | number) => ({ type: CommandType.SetValue, path, payload }) as const;
   let live = source(path);
   let model = initial();
   let owner = 0;
@@ -153,13 +147,7 @@ async function trace(nested: boolean, steps: Step[], counts: Record<string, numb
     ...model.clocks,
     ...(paired ? {} : { validation: 0, draft: 0 }),
   });
-  function publish(
-    state: boolean,
-    schema: boolean,
-    status: boolean,
-    draft?: 'edit' | 'reset',
-    compiled = false,
-  ) {
+  function publish(state: boolean, schema: boolean, status: boolean, draft?: 'edit' | 'reset', compiled = false) {
     if (state || schema) model.clocks.version++;
     if (state) model.clocks.state++;
     if (schema) model.clocks.schema++;
@@ -167,15 +155,7 @@ async function trace(nested: boolean, steps: Step[], counts: Record<string, numb
     if (draft) model.clocks.draft++;
     for (const [id, paired] of registrations) {
       if (state || schema || (paired && (status || draft)))
-        expected.push([
-          id,
-          owner,
-          clocks(paired),
-          view(),
-          compiled,
-          state && !compiled,
-          paired ? draft : undefined,
-        ]);
+        expected.push([id, owner, clocks(paired), view(), compiled, state && !compiled, paired ? draft : undefined]);
     }
   }
   function write(next: string | number) {
@@ -362,10 +342,7 @@ for (const nested of [false, true]) {
         );
         expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(40 * numRuns);
         if (process.env.WT_ADAPTER_TRACE)
-          appendFileSync(
-            process.env.WT_ADAPTER_TRACE,
-            JSON.stringify({ nested, seed, numRuns, counts }) + '\n',
-          );
+          appendFileSync(process.env.WT_ADAPTER_TRACE, JSON.stringify({ nested, seed, numRuns, counts }) + '\n');
       } finally {
         vi.useRealTimers();
       }

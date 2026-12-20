@@ -16,9 +16,7 @@ import type { InvoiceSummary } from './invoice.models';
       </div>
       <div class="flex justify-between text-sm">
         <span class="text-dim">Subtotal</span>
-        <span class="font-mono font-medium text-foreground">{{
-          formatMoney(summary().subtotal)
-        }}</span>
+        <span class="font-mono font-medium text-foreground">{{ formatMoney(summary().subtotal) }}</span>
       </div>
       @if (showDiscount()) {
         <div class="flex justify-between text-sm">
@@ -37,27 +35,19 @@ import type { InvoiceSummary } from './invoice.models';
       }
       <div class="flex justify-between text-sm">
         <span class="text-dim">Taxable</span>
-        <span class="font-mono font-medium text-foreground">{{
-          formatMoney(summary().taxableAmount)
-        }}</span>
+        <span class="font-mono font-medium text-foreground">{{ formatMoney(summary().taxableAmount) }}</span>
       </div>
       <div class="flex justify-between text-sm">
         <span class="text-dim">Tax</span>
-        <span class="font-mono font-medium text-foreground">{{
-          formatMoney(summary().taxAmount)
-        }}</span>
+        <span class="font-mono font-medium text-foreground">{{ formatMoney(summary().taxAmount) }}</span>
       </div>
       <div class="h-px bg-line"></div>
       <div class="flex justify-between items-baseline">
         <span class="text-sm font-medium text-foreground">Total</span>
-        <span class="text-2xl font-semibold font-mono text-foreground">{{
-          formatMoney(summary().total)
-        }}</span>
+        <span class="text-2xl font-semibold font-mono text-foreground">{{ formatMoney(summary().total) }}</span>
       </div>
       @if (validationError()) {
-        <div
-          class="bg-danger-soft border border-danger rounded-md p-3 text-sm text-danger space-y-2"
-        >
+        <div class="bg-danger-soft border border-danger rounded-md p-3 text-sm text-danger space-y-2">
           <p class="font-medium">{{ validationError() }}</p>
           @if (issues().length > 0) {
             <ul class="space-y-1">
@@ -71,9 +61,7 @@ import type { InvoiceSummary } from './invoice.models';
                     <div class="flex flex-wrap items-center justify-between gap-1 font-mono">
                       <span class="font-semibold">{{ issue.path }}</span>
                       @if (getCausePaths(issue).length > 0) {
-                        <span class="text-danger">
-                          cause: {{ getCausePaths(issue).join(', ') }}
-                        </span>
+                        <span class="text-danger"> cause: {{ getCausePaths(issue).join(', ') }} </span>
                       }
                     </div>
                     <div class="text-danger">{{ formatIssue(issue) }}</div>
@@ -120,9 +108,7 @@ export class InvoiceSummaryPanelComponent {
   }
 
   formatPercent(value: string): string {
-    return value === ''
-      ? '—'
-      : String(Reflect.apply(this.percentFormat.format, undefined, [value]));
+    return value === '' ? '—' : String(Reflect.apply(this.percentFormat.format, undefined, [value]));
   }
 
   readonly summary = input.required<InvoiceSummary>();

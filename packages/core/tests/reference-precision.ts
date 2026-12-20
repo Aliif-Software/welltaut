@@ -10,11 +10,7 @@ import {
   ROW_WILDCARD,
   wildcardMatcher,
 } from '../src/core/path';
-import {
-  bindExpression,
-  canonicalizeSingleDependency,
-  isRuntimeScopedBinding,
-} from '../src/core/schema-validator';
+import { bindExpression, canonicalizeSingleDependency, isRuntimeScopedBinding } from '../src/core/schema-validator';
 import { extractDependencies } from '../src/graph/dependency-graph';
 
 export function resolver(engine: WtEngine): PrecisionResolver {
@@ -44,9 +40,7 @@ export function referencePrecision(engine: WtEngine, defaultPrecision?: Precisio
         const base = indexedArrayBase(path);
         if (base !== undefined) return decimal(base);
       }
-      const field = concrete
-        ? schema[path]
-        : findWildcardTemplateField(schema, path, () => true, !wildcard);
+      const field = concrete ? schema[path] : findWildcardTemplateField(schema, path, () => true, !wildcard);
       if (!field || field.precision === PrecisionMode.Standard) return false;
       if ((field.precision ?? defaultPrecision) === PrecisionMode.Decimal) return true;
       if (!field.rule) return false;
@@ -60,9 +54,7 @@ export function referencePrecision(engine: WtEngine, defaultPrecision?: Precisio
       const prefix = path.slice(0, row.end) + '.';
       return names.some((name) => {
         if (isRuntimeScopedBinding(name)) return false;
-        const base = splitCollectionRow(
-          indexedArrayBase(name) ?? trailingCollection(name) ?? name,
-        )[0];
+        const base = splitCollectionRow(indexedArrayBase(name) ?? trailingCollection(name) ?? name)[0];
         const local = findWildcardTemplateField(schema, prefix + base, () => true, true);
         const dep = name.startsWith('$')
           ? canonicalizeSingleDependency(path, name, indices, undefined, schema)

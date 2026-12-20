@@ -60,15 +60,11 @@ function balance(root: RowNode): RowNode {
   const { left, right } = root;
   const difference = height(left) - height(right);
   if (difference > 1 && left) {
-    const next =
-      left.right && height(left.right) > height(left.left) ? rotateLeft(left, left.right) : left;
+    const next = left.right && height(left.right) > height(left.left) ? rotateLeft(left, left.right) : left;
     return rotateRight(root, next);
   }
   if (difference < -1 && right) {
-    const next =
-      right.left && height(right.left) > height(right.right)
-        ? rotateRight(right, right.left)
-        : right;
+    const next = right.left && height(right.left) > height(right.right) ? rotateRight(right, right.left) : right;
     return rotateLeft(root, next);
   }
   return refresh(root);

@@ -157,8 +157,7 @@ function trace(nested: boolean, ops: Step[], counts: Record<string, number>) {
         });
       else if (kind === 'remove' || kind === 'replace') {
         commands.push({ type: CommandType.RemoveItem, path: list, index: target.index });
-        if (kind === 'replace')
-          commands.push({ type: CommandType.AppendItem, path: list, payload: { qty: n } });
+        if (kind === 'replace') commands.push({ type: CommandType.AppendItem, path: list, payload: { qty: n } });
       } else if (kind === 'toggle') commands.push(set('show', !before.values.show));
       else if (kind === 'pattern')
         commands.push(set('source', choice % 2 ? '[' : '^[A-Z]{2}$'), set(sku, n % 2 ? 'OK' : '1'));
@@ -191,17 +190,13 @@ function trace(nested: boolean, ops: Step[], counts: Record<string, number>) {
       ];
       if (selected) {
         const item = list + '[' + selected.index + ']';
-        candidates.unshift(
-          { kind: 'row', path: list, rowKey: selected.key },
-          { kind: 'field', path: item + '.qty' },
-        );
+        candidates.unshift({ kind: 'row', path: list, rowKey: selected.key }, { kind: 'field', path: item + '.qty' });
         if (nested) candidates.push({ kind: 'collection', path: item + '.fees' });
       }
       const query: ValidationQuery = {
-        scopes: Array.from(
-          { length: choice },
-          (_, i) => candidates[(index + i) % candidates.length],
-        ).filter((scope): scope is ValidationScope => scope !== undefined),
+        scopes: Array.from({ length: choice }, (_, i) => candidates[(index + i) % candidates.length]).filter(
+          (scope): scope is ValidationScope => scope !== undefined,
+        ),
       };
       const expected = referenceStatus(committed, query);
       const full = referenceStatus(committed, {});
@@ -232,9 +227,7 @@ describe('preview compared with a separate engine and enumerated committed schem
       (seed) => {
         const counts: Record<string, number> = {};
         fc.assert(
-          fc.property(fc.array(operation, { minLength: steps, maxLength: steps }), (ops) =>
-            trace(nested, ops, counts),
-          ),
+          fc.property(fc.array(operation, { minLength: steps, maxLength: steps }), (ops) => trace(nested, ops, counts)),
           {
             numRuns: runs,
             seed,
@@ -242,10 +235,7 @@ describe('preview compared with a separate engine and enumerated committed schem
           },
         );
         if (process.env.WT_PREVIEW_COVERAGE)
-          appendFileSync(
-            process.env.WT_PREVIEW_COVERAGE,
-            JSON.stringify({ seed, steps, runs, nested, counts }) + '\n',
-          );
+          appendFileSync(process.env.WT_PREVIEW_COVERAGE, JSON.stringify({ seed, steps, runs, nested, counts }) + '\n');
       },
       60000,
     );

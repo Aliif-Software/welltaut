@@ -10,6 +10,7 @@ import { PositionReaders } from '../src/core/position-readers';
 import { RowOrder } from '../src/core/row-order';
 import { TransactionFrameManager } from '../src/core/transaction';
 import { DependencyGraph } from '../src/graph/dependency-graph';
+import { ValidationRules } from '../src/validation/validation-rules';
 
 function counters() {
   return {
@@ -96,9 +97,7 @@ export function measure(
     const original: unknown = Reflect.get(target, name);
     if (typeof original !== 'function') throw new Error(name);
     const own = Object.hasOwn(target, name);
-    restore.push(() =>
-      own ? Reflect.set(target, name, original) : Reflect.deleteProperty(target, name),
-    );
+    restore.push(() => (own ? Reflect.set(target, name, original) : Reflect.deleteProperty(target, name)));
     Reflect.set(target, name, function (this: unknown, ...args: unknown[]) {
       const previous = range;
       const previousListing = listing;
@@ -201,8 +200,7 @@ export function measure(
     wrap(PositionReaders.prototype, 'index', 'bindings');
     wrap(TransactionFrameManager.prototype, 'pushStructuralUndoOp', 'undoOps');
     wrap(CollectionRowRegistry.prototype, 'orderChanges', (_, [paths]) => {
-      for (const group of (paths as Map<string, Map<string, unknown>>).values())
-        work.links += group.size;
+      for (const group of (paths as Map<string, Map<string, unknown>>).values()) work.links += group.size;
     });
     wrap(CollectionRowRegistry.prototype, 'getRows', 'numericReads');
     wrap(CollectionRowRegistry.prototype, 'numericRows', (_, __, result) => {
@@ -223,7 +221,7 @@ export function measure(
     wrap(DependencyGraph.prototype, 'getExecutionPlan', (_, __, result) => {
       if (Array.isArray(result)) work.plans += result.length;
     });
-    wrap(WtValidation.prototype, 'computeSyncValidation', signal('validations'));
+    wrap(ValidationRules.prototype, 'computeSyncValidation', signal('validations'));
     wrap(WtValidation.prototype, 'validateAll', 'resultLists');
     wrap(EngineHistory.prototype, 'fullCheckpoint', 'checkpoints');
     wrap(EngineHistory.prototype, 'applyMoves', 'replays');

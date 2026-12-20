@@ -25,8 +25,7 @@ function record(value: unknown): value is Record<string, unknown> {
   if (!isPlainRecord(value)) return false;
   for (const key of Reflect.ownKeys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (typeof key !== 'string' || !descriptor?.enumerable || !('value' in descriptor))
-      return false;
+    if (typeof key !== 'string' || !descriptor?.enumerable || !('value' in descriptor)) return false;
   }
   return true;
 }
@@ -42,8 +41,8 @@ function list(value: unknown): boolean {
 }
 
 /**
- * Both versions require local key and slot uniqueness. Only V2 carries sorted slots, a permutation
- * and a prevalidated collection limit.
+ * Both versions require local key and slot uniqueness. Only V2 carries sorted slots, a permutation and a prevalidated
+ * collection limit.
  */
 export function validateRowKeys(
   root: string,
@@ -124,9 +123,7 @@ export function validateOrderedState(
     possible.add(root);
     eachParent(root, (parent) => possible.add(parent));
     // A flat declaration such as groups[2].items can carry a legacy inferred parent.
-    const inferred = explicit
-      ? undefined
-      : (implicit ??= schemaRowIndices(schema, concrete)).get(root);
+    const inferred = explicit ? undefined : (implicit ??= schemaRowIndices(schema, concrete)).get(root);
     if (!explicit && (!concrete.has(root) || !rows.length)) reject('stateOrder', root);
     const indices = validateRowKeys(root, rows, keys, limits.maxCollectionIndex, inferred);
     if (explicit && !exactSchema) {
@@ -193,8 +190,7 @@ export function validateOrderedState(
       !record(error) ||
       typeof error.code !== 'string' ||
       typeof error.message !== 'string' ||
-      (Object.hasOwn(error, 'patternProblem') &&
-        !patternProblems.some((reason) => reason === error.patternProblem))
+      (Object.hasOwn(error, 'patternProblem') && !patternProblems.some((reason) => reason === error.patternProblem))
     )
       reject('stateOrder', path);
   }
@@ -205,8 +201,7 @@ export function validateOrderedState(
   };
   let previous = '';
   for (const path of state.presentContainers) {
-    if (typeof path !== 'string' || path <= previous || !possible.has(path))
-      reject('statePresence', path);
+    if (typeof path !== 'string' || path <= previous || !possible.has(path)) reject('statePresence', path);
     eachParent(path, requirePresent);
     present.add(path);
     previous = path;

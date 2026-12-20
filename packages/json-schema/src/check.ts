@@ -20,10 +20,8 @@ function lengths({ node, site }: Use, value: string, instance: string) {
   if (minLength === undefined && maxLength === undefined) return;
   let count = 0;
   for (const _point of value) count++;
-  if (typeof maxLength === 'number' && count > maxLength)
-    invalid('length', 'maxLength', site, instance);
-  if (typeof minLength === 'number' && count < minLength)
-    invalid('length', 'minLength', site, instance);
+  if (typeof maxLength === 'number' && count > maxLength) invalid('length', 'maxLength', site, instance);
+  if (typeof minLength === 'number' && count < minLength) invalid('length', 'minLength', site, instance);
 }
 
 class Checker {
@@ -31,13 +29,7 @@ class Checker {
   private readonly patterns = new PatternBudget();
   private rows = 0;
 
-  walk(
-    value: unknown,
-    current: Use,
-    instance: string,
-    depth: number,
-    pathLength: number,
-  ): Primitive {
+  walk(value: unknown, current: Use, instance: string, depth: number, pathLength: number): Primitive {
     const { node, site } = current;
     if (pathLength > Limit.path) invalid('limit', 'type', site, instance);
     const input = this.reader.read(value, depth, location(site, instance));
@@ -45,15 +37,12 @@ class Checker {
       if (!compatible(node, input)) invalid('type', 'type', site, instance);
       if (typeof input === 'string') {
         lengths(current, input, instance);
-        if (typeof node.data.pattern === 'string')
-          this.patterns.match(node.data.pattern, input, site, instance);
+        if (typeof node.data.pattern === 'string') this.patterns.match(node.data.pattern, input, site, instance);
       }
       if (node.numbers && (typeof input === 'number' || typeof input === 'string'))
         checkNumber(node.numbers, input, site, instance);
-      if (node.data.const !== undefined && node.data.const !== input)
-        invalid('const', 'const', site, instance);
-      if (node.enumeration && !node.enumeration.has(literal(input)))
-        invalid('enum', 'enum', site, instance);
+      if (node.data.const !== undefined && node.data.const !== input) invalid('const', 'const', site, instance);
+      if (node.enumeration && !node.enumeration.has(literal(input))) invalid('enum', 'enum', site, instance);
       return input;
     }
     const { keys, size, input: container } = input;
@@ -68,35 +57,22 @@ class Checker {
         this.walk(entry, target, path, depth + 1, pathLength + key.length + (pathLength ? 1 : 0));
       }
       for (const key of node.required ?? []) {
-        if (!Object.hasOwn(container, key))
-          invalid('required', 'required', site, pointer(instance, key));
+        if (!Object.hasOwn(container, key)) invalid('required', 'required', site, pointer(instance, key));
       }
     } else {
       if (node.kind !== 'array' || !node.item) invalid('type', 'type', site, instance);
       const { minItems, maxItems, uniqueItems } = node.data;
-      if (typeof maxItems === 'number' && size > maxItems)
-        invalid('items', 'maxItems', site, instance);
-      if (typeof minItems === 'number' && size < minItems)
-        invalid('items', 'minItems', site, instance);
+      if (typeof maxItems === 'number' && size > maxItems) invalid('items', 'maxItems', site, instance);
+      if (typeof minItems === 'number' && size < minItems) invalid('items', 'minItems', site, instance);
       const target = use(node.item, site);
       const records = target.node.kind === 'object';
-      if (
-        records &&
-        (size > EngineLimit.MaxCollectionRows ||
-          (this.rows += size) > EngineLimit.MaxTotalCollectionRows)
-      )
+      if (records && (size > EngineLimit.MaxCollectionRows || (this.rows += size) > EngineLimit.MaxTotalCollectionRows))
         invalid('limit', 'items', site, instance);
       const seen = uniqueItems ? new Set<string>() : undefined;
       for (let index = 0; index < size; index++) {
         const path = pointer(instance, index);
         const value = own(container, index, location(target.site, path));
-        const item = this.walk(
-          value,
-          target,
-          path,
-          depth + 1,
-          pathLength + (records ? String(index).length + 2 : 0),
-        );
+        const item = this.walk(value, target, path, depth + 1, pathLength + (records ? String(index).length + 2 : 0));
         if (seen) {
           const key = literal(item);
           if (seen.has(key)) invalid('unique', 'uniqueItems', site, path);
