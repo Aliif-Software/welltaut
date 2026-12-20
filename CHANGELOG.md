@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `WtEngine.getCompileRevision()` counts successful compiles. Wrappers can forward this
+  optional `IWtEngine` method so detached history can detect same-version recompiles.
+
+### Changed
+
+- After recompilation, `EngineHistory.migrate()` now raises `HISTORY_SCHEMA_VERSION_MISMATCH`
+  if any transformed undo or redo checkpoint has the wrong version. Set `schemaVersion`
+  to the compiled version on every checkpoint and retry before the next recorded edit.
+
+### Fixed
+
+- Reconnecting during undo or redo preserves the remaining history after a transform.
+  Edits queued during replay through a public engine wrapper keep their own undo steps.
+- Rollback now updates all validation counters and discards staged drafts, async
+  registrations and requests before notifying listeners. Nested rollback also
+  cleans up validation instances created inside the failed batch.
+- State exports during a batch or preview now keep committed values, rows, order
+  and container presence together. History captures inside a batch no longer
+  restore aborted rows or make undo fail after an aborted removal.
+- Reconnecting history after a same-schema transform preserves redo when the form
+  has stayed unchanged. Destroying an engine clears the available undo and redo
+  actions in subscribed history snapshots.
+- A subscriber that catches a command snapshot error can still use the remaining
+  reentrant dispatch capacity.
+- History now detects recompilation in the migration callback through public engine
+  wrappers even when the schema version stays the same. A failed migration keeps the
+  original undo and redo checkpoints available for retry across resubscription.
+- Mutating arrays returned by a history transform no longer changes saved checkpoints.
+  Adding or removing rows in a transform now preserves undo for metadata-only edits.
+
 ## Releases
 
 - [0.3.0-alpha.2](docs/changelog/0.3.0-alpha.2.md) (2026-12-19). Headless Angular `<wt-collection>`, bounded evaluation `causePaths`, linear nested savepoints, committed-only `lookupAdapterField`, owner-scoped validation-to-focus contract in React and Angular, and demo/playground migrations.

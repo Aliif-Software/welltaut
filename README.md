@@ -115,6 +115,9 @@ Use `items[0].price` for a concrete field and `SUM(items[*].price)` for a total.
 Inside `itemSchema`, declare `price` once. If you used literal brackets in field
 names, rename those keys in the schema and saved data before importing. See the
 [migration guidance](./docs/LIMITATIONS.md#state-export-import-and-history).
+When migrating undo and redo history across compilations, set each transformed
+checkpoint's `schemaVersion` to the target schema version. Engine wrappers can
+forward `getCompileRevision()` to detect recompiles while history is detached.
 
 ## Transactions
 

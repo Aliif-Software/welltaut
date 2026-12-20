@@ -25,7 +25,7 @@ import {
   schemaRowIndices,
   existingCollectionIndices as listCollectionIndices,
 } from './state-io';
-import { setOwnProperty, type TransactionCoordinator } from './transaction';
+import { setOwnProperty, type StructuralUndoOp, type TransactionCoordinator } from './transaction';
 import type { CompiledField } from './visibility-runtime';
 
 export { listCollectionIndices };
@@ -627,9 +627,22 @@ export class CollectionRowRegistry {
     return rank;
   }
 
-  undoAppendRow(collectionPath: string, concreteIndex: number, prevRowKeySeq: number): void {
-    this.deleteRow(collectionPath, concreteIndex);
-    this.rowKeySeq = prevRowKeySeq;
+  undoRowChange(op: Exclude<StructuralUndoOp, { kind: 'fullBackup' }>): void {
+    if (op.kind === 'move') {
+      this.order(op.collectionPath)?.move(op.rowKey, op.from);
+    } else if (op.kind === 'append') {
+      if (!op.didRegisterRow) return;
+      this.deleteRow(op.collectionPath, op.concreteIndex);
+      this.rowKeySeq = op.prevRowKeySeq;
+    } else {
+      this.undoRemoveRow(
+        op.collectionPath,
+        op.concreteIndex,
+        op.removedRowKey,
+        op.removedNestedRows,
+        op.removedPosition,
+      );
+    }
   }
 
   undoRemoveRow(

@@ -8,6 +8,7 @@ import {
   type ResetMode as ResetModeType,
 } from '../constants';
 import type { NestedCollectionRowBackup } from './collection-runtime';
+import type { NestedLifecycleHandle } from './engine-internal';
 import type { EngineStateBackup } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import {
@@ -104,6 +105,7 @@ interface IndexedPrecisionUndo {
 }
 
 export interface TransactionFrameSavepoint {
+  nestedHandles?: NestedLifecycleHandle[];
   pendingContextUndo?: Map<string, ValueNode | undefined>;
   pendingDeletedUndo?: Map<string, boolean>;
   dirtyPathsUndo?: Map<string, boolean>;
@@ -275,6 +277,10 @@ export class TransactionFrameManager {
 
   currentFrame(): TransactionFrameSavepoint | undefined {
     return this.frames[this.frames.length - 1];
+  }
+
+  get activeFrames(): readonly TransactionFrameSavepoint[] {
+    return this.frames;
   }
 
   private nestedFrame(): TransactionFrameSavepoint | undefined {

@@ -250,7 +250,8 @@ interface WtPlugin {
 - `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
-  exceeded. An accepted dispatch snapshots the command and its nested payload
+  exceeded. A snapshot reserves a slot while getters run and releases it on failure.
+  An accepted dispatch snapshots the command and its nested payload
   and returns an empty `ChangeSet`. The engine validates each snapshot when it
   reaches the front of the queue. If it fails, `onQueuedDispatchError(command, error)` or
   the logger receives the failure before the next queued command runs.
@@ -362,7 +363,7 @@ interface FieldVisibilityRule {
 - Schema restoration inside a transaction rebuilds validation indexes without populating the
   result cache. Validator registrations refresh affected rules and invalidate their cached
   results. Core tracks the original callbacks separately from schema and draft changes.
-  Registrations survive inner and outer rollback. Only the outer boundary publishes.
+  Synchronous registrations survive inner and outer rollback. Only the outer boundary publishes.
   After a validator-only commit or an outer rollback, Core compares the original and
   final callbacks on committed values. A changed result advances only the owner's
   validation clock, then notifies adapter, result and status listeners in that order.
@@ -431,8 +432,11 @@ instance has separate validation and draft counters.
 The publisher keeps weak owner keys and a single frozen snapshot per observed pair.
 It advances counters even when the last observer has gone away. Reads during an open
 frame see the previous snapshot. Preview writes cannot register or detach listeners.
-Failed frames discard staged draft and async work. Nested success contributes to
-the outer publication only.
+Failed frames discard staged draft and async work. A validation instance attached
+mid-batch gets a rollback handle for every open nested frame. Nested success
+contributes to the outer publication only. On outer rollback, all instances finish
+cleanup and prepare validator changes in one publication. The publisher updates
+every affected counter before listeners run and drains queued edits last.
 
 On commit, Core prepares history, draft resets and validation invalidations, then
 updates all selected counters before the first callback. One event per observed pair
@@ -549,7 +553,11 @@ plugins and deliver the current schema to that set alone.
   Stack operations also depend on `maxDepth`. Snapshot cost scales with declarations,
   keys, order and values. Removing n rows one at a time with automatic history
   serializes n(n - 1)/2 surviving row entries, even with bounded depth.
-- Full `WtEngine` checkpoints privately clone the live declarations, including added fields
+- During a transaction, exports and history captures use the committed blackboard.
+  Reconstruct matching declarations and row order on demand by reversing the open
+  frames' structural changes on detached maps. The earliest full backup already
+  excludes later changes. Restore container presence from inner to outer journals.
+- Full `WtEngine` checkpoints privately clone the committed declarations, including added fields
   and patched row metadata. Full replay uses the last full checkpoint at or before the target.
   Schema restoration rebuilds field, dependency, wildcard, visibility and validation indexes
   inside the import transaction. Saved keys bind before input writes. Errors produced while
@@ -562,18 +570,32 @@ plugins and deliver the current schema to that set alone.
   selection follow numeric indices at each nesting level, independent of insertion order.
 - Neither `EngineStateV1` nor `EngineStateV2` contains a runtime schema. A schema change drops old
   declarations during migration. Migrated checkpoints acquire the new declarations as their
-  rows are restored. Value-only transforms within one compilation preserve each step's schema.
+  rows are restored. Within one compilation, transforms preserve each step's schema.
+  When a transform changes row membership, keep the original row bindings with the schema.
+  Replay restores these declarations before pruning and materializing the transformed rows.
 - `applyMigrations()` stays pure. `EngineHistory.migrate(policy, recompile?)` accepts
   `MigrationPolicyKind.Clear` or `MigrationPolicyKind.Transform`. During the synchronous
   callback history suspends recording and the normal compile reset. Angular rebinds the
   preserved history if compilation replaces its engine. Subscriptions resume on failure.
   If the callback throws after an Angular engine swap, the service attaches to the live
   engine and refreshes its signals from the new baseline.
-  If a transform fails after recompilation, capture the new baseline immediately. Save the
+  Track successful compilations with the engine's compile revision. For wrappers that
+  omit the optional counter, observe compile notifications during the callback and
+  compare schema versions across detached intervals. Copy each transform result and validate the rows.
+  After recompilation, check the target schema version on every checkpoint, including on retry.
+  Finish comparing the migrated tip with the live state and capturing the live declarations
+  before replacing either stack or consuming a retry.
+  If migration fails after recompilation, capture the new baseline immediately. Save the
   previous stacks for retry until a checkpoint is recorded, history is cleared or a new schema
   replaces it. A no-op commit keeps both stacks. The first new edit can undo to the new baseline.
-  A same-compilation transform never appends an untransformed live state. Manual recording
-  never creates a checkpoint when subscribers reconnect.
+  A same-compilation transform keeps the prior live state for comparison on reconnect
+  when the saved checkpoint differs. The history observer reconciles the restored
+  declarations and makes the replayed checkpoint the new comparison point before
+  listeners can reconnect. Manual recording never creates a checkpoint on reconnect.
+- Public wrappers can drain queued edits before `importState()` returns. History
+  buffers up to `maxDepth + 1` checkpoints during replay. It compares the first
+  notification with the returned change set to identify the restore and records the
+  queued edits separately. A silent restore leaves the first queued edit intact.
 - `undo()` and `redo()` reject calls inside an active batch (`WT_UNDO_INSIDE_BATCH`,
   `WT_REDO_INSIDE_BATCH`) or during `emit()` (`REENTRANT_TRANSACTION`). They update stacks before
   replay and restore prior stacks if the transaction throws.

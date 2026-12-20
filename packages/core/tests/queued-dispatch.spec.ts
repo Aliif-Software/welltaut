@@ -24,6 +24,63 @@ function onNextCommit(engine: WtEngine, callback: () => void): void {
 }
 
 describe('queued command snapshots', () => {
+  it('keeps the full queue allowance after a subscriber catches a snapshot failure', () => {
+    const engine = new WtEngine({ maxReentrantQueueDepth: 2 });
+    engine.compile({ input: { value: 0 } });
+    const failure = new Error('Cannot read payload');
+    const unreadable: SetValueCommand = {
+      ...valid,
+      get payload(): never {
+        throw failure;
+      },
+    };
+    const errors: unknown[] = [];
+    const commits: ChangeSet[] = [];
+    onNextCommit(engine, () => {
+      engine.subscribe((change) => commits.push(change));
+      for (const command of [
+        unreadable,
+        { ...valid, payload: 1 },
+        { ...valid, payload: 2 },
+        unreadable,
+      ]) {
+        try {
+          engine.dispatch(command);
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+    });
+    engine.dispatch(valid);
+    expect(commits.map(({ changes }) => changes.input)).toEqual([1, 2]);
+    expect(errors).toEqual([
+      failure,
+      expect.objectContaining({ code: ErrorCode.ReentrantTransaction }),
+    ]);
+  });
+
+  it('reserves capacity while a payload getter dispatches another command', () => {
+    const engine = new WtEngine({ maxReentrantQueueDepth: 1 });
+    engine.compile({ input: { value: 0 } });
+    let nestedError: unknown;
+    onNextCommit(engine, () => {
+      engine.dispatch({
+        ...valid,
+        get payload() {
+          try {
+            engine.dispatch({ ...valid, payload: 2 });
+          } catch (error) {
+            nestedError = error;
+          }
+          return 1;
+        },
+      });
+    });
+    engine.dispatch(valid);
+    expect(nestedError).toMatchObject({ code: ErrorCode.ReentrantTransaction });
+    expect(engine.explain('input').value).toBe(1);
+  });
+
   it('commits each submitted value when a subscriber reuses one command', () => {
     const engine = new WtEngine();
     engine.compile({ trigger: { value: false }, input: { value: 0 } });

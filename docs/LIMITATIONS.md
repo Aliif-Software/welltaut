@@ -112,7 +112,9 @@ or HTTP request budget is implied.
   of entries in total. Batch related removals to capture one checkpoint.
   Runtime declarations are private to history. Compile the equivalent
   schema before loading either file format into a fresh engine. To preserve subscribed history, pass a synchronous compile callback to
-  `history.migrate(policy, recompile)`. Undo and redo reject history whose version differs from the compiled schema.
+  `history.migrate(policy, recompile)`. After recompilation, migration and retries reject
+  any transformed checkpoint whose `schemaVersion` differs from the compiled schema.
+  Undo and redo also check the version when restoring a checkpoint.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 - **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
 

@@ -6,7 +6,11 @@ import type { EngineEvaluation } from './engine-evaluation';
 import { EngineEvents } from './engine-events';
 import { resolveWildcardTemplateField } from './engine-precision';
 import { EngineSchema } from './engine-schema';
-import { importEngineState, type EngineStateIoHost } from './engine-state-io';
+import {
+  importEngineState,
+  type EngineStateIoHost,
+  type RuntimeCheckpoint,
+} from './engine-state-io';
 import { WtProtocolError } from './errors';
 import {
   WtSchema,
@@ -570,7 +574,7 @@ export class EngineCommands {
     host: EngineStateIoHost,
     state: ExportedEngineState,
     options?: ImportStateOptions,
-    checkpoint?: { readonly schema: Readonly<WtSchema> | undefined },
+    checkpoint?: RuntimeCheckpoint,
   ): ChangeSet {
     this.assertCanImport();
     const runtimeSchema = checkpoint?.schema;
@@ -595,7 +599,9 @@ export class EngineCommands {
           : {}),
         getReadonlySchema: () => this.model.schema,
         restoreRuntimeSchema: (schema) => {
-          if (rebuild) this.restoreRuntimeSchema(schema);
+          if (!rebuild) return;
+          this.restoreRuntimeSchema(schema);
+          if (checkpoint?.sourceRows) this.restoreCollectionRows(checkpoint.sourceRows);
         },
         materializeItem: (collectionPath, index, { existingRow, applyDefaults }) => {
           if (existingRow) {
@@ -646,7 +652,7 @@ export class EngineCommands {
       },
       state,
       options,
-      runtimeSchema,
+      checkpoint,
     );
   }
 

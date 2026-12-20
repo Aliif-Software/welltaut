@@ -5,7 +5,7 @@ import { EngineEvents } from './engine-events';
 import {
   type CommitDetails,
   type MoveDelta,
-  type NestedLifecycleHandle,
+  type EngineLifecycleObserver,
   safeLogError,
 } from './engine-internal';
 import { EngineSchema } from './engine-schema';
@@ -28,6 +28,15 @@ import {
   cloneNode,
 } from './transaction';
 import { TransactionSession } from './transaction-session';
+
+function beginNestedObserver(
+  frame: TransactionFrameSavepoint,
+  observer: EngineLifecycleObserver,
+): void {
+  if (observer.beginNestedTransaction) {
+    (frame.nestedHandles ??= []).push(observer.beginNestedTransaction());
+  }
+}
 
 // The undo log already holds row declarations. Collect them only when a
 // validation preview or a subscribed adapter needs the affected paths.
@@ -83,6 +92,7 @@ export class EngineTransactions {
       | 'prepareEmit'
       | 'publish'
       | 'resetDerivations'
+      | 'rolledBack'
     >,
     private readonly evaluation: Pick<
       EngineEvaluation,
@@ -98,6 +108,23 @@ export class EngineTransactions {
 
   assertWritable(): void {
     assertNotPreview(this.tx.inPreview);
+  }
+
+  attachLifecycleObserver(observer: EngineLifecycleObserver): () => void {
+    this.assertWritable();
+    const observers = this.events.lifecycleObservers;
+    if (!observers.has(observer) && observer.beginNestedTransaction) {
+      // A validator created mid-batch needs a savepoint for every open inner frame.
+      // The outermost frame uses the ordinary commit and rollback callbacks.
+      for (const frame of this.tx.frameManager.activeFrames.slice(1)) {
+        beginNestedObserver(frame, observer);
+      }
+    }
+    observers.add(observer);
+    return () => {
+      this.assertWritable();
+      observers.delete(observer);
+    };
   }
 
   /** Called once by the composed validator after commands and hidden resets have settled. */
@@ -317,7 +344,6 @@ export class EngineTransactions {
     this.model.rowRegistry.beginSnapshots();
 
     const cacheMark = this.tx.patterns.begin();
-    let nestedHandles: NestedLifecycleHandle[] | undefined;
     let committedChangeSet: ChangeSet;
     let completedTrace: ActiveTransactionTrace | null = null;
     let hasChanges = false;
@@ -345,10 +371,7 @@ export class EngineTransactions {
       } else {
         this.tx.transactionCoordinator.beginNested();
         for (const observer of Array.from(this.events.lifecycleObservers)) {
-          if (observer.beginNestedTransaction) {
-            nestedHandles ??= [];
-            nestedHandles.push(observer.beginNestedTransaction());
-          }
+          beginNestedObserver(frame, observer);
         }
       }
       work(frame);
@@ -399,6 +422,7 @@ export class EngineTransactions {
 
       if (!isOutermost) {
         this.tx.frameManager.mergeIntoCurrentParent(frame);
+        const { nestedHandles } = frame;
         if (nestedHandles) {
           for (let i = nestedHandles.length - 1; i >= 0; i--) nestedHandles[i]?.commit();
         }
@@ -433,6 +457,7 @@ export class EngineTransactions {
           this.tx.frameManager.popFrame();
           this.rollbackFrameSavepoint(frame, isOutermost);
           this.model.restoreRevision(schemaRevisionAtStart);
+          const { nestedHandles } = frame;
           if (nestedHandles) {
             for (let i = nestedHandles.length - 1; i >= 0; i--) nestedHandles[i]?.rollback();
           }
@@ -443,9 +468,7 @@ export class EngineTransactions {
           this.events.resetDerivations();
           this.tx.activeTrace = null;
           if (!this.tx.inPreview && this.events.destroyGeneration === genAtStart) {
-            for (const observer of Array.from(this.events.lifecycleObservers)) {
-              observer.onRollback?.();
-            }
+            this.events.rolledBack();
           }
         }
       }

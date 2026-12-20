@@ -33,8 +33,18 @@ export function inferContainers(
 export class ContainerPresence {
   private readonly paths = new Set<string>();
 
-  export(): string[] {
-    return [...this.paths].sort();
+  export(frames?: readonly TransactionFrameSavepoint[]): string[] {
+    if (!frames?.length) return [...this.paths].sort();
+    const committed = new Set(this.paths);
+    for (let i = frames.length - 1; i >= 0; i--) {
+      const before = frames[i]?.containers;
+      if (!before) continue;
+      for (const [path, present] of before) {
+        if (present) committed.add(path);
+        else committed.delete(path);
+      }
+    }
+    return [...committed].sort();
   }
 
   has(path: string): boolean {

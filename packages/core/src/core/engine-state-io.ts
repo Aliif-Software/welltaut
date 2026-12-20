@@ -141,7 +141,9 @@ export function exportEngineState(
   );
 }
 
-function assertValidImportedStateStructure(state: unknown): asserts state is ExportedEngineState {
+export function assertValidImportedStateStructure(
+  state: unknown,
+): asserts state is ExportedEngineState {
   if (!isPlainRecord(state)) {
     throw new WtProtocolError(ErrorCode.InvalidCommand, 'Imported state must be a plain object');
   }
@@ -177,12 +179,32 @@ function assertValidImportedStateStructure(state: unknown): asserts state is Exp
   }
 }
 
+export function validateImportedRows(
+  host: EngineStateIoHost,
+  state: ExportedEngineState,
+  schema: Readonly<WtSchema>,
+  exactSchema: boolean,
+) {
+  const ordered =
+    state.version === StateVersion.Ordered
+      ? validateOrderedState(state, schema, collectionLimits(host), exactSchema)
+      : undefined;
+  const present = ordered?.slots ?? collectAllPresentCollectionIndices(state, schema);
+  if (!ordered) validateImportedCollectionLimits(host, schema, present);
+  return { ordered, present };
+}
+
+export interface RuntimeCheckpoint {
+  readonly schema: Readonly<WtSchema> | undefined;
+  readonly sourceRows?: ExportedEngineState['rowKeys'];
+}
+
 export function importEngineState(
   host: EngineStateIoHost,
   hooks: EngineStateIoHooks,
   state: ExportedEngineState,
   options?: ImportStateOptions,
-  runtimeSchema?: Readonly<WtSchema>,
+  checkpoint?: RuntimeCheckpoint,
 ): ChangeSet {
   if (!host.isCompiled()) {
     throw new WtProtocolError(
@@ -204,25 +226,17 @@ export function importEngineState(
     );
   }
 
+  const runtimeSchema = checkpoint?.schema;
+  const exactSchema = runtimeSchema !== undefined && !checkpoint?.sourceRows;
   const targetSchema = runtimeSchema ?? hooks.getReadonlySchema();
-  const ordered =
-    state.version === StateVersion.Ordered
-      ? validateOrderedState(
-          state,
-          targetSchema,
-          collectionLimits(host),
-          runtimeSchema !== undefined,
-        )
-      : undefined;
-  const present = ordered?.slots ?? collectAllPresentCollectionIndices(state, targetSchema);
-  if (!ordered) validateImportedCollectionLimits(host, targetSchema, present);
+  const { ordered, present } = validateImportedRows(host, state, targetSchema, exactSchema);
   const applyDefaults = options?.applyDefaults ?? state.version === StateVersion.Legacy;
 
   return host.batch((batchDispatch) => {
     const dispatch = hooks.replayCommand ?? batchDispatch;
-    if (runtimeSchema && hooks.restoreRuntimeSchema) {
-      // History has the exact materialized fields, including per-row declarations.
-      hooks.restoreRuntimeSchema(runtimeSchema);
+    if (runtimeSchema) hooks.restoreRuntimeSchema?.(runtimeSchema);
+    // A row-changing transform needs the saved declarations and normal membership reconciliation.
+    if (exactSchema && hooks.restoreRuntimeSchema) {
       // A migration may omit keys to request row inference. An explicit empty record opts out.
       hooks.restoreCollectionRows?.(state.rowKeys);
     } else {

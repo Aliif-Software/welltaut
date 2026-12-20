@@ -113,6 +113,7 @@ export interface EngineInternalHost {
     state: ExportedEngineState,
     runtimeSchema: Readonly<WtSchema> | undefined,
     options?: ImportStateOptions,
+    sourceRows?: ExportedEngineState['rowKeys'],
   ): ChangeSet;
   getCompileRevision(): number;
   getLogger(): EngineLogger;

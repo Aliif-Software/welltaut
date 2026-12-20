@@ -18,7 +18,11 @@ import {
 } from './engine-internal';
 import { engineLimits, type EngineOptions } from './engine-options';
 import { EngineSchema } from './engine-schema';
-import { type EngineStateBackup, exportEngineState } from './engine-state-io';
+import {
+  type EngineStateBackup,
+  exportEngineState,
+  type RuntimeCheckpoint,
+} from './engine-state-io';
 import { EngineTransactions } from './engine-transactions';
 import { WtProtocolError } from './errors';
 import {
@@ -194,14 +198,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
         const plan = new StructuredImport(this.model, this.evaluation, data, options);
         return this.transactions.batch((send) => this.commands.runStructured(plan, send));
       },
-      attachLifecycleObserver: (observer) => {
-        this.transactions.assertWritable();
-        this.events.lifecycleObservers.add(observer);
-        return () => {
-          this.transactions.assertWritable();
-          this.events.lifecycleObservers.delete(observer);
-        };
-      },
+      attachLifecycleObserver: (observer) => this.transactions.attachLifecycleObserver(observer),
       compileWithExtensions: (schema, options, installValidators) =>
         this.compileWithExtensions(schema, options, installValidators),
       parseExpression: (expression) => this.model.parser.parse(expression),
@@ -252,10 +249,13 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
           ancestors,
         };
       },
-      captureRuntimeSchema: () => this.getSchema(),
+      captureRuntimeSchema: () =>
+        this.isInTransaction()
+          ? cloneSchema(this.model.committedStructure(this.tx.frameManager.activeFrames).schema)
+          : this.getSchema(),
       replayHistoryCommands: (commands) => this.transactions.replay(commands),
-      restoreHistoryCheckpoint: (state, schema, options) =>
-        this.restoreState(state, options, { schema }),
+      restoreHistoryCheckpoint: (state, schema, options, sourceRows) =>
+        this.restoreState(state, options, { schema, sourceRows }),
       getCompileRevision: () => this.compileRevision,
       getLogger: () => this.events.logger,
     };
@@ -596,12 +596,9 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
   }
 
   exportState(): EngineStateV2 {
-    return exportEngineState(
-      this,
-      this.schema,
-      this.model.rowRegistry,
-      this.model.containers.export(),
-    );
+    const frames = this.tx.frameManager.activeFrames;
+    const { schema, rowRegistry } = this.model.committedStructure(frames);
+    return exportEngineState(this, schema, rowRegistry, this.model.containers.export(frames));
   }
 
   importState(state: ExportedEngineState, options?: ImportStateOptions): ChangeSet {
@@ -615,7 +612,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
   private restoreState(
     state: ExportedEngineState,
     options?: ImportStateOptions,
-    checkpoint?: { readonly schema: Readonly<WtSchema> | undefined },
+    checkpoint?: RuntimeCheckpoint,
   ): ChangeSet {
     this.transactions.assertWritable();
     this.events.assertNotEmitting('importState');
@@ -679,6 +676,11 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     return cloneSchema(this.schema);
   }
 
+  /** Counts successful compilations of this engine, including unversioned schemas. */
+  getCompileRevision(): number {
+    return this.compileRevision;
+  }
+
   /** Monotonically increasing counter bumped whenever compiled schema entries change. */
   getSchemaRevision(): number {
     return this.model.schemaRevision;
@@ -710,7 +712,7 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
     return this.compiled;
   }
 
-  /** True while a batch() frame is open. History mutations are rejected during that window. */
+  /** True while a transaction is open. Undo and redo are rejected during that window. */
   isInTransaction(): boolean {
     return this.transactionCoordinator.isActive();
   }
@@ -735,6 +737,8 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
 
   /** Exported row identity for persistence and history snapshots. */
   exportCollectionRows(): Record<string, readonly CollectionRowEntry[]> {
-    return this.model.rowRegistry.exportRows();
+    return this.model
+      .committedStructure(this.tx.frameManager.activeFrames)
+      .rowRegistry.exportRows();
   }
 }

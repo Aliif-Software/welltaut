@@ -7,7 +7,12 @@ import {
   type EngineWithInternalHost,
   safeLogError,
 } from './engine-internal';
-import { isRestorableInput, resolveImportedCollectionRows } from './engine-state-io';
+import {
+  assertValidImportedStateStructure,
+  isRestorableInput,
+  resolveImportedCollectionRows,
+  validateImportedRows,
+} from './engine-state-io';
 import { assertNotPreview, WtProtocolError } from './errors';
 import type {
   ActionCommand,
@@ -30,11 +35,15 @@ type ValueDelta = readonly (readonly [path: string, node: ValueNode | undefined]
 type FullCheckpoint = {
   readonly state: ExportedEngineState;
   readonly runtimeSchema?: Readonly<WtSchema>;
+  // A row-changing transform leaves these declarations bound to the original rows.
+  readonly sourceRows?: ExportedEngineState['rowKeys'];
   folded?: Map<string, RowOrder>;
-  diverged?: boolean;
+  // A same-compile transform can change the checkpoint without changing the live form.
+  liveAtMigration?: ExportedEngineState;
 };
 type DeltaCheckpoint = { readonly delta: ValueDelta; readonly moveDelta: MoveDelta | undefined };
 type Checkpoint = FullCheckpoint | DeltaCheckpoint;
+type PublicReplay = { first?: ChangeSet; checkpoints: FullCheckpoint[] };
 type MigrationRetry = {
   readonly undo: readonly Checkpoint[];
   readonly redo: readonly Checkpoint[];
@@ -223,10 +232,11 @@ export class EngineHistory {
     canRedo: false,
     depth: Object.freeze({ undo: 0, redo: 0 }),
   });
-  private suppressNextEmit = false;
+  private replay: 'internal' | PublicReplay | undefined;
   private recompiling: { subscribed: boolean } | undefined;
   private manuallyAttached = false;
-  private baselineCompileRevision: number | undefined;
+  // An unversioned public engine has a valid identity of undefined.
+  private baselineCompile: number | string | undefined | null = null;
   private host: EngineWithInternalHost[typeof ENGINE_INTERNAL_HOST] | undefined;
   private readonly maxDepth: number;
   private readonly autoCheckpoint: boolean;
@@ -275,16 +285,23 @@ export class EngineHistory {
     if (this.recompiling) {
       // A remount during an engine swap must not reconcile the old checkpoints with the new schema.
       this.recompiling.subscribed = true;
+    } else if (this.replay) {
+      // The in-flight restore owns reconciliation until it publishes the replayed checkpoint.
+      this.ensureEngineSubscription();
     } else if (this.engine.isCompiled() && this.undoStack.length === 0) {
       this.resetBaseline();
       this.ensureEngineSubscription();
       this.refresh();
     } else if (wasDetached && this.engine.isCompiled() && this.undoStack.length > 0) {
-      const latest = readCheckpoint(this.undoStack);
+      const latest = this.lastRecordedState();
       const current = this.engine.exportState();
       if (!this.isCurrentCompile() || latest?.schemaVersion !== current.schemaVersion) {
         this.resetBaseline(current);
-      } else if (this.autoCheckpoint && latest && !this.restorableStatesEqual(latest, current)) {
+      } else if (
+        this.autoCheckpoint &&
+        latest &&
+        (this.runtimeSchemaChanged() || !this.restorableStatesEqual(latest, current))
+      ) {
         this.pushCheckpoint(this.fullCheckpoint(current));
       }
       this.ensureEngineSubscription();
@@ -301,13 +318,29 @@ export class EngineHistory {
   }
 
   getSnapshot(): HistorySnapshot {
+    // Detached histories and public engine wrappers can miss a destroy notification.
+    if (
+      (!this.unsub || !this.host) &&
+      !this.recompiling &&
+      (this.snapshot.canUndo || this.snapshot.canRedo) &&
+      !this.isCurrentCompile()
+    ) {
+      this.updateSnapshot();
+    }
     return this.snapshot;
   }
 
-  private isCurrentCompile(): boolean {
+  private compileIdentity(): number | string | undefined {
+    // The public schema revision also changes on metadata edits.
     return (
-      this.engine.isCompiled() && this.baselineCompileRevision === this.host?.getCompileRevision()
+      this.host?.getCompileRevision() ??
+      this.engine.getCompileRevision?.() ??
+      this.engine.getSchemaVersion()
     );
+  }
+
+  private isCurrentCompile(): boolean {
+    return this.engine.isCompiled() && this.baselineCompile === this.compileIdentity();
   }
 
   private fullCheckpoint(state = this.engine.exportState()): FullCheckpoint {
@@ -315,15 +348,27 @@ export class EngineHistory {
     return runtimeSchema ? { state, runtimeSchema } : { state };
   }
 
+  private lastRecordedState(): ExportedEngineState | undefined {
+    const tip = this.undoStack.at(-1);
+    return tip && 'state' in tip
+      ? (tip.liveAtMigration ?? materializedState(tip))
+      : readCheckpoint(this.undoStack);
+  }
+
+  private committedSchema(): Readonly<WtSchema> {
+    if (this.engine.isInTransaction() && this.host?.captureRuntimeSchema)
+      return this.host.captureRuntimeSchema();
+    return this.host?.getReadonlySchema() ?? this.engine.getSchema();
+  }
+
   private runtimeSchemaChanged(): boolean {
     const previous = checkpointSchema(this.undoStack);
-    return previous !== undefined && !valuesEqual(previous, this.host?.getReadonlySchema());
+    return previous !== undefined && !valuesEqual(previous, this.committedSchema());
   }
 
   private restorableStatesEqual(left: ExportedEngineState, right: ExportedEngineState): boolean {
-    if (this.runtimeSchemaChanged()) return false;
     // An import restores inputs and row identities. Calculations regenerate their values and errors.
-    const schema = this.host?.getReadonlySchema() ?? this.engine.getSchema();
+    const schema = this.committedSchema();
     if (right.version === StateVersion.Ordered) {
       if (left.version === StateVersion.Ordered) {
         if (
@@ -360,9 +405,10 @@ export class EngineHistory {
   }
 
   private resetBaseline(state = this.engine.exportState()): void {
+    const baseline = this.fullCheckpoint(state);
+    this.baselineCompile = this.compileIdentity();
     this.migrationRetry = undefined;
-    this.baselineCompileRevision = this.host?.getCompileRevision();
-    this.undoStack = [this.fullCheckpoint(state)];
+    this.undoStack = [baseline];
     this.redoStack = [];
   }
 
@@ -405,7 +451,8 @@ export class EngineHistory {
         const delta =
           valueOnly &&
           tip &&
-          ('delta' in tip || (!tip.diverged && tip.state.version === StateVersion.Ordered))
+          ('delta' in tip ||
+            (!tip.liveAtMigration && !tip.sourceRows && tip.state.version === StateVersion.Ordered))
             ? {
                 moveDelta: details?.moveDelta,
                 delta: [
@@ -421,19 +468,52 @@ export class EngineHistory {
 
         this.record(changeSet, delta);
       },
-      onDestroy: () => this.disconnectEngine(),
+      onDestroy: () => {
+        this.disconnectEngine();
+        // The engine invokes destroy observers before clearing its compiled flag.
+        this.baselineCompile = null;
+        if (this.snapshot.canUndo || this.snapshot.canRedo) this.refresh();
+      },
     });
   }
 
   private finishReplay(): boolean {
-    if (!this.suppressNextEmit) return false;
-    this.suppressNextEmit = false;
+    if (!this.replay) return false;
+    this.replay = undefined;
+    this.acceptReplayedCheckpoint();
     this.refresh();
     return true;
   }
 
+  private acceptReplayedCheckpoint(): void {
+    const tip = this.undoStack.at(-1);
+    if (!tip || !('state' in tip)) return;
+    // Listeners can remount before restoreHistoryCheckpoint returns. Reconcile against
+    // the materialized rows and declarations as soon as this commit is visible.
+    if (this.host?.restoreHistoryCheckpoint && (!tip.runtimeSchema || tip.sourceRows)) {
+      this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(
+        tip.sourceRows || tip.state.rowKeys === undefined
+          ? this.engine.exportState()
+          : materializedState(tip),
+      );
+    } else {
+      delete tip.liveAtMigration;
+    }
+  }
+
   private record(cs: ChangeSet, delta?: DeltaCheckpoint): void {
-    if (this.suppressNextEmit) return;
+    if (this.replay) {
+      if (this.replay !== 'internal') {
+        const { checkpoints } = this.replay;
+        if (!checkpoints.length) this.replay.first = cs;
+        checkpoints.push(this.fullCheckpoint());
+        if (checkpoints.length > this.maxDepth + 1) {
+          checkpoints.shift();
+          delete this.replay.first;
+        }
+      }
+      return;
+    }
     if ((this.undoStack.length === 0 || !this.isCurrentCompile()) && this.engine.isCompiled()) {
       this.resetBaseline();
       this.refresh();
@@ -455,7 +535,10 @@ export class EngineHistory {
 
     if (!hasPayloadChanges && !this.runtimeSchemaChanged()) {
       const previous = this.undoStack[lastFullCheckpointIndex(this.undoStack)];
-      const rowKeys = previous && 'state' in previous ? previous.state.rowKeys : undefined;
+      const rowKeys =
+        previous && 'state' in previous
+          ? (previous.liveAtMigration ?? previous.state).rowKeys
+          : undefined;
       if (this.engine.exportCollectionRows) {
         if (areRowKeysEqual(this.engine.exportCollectionRows(), rowKeys)) {
           return;
@@ -478,14 +561,19 @@ export class EngineHistory {
     this.refresh();
   }
 
-  private refresh(): void {
+  private updateSnapshot(): void {
     this.snapshotVersion++;
+    const depth = this.depth();
     this.snapshot = Object.freeze({
       version: this.snapshotVersion,
-      canUndo: this.canUndo(),
-      canRedo: this.canRedo(),
-      depth: Object.freeze(this.depth()),
+      canUndo: depth.undo > 0,
+      canRedo: depth.redo > 0,
+      depth: Object.freeze(depth),
     });
+  }
+
+  private refresh(): void {
+    this.updateSnapshot();
     if (!this.listeners.size) return;
     if (this.host) this.host.adapters.afterPreparation(() => this.notify());
     else this.notify();
@@ -576,11 +664,7 @@ export class EngineHistory {
   }
 
   migrate(policy: MigrationPolicy, recompile?: () => void): void {
-    assertNotPreview(this.host?.isInPreview?.());
-    if (!recompile) {
-      this.migrateCheckpoints(policy, this.isCurrentCompile());
-      return;
-    }
+    if (!recompile) return this[MIGRATE_HISTORY](policy);
     this[MIGRATE_HISTORY](policy, () => {
       recompile();
       return this.engine;
@@ -604,7 +688,7 @@ export class EngineHistory {
     }
     if (this.recompiling) {
       // The active migration owns the detached stacks and will apply the caller's policy.
-      if (this.engine !== next) this.baselineCompileRevision = undefined;
+      if (this.engine !== next) this.baselineCompile = null;
       this.bindEngine(next);
       return;
     }
@@ -616,36 +700,54 @@ export class EngineHistory {
       this.clear();
       return;
     }
-    this.baselineCompileRevision = this.host?.getCompileRevision();
+    this.baselineCompile = this.compileIdentity();
     this.refresh();
   }
 
   /** A framework may replace its owned engine during a synchronous recompile. */
-  [MIGRATE_HISTORY](policy: MigrationPolicy, recompile: () => IWtEngine): void {
+  [MIGRATE_HISTORY](policy: MigrationPolicy, recompile?: () => IWtEngine): void {
     assertNotPreview(this.host?.isInPreview?.());
     const previous = this.engine;
     const wasCompiled = this.engine.isCompiled();
-    const previousRevision = this.host?.getCompileRevision();
+    // A public wrapper may recompile without changing its schema version.
+    let compiled = false;
+    const stop =
+      this.host || !recompile || previous.getCompileRevision
+        ? undefined
+        : previous.subscribeToCompiles(() => {
+            compiled = true;
+          });
     try {
-      this.recompileForMigration(recompile);
-      this.migrateCheckpoints(policy, previous === this.engine && this.isCurrentCompile());
+      if (recompile) this.recompileForMigration(recompile);
+      this.migrateCheckpoints(
+        policy,
+        !compiled && previous === this.engine && this.isCurrentCompile(),
+      );
     } catch (error) {
       if (this.unsub && this.undoStack.length === 0) {
         this.clear();
       } else if (
+        compiled ||
         this.engine !== previous ||
         this.engine.isCompiled() !== wasCompiled ||
-        this.host?.getCompileRevision() !== previousRevision
+        (wasCompiled && !this.isCurrentCompile())
       ) {
-        if (this.engine.isCompiled() && this.undoStack.length > 0) {
-          // Keep the old stacks available for retry. Record the new schema before its first edit.
-          const retry = this.migrationRetry ?? { undo: this.undoStack, redo: this.redoStack };
-          this.resetBaseline();
-          this.migrationRetry = retry;
+        // A detached compile needs the same recovery as a migration callback.
+        // Keep stale checkpoints unavailable even if capturing the new baseline fails.
+        this.baselineCompile = null;
+        try {
+          if (this.engine.isCompiled() && this.undoStack.length > 0) {
+            const retry = this.migrationRetry ?? { undo: this.undoStack, redo: this.redoStack };
+            this.resetBaseline();
+            this.migrationRetry = retry;
+          }
+        } finally {
+          this.refresh();
         }
-        this.refresh();
       }
       throw error;
+    } finally {
+      stop?.();
     }
   }
 
@@ -663,7 +765,7 @@ export class EngineHistory {
         );
       }
       // Distinct engines can have the same numeric compile revision.
-      if (next !== previous) this.baselineCompileRevision = undefined;
+      if (next !== previous) this.baselineCompile = null;
       this.bindEngine(next);
     } finally {
       this.recompiling = undefined;
@@ -678,58 +780,75 @@ export class EngineHistory {
       return;
     }
     const sameCompile = currentCompile && !this.migrationRetry;
+    const acrossCompiles = !sameCompile && this.engine.isCompiled();
     const undo = this.migrationRetry?.undo ?? this.undoStack;
     const redo = this.migrationRetry?.redo ?? this.redoStack;
     let state: FullCheckpoint | undefined;
-    let schema: Readonly<WtSchema> | undefined;
+    let baseline: FullCheckpoint | undefined;
     const materialize = (checkpoint: Checkpoint): FullCheckpoint => {
       if ('state' in checkpoint) {
         state = { state: copyStateRecords(materializedState(checkpoint)) };
-        schema = sameCompile ? checkpoint.runtimeSchema : undefined;
+        baseline = sameCompile ? checkpoint : undefined;
       } else if (state) applyDelta(state, checkpoint);
       if (!state) throw new Error('History delta is missing a baseline checkpoint');
       const snapshot = copyStateRecords(materializedState(state));
-      return schema ? { state: snapshot, runtimeSchema: schema } : { state: snapshot };
+      return baseline?.runtimeSchema
+        ? {
+            state: snapshot,
+            runtimeSchema: baseline.runtimeSchema,
+            sourceRows: baseline.sourceRows,
+          }
+        : { state: snapshot };
     };
+    let liveSchema: Readonly<WtSchema> | undefined;
     const migrate = (checkpoint: FullCheckpoint): FullCheckpoint => {
       const { state: original, runtimeSchema } = checkpoint;
-      const transformed = copyStateRecords(policy.transform(structuredClone(original)));
-      // A value-only transform on the same compilation keeps the declarations at each step.
-      if (
-        runtimeSchema &&
-        original.schemaVersion === transformed.schemaVersion &&
-        restorableRowsEqual(original, transformed, runtimeSchema)
-      ) {
-        return { state: transformed, runtimeSchema };
+      const transformed = structuredClone(policy.transform(structuredClone(original)));
+      // Reject stale checkpoints before replacing either stack or consuming a retry.
+      assertValidImportedStateStructure(transformed);
+      if (acrossCompiles) this.assertVersion(transformed);
+      if (!runtimeSchema || original.schemaVersion !== transformed.schemaVersion) {
+        liveSchema ??= this.committedSchema();
+        validateImportedRows(this.engine, transformed, liveSchema, false);
+        return { state: transformed };
       }
-      return { state: transformed };
+      let sourceRows = checkpoint.sourceRows;
+      if (!sourceRows) {
+        // V2 requires a complete row registry. Legacy states can infer rows from field paths.
+        const unchanged =
+          transformed.version === StateVersion.Ordered
+            ? valuesEqual(original.rowKeys, transformed.rowKeys)
+            : restorableRowsEqual(original, transformed, runtimeSchema);
+        if (!unchanged) sourceRows = original.rowKeys ?? {};
+      }
+      validateImportedRows(this.engine, transformed, runtimeSchema, !sourceRows);
+      return { state: transformed, runtimeSchema, sourceRows };
     };
     const nextUndo = undo.map((checkpoint) => migrate(materialize(checkpoint)));
     const nextRedo = [...redo].reverse().map(materialize).reverse().map(migrate);
     const latest = nextUndo.at(-1);
-    const tip = latest?.state;
-    if (sameCompile && latest && !valuesEqual(tip, this.engine.exportState()))
-      latest.diverged = true;
-    const live =
-      tip &&
-      this.engine.isCompiled() &&
-      !sameCompile &&
-      tip.schemaVersion === this.engine.getSchemaVersion()
-        ? this.engine.exportState()
-        : undefined;
-    this.migrationRetry = undefined;
-    this.undoStack = nextUndo;
-    this.redoStack = nextRedo;
-    this.baselineCompileRevision = this.host?.getCompileRevision();
-    // A detached recompile can leave a live value beyond the migrated checkpoint.
-    if (live && tip) {
-      if (!this.restorableStatesEqual(tip, live)) {
-        this.pushCheckpoint(this.fullCheckpoint(live));
-      } else {
+    if (latest && sameCompile) {
+      const live = this.engine.exportState();
+      if (!valuesEqual(latest.state, live)) {
+        // While detached, edits preceding the transform still need reconciliation on mount.
+        latest.liveAtMigration = this.unsub ? live : (this.lastRecordedState() ?? live);
+      }
+    } else if (latest && acrossCompiles) {
+      const live = this.fullCheckpoint();
+      if (this.restorableStatesEqual(latest.state, live.state)) {
         // The live export includes the keys that were inferred for an unkeyed migration.
-        this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(live);
+        nextUndo[nextUndo.length - 1] = live;
+      } else {
+        nextUndo.push(live);
+        if (nextUndo.length > this.maxDepth + 1) nextUndo.shift();
+        nextRedo.length = 0;
       }
     }
+    // Reconciliation and schema capture can throw. Publish only the finished stacks.
+    this.baselineCompile = this.compileIdentity();
+    this.undoStack = nextUndo;
+    this.redoStack = nextRedo;
+    this.migrationRetry = undefined;
     this.refresh();
   }
 
@@ -823,34 +942,39 @@ export class EngineHistory {
           : { type: CommandType.Delete, path },
       );
     }
-    this.suppressNextEmit = true;
+    this.replay = 'internal';
     try {
       this.host.replayHistoryCommands(commands);
     } finally {
-      this.suppressNextEmit = false;
+      this.replay = undefined;
     }
   }
 
   private apply(state: ExportedEngineState): void {
     this.assertVersion(state);
-    this.suppressNextEmit = true;
+    const options = { applyDefaults: false };
+    const tip = this.undoStack.at(-1);
     try {
-      const options = { applyDefaults: false };
       if (this.host?.restoreHistoryCheckpoint) {
+        this.replay = 'internal';
         const schema = checkpointSchema(this.undoStack);
-        const tip = this.undoStack.at(-1);
-        this.host.restoreHistoryCheckpoint(state, schema, options);
-        // A migrated state acquires the new declarations only once its rows have been materialized.
-        if (!schema && tip && 'state' in tip && this.undoStack.at(-1) === tip) {
-          this.undoStack[this.undoStack.length - 1] = this.fullCheckpoint(
-            state.rowKeys === undefined ? this.engine.exportState() : state,
-          );
-        }
+        const sourceRows = tip && 'state' in tip ? tip.sourceRows : undefined;
+        this.host.restoreHistoryCheckpoint(state, schema, options, sourceRows);
+        // Detached history has no commit observer to finish the replay.
+        if (this.replay && this.undoStack.at(-1) === tip) this.acceptReplayedCheckpoint();
       } else {
-        this.engine.importState(state, options);
+        // A public wrapper can drain queued edits before importState returns. Its return
+        // value identifies the replay itself, which may have emitted no change at all.
+        const pending: PublicReplay = { checkpoints: [] };
+        this.replay = pending;
+        const imported = this.engine.importState(state, options);
+        if (this.undoStack.at(-1) !== tip) return;
+        this.acceptReplayedCheckpoint();
+        if (valuesEqual(pending.first, imported)) pending.checkpoints.shift();
+        for (const checkpoint of pending.checkpoints) this.pushCheckpoint(checkpoint);
       }
     } finally {
-      this.suppressNextEmit = false;
+      this.replay = undefined;
     }
   }
 }

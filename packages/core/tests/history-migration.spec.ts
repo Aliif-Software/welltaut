@@ -1051,6 +1051,67 @@ describe('EngineHistory', () => {
     stop();
   });
 
+  it('keeps the recompiled baseline when a migration retry returns the old version', () => {
+    const schema = { a: { value: 0 } };
+    engine.compile(schema, { schemaVersion: '1' });
+    const failure = new Error('Bad transform');
+    expect(() =>
+      history.migrate(
+        {
+          kind: MigrationPolicyKind.Transform,
+          transform: () => {
+            throw failure;
+          },
+        },
+        () => engine.compile(schema, { schemaVersion: '2' }),
+      ),
+    ).toThrow(failure);
+
+    const baseline = history.getSnapshot();
+    expect(() =>
+      history.migrate({
+        kind: MigrationPolicyKind.Transform,
+        transform: (state) => ({ ...state, values: { a: 1 } }),
+      }),
+    ).toThrow(ErrorCode.HistorySchemaVersionMismatch);
+    expect(history.getSnapshot()).toBe(baseline);
+
+    engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 2 });
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.a).toBe(0);
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values.a).toBe(2);
+  });
+
+  it('rejects a stale redo checkpoint before replacing either stack and allows a corrected retry', () => {
+    const schema = { a: { value: 1 } };
+    const targetVersion = '2';
+    engine.compile(schema, { schemaVersion: '1' });
+    for (const payload of [2, 3]) {
+      engine.dispatch({ type: CommandType.SetValue, path: 'a', payload });
+    }
+    expect(history.undo()).toBe(true);
+    const upgrade = (state: ExportedEngineState) => ({ ...state, schemaVersion: targetVersion });
+    expect(() =>
+      history.migrate(
+        {
+          kind: MigrationPolicyKind.Transform,
+          transform: (state) => (state.values.a === 3 ? state : upgrade(state)),
+        },
+        () => engine.compile({ a: { value: 2 } }, { schemaVersion: targetVersion }),
+      ),
+    ).toThrow(ErrorCode.HistorySchemaVersionMismatch);
+    expect(history.depth()).toEqual({ undo: 0, redo: 0 });
+
+    history.migrate({ kind: MigrationPolicyKind.Transform, transform: upgrade });
+    expect(history.depth()).toEqual({ undo: 1, redo: 1 });
+    expect(history.redo()).toBe(true);
+    expect(engine.exportState().values.a).toBe(3);
+    expect(history.undo()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(engine.exportState().values.a).toBe(1);
+  });
+
   it('starts a new history on a metadata-only edit after a failed migration', () => {
     engine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 4 });
     expect(() =>

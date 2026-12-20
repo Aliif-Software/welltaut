@@ -325,8 +325,16 @@ NoOrphanedPending ==
 \* LIVENESS PROPERTY (I6)
 \* ============================================================================
 
-\* Once mutations stop (no open batch and no further state changes), waiters eventually wake
+\* Aborted batches and queued no-ops can keep waiters blocked without a new revision.
+\* Once callers stop opening batches and queuing writes, fairness must still drain
+\* any remaining work and wake waiters after the last commit.
+MutationsStop ==
+    <>[][ /\ txDepth' <= txDepth
+          /\ Len(pendingQueue') <= Len(pendingQueue)
+          /\ UNCHANGED revision
+        ]_vars
+
 WaitersEventuallyResolve ==
-    (waiters > 0) ~> (waiters = 0)
+    MutationsStop => ((waiters > 0) ~> (waiters = 0))
 
 =============================================================================

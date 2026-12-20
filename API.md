@@ -51,6 +51,7 @@ class WtEngine implements IWtEngine {
     readonly maxCollectionIndex: number;
   }
   getSchema(): WtSchema
+  getCompileRevision(): number
   getSchemaRevision(): number
   getSchemaVersion(): string | undefined
   updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError'>): void
@@ -124,6 +125,9 @@ interface FunctionRegistrationOptions {
   `items[2]` precedes `items[10]` even when row 10 was created first. If several rows fail, the
   first error in that order propagates to the calculation.
 - Wildcard precision promotion scans matching rows independently of declaration order. If no rows match, Core follows rule dependencies in the nearest applicable `itemSchema`, including siblings, nested collections, `$parent` references and root fields.
+- `WtEngine.getCompileRevision()` starts at zero and advances once per successful compilation
+  on that engine. Failed compiles, metadata edits and row changes leave it unchanged.
+  The method is optional on `IWtEngine`.
 - `WtEngine.getSchemaRevision()` advances on schema entry changes, including repeated identical metadata patches. Use the [adapter schema counter](#committed-adapter-snapshots) for committed declaration and binding changes. `WtEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
 - `IWtEngine` includes `isComputedField(path)` and `updateRuntimeCallbacks(options?)`.
   Use the former to check whether the live declaration has a calculation rule.
@@ -484,6 +488,12 @@ Reading the total after each edit evaluates it after each edit. The plugin view
 also sees staged results during `deriveCommands`. The public `getBlackboard()`
 continues to expose committed values.
 
+`exportState()` and `exportCollectionRows()` return the last committed state,
+including during nested batches and preview callbacks. Use the preview view or
+`getCollectionRows()` to inspect staged rows. A history checkpoint taken inside
+a batch also captures the last committed values, declarations, row order and
+container presence. To save a batch's result, export after the outer batch returns.
+
 If a custom function throws while resolving a staged read and the callback
 catches the error, the failed calculation and its dependents remain pending.
 The engine retries them at the next relevant read or at commit. An exception
@@ -778,6 +788,10 @@ can still return derived commands. See [migration M5](./docs/MIGRATION-0.3.md#m5
   `validation` counter advances once. Its adapter listeners run first, then result listeners,
   then status listeners. Equal results leave all three silent. The rolled-back writes
   produce no `ChangeSet`. Preview derivations reject registration with `reason: 'previewMutation'`.
+- Before the first rollback notification, Core updates all affected validation counters
+  and discards the failed batch's drafts, async validator registrations and pending requests
+  across all validation instances. This includes instances created inside a nested batch.
+  Edits queued by listeners run after the rollback notifications.
 - Validation follows precision changes even through calculations whose value stays `null`.
 - Expression validation rules and custom named validators require strict boolean `=== true` outcomes. Truthy non-boolean values (`"false"`, `[false]`, `1`) fail validation.
 - Empty or malformed rules in `rule`, `visibility.rule` or `validations[].rule` fail compilation
@@ -975,19 +989,39 @@ later edits. Public `importState()` still runs derivations. Undo and redo recomp
 outputs and visibility. A full restore clears drafts and pending validation on success.
 Incremental move replay keeps unchanged fields' drafts and requests. A failed restore leaves
 the engine and both stacks intact. A migration to a new schema uses its compiled declarations.
-A value-only transform on the same compilation keeps each checkpoint's runtime declarations.
+On the same compilation, transforms keep the saved declarations for surviving fields.
+Replay removes deleted rows and builds new rows from the saved collection templates.
 
 Use `history.migrate(policy, recompile?)` to keep undo and redo across a schema upgrade.
-The optional callback must compile the new schema synchronously. A failed compile leaves the
-prior checkpoints and subscriptions intact. A plain compile clears subscribed history.
+The optional callback must compile the new schema synchronously. Engine wrappers can
+forward `getCompileRevision()` to let detached history detect same-version recompiles.
+If the wrapper omits that counter, use the callback for same-version or unversioned
+upgrades so history can observe the compile notification.
+A failed compile leaves the prior checkpoints and subscriptions intact. A plain compile
+clears subscribed history.
 Without the callback, `migrate(policy)` transforms existing checkpoints. On the same compilation
 it leaves live values alone, even when a transform removes rows. With `autoCheckpoint: false`,
 subscribing never records uncheckpointed edits.
 
-If compilation succeeds but a transform throws, the new schema stays active. Undo and redo
+Reconnecting a history subscriber after a transform preserves redo if the form
+has stayed unchanged, including when a listener reconnects during undo or redo.
+With automatic recording, an edit made while disconnected creates a checkpoint
+on reconnect. Edits queued by listeners during undo or redo each get their own
+checkpoint, even through a public engine wrapper or when the restore itself
+emits no change. Destroying a subscribed `WtEngine` invalidates
+undo and redo and publishes the cleared history snapshot if either was available.
+
+History copies each transform result, including nested arrays. It checks both stacks using
+the import rules for row identity, order and container presence before replacing either stack.
+After recompilation, every transformed undo and redo checkpoint must match the compiled
+`schemaVersion`. A mismatch raises `HISTORY_SCHEMA_VERSION_MISMATCH` during migration,
+including on retry. Within one compilation, undo and redo still check versions on replay.
+
+If migration fails after compilation, the new schema stays active. Undo and redo
 are unavailable until you retry with `history.migrate(correctedPolicy)` or make a new edit.
-Writing the same value leaves both old stacks available for retry. The first recorded edit
-starts fresh history and can be undone to the state just after recompilation.
+Retries start from the original checkpoints. Writing the same value or resubscribing
+without an edit keeps both stacks available for retry. The first recorded edit starts
+fresh history and can be undone to the state just after recompilation.
 
 `WtEngine.exportState()` writes `EngineStateV2`. Both wire versions omit runtime
 declarations. V2 requires numeric `rowKeys` and an exact `order` permutation per
@@ -1473,7 +1507,8 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - Derivation stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` (default `10`) or `WT_MAX_DERIVED_COMMANDS_EXCEEDED` after `maxDerivedCommands` cumulative commands in a transaction or either preview method (default `256`).
 - `afterTransaction` is read-only and skipped on no-op commits.
 - A queued `dispatch()` copies the command and its nested payload and returns an
-  empty `ChangeSet` immediately. Each copy runs in its own transaction after
+  empty `ChangeSet` immediately. If copying throws, the caller receives the error
+  and the queue slot becomes available again. Each copy runs in its own transaction after
   notifications finish. Validation uses the schema at execution time, so a write
   can target a row added by an earlier queued command. If a command fails,
   `onQueuedDispatchError(command, error)` receives the failure. Without a callback
@@ -1984,7 +2019,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH` |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
 | `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `importStructuredData()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
-| `HISTORY_SCHEMA_VERSION_MISMATCH` | Undo or redo encountered a snapshot with a different schema version |
+| `HISTORY_SCHEMA_VERSION_MISMATCH` | Migration after recompilation, undo or redo encountered a checkpoint with a different schema version |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` was called while a `batch()` transaction was open |
 | `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` was called while a `batch()` transaction was open |
 | `WT_RECOMPILE_INSIDE_BATCH` | `WtEngine.compile()` was called while a `batch()` transaction was open |

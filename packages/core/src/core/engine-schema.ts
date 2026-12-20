@@ -44,7 +44,7 @@ import { assertCollection } from './row-order';
 import { PositionDeclarations } from './schema-analyzer';
 import { cloneSchema, validateSchemaDefinition } from './schema-validator';
 import { StructuredShape } from './structured-shape';
-import { setOwnProperty } from './transaction';
+import { setOwnProperty, type TransactionFrameSavepoint } from './transaction';
 import { type CompiledField, VisibilityStateStore } from './visibility-runtime';
 
 export class EngineSchema {
@@ -347,6 +347,39 @@ export class EngineSchema {
     return (
       Object.hasOwn(this.schema, path) && isDecimalInput(this.schema[path], this.defaultPrecision)
     );
+  }
+
+  /** Reconstruct the structure matching the committed blackboard only on a mid-frame export. */
+  committedStructure(
+    frames: readonly TransactionFrameSavepoint[],
+  ): Pick<EngineSchema, 'schema' | 'rowRegistry'> {
+    if (!frames.length) return this;
+    const ops = frames.flatMap((frame) => frame.structuralUndoOps);
+    if (!ops.length) return this;
+
+    // The earliest full backup already excludes every subsequent edit. Rewind only the
+    // preceding row changes on detached maps, leaving the live indexes and journals intact.
+    const first = ops.findIndex((op) => op.kind === 'fullBackup');
+    const entry = ops[first];
+    const backup = entry?.kind === 'fullBackup' ? entry.backup : undefined;
+    const schema = { ...(backup?.schema ?? this.schema) };
+    const rowRegistry = new CollectionRowRegistry();
+    rowRegistry.restoreFromBackup(
+      backup?.collectionRows ?? this.rowRegistry.cloneRowsMap(),
+      backup?.rowKeySeq ?? this.rowRegistry.getRowKeySeq(),
+      schema,
+    );
+    for (let i = (first < 0 ? ops.length : first) - 1; i >= 0; i--) {
+      const op = ops[i];
+      if (!op || op.kind === 'fullBackup') continue;
+      rowRegistry.undoRowChange(op);
+      if (op.kind === 'append') {
+        for (const path of op.addedPaths) delete schema[path];
+      } else if (op.kind === 'remove') {
+        for (const { path, field } of op.removedEntries) setOwnProperty(schema, path, field);
+      }
+    }
+    return { schema, rowRegistry };
   }
 
   createStateBackup(): EngineStateBackup {

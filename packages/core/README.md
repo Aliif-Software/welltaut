@@ -74,7 +74,9 @@ To recover locally, catch the error around a nested `engine.batch()` call.
 
 In `execute()` and `batch()`, a computed field runs when a read needs it or
 when the outermost transaction commits. Use `engine.explain(path)` or the plugin
-view to inspect staged results. The public blackboard shows committed values.
+view to inspect staged results. The public blackboard, state exports and history
+captures use the last committed state. Export after the outer batch returns to
+save its changes.
 
 Use `engine.preview(commands)` for a sparse change set or
 `engine.withPreview(commands, (view, changeSet) => ...)` to read staged totals,
@@ -264,9 +266,14 @@ moves a collection and its rows to an unused path. V1 skips malformed paths. V2 
 2. On load, compile the target schema, run `applyMigrations(savedState, targetSchema, targetVersion, steps)` (or the 5-argument overload `applyMigrations(savedState, targetSchema, fromVersion, targetVersion, steps)`) if the saved state came from an older schema version, and call `engine.importState(migrated.state)`.
 3. To retain undo and redo across a schema change, call
    `history.migrate({ kind: MigrationPolicyKind.Transform, transform }, () => engine.compile(nextSchema, options))`.
-   Stamp transformed checkpoints with the target `schemaVersion`. A normal compile clears attached history.
-   If the transform fails after compilation, retry with `history.migrate(correctedPolicy)`.
+   Stamp every transformed checkpoint with the target `schemaVersion`. After recompilation,
+   `migrate()` rejects any mismatch with `HISTORY_SCHEMA_VERSION_MISMATCH`.
+   A normal compile clears attached history.
+   If migration fails after compilation, retry from the original checkpoints with
+   `history.migrate(correctedPolicy)`.
    The first new edit starts fresh history and can be undone to the recompiled state.
+   Wrappers that support detached migrations should forward `getCompileRevision()`
+   so history can distinguish recompiles from metadata edits.
 
 V1 applies defaults to missing inputs. V2 keeps them absent. Pass `applyDefaults`
 to `importState()` to override the default for either format.
@@ -274,7 +281,8 @@ to `importState()` to override the default for either format.
 `EngineHistory` restores runtime `PATCH_METADATA` changes, including added fields and the rules
 and validators on a deleted row. These declarations live in memory. Both file formats contain
 only state, so compile the same field definitions when loading a snapshot in a fresh engine.
-Transforming history across schema versions discards the old definitions.
+Transforms within one compilation preserve the declarations on surviving fields,
+including when row membership changes. Recompiling uses the new schema's definitions.
 
 ## License
 

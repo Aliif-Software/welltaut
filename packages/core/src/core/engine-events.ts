@@ -87,11 +87,19 @@ export class EngineEvents {
   }
 
   enqueue(command: ActionCommand): void {
-    this.queuedDispatchCount += 1;
-    if (this.queuedDispatchCount > this.maxQueuedDispatchDepth) {
+    if (this.queuedDispatchCount >= this.maxQueuedDispatchDepth) {
       throw new WtProtocolError(ErrorCode.ReentrantTransaction, ErrorCode.ReentrantTransaction);
     }
-    this.queuedCommands.push(snapshotCommand(command));
+    // Reserve a slot while copying because a getter can dispatch another command.
+    const generation = this.destroyGeneration;
+    this.queuedDispatchCount += 1;
+    try {
+      const snapshot = snapshotCommand(command);
+      if (generation === this.destroyGeneration) this.queuedCommands.push(snapshot);
+    } catch (error) {
+      if (generation === this.destroyGeneration) this.queuedDispatchCount -= 1;
+      throw error;
+    }
   }
 
   // Compile and standalone validation listeners retain their existing write permissions.
@@ -106,6 +114,25 @@ export class EngineEvents {
       this.duringCommit = previous;
       if (--this.publicationDepth === 0) this.drainQueuedDispatches();
     }
+  }
+
+  rolledBack(): void {
+    if (!this.lifecycleObservers.size) return;
+    const generation = this.destroyGeneration;
+    // Synchronous validator registrations survive rollback. Discard every owner's
+    // staged work before publishing their results or draining queued edits.
+    this.publish(() => {
+      this.adapters.commit(undefined, false, false, () => {
+        for (const observer of Array.from(this.lifecycleObservers)) {
+          if (this.destroyGeneration !== generation) return;
+          try {
+            observer.onRollback?.();
+          } catch (error) {
+            safeLogError(this.logger, 'Lifecycle observer onRollback error:', error);
+          }
+        }
+      });
+    });
   }
 
   compiled(schema: WtSchema): void {

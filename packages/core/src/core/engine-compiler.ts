@@ -392,7 +392,7 @@ export class EngineCompiler {
 
   applyStructuralUndoOp(op: StructuralUndoOp): void {
     if (op.kind === 'move') {
-      this.model.rowRegistry.order(op.collectionPath)?.move(op.rowKey, op.from);
+      this.model.rowRegistry.undoRowChange(op);
       this.model.positions.shift(
         op.collectionPath,
         Math.min(op.from, op.to),
@@ -424,9 +424,7 @@ export class EngineCompiler {
         this.model.visibilityStore.deletePathIndexes(path);
         this.notifyLifecycleObservers((observer) => observer.onFieldRemoved?.(path));
       }
-      if (op.didRegisterRow) {
-        this.model.rowRegistry.undoAppendRow(op.collectionPath, op.concreteIndex, op.prevRowKeySeq);
-      }
+      this.model.rowRegistry.undoRowChange(op);
       if (op.addedPaths.length > 0) {
         this.model.bumpSchemaRevision();
         this.rebindImplicitAncestors(op.collectionPath, op.addedPaths);
@@ -434,13 +432,7 @@ export class EngineCompiler {
       return;
     }
 
-    this.model.rowRegistry.undoRemoveRow(
-      op.collectionPath,
-      op.concreteIndex,
-      op.removedRowKey,
-      op.removedNestedRows,
-      op.removedPosition,
-    );
+    this.model.rowRegistry.undoRowChange(op);
     if (!op.grouped && op.removedPosition !== undefined)
       this.model.positions.shift(
         op.collectionPath,

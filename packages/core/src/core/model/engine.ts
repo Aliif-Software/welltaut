@@ -51,6 +51,8 @@ export interface IWtEngine extends IExecutionEngine {
     options?: FunctionRegistrationOptions,
   ): void;
   compile(schema: WtSchema, options?: CompileOptions): void;
+  /** Forward this counter to let detached history detect same-version recompilation. */
+  getCompileRevision?(): number;
   getSchemaRevision(): number;
   getSchemaVersion(): string | undefined;
   registerPlugin(plugin: WtPlugin): void;
