@@ -109,6 +109,35 @@ describe('Angular WtFormService validation-to-focus contract', () => {
     else (globalThis as { document?: unknown }).document = originalDocument;
   });
 
+  it('cancels old requests but preserves requests made by an earlier listener for the new compilation', () => {
+    const dom = createFakeDom();
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', dom.fakeDoc);
+    const engine = new WtEngine();
+    const controller = new WtFocusController(() => false);
+    const target = dom.makeElement();
+    const next = dom.makeElement();
+    let request: string | undefined;
+    try {
+      engine.compile({ name: {}, email: {} });
+      engine.subscribeToCompiles(() => {
+        controller.registerTarget('name', target);
+        request = controller.requestFocus('email', engine);
+      });
+      controller.syncOwner(engine);
+      expect(controller.requestFocus('name', engine)).toBe('pending');
+      engine.compile({ name: {}, email: {} });
+      expect(request).toBe('pending');
+      expect.soft(target.focus).not.toHaveBeenCalled();
+      controller.registerTarget('email', next);
+      expect(dom.getActive()).toBe(next);
+    } finally {
+      controller.dispose();
+      engine.destroy();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('returns unavailable safely in non-DOM SSR environments', () => {
     delete (globalThis as { window?: unknown }).window;
     delete (globalThis as { document?: unknown }).document;

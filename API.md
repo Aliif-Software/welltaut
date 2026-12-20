@@ -932,6 +932,7 @@ to history checkpoints. Persist the map alongside the state for offline use.
 ### `AsyncValidationService`
 
 - Construct with `new AsyncValidationService(validation, options?)` (`{ debounceMs?: number; timeoutMs?: number }`).
+- Inside `engine.batch()`, `validateAsync(path, value)` waits for the outer commit. The field must still be visible and belong to the same rows. Its committed value must match either the value stored when you requested the check or the candidate you supplied. This lets you validate a candidate before writing it. A rollback or stale request resolves with a neutral valid result without running the validator or blocking submission.
 - Cancels debounced and in-flight requests via `AbortController` on superseding edits, hidden transitions, compile, and destroy.
 - Enforces execution timeout `timeoutMs` after debounce (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`; `0` disables timeout).
 - Timed-out requests abort `AbortController`, record `'Async validation timed out'` once so `validateAsync()` and `getValidationSummary()` settle cleanly, and discard late completions.
@@ -1962,7 +1963,8 @@ React also exports `WtFocusController` from `@welltaut/react`, and Angular expor
 - `'pending'`: the path resolves to an eligible editable field and live row ancestry in committed state (checked through committed-only `lookupAdapterField()`), and no field instance for that path is currently mounted. One pending request is kept per owner.
 - `'unavailable'`: unknown, computed-only, group, collection, hidden, disabled, removed, mounted without a registered focus target, detached, destroyed, unmounted-after-swap, SSR, or failed focus target. Every new request supersedes any prior pending request, including `'unavailable'`.
 - Registration cleanup functions are token-guarded so stale unmounts cannot remove a newer registration. In React, foreign-engine `<WtField engine={otherEngine} />` instances inside `<WtForm>` never register with the enclosing form controller.
-- Row identity captures stable keys along all nested collection ancestors. Presentation moves keep the request valid; removing and reusing the same concrete index cancels it. Recompile, owner swap, destroy, explicit cancellation, and genuinely subsequent user pointer or keyboard intent cancel pending requests.
+- Row identity captures stable keys along all nested collection ancestors. Presentation moves keep the request valid. Reusing a removed row's index, swapping or destroying the owner, explicit cancellation and subsequent user pointer or keyboard intent cancel pending requests.
+- A successful recompile cancels previous requests before any compile callback can fulfill them. Requests made during those callbacks belong to the new compilation and survive later compile listeners.
 
 ```typescript
 function jumpToIssue(

@@ -399,6 +399,11 @@ interface FieldVisibilityRule {
   that list, so async failures reach field components without a separate summary call.
 - Cancelling or retrying a settled async check publishes the cleared result immediately.
   During a commit, the normal validation notification includes that change.
+- Commit invalidates existing async checks before starting requests queued by the batch.
+  Each queued request captures the staged field value, the candidate and every ancestor row key.
+  At commit the field must still be visible, the keys must match and the final value must
+  equal the staged value or the candidate. Discarding stale requests before scheduling
+  them keeps them out of pending status and preserves any current check.
 
 ### 4.7 DAG cleanup and incremental reverse edges
 
@@ -1027,7 +1032,10 @@ Ajv, Decimal.js and JSON Forms serve as independent checks in tests.
 - React (`useWtFormContext()`, `WtFocusController`) and Angular (`WtFormService`, `WtFocusController`) expose owner-scoped `requestFocus(path): FocusRequestResult`, `cancelFocusRequest()`, `registerFocusTarget(path, element)`, and `registerFieldMount(path)`. React `<WtForm>` and the React playground instantiate one `WtFocusController` per engine generation so new-generation child refs survive attachment during live engine replacement while old-generation callbacks become detached (`'unavailable'`). Built-in controls stamp `data-wt-path` without global registries, document-wide DOM queries, router imports, or Core DOM dependencies. Mounted fields without a registered focus target return `'unavailable'`; only genuinely unmounted eligible fields return `'pending'`. Pending focus captures stable row ancestry keys, preserves identity across presentation moves, cancels on slot reuse, recompile, owner swap, destroy, explicit cancel, and subsequent armed user pointer or keyboard intent, and returns `'unavailable'` safely in SSR.
 
 Both adapters bundle the private [focus session](./internal/focus/src/index.ts).
-It tracks mounted targets, row identity and pending requests. React handles
+It tracks mounted targets, row identity and pending requests. Each request records
+`getCompileRevision()`. The session checks the live counter before fulfilling a
+request because adapters, plugins and earlier listeners can run before the
+session's own compile listener. React handles
 ref registration before attachment. Angular synchronizes the active engine and
 supplies the form's disabled state. Each adapter retains its own public
 `WtFocusController` and owns its lifecycle.

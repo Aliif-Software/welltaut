@@ -12,7 +12,7 @@ interface PendingFocusRequest {
   readonly path: string;
   readonly identity: FocusIdentity;
   readonly ownerGeneration: number;
-  readonly observedSchemaRevision: number;
+  readonly compileRevision: number;
   armed: boolean;
 }
 
@@ -115,7 +115,6 @@ export class FocusSession {
   private readonly mountedFields = new Map<string, Set<MountedFieldToken>>();
   private engine: WtEngine | null = null;
   private ownerGeneration = 0;
-  private observedSchemaRevision = 0;
   private pending: PendingFocusRequest | null = null;
   private attached = false;
   private disposed = false;
@@ -168,14 +167,13 @@ export class FocusSession {
   private connect(engine: WtEngine, onCompile?: () => void): void {
     this.engine = engine;
     this.attached = true;
-    this.observedSchemaRevision = engine.getSchemaRevision();
     this.unsubAdapter = subscribeAdapter(engine, () => {
       if (this.engine === engine && this.attached) this.revalidatePending();
     });
     this.unsubCompile = engine.subscribeToCompiles(() => {
       if (this.engine !== engine || !this.attached) return;
-      this.observedSchemaRevision = engine.getSchemaRevision();
-      this.cancelFocusRequest();
+      // An earlier compile callback may already have requested focus for the new compilation.
+      this.revalidatePending();
       onCompile?.();
     });
   }
@@ -275,7 +273,7 @@ export class FocusSession {
       path,
       identity,
       ownerGeneration: this.ownerGeneration,
-      observedSchemaRevision: this.observedSchemaRevision,
+      compileRevision: engine.getCompileRevision(),
       armed: false,
     };
     this.pending = request;
@@ -302,7 +300,7 @@ export class FocusSession {
       this.engine !== null &&
       !this.isFormDisabled() &&
       req.ownerGeneration === this.ownerGeneration &&
-      req.observedSchemaRevision === this.observedSchemaRevision &&
+      req.compileRevision === this.engine.getCompileRevision() &&
       matchesIdentity(this.engine, req.identity)
     );
   }

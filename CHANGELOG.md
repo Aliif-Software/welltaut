@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - React's built-in fields support CSS variables for field and checkbox gaps,
   bottom margin, input padding and corner radius. Existing defaults are unchanged.
 
+### Fixed
+
+- Async checks queued in a batch no longer run for superseded values, hidden
+  fields, removed rows or replacement rows that reuse an index.
+- React and Angular discard pending focus from a previous compilation and
+  preserve requests made by callbacks for the new compilation.
+
 ### Documentation
 
 - Clarified plugin reads on repeated writes, Decimal comparisons, required

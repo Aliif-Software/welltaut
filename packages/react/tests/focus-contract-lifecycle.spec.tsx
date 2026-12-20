@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { CommandOrigin, CommandType, WtEngine } from '@welltaut/core';
+import { subscribeAdapter } from '@welltaut/core/adapter';
 import { Activity, StrictMode, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,6 +14,53 @@ afterEach(() => {
 });
 
 describe('React validation-to-focus contract', () => {
+  it.each(['adapter', 'plugin', 'earlier listener', 'later listener'])(
+    'distinguishes old and new requests during recompile (%s)',
+    (hook) => {
+      const engine = new WtEngine();
+      const controller = new WtFocusController();
+      const first = document.createElement('input');
+      const second = document.createElement('input');
+      document.body.append(first, second);
+      let request: string | undefined;
+      let staleFocus = false;
+      const onCompile = () => {
+        controller.registerTarget('name', first, engine);
+        staleFocus = document.activeElement === first;
+        request = controller.requestFocus('email');
+      };
+      try {
+        const schema = { name: {}, email: {} };
+        if (hook === 'plugin') {
+          engine.registerPlugin({
+            name: 'focus',
+            init: vi.fn(),
+            onCompile() {
+              if (engine.getCompileRevision() > 1) onCompile();
+            },
+            onDestroy: vi.fn(),
+          });
+        }
+        engine.compile(schema);
+        if (hook === 'adapter') subscribeAdapter(engine, onCompile);
+        if (hook === 'earlier listener') engine.subscribeToCompiles(onCompile);
+        controller.attach(engine);
+        if (hook === 'later listener') engine.subscribeToCompiles(onCompile);
+        expect(controller.requestFocus('name')).toBe('pending');
+        engine.compile(schema);
+        expect(request).toBe('pending');
+        expect.soft(staleFocus).toBe(false);
+        controller.registerTarget('email', second, engine);
+        expect(document.activeElement).toBe(second);
+      } finally {
+        controller.dispose();
+        engine.destroy();
+        first.remove();
+        second.remove();
+      }
+    },
+  );
+
   it('keeps only matching targets and field mounts registered before the first attachment', () => {
     const engine = new WtEngine();
     const foreign = new WtEngine();

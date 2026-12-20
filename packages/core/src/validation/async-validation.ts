@@ -3,7 +3,7 @@ import type { WtEngine } from '../core/engine';
 import { getEngineInternalHost, safeLogError } from '../core/engine-internal';
 import { assertNotPreview } from '../core/errors';
 import { ChangeSet, EngineValue } from '../core/model';
-import { innermostRowOwner } from '../core/path';
+import { innermostRowOwner, rowSegments } from '../core/path';
 import { cloneValue, valuesEqual } from '../core/transaction';
 import { ATTACH_ASYNC_INDEX, type AsyncEvidence, NOTIFY_VALIDATION_STATUS, STAGE_ASYNC } from './validation-internal';
 import { createValidResult, freezeValidationResult, type WtValidation, type ValidationResult } from './wt-validation';
@@ -120,12 +120,30 @@ export class AsyncValidationService {
     this.assertWritable();
     if (!this.destroyed && this.engine.isInTransaction()) {
       const input = cloneValue(value);
-      return new Promise((resolve) =>
-        this.validation[STAGE_ASYNC](
-          () => resolve(this.startValidation(path, input)),
-          () => resolve(this.createNeutralResult(path)),
-        ),
+      const initial = this.engine.explain(path).value;
+      const keys = rowSegments(path).map(({ collectionPath, index }) =>
+        this.engine.getCollectionRowKey(collectionPath, index),
       );
+      return new Promise((resolve) => {
+        const discard = () => resolve(this.createNeutralResult(path));
+        this.validation[STAGE_ASYNC](() => {
+          // Commit invalidation runs before staged requests start. A reused index can even have the same value.
+          const host = getEngineInternalHost(this.engine);
+          const field = host.lookupField(path);
+          if (
+            !field?.visible ||
+            field.ancestors.length !== keys.length ||
+            field.ancestors.some(({ key }, i) => key !== keys[i])
+          ) {
+            return discard();
+          }
+          // A caller can validate a candidate before writing it, or leave the field unchanged.
+          const node = host.getRawBlackboardNode(path);
+          if (node?.kind === 'error' || (!valuesEqual(node?.value, initial) && !valuesEqual(node?.value, input)))
+            return discard();
+          resolve(this.startValidation(path, input));
+        }, discard);
+      });
     }
     return this.startValidation(path, value);
   }
