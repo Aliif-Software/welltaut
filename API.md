@@ -1,6 +1,6 @@
 # API Reference
 
-This reference covers `0.3.0-alpha.3` and marks additions since that release as unreleased.
+This reference covers `0.3.0-beta.1`.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
@@ -543,7 +543,7 @@ Enabling promotion permits mixed operands. For a standalone evaluator,
 the fourth argument selects the arithmetic. `WtEngine` enables promotion and selects
 the evaluator from the schema and its dependencies.
 
-### `compareDecimal` (unreleased)
+### `compareDecimal`
 
 ```ts
 import { compareDecimal } from '@welltaut/core';
@@ -2023,7 +2023,7 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - Built-in `<WtField>`, `<WtCollection>`, `<WtNode>`, and `useWtHistory()` subscribe to the stable engine context so unrelated edits cause zero extra renders in sibling fields.
 - Pass `textResolver?: WtTextResolver` to `<WtForm>` or `<WtField>` for reactive localization of labels, hints, validation messages, and option labels.
 - Import `@welltaut/react/styles.css` for `--wt-*` design tokens. Components fall back to CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) with zero inline color literals.
-- **Unreleased.** Set CSS variables on a form or ancestor to style built-in
+- Set CSS variables on a form or ancestor to style built-in
   fields. The defaults are `--wt-field-gap: 4px`, `--wt-field-margin-bottom: 12px`,
   `--wt-input-padding: 8px 10px`, `--wt-input-radius: 6px` and `--wt-checkbox-gap: 8px`.
   Explicit control styles passed through `style` take precedence.

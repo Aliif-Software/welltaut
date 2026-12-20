@@ -2,21 +2,21 @@
 
 Unscoped convenience package that re-exports [`@welltaut/core`](https://www.npmjs.com/package/@welltaut/core).
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/docs/LIMITATIONS.md)
 
-## Install the alpha prerelease
+## Install the beta
 
 ```bash
-pnpm add welltaut@next
+pnpm add welltaut@beta
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/docs/changelog/0.2.0.md#upgrading-from-01).
 
 - Use `welltaut` for the core engine (`WtEngine`, `WtValidation`, `SchemaTransform`, `EngineHistory`, `ErrorCode`, `PrecisionMode`, `lintSchema`) without a `@welltaut/*` scope prefix.
 - Use `welltaut/adapter` for adapter helpers including `lookupAdapterField`, `AdapterFieldLookup`, and `AdapterRowAncestor`. `lookupAdapterField(engine, path)` is committed-only and returns `undefined` when uncompiled, destroyed, missing, or inside any active transaction or preview.
 - Install [`@welltaut/react`](https://www.npmjs.com/package/@welltaut/react) or [`@welltaut/angular`](https://www.npmjs.com/package/@welltaut/angular) for framework adapters.
 
-`0.3.0-alpha.3` includes `MoveItemCommand`, `EngineStateV1`,
+`0.3.0-beta.1` includes `MoveItemCommand`, `EngineStateV1`,
 and `EngineStateV2` under both package names. `WtEngine.exportState()` writes
 V2 with presentation order. Upgrade readers before sharing new files.
 
@@ -31,7 +31,7 @@ and `PatternProblem`. Built-in `MATCH` uses the same bounded search.
 Review invalid literals before compilation. Handle `error.patternProblem`
 for dynamic pattern failures.
 
-The unreleased `compareDecimal(left, right, options?)` helper is available
+The `compareDecimal(left, right, options?)` helper is available
 under both package names. It compares decimal strings exactly and returns
 `-1`, `0` or `1`.
 

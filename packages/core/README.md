@@ -2,15 +2,15 @@
 
 Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/docs/LIMITATIONS.md)
 
-## Install the alpha prerelease
+## Install the beta
 
 ```bash
-pnpm add @welltaut/core@next
+pnpm add @welltaut/core@beta
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-alpha.3/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/docs/changelog/0.2.0.md#upgrading-from-01).
 
 Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
 
@@ -134,7 +134,7 @@ participate in cycle detection. Validation references trigger revalidation.
   Omit `decimal` for IEEE-754 arithmetic or pass `DecimalOptions` for exact Decimal strings.
   A strict `PrecisionPolicy(false)` follows arithmetic, unary minus and ternary branches.
 - Writable Decimal fields accept decimal strings or `null`. Core normalizes input text with the same grammar as `canonicalDecimal(text, options?)`. Standard fields retain JavaScript number semantics.
-- **Unreleased.** `compareDecimal(left, right, options?)` compares two strings
+- `compareDecimal(left, right, options?)` compares two strings
   exactly and returns `-1`, `0` or `1`. For example, `compareDecimal('2', '10')`
   returns `-1`. Use the same `DecimalOptions` as `canonicalDecimal()`.
 - Comparison rules inherit Decimal precision from Decimal inputs. An explicit

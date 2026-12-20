@@ -1,13 +1,11 @@
 # Roadmap
 
-## WellTaut `0.3.0-alpha.3`
+## WellTaut `0.3.0-beta.1`
 
-This [prerelease](./docs/changelog/0.3.0-alpha.3.md) fixes inconsistent state
-exports during transactions, validation cleanup on rollback and history replay
-across listener changes. History checks the schema version of every migrated
-checkpoint after recompilation. React and Angular now share deferred focus
-handling, and the JSON Schema compiler uses the same Core dependency range
-as both adapters.
+The [first beta](./docs/changelog/0.3.0-beta.1.md) adds exact decimal
+comparison and React field spacing controls. It fixes stale checks in batches
+and focus requests during recompilation. CI measures the [bundle cost](./docs/BENCHMARKS.md#consumer-bundle-checks)
+of common imports from the packed packages.
 
 The [migration guide](./docs/MIGRATION-0.3.md) covers the seven changes to
 review when moving from 0.2 to the 0.3 series.
@@ -57,7 +55,7 @@ lists the application, extension and framework contracts.
   Check production patterns against [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns).
 - Independently review the shared adapter contract across silent edits, owner
   replacement, rollback and framework teardown. Check the migration matrix and
-  cumulative bundle changes before making a beta decision.
+  cumulative bundle changes before the stable release.
 - Try existing form renderers with nested invoice data. Check whether the application can
   keep row identities, edited values and validation messages aligned when it sorts rows
   or loads new data. Use the results to guide API changes.

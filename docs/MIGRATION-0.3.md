@@ -1,6 +1,6 @@
-# Upgrading from WellTaut 0.2 to `0.3.0-alpha.3`
+# Upgrading from WellTaut 0.2 to `0.3.0-beta.1`
 
-This guide covers the `0.3.0-alpha.3` prerelease. Upgrade snapshot readers
+This guide covers the `0.3.0-beta.1` prerelease. Upgrade snapshot readers
 before enabling a new writer. The new engine always exports V2, even when no one
 has moved a row. Keep an untouched V1 backup if an older client may need to
 reopen the file.
@@ -14,6 +14,18 @@ reopen the file.
 | [M5](#m5-keep-previews-read-only) | Plugins, validation and scenario editors | Move registrations to setup. Read staged validation through the preview view. |
 | [M6](#m6-observe-committed-changes) | External stores and autosave | Observe committed revisions for editors. Filter emitted input changes for persistence. |
 | [M7](#m7-migrate-angular-collections-to-headless-templates) | Angular apps using `<wt-collection>` | Provide `<ng-template wtCollectionTemplate ...>` and move table markup and styles into your application. |
+
+## Upgrading from alpha.3
+
+Update the WellTaut packages you use together on the `beta` tag. The public
+imports and snapshot format are unchanged. If you copy ESM files into a
+deployment by hand, include the sibling chunks in each package's `dist` directory.
+
+Async validation requested inside a batch can resolve without running if the
+field changes, becomes hidden or belongs to a removed row. Request the check
+after the last edit when the result should apply to the committed value.
+React and Angular cancel focus from the previous compilation. A request made
+during a callback for the new compilation can still focus a later mount.
 
 ## Upgrading from alpha.2
 

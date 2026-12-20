@@ -1,7 +1,7 @@
 # WellTaut Benchmarks
 
-In the local `0.3.0-alpha.3` build, a batch of 4,000 price edits with a
-shared sum took 5.076 ms at the median. The engine can evaluate the sum
+In the local `0.3.0-beta.1` build, a batch of 4,000 price edits with a
+shared sum took 4.583 ms at the median. The engine can evaluate the sum
 once at commit. Reading it after every edit adds a scan of the column
 each time.
 
@@ -39,23 +39,23 @@ bundles. Direct Node ESM imports also load more files. In 15 fresh local Node
 processes per build, median time for import, engine creation and a first calculation
 went from 9.1 ms to 10.5 ms. This timing excludes process startup and varies by host.
 
-## `0.3.0-alpha.3` release measurements
+## `0.3.0-beta.1` release measurements
 
 The December 20 candidate ran on Node `v24.22.1` on an Apple M3 Pro
 (`darwin 27.2.0 arm64`). The table compares local medians with the final
-alpha.2 run on the same machine. Sections 1 through 8 give the detailed
-alpha.3 results. These runs measure elapsed time, which varies with load.
+alpha.3 run on the same machine. Sections 1 through 8 give the detailed
+beta.1 results. These runs measure elapsed time, which varies with load.
 
-| Operation | Rows | Samples | Final Alpha.2 Median | Alpha.3 Median |
+| Operation | Rows | Samples | Alpha.3 Median | Beta.1 Median |
 | --- | ---: | ---: | ---: | ---: |
-| Edit all prices with a shared sum | 4,000 | 7 | 4.519 ms | 5.076 ms |
-| Append in one batch with a shared sum | 16,000 | 7 | 94.836 ms | 107.024 ms |
-| Import with a shared sum | 16,000 | 7 | 137.690 ms | 142.584 ms |
-| Append Decimal rows with a calculated line total | 4,096 | 3 | 66.519 ms | 70.900 ms |
-| Import nested rows | 4,096 | 3 | 178.649 ms | 180.297 ms |
-| Read each staged parent subtotal | 4,096 | 3 | 167.168 ms | 171.007 ms |
+| Edit all prices with a shared sum | 4,000 | 7 | 5.076 ms | 4.583 ms |
+| Append in one batch with a shared sum | 16,000 | 7 | 107.024 ms | 96.601 ms |
+| Import with a shared sum | 16,000 | 7 | 142.584 ms | 141.984 ms |
+| Append Decimal rows with a calculated line total | 4,096 | 3 | 70.900 ms | 68.465 ms |
+| Import nested rows | 4,096 | 3 | 180.297 ms | 194.256 ms |
+| Read each staged parent subtotal | 4,096 | 3 | 171.007 ms | 181.445 ms |
 
-### JSON Schema production entry (alpha.3)
+### JSON Schema production entry (beta.1)
 
 The compiler includes Core analysis. Each check reuses a compiled plan.
 Each case ran one warmup at 256 units followed by seven fresh samples.
@@ -65,18 +65,18 @@ RSS is the process high-water mark.
 
 | Operation | Units | Time (ms) | Retained (KiB) | Peak RSS (KiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Compile source nodes | 256 | 1.35 / 1.24 / 1.64 | 0.80 / -1.22 / 8.90 | 64048 |
-| Compile source nodes | 1024 | 5.23 / 4.87 / 5.85 | 4.97 / -31.17 / 94.89 | 78608 |
-| Compile source nodes | 4096 | 22.51 / 18.42 / 24.17 | -0.35 / -69.68 / 122.38 | 131280 |
-| Compile nested collections | 64 | 1.84 / 1.73 / 1.97 | 5.76 / -78.70 / 34.66 | 131280 |
-| Compile nested collections | 256 | 5.35 / 5.33 / 5.90 | 12.12 / -18.31 / 14.84 | 131280 |
-| Compile nested collections | 1024 | 22.52 / 20.53 / 27.42 | 73.34 / 6.71 / 91.39 | 143360 |
-| Compile expanded nodes | 1025 | 2.87 / 2.83 / 3.53 | 8.05 / 6.81 / 38.99 | 143360 |
-| Compile expanded nodes | 4097 | 9.09 / 8.71 / 10.13 | 8.03 / -33.57 / 65.09 | 143376 |
-| Compile expanded nodes | 16257 | 33.34 / 28.22 / 38.32 | 36.43 / -42.80 / 85.92 | 203904 |
-| Check unique strings | 256 | 0.47 / 0.45 / 0.50 | 67.84 / 59.71 / 106.95 | 203904 |
-| Check unique strings | 1024 | 1.67 / 1.60 / 1.72 | 277.82 / 250.27 / 283.52 | 203904 |
-| Check unique strings | 4096 | 6.31 / 5.96 / 6.44 | 1027.05 / 994.16 / 1036.47 | 203904 |
+| Compile source nodes | 256 | 1.61 / 1.36 / 1.70 | 0.80 / -1.40 / 8.48 | 63120 |
+| Compile source nodes | 1024 | 5.00 / 4.36 / 5.87 | -0.53 / -30.22 / 94.95 | 78128 |
+| Compile source nodes | 4096 | 19.45 / 18.34 / 20.58 | 29.22 / -43.03 / 113.70 | 130544 |
+| Compile nested collections | 64 | 1.59 / 1.57 / 1.69 | 5.76 / -76.96 / 34.78 | 130544 |
+| Compile nested collections | 256 | 5.33 / 5.07 / 5.79 | 12.55 / -19.14 / 14.72 | 130544 |
+| Compile nested collections | 1024 | 21.17 / 19.65 / 23.29 | 73.90 / 6.51 / 91.41 | 143440 |
+| Compile expanded nodes | 1025 | 2.80 / 2.74 / 3.09 | 8.05 / 2.95 / 39.42 | 143440 |
+| Compile expanded nodes | 4097 | 9.44 / 8.92 / 9.97 | 8.06 / -34.47 / 65.84 | 143744 |
+| Compile expanded nodes | 16257 | 30.67 / 28.18 / 37.73 | 55.26 / -43.38 / 93.09 | 204544 |
+| Check unique strings | 256 | 0.45 / 0.44 / 0.49 | 68.12 / 62.40 / 107.09 | 204544 |
+| Check unique strings | 1024 | 1.81 / 1.75 / 2.11 | 278.59 / 250.16 / 284.95 | 204544 |
+| Check unique strings | 4096 | 6.50 / 6.09 / 7.19 | 1027.84 / 994.16 / 1036.47 | 204544 |
 
 ## Adapter subscription work
 
@@ -309,7 +309,7 @@ median / min / max.
 - `Samples (n)` counts timed operations. `p50` is the median, and `p95` and `p99` are the 95th and 99th percentiles. Compile times are individual measurements.
 - `Setup Heap Delta` measures changes in V8 heap usage across schema compilation, collection materialization or history setup. It can include objects awaiting garbage collection.
 
-Sections 1 through 8 show `0.3.0-alpha.3`. Sections 9 and 10 retain the `0.2.0`
+Sections 1 through 8 show `0.3.0-beta.1`. Sections 9 and 10 retain the `0.2.0`
 RC1 vs RC2 comparison on the same machine with identical scripts and production builds. To reproduce
 the RC1 column, use another checkout at `575b442` with its locked dependencies.
 Copy `packages/core/benchmarks/{bulk-collections,run-benchmarks}.mjs` from RC2
@@ -328,18 +328,23 @@ build reported 89.84 kB gzipped for Core ESM and 31.11 kB for Angular runtime.
 The Core root and adapter each load the
 shared symbols file once per module format. Add that file once when estimating total size.
 
-| Package Entrypoint | Alpha.1 Min / Gz | Prior Alpha.2 Min / Gz | Final Alpha.2 Min / Gz | Alpha.3 Min / Gz |
-| --- | --- | --- | --- | --- |
-| `@welltaut/core` (ESM, `dist/index.mjs`) | 311.26 kB / 84.69 kB | 320.42 kB / 86.63 kB | 327.05 kB / 87.70 kB | 336.46 kB / 89.94 kB |
-| `@welltaut/core` (CJS, `dist/index.js`) | 311.42 kB / 84.95 kB | 320.58 kB / 87.02 kB | 327.21 kB / 88.13 kB | 336.62 kB / 90.33 kB |
-| `@welltaut/json-schema` (ESM, `dist/index.mjs`) | 23.38 kB / 8.51 kB | 23.38 kB / 8.51 kB | 23.38 kB / 8.51 kB | 23.38 kB / 8.51 kB |
-| `@welltaut/json-schema` (CJS, `dist/index.js`) | 24.08 kB / 8.58 kB | 24.08 kB / 8.58 kB | 24.08 kB / 8.58 kB | 24.08 kB / 8.58 kB |
-| `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.71 kB / 0.37 kB | 0.71 kB / 0.37 kB | 0.78 kB / 0.39 kB | 0.78 kB / 0.39 kB |
-| `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.75 kB / 0.35 kB | 0.75 kB / 0.35 kB | 0.82 kB / 0.37 kB | 0.82 kB / 0.37 kB |
-| Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.50 kB / 0.21 kB | 0.50 kB / 0.21 kB | 0.50 kB / 0.21 kB | 0.50 kB / 0.21 kB |
-| Core shared symbols (CJS, `dist/adapter-internal.js`) | 1.10 kB / 0.27 kB | 1.10 kB / 0.27 kB | 1.10 kB / 0.27 kB | 1.10 kB / 0.27 kB |
-| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 154.57 kB / 28.03 kB | 160.31 kB / 30.64 kB | 161.00 kB / 30.67 kB | 162.76 kB / 31.17 kB |
-| `@welltaut/react` (ESM, `dist/index.mjs`) | 36.00 kB / 11.18 kB | 41.48 kB / 12.66 kB | 42.45 kB / 12.80 kB | 42.65 kB / 12.91 kB |
+Beta.1 sums the Core and Angular runtime ESM chunks after compressing each
+file separately. Shared symbols and schema transform files are excluded from
+those totals. See [consumer bundle checks](#consumer-bundle-checks) for the
+size of individual imports after tree shaking.
+
+| Package Entrypoint | Alpha.1 Min / Gz | Prior Alpha.2 Min / Gz | Final Alpha.2 Min / Gz | Alpha.3 Min / Gz | Beta.1 Raw / Gz |
+| --- | --- | --- | --- | --- | --- |
+| `@welltaut/core` (ESM, `dist/index.mjs`) | 311.26 kB / 84.69 kB | 320.42 kB / 86.63 kB | 327.05 kB / 87.70 kB | 336.46 kB / 89.94 kB | 339.67 kB / 94.54 kB |
+| `@welltaut/core` (CJS, `dist/index.js`) | 311.42 kB / 84.95 kB | 320.58 kB / 87.02 kB | 327.21 kB / 88.13 kB | 336.62 kB / 90.33 kB | 337.07 kB / 90.46 kB |
+| `@welltaut/json-schema` (ESM, `dist/index.mjs`) | 23.38 kB / 8.51 kB | 23.38 kB / 8.51 kB | 23.38 kB / 8.51 kB | 23.38 kB / 8.51 kB | 23.38 kB / 8.51 kB |
+| `@welltaut/json-schema` (CJS, `dist/index.js`) | 24.08 kB / 8.58 kB | 24.08 kB / 8.58 kB | 24.08 kB / 8.58 kB | 24.08 kB / 8.58 kB | 24.08 kB / 8.58 kB |
+| `@welltaut/core/adapter` (ESM, `dist/adapter.mjs`) | 0.71 kB / 0.37 kB | 0.71 kB / 0.37 kB | 0.78 kB / 0.39 kB | 0.78 kB / 0.39 kB | 0.78 kB / 0.39 kB |
+| `@welltaut/core/adapter` (CJS, `dist/adapter.js`) | 0.75 kB / 0.35 kB | 0.75 kB / 0.35 kB | 0.82 kB / 0.37 kB | 0.82 kB / 0.37 kB | 0.82 kB / 0.37 kB |
+| Core shared symbols (ESM, `dist/adapter-internal.mjs`) | 0.50 kB / 0.21 kB | 0.50 kB / 0.21 kB | 0.50 kB / 0.21 kB | 0.50 kB / 0.21 kB | 0.50 kB / 0.21 kB |
+| Core shared symbols (CJS, `dist/adapter-internal.js`) | 1.10 kB / 0.27 kB | 1.10 kB / 0.27 kB | 1.10 kB / 0.27 kB | 1.10 kB / 0.27 kB | 1.10 kB / 0.27 kB |
+| `@welltaut/angular/runtime` (ESM, `dist/runtime.mjs`) | 154.57 kB / 28.03 kB | 160.31 kB / 30.64 kB | 161.00 kB / 30.67 kB | 162.76 kB / 31.17 kB | 165.45 kB / 32.94 kB |
+| `@welltaut/react` (ESM, `dist/index.mjs`) | 36.00 kB / 11.18 kB | 41.48 kB / 12.66 kB | 42.45 kB / 12.80 kB | 42.65 kB / 12.91 kB | 42.66 kB / 12.93 kB |
 
 From final alpha.2 to alpha.3, the gzipped ESM bundles grew by 2.24 kB for
 Core, 0.50 kB for Angular runtime and 0.11 kB for React. JSON Schema, the
@@ -365,71 +370,71 @@ production build.
 
 | Scale | Samples (n) | Compile | Single Edit p50 | Single Edit p95 | Single Edit p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1,000 fields | 200 | 11.330 ms | 9.33 us | 0.017 ms | 0.032 ms | 1 | 4.23 MB |
-| 10,000 fields | 200 | 61.382 ms | 8.88 us | 0.012 ms | 0.016 ms | 1 | 11.83 MB |
-| 50,000 fields | 100 | 238.453 ms | 8.96 us | 0.013 ms | 0.016 ms | 1 | 75.47 MB |
+| 1,000 fields | 200 | 11.308 ms | 9.00 us | 0.016 ms | 0.025 ms | 1 | 4.24 MB |
+| 10,000 fields | 200 | 62.681 ms | 9.54 us | 0.013 ms | 0.022 ms | 1 | 11.83 MB |
+| 50,000 fields | 100 | 268.635 ms | 9.75 us | 0.013 ms | 0.014 ms | 1 | 117.29 MB |
 
 ## 2. Deep Dependency Chain
 
 | Depth | Samples (n) | Compile | Cascade p50 | Cascade p95 | Cascade p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 100 levels | 100 | 1.257 ms | 0.128 ms | 0.155 ms | 0.169 ms | 100 | 1.34 MB |
-| 1,000 levels | 100 | 7.723 ms | 0.775 ms | 1.102 ms | 1.201 ms | 1000 | 11.45 MB |
-| 5,000 levels | 50 | 36.410 ms | 5.998 ms | 6.932 ms | 7.231 ms | 5000 | 55.18 MB |
+| 100 levels | 100 | 1.226 ms | 0.129 ms | 0.157 ms | 0.186 ms | 100 | 1.32 MB |
+| 1,000 levels | 100 | 8.765 ms | 0.863 ms | 1.394 ms | 2.072 ms | 1000 | 11.44 MB |
+| 5,000 levels | 50 | 42.842 ms | 5.559 ms | 6.589 ms | 7.508 ms | 5000 | 55.21 MB |
 
 ## 3. Collections (`SUM(items[*].lineTotal)`)
 
 | Rows | Operation | Samples (n) | p50 | p95 | p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 100 | Single row edit | 100 | 0.028 ms | 0.036 ms | 0.040 ms | 2 | 4.74 MB |
-| 100 | `appendItem` | 100 | 0.072 ms | 0.125 ms | 0.161 ms | 2 | n/a |
-| 100 | `removeItemByKey` | 100 | 0.058 ms | 0.117 ms | 0.189 ms | 1 | n/a |
-| 1,000 | Single row edit | 100 | 0.144 ms | 0.181 ms | 0.243 ms | 2 | 41.69 MB |
-| 1,000 | `appendItem` | 100 | 0.193 ms | 0.240 ms | 0.280 ms | 2 | n/a |
-| 1,000 | `removeItemByKey` | 100 | 0.168 ms | 0.186 ms | 0.223 ms | 1 | n/a |
-| 10,000 | Single row edit | 50 | 1.132 ms | 1.262 ms | 3.166 ms | 2 | 85.06 MB |
-| 10,000 | `appendItem` | 50 | 1.501 ms | 2.289 ms | 2.898 ms | 2 | n/a |
-| 10,000 | `removeItemByKey` | 50 | 1.254 ms | 1.337 ms | 1.441 ms | 1 | n/a |
+| 100 | Single row edit | 100 | 0.026 ms | 0.034 ms | 0.035 ms | 2 | 4.74 MB |
+| 100 | `appendItem` | 100 | 0.064 ms | 0.090 ms | 0.093 ms | 2 | n/a |
+| 100 | `removeItemByKey` | 100 | 0.052 ms | 0.070 ms | 0.079 ms | 1 | n/a |
+| 1,000 | Single row edit | 100 | 0.132 ms | 0.161 ms | 0.178 ms | 2 | 42.12 MB |
+| 1,000 | `appendItem` | 100 | 0.180 ms | 0.208 ms | 0.243 ms | 2 | n/a |
+| 1,000 | `removeItemByKey` | 100 | 0.153 ms | 0.169 ms | 0.196 ms | 1 | n/a |
+| 10,000 | Single row edit | 50 | 1.211 ms | 1.354 ms | 3.293 ms | 2 | 85.14 MB |
+| 10,000 | `appendItem` | 50 | 1.489 ms | 1.611 ms | 3.050 ms | 2 | n/a |
+| 10,000 | `removeItemByKey` | 50 | 1.266 ms | 1.483 ms | 2.345 ms | 1 | n/a |
 
 ## 4. Nested Collections with Aggregates and `$parent` Scope (20 Groups x 50 Items = 1,000 Rows)
 
 | Operation | Samples (n) | p50 | p95 | p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- |
-| Leaf row edit | 100 | 0.146 ms | 0.171 ms | 0.184 ms | 2 | 21.37 MB |
-| Parent rate edit (50 child rows + aggregate) | 100 | 0.251 ms | 0.305 ms | 0.345 ms | 51 | n/a |
+| Leaf row edit | 100 | 0.144 ms | 0.173 ms | 0.179 ms | 2 | 21.43 MB |
+| Parent rate edit (50 child rows + aggregate) | 100 | 0.249 ms | 0.285 ms | 0.314 ms | 51 | n/a |
 
 ## 5. Batch Updates vs Individual Dispatches
 
 | Commands | Samples (n) | Individual p50 | Individual p95 | Individual p99 | Batch p50 | Batch p95 | Batch p99 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | 100 | 0.037 ms | 0.061 ms | 0.083 ms | 0.023 ms | 0.030 ms | 0.046 ms |
-| 100 | 100 | 0.242 ms | 0.285 ms | 0.291 ms | 0.140 ms | 0.175 ms | 0.195 ms |
-| 1,000 | 50 | 2.316 ms | 2.747 ms | 3.033 ms | 1.513 ms | 1.773 ms | 1.830 ms |
+| 10 | 100 | 0.037 ms | 0.063 ms | 0.088 ms | 0.024 ms | 0.033 ms | 0.063 ms |
+| 100 | 100 | 0.241 ms | 0.293 ms | 0.556 ms | 0.136 ms | 0.166 ms | 0.178 ms |
+| 1,000 | 50 | 2.179 ms | 2.487 ms | 2.847 ms | 1.354 ms | 1.748 ms | 1.969 ms |
 
 ## 6. `EngineHistory` Checkpoints (100-Field Engine)
 
 | Checkpoints | Operation | Samples (n) | p50 | p95 | p99 | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100 | Record | 100 | 4.67 us | 8.71 us | 0.049 ms | 0.83 MB |
-| 100 | Undo | 100 | 0.144 ms | 0.212 ms | 0.285 ms | n/a |
-| 1,000 | Record | 1000 | 3.04 us | 4.67 us | 0.011 ms | 7.88 MB |
-| 1,000 | Undo | 100 | 0.225 ms | 0.318 ms | 0.376 ms | n/a |
+| 100 | Record | 100 | 3.75 us | 5.37 us | 0.013 ms | 0.83 MB |
+| 100 | Undo | 100 | 0.133 ms | 0.188 ms | 0.269 ms | n/a |
+| 1,000 | Record | 1000 | 3.08 us | 5.04 us | 0.013 ms | 7.86 MB |
+| 1,000 | Undo | 100 | 0.210 ms | 0.258 ms | 0.333 ms | n/a |
 
 ## 7. Decimal Collection Edits (10,000 rows)
 
 | Checkpoint mode | Samples (n) | p50 | p95 | p99 |
 | --- | --- | --- | --- | --- |
-| No history | 50 | 2.584 ms | 4.060 ms | 5.784 ms |
-| Automatic checkpoints | 50 | 2.387 ms | 3.422 ms | 4.871 ms |
+| No history | 50 | 2.469 ms | 3.027 ms | 4.879 ms |
+| Automatic checkpoints | 50 | 2.523 ms | 3.675 ms | 4.905 ms |
 
 ## 8. Incremental Visibility and Transactional `preview()`
 
 | Visibility Rules | Operation | Samples (n) | p50 | p95 | p99 | Visibility Flips | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1,000 | Single toggle `dispatch` | 100 | 6.62 us | 0.010 ms | 0.015 ms | 1 | 17.28 MB |
-| 1,000 | Single toggle `preview` | 100 | 7.58 us | 8.33 us | 0.013 ms | 1 | n/a |
-| 10,000 | Single toggle `dispatch` | 100 | 7.21 us | 0.012 ms | 0.013 ms | 1 | 40.62 MB |
-| 10,000 | Single toggle `preview` | 100 | 8.25 us | 0.011 ms | 0.014 ms | 1 | n/a |
+| 1,000 | Single toggle `dispatch` | 100 | 6.71 us | 8.75 us | 0.013 ms | 1 | 17.27 MB |
+| 1,000 | Single toggle `preview` | 100 | 7.42 us | 9.04 us | 0.014 ms | 1 | n/a |
+| 10,000 | Single toggle `dispatch` | 100 | 7.13 us | 0.010 ms | 0.014 ms | 1 | 41.62 MB |
+| 10,000 | Single toggle `preview` | 100 | 7.96 us | 9.67 us | 0.012 ms | 1 | n/a |
 
 ## 9. Bulk collection operations
 

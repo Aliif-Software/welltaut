@@ -7,27 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `@welltaut/core` and `welltaut` export `compareDecimal(left, right, options?)`
-  for exact ordering of decimal strings without creating an engine.
-- React's built-in fields support CSS variables for field and checkbox gaps,
-  bottom margin, input padding and corner radius. Existing defaults are unchanged.
-
-### Fixed
-
-- Async checks queued in a batch no longer run for superseded values, hidden
-  fields, removed rows or replacement rows that reuse an index.
-- React and Angular discard pending focus from a previous compilation and
-  preserve requests made by callbacks for the new compilation.
-
-### Documentation
-
-- Clarified plugin reads on repeated writes, Decimal comparisons, required
-  rules with content checks, hidden resets and accessible field labels.
-
 ## Releases
 
+- [0.3.0-beta.1](docs/changelog/0.3.0-beta.1.md) (2026-12-20). Exact decimal comparison, React field spacing, batch validation and focus fixes, and smaller ESM imports.
 - [0.3.0-alpha.3](docs/changelog/0.3.0-alpha.3.md) (2026-12-20). Committed exports during batches, validation rollback, reliable history migration and replay, shared focus handling and compatible Core dependency ranges.
 - [0.3.0-alpha.2](docs/changelog/0.3.0-alpha.2.md) (2026-12-19). Headless Angular `<wt-collection>`, bounded evaluation `causePaths`, linear nested savepoints, committed-only `lookupAdapterField`, owner-scoped validation-to-focus contract in React and Angular, and demo/playground migrations.
 - [0.3.0-alpha.1](docs/changelog/0.3.0-alpha.1.md) (2026-12-18). Transactional row ordering, V2 snapshots, structured data, bounded `MATCH`, scoped and staged validation, `@welltaut/json-schema`, unified adapter snapshots and field-specific metadata notifications.
