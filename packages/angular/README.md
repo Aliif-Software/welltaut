@@ -26,7 +26,8 @@ Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Softw
 
 Provide `provideWtForm()` on the host component that declares `<wt-form>`:
 
-- **Automatic full-tree rendering:** `<wt-form [schema]="schema" />` renders every root field, nested `object` group, dynamic `collection` table, and `computed` field via `<wt-node>`.
+- **Automatic full-tree rendering:** `<wt-form [schema]="schema" />` renders every root field, nested `object` group, headless `collection` list via `<wt-collection>`, and `computed` field via `<wt-node>`.
+- **Committed row descriptors:** `WtEngineService.collectionRows(path, order?)` returns a committed signal of frozen row descriptors (`{ key, index, position, path }`), defaulting to `'numeric'` order.
 - **Custom layout projection:** project `<wt-node path="..." />`, `<wt-field fieldName="..." />`, or headless `<wt-collection collectionPath="...">` with `<ng-template wtCollectionTemplate ...>` inside `<wt-form [schema]="schema">...</wt-form>`. The `[field]` input on `<wt-node>` and `<wt-field>` is optional and resolves from the schema automatically when omitted.
 - **Per-form DI scoping:** `WtEngineService`, `WtFormService`, and `WtHistoryService` are form-scoped rather than root singletons, so multiple `<wt-form>` components render independently on the same page.
 

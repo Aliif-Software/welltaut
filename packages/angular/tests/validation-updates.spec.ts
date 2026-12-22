@@ -1,8 +1,11 @@
 import '@angular/compiler';
-import { AsyncValidationService } from '@welltaut/core';
+import { runInInjectionContext, signal } from '@angular/core';
+import { AsyncValidationService, CommandType } from '@welltaut/core';
 import { describe, expect, it, vi } from 'vitest';
 
+import { WtFormComponent } from '../src/components';
 import { WtFieldType } from '../src/constants';
+import { bindInput } from './helpers/bind-input';
 import { createFormScope } from './helpers/form-scope';
 
 describe('validation updates', () => {
@@ -169,6 +172,43 @@ describe('validation updates', () => {
     expect(scope.formService.valid()).toBe(true);
     sub.unsubscribe();
     checks.destroy();
+    scope.destroy();
+  });
+
+  it('keeps observing async validation status after an identical PatchMetadata write', async () => {
+    const scope = createFormScope();
+    const formComp = runInInjectionContext(scope.injector, () => new WtFormComponent());
+    bindInput(
+      formComp,
+      'schema',
+      signal({
+        version: '1',
+        fields: { code: { type: WtFieldType.Text, value: 'A' } },
+      }),
+    );
+    formComp.ngOnInit();
+    const statuses: string[] = [];
+    formComp.statusChange.subscribe((status) => statuses.push(status));
+
+    scope.engineService.getEngine()?.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'code',
+      payload: { value: 'A' },
+    });
+
+    const validation = scope.engineService.getValidation();
+    if (!validation) throw new Error('Expected validation');
+    const checks = new AsyncValidationService(validation, { debounceMs: 0 });
+    checks.registerAsyncValidator('code', async ({ path }) => ({
+      path,
+      valid: false,
+      message: 'Taken',
+    }));
+    await checks.validateAsync('code', 'A');
+    expect(statuses.at(-1)).toBe('INVALID');
+
+    checks.destroy();
+    formComp.ngOnDestroy();
     scope.destroy();
   });
 });

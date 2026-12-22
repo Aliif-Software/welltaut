@@ -370,63 +370,80 @@ export class DependencyGraph implements IDependencyGraph {
       return false;
     };
 
-    const strongconnect = (node: string): void => {
-      index.set(node, currentIndex);
-      lowlink.set(node, currentIndex);
-      currentIndex += 1;
-      stack.push(node);
-      onStack.add(node);
-
-      const visitDep = (dep: string): void => {
-        if (!index.has(dep)) {
-          strongconnect(dep);
-          const nodeLow = lowlink.get(node);
-          const depLow = lowlink.get(dep);
-          if (nodeLow !== undefined && depLow !== undefined && depLow < nodeLow) {
-            lowlink.set(node, depLow);
-          }
-        } else if (onStack.has(dep)) {
-          const nodeLow = lowlink.get(node);
-          const depIdx = index.get(dep);
-          if (nodeLow !== undefined && depIdx !== undefined && depIdx < nodeLow) {
-            lowlink.set(node, depIdx);
-          }
-        }
-      };
-
+    const collectDeps = (node: string): string[] => {
+      const result: string[] = [];
       const deps = this.staticEdges.get(node);
       if (deps) {
-        for (const dep of deps) {
-          visitDep(dep);
-        }
+        for (const dep of deps) result.push(dep);
       }
-
       const dynamicBuckets = this.dynamicEdges.get(node);
       if (dynamicBuckets) {
         for (const concretePaths of dynamicBuckets.values()) {
-          for (const dep of concretePaths) {
-            visitDep(dep);
-          }
+          for (const dep of concretePaths) result.push(dep);
         }
       }
+      return result;
+    };
 
-      if (lowlink.get(node) === index.get(node)) {
-        const scc: string[] = [];
-        while (stack.length > 0) {
-          const popped = stack.pop();
-          if (popped === undefined) break;
-          onStack.delete(popped);
-          scc.push(popped);
-          if (popped === node) break;
+    const strongconnect = (startNode: string): void => {
+      const frames: { readonly node: string; readonly deps: readonly string[]; index: number }[] = [];
+      const pushNode = (node: string): void => {
+        index.set(node, currentIndex);
+        lowlink.set(node, currentIndex);
+        currentIndex += 1;
+        stack.push(node);
+        onStack.add(node);
+        frames.push({ node, deps: collectDeps(node), index: 0 });
+      };
+
+      pushNode(startNode);
+      while (frames.length > 0) {
+        const frame = frames[frames.length - 1];
+        if (!frame) break;
+        if (frame.index < frame.deps.length) {
+          const dep = frame.deps[frame.index++];
+          if (dep === undefined) continue;
+          if (!index.has(dep)) {
+            pushNode(dep);
+          } else if (onStack.has(dep)) {
+            const nodeLow = lowlink.get(frame.node);
+            const depIdx = index.get(dep);
+            if (nodeLow !== undefined && depIdx !== undefined && depIdx < nodeLow) {
+              lowlink.set(frame.node, depIdx);
+            }
+          }
+          continue;
         }
 
-        // Detect cycles: SCC with > 1 node, or self-reference
-        if (scc.length > 1) {
-          cycles.push(scc);
-        } else if (scc.length === 1) {
-          const singleNode = scc[0];
-          if (singleNode !== undefined && hasSelfEdge(singleNode)) {
+        frames.pop();
+        const node = frame.node;
+        const parent = frames[frames.length - 1];
+        if (parent) {
+          const parentLow = lowlink.get(parent.node);
+          const childLow = lowlink.get(node);
+          if (parentLow !== undefined && childLow !== undefined && childLow < parentLow) {
+            lowlink.set(parent.node, childLow);
+          }
+        }
+
+        if (lowlink.get(node) === index.get(node)) {
+          const scc: string[] = [];
+          while (stack.length > 0) {
+            const popped = stack.pop();
+            if (popped === undefined) break;
+            onStack.delete(popped);
+            scc.push(popped);
+            if (popped === node) break;
+          }
+
+          // Detect cycles: SCC with > 1 node, or self-reference
+          if (scc.length > 1) {
             cycles.push(scc);
+          } else if (scc.length === 1) {
+            const singleNode = scc[0];
+            if (singleNode !== undefined && hasSelfEdge(singleNode)) {
+              cycles.push(scc);
+            }
           }
         }
       }

@@ -284,4 +284,55 @@ describe('form submission', () => {
       }),
     );
   });
+
+  it('releases the submit lock on recompile and ignores the stale submit completion', async () => {
+    const schemaV1: AuthoringSchema = { version: '1', fields: { name: { type: 'text', value: 'Ada' } } };
+    const schemaV2: AuthoringSchema = { version: '2', fields: { name: { type: 'text', value: 'Grace' } } };
+    const onValidSubmit = vi.fn();
+    let finishFirst = () => {};
+    let finishSecond = () => {};
+    const first = new Promise<readonly []>((resolve) => {
+      finishFirst = () => resolve([]);
+    });
+    const second = new Promise<readonly []>((resolve) => {
+      finishSecond = () => resolve([]);
+    });
+    let call = 0;
+    const captured: { wt: UseWtEngineResult | null } = { wt: null };
+    render(
+      <WtForm schema={schemaV1} onValidSubmit={onValidSubmit}>
+        {(wt) => {
+          captured.wt = wt;
+          return <button type="submit">Submit invoice</button>;
+        }}
+      </WtForm>,
+    );
+    captured.wt?.validation.setAsyncValidationSource({
+      waitForPending: () => (++call === 1 ? first : second),
+      getResolvedResults: () => [],
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Submit invoice' }));
+    });
+    await act(async () => {
+      captured.wt?.compile(schemaV2);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Submit invoice' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Submit invoice' }));
+      finishFirst();
+      await first;
+      await flushMicrotasks();
+    });
+    expect(onValidSubmit).not.toHaveBeenCalled();
+
+    await act(async () => {
+      finishSecond();
+      await second;
+      await flushMicrotasks();
+    });
+    expect(onValidSubmit).toHaveBeenCalledOnce();
+    expect(onValidSubmit.mock.calls[0]?.[0].getValue('name')).toBe('Grace');
+  });
 });

@@ -41,10 +41,18 @@ const ANGULAR_LIGHT_ENTRYPOINTS = [
 ];
 const VERSIONED_DOC_FILES = [
   { relPath: 'README.md', label: 'README.md' },
+  { relPath: 'API.md', label: 'API.md' },
   { relPath: 'ROADMAP.md', label: 'ROADMAP.md' },
   { relPath: 'SECURITY.md', label: 'SECURITY.md' },
   { relPath: 'CITATION.cff', label: 'CITATION.cff' },
   { relPath: 'docs/LIMITATIONS.md', label: 'docs/LIMITATIONS.md' },
+  { relPath: 'docs/MIGRATION-0.3.md', label: 'docs/MIGRATION-0.3.md', allowHistoricalPrereleases: true },
+  { relPath: 'llms.txt', label: 'llms.txt', allowHistoricalPrereleases: true },
+  { relPath: 'packages/core/README.md', label: 'packages/core/README.md' },
+  { relPath: 'packages/json-schema/README.md', label: 'packages/json-schema/README.md' },
+  { relPath: 'packages/angular/README.md', label: 'packages/angular/README.md' },
+  { relPath: 'packages/react/README.md', label: 'packages/react/README.md' },
+  { relPath: 'packages/welltaut/README.md', label: 'packages/welltaut/README.md' },
 ];
 const DEMO_VERSION_SOURCES = [
   { relPath: 'apps/shared/playground/constants.ts', label: 'apps/shared/playground/constants.ts' },
@@ -104,7 +112,7 @@ function formatBytesKb(bytes) {
 }
 
 function verifyDocumentVersions(targetVersion) {
-  for (const { relPath, label } of VERSIONED_DOC_FILES) {
+  for (const { relPath, label, allowHistoricalPrereleases } of VERSIONED_DOC_FILES) {
     const fullPath = path.join(root, relPath);
     if (!fs.existsSync(fullPath)) {
       errors.push(`Missing versioned document: ${label}`);
@@ -114,9 +122,11 @@ function verifyDocumentVersions(targetVersion) {
     if (!content.includes(targetVersion)) {
       errors.push(`${label}: expected version "${targetVersion}" to match package.json`);
     }
-    for (const match of content.matchAll(STALE_PRERELEASE_PATTERN)) {
-      if (match[0] !== targetVersion) {
-        errors.push(`${label}: contains stale "${match[0]}" version reference`);
+    if (!allowHistoricalPrereleases) {
+      for (const match of content.matchAll(STALE_PRERELEASE_PATTERN)) {
+        if (match[0] !== targetVersion) {
+          errors.push(`${label}: contains stale "${match[0]}" version reference`);
+        }
       }
     }
   }
@@ -256,7 +266,7 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
         errors.push(`${pkgName}: packed tarball is missing "${requiredEntry}"`);
       }
     }
-    const declarationMaps = packedEntries.filter((entry) => entry.endsWith('.d.ts.map'));
+    const declarationMaps = packedEntries.filter((entry) => /\.d\.[cm]?ts\.map$/.test(entry));
     if (declarationMaps.length > 0) {
       errors.push(
         `${pkgName}: packed tarball shipped broken declaration map(s) referencing excluded src files: ${declarationMaps.slice(0, 3).join(', ')}`,

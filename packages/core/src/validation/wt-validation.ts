@@ -136,7 +136,7 @@ export class WtValidation {
       ...this.rules.schemaObserver(),
       beginNestedTransaction: () => this.batch.beginNested(),
       onRollback: () => {
-        this.batch.discard();
+        this.batch.rollbackOuter();
         const previous = this.batch.validatorsBeforeBatch;
         this.batch.validatorsBeforeBatch = undefined;
         const changed = !!previous && this.validatorResultsChanged(previous);

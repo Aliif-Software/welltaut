@@ -1,5 +1,6 @@
 import { AstNodeType, ErrorCode } from '../constants';
 import { isBuiltinEvaluator } from '../core/builtins';
+import { isValidEngineValue } from '../core/field-guards';
 import {
   ArityKind,
   FunctionMode,
@@ -74,6 +75,46 @@ function checkRuntimeArray(items: readonly RuntimeValue[]): ArrayCheckResult {
     }
   }
   return copy === null ? { kind: 'clean' } : { kind: 'normalized', value: copy };
+}
+
+function normalizeCustomReturnValue(value: unknown): EvalResult<EngineValue> {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+    return { ok: true, value };
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      return {
+        ok: false,
+        error: { code: ErrorCode.EvalNumericOverflow, message: 'Expression produced a non-finite number' },
+      };
+    }
+    return { ok: true, value: Object.is(value, -0) ? 0 : value };
+  }
+  if (Array.isArray(value)) {
+    let hasNonFinite = false;
+    const valid = isValidEngineValue(value, undefined, (items) => {
+      for (let i = 0; i < items.length; i += 1) {
+        if (Object.hasOwn(items, i) && typeof items[i] === 'number' && !Number.isFinite(items[i])) {
+          hasNonFinite = true;
+          return false;
+        }
+      }
+      return true;
+    });
+    if (!valid) {
+      return {
+        ok: false,
+        error: hasNonFinite
+          ? { code: ErrorCode.EvalNumericOverflow, message: 'Expression produced a non-finite number' }
+          : { code: ErrorCode.EvalTypeMismatch, message: 'Custom function returned an unsupported value' },
+      };
+    }
+    return { ok: true, value: cloneValue(value) as EngineValue };
+  }
+  return {
+    ok: false,
+    error: { code: ErrorCode.EvalTypeMismatch, message: 'Custom function returned an unsupported value' },
+  };
 }
 
 export class Evaluator implements IEvaluator {
@@ -460,9 +501,9 @@ export class Evaluator implements IEvaluator {
       result = match ? matchPattern(args[0], args[1], patternCaches.get(this)) : func.evaluate(args, this.runtime);
     }
 
-    // Initial compilation writes results directly. Normalize and detach callback-owned arrays here.
-    if (!builtin && result.ok && Array.isArray(result.value)) {
-      return { ok: true, value: cloneValue(result.value) };
+    // Initial compilation writes results directly. Validate and detach callback return values here.
+    if (!builtin && result.ok) {
+      return normalizeCustomReturnValue(result.value);
     }
     if (
       this.decimal &&

@@ -46,7 +46,7 @@ export interface IWtEngine extends IExecutionEngine {
   getSchemaVersion(): string | undefined;
   registerPlugin(plugin: WtPlugin): void;
   updateRuntimeCallbacks(
-    options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError'>,
+    options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError' | 'logger'>,
   ): void;
   /** During commit notifications, queues the command and returns an empty ChangeSet. */
   dispatch(command: ActionCommand): ChangeSet;

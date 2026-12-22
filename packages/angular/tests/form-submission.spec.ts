@@ -162,4 +162,56 @@ describe('form submission', () => {
     formComp.ngOnDestroy();
     scope.destroy();
   });
+
+  it('releases the submit lock after recompile and ignores the stale submit completion', async () => {
+    const scope = createFormScope();
+    const disabledSig = signal(false);
+    const formComp = runInInjectionContext(scope.injector, () => new WtFormComponent());
+    bindInput(formComp, 'schema', signal({ version: '1', fields: { name: { type: WtFieldType.Text, value: 'Ada' } } }));
+    bindInput(formComp, 'disabled', disabledSig);
+    bindInput(formComp, 'readonly', signal(false));
+    formComp.ngOnInit();
+
+    const emitted: unknown[] = [];
+    formComp.submitted.subscribe((v) => emitted.push(v));
+
+    let finishFirst = () => {};
+    let finishSecond = () => {};
+    const first = new Promise<readonly []>((resolve) => {
+      finishFirst = () => resolve([]);
+    });
+    const second = new Promise<readonly []>((resolve) => {
+      finishSecond = () => resolve([]);
+    });
+    let call = 0;
+    scope.engineService.getValidation()?.setAsyncValidationSource({
+      waitForPending: () => (++call === 1 ? first : second),
+      getResolvedResults: () => [],
+    });
+
+    const p1 = formComp.onSubmit();
+    scope.engineService.compile({
+      version: '2',
+      fields: { name: { type: WtFieldType.Text, value: 'Grace' } },
+    });
+    const p2 = formComp.onSubmit();
+    finishFirst();
+    await p1;
+    // Duplicate submit on generation 2 must still be locked until second resolves
+    const p3 = formComp.onSubmit();
+    finishSecond();
+    await Promise.all([p2, p3]);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toEqual({ name: 'Grace' });
+
+    formComp.formServiceRef.bindHostInputs({ disabled: disabledSig });
+    const revalidateSpy = vi.spyOn(formComp.formServiceRef, 'revalidateDisabled');
+    disabledSig.set(true);
+    formComp.ngOnChanges();
+    expect(revalidateSpy).toHaveBeenCalledOnce();
+    expect(formComp.formServiceRef.isDisabled()).toBe(true);
+
+    formComp.ngOnDestroy();
+    scope.destroy();
+  });
 });

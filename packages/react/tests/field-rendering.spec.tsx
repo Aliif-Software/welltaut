@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { CommandType, ValidationRuleName, type AuthoringSchema } from '@welltaut/core';
+import { CommandType, ValidationRuleName, type AuthoringSchema, type WtValidation } from '@welltaut/core';
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // @vitest-environment jsdom
@@ -65,6 +66,32 @@ describe('field rendering', () => {
     fireEvent.blur(field);
     fireEvent.change(field, { target: { value: 'still-invalid' } });
     expect(screen.getByRole('alert').textContent).toBe('Invalid email');
+  });
+
+  it('gates programmatic drafts behind showErrorsOnTouchOnly until interaction', () => {
+    const schema: AuthoringSchema = {
+      version: '1',
+      fields: { amount: { type: 'number', value: 10 } },
+    };
+    const captured: { validation: WtValidation | null } = { validation: null };
+    render(
+      <WtForm schema={schema} onValidSubmit={vi.fn()}>
+        {(wt) => {
+          captured.validation = wt.validation;
+          return <WtField path="amount" label="Amount" showErrorsOnTouchOnly />;
+        }}
+      </WtForm>,
+    );
+    const input = screen.getByLabelText('Amount') as HTMLInputElement;
+    act(() => {
+      captured.validation?.setDraft('amount', { text: 'abc', message: 'Bad number' });
+    });
+    expect(input.value).toBe('abc');
+    expect(input.getAttribute('aria-invalid')).toBe('false');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.blur(input);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toBe('Bad number');
   });
 
   it('updates the required attribute when a valid field gains or loses a runtime rule', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { CommandOrigin, CommandType } from '../src/constants';
+import { CommandOrigin, CommandType, ErrorCode } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
 import { ArityKind, type ChangeSet, type WtSchema, HiddenValueBehavior, type ValueNode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
@@ -292,5 +292,55 @@ describe('incremental visibilityChanges and visibilityCache', () => {
     expect(evalSpy).toHaveBeenCalledTimes(1);
 
     engine.destroy();
+  });
+
+  it('converges 10-field hidden reset cascades and rejects 11-field cascades atomically', () => {
+    const buildChain = (count: number, startHidden: boolean): WtSchema => {
+      const schema: WtSchema = {
+        trigger: { value: startHidden ? 0 : 1 },
+      };
+      // Reverse declaration order so each pass resets at most one step of the cascade.
+      for (let i = count; i >= 1; i -= 1) {
+        const prev = i === 1 ? 'trigger' : `f${i - 1}`;
+        schema[`f${i}`] = {
+          value: 2,
+          visibility: {
+            rule: i === 1 ? `${prev} == 1` : `COALESCE(${prev}, 0) >= 2`,
+            onHide: HiddenValueBehavior.Reset,
+          },
+        };
+      }
+      return schema;
+    };
+
+    const runReverseReset = (engine: WtEngine, count: number) => {
+      engine.batch((send) => {
+        for (let i = count; i >= 1; i -= 1) {
+          send({ type: CommandType.SetValue, path: `f${i}`, payload: 3 });
+        }
+        send({ type: CommandType.SetValue, path: 'trigger', payload: 0 });
+      });
+    };
+
+    const engine10 = new WtEngine();
+    engine10.compile(buildChain(10, false));
+    runReverseReset(engine10, 10);
+    expect(engine10.isFieldVisible('f10')).toBe(false);
+    expect(engine10.getBlackboard().get('f10')).toEqual({ kind: 'value', value: null });
+    engine10.destroy();
+
+    const engine11 = new WtEngine();
+    engine11.compile(buildChain(11, false));
+    expect(() => runReverseReset(engine11, 11)).toThrow(
+      expect.objectContaining({ code: ErrorCode.MaxHiddenResetPassesExceeded }),
+    );
+    expect(engine11.isFieldVisible('f11')).toBe(true);
+    expect(engine11.getBlackboard().get('f11')).toEqual({ kind: 'value', value: 2 });
+
+    expect(() => engine11.compile(buildChain(11, true))).toThrow(
+      expect.objectContaining({ code: ErrorCode.MaxHiddenResetPassesExceeded }),
+    );
+    expect(engine11.getBlackboard().get('f11')).toEqual({ kind: 'value', value: 2 });
+    engine11.destroy();
   });
 });

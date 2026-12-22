@@ -19,6 +19,7 @@ import { WtControlBase } from './wt-control-base';
         [attr.data-wt-field]="fieldName()"
         [attr.data-wt-path]="fieldName()"
         [attr.aria-labelledby]="labelledBy()"
+        [attr.aria-required]="isRequired() ? 'true' : null"
         [attr.aria-invalid]="hasError()"
         [attr.aria-describedby]="describedBy()"
       >

@@ -22,6 +22,7 @@ import { WtControlBase } from './wt-control-base';
         [class]="inputClass"
         [class.wt-input-error]="hasError()"
         [attr.aria-invalid]="hasError()"
+        [attr.aria-required]="isRequired() ? 'true' : null"
         [attr.aria-describedby]="describedBy()"
       >
         @for (opt of resolvedOptions(); track encodeOptionValue(opt.value)) {

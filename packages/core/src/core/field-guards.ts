@@ -36,13 +36,50 @@ export function isValidEngineValue(
   if (Array.isArray(value) === false) return false;
   // Reusing the same array in separate branches is valid. Only reject ancestor references.
   const active = ancestors ?? new Set<readonly unknown[]>();
+  const added: (readonly unknown[])[] = [];
+  const valid = new WeakSet<readonly unknown[]>();
+  const cleanup = () => {
+    for (const entry of added) active.delete(entry);
+  };
   if (active.has(value) || (checkArray && !checkArray(value))) return false;
   active.add(value);
-  for (let i = 0; i < value.length; i++) {
-    if (Object.hasOwn(value, i) === false || isValidEngineValue(value[i], active, checkArray) === false) {
+  added.push(value);
+  const stack: { readonly array: readonly unknown[]; index: number }[] = [{ array: value, index: 0 }];
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    if (!top) break;
+    if (top.index >= top.array.length) {
+      active.delete(top.array);
+      valid.add(top.array);
+      stack.pop();
+      continue;
+    }
+    const i = top.index++;
+    if (Object.hasOwn(top.array, i) === false) {
+      cleanup();
       return false;
     }
+    const item: unknown = top.array[i];
+    if (item === null || typeof item === 'string' || typeof item === 'boolean') continue;
+    if (typeof item === 'number') {
+      if (!Number.isFinite(item)) {
+        cleanup();
+        return false;
+      }
+      continue;
+    }
+    if (Array.isArray(item) === false) {
+      cleanup();
+      return false;
+    }
+    if (valid.has(item)) continue;
+    if (active.has(item) || (checkArray && !checkArray(item))) {
+      cleanup();
+      return false;
+    }
+    active.add(item);
+    added.push(item);
+    stack.push({ array: item, index: 0 });
   }
-  active.delete(value);
   return true;
 }

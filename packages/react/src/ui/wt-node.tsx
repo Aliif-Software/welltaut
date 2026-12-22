@@ -46,14 +46,18 @@ export function WtNode({ path, engine: engineProp, labels }: WtNodeProps) {
             <button type="button" onClick={() => append()}>
               {nodeLabels.add}
             </button>
-            {rows.map((row) => (
+            {rows.map((row, index) => (
               <div key={row.key}>
                 {itemSchema && typeof itemSchema === 'object'
                   ? Object.keys(itemSchema.fields).map((key) => (
                       <WtNode key={key} {...engineProps} path={resolveFieldPath(row.key, key)} labels={nodeLabels} />
                     ))
                   : null}
-                <button type="button" onClick={() => removeByKey(row.key)}>
+                <button
+                  type="button"
+                  {...(labels ? {} : { 'aria-label': `${nodeLabels.remove} ${path} ${index + 1}` })}
+                  onClick={() => removeByKey(row.key)}
+                >
                   {nodeLabels.remove}
                 </button>
               </div>

@@ -1,3 +1,5 @@
+import { ErrorCode } from '../constants';
+import { WtProtocolError } from './errors';
 import { ValueNode, ChangeSet, EvalError, EngineValue, ReadonlyEngineValue } from './model';
 
 /** Observe a rejected continuation without awaiting or reading a foreign getter twice. */
@@ -47,7 +49,29 @@ export function emptyChangeSet(transactionId: string, timestamp: number): Change
 }
 
 export function snapshotValue(value: EngineValue): ReadonlyEngineValue {
-  return Array.isArray(value) ? Object.freeze(Array.from(value, snapshotValue)) : cloneValue(value);
+  if (!Array.isArray(value)) return cloneValue(value);
+  const rootCopy: unknown[] = [];
+  rootCopy.length = value.length;
+  const stack: { readonly source: readonly unknown[]; readonly target: unknown[] }[] = [
+    { source: value, target: rootCopy },
+  ];
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    if (!frame) break;
+    for (let i = 0; i < frame.source.length; i += 1) {
+      const item = frame.source[i];
+      if (Array.isArray(item)) {
+        const child: unknown[] = [];
+        child.length = item.length;
+        frame.target[i] = child;
+        stack.push({ source: item, target: child });
+      } else {
+        frame.target[i] = cloneLeafValue(item);
+      }
+    }
+    Object.freeze(frame.target);
+  }
+  return rootCopy as ReadonlyEngineValue;
 }
 
 export function freezeDetachedError(error: EvalError): Readonly<EvalError> {
@@ -100,22 +124,105 @@ export function cloneNode(node: ValueNode): ValueNode {
 }
 
 // Keep unvalidated JavaScript inputs detached without treating records or dates as EngineValue.
+interface CloneFrame {
+  readonly source: unknown[] | Record<string, unknown>;
+  readonly target: unknown[] | Record<string, unknown>;
+  readonly keys?: readonly string[];
+  index: number;
+}
+
+function createCloneContainer(value: unknown): unknown[] | Record<string, unknown> | undefined {
+  if (Array.isArray(value)) {
+    const copy: unknown[] = [];
+    copy.length = value.length;
+    return copy;
+  }
+  if (value !== null && typeof value === 'object' && !(value instanceof Date)) return {};
+  return undefined;
+}
+
+function cloneLeafValue(value: unknown): unknown {
+  if (value === 0) return 0;
+  if (value instanceof Date) return new Date(value.getTime());
+  return value;
+}
+
 export function cloneValue(value: EngineValue): EngineValue;
 export function cloneValue(value: unknown): unknown;
 export function cloneValue(value: unknown): unknown {
-  if (value === 0) return 0;
-  if (Array.isArray(value)) {
-    return value.map(cloneValue);
-  }
-  if (value instanceof Date) return new Date(value.getTime());
-  if (value !== null && typeof value === 'object') {
-    const copy: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      setOwnProperty(copy, key, cloneValue(entry));
+  const rootTarget = createCloneContainer(value);
+  if (rootTarget === undefined) return cloneLeafValue(value);
+  const rootSource = value as unknown[] | Record<string, unknown>;
+  const ancestors = new Set<object>([rootSource]);
+  const stack: CloneFrame[] = [
+    {
+      source: rootSource,
+      target: rootTarget,
+      ...(Array.isArray(rootSource) ? {} : { keys: Object.keys(rootSource) }),
+      index: 0,
+    },
+  ];
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (!frame) break;
+    if (Array.isArray(frame.source)) {
+      const target = frame.target as unknown[];
+      if (frame.index >= frame.source.length) {
+        ancestors.delete(frame.source);
+        stack.pop();
+        continue;
+      }
+      const i = frame.index++;
+      if (!Object.hasOwn(frame.source, i)) continue;
+      const entry = frame.source[i];
+      const childTarget = createCloneContainer(entry);
+      if (childTarget === undefined) {
+        target[i] = cloneLeafValue(entry);
+        continue;
+      }
+      const childSource = entry as unknown[] | Record<string, unknown>;
+      if (ancestors.has(childSource)) {
+        throw new WtProtocolError(ErrorCode.InvalidCommand, 'Cannot clone cyclic value');
+      }
+      target[i] = childTarget;
+      ancestors.add(childSource);
+      stack.push({
+        source: childSource,
+        target: childTarget,
+        ...(Array.isArray(childSource) ? {} : { keys: Object.keys(childSource) }),
+        index: 0,
+      });
+      continue;
     }
-    return copy;
+    const keys = frame.keys ?? [];
+    if (frame.index >= keys.length) {
+      ancestors.delete(frame.source);
+      stack.pop();
+      continue;
+    }
+    const key = keys[frame.index++];
+    if (key === undefined) continue;
+    const entry = frame.source[key];
+    const target = frame.target as Record<string, unknown>;
+    const childTarget = createCloneContainer(entry);
+    if (childTarget === undefined) {
+      setOwnProperty(target, key, cloneLeafValue(entry));
+      continue;
+    }
+    const childSource = entry as unknown[] | Record<string, unknown>;
+    if (ancestors.has(childSource)) {
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Cannot clone cyclic value');
+    }
+    setOwnProperty(target, key, childTarget);
+    ancestors.add(childSource);
+    stack.push({
+      source: childSource,
+      target: childTarget,
+      ...(Array.isArray(childSource) ? {} : { keys: Object.keys(childSource) }),
+      index: 0,
+    });
   }
-  return value;
+  return rootTarget;
 }
 
 export function valuesEqual(left: unknown, right: unknown): boolean {

@@ -6,29 +6,54 @@ import { WtProtocolError } from './errors';
 import { WtSchema, ActionCommand, ChangeSet, WtPlugin, WtPluginInput, ReadonlyEngineView, EngineLogger } from './model';
 
 function snapshotCommand(command: ActionCommand): ActionCommand {
+  if (!command || typeof command !== 'object') return command;
   const copies = new WeakMap<object, object>();
-  function copy(value: unknown): unknown {
-    if (value && typeof value === 'object') {
-      const cached = copies.get(value);
-      if (cached) return cached;
-      // structuredClone would turn invalid class instances into valid plain records.
-      const result: object = Array.isArray(value) ? [] : Object.create(Object.getPrototypeOf(value));
-      copies.set(value, result);
-      for (const key of Reflect.ownKeys(value)) {
-        const entry = Object.getOwnPropertyDescriptor(value, key);
-        if (entry === undefined) continue;
-        Object.defineProperty(result, key, {
-          value: copy(Reflect.get(value, key)),
-          enumerable: entry.enumerable === true,
-          configurable: entry.configurable === true,
-          writable: true,
-        });
-      }
-      return result;
+  const allocate = (source: object): object => {
+    const cached = copies.get(source);
+    if (cached) return cached;
+    // structuredClone would turn invalid class instances into valid plain records.
+    const result: object = Array.isArray(source) ? [] : Object.create(Object.getPrototypeOf(source));
+    copies.set(source, result);
+    return result;
+  };
+  const rootTarget = allocate(command);
+  const stack: {
+    readonly source: object;
+    readonly target: object;
+    readonly keys: (string | symbol)[];
+    index: number;
+  }[] = [{ source: command, target: rootTarget, keys: Reflect.ownKeys(command), index: 0 }];
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (!frame) break;
+    if (frame.index >= frame.keys.length) {
+      stack.pop();
+      continue;
     }
-    return value;
+    const key = frame.keys[frame.index++];
+    if (key === undefined) continue;
+    const entry = Object.getOwnPropertyDescriptor(frame.source, key);
+    if (entry === undefined) continue;
+    const raw: unknown = Reflect.get(frame.source, key);
+    let copied: unknown = raw;
+    if (raw && typeof raw === 'object') {
+      const existing = copies.get(raw);
+      if (existing) {
+        copied = existing;
+      } else {
+        const nextTarget = allocate(raw);
+        copied = nextTarget;
+        stack.push({ source: raw, target: nextTarget, keys: Reflect.ownKeys(raw), index: 0 });
+      }
+    }
+    Object.defineProperty(frame.target, key, {
+      value: copied,
+      enumerable: entry.enumerable === true,
+      configurable: entry.configurable === true,
+      writable: true,
+    });
   }
-  return copy(command) as ActionCommand;
+  return rootTarget as ActionCommand;
 }
 
 export class EngineEvents {

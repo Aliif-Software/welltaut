@@ -272,7 +272,7 @@ implementation files can change independently of these contracts.
 
 - `@welltaut/core`, `@welltaut/json-schema`, `@welltaut/angular` and `@welltaut/react` provide dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
 - `welltaut` provides matching ESM (`index.mjs`) and CommonJS (`index.js`) entrypoints at its package root.
-- `@welltaut/core` and `welltaut` declare `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports. `@welltaut/angular` and `@welltaut/react` omit `"type"` and expose explicit `.mjs` and `.js` entrypoints through their `exports` maps.
+- `@welltaut/core` and `welltaut` declare `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports. `@welltaut/json-schema`, `@welltaut/angular` and `@welltaut/react` omit `"type"` and expose explicit `.mjs` and `.js` entrypoints through their `exports` maps.
 - After building, `pnpm run verify:pack` checks all five tarballs with `publint` and
   `attw` in strict mode. An isolated TypeScript consumer emits declarations with
   bundler and NodeNext resolution and runs ESM and CommonJS smoke tests.

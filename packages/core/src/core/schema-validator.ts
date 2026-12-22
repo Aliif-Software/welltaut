@@ -38,7 +38,7 @@ import {
   type SchemaAnalysis,
   type SchemaDiagnostic,
 } from './schema-analyzer';
-import { cloneEvalError, cloneValue } from './transaction';
+import { cloneNode, cloneValue } from './transaction';
 import type { CompiledField } from './visibility-runtime';
 
 export { isPlainRecord } from './field-guards';
@@ -488,21 +488,21 @@ export function cloneCompiledField(compiled: CompiledField): CompiledField {
 }
 
 export function cloneValueNode(node: ValueNode): ValueNode {
-  if (node.kind === 'value') {
-    return {
-      kind: 'value',
-      value: Array.isArray(node.value) ? structuredClone(node.value) : node.value,
-    };
-  }
-  return { kind: 'error', error: cloneEvalError(node.error) };
+  return cloneNode(node);
 }
 
 function freezeEngineValue(value: ValueNode extends { value: infer V } ? V : unknown): unknown {
   if (!Array.isArray(value)) return value;
-  for (const item of value) {
-    freezeEngineValue(item);
+  const stack: unknown[][] = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) break;
+    Object.freeze(current);
+    for (const item of current) {
+      if (Array.isArray(item) && !Object.isFrozen(item)) stack.push(item);
+    }
   }
-  return Object.freeze(value);
+  return value;
 }
 
 function freezeClonedValueNode(node: ValueNode): ValueNode {

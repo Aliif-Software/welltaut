@@ -57,13 +57,27 @@ export class ValidationRules {
     private readonly engine: WtEngine,
     private readonly host: EngineInternalHost,
     private readonly batch: ValidationBatch,
-  ) {}
+  ) {
+    this.batch.setImpureRestorer((undo) => {
+      for (const [path, wasImpure] of undo) {
+        if (wasImpure && this.hasCustomValidator(path)) {
+          this.impureValidationPaths.add(path);
+          this.syncResultCache.delete(path);
+        }
+      }
+    });
+  }
+
+  private hasCustomValidator(path: string): boolean {
+    return this.validationRules.get(path)?.some(({ rule }) => this.customValidators.has(rule.trim())) === true;
+  }
 
   schemaObserver(): EngineLifecycleObserver {
     return {
       onFieldCompiled: (path, field) => {
         this.indexed.materialize(path);
         const hadRules = this.validationRules.has(path);
+        this.batch.recordImpure(path, this.impureValidationPaths.has(path));
         this.updateValidationRulesForPath(path, field, this.host.getReadonlySchema());
         const hasRules = this.validationRules.has(path);
         // Keep committed results until the frame is accepted. A rollback can
@@ -107,6 +121,7 @@ export class ValidationRules {
         this.relativeBindings.delete(path);
         this.validationRules.delete(path);
         this.unregisterValidationDependencies(path);
+        this.batch.recordImpure(path, this.impureValidationPaths.has(path));
         this.impureValidationPaths.delete(path);
         if (hadRules || this.fieldSliceCache.has(path)) this.batch.addPendingDirty(path);
         this.batch.deletePendingCandidate(path);
@@ -162,9 +177,20 @@ export class ValidationRules {
     if (!skipEvaluation) {
       this.syncResultCache.clear();
       this.fieldSliceCache.clear();
+      this.batch.clearImpureUndo();
     }
-    const previousImpure =
-      skipEvaluation && this.impureValidationPaths.size > 0 ? new Set(this.impureValidationPaths) : undefined;
+    let previousImpure: Set<string> | undefined;
+    if (skipEvaluation) {
+      previousImpure = this.impureValidationPaths.size > 0 ? new Set(this.impureValidationPaths) : undefined;
+      const impureUndo = this.batch.getImpureUndo();
+      if (impureUndo?.size) {
+        previousImpure ??= new Set();
+        for (const [path, wasImpure] of impureUndo) {
+          if (wasImpure) previousImpure.add(path);
+          else previousImpure.delete(path);
+        }
+      }
+    }
     this.impureValidationPaths.clear();
     if (!skipEvaluation) {
       this.batch.pendingDirtyPaths.clear();
@@ -368,6 +394,7 @@ export class ValidationRules {
   }
 
   refreshDirtyValidations(changeSet: ChangeSet, deferBulk = false): Set<string> {
+    this.batch.clearImpureUndo();
     const affected = new Set<string>(this.batch.pendingDirtyPaths);
     this.batch.pendingDirtyPaths.clear();
 

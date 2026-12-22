@@ -21,6 +21,18 @@ Upgrade all WellTaut packages together on the `rc` tag. Public imports,
 synchronous APIs and V2 snapshots are unchanged. See the
 [release candidate notes](./changelog/0.3.0-rc.1.md) for the pre-stable fixes.
 
+- **History depth validation.** `new EngineHistory(engine, { maxDepth })` now
+  rejects `NaN`, negative, non-integer, non-finite, and unsafe integer values
+  (`> Number.MAX_SAFE_INTEGER`) with `WT_INVALID_COMMAND`.
+- **Snapshot array validation.** V2 snapshot import rejects `Array` subclasses
+  in place of plain arrays.
+- **Hidden reset cascades.** Chains that fail to converge within
+  `maxHiddenResetPasses` (default 10) now throw `MAX_HIDDEN_RESET_PASSES_EXCEEDED`
+  instead of stopping with stale hidden values.
+- **React form context mocks.** Custom mocks of `WtFormContextValue` must supply
+  the focus registration methods (`requestFocus`, `cancelFocusRequest`,
+  `registerFocusTarget`, and `registerFieldMount`).
+
 ## Upgrading from beta.1
 
 Upgrade all WellTaut packages together. Public imports, synchronous APIs

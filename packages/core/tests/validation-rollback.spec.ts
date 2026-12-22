@@ -175,4 +175,71 @@ describe('rollback across validation owners', () => {
     expect(notifiedFields).toContain('a');
     engine.destroy();
   });
+
+  it.each(['outer', 'nested', 'nested-commit-outer-abort'] as const)(
+    'preserves impure custom-validator tracking when failed PatchMetadata targets the field itself (%s)',
+    (mode) => {
+      const engine = new WtEngine();
+      const validation = new WtValidation(engine);
+      validation.registerValidator('matchesX', (val, ctx) => {
+        const target = ctx.engine.getBlackboard().get('x');
+        return target?.kind === 'value' && val === target.value;
+      });
+      engine.compile({
+        x: { value: 1 },
+        a: { value: 1, validations: [{ rule: 'matchesX', message: 'Must match x' }] },
+      });
+      expect(validation.validateField('a').valid).toBe(true);
+
+      const notifiedFields: string[] = [];
+      const fieldsKey = Symbol.for('welltaut.adapter.fields.v1');
+      const stop = subscribeAdapter(
+        engine,
+        (event) => {
+          const affected = Reflect.get(event, fieldsKey) as readonly string[] | undefined;
+          if (affected) notifiedFields.push(...affected);
+        },
+        validation,
+      );
+
+      const patchSelf = {
+        type: CommandType.PatchMetadata,
+        path: 'a',
+        payload: { validations: [{ rule: 'matchesX', message: 'Updated message' }] },
+      };
+
+      if (mode === 'outer') {
+        expect(() =>
+          engine.batch((send) => {
+            send(patchSelf);
+            throw new Error('rollback outer');
+          }),
+        ).toThrow('rollback outer');
+      } else if (mode === 'nested') {
+        engine.batch(() => {
+          expect(() =>
+            engine.batch((inner) => {
+              inner(patchSelf);
+              throw new Error('rollback nested');
+            }),
+          ).toThrow('rollback nested');
+        });
+      } else {
+        expect(() =>
+          engine.batch(() => {
+            engine.batch((inner) => {
+              inner(patchSelf);
+            });
+            throw new Error('rollback outer after nested commit');
+          }),
+        ).toThrow('rollback outer after nested commit');
+      }
+
+      engine.dispatch({ type: CommandType.SetValue, path: 'x', payload: 99 });
+      stop();
+      expect(validation.validateField('a').valid).toBe(false);
+      expect(notifiedFields).toContain('a');
+      engine.destroy();
+    },
+  );
 });

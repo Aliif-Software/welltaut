@@ -1,6 +1,7 @@
 import { AstNodeType, SchemaLintCode } from '../constants';
 import { isBuiltinEvaluator } from '../core/builtins';
 import { resolveFieldPrecision } from '../core/engine-precision';
+import { isValidEngineValue } from '../core/field-guards';
 import { FunctionName, PrecisionMode, type WtField, type WtSchema, type IFunctionRegistryView } from '../core/model';
 import { ROW_WILDCARD, normalizeToWildcard, wildcardMatcher } from '../core/path';
 import { FunctionRegistry } from '../core/registry';
@@ -8,6 +9,7 @@ import { analyzeSchema } from '../core/schema-analyzer';
 import { extractCalledFunctions } from '../graph/dependency-graph';
 import type { ASTNode } from '../parser/ast';
 import { Parser } from '../parser/parser';
+import { parseNormalizedDecimal } from '../precision/decimal-lexeme';
 
 export type SchemaLintSeverity = 'error' | 'warning' | 'info';
 
@@ -30,10 +32,17 @@ export interface SchemaLintOptions {
   readonly allowUnresolvedDependencies?: boolean;
 }
 
+interface LintExpression {
+  readonly node: ASTNode;
+  readonly dependencies: readonly string[];
+  readonly label: string;
+}
+
 interface PrecisionField {
   readonly field: WtField;
   readonly rule?: ASTNode;
   readonly dependencies?: readonly string[];
+  readonly extraExpressions?: readonly LintExpression[];
 }
 
 /**
@@ -55,6 +64,14 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
   );
   const referenced = new Set<string>();
   const precisionFields = new Map<string, PrecisionField>();
+  const isDecimalInputField = (field: WtField): boolean =>
+    field.rule === undefined &&
+    field.collection === undefined &&
+    field.group !== true &&
+    (field.precision === PrecisionMode.Decimal ||
+      (field.precision === undefined &&
+        field.numericInput === true &&
+        options?.defaultPrecision === PrecisionMode.Decimal));
   for (const [path, { field, rule, visibility, validations }] of fields) {
     if (field.value !== undefined && field.rule !== undefined && !field.collection && field.group !== true) {
       issues.push({
@@ -63,8 +80,39 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
         path,
         message: `Field "${path}" defines both "value" and "rule". The rule overwrites the value at compile time.`,
       });
+    } else if (isDecimalInputField(field) && field.value !== undefined && isValidEngineValue(field.value)) {
+      if (field.value !== null) {
+        const message =
+          typeof field.value !== 'string'
+            ? 'Decimal inputs require a decimal string or null'
+            : (() => {
+                const parsed = parseNormalizedDecimal(field.value);
+                if (parsed === 'syntax') return 'Expected a decimal string';
+                if (parsed === 'overflow') return 'Decimal value exceeds configured precision or scale limits';
+                return undefined;
+              })();
+        if (message !== undefined) {
+          issues.push({ severity: 'error', code: SchemaLintCode.InvalidDefaultValue, path, message });
+        }
+      }
     }
-    precisionFields.set(path, rule ? { field, rule: rule.node, dependencies: rule.dependencies } : { field });
+    const extraExpressions: LintExpression[] = [];
+    if (visibility) {
+      extraExpressions.push({ node: visibility.node, dependencies: visibility.dependencies, label: 'Visibility rule' });
+    }
+    validations?.forEach((validation, index) => {
+      if (validation === undefined) return;
+      extraExpressions.push({
+        node: validation.node,
+        dependencies: validation.dependencies,
+        label: `Validation rule #${index + 1}`,
+      });
+    });
+    precisionFields.set(path, {
+      field,
+      ...(rule ? { rule: rule.node, dependencies: rule.dependencies } : {}),
+      ...(extraExpressions.length > 0 ? { extraExpressions } : {}),
+    });
     const inspect = (expression: typeof rule, label: string): void => {
       if (expression === undefined) return;
       lintImpureCalls(expression.node, path, label, registry, issues);
@@ -78,9 +126,20 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
     validations?.forEach((validation, index) => inspect(validation, `Validation rule #${index + 1}`));
   }
 
-  const decimalPaths = resolveDecimalLintPaths(precisionFields, options?.defaultPrecision);
-  for (const [path, { rule }] of precisionFields) {
-    if (rule) lintPrecisionRound(rule, path, decimalPaths.has(path), registry, issues);
+  const { decimalPaths, concreteColumns } = resolveDecimalLintPaths(precisionFields, options?.defaultPrecision);
+  for (const [path, { field, rule, extraExpressions }] of precisionFields) {
+    if (rule) lintPrecisionRound(rule, path, decimalPaths.has(path), registry, issues, 'Rule');
+    if (!extraExpressions) continue;
+    const fieldDecimal =
+      resolveFieldPrecision(field, options?.defaultPrecision) === PrecisionMode.Decimal || decimalPaths.has(path);
+    for (const expression of extraExpressions) {
+      const decimal =
+        fieldDecimal ||
+        expression.dependencies.some((dep) =>
+          resolveLintSources(dep, precisionFields, concreteColumns).some((source) => decimalPaths.has(source)),
+        );
+      lintPrecisionRound(expression.node, path, decimal, registry, issues, expression.label);
+    }
   }
 
   for (const [path, { field }] of fields) {
@@ -197,10 +256,23 @@ function hasImplicitDecimalDivision(node: ASTNode, registry: IFunctionRegistryVi
   }
 }
 
+function resolveLintSources(
+  dependency: string,
+  fields: ReadonlyMap<string, PrecisionField>,
+  concreteColumns: ReadonlyMap<string, readonly string[]>,
+): readonly string[] {
+  const wildcard = normalizeToWildcard(dependency);
+  const column = dependency.includes(ROW_WILDCARD) ? concreteColumns.get(wildcard) : undefined;
+  const matcher = column && wildcard !== dependency ? wildcardMatcher(dependency) : null;
+  const matches = matcher ? column?.filter(matcher) : column;
+  // A template may promote an aggregate as soon as its first matching row is added.
+  return matches?.length ? matches : [fields.has(dependency) ? dependency : wildcard];
+}
+
 function resolveDecimalLintPaths(
   fields: ReadonlyMap<string, PrecisionField>,
   defaultPrecision: PrecisionMode | undefined,
-): ReadonlySet<string> {
+): { readonly decimalPaths: ReadonlySet<string>; readonly concreteColumns: ReadonlyMap<string, readonly string[]> } {
   const concreteColumns = new Map<string, string[]>();
   const decimalPaths = new Set<string>();
   for (const [path, { field }] of fields) {
@@ -218,13 +290,7 @@ function resolveDecimalLintPaths(
   for (const [path, { field, dependencies }] of fields) {
     if (!dependencies || field.precision === PrecisionMode.Standard) continue;
     for (const dependency of dependencies) {
-      const wildcard = normalizeToWildcard(dependency);
-      const column = dependency.includes(ROW_WILDCARD) ? concreteColumns.get(wildcard) : undefined;
-      const matcher = column && wildcard !== dependency ? wildcardMatcher(dependency) : null;
-      const matches = matcher ? column?.filter(matcher) : column;
-      // A template may promote an aggregate as soon as its first matching row is added.
-      const sources = matches?.length ? matches : [fields.has(dependency) ? dependency : wildcard];
-      for (const source of sources) {
+      for (const source of resolveLintSources(dependency, fields, concreteColumns)) {
         const dependents = reverseDependencies.get(source) ?? new Set<string>();
         dependents.add(path);
         reverseDependencies.set(source, dependents);
@@ -236,7 +302,7 @@ function resolveDecimalLintPaths(
   for (const path of decimalPaths) {
     for (const dependent of reverseDependencies.get(path) ?? []) decimalPaths.add(dependent);
   }
-  return decimalPaths;
+  return { decimalPaths, concreteColumns };
 }
 
 function lintPrecisionRound(
@@ -245,6 +311,7 @@ function lintPrecisionRound(
   decimal: boolean,
   registry: IFunctionRegistryView,
   issues: SchemaLintIssue[],
+  expressionKind: string,
 ): void {
   if (decimal) {
     if (hasImplicitDecimalDivision(ast, registry)) {
@@ -252,7 +319,7 @@ function lintPrecisionRound(
         severity: 'warning',
         code: SchemaLintCode.UnroundedDecimalDivision,
         path,
-        message: `Rule at "${path}" uses a decimal operation that rounds at the configured division scale`,
+        message: `${expressionKind} at "${path}" uses a decimal operation that rounds at the configured division scale`,
       });
     }
     return;
@@ -265,7 +332,7 @@ function lintPrecisionRound(
       severity: 'warning',
       code: SchemaLintCode.NonDecimalRound,
       path,
-      message: `Rule at "${path}" calls "${FunctionName.Round}" without PrecisionMode.Decimal; set field.precision or EngineOptions.defaultPrecision to PrecisionMode.Decimal to avoid IEEE-754 drift`,
+      message: `${expressionKind} at "${path}" calls "${FunctionName.Round}" without PrecisionMode.Decimal; set field.precision or EngineOptions.defaultPrecision to PrecisionMode.Decimal to avoid IEEE-754 drift`,
     });
   }
 }

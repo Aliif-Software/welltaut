@@ -225,8 +225,9 @@ or HTTP request budget is implied.
   `onQueuedDispatchError(command, error)` or the logger, and the queue continues
   in order.
 - `afterTransaction` receives a read-only view and is skipped on no-op commits.
-- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
+- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `importStructuredData()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
 - `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or either preview method (default 256) with `WT_MAX_DERIVED_COMMANDS_EXCEEDED`.
+- `HiddenValueBehavior.Reset` cascades fail the transaction or compile with `MAX_HIDDEN_RESET_PASSES_EXCEEDED` if hidden non-null values remain after `maxHiddenResetPasses` (default 10).
 
 ## Observing committed changes
 

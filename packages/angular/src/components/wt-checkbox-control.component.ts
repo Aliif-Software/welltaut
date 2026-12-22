@@ -22,6 +22,7 @@ import { WtControlBase } from './wt-control-base';
           [wtFocusTarget]="fieldName()"
           class="wt-checkbox-input"
           [attr.aria-invalid]="hasError()"
+          [attr.aria-required]="isRequired() ? 'true' : null"
           [attr.aria-describedby]="describedBy()"
         />
         <span>

@@ -285,6 +285,10 @@ export class WtFormService implements OnDestroy {
     this.notifyModelSync();
   }
 
+  public revalidateDisabled(): void {
+    if (this.isDisabled()) this.focusController.revalidatePending();
+  }
+
   public isDisabled(): boolean {
     return this.disabledSignal() || (this.disabledSource()?.() ?? false);
   }

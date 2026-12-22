@@ -383,4 +383,41 @@ describe('@welltaut/react hooks & UI components', () => {
     expect(nextTrace).toHaveBeenCalledOnce();
     harness.unmount();
   });
+
+  it('guards uncached visibility and validations reads inside a transaction consistently', () => {
+    const schema = {
+      flag: { value: true },
+      note: {
+        value: 'hi',
+        visibility: { rule: 'flag', onHide: HiddenValueBehavior.Preserve },
+        validations: [{ rule: 'flag', message: 'Must be true' }],
+      },
+    };
+    const uncached = mountHook(() => useWtEngine(schema));
+    uncached.result.engine.batch((send) => {
+      send({ type: CommandType.SetValue, path: 'flag', payload: false });
+      expect(() => uncached.result.visibility).toThrow(
+        expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }),
+      );
+      expect(() => uncached.result.validations).toThrow(
+        expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }),
+      );
+    });
+    uncached.unmount();
+
+    const cached = mountHook(() => useWtEngine(schema));
+    expect(cached.result.visibility.note).toBe(true);
+    expect(cached.result.validations.find((r) => r.path === 'note')?.valid).toBe(true);
+    expect(() =>
+      cached.result.engine.batch((send) => {
+        send({ type: CommandType.SetValue, path: 'flag', payload: false });
+        expect(cached.result.visibility.note).toBe(true);
+        expect(cached.result.validations.find((r) => r.path === 'note')?.valid).toBe(true);
+        throw new Error('rollback');
+      }),
+    ).toThrow('rollback');
+    expect(cached.result.visibility.note).toBe(true);
+    expect(cached.result.validations.find((r) => r.path === 'note')?.valid).toBe(true);
+    cached.unmount();
+  });
 });

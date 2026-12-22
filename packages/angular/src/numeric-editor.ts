@@ -82,7 +82,7 @@ export function createWtNumericEditor(
         }
       }
       service.setDraft(fieldPath, undefined);
-      if (Object.is(parsed.value, slice().value)) buffer.set(raw);
+      buffer.set(Object.is(parsed.value, slice().value) ? raw : null);
     },
     blur(): void {
       buffer.set(null);

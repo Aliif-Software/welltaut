@@ -972,27 +972,28 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EVAL_NUMERIC_OVERFLOW` | Any evaluated node produces `NaN` or `Infinity`. |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH`. |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
-| `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
+| `MAX_HIDDEN_RESET_PASSES_EXCEEDED` | `HiddenValueBehavior.Reset` cascade fails to converge within `maxHiddenResetPasses` (default 10). |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `importStructuredData()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
+| `HISTORY_SCHEMA_VERSION_MISMATCH` | Migration after recompilation, `undo()`, or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
 | `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
 | `WT_RECOMPILE_INSIDE_BATCH` | `WtEngine.compile()` is called while a `batch()` transaction is open. |
 | `WT_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
 | `WT_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
 | `WT_SCHEMA_VERSION_MISMATCH` | `importState()` receives a snapshot whose defined `schemaVersion` differs from `engine.getSchemaVersion()` without `{ allowSchemaVersionMismatch: true }`. |
-| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, a committed validation query or a preview method is called while a transaction is active. |
-| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction or an engine preview view has expired. |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, `toStructuredData()`, a committed validation query, an uncached adapter committed-state read, or a preview method is called while a transaction is active. |
+| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, a batch dispatcher is used outside its frame, or an engine preview view has expired. |
 | `WT_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |
 | `WT_REGISTRY_FROZEN` | A function is registered after `compile()` froze the function registry. |
 | `WT_DUPLICATE_FUNCTION` | A function name is registered twice. |
 | `WT_INVALID_VALIDATOR_NAME` | A custom validator is registered with an empty name. |
-| `WT_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
+| `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration, an incomplete path, or an invalid Decimal input. |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option. |
-| `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, `withPreview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. Also applies to thenable results from batches or projections, preview mutations, expired validation views, disposed validation previews and direct validation reads during a validation projection. |
+| `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, `withPreview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. Also applies to invalid `EngineHistory` `maxDepth`, thenable results from batches or projections, preview mutations, expired validation views, disposed validation previews, direct validation reads during a validation projection, and structured document contract violations. |
 | `WT_PREVIEW_VALIDATOR` | A staged custom validator throws, returns a thenable or requests the live engine. This code accompanies a validation message. |
-| `WT_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
-| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
+| `WT_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, path-scoped `RESET`, or structured import targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
+| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, `importState()`, or structured import exceeds `maxCollectionRows`, `maxTotalCollectionRows`, `[0, maxCollectionIndex]`, or the safe key range. |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or either preview method. |
 
 ### 4.15 Closed JSON Schema preview

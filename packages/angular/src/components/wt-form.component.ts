@@ -11,7 +11,7 @@ import {
   signal,
 } from '@angular/core';
 import { FormRoot } from '@angular/forms/signals';
-import { type ValidationSummary, ValidationRuleName, type WtValidation } from '@welltaut/core';
+import { type ValidationSummary, ValidationRuleName, type WtEngine, type WtValidation } from '@welltaut/core';
 
 import { WtDraftErrorKind } from '../constants';
 import { NgWtField, NgWtSchema } from '../schema-transform';
@@ -77,9 +77,14 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
   private lastEmittedStatus: WtFormStatus | undefined;
   private unsubModelSync: (() => void) | null = null;
   private observedValidation: WtValidation | null = null;
-  private observedSchemaRevision: number | undefined;
+  private observedCompileRevision: number | undefined;
   private unsubStatus: (() => void) | null = null;
-  private submitting = false;
+  private activeSubmit: {
+    readonly engine: WtEngine | null;
+    readonly revision: number | undefined;
+    readonly id: number;
+  } | null = null;
+  private submitSeq = 0;
   private destroyed = false;
 
   /** Compiled Signal Form managed via component lifecycle hooks (`ngOnInit` / `ngOnChanges`). */
@@ -107,12 +112,14 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   ngOnChanges(): void {
+    this.formService.revalidateDisabled();
     this.syncSchema();
     this.ensureSubscriptions();
   }
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    this.activeSubmit = null;
     this.unsubModelSync?.();
     this.unsubModelSync = null;
     this.unsubStatus?.();
@@ -131,8 +138,15 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   private observeValidationStatus(): void {
+    const engine = this.engineService.getEngine();
     const validation = this.engineService.getValidation();
-    this.observedSchemaRevision = this.engineService.getEngine()?.getSchemaRevision();
+    this.observedCompileRevision = engine?.getCompileRevision();
+    if (
+      this.activeSubmit &&
+      (this.activeSubmit.engine !== engine || this.activeSubmit.revision !== engine?.getSchemaRevision())
+    ) {
+      this.activeSubmit = null;
+    }
     if (validation === this.observedValidation) return;
     this.unsubStatus?.();
     this.observedValidation = validation;
@@ -141,10 +155,10 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
         // A pending check can start without changing validation results. Ignore
         // teardown of an old engine and let in-progress model sync emit at the end.
         if (validation !== this.engineService.getValidation() || this.formService.isSyncingModel()) return;
-        const engine = this.engineService.getEngine();
+        const activeEngine = this.engineService.getEngine();
         // A recompile can settle pending validation before the service publishes its new model.
-        if (engine?.getSchemaRevision() !== this.observedSchemaRevision) return;
-        if (engine?.isEmitting()) {
+        if (activeEngine?.getCompileRevision() !== this.observedCompileRevision) return;
+        if (activeEngine?.isEmitting()) {
           // Core validates before publishing the committed values. Model sync emits
           // synchronously for value edits. A silent commit can still clear a draft.
           const version = this.engineService.version();
@@ -167,6 +181,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
       return;
     }
     const compiled = this.formService.createForm(s);
+    this.activeSubmit = null;
     this.lastCompiledSchema = s;
     this.activeForm.set(compiled);
     this.lastEmittedValue = this.formService.value();
@@ -206,14 +221,21 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
       this.readonly() ||
       this.disabled() ||
       this.formService.isReadonly() ||
-      this.formService.isDisabled() ||
-      this.submitting
+      this.formService.isDisabled()
     ) {
       return;
     }
-    this.submitting = true;
     const engineBefore = this.engineService.getEngine();
     const revisionBefore = engineBefore?.getSchemaRevision();
+    if (
+      this.activeSubmit &&
+      this.activeSubmit.engine === engineBefore &&
+      this.activeSubmit.revision === revisionBefore
+    ) {
+      return;
+    }
+    const token = { engine: engineBefore, revision: revisionBefore, id: ++this.submitSeq };
+    this.activeSubmit = token;
     try {
       fieldTree().markAsTouched();
       await this.engineService.withValidationSummary((summary) => {
@@ -224,7 +246,8 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
           this.formService.isReadonly() ||
           this.formService.isDisabled() ||
           this.engineService.getEngine() !== engineBefore ||
-          engineBefore?.getSchemaRevision() !== revisionBefore
+          engineBefore?.getSchemaRevision() !== revisionBefore ||
+          this.activeSubmit !== token
         ) {
           return;
         }
@@ -273,7 +296,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
         this.invalidSubmit.emit(summary);
       });
     } finally {
-      this.submitting = false;
+      if (this.activeSubmit === token) this.activeSubmit = null;
     }
   }
 }

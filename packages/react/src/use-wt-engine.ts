@@ -7,7 +7,9 @@ import {
   CommandOrigin,
   CommandType,
   CustomValidatorFn,
+  ErrorCode,
   WtEngine,
+  WtProtocolError,
   WtPluginInput,
   WtSchema,
   WtValidation,
@@ -36,6 +38,7 @@ import { type UseWtEngineOptions } from './engine-options';
 import { EngineOwner } from './engine-owner';
 import { getUiSchema } from './engine-pair';
 import {
+  getCachedValidations,
   getCurrentValidations,
   getEngineSnapshot,
   getEngineStoreSnapshot,
@@ -112,8 +115,14 @@ function getCachedEngineVisibility(engine: WtEngine, version: number): Readonly<
   if (cached && cached.version === version) {
     return cached.value;
   }
+  if (engine.isInTransaction()) {
+    throw new WtProtocolError(
+      ErrorCode.TransactionAlreadyActive,
+      'Read visibility in committed state before the batch or preview.',
+    );
+  }
   const value = Object.freeze(engine.evaluateVisibility());
-  if (!engine.isInTransaction()) cachedVisibilities.set(engine, { version, value });
+  cachedVisibilities.set(engine, { version, value });
   return value;
 }
 
@@ -272,6 +281,14 @@ export function useWtEngineLifecycle(
         return getCachedEngineVisibility(engine, getEngineSnapshot(engine));
       },
       get validations() {
+        if (engine.isInTransaction()) {
+          const cached = getCachedValidations(engine);
+          if (cached) return cached;
+          throw new WtProtocolError(
+            ErrorCode.TransactionAlreadyActive,
+            'Read validations in committed state before the batch or preview.',
+          );
+        }
         return Object.freeze(validation.getValidationResults());
       },
       explain,

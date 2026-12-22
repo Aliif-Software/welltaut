@@ -53,6 +53,17 @@ function parseDecimal(input: number | string): ParsedDecimal {
   return { negative, digits, scale };
 }
 
+function assertRoundingMode(mode: RoundingModeType): void {
+  if (
+    mode !== RoundingMode.HalfUp &&
+    mode !== RoundingMode.HalfEven &&
+    mode !== RoundingMode.Floor &&
+    mode !== RoundingMode.Ceil
+  ) {
+    throw new RangeError(`Unsupported rounding mode: "${String(mode)}"`);
+  }
+}
+
 function divideAndRound(numerator: bigint, divisor: bigint, negative: boolean, mode: RoundingModeType): bigint {
   const quotient = numerator / divisor;
   const remainder = numerator % divisor;
@@ -70,6 +81,8 @@ function divideAndRound(numerator: bigint, divisor: bigint, negative: boolean, m
       return negative ? quotient + 1n : quotient;
     case RoundingMode.Ceil:
       return negative ? quotient : quotient + 1n;
+    default:
+      throw new RangeError(`Unsupported rounding mode: "${String(mode)}"`);
   }
 }
 
@@ -104,6 +117,7 @@ export function roundFixed(
       `fractionDigits must be an integer between 0 and ${EngineLimit.MaxDecimalPrecisionDigits}, received ${fractionDigits}`,
     );
   }
+  assertRoundingMode(mode);
 
   const parsed = parseDecimal(value);
   if (parsed.digits === '0') {
@@ -133,6 +147,7 @@ export function roundSignificant(
       `sigFigs must be an integer between 1 and ${EngineLimit.MaxDecimalPrecisionDigits}, received ${sigFigs}`,
     );
   }
+  assertRoundingMode(mode);
 
   const parsed = parseDecimal(value);
   if (parsed.digits === '0') {

@@ -9,6 +9,7 @@ import { collectCollectionWildcardKeys } from './collection-runtime';
 import type { EngineLifecycleObserver } from './engine-internal';
 import { PrecisionResolver, resolveFieldPrecision } from './engine-precision';
 import { EngineSchema } from './engine-schema';
+import { WtProtocolError } from './errors';
 import {
   type ReadonlyEngineView,
   WtField,
@@ -671,8 +672,9 @@ export class EngineEvaluation {
   applyCompileHiddenResets(): void {
     if (!this.model.visibilityStore.hasResetPaths()) return;
     this.model.visibilityStore.withTemporaryTxCache(() => {
+      let changed = false;
       for (let pass = 0; pass < this.maxHiddenResetPasses; pass++) {
-        let changed = false;
+        changed = false;
         for (const path of this.model.visibilityStore.getResetPaths()) {
           const visibility = this.resolveFieldVisibilityLive(path);
           if (visibility.visible || visibility.error) continue;
@@ -686,14 +688,16 @@ export class EngineEvaluation {
         }
         if (!changed) break;
       }
+      if (changed) this.assertHiddenResetsConverged(this.model.visibilityStore.getResetPaths(), true);
     });
   }
 
   applyHiddenResets(): void {
     if (!this.model.visibilityStore.hasResetPaths()) return;
     const frame = this.tx.frameManager.currentFrame();
+    let changed = false;
     for (let pass = 0; pass < this.maxHiddenResetPasses; pass++) {
-      let changed = false;
+      changed = false;
       const candidates = this.model.visibilityStore.collectResetCandidates(
         frame?.affectedVisibilityPaths,
         this.tx.frameManager.pendingValuePaths(),
@@ -711,6 +715,30 @@ export class EngineEvaluation {
         changed = true;
       }
       if (!changed) break;
+    }
+    if (changed) {
+      const candidates = this.model.visibilityStore.collectResetCandidates(
+        frame?.affectedVisibilityPaths,
+        this.tx.frameManager.pendingValuePaths(),
+      );
+      this.assertHiddenResetsConverged(candidates, false);
+    }
+  }
+
+  private assertHiddenResetsConverged(candidates: Iterable<string>, compileTime: boolean): void {
+    for (const path of candidates) {
+      if (!compileTime && this.tx.frameManager.isPendingDeleted(path)) continue;
+      const visibility = this.resolveFieldVisibilityLive(path);
+      if (visibility.visible || visibility.error) continue;
+      const current = compileTime
+        ? this.tx.blackboard.get(path)
+        : (this.tx.frameManager.readPendingNode(path) ?? this.tx.blackboard.get(path));
+      if (current?.kind === 'value' && current.value !== null) {
+        throw new WtProtocolError(
+          ErrorCode.MaxHiddenResetPassesExceeded,
+          `Hidden reset pass limit (${this.maxHiddenResetPasses}) exceeded at "${path}"`,
+        );
+      }
     }
   }
 

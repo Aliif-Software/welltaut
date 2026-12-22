@@ -53,6 +53,7 @@ export const ErrorCode = {
   ReadOnlyComputedField: 'WT_READONLY_COMPUTED_FIELD',
   CollectionLimitExceeded: 'WT_COLLECTION_LIMIT_EXCEEDED',
   MaxDerivedCommandsExceeded: 'WT_MAX_DERIVED_COMMANDS_EXCEEDED',
+  MaxHiddenResetPassesExceeded: 'MAX_HIDDEN_RESET_PASSES_EXCEEDED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

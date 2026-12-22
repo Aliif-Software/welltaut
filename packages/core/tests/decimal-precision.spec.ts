@@ -45,6 +45,10 @@ describe('decimal-precision', () => {
     expect(() => roundSignificant('1.23', EngineLimit.MaxDecimalPrecisionDigits + 1)).toThrow(RangeError);
     expect(() => roundFixed(`1e${EngineLimit.MaxDecimalExponentMagnitude + 1}`, 2)).toThrow(RangeError);
     expect(() => roundFixed(`0.${'0'.repeat(EngineLimit.MaxDecimalPrecisionDigits + 1)}1`, 2)).toThrow(RangeError);
+    expect(() => roundFixed(0, 2, 'bogus' as never)).toThrow(RangeError);
+    expect(() => roundFixed('1.23', 2, 'bogus' as never)).toThrow(RangeError);
+    expect(() => roundSignificant(0, 2, 'bogus' as never)).toThrow(RangeError);
+    expect(() => roundSignificant('1.23', 2, 'bogus' as never)).toThrow(RangeError);
   });
 
   it('applies EngineOptions.defaultPrecision across rules, visibility, validations, and collections while honoring field overrides', () => {

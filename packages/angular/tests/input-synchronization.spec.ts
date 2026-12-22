@@ -1,8 +1,9 @@
 import '@angular/compiler';
-import { CommandType, ErrorCode, PrecisionMode } from '@welltaut/core';
+import { CommandOrigin, CommandType, ErrorCode, PrecisionMode } from '@welltaut/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { WtFieldType } from '../src/constants';
+import { createWtNumericEditor } from '../src/numeric-editor';
 import { toNumberOrNull } from '../src/services/wt-form-model';
 import { WtHistoryService } from '../src/services/wt-history.service';
 import { createFormScope } from './helpers/form-scope';
@@ -111,5 +112,29 @@ describe('input synchronization', () => {
     expect(scope.formService.getFieldValue('amount')).toBe('4.25');
     scope.formService.setFieldValue('amount', '5.50');
     expect(scope.formService.getFieldValue('amount')).toBe('5.5');
+  });
+
+  it('clears the raw numeric editor buffer when a plugin rewrites the committed value', () => {
+    const scope = createFormScope();
+    scope.engineService.registerPlugin({
+      name: 'clamp-plugin',
+      init() {},
+      deriveCommands(command) {
+        if (command.type === CommandType.SetValue && command.path === 'amount' && command.payload === 20) {
+          return [{ type: CommandType.SetValue, path: 'amount', payload: 10, origin: CommandOrigin.System }];
+        }
+        return [];
+      },
+      onDestroy() {},
+    });
+    scope.engineService.compile({
+      version: '1',
+      fields: { amount: { type: WtFieldType.Number, value: 5 } },
+    });
+    const editor = createWtNumericEditor(scope.engineService, () => 'amount');
+    editor.input('20.00');
+    expect(scope.engineService.getValue('amount')).toBe(10);
+    expect(editor.text()).toBe('10');
+    scope.destroy();
   });
 });

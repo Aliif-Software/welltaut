@@ -307,13 +307,25 @@ export function getEngineStoreSnapshot(engine: WtEngine): EngineStoreSnapshot {
 }
 
 // Keep live reads on the current owner. A retained React snapshot has no lazy getters.
+export function getCachedValidations(engine: WtEngine): readonly ValidationResult[] | undefined {
+  const owner = stores.get(engine);
+  if (!owner) return undefined;
+  return currentEntry(engine, owner).validations;
+}
+
 export function getCurrentValidations(engine: WtEngine): readonly ValidationResult[] {
   const owner = stores.get(engine);
   if (!owner) return EMPTY_VALIDATIONS;
   const entry = currentEntry(engine, owner);
   if (entry.validations) return entry.validations;
+  if (engine.isInTransaction()) {
+    throw new WtProtocolError(
+      ErrorCode.TransactionAlreadyActive,
+      'Read validations in committed state before the batch or preview.',
+    );
+  }
   const results = owner.validation.getValidationResults();
-  if (!engine.isInTransaction()) entry.validations = results;
+  entry.validations = results;
   return results;
 }
 

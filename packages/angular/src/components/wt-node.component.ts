@@ -64,7 +64,7 @@ export interface WtChildNodeEntry {
                 let-disabled="disabled"
               >
                 <button type="button" data-wt-action="add-item" [disabled]="disabled" (click)="append()">Add</button>
-                @for (row of rows; track row.key) {
+                @for (row of rows; track row.key; let idx = $index) {
                   <div>
                     @for (key of itemFieldKeys(); track key) {
                       <wt-node
@@ -76,6 +76,7 @@ export interface WtChildNodeEntry {
                     <button
                       type="button"
                       data-wt-action="remove-item"
+                      [attr.aria-label]="'Remove ' + (resolvedLabel() || path()) + ' row ' + (idx + 1)"
                       [disabled]="disabled"
                       (click)="removeByKey(row.key)"
                     >

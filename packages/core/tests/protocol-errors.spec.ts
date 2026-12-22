@@ -20,6 +20,9 @@ import {
   type ReadonlyBlackboard,
   type WtField,
 } from '../src';
+import { isValidEngineValue } from '../src/core/field-guards';
+import { cloneValueNode } from '../src/core/schema-validator';
+import { cloneValue } from '../src/core/transaction';
 import { expectProtocolError } from './expect-protocol-error';
 
 describe('Unified WtProtocolError contract', () => {
@@ -297,5 +300,108 @@ describe('Unified WtProtocolError contract', () => {
         }),
       ErrorCode.MaxDerivationPassesExceeded,
     );
+  });
+
+  it('validates custom function return values at runtime', () => {
+    const engine = new WtEngine();
+    const cyclic: unknown[] = [];
+    cyclic.push(cyclic);
+    const cases: readonly [string, () => unknown, ErrorCode][] = [
+      ['RET_OBJ', () => ({ a: 1 }), ErrorCode.EvalTypeMismatch],
+      ['RET_UNDEF', () => undefined, ErrorCode.EvalTypeMismatch],
+      ['RET_FN', () => () => 1, ErrorCode.EvalTypeMismatch],
+      ['RET_SYM', () => Symbol('x'), ErrorCode.EvalTypeMismatch],
+      ['RET_BIGINT', () => 1n, ErrorCode.EvalTypeMismatch],
+      ['RET_CYCLIC', () => cyclic, ErrorCode.EvalTypeMismatch],
+      ['RET_NAN', () => Number.NaN, ErrorCode.EvalNumericOverflow],
+      ['RET_INF', () => Number.POSITIVE_INFINITY, ErrorCode.EvalNumericOverflow],
+      ['RET_ARR_NAN', () => [1, Number.NaN], ErrorCode.EvalNumericOverflow],
+    ];
+    for (const [name, fn] of cases) {
+      engine.registerFunction(name, { kind: ArityKind.Exact, count: 0 }, () => fn() as never);
+    }
+    const schema: Record<string, { rule: string }> = {};
+    for (const [name] of cases) {
+      schema[name] = { rule: `${name}()` };
+    }
+    engine.compile(schema);
+    for (const [name, , code] of cases) {
+      const node = engine.getBlackboard().get(name);
+      expect(node).toMatchObject({ kind: 'error', error: { code } });
+    }
+    engine.destroy();
+  });
+
+  it('handles deep chains, wide DAG arrays, cycles, live batch imports, and decimal node clones', () => {
+    // Iterative isValidEngineValue on wide DAG array (2^24 leaves if not memoized) and depth-5000 array
+    let dag: unknown = 1;
+    for (let i = 0; i < 24; i += 1) dag = [dag, dag];
+    expect(isValidEngineValue(dag)).toBe(true);
+
+    let deep: unknown = 1;
+    for (let i = 0; i < 5000; i += 1) deep = [deep];
+    expect(isValidEngineValue(deep)).toBe(true);
+    expect(() => cloneValue(deep)).not.toThrow();
+
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expectProtocolError(() => cloneValue(cyclic), ErrorCode.InvalidCommand);
+
+    // Iterative Tarjan cycle detection on 5000-node reverse chain
+    const graph = new DependencyGraph();
+    for (let i = 0; i < 5000; i += 1) graph.register(`f${i}`, [`f${i + 1}`]);
+    expect(graph.detectCycles()).toEqual([]);
+
+    // Iterative command snapshot in queued reentrant dispatch
+    const queueEngine = new WtEngine();
+    queueEngine.compile({ a: { value: 0 }, deep: { value: 0 } });
+    const stop = queueEngine.subscribe(() => {
+      stop();
+      queueEngine.dispatch({ type: CommandType.SetValue, path: 'deep', payload: deep as EngineValue });
+    });
+    queueEngine.dispatch({ type: CommandType.SetValue, path: 'a', payload: 1 });
+    const deepNode = queueEngine.getBlackboard().get('deep');
+    expect(deepNode?.kind).toBe('value');
+    let cursor: unknown = deepNode?.kind === 'value' ? deepNode.value : undefined;
+    let depth = 0;
+    while (Array.isArray(cursor)) {
+      depth += 1;
+      cursor = cursor[0];
+    }
+    expect(depth).toBe(5000);
+    expect(cursor).toBe(1);
+    queueEngine.destroy();
+
+    // importState() inside batch() sees live staged rows after RemoveItem
+    const importEngine = new WtEngine();
+    importEngine.compile({
+      items: { collection: { itemSchema: { name: { value: '' } } } },
+    });
+    importEngine.appendItem('items', { name: 'first' });
+    importEngine.appendItem('items', { name: 'second' });
+    const saved = importEngine.exportState();
+    const firstRow = saved.rowKeys.items?.[0];
+    const firstKey = saved.order.items?.[0];
+    if (!firstRow || !firstKey) throw new Error('Expected saved row entry');
+    importEngine.batch((send) => {
+      send({ type: CommandType.RemoveItem, path: 'items', index: 1 });
+      importEngine.importState({
+        ...saved,
+        values: { 'items[0].name': 'updated' },
+        rowKeys: { items: [firstRow] },
+        order: { items: [firstKey] },
+      });
+    });
+    expect(importEngine.exportState().values['items[0].name']).toBe('updated');
+    expect(importEngine.getCollectionRows('items')).toHaveLength(1);
+    importEngine.destroy();
+
+    // cloneValueNode preserves decimal shape metadata
+    const node = cloneValueNode({
+      kind: 'value',
+      value: ['1.20'],
+      decimal: [true],
+    });
+    expect(node).toEqual({ kind: 'value', value: ['1.20'], decimal: [true] });
   });
 });

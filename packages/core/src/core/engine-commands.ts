@@ -534,6 +534,7 @@ export class EngineCommands {
             }
           : {}),
         getReadonlySchema: () => this.model.schema,
+        getLiveCollectionRows: () => this.model.rowRegistry.exportRows(),
         restoreRuntimeSchema: (schema) => {
           if (!rebuild) return;
           this.restoreRuntimeSchema(schema);

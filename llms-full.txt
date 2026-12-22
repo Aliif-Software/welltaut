@@ -278,7 +278,7 @@ implementation files can change independently of these contracts.
 
 - `@welltaut/core`, `@welltaut/json-schema`, `@welltaut/angular` and `@welltaut/react` provide dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
 - `welltaut` provides matching ESM (`index.mjs`) and CommonJS (`index.js`) entrypoints at its package root.
-- `@welltaut/core` and `welltaut` declare `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports. `@welltaut/angular` and `@welltaut/react` omit `"type"` and expose explicit `.mjs` and `.js` entrypoints through their `exports` maps.
+- `@welltaut/core` and `welltaut` declare `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports. `@welltaut/json-schema`, `@welltaut/angular` and `@welltaut/react` omit `"type"` and expose explicit `.mjs` and `.js` entrypoints through their `exports` maps.
 - After building, `pnpm run verify:pack` checks all five tarballs with `publint` and
   `attw` in strict mode. An isolated TypeScript consumer emits declarations with
   bundler and NodeNext resolution and runs ESM and CommonJS smoke tests.
@@ -1316,27 +1316,28 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EVAL_NUMERIC_OVERFLOW` | Any evaluated node produces `NaN` or `Infinity`. |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH`. |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
-| `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
+| `MAX_HIDDEN_RESET_PASSES_EXCEEDED` | `HiddenValueBehavior.Reset` cascade fails to converge within `maxHiddenResetPasses` (default 10). |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `importStructuredData()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
+| `HISTORY_SCHEMA_VERSION_MISMATCH` | Migration after recompilation, `undo()`, or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
 | `WT_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
 | `WT_RECOMPILE_INSIDE_BATCH` | `WtEngine.compile()` is called while a `batch()` transaction is open. |
 | `WT_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
 | `WT_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
 | `WT_SCHEMA_VERSION_MISMATCH` | `importState()` receives a snapshot whose defined `schemaVersion` differs from `engine.getSchemaVersion()` without `{ allowSchemaVersionMismatch: true }`. |
-| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, a committed validation query or a preview method is called while a transaction is active. |
-| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction or an engine preview view has expired. |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, `toStructuredData()`, a committed validation query, an uncached adapter committed-state read, or a preview method is called while a transaction is active. |
+| `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, a batch dispatcher is used outside its frame, or an engine preview view has expired. |
 | `WT_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |
 | `WT_REGISTRY_FROZEN` | A function is registered after `compile()` froze the function registry. |
 | `WT_DUPLICATE_FUNCTION` | A function name is registered twice. |
 | `WT_INVALID_VALIDATOR_NAME` | A custom validator is registered with an empty name. |
-| `WT_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
+| `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration, an incomplete path, or an invalid Decimal input. |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option. |
-| `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, `withPreview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. Also applies to thenable results from batches or projections, preview mutations, expired validation views, disposed validation previews and direct validation reads during a validation projection. |
+| `WT_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, `withPreview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. Also applies to invalid `EngineHistory` `maxDepth`, thenable results from batches or projections, preview mutations, expired validation views, disposed validation previews, direct validation reads during a validation projection, and structured document contract violations. |
 | `WT_PREVIEW_VALIDATOR` | A staged custom validator throws, returns a thenable or requests the live engine. This code accompanies a validation message. |
-| `WT_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
-| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
+| `WT_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, path-scoped `RESET`, or structured import targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
+| `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, `importState()`, or structured import exceeds `maxCollectionRows`, `maxTotalCollectionRows`, `[0, maxCollectionIndex]`, or the safe key range. |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or either preview method. |
 
 ### 4.15 Closed JSON Schema preview
@@ -1467,7 +1468,7 @@ class WtEngine implements IWtEngine {
   getCompileRevision(): number // Advanced wrapper support for detached history
   getSchemaRevision(): number
   getSchemaVersion(): string | undefined
-  updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError'>): void
+  updateRuntimeCallbacks(options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError' | 'logger'>): void
   getFunctionRegistry(): IFunctionRegistryView
   isCompiled(): boolean
   isInTransaction(): boolean
@@ -1542,7 +1543,7 @@ interface FunctionRegistrationOptions {
 - `IWtEngine` includes `isComputedField(path)` and `updateRuntimeCallbacks(options?)`.
   Use the former to check whether the live declaration has a calculation rule.
 - `EngineOptions.clock` defaults to `() => Date.now()`, and `EngineOptions.idGenerator` overrides transaction ID generation.
-- `updateRuntimeCallbacks()` replaces the clock, transaction ID generator, and trace callback on the current engine. Omitted callbacks return to their defaults. Clock-dependent rules use the new clock when they next evaluate.
+- `updateRuntimeCallbacks()` replaces the clock, transaction ID generator, trace callback, `onQueuedDispatchError`, and `logger` on the current engine. Omitted `clock`, `idGenerator`, `onTrace`, and `onQueuedDispatchError` callbacks return to their defaults; an omitted `logger` keeps the existing logger. Clock-dependent rules use the new clock when they next evaluate.
 - `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `WtProtocolError` with `ErrorCode.InvalidTimeZone`).
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, `idGenerator`, and deterministic custom functions, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `WtFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. The engine trusts this static-analysis declaration and does not alter runtime scheduling or caching based on it.
@@ -2441,6 +2442,9 @@ On the same compilation, transforms keep the saved declarations for surviving fi
 Replay removes deleted rows and builds new rows from the saved collection templates.
 
 Use `history.migrate(policy, recompile?)` to keep undo and redo across a schema upgrade.
+`new EngineHistory(engine, options?)` validates `maxDepth` as a non-negative safe integer and throws
+`WT_INVALID_COMMAND` otherwise. `EngineHistory.getSnapshot()` returns the current undo/redo
+availability and depth without mutating history.
 The optional callback must compile the new schema synchronously. Application code
 can use this callback without tracking compilation counters.
 A failed compile leaves the prior checkpoints and subscriptions intact. A plain compile
@@ -3343,7 +3347,8 @@ evaluation clears the diagnostic even when the result is `false`.
 
 - `wt-form`: Form host (`FormRoot`); auto-renders the full schema tree via `<wt-node>` when no custom layout is projected, compiles in `ngOnInit` / `ngOnChanges`, gates `submitted` on `ValidationSummary.ready`, and emits `formReady`, `valueChange`, `statusChange`, `submitted`, and `invalidSubmit`
 - `@welltaut/angular/styles.css`: Optional shared stylesheet defining `.wt-*` classes backed by `--wt-*` tokens (kept out of the JS bundle so `runtime.mjs` carries no duplicated component CSS)
-- `wt-node`: Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<wt-field>` controls while respecting engine visibility rules
+- `wt-node`: Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, headless `collection` rows via `<wt-collection>`, or leaf `<wt-field>` controls while respecting engine visibility rules
+- `WtEngineService.collectionRows(path, order?)`: Returns a committed signal of frozen row descriptors (`{ key, index, position, path }`), defaulting to `'numeric'` order
 - `wt-field`: Resolves the field control from `WtFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<wt-field-shell>`
 - `wt-field-shell`: Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
 - `wt-collection`: Headless collection orchestrator projecting a typed `<ng-template wtCollectionTemplate>` context (`rows`, `count`, `order`, `disabled`, `resolveFieldPath`, `append`, `removeByKey`, `moveByKey`, `clear`). Defaults to `order="presentation"`. `rows` are frozen descriptors containing `{ key, index, position, path }`. `moveByKey(rowKey, targetPosition)` takes a zero-based presentation rank and delegates range and invalid-key errors directly to Core.
@@ -3503,6 +3508,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `EVAL_NUMERIC_OVERFLOW` | A node produced `NaN` or `Infinity` |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH` |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
+| `MAX_HIDDEN_RESET_PASSES_EXCEEDED` | `HiddenValueBehavior.Reset` cascade failed to converge within `maxHiddenResetPasses` (default 10) |
 | `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `importStructuredData()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | Migration after recompilation, undo or redo encountered a checkpoint with a different schema version |
 | `WT_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` was called while a `batch()` transaction was open |
@@ -3511,7 +3517,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_ENGINE_NOT_COMPILED` | Engine or history operation was called before `compile()` |
 | `WT_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
 | `WT_SCHEMA_VERSION_MISMATCH` | `importState()` received a snapshot whose defined `schemaVersion` differs from the compiled schema without `{ allowSchemaVersionMismatch: true }` |
-| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, `toStructuredData()`, a committed validation query or a preview method was called while a transaction was active |
+| `WT_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, `toStructuredData()`, a committed validation query, an uncached adapter committed-state read or a preview method was called while a transaction was active |
 | `WT_NO_ACTIVE_TRANSACTION` | A transaction operation has no active transaction, a batch dispatcher was used outside its frame, or an engine preview view expired |
 | `WT_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
 | `WT_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
@@ -3520,7 +3526,7 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 | `WT_MIGRATION_ERROR` | State migration has invalid version steps, an invalid target declaration or an invalid Decimal input |
 | `WT_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
 | `WT_INVALID_TIME_ZONE` | `WtEngine` receives a blank or invalid IANA `timeZone` option |
-| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, a batch or preview callback returned a thenable, a preview attempted a persistent write, an expired validation view or a blocked committed reader was used, or a structured document violated its contract |
+| `WT_INVALID_COMMAND` | A command has an unknown type, missing or blank path, invalid origin or malformed payload, `EngineHistory` received an invalid `maxDepth`, a batch or preview callback returned a thenable, a preview attempted a persistent write, an expired validation view or a blocked committed reader was used, or a structured document violated its contract |
 | `WT_PREVIEW_VALIDATOR` | A staged custom validator threw, returned a thenable or requested the live engine. Reported on a validation error. |
 | `WT_READONLY_COMPUTED_FIELD` | A direct write, delete, path reset or structured import targeted a computed field |
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, a concrete index exceeded `[0, maxCollectionIndex]` or a structured import would exhaust the safe key range |
@@ -4625,8 +4631,9 @@ or HTTP request budget is implied.
   `onQueuedDispatchError(command, error)` or the logger, and the queue continues
   in order.
 - `afterTransaction` receives a read-only view and is skipped on no-op commits.
-- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
+- Re-entrant `dispatch()` during `emit()` queues FIFO up to `maxReentrantQueueDepth` (default `64`). Exceeding the queue or calling `batch()`, `execute()`, `preview()`, `withPreview()`, `compile()`, `importState()`, `importStructuredData()`, `removeItemByKey()`, `moveItemByKey()`, `undo()`, or `redo()` during `emit()` throws `REENTRANT_TRANSACTION`.
 - `deriveCommands` runs inside the transaction and stops after `maxDerivationPasses` passes (default 10) with `MAX_DERIVATION_PASSES_EXCEEDED`, or after `maxDerivedCommands` cumulative derived commands in a transaction or either preview method (default 256) with `WT_MAX_DERIVED_COMMANDS_EXCEEDED`.
+- `HiddenValueBehavior.Reset` cascades fail the transaction or compile with `MAX_HIDDEN_RESET_PASSES_EXCEEDED` if hidden non-null values remain after `maxHiddenResetPasses` (default 10).
 
 ## Observing committed changes
 
@@ -4707,6 +4714,18 @@ reopen the file.
 Upgrade all WellTaut packages together on the `rc` tag. Public imports,
 synchronous APIs and V2 snapshots are unchanged. See the
 [release candidate notes](./changelog/0.3.0-rc.1.md) for the pre-stable fixes.
+
+- **History depth validation.** `new EngineHistory(engine, { maxDepth })` now
+  rejects `NaN`, negative, non-integer, non-finite, and unsafe integer values
+  (`> Number.MAX_SAFE_INTEGER`) with `WT_INVALID_COMMAND`.
+- **Snapshot array validation.** V2 snapshot import rejects `Array` subclasses
+  in place of plain arrays.
+- **Hidden reset cascades.** Chains that fail to converge within
+  `maxHiddenResetPasses` (default 10) now throw `MAX_HIDDEN_RESET_PASSES_EXCEEDED`
+  instead of stopping with stale hidden values.
+- **React form context mocks.** Custom mocks of `WtFormContextValue` must supply
+  the focus registration methods (`requestFocus`, `cancelFocusRequest`,
+  `registerFocusTarget`, and `registerFieldMount`).
 
 ## Upgrading from beta.1
 
@@ -5249,8 +5268,29 @@ when upgrading from an earlier release.
 
 - `validation.destroy()` inside a batch and nested-batch rollbacks now tear down
   `AsyncValidationService` immediately instead of dropping or deferring cleanup.
-- Full-backup nested schema rollbacks preserve `impureValidationPaths` for custom
-  validators that read `context.engine`.
+- Full-backup and structural rollbacks preserve `impureValidationPaths` for
+  custom validators that read `context.engine`, including when the failed
+  metadata patch targets the validated field itself in outer or nested batches.
+- `HiddenValueBehavior.Reset` cascades now verify convergence after
+  `maxHiddenResetPasses` (default 10) and fail the transaction or compile with
+  `ErrorCode.MaxHiddenResetPassesExceeded` instead of silently leaving stale
+  hidden values.
+- Custom function callbacks now validate return values at runtime, rejecting
+  non-finite numbers with `EvalNumericOverflow` and unsupported values with
+  `EvalTypeMismatch` instead of leaking objects, `undefined`, or malformed
+  arrays into engine state.
+- `isValidEngineValue()`, `cloneValue()`, `DependencyGraph.detectCycles()`, and
+  command snapshotting in `EngineEvents` now use iterative traversals so deep
+  chains and wide DAG arrays do not hit stack limits. `cloneValueNode()` now
+  preserves `decimal` shape metadata and uses `cloneValue()`.
+- `importEngineState()` reads live staged collection rows inside `batch()`
+  instead of stale committed rows after a preceding `RemoveItem`.
+- `roundFixed()` and `roundSignificant()` validate rounding modes upfront even
+  when the input is zero, and `divideAndRound()` rejects unknown modes with
+  `RangeError`.
+- `lintSchema()` now checks `visibility` and `validations` expressions for
+  `NON_DECIMAL_ROUND` and `UNROUNDED_DECIMAL_DIVISION`, and validates Decimal
+  default values on non-rule fields.
 - Registered aliases of `MATCH` now enforce strict Decimal and numeric argument
   type checks. Pattern literal checks require `FunctionMode.Eager`, and built-in
   evaluator identity checks own properties only.
@@ -5261,19 +5301,34 @@ when upgrading from an earlier release.
   `applyDefaults` is true, and avoids expanding huge oversized keys in error
   pointers.
 - `EngineHistory` rejects invalid `maxDepth` values (`NaN`, negative,
-  non-integer, or non-finite). `migrateLegacyDecimalState()` prunes malformed
-  descendant and orphan entries from `presentContainers`. V2 array validation
-  rejects `Array` subclasses.
+  non-integer, non-finite, or unsafe integers above `Number.MAX_SAFE_INTEGER`).
+  `migrateLegacyDecimalState()` prunes malformed descendant and orphan entries
+  from `presentContainers`. V2 array validation rejects `Array` subclasses.
 - `CausePathResolver` separates field and visibility caches so field names
   starting with `\0vis:` cannot collide. `PrecisionPolicy` uses a cross-format
   `Symbol.for` brand. `updateRuntimeCallbacks()` accepts `logger` updates
-  without clearing an existing logger when omitted. Plugins whose `init()`
-  destroys the engine are disposed immediately instead of being retained.
+  without clearing an existing logger when omitted (`IWtEngine` updated to
+  match). Plugins whose `init()` destroys the engine are disposed immediately
+  instead of being retained.
 - React `EngineOwner` preserves a synchronous compile listener's recompile
   across subsequent `engineOptions` swaps, validates staged validator names
   before mutating a custom registry when no schema is set, clears pending
   activation on engine replacement, and prunes removed paths from snapshot
   caches.
+- React `wt.visibility` and `wt.validations` now throw
+  `ErrorCode.TransactionAlreadyActive` on uncached reads inside a transaction,
+  matching Angular committed-state semantics. `WtInputField` respects
+  `showErrorsOnTouchOnly` for programmatic drafts. React `WtForm` and Angular
+  `WtFormComponent` use per-submit tokens so recompile, hide, or engine
+  replacement cannot leave submit locked.
+- Angular `WtFormComponent.observeValidationStatus()` tracks
+  `getCompileRevision()` instead of `getSchemaRevision()` so identical metadata
+  patches do not silence async status updates. `createWtNumericEditor` clears
+  its raw buffer when a plugin rewrites the committed value. `WtFormComponent`
+  revalidates pending focus when `[disabled]` flips to `true`. Angular radio,
+  textarea, select, and checkbox controls expose `aria-required`, and default
+  `WtNode` / `<wt-node>` remove buttons carry row-distinguishing `aria-label`
+  attributes.
 - `@welltaut/json-schema` resets `$ref` chain depth across `properties` and
   `items` so independent references do not consume a single 16-hop chain budget.
 
@@ -5281,8 +5336,10 @@ when upgrading from an earlier release.
 
 - Clarified immediate pattern cache eviction outside transactions in
   `DESIGN.md`, `subscribeToValidations()` behavior on recompile and unescaped
-  `--` in character classes in `API.md`, and `default` key exclusions plus
-  Decimal `enum`/`const` checking in `@welltaut/json-schema`.
+  `--` in character classes in `API.md`, `EngineHistory.getSnapshot()` and
+  `WtEngineService.collectionRows()` in `API.md`, `default` key exclusions plus
+  Decimal `enum`/`const` checking in `@welltaut/json-schema`, and package
+  `"type"` notes in `README.md`.
 
 ## [0.3.0-beta.2] - 2026-12-22
 

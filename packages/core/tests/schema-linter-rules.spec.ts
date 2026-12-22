@@ -365,5 +365,46 @@ describe('lintSchema', () => {
       const warnings = result.issues.filter((i) => i.code === SchemaLintCode.RedundantFieldValue);
       expect(warnings.map((w) => w.path).sort()).toEqual(['b', 'items[*].lineTotal']);
     });
+
+    it('checks visibility and validations for precision issues and validates Decimal default values', () => {
+      const result = lintSchema({
+        qty: { value: 1 },
+        price: { precision: PrecisionMode.Decimal, value: '10.00' },
+        badDefault: { precision: PrecisionMode.Decimal, value: 10 },
+        badTextDefault: { precision: PrecisionMode.Decimal, value: 'not-a-number' },
+        stdFlag: {
+          value: true,
+          visibility: { rule: 'ROUND(qty, 2) > 0', onHide: HiddenValueBehavior.Preserve },
+          validations: [{ rule: 'SQRT(price) > 0', message: 'Check root' }],
+        },
+        decVis: {
+          value: true,
+          visibility: { rule: 'SQRT(price) > 0', onHide: HiddenValueBehavior.Preserve },
+        },
+      });
+
+      expect(result.ok).toBe(false);
+      expect(result.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ severity: 'error', code: SchemaLintCode.InvalidDefaultValue, path: 'badDefault' }),
+          expect.objectContaining({
+            severity: 'error',
+            code: SchemaLintCode.InvalidDefaultValue,
+            path: 'badTextDefault',
+          }),
+          expect.objectContaining({ severity: 'warning', code: SchemaLintCode.NonDecimalRound, path: 'stdFlag' }),
+          expect.objectContaining({
+            severity: 'warning',
+            code: SchemaLintCode.UnroundedDecimalDivision,
+            path: 'stdFlag',
+          }),
+          expect.objectContaining({
+            severity: 'warning',
+            code: SchemaLintCode.UnroundedDecimalDivision,
+            path: 'decVis',
+          }),
+        ]),
+      );
+    });
   });
 });

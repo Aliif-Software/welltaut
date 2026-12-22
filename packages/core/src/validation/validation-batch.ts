@@ -17,6 +17,7 @@ interface ValidationSavepoint {
   draftsUndo?: Map<string, DraftUndoEntry>;
   dirtyUndo?: Map<string, boolean>;
   candidateUndo?: Map<string, boolean>;
+  impureUndo?: Map<string, boolean>;
   pendingValidationReset?: { readonly previous: PendingValidationState | undefined };
   pendingValidationPrevStatus?: boolean;
   pendingValidationPrevResults?: boolean;
@@ -36,10 +37,40 @@ export class ValidationBatch {
   readonly stagedAsync: { commit: () => void; discard: (() => void) | undefined }[] = [];
   pendingValidation: PendingValidationState | undefined;
   private readonly nestedSavepoints: ValidationSavepoint[] = [];
+  private outerImpureUndo: Map<string, boolean> | undefined;
+  private onRestoreImpure: ((undo: ReadonlyMap<string, boolean>) => void) | undefined;
   validatorsBeforeBatch: ReadonlyMap<string, CustomValidatorFn> | undefined;
   readonly pendingDirtyPaths = new Set<string>();
   readonly pendingCandidatePaths = new Set<string>();
   hasPendingValidationChange = false;
+
+  setImpureRestorer(restore: (undo: ReadonlyMap<string, boolean>) => void): void {
+    this.onRestoreImpure = restore;
+  }
+
+  recordImpure(path: string, wasImpure: boolean): void {
+    const frame = this.currentSavepoint();
+    if (frame) {
+      const undo = (frame.impureUndo ??= new Map());
+      if (!undo.has(path)) undo.set(path, wasImpure);
+      return;
+    }
+    const undo = (this.outerImpureUndo ??= new Map());
+    if (!undo.has(path)) undo.set(path, wasImpure);
+  }
+
+  getImpureUndo(): ReadonlyMap<string, boolean> | undefined {
+    return this.currentSavepoint()?.impureUndo ?? this.outerImpureUndo;
+  }
+
+  clearImpureUndo(): void {
+    this.outerImpureUndo = undefined;
+  }
+
+  rollbackOuter(): void {
+    if (this.outerImpureUndo?.size) this.onRestoreImpure?.(this.outerImpureUndo);
+    this.discard();
+  }
 
   beginNested(): NestedLifecycleHandle {
     const frame: ValidationSavepoint = {
@@ -56,6 +87,10 @@ export class ValidationBatch {
         this.nestedSavepoints.pop();
         const parent = this.nestedSavepoints[this.nestedSavepoints.length - 1];
         if (parent) this.mergeValidationSavepoint(parent, frame);
+        else if (frame.impureUndo?.size) {
+          if (!this.outerImpureUndo) this.outerImpureUndo = frame.impureUndo;
+          else mergeFirstTouch(this.outerImpureUndo, frame.impureUndo);
+        }
       },
       rollback: () => {
         if (this.nestedSavepoints[this.nestedSavepoints.length - 1] !== frame) {
@@ -69,6 +104,7 @@ export class ValidationBatch {
 
   discard(): void {
     this.nestedSavepoints.length = 0;
+    this.outerImpureUndo = undefined;
     this.stagedDrafts = undefined;
     this.discardAsync();
     this.pendingValidation = undefined;
@@ -188,6 +224,10 @@ export class ValidationBatch {
       if (!parent.candidateUndo) parent.candidateUndo = child.candidateUndo;
       else mergeFirstTouch(parent.candidateUndo, child.candidateUndo);
     }
+    if (child.impureUndo?.size) {
+      if (!parent.impureUndo) parent.impureUndo = child.impureUndo;
+      else mergeFirstTouch(parent.impureUndo, child.impureUndo);
+    }
     if (child.pendingValidationReset) {
       if (!parent.pendingValidationReset) {
         parent.pendingValidationReset = child.pendingValidationReset;
@@ -254,5 +294,6 @@ export class ValidationBatch {
         else this.pendingCandidatePaths.delete(path);
       }
     }
+    if (frame.impureUndo?.size) this.onRestoreImpure?.(frame.impureUndo);
   }
 }

@@ -1,5 +1,5 @@
 import { EngineLimit, ErrorCode, RoundingMode } from '../constants';
-import { parseDecimalLexeme } from './decimal-lexeme';
+import { parseNormalizedDecimal } from './decimal-lexeme';
 
 export interface DecimalOptions {
   readonly maxInputDigits?: number;
@@ -9,8 +9,6 @@ export interface DecimalOptions {
   readonly divisionScale?: number;
   readonly roundingMode?: RoundingMode;
 }
-
-const MAX_DECIMAL_SOURCE_LENGTH = EngineLimit.MaxDecimalPrecisionDigits * 4;
 
 const decimalOptionKeys = new Set([
   'maxInputDigits',
@@ -169,25 +167,11 @@ export class DecimalArithmetic {
   }
 
   parse(text: string, inputLimit = this.maxInputDigits): BigDecimal {
-    // Bound parser work independently of the normalized coefficient and scale limits.
-    if (text.length > MAX_DECIMAL_SOURCE_LENGTH) overflow();
-    const lexeme = parseDecimalLexeme(text);
-    if (!lexeme) throw new DecimalError(ErrorCode.EvalTypeMismatch, 'Expected a decimal string');
-    if (Math.abs(lexeme.exponent) > this.maxExponent) overflow();
-    let scale = lexeme.fraction.length - lexeme.exponent;
-    let coefficient = (lexeme.integer + lexeme.fraction).replace(/^0+/, '');
-    if (coefficient.length === 0) return new BigDecimal(0n, 0);
-    if (scale < 0) {
-      if (coefficient.length - scale > inputLimit) overflow();
-      coefficient += '0'.repeat(-scale);
-      scale = 0;
-    }
-    while (scale > 0 && coefficient.endsWith('0')) {
-      coefficient = coefficient.slice(0, -1);
-      scale -= 1;
-    }
-    if (scale > this.maxScale || coefficient.length > inputLimit) overflow();
-    return new BigDecimal(BigInt((lexeme.negative ? '-' : '') + coefficient), scale);
+    const normalized = parseNormalizedDecimal(text, inputLimit, this.maxScale, this.maxExponent);
+    if (normalized === 'syntax') throw new DecimalError(ErrorCode.EvalTypeMismatch, 'Expected a decimal string');
+    if (normalized === 'overflow') overflow();
+    if (normalized.coefficient === '0') return new BigDecimal(0n, 0);
+    return new BigDecimal(BigInt((normalized.negative ? '-' : '') + normalized.coefficient), normalized.scale);
   }
 
   fromInteger(value: bigint): BigDecimal {

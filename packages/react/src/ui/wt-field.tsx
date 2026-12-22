@@ -431,6 +431,7 @@ export function WtField({
       type={numeric ? 'number' : type}
       {...(draftOptions ? { draftOptions, draftPath: path } : {})}
       showIncompleteDraftError={submitted}
+      gateErrors={shouldGateErrors}
       value={field.value}
       onValueChange={(value) => {
         if (numeric && Object.is(value, field.value)) return;

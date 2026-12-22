@@ -95,6 +95,7 @@ export interface EngineStateIoHost {
 
 export interface EngineStateIoHooks {
   getReadonlySchema(): Readonly<WtSchema>;
+  getLiveCollectionRows?(): Record<string, readonly CollectionRowEntry[]>;
   replayCommand?(command: ActionCommand): void;
   prune?(command: RemoveItemCommand): void;
   restoreRuntimeSchema?(schema: Readonly<WtSchema>): void;
@@ -225,7 +226,7 @@ export function importEngineState(
       // A migration may omit keys to request row inference. An explicit empty record opts out.
       hooks.restoreCollectionRows?.(state.rowKeys);
     } else {
-      pruneCollections(host, hooks.getReadonlySchema(), present, hooks.prune ?? dispatch);
+      pruneCollections(host, hooks, hooks.getReadonlySchema(), present, hooks.prune ?? dispatch);
       const targetRows = resolveImportedCollectionRows(hooks.getReadonlySchema(), present);
       ensureCollectionStructure(host, hooks, targetRows, applyDefaults, ordered?.partial);
       // An empty itemSchema can restore rows from keys alone. Exclude orphaned descendants.
@@ -338,7 +339,7 @@ function ensureCollectionStructure(
   applyDefaults: boolean,
   partial?: ReadonlySet<string>,
 ): void {
-  const exportedRows = host.exportCollectionRows?.() ?? {};
+  const exportedRows = hooks.getLiveCollectionRows?.() ?? host.exportCollectionRows?.() ?? {};
   for (const [collectionPath, { indices }] of targetRows) {
     const schema = hooks.getReadonlySchema();
     const collection = Object.hasOwn(schema, collectionPath) ? schema[collectionPath]?.collection : undefined;
@@ -372,11 +373,12 @@ function ensureCollectionStructure(
 
 function pruneCollections(
   host: EngineStateIoHost,
+  hooks: EngineStateIoHooks,
   schema: Readonly<WtSchema>,
   present: ReadonlyMap<string, ReadonlySet<number>>,
   dispatch: (cmd: RemoveItemCommand) => void,
 ): void {
-  const exportedRows = host.exportCollectionRows?.() ?? {};
+  const exportedRows = hooks.getLiveCollectionRows?.() ?? host.exportCollectionRows?.() ?? {};
   const indices = schemaRowIndices(schema);
   for (const [path, field] of Object.entries(schema)) {
     if (!field.collection || !Object.hasOwn(schema, path) || !schema[path]?.collection) continue;

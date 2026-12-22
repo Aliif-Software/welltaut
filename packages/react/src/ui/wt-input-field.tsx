@@ -29,6 +29,7 @@ export interface WtInputFieldProps {
   draftOptions?: NumericDraftOptions;
   draftPath?: string;
   showIncompleteDraftError?: boolean;
+  gateErrors?: boolean;
   onRawDraftChange: (draft: string | null, parsedValue?: string | number | null) => void;
   onDraftChange?: (draft: FieldDraft | undefined) => void;
   onInteract: () => void;
@@ -56,6 +57,7 @@ export function WtInputField({
   draftOptions,
   draftPath,
   showIncompleteDraftError,
+  gateErrors = false,
   onRawDraftChange,
   onDraftChange,
   onInteract,
@@ -80,8 +82,9 @@ export function WtInputField({
     parsed?.kind === 'incomplete' &&
     !showIncompleteDraftError &&
     activeBlurredDraft?.text !== draft.text;
-  const activeError = hideIncomplete ? undefined : (error ?? draft?.message);
-  const invalid = !hideIncomplete && (draft !== undefined || hasError);
+  const showDraftError = draft !== undefined && !hideIncomplete && !gateErrors;
+  const activeError = hideIncomplete ? undefined : hasError ? error : showDraftError ? draft?.message : undefined;
+  const invalid = !hideIncomplete && (hasError || showDraftError);
   const displayValue = draft?.text ?? rawDraft ?? String(value ?? '');
 
   const { style: restStyle, ...otherRest } = rest;

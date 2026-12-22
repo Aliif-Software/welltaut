@@ -154,10 +154,12 @@ export function WtForm({
       mountedEngineRef.current = api.engine;
       focusController.attach(api.engine, () => {
         compileGenerationRef.current += 1;
+        submittingTokenRef.current = null;
         onStoreChange();
       });
       return () => {
         if (mountedEngineRef.current === api.engine) mountedEngineRef.current = null;
+        submittingTokenRef.current = null;
         focusController.detach(api.engine);
       };
     },
@@ -171,21 +173,29 @@ export function WtForm({
   } | null>(null);
   const submitted =
     submittedState !== null && submittedState.engine === api.engine && submittedState.generation === compileGeneration;
-  const submittingRef = useRef(false);
+  const submittingTokenRef = useRef<{
+    readonly engine: WtEngine;
+    readonly generation: number;
+    readonly id: number;
+  } | null>(null);
+  const submitSeqRef = useRef(0);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submittingRef.current) return;
-    submittingRef.current = true;
     const activeEngine = api.engine;
     const generationAtStart = compileGenerationRef.current;
+    const active = submittingTokenRef.current;
+    if (active && active.engine === activeEngine && active.generation === generationAtStart) return;
+    const token = { engine: activeEngine, generation: generationAtStart, id: ++submitSeqRef.current };
+    submittingTokenRef.current = token;
     setSubmittedState({ engine: activeEngine, generation: generationAtStart });
     try {
       await api.validation.withValidationSummary((summary) => {
         if (
           mountedEngineRef.current !== activeEngine ||
           !activeEngine.isCompiled() ||
-          compileGenerationRef.current !== generationAtStart
+          compileGenerationRef.current !== generationAtStart ||
+          submittingTokenRef.current !== token
         ) {
           return;
         }
@@ -199,7 +209,9 @@ export function WtForm({
         onInvalidSubmit?.(api, summary);
       });
     } finally {
-      submittingRef.current = false;
+      if (submittingTokenRef.current === token) {
+        submittingTokenRef.current = null;
+      }
     }
   };
 
