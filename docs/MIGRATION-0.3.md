@@ -1,6 +1,6 @@
-# Upgrading from WellTaut 0.2 to `0.3.0-rc.1`
+# Upgrading from WellTaut 0.2 to `0.3.0-rc.2`
 
-This guide covers the `0.3.0-rc.1` prerelease. Upgrade snapshot readers
+This guide covers the `0.3.0-rc.2` prerelease. Upgrade snapshot readers
 before enabling a new writer. The new engine always exports V2, even when no one
 has moved a row. Keep an untouched V1 backup if an older client may need to
 reopen the file.
@@ -19,7 +19,8 @@ reopen the file.
 
 Upgrade all WellTaut packages together on the `rc` tag. Public imports,
 synchronous APIs and V2 snapshots are unchanged. See the
-[release candidate notes](./changelog/0.3.0-rc.1.md) for the pre-stable fixes.
+[release candidate notes](./changelog/0.3.0-rc.2.md) and
+[`0.3.0-rc.1` notes](./changelog/0.3.0-rc.1.md) for the pre-stable fixes.
 
 - **History depth validation.** `new EngineHistory(engine, { maxDepth })` now
   rejects `NaN`, negative, non-integer, non-finite, and unsafe integer values

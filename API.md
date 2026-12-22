@@ -1,6 +1,6 @@
 # API Reference
 
-This reference covers `0.3.0-rc.1`.
+This reference covers `0.3.0-rc.2`.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`

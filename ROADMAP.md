@@ -1,12 +1,11 @@
 # Roadmap
 
-## WellTaut `0.3.0-rc.1`
+## WellTaut `0.3.0-rc.2`
 
-The [first release candidate](./docs/changelog/0.3.0-rc.1.md) hardens async
-validation teardown, full-backup rollback invalidation, `MATCH` aliases,
-structured import bounds, history validation, React owner replacement and JSON
-Schema `$ref` chains. CI checks
-[23 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
+The [second release candidate](./docs/changelog/0.3.0-rc.2.md) bounds repeated
+work on shared arrays across decimal shape resolution, `CONTAINS`, React field
+reads, and React inline schema signatures. CI checks
+[24 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
 from the packed packages, including full forms and structured data.
 
 The [migration guide](./docs/MIGRATION-0.3.md) covers the seven changes to
