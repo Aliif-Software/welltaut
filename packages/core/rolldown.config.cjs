@@ -3,7 +3,11 @@
 const esmGroups = [
   ['adapter-internal', /[/\\]adapter-internal\.ts$/],
   ['constants', /[/\\]constants\.ts$/],
-  ['decimal', /[/\\]precision[/\\]decimal-input\.ts$/],
+  ['decimal', /[/\\]precision[/\\](decimal-input|numeric-draft)\.ts$/],
+  ['language', /[/\\](pattern-engine|schema-transform|parser|dependency-graph)\.ts$/],
+  // Keep shared runtime code out of the WtEngine class chunk. Its computed
+  // symbol methods can otherwise retain the entire engine for helper imports.
+  ['runtime', /[/\\]core[/\\]engine-[^/\\]+\.ts$/],
   ['engine', /[/\\]core[/\\]engine\.ts$/],
   ['validation', /[/\\]validation[/\\]wt-validation\.ts$/],
   ['history', /[/\\]core[/\\]history\.ts$/],

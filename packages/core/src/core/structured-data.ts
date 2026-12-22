@@ -3,15 +3,7 @@ import type { WtEngine } from './engine';
 import { getEngineInternalHost } from './engine-internal';
 import type { EngineSchema } from './engine-schema';
 import { WtProtocolError } from './errors';
-import type {
-  ChangeSet,
-  EvalError,
-  ReadonlyBlackboard,
-  StructuredData,
-  StructuredExportOptions,
-  StructuredImportOptions,
-  StructuredValue,
-} from './model';
+import type { EvalError, ReadonlyBlackboard, StructuredData, StructuredExportOptions, StructuredValue } from './model';
 import { parseTemplatePath } from './path';
 import { type Location, ROOT, StructuredBoundary, StructuredOperation, element, property } from './structured-json';
 import type { Shape } from './structured-shape';
@@ -19,12 +11,7 @@ import { cloneEvalError } from './transaction';
 
 /** Project committed domain values in presentation order. Use exportState for persistence. */
 export function toStructuredData(engine: WtEngine, options?: StructuredExportOptions): StructuredData {
-  return getEngineInternalHost(engine).toStructuredData(options);
-}
-
-/** Atomically replace or patch domain inputs. Every supplied collection receives new row keys. */
-export function importStructuredData(engine: WtEngine, data: unknown, options: StructuredImportOptions): ChangeSet {
-  return getEngineInternalHost(engine).importStructuredData(data, options);
+  return getEngineInternalHost(engine).toStructuredData(projectStructuredData, options);
 }
 
 export function assertShape(model: EngineSchema, json: StructuredBoundary): void {

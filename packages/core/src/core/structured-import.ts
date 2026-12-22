@@ -1,10 +1,13 @@
 import { CommandOrigin, CommandType, ErrorCode, ResetScope } from '../constants';
 import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
+import type { WtEngine } from './engine';
 import type { EngineEvaluation } from './engine-evaluation';
+import { getEngineInternalHost } from './engine-internal';
 import type { EngineSchema } from './engine-schema';
 import { WtProtocolError } from './errors';
 import type {
   ActionCommand,
+  ChangeSet,
   EngineValue,
   StructuredData,
   StructuredImportOptions,
@@ -24,6 +27,11 @@ import {
 } from './structured-json';
 import type { Shape } from './structured-shape';
 import { type TransactionFrameSavepoint, valuesEqual } from './transaction';
+
+/** Atomically replace or patch domain inputs. Every supplied collection receives new row keys. */
+export function importStructuredData(engine: WtEngine, data: unknown, options: StructuredImportOptions): ChangeSet {
+  return getEngineInternalHost(engine).importStructuredData(StructuredImport, data, options);
+}
 
 interface Replacement {
   readonly at: Location;
@@ -45,7 +53,12 @@ function checkLeaf(value: StructuredValue, at: Location, json: StructuredBoundar
  * commands in one batch/savepoint.
  */
 export class StructuredImport {
-  private readonly json: StructuredBoundary = new StructuredBoundary(StructuredOperation.Import, (at, target, value) =>
+  // Avoid a top-level property read that retains the import planner in unrelated bundles.
+  static get operation() {
+    return StructuredOperation.Import;
+  }
+
+  private readonly json: StructuredBoundary = new StructuredBoundary(StructuredImport.operation, (at, target, value) =>
     this.accept(at, target, value),
   );
   private readonly limits;

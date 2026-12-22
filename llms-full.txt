@@ -3707,6 +3707,43 @@ with gzip level 9. React, React DOM, Angular Core, Common, Platform Browser,
 RxJS and Zone are external. Angular Forms is included when reachable. The
 Angular measurement precedes application linking. CSS and source maps are excluded.
 
+### Unreleased compared with beta.1
+
+These measurements use Node 24.22.1, esbuild 0.28.2 and the same installed
+framework peers for both builds. Each row bundles only the listed exports.
+A standalone field or editor can reuse an engine
+provided by its host. Use the form rows to estimate a form that creates
+its own engine.
+
+| Exports | Beta.1 (KiB gzip) | Unreleased (KiB gzip) |
+| --- | ---: | ---: |
+| Core `checkPattern` | 70.54 | 2.49 |
+| Core `SchemaTransform` | 70.55 | 3.38 |
+| Core `parseNumericDraft` | 70.83 | 4.28 |
+| Core `lintSchema` | 71.90 | 19.68 |
+| Core `WtEngine` | 70.54 | 67.24 |
+| Core `WtEngine`, `importStructuredData`, `toStructuredData` | 70.63 | 70.48 |
+| Core `WtEngine`, `WtValidation` | 81.60 | 78.43 |
+| React `WtField` | 76.48 | 10.25 |
+| React `WtForm`, `WtField` | 93.25 | 90.04 |
+| Angular `WtFocusController` | 131.77 | 2.08 |
+| Angular `createWtNumericEditor` | 131.77 | 4.99 |
+| Angular `WtEngineService` | 86.12 | 83.23 |
+| Angular `WtEngineService`, `WtFormService` | 131.77 | 115.29 |
+| Both Angular services with `provideWtForm` | 131.83 | 119.77 |
+| Both services, `provideWtForm`, `WtFormComponent`, `WtFieldComponent` | 131.83 | 128.70 |
+
+Core separates language utilities and shared runtime code from the engine
+class. The structured data helpers supply their implementations when called.
+Angular separates editors, history and form services from components.
+Direct ESM imports load two more Core files and three more Angular files.
+Summing individually compressed chunks as in [published bundle sizes](#published-bundle-sizes),
+Core grew from 94.54 to 96.51 KiB and Angular runtime from 32.94 to 34.97 KiB.
+The separate `verify:pack` installation measured 115.40 KiB for both Angular
+services and 128.84 KiB with the provider and components.
+
+### Beta.1 packaging comparison
+
 The local comparison uses Node 24.22.1 and esbuild 0.28.2. Both builds use
 the same source. The second build groups Core features and separates Angular
 engine services from form components. Each row is a separate consumer.
@@ -5156,6 +5193,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+
+- ESM consumers can omit structured import and export when using `WtEngine`.
+  Standalone pattern, schema and numeric helpers no longer pull in the engine.
+- Angular separates headless editors, history and form services from component
+  code. Public imports are unchanged. Copy all sibling chunks when deploying
+  ESM files by hand.
 
 ## [0.3.0-beta.1] - 2026-12-20
 

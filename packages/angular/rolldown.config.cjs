@@ -1,3 +1,14 @@
+// Earlier groups own shared dependencies. Keep headless editors independent
+// of the engine service, and services independent of component declarations.
+const esmGroups = [
+  ['schema', /[/\\]schema-transform\.js$/],
+  ['editors', /[/\\](wt-focus-controller|numeric-editor|constants|wt-text-resolver)\.js$/],
+  ['engine-service', /[/\\]wt-engine\.service\.js$/],
+  ['history-service', /[/\\]wt-history\.service\.js$/],
+  ['form-service', /[/\\]wt-form\.service\.js$/],
+  ['form-ui', /[/\\]\.ngc-out[/\\](components|directives|services)[/\\]/],
+];
+
 /** @type {import('rolldown').Config} */
 module.exports = {
   input: {
@@ -17,13 +28,8 @@ module.exports = {
     {
       dir: 'dist',
       format: 'esm',
-      // Keep schema imports framework-free and allow service-only consumers to omit Signal Forms.
       codeSplitting: {
-        groups: [
-          { name: 'schema', test: /[/\\]schema-transform\.js$/, priority: 3 },
-          { name: 'engine-service', test: /[/\\]wt-engine\.service\.js$/, priority: 2 },
-          { name: 'form-ui', test: /[/\\]\.ngc-out[/\\](components|directives|services|numeric-editor)[/\\.]/, priority: 1 },
-        ],
+        groups: esmGroups.map(([name, test], index) => ({ name, test, priority: esmGroups.length - index })),
       },
       entryFileNames: '[name].mjs',
       chunkFileNames: '[name].mjs',

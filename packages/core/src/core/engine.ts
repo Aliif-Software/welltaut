@@ -56,9 +56,6 @@ import {
   validateRegisteredPatterns,
 } from './schema-validator';
 import { buildFieldExplanation } from './state-io';
-import { projectStructuredData } from './structured-data';
-import { StructuredImport } from './structured-import';
-import { StructuredOperation } from './structured-json';
 import { cloneEvalError, cloneNode } from './transaction';
 import { TransactionSession } from './transaction-session';
 import { type CompiledField } from './visibility-runtime';
@@ -168,14 +165,13 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       isProjectingValidation: () =>
         this.tx.inPreview && this.tx.frameManager.currentFrame()?.projectingValidation === true,
       beginValidationProjection: () => this.transactions.beginValidationProjection(),
-      toStructuredData: (options) =>
-        projectStructuredData(this.model, this.blackboard, this.isInTransaction(), options),
-      importStructuredData: (data, options) => {
-        this.events.assertNotEmitting(StructuredOperation.Import);
+      toStructuredData: (project, options) => project(this.model, this.blackboard, this.isInTransaction(), options),
+      importStructuredData: (ImportPlan, data, options) => {
+        this.events.assertNotEmitting(ImportPlan.operation);
         this.transactions.assertWritable();
         this.model.assertCompiled();
         this.commands.assertCanImport();
-        const plan = new StructuredImport(this.model, this.evaluation, data, options);
+        const plan = new ImportPlan(this.model, this.evaluation, data, options);
         return this.transactions.batch((send) => this.commands.runStructured(plan, send));
       },
       attachLifecycleObserver: (observer) => this.transactions.attachLifecycleObserver(observer),

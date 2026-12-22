@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- ESM consumers can omit structured import and export when using `WtEngine`.
+  Standalone pattern, schema and numeric helpers no longer pull in the engine.
+- Angular separates headless editors, history and form services from component
+  code. Public imports are unchanged. Copy all sibling chunks when deploying
+  ESM files by hand.
+
 ## Releases
 
 - [0.3.0-beta.1](docs/changelog/0.3.0-beta.1.md) (2026-12-20). Exact decimal comparison, React field spacing, batch validation and focus fixes, and smaller ESM imports.

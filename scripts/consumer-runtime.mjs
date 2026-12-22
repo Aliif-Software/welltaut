@@ -238,6 +238,11 @@ function checkStructured(core, api) {
     error => error instanceof api.WtProtocolError &&
       error.code === core.ErrorCode.ReadOnlyComputedField && error.details.pointer === '/items/0/twice');
   const snapshot = engine.exportState();
+  // The planner and the engine's decimal arithmetic can come from different module formats.
+  assert.throws(() => api.importStructuredData(engine, { items: [{ amount: '1e-' }] }, { mode: 'patch' }),
+    error => error instanceof core.WtProtocolError && error.code === api.ErrorCode.InvalidCommand &&
+      error.details.reason === 'decimal' && error.details.pointer === '/items/0/amount');
+  assert.deepEqual(engine.exportState(), snapshot);
   const change = api.importStructuredData(engine, { group: {} }, { mode: 'patch' });
   assert.deepEqual(change.presenceChangedPaths, ['group']);
   assert(Object.isFrozen(change.presenceChangedPaths));

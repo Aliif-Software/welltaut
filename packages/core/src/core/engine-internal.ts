@@ -21,6 +21,8 @@ import type {
   ValueNode,
 } from './model';
 import type { BindingChange } from './relative-binding-index';
+import type { projectStructuredData } from './structured-data';
+import type { StructuredImport } from './structured-import';
 import type { StructuredShape } from './structured-shape';
 import type { RowMove } from './transaction';
 
@@ -81,8 +83,9 @@ export interface ValidationIndex {
 export interface EngineInternalHost {
   readonly adapters: AdapterPublisher;
   readonly validationIndex: ValidationIndex;
-  toStructuredData(options?: StructuredExportOptions): StructuredData;
-  importStructuredData(data: unknown, options: StructuredImportOptions): ChangeSet;
+  // The public helpers supply the implementations so engine-only bundles can omit structured I/O.
+  toStructuredData(project: typeof projectStructuredData, options?: StructuredExportOptions): StructuredData;
+  importStructuredData(ImportPlan: typeof StructuredImport, data: unknown, options: StructuredImportOptions): ChangeSet;
   compileWithExtensions(schema: WtSchema, options: AdapterCompileOptions, installValidators: () => void): void;
   isInPreview?(): boolean;
   isProjectingValidation(): boolean;

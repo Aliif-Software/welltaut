@@ -18,16 +18,19 @@ const CONSUMER_NODE_ENGINE = `^22.12.0 || ${WORKSPACE_NODE_ENGINE}`;
 const ANGULAR_NODE_ENGINE = `^22.22.3 || ${WORKSPACE_NODE_ENGINE}`;
 const PACKAGES = ['core', 'json-schema', 'angular', 'react', 'welltaut'];
 const FORBIDDEN_CORE_IMPORTS = ['@angular/', 'react', 'react-dom'];
+const REQUIRED_PARTIAL_IVY_SERVICE_DECLS = ['ɵɵngDeclareFactory', 'ɵɵngDeclareInjectable'];
 const REQUIRED_PARTIAL_IVY_RUNTIME_DECLS = [
-  'ɵɵngDeclareFactory',
-  'ɵɵngDeclareInjectable',
+  ...REQUIRED_PARTIAL_IVY_SERVICE_DECLS,
   'ɵɵngDeclareComponent',
   'ɵɵngDeclareDirective',
 ];
 const ANGULAR_RUNTIME_BUNDLES = new Map([
   ['dist/runtime.js', REQUIRED_PARTIAL_IVY_RUNTIME_DECLS],
   ['dist/runtime.mjs', []],
-  ['dist/engine-service.mjs', ['ɵɵngDeclareFactory', 'ɵɵngDeclareInjectable']],
+  ['dist/editors.mjs', []],
+  ['dist/engine-service.mjs', REQUIRED_PARTIAL_IVY_SERVICE_DECLS],
+  ['dist/history-service.mjs', REQUIRED_PARTIAL_IVY_SERVICE_DECLS],
+  ['dist/form-service.mjs', REQUIRED_PARTIAL_IVY_SERVICE_DECLS],
   ['dist/form-ui.mjs', REQUIRED_PARTIAL_IVY_RUNTIME_DECLS],
 ]);
 const ANGULAR_LIGHT_ENTRYPOINTS = [
