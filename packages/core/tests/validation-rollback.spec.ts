@@ -131,4 +131,48 @@ describe('rollback across validation owners', () => {
       engine.destroy();
     },
   );
+
+  it('preserves impure custom-validator invalidation after a full-backup nested rollback', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    validation.registerValidator('matchesX', (val, ctx) => {
+      const target = ctx.engine.getBlackboard().get('x');
+      return target?.kind === 'value' && val === target.value;
+    });
+    engine.compile({
+      x: { value: 1 },
+      a: { value: 1, validations: [{ rule: 'matchesX', message: 'Must match x' }] },
+      b: { value: 2 },
+    });
+    expect(validation.validateField('a').valid).toBe(true);
+
+    const notifiedFields: string[] = [];
+    const fieldsKey = Symbol.for('welltaut.adapter.fields.v1');
+    const stop = subscribeAdapter(
+      engine,
+      (event) => {
+        const affected = Reflect.get(event, fieldsKey) as readonly string[] | undefined;
+        if (affected) notifiedFields.push(...affected);
+      },
+      validation,
+    );
+
+    engine.batch((outer) => {
+      expect(() =>
+        engine.batch((inner) => {
+          inner({
+            type: CommandType.PatchMetadata,
+            path: 'b',
+            payload: { value: 3 },
+          });
+          throw new Error('rollback full backup');
+        }),
+      ).toThrow('rollback full backup');
+      outer({ type: CommandType.SetValue, path: 'x', payload: 99 });
+    });
+
+    stop();
+    expect(notifiedFields).toContain('a');
+    engine.destroy();
+  });
 });

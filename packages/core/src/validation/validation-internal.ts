@@ -23,3 +23,6 @@ export const ATTACH_ASYNC_INDEX = Symbol.for('welltaut.validation.asyncIndex.v1'
 
 /** Async validation can change pending status without changing field results. */
 export const NOTIFY_VALIDATION_STATUS = Symbol.for('welltaut.validation.status.v1');
+
+/** Immediately tear down an owned async validation source during disposal or rollback. */
+export const DESTROY_ASYNC = Symbol.for('welltaut.validation.destroyAsync.v1');

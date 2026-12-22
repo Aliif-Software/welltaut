@@ -81,7 +81,7 @@ other keyword is rejected. Empty objects must declare `properties: {}`.
 | `pattern` | String search using Core's bounded matcher. ASCII atoms, positive classes and ranges, escaped ASCII, `\d`, `\w`, anchors, groups, alternation and bounded-language repeats. No wildcard dot, negation, complement classes, non-ASCII atoms or flags. |
 | `format` | Only `email` on a string. Annotation without assertion. |
 | `title`, `description` | String annotations on typed schemas. |
-| `default` | Bounded JSON annotation. No automatic assignment or requirement to satisfy the schema. Disallowed on calculated fields. |
+| `default` | Bounded JSON annotation. No automatic assignment or requirement to satisfy the schema. Disallowed on calculated fields. Keys also exclude `__proto__`, `prototype` and `constructor`. |
 | `readOnly` | Boolean annotation. An ordinary input remains writable. False conflicts with a calculation. |
 | `x-welltaut` | Closed object on scalar properties only. Definitions inherit the placement of their use. No extensions on array items. |
 
@@ -106,7 +106,9 @@ Decimal fields carry canonical strings. Standard values must be finite,
 with safe integral values, up to 64 coefficient digits and scale 36.
 Intermediate arithmetic is limited to 128 digits. A decoder may have
 already rounded a numeric token. Use canonical strings for exact authored
-Decimal values. String assertions run before Decimal checks.
+Decimal values. String assertions run before Decimal checks. Non-canonical
+or non-numeric `enum` and `const` strings on Decimal fields still compile
+and are rejected during instance checks.
 
 Check expressions in unused definitions too. The compiler checks each
 disconnected object template with its own sibling scope and access to

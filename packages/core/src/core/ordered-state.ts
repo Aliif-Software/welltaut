@@ -32,7 +32,12 @@ function record(value: unknown): value is Record<string, unknown> {
 
 // JSON arrays are dense and own every element. Reject accessors and inherited entries.
 function list(value: unknown): boolean {
-  if (!Array.isArray(value) || Reflect.ownKeys(value).length !== value.length + 1) return false;
+  if (
+    !Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Array.prototype ||
+    Reflect.ownKeys(value).length !== value.length + 1
+  )
+    return false;
   for (let i = 0; i < value.length; i++) {
     const entry = Object.getOwnPropertyDescriptor(value, i);
     if (!entry?.enumerable || !('value' in entry)) return false;

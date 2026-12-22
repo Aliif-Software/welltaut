@@ -82,6 +82,8 @@ interface FrameUndo {
   structuralPaths?: Set<string>;
 }
 
+const EMPTY_STRUCTURAL_PATHS: ReadonlySet<string> = new Set();
+
 /**
  * Nested-batch transaction coordinator for the real WtEngine. Only the outermost frame writes to the blackboard and
  * produces a ChangeSet (I1). Inner failure restores its first-write undo journal without copying inherited state or
@@ -348,6 +350,10 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   getDeletedPaths(): Set<string> {
     return new Set(this.frame?.deletedPaths ?? []);
+  }
+
+  getStructuralPaths(): ReadonlySet<string> {
+    return this.frame?.structuralPaths ?? EMPTY_STRUCTURAL_PATHS;
   }
 
   private requireFrame(): FrameState {

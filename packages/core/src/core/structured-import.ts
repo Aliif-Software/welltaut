@@ -58,10 +58,14 @@ export class StructuredImport {
     return StructuredOperation.Import;
   }
 
-  private readonly json: StructuredBoundary = new StructuredBoundary(StructuredImport.operation, (at, target, value) =>
-    this.accept(at, target, value),
+  private readonly json: StructuredBoundary = new StructuredBoundary(
+    StructuredImport.operation,
+    (at, target, value) => this.accept(at, target, value),
+    (at, length) => this.checkCollectionBounds(at, length),
   );
   private readonly limits;
+  private readonly rawData: unknown;
+  private seenNewRows = 0;
   private readonly options;
   private readonly retirements: ActionCommand[] = [];
   private readonly steps: Step[] = [];
@@ -78,6 +82,7 @@ export class StructuredImport {
     data: unknown,
     options: StructuredImportOptions,
   ) {
+    this.rawData = data;
     this.limits = model.getCollectionLimits();
     this.options = this.json.importOptions(options);
     assertShape(model, this.json);
@@ -92,6 +97,42 @@ export class StructuredImport {
       this.quota(at, (total += count), this.limits.maxTotalCollectionRows, 'total rows');
       this.quota(at, (sequence += count), Number.MAX_SAFE_INTEGER, 'row key sequence');
     }
+  }
+
+  private checkCollectionBounds(at: Location, length: number): void {
+    this.quota(at, length, this.limits.maxCollectionRows, 'rows');
+    this.quota(at, length - 1, this.limits.maxCollectionIndex, 'slot index');
+    this.seenNewRows += length;
+    // Every supplied row survives into the final state; add retained rows on failure for an exact patch diagnostic.
+    if (this.seenNewRows > this.limits.maxTotalCollectionRows) {
+      const actual = this.retainedRows(this.rawData) + this.seenNewRows;
+      this.quota(at, actual, this.limits.maxTotalCollectionRows, 'total rows');
+    }
+  }
+
+  private retainedRows(data: unknown): number {
+    if (this.options.mode === 'replace') return 0;
+    const registry = this.model.rowRegistry;
+    let retired = 0;
+    const visit = (shape: Shape, value: unknown, path: string): void => {
+      if (!isObject(value) || !shape.children) return;
+      for (const [name, target] of shape.children) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, name);
+        if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) continue;
+        const childPath = path ? `${path}.${name}` : name;
+        const entry = descriptor.value;
+        if (target.item) {
+          if (!Array.isArray(entry)) continue;
+          registry.order(childPath)?.forEach((_, index) => {
+            retired += registry.subtreeRowCount(childPath, index);
+          });
+        } else if (!target.field || target.field.group) {
+          visit(target, entry, childPath);
+        }
+      }
+    };
+    visit(this.model.shape.root, data, '');
+    return registry.getTotalRowCount() - retired;
   }
 
   private quota(at: Location, actual: number, limit: number, units: string): void {
@@ -149,7 +190,7 @@ export class StructuredImport {
       } else if (replace && data && this.options.applyDefaults && field.value !== undefined) {
         // An array default can legitimately be shared by every row template.
         const local = Array.isArray(field.value) ? new WeakSet<object>() : undefined;
-        const payload = this.input(field, at, this.json.copy(field.value, at, name, undefined, local));
+        const payload = this.input(field, at, this.json.copy(field.value, at, name, undefined, local, true));
         this.steps.push({ type: CommandType.SetValue, path, payload });
       } else {
         // A derived write before a later presence step would otherwise

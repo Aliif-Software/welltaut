@@ -221,6 +221,7 @@ export function migrateLegacyDecimalState(
   const arithmetic = new DecimalArithmetic(options?.decimal);
   // Import discovers rows from errors and keys as well as values. A legacy wildcard
   // or noncanonical index cannot identify a concrete row.
+  const removedRows: string[] = [];
   for (const record of [next.errors, next.rowKeys]) {
     if (!record) continue;
     for (const path of Object.keys(record)) {
@@ -228,10 +229,17 @@ export function migrateLegacyDecimalState(
         delete record[path];
         if (record === next.rowKeys && next.version === StateVersion.Ordered) {
           delete next.order[path];
-          next.presentContainers = next.presentContainers.filter((container) => container !== path);
+          removedRows.push(path);
         }
       }
     }
+  }
+  if (next.version === StateVersion.Ordered) {
+    next.presentContainers = next.presentContainers.filter(
+      (container) =>
+        Boolean(snapshotRowSegments(schema, container)) &&
+        !removedRows.some((path) => container === path || isDescendantPath(container, path)),
+    );
   }
   for (const [path, value] of Object.entries(next.values)) {
     const declared = Object.hasOwn(schema, path);

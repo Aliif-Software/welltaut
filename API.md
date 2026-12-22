@@ -619,7 +619,9 @@ to snapshot rejected edits by path. See
 `createWtNumericEditor()` in `@welltaut/angular/runtime` for headless numeric editing. Subscribe
 to calculation readiness with `validation.subscribeToValidationStatus(listener)`. Angular provides
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
-A field slice can expose an `evaluationError` alongside its validation result.
+A field slice can expose an `evaluationError` alongside its validation result. Recompiling a schema
+resets validation state and notifies status, draft, and adapter listeners; it does not notify
+`subscribeToValidations()` listeners.
 
 #### Scoped validation in the 0.3 preview
 
@@ -1692,7 +1694,7 @@ case folding or normalization.
 | Escaped literals | A backslash escapes `^`, `$`, `\`, `.`, `*`, `+`, `?`, `(`, `)`, `[`, `]`, `{`, `}`, `\|` or `/`. Inside a class it also escapes `-`. |
 | Controls | `\n`, `\r`, `\t`, `\f`, `\v`. Use exactly two hex digits in `\xHH` or four in `\uHHHH`. |
 | Shorthands | `\d` matches ASCII digits. `\w` adds ASCII letters and underscore. `\s` matches the whitespace below. `\D`, `\W` and `\S` are their complements. |
-| Classes | A nonempty union such as `[A-Z0-9_]`. Leading `^` negates it. Ranges are inclusive and ascending with single-unit endpoints. Escape literal brackets. Put a literal hyphen first or last, or escape it. |
+| Classes | A nonempty union such as `[A-Z0-9_]`. Leading `^` negates it. Ranges are inclusive and ascending with single-unit endpoints. Escape literal brackets. Put a literal hyphen first or last, or escape it; avoid unescaped `--` (use `[-\-]`). |
 | Repetition | Apply `?`, `*`, `+`, `{m}`, `{m,}` or `{m,n}` to one atom or group. Use unsigned ASCII digits without leading zeros except `0`. Require `m <= n`. Greedy repetition accepts nullable bodies. |
 | `syntax` | Malformed escapes, empty classes (`[]` and `[^]`), missing or stray delimiters, reversed ranges or bounds, stray braces, quantified anchors and successive quantifiers such as `a**`. |
 | `unsupported` | Lookaround, named groups, inline flags, lazy or possessive modifiers, backreferences, `\0`, octal or identity escapes, word boundaries, Unicode properties, `\u{...}`, nested classes, class operators `&&` and `--`, and shorthand range endpoints. |

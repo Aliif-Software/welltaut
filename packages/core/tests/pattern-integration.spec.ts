@@ -244,4 +244,34 @@ describe('MATCH diagnostics', () => {
       expect(validation.validateField('text').valid).toBe(true);
     });
   }
+
+  it('rejects Decimal and numeric arguments on MATCH aliases and ignores lazy aliases during static literal checks', () => {
+    const registry = FunctionRegistry.createWithBuiltins();
+    const match = registry.get(FunctionName.Match);
+    if (!match || match.mode !== FunctionMode.Eager) throw new Error('Expected built-in MATCH');
+    registry.registerFunction('RX', match.arity, match.evaluate);
+    const engine = new WtEngine({ registry, defaultPrecision: PrecisionMode.Decimal });
+    engine.compile({
+      x: { value: '1', precision: PrecisionMode.Decimal },
+      dec: { rule: 'RX(x, "^1$")' },
+      div: { rule: 'RX(1 / 3, "^0\\\\.33")' },
+      num: { rule: 'RX("1", 1)' },
+    });
+    for (const path of ['dec', 'div', 'num']) {
+      expect(engine.explain(path).error?.code).toBe(ErrorCode.EvalTypeMismatch);
+    }
+    engine.destroy();
+
+    const lazyRegistry = FunctionRegistry.createWithBuiltins();
+    lazyRegistry.register({
+      name: 'LRX',
+      arity: match.arity,
+      mode: FunctionMode.Lazy,
+      evaluate: () => ({ ok: true, value: true }),
+    });
+    const lazyEngine = new WtEngine({ registry: lazyRegistry });
+    expect(() => lazyEngine.compile({ ok: { rule: 'LRX("a", "[")' } })).not.toThrow();
+    expect(lazyEngine.explain('ok').value).toBe(true);
+    lazyEngine.destroy();
+  });
 });

@@ -477,5 +477,5 @@ export function isBuiltinEvaluator(
   name: string,
   evaluate: FunctionDefinition['evaluate'] | FunctionCallback | undefined,
 ): boolean {
-  return evaluate !== undefined && BUILTIN_NAME in evaluate && evaluate[BUILTIN_NAME] === name;
+  return evaluate !== undefined && Object.getOwnPropertyDescriptor(evaluate, BUILTIN_NAME)?.value === name;
 }

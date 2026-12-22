@@ -21,6 +21,7 @@ import {
   observeThenable,
   cloneEvalError,
   cloneNode,
+  nodeEquals,
 } from './transaction';
 import { TransactionSession } from './transaction-session';
 
@@ -33,15 +34,16 @@ function beginNestedObserver(frame: TransactionFrameSavepoint, observer: EngineL
 // The undo log already holds row declarations. Collect them only when a
 // validation preview or a subscribed adapter needs the affected paths.
 function declarationPaths(frame: TransactionFrameSavepoint): ReadonlySet<string> | undefined {
-  let paths = frame.patchedPaths;
+  let paths: Set<string> | undefined;
+  const ensure = () => (paths ??= new Set(frame.patchedPaths));
   for (const op of frame.structuralUndoOps) {
     if (op.kind === 'append') {
-      for (const path of op.addedPaths) (paths ??= new Set()).add(path);
+      for (const path of op.addedPaths) ensure().add(path);
     } else if (op.kind === 'remove') {
-      for (const entry of op.removedEntries) (paths ??= new Set()).add(entry.path);
+      for (const entry of op.removedEntries) ensure().add(entry.path);
     }
   }
-  return paths;
+  return paths ?? frame.patchedPaths;
 }
 
 function assertSynchronous(result: unknown, operation: 'batch' | 'withPreview'): void {
@@ -310,12 +312,15 @@ export class EngineTransactions {
     const moves = frame.structuralUndoOps.filter((op) => op.kind === 'move');
     if (!moves.length) return undefined;
     const before = new Map<string, ValueNode | undefined>();
-    const capture = (path: string) => {
+    const structural = this.tx.transactionCoordinator.getStructuralPaths();
+    const capture = (path: string, staged?: ValueNode) => {
       if (this.model.compiledFields.get(path)?.ruleAST) return;
       const node = this.tx.blackboard.get(path);
+      if (staged !== undefined && !structural.has(path) && nodeEquals(node, staged)) return;
+      if (staged === undefined && !structural.has(path) && node === undefined) return;
       before.set(path, node && cloneNode(node));
     };
-    for (const path of this.tx.transactionCoordinator.getPendingChanges().keys()) capture(path);
+    for (const [path, staged] of this.tx.transactionCoordinator.getPendingChanges()) capture(path, staged);
     for (const path of this.tx.transactionCoordinator.getDeletedPaths()) capture(path);
     return { moves, before };
   }

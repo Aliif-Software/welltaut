@@ -4,6 +4,7 @@ import {
   AsyncValidationService,
   CommandType,
   HiddenValueBehavior,
+  WtEngine,
   WtValidation,
   type AsyncValidationRequest,
   type ValidationResult,
@@ -192,5 +193,43 @@ describe('async requests staged in a batch', () => {
     await vi.runAllTimersAsync();
     await expect(result).resolves.toMatchObject({ valid: false });
     expect(reject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ value: 'candidate' }));
+  });
+
+  it('destroys AsyncValidationService immediately when validation.destroy() runs inside a batch', async () => {
+    const { engine, validation, service, reject } = fixture({ name: { value: 'old' } });
+    let pending: Promise<ValidationResult> | undefined;
+    engine.batch(() => {
+      pending = service.validateAsync('name', 'new');
+      validation.destroy();
+    });
+    await vi.runAllTimersAsync();
+    expect(reject).not.toHaveBeenCalled();
+    expect(service.getPendingPaths()).toEqual([]);
+    await expect(pending).resolves.toMatchObject({ valid: true });
+    engine.destroy();
+  });
+
+  it('destroys a newly attached AsyncValidationService immediately when a nested batch rolls back', async () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ name: { value: 'old' } });
+    const reject = vi.fn(async () => ({ path: 'name', valid: false, message: 'bad' }));
+    let nestedService: AsyncValidationService | undefined;
+    let pending: Promise<ValidationResult> | undefined;
+    engine.batch(() => {
+      expect(() =>
+        engine.batch(() => {
+          nestedService = new AsyncValidationService(validation, { debounceMs: 10 });
+          nestedService.registerAsyncValidator('name', reject);
+          pending = nestedService.validateAsync('name', 'new');
+          throw new Error('inner rollback');
+        }),
+      ).toThrow('inner rollback');
+      expect(nestedService?.getPendingPaths()).toEqual([]);
+    });
+    await vi.runAllTimersAsync();
+    expect(reject).not.toHaveBeenCalled();
+    await expect(pending).resolves.toMatchObject({ valid: true });
+    engine.destroy();
   });
 });

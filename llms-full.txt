@@ -539,9 +539,10 @@ optional program. Committed and speculative records share 128 slots and
 512 KiB. Reserve one slot and space for a maximum record on commit. A
 full speculative suffix skips further inserts. Each savepoint stores
 only its start index. A successful nested frame keeps its suffix for
-the parent. Aborts, previews and recompilation discard it. Eviction waits
-for outer commit. Destroy releases the arena. Registry sharing never
-shares cache ownership. Standalone helpers run uncached.
+the parent. Aborts, previews and recompilation discard it. Inside a
+transaction, eviction waits for outer commit; outside a transaction,
+`put()` reserves room immediately. Destroy releases the arena. Registry
+sharing never shares cache ownership. Standalone helpers run uncached.
 
 ### 4.4 Plugins: read only observers and explicit derivations
 
@@ -2032,7 +2033,9 @@ to snapshot rejected edits by path. See
 `createWtNumericEditor()` in `@welltaut/angular/runtime` for headless numeric editing. Subscribe
 to calculation readiness with `validation.subscribeToValidationStatus(listener)`. Angular provides
 `engineService.selectValidationStatus()` and React provides `useWtValidationStatus(validation)`.
-A field slice can expose an `evaluationError` alongside its validation result.
+A field slice can expose an `evaluationError` alongside its validation result. Recompiling a schema
+resets validation state and notifies status, draft, and adapter listeners; it does not notify
+`subscribeToValidations()` listeners.
 
 #### Scoped validation in the 0.3 preview
 
@@ -3105,7 +3108,7 @@ case folding or normalization.
 | Escaped literals | A backslash escapes `^`, `$`, `\`, `.`, `*`, `+`, `?`, `(`, `)`, `[`, `]`, `{`, `}`, `\|` or `/`. Inside a class it also escapes `-`. |
 | Controls | `\n`, `\r`, `\t`, `\f`, `\v`. Use exactly two hex digits in `\xHH` or four in `\uHHHH`. |
 | Shorthands | `\d` matches ASCII digits. `\w` adds ASCII letters and underscore. `\s` matches the whitespace below. `\D`, `\W` and `\S` are their complements. |
-| Classes | A nonempty union such as `[A-Z0-9_]`. Leading `^` negates it. Ranges are inclusive and ascending with single-unit endpoints. Escape literal brackets. Put a literal hyphen first or last, or escape it. |
+| Classes | A nonempty union such as `[A-Z0-9_]`. Leading `^` negates it. Ranges are inclusive and ascending with single-unit endpoints. Escape literal brackets. Put a literal hyphen first or last, or escape it; avoid unescaped `--` (use `[-\-]`). |
 | Repetition | Apply `?`, `*`, `+`, `{m}`, `{m,}` or `{m,n}` to one atom or group. Use unsigned ASCII digits without leading zeros except `0`. Require `m <= n`. Greedy repetition accepts nullable bodies. |
 | `syntax` | Malformed escapes, empty classes (`[]` and `[^]`), missing or stray delimiters, reversed ranges or bounds, stray braces, quantified anchors and successive quantifiers such as `a**`. |
 | `unsupported` | Lookaround, named groups, inline flags, lazy or possessive modifiers, backreferences, `\0`, octal or identity escapes, word boundaries, Unicode properties, `\u{...}`, nested classes, class operators `&&` and `--`, and shorthand range endpoints. |
@@ -3609,7 +3612,7 @@ other keyword is rejected. Empty objects must declare `properties: {}`.
 | `pattern` | String search using Core's bounded matcher. ASCII atoms, positive classes and ranges, escaped ASCII, `\d`, `\w`, anchors, groups, alternation and bounded-language repeats. No wildcard dot, negation, complement classes, non-ASCII atoms or flags. |
 | `format` | Only `email` on a string. Annotation without assertion. |
 | `title`, `description` | String annotations on typed schemas. |
-| `default` | Bounded JSON annotation. No automatic assignment or requirement to satisfy the schema. Disallowed on calculated fields. |
+| `default` | Bounded JSON annotation. No automatic assignment or requirement to satisfy the schema. Disallowed on calculated fields. Keys also exclude `__proto__`, `prototype` and `constructor`. |
 | `readOnly` | Boolean annotation. An ordinary input remains writable. False conflicts with a calculation. |
 | `x-welltaut` | Closed object on scalar properties only. Definitions inherit the placement of their use. No extensions on array items. |
 
@@ -3634,7 +3637,9 @@ Decimal fields carry canonical strings. Standard values must be finite,
 with safe integral values, up to 64 coefficient digits and scale 36.
 Intermediate arithmetic is limited to 128 digits. A decoder may have
 already rounded a numeric token. Use canonical strings for exact authored
-Decimal values. String assertions run before Decimal checks.
+Decimal values. String assertions run before Decimal checks. Non-canonical
+or non-numeric `enum` and `const` strings on Decimal fields still compile
+and are rejected during instance checks.
 
 Check expressions in unused definitions too. The compiler checks each
 disconnected object template with its own sibling scope and access to

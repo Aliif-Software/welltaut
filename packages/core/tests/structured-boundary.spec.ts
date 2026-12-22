@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   CommandType,
+  ErrorCode,
   InMemoryBlackboard,
   PrecisionMode,
+  WtEngine,
   importStructuredData,
   toStructuredData,
   type EngineValue,
@@ -365,4 +367,71 @@ it('reports oversized keys in UTF-16 order without masking an earlier field erro
       rejected('decimal', '/amount'),
     );
   }
+});
+
+it('rejects oversized collection payloads before copying elements', () => {
+  const engine = new WtEngine({ maxCollectionRows: 2, maxTotalCollectionRows: 2 });
+  engine.compile({ items: rows({ x: { value: 1 } }) });
+  const getter = vi.fn(() => 1);
+  const hostile = Array.from({ length: 3 }, (_, index) =>
+    index === 0 ? Object.defineProperty({}, 'x', { enumerable: true, get: getter }) : {},
+  );
+  expect(() => importStructuredData(engine, { items: hostile }, replace)).toThrowError(
+    expect.objectContaining({ code: ErrorCode.CollectionLimitExceeded }),
+  );
+  expect(getter).not.toHaveBeenCalled();
+
+  const totalEngine = new WtEngine({ maxCollectionRows: 10, maxTotalCollectionRows: 2 });
+  totalEngine.compile({ items: rows({ x: { value: 1 } }) });
+  totalEngine.appendItem('items', { x: 1 });
+  expect(() => importStructuredData(totalEngine, { items: [{}, {}, {}, {}] }, replace)).toThrowError(
+    expect.objectContaining({
+      code: ErrorCode.CollectionLimitExceeded,
+      details: expect.objectContaining({
+        actual: 4,
+        limit: 2,
+        units: 'total rows',
+      }),
+    }),
+  );
+  totalEngine.destroy();
+
+  const patchEngine = new WtEngine({ maxCollectionRows: 10, maxTotalCollectionRows: 2 });
+  patchEngine.compile({ items: rows({ x: { value: 1 } }), other: rows({ x: { value: 1 } }) });
+  patchEngine.appendItem('items', { x: 1 });
+  expect(() => importStructuredData(patchEngine, { other: [{}, {}, {}] }, patch)).toThrowError(
+    expect.objectContaining({
+      code: ErrorCode.CollectionLimitExceeded,
+      details: expect.objectContaining({
+        actual: 4,
+        limit: 2,
+        units: 'total rows',
+      }),
+    }),
+  );
+  patchEngine.destroy();
+});
+
+it('allows shared array references in compiled schema defaults during replace with applyDefaults', () => {
+  const shared = [1, 2];
+  const engine = setup({ tags: { value: [shared, shared] } });
+  importStructuredData(engine, {}, { mode: 'replace', applyDefaults: true });
+  expect(toStructuredData(engine)).toStrictEqual({ tags: [shared, shared] });
+});
+
+it('avoids expanding huge oversized keys in error pointers', () => {
+  const engine = setup({ x: {} });
+  const huge = '~'.repeat(16_384);
+  expect(() => importStructuredData(engine, { [huge]: 1 }, patch)).toThrowError(
+    expect.objectContaining({
+      code: ErrorCode.InvalidCommand,
+      details: expect.objectContaining({
+        reason: 'resource',
+        limit: maxName,
+        actual: huge.length,
+        units: 'key UTF-16 units',
+        pointer: '',
+      }),
+    }),
+  );
 });

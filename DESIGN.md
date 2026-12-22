@@ -194,9 +194,10 @@ optional program. Committed and speculative records share 128 slots and
 512 KiB. Reserve one slot and space for a maximum record on commit. A
 full speculative suffix skips further inserts. Each savepoint stores
 only its start index. A successful nested frame keeps its suffix for
-the parent. Aborts, previews and recompilation discard it. Eviction waits
-for outer commit. Destroy releases the arena. Registry sharing never
-shares cache ownership. Standalone helpers run uncached.
+the parent. Aborts, previews and recompilation discard it. Inside a
+transaction, eviction waits for outer commit; outside a transaction,
+`put()` reserves room immediately. Destroy releases the arena. Registry
+sharing never shares cache ownership. Standalone helpers run uncached.
 
 ### 4.4 Plugins: read only observers and explicit derivations
 

@@ -163,6 +163,8 @@ export class ValidationRules {
       this.syncResultCache.clear();
       this.fieldSliceCache.clear();
     }
+    const previousImpure =
+      skipEvaluation && this.impureValidationPaths.size > 0 ? new Set(this.impureValidationPaths) : undefined;
     this.impureValidationPaths.clear();
     if (!skipEvaluation) {
       this.batch.pendingDirtyPaths.clear();
@@ -171,9 +173,10 @@ export class ValidationRules {
     for (const [path, field] of Object.entries(schema)) {
       this.updateValidationRulesForPath(path, field, schema);
       // Opaque validators can depend on declarations outside their field.
-      // Keep the established lazy refresh after a full schema rollback.
+      // Keep the established lazy refresh and impurity flag after a full schema rollback.
       if (skipEvaluation && field.validations?.some(({ rule }) => this.customValidators.has(rule.trim()))) {
         this.syncResultCache.delete(path);
+        if (previousImpure?.has(path)) this.impureValidationPaths.add(path);
       }
     }
     if (!skipEvaluation && this.engine.isCompiled() && !this.engine.isInTransaction()) {

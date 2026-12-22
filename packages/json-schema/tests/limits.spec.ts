@@ -72,6 +72,26 @@ describe('preflight and terminal resource diagnostics', () => {
     rejects({ ...record({}), $defs: named(Limit.definitions + 1, scalar) }, 'limit', '$defs', '/$defs');
     compile(chain(Limit.references));
     rejects(chain(Limit.references + 1), 'limit', '$ref', at + '/$ref');
+    // Independent 1-hop references across nested properties do not form one chain and retain full refTrace.
+    const nestedDefs = (leaf: Record<string, unknown>) => {
+      const defs: Record<string, unknown> = {};
+      for (let i = Limit.references; i >= 0; i--) {
+        defs['D' + i] = i === Limit.references ? record({ leaf }) : record({ next: ref('D' + (i + 1)) });
+      }
+      return { ...record({ next: ref('D0') }), $defs: defs };
+    };
+    compile(nestedDefs(scalar()));
+    const expectedTrace = [
+      '/properties/next/$ref',
+      ...Array.from({ length: Limit.references }, (_, i) => '/$defs/D' + i + '/properties/next/$ref'),
+    ];
+    rejects(
+      nestedDefs({ ...scalar(), maxLength: -1 }),
+      'schema',
+      'maxLength',
+      '/$defs/D' + Limit.references + '/properties/leaf/maxLength',
+      expectedTrace,
+    );
     const key = 'k'.repeat(Limit.name);
     const paths = (length: number) => ({
       ...record({ [key]: nest(15, ref('Part'), key) }),

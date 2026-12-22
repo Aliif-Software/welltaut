@@ -416,4 +416,18 @@ describe('evaluation causePaths', () => {
     expect(getEvalIssue(validation, 'outB').causePaths).toEqual(['b']);
     engine.destroy();
   });
+
+  it('keeps visibility attribution separate from fields prefixed with \\0vis:', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      a: { value: null },
+      b: { value: null },
+      '\0vis:target': { rule: 'a + 1' },
+      target: { value: 'ok', visibility: { rule: 'b > 0', onHide: HiddenValueBehavior.Preserve } },
+    });
+    expect(getEvalIssue(validation, '\0vis:target').causePaths).toEqual(['a']);
+    expect(getEvalIssue(validation, 'target').causePaths).toEqual(['b']);
+    engine.destroy();
+  });
 });

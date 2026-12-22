@@ -290,4 +290,120 @@ describe('compile lifecycle', () => {
     expect(result.current.getValue('doubled')).toBe(20);
     expect(result.current.validation.validateField('code').valid).toBe(true);
   });
+
+  it('keeps a synchronous compile listener schema across subsequent engineOptions replacement', () => {
+    const schemaA = { v: { value: 'a' } };
+    const schemaB = { v: { value: 'b' } };
+    const schemaC = { v: { value: 'c' } };
+    const initialProps: {
+      schema: Record<string, unknown>;
+      engineOptions: { logger: Record<string, never>; maxCollectionRows?: number };
+    } = { schema: schemaA, engineOptions: { logger: {} } };
+    const { result, rerender } = renderHook(
+      ({ schema, engineOptions }) => useWtEngine(schema as Parameters<typeof useWtEngine>[0], { engineOptions }),
+      { initialProps },
+    );
+
+    const stop = result.current.engine.subscribeToCompiles(() => {
+      stop();
+      result.current.compile(schemaC);
+    });
+    act(() => {
+      result.current.compile(schemaB);
+    });
+    expect(result.current.getValue('v')).toBe('c');
+
+    rerender({ schema: schemaA, engineOptions: { logger: {}, maxCollectionRows: 100 } });
+    expect(result.current.getValue('v')).toBe('c');
+  });
+
+  it('records the successful outer compile when a synchronous compile listener attempts a failing compile', () => {
+    const schemaA = { v: { value: 'a' } };
+    const schemaB = { v: { value: 'b' } };
+    const initialProps: {
+      schema: Record<string, unknown>;
+      engineOptions: { logger: Record<string, never>; maxCollectionRows?: number };
+    } = { schema: schemaA, engineOptions: { logger: {} } };
+    const { result, rerender } = renderHook(
+      ({ schema, engineOptions }) => useWtEngine(schema as Parameters<typeof useWtEngine>[0], { engineOptions }),
+      { initialProps },
+    );
+
+    const stop = result.current.engine.subscribeToCompiles(() => {
+      stop();
+      expect(() => result.current.compile({ broken: { rule: '1 +' } })).toThrow();
+    });
+    act(() => {
+      result.current.compile(schemaB);
+    });
+    expect(result.current.getValue('v')).toBe('b');
+
+    rerender({ schema: schemaA, engineOptions: { logger: {}, maxCollectionRows: 100 } });
+    expect(result.current.getValue('v')).toBe('b');
+  });
+
+  it('rejects invalid staged validator names before mutating a custom registry without rollback when no schema is set', () => {
+    const baseRegistry = FunctionRegistry.createWithBuiltins();
+    const registered: string[] = [];
+    const noRollbackRegistry = {
+      get: (name: string) => baseRegistry.get(name),
+      freeze: () => baseRegistry.freeze(),
+      isFrozen: () => baseRegistry.isFrozen(),
+      register: baseRegistry.register.bind(baseRegistry),
+      registerFunction: (
+        name: string,
+        arity: Parameters<FunctionRegistry['registerFunction']>[1],
+        evaluate: Parameters<FunctionRegistry['registerFunction']>[2],
+        options?: Parameters<FunctionRegistry['registerFunction']>[3],
+      ) => {
+        registered.push(name);
+        baseRegistry.registerFunction(name, arity, evaluate, options);
+      },
+    };
+    const initialOptions: UseWtEngineOptions = {
+      functions: [
+        {
+          name: 'TRIPLE',
+          arity: { kind: ArityKind.Exact, count: 1 },
+          evaluate: ([v]) => Number(v) * 3,
+        },
+      ],
+      engineOptions: { logger: {} },
+    };
+    const { rerender } = renderHook(({ options }: { options: UseWtEngineOptions }) => useWtEngine(undefined, options), {
+      initialProps: { options: initialOptions },
+    });
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(() =>
+        rerender({
+          options: {
+            validators: { '   ': () => true },
+            engineOptions: { registry: noRollbackRegistry, logger: {} },
+          },
+        }),
+      ).toThrow();
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(registered).toEqual([]);
+  });
+
+  it('updates logger callbacks on the active engine when only logger functions change', () => {
+    const warnA = vi.fn();
+    const warnB = vi.fn();
+    const schema = { x: { value: 1 } };
+    const { result, rerender } = renderHook(
+      ({ warn }: { warn: (message: string) => void }) => useWtEngine(schema, { engineOptions: { logger: { warn } } }),
+      { initialProps: { warn: warnA } },
+    );
+
+    rerender({ warn: warnB });
+    act(() => {
+      result.current.registerPlugin({ name: 'late', init: () => {}, onDestroy: () => {} });
+    });
+    expect(warnA).not.toHaveBeenCalled();
+    expect(warnB).toHaveBeenCalled();
+  });
 });

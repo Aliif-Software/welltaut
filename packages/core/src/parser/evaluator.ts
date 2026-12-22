@@ -448,13 +448,15 @@ export class Evaluator implements IEvaluator {
     } else {
       const argsResult = this.numeric.evaluateArgumentList(node.args, context);
       if (!argsResult.ok) return argsResult;
-      const args = this.decimal
-        ? argsResult.value.map((value, index) => this.encodeFunctionArgument(node.callee, value, index, builtin))
-        : (argsResult.value as EngineValue[]);
-      // A branded alias or a registry from the other module format must use this engine's cache.
+      // A branded alias or a registry from the other module format must use this engine's cache and strict type checks.
       const match = builtin
         ? node.callee === FunctionName.Match
         : isBuiltinEvaluator(FunctionName.Match, func.evaluate);
+      const args = this.decimal
+        ? argsResult.value.map((value, index) =>
+            this.encodeFunctionArgument(node.callee, value, index, builtin || match),
+          )
+        : (argsResult.value as EngineValue[]);
       result = match ? matchPattern(args[0], args[1], patternCaches.get(this)) : func.evaluate(args, this.runtime);
     }
 

@@ -427,7 +427,7 @@ describe('ordered state', () => {
       errors: {},
       rowKeys: { 'bad[01]': [{ key: 'k', index: 0 }] },
       order: { 'bad[01]': ['k'] },
-      presentContainers: ['bad[01]'],
+      presentContainers: ['bad[01]', 'bad[01].sub', 'orphan[01].sub'],
     };
     const cleaned = migrateLegacyDecimalState(malformed, { x: { value: 1 } });
     expect(cleaned.rowKeys).toEqual({});
@@ -435,6 +435,19 @@ describe('ordered state', () => {
       expect(cleaned.order).toEqual({});
       expect(cleaned.presentContainers).toEqual([]);
     }
+
+    class SubArray extends Array<string> {}
+    const subclassed = new SubArray('bad');
+    expect(() =>
+      engine.importState({
+        version: 2,
+        values: {},
+        errors: {},
+        rowKeys: {},
+        order: {},
+        presentContainers: subclassed as unknown as readonly string[],
+      }),
+    ).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
 
     const histEngine = new WtEngine();
     histEngine.compile({ 'meta.note': {} });

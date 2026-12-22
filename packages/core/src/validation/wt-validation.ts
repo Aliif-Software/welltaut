@@ -9,7 +9,13 @@ import { evalErrorsEqual, valuesEqual } from '../core/transaction';
 import { DecimalError } from '../precision/big-decimal';
 import { canonicalDecimal } from '../precision/decimal-input';
 import { ValidationBatch } from './validation-batch';
-import { ATTACH_ASYNC_INDEX, type AsyncIndex, NOTIFY_VALIDATION_STATUS, STAGE_ASYNC } from './validation-internal';
+import {
+  ATTACH_ASYNC_INDEX,
+  type AsyncIndex,
+  DESTROY_ASYNC,
+  NOTIFY_VALIDATION_STATUS,
+  STAGE_ASYNC,
+} from './validation-internal';
 import { type ValidationPreviewCallback } from './validation-preview';
 import { ValidationInputs, ValidationReader } from './validation-reader';
 import {
@@ -725,7 +731,12 @@ export class WtValidation {
 
   private destroyAsyncSource(source: AsyncValidationSource | null): void {
     try {
-      if (source?.destroy) source.destroy();
+      const immediate =
+        source && this.engine.isInTransaction()
+          ? (source as { [DESTROY_ASYNC]?: () => void })[DESTROY_ASYNC]
+          : undefined;
+      if (immediate) immediate.call(source);
+      else if (source?.destroy) source.destroy();
       else if (this.inputs.disposed) source?.cancelAllPending?.();
     } catch (error) {
       safeLogError(this.host.getLogger(), 'Async validation source destroy error:', error);

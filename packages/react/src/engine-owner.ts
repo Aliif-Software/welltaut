@@ -76,7 +76,7 @@ function replayRegisteredExtensions(
   extensions: RegisteredExtensions,
   targetEngine: WtEngine,
   targetValidation: WtValidation,
-  options?: { readonly skipExistingFunctions?: boolean },
+  options?: { readonly skipExistingFunctions?: boolean; readonly skipValidators?: boolean },
 ): void {
   const registryView = options?.skipExistingFunctions === true ? targetEngine.getFunctionRegistry() : undefined;
   for (const fn of extensions.functions.values()) {
@@ -88,7 +88,9 @@ function replayRegisteredExtensions(
       fn.pure !== undefined ? { pure: fn.pure } : undefined,
     );
   }
-  targetValidation.registerValidators([...extensions.validators.entries()]);
+  if (options?.skipValidators !== true) {
+    targetValidation.registerValidators([...extensions.validators.entries()]);
+  }
 }
 
 export class EngineOwner {
@@ -110,6 +112,7 @@ export class EngineOwner {
   private lastObservedSchemaSignature: string | null = null;
   private lastCompileOptions: OwnedCompileOptions | undefined;
   private lastOptions: UseWtEngineOptions | undefined;
+  private schemaWriteSerial = 0;
   private extensions: RegisteredExtensions = {
     functions: new Map(),
     validators: new Map(),
@@ -378,10 +381,12 @@ export class EngineOwner {
             plugins: this.extensions.plugins,
           });
         } else {
+          // Validate and install staged validators before mutating a custom registry.
+          nextValidation.registerValidators([...this.extensions.validators, ...stagedValidatorInputs]);
           replayRegisteredExtensions(this.extensions, nextEngine, nextValidation, {
             skipExistingFunctions: Boolean(registry),
+            skipValidators: true,
           });
-          nextValidation.registerValidators(stagedValidatorInputs);
           attachRestoredPlugins(nextEngine, this.extensions.plugins);
         }
       } catch (error) {
@@ -394,6 +399,10 @@ export class EngineOwner {
         this.extensions.validators.set(name.trim(), validate);
       }
       Object.assign(this, nextPair);
+      this.pendingRegistry?.commit();
+      delete this.pendingRegistry;
+      this.pendingActivation = null;
+      this.schemaWriteSerial += 1;
       this.lastSchema = targetSchema;
       this.lastSchemaSignature = propSchemaChanged ? nextObservedSignature : this.lastSchemaSignature;
       this.lastObservedSchema = initialSchema;
@@ -413,14 +422,18 @@ export class EngineOwner {
       const activeValidation = this.validation;
       if (targetSchema) {
         const effectiveCompileOpts = this.resolveEffectiveCompileOptions(options);
+        const serial = this.schemaWriteSerial;
         this.compileAndRecordExtensions(activeValidation, targetSchema, effectiveCompileOpts, {
           validators: changedValidators,
         });
-        this.lastSchema = targetSchema;
-        this.lastSchemaSignature = propSchemaChanged ? nextObservedSignature : this.lastSchemaSignature;
+        if (this.schemaWriteSerial === serial) {
+          this.schemaWriteSerial += 1;
+          this.lastSchema = targetSchema;
+          this.lastSchemaSignature = propSchemaChanged ? nextObservedSignature : this.lastSchemaSignature;
+          this.lastCompileOptions = effectiveCompileOpts;
+        }
         this.lastObservedSchema = initialSchema;
         this.lastObservedSchemaSignature = initialSchema !== undefined ? nextObservedSignature : null;
-        this.lastCompileOptions = effectiveCompileOpts;
         this.lastOptions = options;
       }
       return;
@@ -446,15 +459,19 @@ export class EngineOwner {
     compileOpts?: Omit<UseWtEngineOptions, 'engineOptions'>,
   ): void {
     const normalizedCompileOpts = extractCompileOptions(compileOpts);
+    const serial = this.schemaWriteSerial;
     this.compileAndRecordExtensions(
       validation,
       schema,
       normalizedCompileOpts,
       compileExtensions(compileOpts, this.pendingInitialFunctions()),
     );
-    this.lastSchema = schema;
-    this.lastSchemaSignature = serializeSchemaSignature(schema);
-    this.lastCompileOptions = normalizedCompileOpts;
+    if (this.schemaWriteSerial === serial) {
+      this.schemaWriteSerial += 1;
+      this.lastSchema = schema;
+      this.lastSchemaSignature = serializeSchemaSignature(schema);
+      this.lastCompileOptions = normalizedCompileOpts;
+    }
   }
 
   scheduleTeardown(onRestore: () => void): void {

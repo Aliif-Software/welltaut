@@ -252,6 +252,16 @@ function subscribePath(
       engine,
       (event) => {
         if (event.compiled) bareFieldSlices.delete(engine);
+        if (event.draftChange?.kind === 'reset' && event.draftChange.removedPaths?.length) {
+          const slices = bareFieldSlices.get(engine);
+          const numericRows = numeric.get(engine);
+          const presentationRows = presentation.get(engine);
+          for (const removed of event.draftChange.removedPaths) {
+            slices?.delete(removed);
+            numericRows?.delete(removed);
+            presentationRows?.delete(removed);
+          }
+        }
         const affected = Reflect.get(event, fields) as readonly string[] | undefined;
         notifyPaths(byPath, affected);
         if (event.compiled || event.changeSet?.orderChangedPaths)

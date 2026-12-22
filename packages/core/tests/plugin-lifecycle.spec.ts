@@ -241,4 +241,17 @@ describe('plugin lifecycle', () => {
     expect(() => cleanupValidation.destroy()).not.toThrow();
     expect(cleanupValidation.validateField('a').valid).toBe(true);
   });
+
+  it('destroys a plugin immediately if plugin.init() destroys the engine', () => {
+    const engine = new WtEngine({ logger: {} });
+    const onDestroy = vi.fn();
+    engine.registerPlugin({
+      name: 'self-destroy',
+      init: () => {
+        engine.destroy();
+      },
+      onDestroy,
+    });
+    expect(onDestroy).toHaveBeenCalledTimes(1);
+  });
 });

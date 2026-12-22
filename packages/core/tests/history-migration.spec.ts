@@ -433,4 +433,12 @@ describe('EngineHistory', () => {
     expect(history.getSnapshot().canUndo).toBe(true);
     unsubscribe();
   });
+
+  it('rejects invalid maxDepth options', () => {
+    for (const maxDepth of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
+      expect(() => new EngineHistory(engine, { maxDepth })).toThrow(
+        expect.objectContaining({ code: ErrorCode.InvalidCommand }),
+      );
+    }
+  });
 });

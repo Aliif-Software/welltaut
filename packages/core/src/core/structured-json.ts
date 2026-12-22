@@ -56,6 +56,7 @@ export class StructuredBoundary {
   constructor(
     readonly operation: Operation,
     private readonly onField?: (at: Location, target: Shape | undefined, value: StructuredValue) => void,
+    private readonly onCollection?: (at: Location, length: number) => void,
   ) {}
 
   fail(
@@ -139,7 +140,14 @@ export class StructuredBoundary {
    * For input, copy before planning or invoking plugins. For projection, call only on included leaves, counting emitted
    * containers separately.
    */
-  copy(value: unknown, at: Location, key?: string, shape?: Shape, seen = this.seen): StructuredValue {
+  copy(
+    value: unknown,
+    at: Location,
+    key?: string,
+    shape?: Shape,
+    seen = this.seen,
+    allowSharedArrays = false,
+  ): StructuredValue {
     this.enter(at, key);
     if (value === null || typeof value === 'boolean') return value;
     if (typeof value === 'string') {
@@ -161,17 +169,18 @@ export class StructuredBoundary {
         // The intrinsic length is the sole non-index property of a dense array.
         if (Reflect.ownKeys(value).length !== length + 1) this.fail('json', at);
         const item = shape?.item;
+        if (item) this.onCollection?.(at, length);
         const copy: StructuredValue[] = [];
         for (let i = 0; i < length; i++) {
           const child = element(at, i, item ? i : undefined);
-          const entry = this.copy(this.own(value, i, child), child, undefined, item, seen);
+          const entry = this.copy(this.own(value, i, child), child, undefined, item, seen, allowSharedArrays);
           if (item && !isObject(entry)) this.fail('shape', child);
           copy.push(entry);
         }
         return Object.freeze(copy);
       } finally {
-        // Inputs must be trees. Calculated values may share arrays outside the active path.
-        if (exporting) seen.delete(value);
+        // Inputs must be trees. Calculated values and internal defaults may share arrays outside the active path.
+        if (exporting || allowSharedArrays) seen.delete(value);
       }
     }
     if (!isPlainRecord(value)) this.fail('json', at);
@@ -201,7 +210,10 @@ export class StructuredBoundary {
       if (shape && !shape.item && (!shape.field || shape.field.group)) this.onField?.(child, target, entry);
       copy[name] = entry;
     }
-    if (first !== undefined) this.limit(property(at, first), first.length, MAX_KEY, 'key UTF-16 units');
+    if (first !== undefined) {
+      const target = first.length <= MAX_KEY * 4 ? property(at, first) : at;
+      this.limit(target, first.length, MAX_KEY, 'key UTF-16 units');
+    }
     return Object.freeze(copy);
   }
 }

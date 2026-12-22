@@ -36,7 +36,8 @@ function compareUtf16(a: string, b: string): number {
 }
 
 class CausePathResolver {
-  private readonly cache = new Map<string, readonly string[] | null>();
+  private readonly fieldCache = new Map<string, readonly string[] | null>();
+  private readonly visibilityCache = new Map<string, readonly string[] | null>();
   private totalVisits = 0;
 
   constructor(private readonly host: EngineInternalHost) {}
@@ -44,14 +45,15 @@ class CausePathResolver {
   resolve(path: string, error: Readonly<EvalError>): readonly string[] | undefined {
     const schema = this.host.getReadonlySchema();
     const isVisibility = error.phase === EvalPhase.Visibility;
-    const rootKey = isVisibility ? `\0vis:${path}` : path;
-    const cached = this.cache.get(rootKey);
+    const cache = isVisibility ? this.visibilityCache : this.fieldCache;
+    const cached = cache.get(path);
     if (cached !== undefined) return cached ?? undefined;
     const state = {
       visits: 0,
       cycleHit: false,
       issueExhausted: false,
-      active: new Set<string>(),
+      fieldActive: new Set<string>(),
+      visibilityActive: new Set<string>(),
       causes: new Set<string>(),
     };
     const ok = this.visit(path, error, schema, isVisibility, state);
@@ -59,7 +61,7 @@ class CausePathResolver {
       ok && state.causes.size > 0 && state.causes.size <= CausePathLimit.MaxCausesPerIssue
         ? Object.freeze(Array.from(state.causes).sort(compareUtf16))
         : null;
-    if (!state.cycleHit && !state.issueExhausted) this.cache.set(rootKey, result);
+    if (!state.cycleHit && !state.issueExhausted) cache.set(path, result);
     return result ?? undefined;
   }
 
@@ -72,16 +74,18 @@ class CausePathResolver {
       visits: number;
       cycleHit: boolean;
       issueExhausted: boolean;
-      active: Set<string>;
+      fieldActive: Set<string>;
+      visibilityActive: Set<string>;
       causes: Set<string>;
     },
   ): boolean {
-    const visitKey = isVisibility ? `\0vis:${path}` : path;
-    if (state.active.has(visitKey)) {
+    const active = isVisibility ? state.visibilityActive : state.fieldActive;
+    const cache = isVisibility ? this.visibilityCache : this.fieldCache;
+    if (active.has(path)) {
       state.cycleHit = true;
       return false;
     }
-    const cached = this.cache.get(visitKey);
+    const cached = cache.get(path);
     if (cached !== undefined) {
       if (cached === null) return false;
       for (const cause of cached) {
@@ -99,7 +103,7 @@ class CausePathResolver {
     }
     state.visits += 1;
     this.totalVisits += 1;
-    state.active.add(visitKey);
+    active.add(path);
     try {
       const direct = this.host.getFailureCauses?.(path, error?.phase);
       const candidates =
@@ -113,24 +117,24 @@ class CausePathResolver {
           ? [error.dependencyPath]
           : undefined);
       if (!candidates || candidates.length === 0) {
-        this.cache.set(visitKey, null);
+        cache.set(path, null);
         return false;
       }
       const localCauses = new Set<string>();
       for (const candidate of candidates) {
         if (!Object.hasOwn(schema, candidate)) {
-          this.cache.set(visitKey, null);
+          cache.set(path, null);
           return false;
         }
         const field = schema[candidate];
         if (!field) {
-          this.cache.set(visitKey, null);
+          cache.set(path, null);
           return false;
         }
         if (field.rule === undefined && !field.group && !field.collection) {
           localCauses.add(candidate);
           if (localCauses.size > CausePathLimit.MaxCausesPerIssue) {
-            this.cache.set(visitKey, null);
+            cache.set(path, null);
             return false;
           }
           continue;
@@ -138,14 +142,15 @@ class CausePathResolver {
         if (field.rule !== undefined) {
           const upstream = this.host.getRawBlackboardNode(candidate);
           if (upstream?.kind !== 'error') {
-            this.cache.set(visitKey, null);
+            cache.set(path, null);
             return false;
           }
           const nested = {
             visits: state.visits,
             cycleHit: false,
             issueExhausted: false,
-            active: state.active,
+            fieldActive: state.fieldActive,
+            visibilityActive: state.visibilityActive,
             causes: localCauses,
           };
           const ok = this.visit(candidate, upstream.error, schema, false, nested);
@@ -153,27 +158,27 @@ class CausePathResolver {
           if (nested.cycleHit) state.cycleHit = true;
           if (nested.issueExhausted) state.issueExhausted = true;
           if (!ok || localCauses.size > CausePathLimit.MaxCausesPerIssue) {
-            if (!nested.cycleHit && !nested.issueExhausted) this.cache.set(visitKey, null);
+            if (!nested.cycleHit && !nested.issueExhausted) cache.set(path, null);
             return false;
           }
           continue;
         }
-        this.cache.set(visitKey, null);
+        cache.set(path, null);
         return false;
       }
       if (localCauses.size === 0 || localCauses.size > CausePathLimit.MaxCausesPerIssue) {
-        this.cache.set(visitKey, null);
+        cache.set(path, null);
         return false;
       }
       const frozen = Object.freeze(Array.from(localCauses).sort(compareUtf16));
-      if (!state.cycleHit && !state.issueExhausted) this.cache.set(visitKey, frozen);
+      if (!state.cycleHit && !state.issueExhausted) cache.set(path, frozen);
       for (const cause of frozen) {
         state.causes.add(cause);
         if (state.causes.size > CausePathLimit.MaxCausesPerIssue) return false;
       }
       return true;
     } finally {
-      state.active.delete(visitKey);
+      active.delete(path);
     }
   }
 }

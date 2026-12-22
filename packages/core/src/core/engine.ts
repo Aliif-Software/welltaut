@@ -660,11 +660,12 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
 
   /** Replace runtime callbacks while keeping the compiled schema and values. */
   updateRuntimeCallbacks(
-    options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError'>,
+    options?: Pick<EngineOptions, 'clock' | 'idGenerator' | 'onTrace' | 'onQueuedDispatchError' | 'logger'>,
   ): void {
     this.transactions.assertWritable();
     this.tx.updateRuntimeCallbacks(options);
     this.events.onQueuedDispatchError = options?.onQueuedDispatchError;
+    if (options?.logger !== undefined) this.events.logger = options.logger;
   }
 
   getFunctionRegistry(): IFunctionRegistryView {

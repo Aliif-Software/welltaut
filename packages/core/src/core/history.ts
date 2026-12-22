@@ -77,7 +77,14 @@ export class EngineHistory {
     options: EngineHistoryOptions = {},
   ) {
     this.host = (engine as Partial<EngineWithInternalHost>)[ENGINE_INTERNAL_HOST];
-    this.maxDepth = options.maxDepth ?? EngineLimit.MaxEngineHistoryDepth;
+    const maxDepth = options.maxDepth ?? EngineLimit.MaxEngineHistoryDepth;
+    if (!Number.isSafeInteger(maxDepth) || maxDepth < 0) {
+      throw new WtProtocolError(
+        ErrorCode.InvalidCommand,
+        'EngineHistory maxDepth must be a non-negative safe integer.',
+      );
+    }
+    this.maxDepth = maxDepth;
     this.autoCheckpoint = options.autoCheckpoint !== false;
   }
 

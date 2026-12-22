@@ -79,9 +79,8 @@ function measure(top: Node, definitions: ReadonlyMap<string, Node>) {
       const add = (entry: Node, key: string) => {
         const at = site.trace ? { ...entry.site, trace: site.trace } : entry.site;
         if (level >= Limit.nesting) fail('limit', key, at);
-        const sub = visit(entry, at, level + 1, depth);
+        const sub = visit(entry, at, level + 1, 0);
         size.height = Math.max(size.height, sub.height + 1);
-        size.depth = Math.max(size.depth, sub.depth);
         // Stop at the first overflowing edge. Never multiply or materialize the remaining fan-out.
         size.nodes += sub.nodes;
         size.refs += sub.refs;
@@ -104,15 +103,15 @@ function measure(top: Node, definitions: ReadonlyMap<string, Node>) {
 // Record the first reachable use even for a broken edge. Mark the target
 // before following its children, since graph validation has yet to run.
 // Diagnostics use this trace. Subtree sizing starts each definition at zero.
-function locate(node: Node, level = 0, trace?: readonly string[]) {
+function locate(node: Node, level = 0, trace?: readonly string[], depth = 0) {
   if (node.site.trace || level > Limit.nesting) return;
   if (trace) node.site = { pointer: node.site.pointer, trace };
   if (node.target) {
-    if (trace?.length === Limit.references) return;
-    locate(node.target, level, [...(trace ?? []), pointer(node.site.pointer, '$ref')]);
+    if (depth === Limit.references) return;
+    locate(node.target, level, [...(trace ?? []), pointer(node.site.pointer, '$ref')], depth + 1);
   } else {
-    if (node.item) locate(node.item, level + 1, trace);
-    for (const property of node.properties.values()) locate(property, level + 1, trace);
+    if (node.item) locate(node.item, level + 1, trace, 0);
+    for (const property of node.properties.values()) locate(property, level + 1, trace, 0);
   }
 }
 

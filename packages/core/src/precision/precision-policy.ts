@@ -6,10 +6,29 @@ export interface IPrecisionPolicy {
   validateAssignment(target: PrecisionMode, value: PrecisionMode): boolean;
 }
 
+const PRECISION_POLICY_BRAND = Symbol.for('welltaut.precisionPolicy.v1');
+const DEFAULT_RESULT_PRECISION = Symbol.for('welltaut.precisionPolicy.getResultPrecision.v1');
+
+export function isDefaultResultPrecision(fn: IPrecisionPolicy['getResultPrecision']): boolean {
+  return Object.hasOwn(fn, DEFAULT_RESULT_PRECISION);
+}
+
 export class PrecisionPolicy implements IPrecisionPolicy {
   private static readonly ORDER: readonly PrecisionMode[] = [PrecisionMode.Standard, PrecisionMode.Decimal];
 
-  constructor(public promotionEnabled: boolean = false) {}
+  constructor(public promotionEnabled: boolean = false) {
+    Object.defineProperty(this, PRECISION_POLICY_BRAND, { value: true });
+  }
+
+  static [Symbol.hasInstance](value: unknown): boolean {
+    if (this !== PrecisionPolicy) {
+      return Function.prototype[Symbol.hasInstance].call(this, value);
+    }
+    return (
+      Function.prototype[Symbol.hasInstance].call(this, value) ||
+      (typeof value === 'object' && value !== null && Object.hasOwn(value, PRECISION_POLICY_BRAND))
+    );
+  }
 
   getResultPrecision(left: PrecisionMode, right: PrecisionMode): PrecisionMode | null {
     if (left === right) return left;
@@ -33,3 +52,5 @@ export class PrecisionPolicy implements IPrecisionPolicy {
     return PrecisionMode.Standard;
   }
 }
+
+Object.defineProperty(PrecisionPolicy.prototype.getResultPrecision, DEFAULT_RESULT_PRECISION, { value: true });

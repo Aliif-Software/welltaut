@@ -10,7 +10,7 @@ import {
   isValidEngineValue,
   isValidationRule,
 } from './field-guards';
-import { FunctionName, type IFunctionRegistryView, type WtField, type WtSchema } from './model';
+import { FunctionMode, FunctionName, type IFunctionRegistryView, type WtField, type WtSchema } from './model';
 import {
   hasForbiddenProtoSegment,
   indexedArrayBase,
@@ -99,10 +99,12 @@ export function checkPatternLiterals(
 ): void {
   visitCalls(ast, ({ callee, args }) => {
     const pattern = args[1];
+    const entry = registry.get(callee);
     if (
       pattern?.type !== AstNodeType.Literal ||
       typeof pattern.value !== 'string' ||
-      !isBuiltinEvaluator(FunctionName.Match, registry.get(callee)?.evaluate)
+      entry?.mode !== FunctionMode.Eager ||
+      !isBuiltinEvaluator(FunctionName.Match, entry.evaluate)
     )
       return;
     const result = checkPattern(pattern.value);

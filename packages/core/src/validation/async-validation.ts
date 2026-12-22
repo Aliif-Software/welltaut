@@ -5,7 +5,13 @@ import { assertNotPreview } from '../core/errors';
 import { ChangeSet, EngineValue } from '../core/model';
 import { innermostRowOwner, rowSegments } from '../core/path';
 import { cloneValue, valuesEqual } from '../core/transaction';
-import { ATTACH_ASYNC_INDEX, type AsyncEvidence, NOTIFY_VALIDATION_STATUS, STAGE_ASYNC } from './validation-internal';
+import {
+  ATTACH_ASYNC_INDEX,
+  DESTROY_ASYNC,
+  type AsyncEvidence,
+  NOTIFY_VALIDATION_STATUS,
+  STAGE_ASYNC,
+} from './validation-internal';
 import { createValidResult, freezeValidationResult, type WtValidation, type ValidationResult } from './wt-validation';
 
 export interface AsyncValidationRequest {
@@ -453,6 +459,10 @@ export class AsyncValidationService {
       this.validation[STAGE_ASYNC](() => this.cancelAllPending(notifyStatus));
       return;
     }
+    this.cancelAllPendingNow(notifyStatus);
+  }
+
+  private cancelAllPendingNow(notifyStatus: boolean): void {
     const paths = new Set<string>([
       ...this.pendingValidations.keys(),
       ...this.resolvedResults.keys(),
@@ -500,9 +510,14 @@ export class AsyncValidationService {
       this.validation[STAGE_ASYNC](() => this.destroy());
       return;
     }
+    this[DESTROY_ASYNC]();
+  }
+
+  [DESTROY_ASYNC](): void {
+    if (this.destroyed) return;
     this.destroyed = true;
     this.validation.clearAsyncValidationSource(this);
-    this.cancelAllPending(false);
+    this.cancelAllPendingNow(false);
     this.resolvedResults.clear();
     this.asyncValidators.clear();
   }

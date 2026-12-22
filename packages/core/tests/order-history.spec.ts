@@ -320,4 +320,45 @@ describe('ordered history and command lifecycle', () => {
     await pending;
     engine.destroy();
   });
+
+  it('keeps an unrelated draft on undo after a move and net-zero edit in one batch', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    load(engine);
+    const history = new EngineHistory(engine);
+    history.attach();
+    engine.batch((dispatch) => {
+      dispatch({ type: CommandType.MoveItem, path: 'items', rowKey: 'c', toPosition: 0 });
+      dispatch({ type: CommandType.SetValue, path: 'counter', payload: 5 });
+      dispatch({ type: CommandType.SetValue, path: 'counter', payload: 0 });
+    });
+    validation.setDraft('counter', { text: '1.', message: 'Incomplete' });
+    expect(history.undo()).toBe(true);
+    expect(validation.getFieldSlice('counter').draft?.text).toBe('1.');
+    engine.destroy();
+  });
+
+  it('keeps an unrelated draft on undo after a move and net-zero delete of an absent field', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({
+      items: { collection: { itemSchema: { name: { value: '' } } } },
+      note: {},
+    });
+    engine.appendItem('items', { name: 'a' });
+    engine.appendItem('items', { name: 'b' });
+    const rowKey = engine.getCollectionRowKey('items', 1);
+    if (!rowKey) throw new Error('Missing row key');
+    const history = new EngineHistory(engine);
+    history.attach();
+    engine.batch((dispatch) => {
+      dispatch({ type: CommandType.MoveItem, path: 'items', rowKey, toPosition: 0 });
+      dispatch({ type: CommandType.SetValue, path: 'note', payload: 'temp' });
+      dispatch({ type: CommandType.Delete, path: 'note' });
+    });
+    validation.setDraft('note', { text: 'draft', message: 'Incomplete' });
+    expect(history.undo()).toBe(true);
+    expect(validation.getFieldSlice('note').draft?.text).toBe('draft');
+    engine.destroy();
+  });
 });

@@ -16,7 +16,7 @@ import {
   type ExactNumeric,
 } from '../precision/big-decimal';
 import { encodeValue, type RuntimeValue } from '../precision/decimal-value';
-import { PrecisionPolicy, type IPrecisionPolicy } from '../precision/precision-policy';
+import { isDefaultResultPrecision, PrecisionPolicy, type IPrecisionPolicy } from '../precision/precision-policy';
 import type { ASTNode, BinaryExpressionNode, CallExpressionNode, ConditionalExpressionNode } from './ast';
 import { getPathFromNode, recordFailureOperands } from './expression-paths';
 export type EvalContext = Readonly<Record<string, ValueNode>>;
@@ -217,7 +217,7 @@ export class NumericEvaluation {
     return !(
       policy instanceof PrecisionPolicy &&
       policy.promotionEnabled &&
-      policy.getResultPrecision === PrecisionPolicy.prototype.getResultPrecision
+      isDefaultResultPrecision(policy.getResultPrecision)
     );
   }
 

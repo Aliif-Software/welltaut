@@ -56,7 +56,7 @@ export class EngineEvents {
   }
 
   constructor(
-    readonly logger: EngineLogger,
+    public logger: EngineLogger,
     private readonly maxQueuedDispatchDepth: number,
     private readonly maxDerivationPasses: number,
     private readonly maxDerivedCommands: number,
@@ -218,8 +218,13 @@ export class EngineEvents {
   }
 
   initializePlugin(plugin: WtPlugin): void {
+    const gen = this.destroyGeneration;
     this.readonlyView ??= this.createView();
     plugin.init(this.readonlyView);
+    if (this.destroyGeneration !== gen) {
+      this.destroyPlugins([plugin]);
+      return;
+    }
     this.plugins.push(plugin);
   }
 
