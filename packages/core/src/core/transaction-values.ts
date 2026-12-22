@@ -117,7 +117,7 @@ export function cloneNode(node: ValueNode): ValueNode {
     return {
       kind: 'value',
       value: cloneValue(node.value),
-      ...(node.decimal ? { decimal: structuredClone(node.decimal) } : {}),
+      ...(node.decimal ? { decimal: cloneValue(node.decimal) as NonNullable<typeof node.decimal> } : {}),
     };
   }
   return { kind: 'error', error: cloneEvalError(node.error) };
@@ -227,27 +227,53 @@ export function cloneValue(value: unknown): unknown {
 
 export function valuesEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
-  if (left instanceof Date || right instanceof Date) {
-    return left instanceof Date && right instanceof Date && Object.is(left.getTime(), right.getTime());
+  let seen: WeakMap<object, WeakSet<object>> | undefined;
+  const stack: [unknown, unknown][] = [[left, right]];
+  while (stack.length > 0) {
+    const pair = stack.pop();
+    if (!pair) break;
+    const [a, b] = pair;
+    if (Object.is(a, b)) continue;
+    if (a instanceof Date || b instanceof Date) {
+      if (!(a instanceof Date && b instanceof Date && Object.is(a.getTime(), b.getTime()))) return false;
+      continue;
+    }
+    if (Array.isArray(a) && Array.isArray(b)) {
+      if (a.length !== b.length) return false;
+      let pairSeen = (seen ??= new WeakMap()).get(a);
+      if (pairSeen?.has(b)) continue;
+      if (!pairSeen) {
+        pairSeen = new WeakSet();
+        seen.set(a, pairSeen);
+      }
+      pairSeen.add(b);
+      for (let i = 0; i < a.length; i += 1) {
+        stack.push([a[i], b[i]]);
+      }
+      continue;
+    }
+    if (Array.isArray(a) || Array.isArray(b)) return false;
+    if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object') {
+      if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+      const aKeys = Object.keys(a);
+      const bKeys = Object.keys(b);
+      if (aKeys.length !== bKeys.length) return false;
+      let pairSeen = (seen ??= new WeakMap()).get(a);
+      if (pairSeen?.has(b)) continue;
+      if (!pairSeen) {
+        pairSeen = new WeakSet();
+        seen.set(a, pairSeen);
+      }
+      pairSeen.add(b);
+      for (const key of aKeys) {
+        if (!Object.hasOwn(b, key)) return false;
+        stack.push([(a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]]);
+      }
+      continue;
+    }
+    return false;
   }
-  if (Array.isArray(left) && Array.isArray(right)) {
-    return left.length === right.length && left.every((item, i) => valuesEqual(item, right[i]));
-  }
-  if (Array.isArray(left) || Array.isArray(right)) return false;
-  if (left !== null && right !== null && typeof left === 'object' && typeof right === 'object') {
-    if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false;
-    const leftKeys = Object.keys(left);
-    const rightKeys = Object.keys(right);
-    return (
-      leftKeys.length === rightKeys.length &&
-      leftKeys.every(
-        (key) =>
-          Object.hasOwn(right, key) &&
-          valuesEqual((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]),
-      )
-    );
-  }
-  return false;
+  return true;
 }
 
 export function evalErrorsEqual(left: EvalError | undefined, right: EvalError | undefined): boolean {
@@ -270,7 +296,7 @@ export function nodeEquals(left: ValueNode | undefined, right: ValueNode | undef
   if (left === right) return true;
   if (!left || !right || left.kind !== right.kind) return false;
   if (left.kind === 'value' && right.kind === 'value') {
-    return valuesEqual(left.value, right.value) && JSON.stringify(left.decimal) === JSON.stringify(right.decimal);
+    return valuesEqual(left.value, right.value) && valuesEqual(left.decimal, right.decimal);
   }
   if (left.kind === 'error' && right.kind === 'error') {
     return evalErrorsEqual(left.error, right.error);

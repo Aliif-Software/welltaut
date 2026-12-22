@@ -43,7 +43,7 @@ export function buildExportedState(
   const errors: Record<string, EvalError> = {};
   for (const [path, node] of Object.entries(snapshot)) {
     if (node.kind === 'value') {
-      setOwnProperty(values, path, Array.isArray(node.value) ? structuredClone(node.value) : node.value);
+      setOwnProperty(values, path, cloneValue(node.value));
     } else {
       // Keep the complete diagnostic, including patternProblem. Restore reevaluates rules.
       setOwnProperty(errors, path, cloneEvalError(node.error));

@@ -38,7 +38,6 @@ import { type UseWtEngineOptions } from './engine-options';
 import { EngineOwner } from './engine-owner';
 import { getUiSchema } from './engine-pair';
 import {
-  getCachedValidations,
   getCurrentValidations,
   getEngineSnapshot,
   getEngineStoreSnapshot,
@@ -281,15 +280,7 @@ export function useWtEngineLifecycle(
         return getCachedEngineVisibility(engine, getEngineSnapshot(engine));
       },
       get validations() {
-        if (engine.isInTransaction()) {
-          const cached = getCachedValidations(engine);
-          if (cached) return cached;
-          throw new WtProtocolError(
-            ErrorCode.TransactionAlreadyActive,
-            'Read validations in committed state before the batch or preview.',
-          );
-        }
-        return Object.freeze(validation.getValidationResults());
+        return getCurrentValidations(engine, validation);
       },
       explain,
       exportState,

@@ -22,7 +22,7 @@ import {
 } from '../src';
 import { isValidEngineValue } from '../src/core/field-guards';
 import { cloneValueNode } from '../src/core/schema-validator';
-import { cloneValue } from '../src/core/transaction';
+import { cloneValue, valuesEqual } from '../src/core/transaction';
 import { expectProtocolError } from './expect-protocol-error';
 
 describe('Unified WtProtocolError contract', () => {
@@ -403,5 +403,54 @@ describe('Unified WtProtocolError contract', () => {
       decimal: [true],
     });
     expect(node).toEqual({ kind: 'value', value: ['1.20'], decimal: [true] });
+
+    // Deep 5000-level array commit equality, exportState(), and EngineHistory.attach()
+    const deepCopy = cloneValue(deep);
+    expect(valuesEqual(deep, deepCopy)).toBe(true);
+    const deepEngine = new WtEngine();
+    deepEngine.compile({ a: { value: 0 }, deep: { value: 0 } });
+    const history = new EngineHistory(deepEngine);
+    history.attach();
+    let commits = 0;
+    const stopDeep = deepEngine.subscribe(() => {
+      commits += 1;
+    });
+    deepEngine.batch((send) => {
+      send({ type: CommandType.SetValue, path: 'a', payload: 1 });
+      send({ type: CommandType.SetValue, path: 'deep', payload: deep as EngineValue });
+    });
+    deepEngine.batch((send) => {
+      send({ type: CommandType.SetValue, path: 'a', payload: 2 });
+      send({ type: CommandType.SetValue, path: 'deep', payload: deepCopy as EngineValue });
+    });
+    stopDeep();
+    expect(commits).toBe(2);
+    expect(deepEngine.exportState().values.a).toBe(2);
+    expect(history.getSnapshot().canUndo).toBe(true);
+    history.detach();
+    deepEngine.destroy();
+
+    // TransactionCoordinator.commit() does not apply earlier writes when building the ChangeSet throws
+    const bb = new InMemoryBlackboard();
+    bb.set('a', { kind: 'value', value: 1 });
+    bb.set('b', { kind: 'value', value: 2 });
+    const originalGet = bb.get.bind(bb);
+    let failOnB = false;
+    bb.get = (path: string) => {
+      if (failOnB && path === 'b') throw new Error('commit failure');
+      return originalGet(path);
+    };
+    const tx = new TransactionCoordinator(bb);
+    tx.begin();
+    tx.stageNode('a', { kind: 'value', value: 10 });
+    tx.stageNode('b', { kind: 'value', value: 20 });
+    failOnB = true;
+    expect(() => tx.commit()).toThrow('commit failure');
+    expect(tx.isActive()).toBe(true);
+    expect(bb.get('a')).toEqual({ kind: 'value', value: 1 });
+    tx.rollback();
+    expect(tx.isActive()).toBe(false);
+    failOnB = false;
+    expect(bb.get('b')).toEqual({ kind: 'value', value: 2 });
   });
 });

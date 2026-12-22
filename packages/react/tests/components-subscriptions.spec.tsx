@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { WtEngine, ErrorCode, HiddenValueBehavior } from '@welltaut/core';
+import { CommandType, WtEngine, ErrorCode, HiddenValueBehavior } from '@welltaut/core';
 import { memo } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { WtField, WtForm } from '../src/ui';
+import { WtField, WtForm, useWtFormContext } from '../src/ui';
 import { useWtEngine } from '../src/use-wt-engine';
 
 afterEach(cleanup);
@@ -311,5 +311,57 @@ describe('WtForm lazy getters and static-children subscription isolation', () =>
     fireEvent.change(screen.getByLabelText('Subtotal'), { target: { value: '1500' } });
     const secondVisibleInput = screen.getByLabelText('Discount Rate') as HTMLInputElement;
     expect(secondVisibleInput.id).toBe(stableId);
+  });
+
+  it('caches committed validations read through useWtFormContext().engine across batches', () => {
+    const schema = {
+      version: '1',
+      fields: {
+        flag: { type: 'checkbox' as const, value: true },
+        note: {
+          type: 'text' as const,
+          value: 'ok',
+          validations: [{ rule: 'flag', message: 'Flag required' }],
+        },
+      },
+    };
+    let captured: ReturnType<typeof useWtFormContext> | null = null;
+    function Reader() {
+      captured = useWtFormContext();
+      return null;
+    }
+    const { unmount } = render(
+      <WtForm schema={schema} onValidSubmit={() => {}}>
+        <Reader />
+      </WtForm>,
+    );
+    const uncachedCtx = captured as ReturnType<typeof useWtFormContext>;
+    if (!uncachedCtx) throw new Error('Expected form context');
+    uncachedCtx.engine.engine.batch((send) => {
+      send({ type: CommandType.SetValue, path: 'flag', payload: false });
+      expect(() => uncachedCtx.engine.validations).toThrow(
+        expect.objectContaining({ code: ErrorCode.TransactionAlreadyActive }),
+      );
+    });
+    unmount();
+
+    captured = null;
+    render(
+      <WtForm schema={schema} onValidSubmit={() => {}}>
+        <Reader />
+      </WtForm>,
+    );
+    const cachedCtx = captured as ReturnType<typeof useWtFormContext>;
+    if (!cachedCtx) throw new Error('Expected form context');
+    const before = cachedCtx.engine.validations;
+    expect(before.find((r) => r.path === 'note')?.valid).toBe(true);
+    expect(() =>
+      cachedCtx.engine.engine.batch((send) => {
+        send({ type: CommandType.SetValue, path: 'flag', payload: false });
+        expect(cachedCtx.engine.validations).toBe(before);
+        throw new Error('rollback');
+      }),
+    ).toThrow('rollback');
+    expect(cachedCtx.engine.validations.find((r) => r.path === 'note')?.valid).toBe(true);
   });
 });

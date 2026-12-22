@@ -9,6 +9,7 @@ import type {
   PrecisionMode,
 } from '../core/model';
 import { isValidDeclarationPath, parseTemplatePath } from '../core/path';
+import { cloneValue } from '../core/transaction-values';
 
 /** Authoring schema with version and rich UI/structural metadata. */
 export interface AuthoringSchema {
@@ -242,7 +243,7 @@ export class SchemaTransform {
   private toCoreField(field: AuthoringField, path: string, visited: Set<object>): WtField {
     const coreField: WtField = {};
     if (field.value !== undefined) {
-      coreField.value = Array.isArray(field.value) ? structuredClone(field.value) : field.value;
+      coreField.value = cloneValue(field.value);
     }
     if (field.rule !== undefined) coreField.rule = field.rule;
     if (field.precision !== undefined) coreField.precision = field.precision;

@@ -10,7 +10,7 @@ import { hasForbiddenProtoSegment, isDescendantPath, isValidDeclarationPath } fr
 import { cloneSchema } from './schema-validator';
 import { snapshotRowSegments } from './state-io';
 import { StateVersion } from './state-version';
-import { cloneEvalError, setOwnProperty } from './transaction';
+import { cloneEvalError, cloneValue, setOwnProperty } from './transaction';
 
 export interface SchemaMigration {
   /** Semver-ish or free-form schema version this migration starts from. */
@@ -187,7 +187,7 @@ export function ensureDefault(state: ExportedEngineState, path: string, value: E
   if (!Object.hasOwn(next.values, path)) {
     assertTarget(path);
     assertUnused(state, path);
-    setOwnProperty(next.values, path, Array.isArray(value) ? structuredClone(value) : value);
+    setOwnProperty(next.values, path, cloneValue(value));
     if (next.version === StateVersion.Ordered) {
       const present = new Set(next.presentContainers);
       eachParent(path, (parent) => present.add(parent));
@@ -266,7 +266,7 @@ export function migrateLegacyDecimalState(
 function cloneState(state: ExportedEngineState): ExportedEngineState {
   const values: Record<string, EngineValue> = {};
   for (const [key, v] of Object.entries(state.values)) {
-    setOwnProperty(values, key, Array.isArray(v) ? structuredClone(v) : v);
+    setOwnProperty(values, key, cloneValue(v));
   }
   const errors: ExportedEngineState['errors'] = {};
   for (const [key, err] of Object.entries(state.errors)) {

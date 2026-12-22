@@ -149,8 +149,8 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       throw new WtProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction to commit');
     }
     const frame = this.requireFrame();
-    this.txDepth -= 1;
-    if (this.txDepth > 0) {
+    if (this.txDepth > 1) {
+      this.txDepth -= 1;
       const childUndo = this.undoStack.pop();
       const parentUndo = this.undoStack[this.undoStack.length - 1];
       if (parentUndo && childUndo) {
@@ -174,6 +174,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     }
 
     const changeSet = this.buildChangeSetFromFrame(frame, true);
+    this.txDepth = 0;
     this.resetFrame();
     return changeSet;
   }
@@ -192,22 +193,17 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       return emptyChangeSet(frame.transactionId, frame.startTime);
     const changes: Record<string, ReadonlyEngineValue> = {};
     const errors: Record<string, Readonly<EvalError>> = {};
+    const pendingWrites: [string, ValueNode][] = [];
     for (const [path, node] of frame.pendingChanges) {
       const existing = this.blackboard.get(path);
       if (!frame.structuralPaths.has(path) && nodeEquals(existing, node)) {
         continue;
       }
-      if (applyToBlackboard) {
-        this.blackboard.set(path, node);
-      }
+      if (applyToBlackboard) pendingWrites.push([path, node]);
       if (node.kind === 'value') setOwnProperty(changes, path, snapshotValue(node.value));
       else setOwnProperty(errors, path, freezeDetachedError(cloneEvalError(node.error)));
     }
-    if (applyToBlackboard) {
-      for (const path of frame.deletedPaths) this.blackboard.delete(path);
-    }
-
-    return Object.freeze({
+    const changeSet = Object.freeze({
       transactionId: frame.transactionId,
       timestamp: frame.startTime,
       changes: Object.freeze(changes),
@@ -215,6 +211,11 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       deletedPaths: frame.deletedPaths.size ? Object.freeze(Array.from(frame.deletedPaths)) : EMPTY_PATHS,
       visibilityChanges: EMPTY_RECORD,
     });
+    if (applyToBlackboard) {
+      for (const [path, node] of pendingWrites) this.blackboard.set(path, node);
+      for (const path of frame.deletedPaths) this.blackboard.delete(path);
+    }
+    return changeSet;
   }
 
   rollback(): void {

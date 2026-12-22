@@ -306,26 +306,51 @@ export function getEngineStoreSnapshot(engine: WtEngine): EngineStoreSnapshot {
   return owner ? currentEntry(engine, owner).store : EMPTY_STORE_SNAPSHOT;
 }
 
-// Keep live reads on the current owner. A retained React snapshot has no lazy getters.
-export function getCachedValidations(engine: WtEngine): readonly ValidationResult[] | undefined {
-  const owner = stores.get(engine);
-  if (!owner) return undefined;
-  return currentEntry(engine, owner).validations;
-}
+const lifecycleValidations = new WeakMap<
+  WtEngine,
+  {
+    readonly validation: WtValidation;
+    readonly clocks: AdapterSnapshot;
+    readonly validations: readonly ValidationResult[];
+  }
+>();
 
-export function getCurrentValidations(engine: WtEngine): readonly ValidationResult[] {
+// Keep live reads on the current owner. A retained React snapshot has no lazy getters.
+export function getCurrentValidations(
+  engine: WtEngine,
+  fallbackValidation?: WtValidation,
+): readonly ValidationResult[] {
   const owner = stores.get(engine);
-  if (!owner) return EMPTY_VALIDATIONS;
-  const entry = currentEntry(engine, owner);
-  if (entry.validations) return entry.validations;
+  if (owner) {
+    const entry = currentEntry(engine, owner);
+    if (entry.validations) return entry.validations;
+    const preSubscribed = lifecycleValidations.get(engine);
+    if (preSubscribed && preSubscribed.validation === owner.validation && preSubscribed.clocks === entry.clocks) {
+      entry.validations = preSubscribed.validations;
+      return preSubscribed.validations;
+    }
+    if (engine.isInTransaction()) {
+      throw new WtProtocolError(
+        ErrorCode.TransactionAlreadyActive,
+        'Read validations in committed state before the batch or preview.',
+      );
+    }
+    const results = owner.validation.getValidationResults();
+    entry.validations = results;
+    return results;
+  }
+  if (!fallbackValidation) return EMPTY_VALIDATIONS;
+  const clocks = getAdapterSnapshot(engine, fallbackValidation);
+  const cached = lifecycleValidations.get(engine);
+  if (cached && cached.validation === fallbackValidation && cached.clocks === clocks) return cached.validations;
   if (engine.isInTransaction()) {
     throw new WtProtocolError(
       ErrorCode.TransactionAlreadyActive,
       'Read validations in committed state before the batch or preview.',
     );
   }
-  const results = owner.validation.getValidationResults();
-  entry.validations = results;
+  const results = Object.freeze(fallbackValidation.getValidationResults());
+  lifecycleValidations.set(engine, { validation: fallbackValidation, clocks, validations: results });
   return results;
 }
 

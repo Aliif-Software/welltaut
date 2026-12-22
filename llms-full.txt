@@ -5279,10 +5279,15 @@ when upgrading from an earlier release.
   non-finite numbers with `EvalNumericOverflow` and unsupported values with
   `EvalTypeMismatch` instead of leaking objects, `undefined`, or malformed
   arrays into engine state.
-- `isValidEngineValue()`, `cloneValue()`, `DependencyGraph.detectCycles()`, and
-  command snapshotting in `EngineEvents` now use iterative traversals so deep
-  chains and wide DAG arrays do not hit stack limits. `cloneValueNode()` now
-  preserves `decimal` shape metadata and uses `cloneValue()`.
+- `isValidEngineValue()`, `cloneValue()`, `snapshotValue()`, `valuesEqual()`,
+  `freezeEngineValue()`, `DependencyGraph.detectCycles()`, and command
+  snapshotting in `EngineEvents` now use iterative traversals so deep chains
+  and wide DAG arrays do not hit stack limits. `TransactionCoordinator.commit()`
+  now buffers writes until the `ChangeSet` is fully built, keeping commits
+  atomic. `buildExportedState()` (used by `exportState()` and
+  `EngineHistory.attach()`), `cloneValueNode()`, `migration.ts`, and
+  `schema-transform.ts` now use `cloneValue()` instead of `structuredClone()`,
+  and `cloneValueNode()` preserves `decimal` shape metadata.
 - `importEngineState()` reads live staged collection rows inside `batch()`
   instead of stale committed rows after a preceding `RemoveItem`.
 - `roundFixed()` and `roundSignificant()` validate rounding modes upfront even
@@ -5315,11 +5320,12 @@ when upgrading from an earlier release.
   before mutating a custom registry when no schema is set, clears pending
   activation on engine replacement, and prunes removed paths from snapshot
   caches.
-- React `wt.visibility` and `wt.validations` now throw
-  `ErrorCode.TransactionAlreadyActive` on uncached reads inside a transaction,
-  matching Angular committed-state semantics. `WtInputField` respects
-  `showErrorsOnTouchOnly` for programmatic drafts. React `WtForm` and Angular
-  `WtFormComponent` use per-submit tokens so recompile, hide, or engine
+- React `wt.visibility` and `wt.validations` (including
+  `useWtFormContext().engine.validations` via the shared validation cache) now
+  throw `ErrorCode.TransactionAlreadyActive` on uncached reads inside a
+  transaction, matching Angular committed-state semantics. `WtInputField`
+  respects `showErrorsOnTouchOnly` for programmatic drafts. React `WtForm` and
+  Angular `WtFormComponent` use per-submit tokens so recompile, hide, or engine
   replacement cannot leave submit locked.
 - Angular `WtFormComponent.observeValidationStatus()` tracks
   `getCompileRevision()` instead of `getSchemaRevision()` so identical metadata
