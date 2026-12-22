@@ -1,9 +1,8 @@
 import { AstNodeType, ErrorCode, RoundingMode } from '../constants';
-import { countValues, createElementIterationScope, isBuiltinEvaluator } from '../core/builtins';
+import { countValues, createElementIterationScope, isBuiltinEvaluator, sameBuiltinValue } from '../core/builtins';
 import {
   FunctionName,
   PrecisionMode,
-  type EvalError,
   type EvalResult,
   type IFunctionRegistryView,
   type ValueNode,
@@ -18,7 +17,7 @@ import {
 import { encodeValue, type RuntimeValue } from '../precision/decimal-value';
 import { isDefaultResultPrecision, PrecisionPolicy, type IPrecisionPolicy } from '../precision/precision-policy';
 import type { ASTNode, BinaryExpressionNode, CallExpressionNode, ConditionalExpressionNode } from './ast';
-import { getPathFromNode, recordFailureOperands } from './expression-paths';
+import { failDecimal, failEval, getPathFromNode } from './expression-paths';
 export type EvalContext = Readonly<Record<string, ValueNode>>;
 // Undefined is neutral. Null represents incompatible field precisions in a nested expression.
 type ExpressionPrecision = PrecisionMode | null | undefined;
@@ -56,6 +55,19 @@ function argumentAt(args: readonly ASTNode[], index: number): ASTNode {
   return node;
 }
 
+function failExpected(
+  operation: string,
+  value: RuntimeValue,
+  expected: string,
+  nodes?: readonly ASTNode[],
+): EvalResult<RuntimeValue> {
+  return failEval(
+    ErrorCode.EvalTypeMismatch,
+    `${operation} expected ${expected}, got ${isExactNumeric(value) ? 'decimal' : typeof value}`,
+    nodes,
+  );
+}
+
 export interface NumericPrecisionContext {
   readonly policy: IPrecisionPolicy;
   getPrecision(path: string): PrecisionMode | undefined;
@@ -63,7 +75,7 @@ export interface NumericPrecisionContext {
 
 export class NumericEvaluation {
   expressionPrecisions: Map<ASTNode, ExpressionPrecision> | undefined;
-  private itemPrecisions?: WeakMap<EvalContext, ExpressionPrecision>;
+  #itemPrecisions?: WeakMap<EvalContext, ExpressionPrecision>;
 
   constructor(
     private readonly functionRegistry: IFunctionRegistryView,
@@ -119,7 +131,7 @@ export class NumericEvaluation {
     }
   }
 
-  private resolveExpressionPrecision(node: ASTNode, itemPrecision?: ExpressionPrecision): ExpressionPrecision {
+  #resolveExpressionPrecision(node: ASTNode, itemPrecision?: ExpressionPrecision): ExpressionPrecision {
     if (!this.precisionContext) return undefined;
     switch (node.type) {
       case AstNodeType.Identifier:
@@ -131,20 +143,20 @@ export class NumericEvaluation {
         return path ? this.precisionContext.getPrecision(path) : undefined;
       }
       case AstNodeType.UnaryExpression:
-        return node.operator === '-' ? this.resolveExpressionPrecision(node.argument, itemPrecision) : undefined;
+        return node.operator === '-' ? this.#resolveExpressionPrecision(node.argument, itemPrecision) : undefined;
       case AstNodeType.BinaryExpression:
-        if (!this.isArithmetic(node.operator)) return undefined;
-        return this.combineExpressionPrecision(node, node.left, node.right, itemPrecision);
+        if (!this.#isArithmetic(node.operator)) return undefined;
+        return this.#combineExpressionPrecision(node, node.left, node.right, itemPrecision);
       case AstNodeType.ConditionalExpression:
-        return this.combineExpressionPrecision(node, node.consequent, node.alternate, itemPrecision);
+        return this.#combineExpressionPrecision(node, node.consequent, node.alternate, itemPrecision);
       case AstNodeType.CallExpression:
-        return this.resolveCallPrecision(node, itemPrecision);
+        return this.#resolveCallPrecision(node, itemPrecision);
       default:
         return undefined;
     }
   }
 
-  private resolveCallPrecision(node: CallExpressionNode, itemPrecision: ExpressionPrecision): ExpressionPrecision {
+  #resolveCallPrecision(node: CallExpressionNode, itemPrecision: ExpressionPrecision): ExpressionPrecision {
     const { callee, args } = node;
     if (!isBuiltinEvaluator(callee, this.functionRegistry.get(callee)?.evaluate)) return undefined;
     switch (callee) {
@@ -157,11 +169,11 @@ export class NumericEvaluation {
       case FunctionName.Floor:
       case FunctionName.Ceil:
       case FunctionName.Sqrt:
-        return args[0] && this.resolveExpressionPrecision(args[0], itemPrecision);
+        return args[0] && this.#resolveExpressionPrecision(args[0], itemPrecision);
       case FunctionName.SumIf: {
-        const source = args[0] && this.resolveExpressionPrecision(args[0], itemPrecision);
+        const source = args[0] && this.#resolveExpressionPrecision(args[0], itemPrecision);
         if (source === null) return null;
-        return args[2] ? this.resolveExpressionPrecision(args[2], source) : source;
+        return args[2] ? this.#resolveExpressionPrecision(args[2], source) : source;
       }
       case FunctionName.If:
       case FunctionName.Coalesce:
@@ -174,7 +186,7 @@ export class NumericEvaluation {
         let result: ExpressionPrecision;
         for (let i = callee === FunctionName.If ? 1 : 0; i < args.length; i++) {
           const arg = args[i];
-          if (arg) result = this.combinePrecision(result, this.resolveExpressionPrecision(arg, itemPrecision));
+          if (arg) result = this.#combinePrecision(result, this.#resolveExpressionPrecision(arg, itemPrecision));
           if (result === null) break;
         }
         return result;
@@ -184,11 +196,11 @@ export class NumericEvaluation {
     }
   }
 
-  private isArithmetic(operator: BinaryExpressionNode['operator']): boolean {
+  #isArithmetic(operator: BinaryExpressionNode['operator']): boolean {
     return operator === '+' || operator === '-' || operator === '*' || operator === '/';
   }
 
-  private combineExpressionPrecision(
+  #combineExpressionPrecision(
     node: BinaryExpressionNode | ConditionalExpressionNode,
     first: ASTNode,
     second: ASTNode,
@@ -197,14 +209,14 @@ export class NumericEvaluation {
     // SUM_IF projections bind $item to the source precision independently of the outer scope.
     const cache = itemPrecision === undefined ? (this.expressionPrecisions ??= new Map()) : undefined;
     if (cache?.has(node)) return cache.get(node);
-    const left = this.resolveExpressionPrecision(first, itemPrecision);
-    const right = this.resolveExpressionPrecision(second, itemPrecision);
-    const result = this.combinePrecision(left, right);
+    const left = this.#resolveExpressionPrecision(first, itemPrecision);
+    const right = this.#resolveExpressionPrecision(second, itemPrecision);
+    const result = this.#combinePrecision(left, right);
     cache?.set(node, result);
     return result;
   }
 
-  private combinePrecision(left: ExpressionPrecision, right: ExpressionPrecision): ExpressionPrecision {
+  #combinePrecision(left: ExpressionPrecision, right: ExpressionPrecision): ExpressionPrecision {
     if (left === null || right === null) return null;
     if (left === undefined) return right;
     if (right === undefined || right === left) return left;
@@ -223,10 +235,10 @@ export class NumericEvaluation {
 
   bindIteratorPrecision(node: CallExpressionNode, context: EvalContext, scope: EvalContext): void {
     // Each iterator reuses one scope. Nested iterators shadow $item only in their own scope.
-    const bindings = (this.itemPrecisions ??= new WeakMap());
+    const bindings = (this.#itemPrecisions ??= new WeakMap());
     if (bindings.has(scope)) return;
     const source = argumentAt(node.args, 0);
-    bindings.set(scope, this.resolveExpressionPrecision(source, bindings.get(context)));
+    bindings.set(scope, this.#resolveExpressionPrecision(source, bindings.get(context)));
   }
 
   checkResultPrecision(
@@ -234,33 +246,23 @@ export class NumericEvaluation {
     context: EvalContext,
   ): EvalResult<RuntimeValue> | null {
     if (!this.shouldCheckPrecision()) return null;
-    if (this.resolveExpressionPrecision(node, this.itemPrecisions?.get(context)) !== null) return null;
+    if (this.#resolveExpressionPrecision(node, this.#itemPrecisions?.get(context)) !== null) return null;
     const name = node.type === AstNodeType.CallExpression ? node.callee : 'a conditional expression';
-    return {
-      ok: false,
-      error: {
-        code: ErrorCode.EvalTypeMismatch,
-        message: `Cannot mix precision modes in ${name}`,
-      },
-    };
+    return failEval(ErrorCode.EvalTypeMismatch, `Cannot mix precision modes in ${name}`);
   }
 
   checkNumericPrecision(node: BinaryExpressionNode, context: EvalContext): EvalResult<RuntimeValue> | null {
     if (!this.shouldCheckPrecision()) return null;
-    const itemPrecision = this.itemPrecisions?.get(context);
-    const left = this.resolveExpressionPrecision(node.left, itemPrecision);
-    const right = this.resolveExpressionPrecision(node.right, itemPrecision);
-    if (this.combinePrecision(left, right) !== null) return null;
-    return {
-      ok: false,
-      error: {
-        code: ErrorCode.EvalTypeMismatch,
-        message:
-          left === null || right === null
-            ? 'Cannot mix precision modes in a nested expression'
-            : `Cannot mix precision modes ${left} and ${right}`,
-      },
-    };
+    const itemPrecision = this.#itemPrecisions?.get(context);
+    const left = this.#resolveExpressionPrecision(node.left, itemPrecision);
+    const right = this.#resolveExpressionPrecision(node.right, itemPrecision);
+    if (this.#combinePrecision(left, right) !== null) return null;
+    return failEval(
+      ErrorCode.EvalTypeMismatch,
+      left === null || right === null
+        ? 'Cannot mix precision modes in a nested expression'
+        : `Cannot mix precision modes ${left} and ${right}`,
+    );
   }
 
   evaluateExactCall(
@@ -273,9 +275,7 @@ export class NumericEvaluation {
       const condition = this.evaluateChecked(argumentAt(node.args, 0), context);
       if (!condition.ok) return condition;
       if (typeof condition.value !== 'boolean') {
-        const failed = this.aggregateTypeError(name, condition.value, 'boolean');
-        if (!failed.ok) recordFailureOperands(failed.error, [argumentAt(node.args, 0)]);
-        return failed;
+        return failExpected(name, condition.value, 'boolean', [argumentAt(node.args, 0)]);
       }
       return this.evaluateChecked(argumentAt(node.args, condition.value ? 1 : 2), context);
     }
@@ -287,43 +287,35 @@ export class NumericEvaluation {
       return { ok: true, value: null };
     }
 
-    if (ITERATORS.has(name)) return this.evaluateExactIterator(node, context, arithmetic);
+    if (ITERATORS.has(name)) return this.#evaluateExactIterator(node, context, arithmetic);
 
     if (!EXACT_FUNCTIONS.has(name)) return null;
     if (name === FunctionName.Round || name === FunctionName.Floor || name === FunctionName.Ceil) {
-      return this.evaluateExactRound(node, context, arithmetic);
+      return this.#evaluateExactRound(node, context, arithmetic);
     }
     const args = this.evaluateArgumentList(node.args, context);
     if (!args.ok) return args;
     if (name === FunctionName.Decimal) {
       const text = args.value[0];
       if (typeof text !== 'string') {
-        const failed = this.aggregateTypeError(name, text ?? null, 'string');
-        if (!failed.ok) recordFailureOperands(failed.error, [argumentAt(node.args, 0)]);
-        return failed;
+        return failExpected(name, text ?? null, 'string', [argumentAt(node.args, 0)]);
       }
       try {
         return { ok: true, value: arithmetic.parse(text) };
       } catch (error) {
         if (!(error instanceof DecimalError)) throw error;
-        return {
-          ok: false,
-          error: recordFailureOperands({ code: error.code, message: error.message }, [argumentAt(node.args, 0)]),
-        };
+        return failDecimal(error, [argumentAt(node.args, 0)]);
       }
     }
     if (name === FunctionName.Len) {
       const value = args.value[0];
       if (typeof value !== 'string' && !Array.isArray(value)) {
-        const failed = this.aggregateTypeError(name, value ?? null, 'string or array');
-        if (!failed.ok) recordFailureOperands(failed.error, [argumentAt(node.args, 0)]);
-        return failed;
+        return failExpected(name, value ?? null, 'string or array', [argumentAt(node.args, 0)]);
       }
       return { ok: true, value: arithmetic.fromInteger(BigInt(value.length)) };
     }
     if (name === FunctionName.Count) {
-      const count = countValues(args.value);
-      return { ok: true, value: arithmetic.fromInteger(BigInt(count)) };
+      return { ok: true, value: arithmetic.fromInteger(BigInt(countValues(args.value))) };
     }
     if (name === FunctionName.IsNull) {
       return { ok: true, value: args.value[0] === null };
@@ -335,7 +327,7 @@ export class NumericEvaluation {
         return { ok: true, value: haystack.includes(needle) };
       }
       if (!Array.isArray(haystack) || needle === undefined) {
-        return this.aggregateTypeError(name, haystack ?? null, 'array or string with a text needle');
+        return failExpected(name, haystack ?? null, 'array or string with a text needle');
       }
       return {
         ok: true,
@@ -345,7 +337,7 @@ export class NumericEvaluation {
           if (itemNumeric && needleNumeric) {
             return arithmetic.compare(this.exactNumber(item), this.exactNumber(needle)) === 0;
           }
-          return item === needle;
+          return sameBuiltinValue(item, needle);
         }),
       };
     }
@@ -372,10 +364,7 @@ export class NumericEvaluation {
     } catch (error) {
       if (!(error instanceof DecimalError)) throw error;
       if (name === FunctionName.Abs || name === FunctionName.Sqrt) {
-        return {
-          ok: false,
-          error: recordFailureOperands({ code: error.code, message: error.message }, [argumentAt(node.args, 0)]),
-        };
+        return failDecimal(error, [argumentAt(node.args, 0)]);
       }
       throw error;
     }
@@ -389,11 +378,10 @@ export class NumericEvaluation {
           value = arithmetic.mod(a, this.exactNumber(args.value[1] ?? null));
         } catch (error) {
           if (!(error instanceof DecimalError)) throw error;
-          const evalError: EvalError = { code: error.code, message: error.message };
-          if (error.code === ErrorCode.EvalDivisionByZero) {
-            recordFailureOperands(evalError, [argumentAt(node.args, 1)]);
-          }
-          return { ok: false, error: evalError };
+          return failDecimal(
+            error,
+            error.code === ErrorCode.EvalDivisionByZero ? [argumentAt(node.args, 1)] : undefined,
+          );
         }
         break;
       case FunctionName.Power:
@@ -404,10 +392,7 @@ export class NumericEvaluation {
           value = arithmetic.sqrt(a);
         } catch (error) {
           if (!(error instanceof DecimalError)) throw error;
-          return {
-            ok: false,
-            error: recordFailureOperands({ code: error.code, message: error.message }, [argumentAt(node.args, 0)]),
-          };
+          return failDecimal(error, [argumentAt(node.args, 0)]);
         }
         break;
       default:
@@ -416,7 +401,7 @@ export class NumericEvaluation {
     return { ok: true, value };
   }
 
-  private evaluateExactRound(
+  #evaluateExactRound(
     node: CallExpressionNode,
     context: EvalContext,
     arithmetic: DecimalArithmetic,
@@ -435,19 +420,10 @@ export class NumericEvaluation {
       value = this.exactNumber(operand.value);
     } catch (error) {
       if (!(error instanceof DecimalError)) throw error;
-      return {
-        ok: false,
-        error: recordFailureOperands({ code: error.code, message: error.message }, [operandNode]),
-      };
+      return failDecimal(error, [operandNode]);
     }
     if (squareRoot && arithmetic.compare(value, new BigDecimal(0n, 0)) < 0) {
-      return {
-        ok: false,
-        error: recordFailureOperands(
-          { code: ErrorCode.EvalInvalidArgument, message: 'SQRT requires a non-negative value' },
-          [operandNode],
-        ),
-      };
+      return failEval(ErrorCode.EvalInvalidArgument, 'SQRT requires a non-negative value', [operandNode]);
     }
     const round = (scale: number, mode: RoundingMode) =>
       squareRoot ? arithmetic.sqrt(value, scale, mode) : arithmetic.round(value, scale, mode);
@@ -463,41 +439,27 @@ export class NumericEvaluation {
       places = arithmetic.toInteger(this.exactNumber(digits.value));
     } catch (error) {
       if (!(error instanceof DecimalError)) throw error;
-      return {
-        ok: false,
-        error: recordFailureOperands({ code: error.code, message: error.message }, [digitsNode]),
-      };
+      return failDecimal(error, [digitsNode]);
     }
     const scale = Number(places);
     if (places === null || !Number.isSafeInteger(scale)) {
-      return {
-        ok: false,
-        error: recordFailureOperands(
-          { code: ErrorCode.EvalInvalidArgument, message: 'ROUND requires an integer scale' },
-          [digitsNode],
-        ),
-      };
+      return failEval(ErrorCode.EvalInvalidArgument, 'ROUND requires an integer scale', [digitsNode]);
     }
     let mode = arithmetic.roundingMode;
     if (node.args.length === 3) {
       const modeNode = argumentAt(node.args, 2);
       const resolved = this.evaluateChecked(modeNode, context);
       if (!resolved.ok) return resolved;
-      const rounding = Object.values(RoundingMode).find((value) => value === resolved.value);
+      const rounding = Object.values(RoundingMode).find((item) => item === resolved.value);
       if (!rounding) {
-        return {
-          ok: false,
-          error: recordFailureOperands({ code: ErrorCode.EvalInvalidArgument, message: 'Invalid ROUND mode' }, [
-            modeNode,
-          ]),
-        };
+        return failEval(ErrorCode.EvalInvalidArgument, 'Invalid ROUND mode', [modeNode]);
       }
       mode = rounding;
     }
     return { ok: true, value: round(scale, mode) };
   }
 
-  private evaluateExactIterator(
+  #evaluateExactIterator(
     node: CallExpressionNode,
     context: EvalContext,
     arithmetic: DecimalArithmetic,
@@ -506,9 +468,7 @@ export class NumericEvaluation {
     if (!source.ok) return source;
     const name = node.callee;
     if (!Array.isArray(source.value)) {
-      const failed = this.aggregateTypeError(name, source.value, 'array');
-      if (!failed.ok) recordFailureOperands(failed.error, [argumentAt(node.args, 0)]);
-      return failed;
+      return failExpected(name, source.value, 'array', [argumentAt(node.args, 0)]);
     }
     const selectedValues: ExactNumeric[] = [];
     let count = 0n;
@@ -518,7 +478,7 @@ export class NumericEvaluation {
       scope['$item'] = encodeValue(item, arithmetic);
       const predicate = this.evaluateChecked(argumentAt(node.args, 1), scope);
       if (!predicate.ok) return predicate;
-      if (typeof predicate.value !== 'boolean') return this.aggregateTypeError(name, predicate.value, 'boolean');
+      if (typeof predicate.value !== 'boolean') return failExpected(name, predicate.value, 'boolean');
       if (name === FunctionName.All && !predicate.value) return { ok: true, value: false };
       if (!predicate.value) continue;
       if (name === FunctionName.Any) return { ok: true, value: true };
@@ -542,16 +502,6 @@ export class NumericEvaluation {
             : name === FunctionName.CountIf
               ? arithmetic.fromInteger(count)
               : arithmetic.aggregate(selectedValues, false),
-    };
-  }
-
-  private aggregateTypeError(operation: string, value: RuntimeValue, expected: string): EvalResult<RuntimeValue> {
-    return {
-      ok: false,
-      error: {
-        code: ErrorCode.EvalTypeMismatch,
-        message: `${operation} expected ${expected}, got ${isExactNumeric(value) ? 'decimal' : typeof value}`,
-      },
     };
   }
 

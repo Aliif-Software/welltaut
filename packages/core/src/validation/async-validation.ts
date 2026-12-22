@@ -524,6 +524,44 @@ export class AsyncValidationService {
 }
 
 // Example async validators
+function stringifyValidationBody(path: string, value: EngineValue): string {
+  const parts: string[] = [`{"path":${JSON.stringify(path)},"value":`];
+  const active = new Set<readonly unknown[]>();
+  const stack: Array<
+    | { readonly kind: 'enter'; readonly val: unknown }
+    | { readonly kind: 'sep' }
+    | { readonly kind: 'exit'; readonly array: readonly unknown[] }
+  > = [{ kind: 'enter', val: value }];
+  while (stack.length > 0) {
+    const task = stack.pop();
+    if (!task) break;
+    if (task.kind === 'sep') {
+      parts.push(',');
+      continue;
+    }
+    if (task.kind === 'exit') {
+      active.delete(task.array);
+      parts.push(']');
+      continue;
+    }
+    const val = task.val;
+    if (!Array.isArray(val)) {
+      parts.push(JSON.stringify(val) ?? 'null');
+      continue;
+    }
+    if (active.has(val)) throw new TypeError('Converting circular structure to JSON');
+    active.add(val);
+    parts.push('[');
+    stack.push({ kind: 'exit', array: val });
+    for (let i = val.length - 1; i >= 0; i -= 1) {
+      stack.push({ kind: 'enter', val: val[i] });
+      if (i > 0) stack.push({ kind: 'sep' });
+    }
+  }
+  parts.push('}');
+  return parts.join('');
+}
+
 export const createRemoteValidator = (apiUrl: string, options: { timeoutMs?: number } = {}): AsyncValidator => {
   const timeoutMs = options.timeoutMs ?? EngineLimit.AsyncValidationTimeoutMs;
 
@@ -555,7 +593,7 @@ export const createRemoteValidator = (apiUrl: string, options: { timeoutMs?: num
       const response = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path, value }),
+        body: stringifyValidationBody(path, value),
         signal: requestSignal,
       });
 

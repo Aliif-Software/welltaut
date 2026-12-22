@@ -80,8 +80,8 @@ describe('WtValidation', () => {
     const stopDrafts = subscribeToDraftChanges(validation, vi.fn());
     const stopReset = subscribeToEditReset(validation, 'amount', vi.fn());
 
-    expect(validation['draftListeners'].size).toBe(0);
-    expect(validation['editResetListeners'].size).toBe(0);
+    expect(validation['listeners'].draft.size).toBe(0);
+    expect(validation['listeners'].reset.size).toBe(0);
     stopDrafts();
     stopReset();
   });

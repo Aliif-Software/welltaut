@@ -298,4 +298,44 @@ describe('WtNode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ekle' }));
     expect(screen.getByRole('button', { name: 'Sil' })).toBeTruthy();
   });
+
+  it('keeps row-distinguishing aria-label on nested default collection remove buttons', () => {
+    render(
+      <WtForm
+        schema={{
+          version: '1.0',
+          fields: {
+            groups: {
+              type: 'collection',
+              collection: {
+                itemSchema: {
+                  version: '1.0',
+                  fields: {
+                    items: {
+                      type: 'collection',
+                      collection: {
+                        itemSchema: {
+                          version: '1.0',
+                          fields: { amount: { type: 'number', value: 1 } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        }}
+        onValidSubmit={() => {}}
+      >
+        <WtNode path="groups" />
+      </WtForm>,
+    );
+
+    const addButtons = screen.getAllByRole('button', { name: 'Add' });
+    fireEvent.click(addButtons[0] as HTMLElement);
+    const nestedAdd = screen.getAllByRole('button', { name: 'Add' })[1] as HTMLElement;
+    fireEvent.click(nestedAdd);
+    expect(screen.getByRole('button', { name: 'Remove groups[0].items 1' })).toBeTruthy();
+  });
 });

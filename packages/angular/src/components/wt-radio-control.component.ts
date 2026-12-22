@@ -20,7 +20,7 @@ import { WtControlBase } from './wt-control-base';
         [attr.data-wt-path]="fieldName()"
         [attr.aria-labelledby]="labelledBy()"
         [attr.aria-required]="isRequired() ? 'true' : null"
-        [attr.aria-invalid]="hasError()"
+        [attr.aria-invalid]="hasError() ? 'true' : null"
         [attr.aria-describedby]="describedBy()"
       >
         @for (opt of resolvedOptions(); track encodeOptionValue(opt.value)) {

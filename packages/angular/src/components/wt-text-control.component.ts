@@ -23,9 +23,9 @@ import { WtControlBase } from './wt-control-base';
         [class]="inputClass"
         [class.wt-input-error]="hasError()"
         [placeholder]="field().ui?.placeholder || ''"
-        [attr.aria-invalid]="hasError()"
+        [attr.aria-invalid]="hasError() ? 'true' : null"
         [attr.aria-describedby]="describedBy()"
-        [attr.aria-required]="isRequired()"
+        [attr.aria-required]="isRequired() ? 'true' : null"
       />
     }
   `,

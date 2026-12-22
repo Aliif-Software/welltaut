@@ -142,10 +142,31 @@ export const containsDefinition: FunctionDefinition = {
     }
     return {
       ok: true,
-      value: haystack.some((item) => typeof item === typeof needle && item === needle),
+      value: haystack.some((item) => typeof item === typeof needle && sameBuiltinValue(item, needle)),
     };
   },
 };
+
+export function sameBuiltinValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right) || (left === 0 && right === 0)) return true;
+  if (!Array.isArray(left) || !Array.isArray(right)) return false;
+  const stack: [readonly unknown[], readonly unknown[]][] = [[left, right]];
+  while (stack.length > 0) {
+    const pair = stack.pop();
+    if (!pair) break;
+    const [a, b] = pair;
+    if (a === b) continue;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      const ai: unknown = a[i];
+      const bi: unknown = b[i];
+      if (Object.is(ai, bi) || (ai === 0 && bi === 0)) continue;
+      if (!Array.isArray(ai) || !Array.isArray(bi)) return false;
+      stack.push([ai, bi]);
+    }
+  }
+  return true;
+}
 
 export function createElementIterationScope(baseScope: LazyEvalContext['scope']): Record<string, ValueNode> {
   const scope: Record<string, (typeof baseScope)[string]> = Object.create(null) as Record<

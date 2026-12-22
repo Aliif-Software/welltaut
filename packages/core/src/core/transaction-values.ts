@@ -48,28 +48,73 @@ export function emptyChangeSet(transactionId: string, timestamp: number): Change
   });
 }
 
+export function mapArrayGraph<T, R>(
+  root: readonly T[],
+  transform: (array: readonly T[], lookup: (child: readonly T[]) => R) => R,
+): R {
+  const results = new WeakMap<readonly T[], R>();
+  const visited = new WeakSet<readonly T[]>();
+  const order: (readonly T[])[] = [];
+  const stack: { readonly array: readonly T[]; index: number }[] = [{ array: root, index: 0 }];
+  visited.add(root);
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    if (!top) break;
+    if (top.index >= top.array.length) {
+      order.push(top.array);
+      stack.pop();
+      continue;
+    }
+    const item = top.array[top.index++];
+    if (Array.isArray(item) && !visited.has(item)) {
+      visited.add(item);
+      stack.push({ array: item, index: 0 });
+    }
+  }
+  const lookup = (child: readonly T[]): R => results.get(child) as R;
+  for (const array of order) results.set(array, transform(array, lookup));
+  return lookup(root);
+}
+
 export function snapshotValue(value: EngineValue): ReadonlyEngineValue {
   if (!Array.isArray(value)) return cloneValue(value);
+  const memo = new WeakMap<readonly unknown[], unknown[]>();
+  const active = new Set<readonly unknown[]>();
   const rootCopy: unknown[] = [];
   rootCopy.length = value.length;
-  const stack: { readonly source: readonly unknown[]; readonly target: unknown[] }[] = [
-    { source: value, target: rootCopy },
+  memo.set(value, rootCopy);
+  active.add(value);
+  const stack: { readonly source: readonly unknown[]; readonly target: unknown[]; index: number }[] = [
+    { source: value, target: rootCopy, index: 0 },
   ];
   while (stack.length > 0) {
-    const frame = stack.pop();
+    const frame = stack[stack.length - 1];
     if (!frame) break;
-    for (let i = 0; i < frame.source.length; i += 1) {
-      const item = frame.source[i];
-      if (Array.isArray(item)) {
-        const child: unknown[] = [];
-        child.length = item.length;
-        frame.target[i] = child;
-        stack.push({ source: item, target: child });
-      } else {
-        frame.target[i] = cloneLeafValue(item);
-      }
+    if (frame.index >= frame.source.length) {
+      active.delete(frame.source);
+      Object.freeze(frame.target);
+      stack.pop();
+      continue;
     }
-    Object.freeze(frame.target);
+    const i = frame.index++;
+    if (!Object.hasOwn(frame.source, i)) continue;
+    const item = frame.source[i];
+    if (!Array.isArray(item)) {
+      frame.target[i] = cloneLeafValue(item);
+      continue;
+    }
+    if (active.has(item)) {
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Cannot snapshot cyclic value');
+    }
+    let child = memo.get(item);
+    if (!child) {
+      child = [];
+      child.length = item.length;
+      memo.set(item, child);
+      active.add(item);
+      stack.push({ source: item, target: child, index: 0 });
+    }
+    frame.target[i] = child;
   }
   return rootCopy as ReadonlyEngineValue;
 }
@@ -137,7 +182,9 @@ function createCloneContainer(value: unknown): unknown[] | Record<string, unknow
     copy.length = value.length;
     return copy;
   }
-  if (value !== null && typeof value === 'object' && !(value instanceof Date)) return {};
+  if (value !== null && typeof value === 'object' && !(value instanceof Date)) {
+    return Object.getPrototypeOf(value) === null ? (Object.create(null) as Record<string, unknown>) : {};
+  }
   return undefined;
 }
 
@@ -154,6 +201,7 @@ export function cloneValue(value: unknown): unknown {
   if (rootTarget === undefined) return cloneLeafValue(value);
   const rootSource = value as unknown[] | Record<string, unknown>;
   const ancestors = new Set<object>([rootSource]);
+  const memo = new WeakMap<object, unknown[] | Record<string, unknown>>([[rootSource, rootTarget]]);
   const stack: CloneFrame[] = [
     {
       source: rootSource,
@@ -162,29 +210,15 @@ export function cloneValue(value: unknown): unknown {
       index: 0,
     },
   ];
-  while (stack.length > 0) {
-    const frame = stack[stack.length - 1];
-    if (!frame) break;
-    if (Array.isArray(frame.source)) {
-      const target = frame.target as unknown[];
-      if (frame.index >= frame.source.length) {
-        ancestors.delete(frame.source);
-        stack.pop();
-        continue;
-      }
-      const i = frame.index++;
-      if (!Object.hasOwn(frame.source, i)) continue;
-      const entry = frame.source[i];
-      const childTarget = createCloneContainer(entry);
-      if (childTarget === undefined) {
-        target[i] = cloneLeafValue(entry);
-        continue;
-      }
-      const childSource = entry as unknown[] | Record<string, unknown>;
-      if (ancestors.has(childSource)) {
-        throw new WtProtocolError(ErrorCode.InvalidCommand, 'Cannot clone cyclic value');
-      }
-      target[i] = childTarget;
+  const visit = (entry: unknown): unknown => {
+    if (entry === null || typeof entry !== 'object' || entry instanceof Date) return cloneLeafValue(entry);
+    const childSource = entry as unknown[] | Record<string, unknown>;
+    if (ancestors.has(childSource)) throw new WtProtocolError(ErrorCode.InvalidCommand, 'Cannot clone cyclic value');
+    let childTarget = memo.get(childSource);
+    if (!childTarget) {
+      childTarget = createCloneContainer(childSource);
+      if (!childTarget) return cloneLeafValue(childSource);
+      memo.set(childSource, childTarget);
       ancestors.add(childSource);
       stack.push({
         source: childSource,
@@ -192,6 +226,20 @@ export function cloneValue(value: unknown): unknown {
         ...(Array.isArray(childSource) ? {} : { keys: Object.keys(childSource) }),
         index: 0,
       });
+    }
+    return childTarget;
+  };
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (!frame) break;
+    if (Array.isArray(frame.source)) {
+      if (frame.index >= frame.source.length) {
+        ancestors.delete(frame.source);
+        stack.pop();
+        continue;
+      }
+      const i = frame.index++;
+      if (Object.hasOwn(frame.source, i)) (frame.target as unknown[])[i] = visit(frame.source[i]);
       continue;
     }
     const keys = frame.keys ?? [];
@@ -201,70 +249,83 @@ export function cloneValue(value: unknown): unknown {
       continue;
     }
     const key = keys[frame.index++];
-    if (key === undefined) continue;
-    const entry = frame.source[key];
-    const target = frame.target as Record<string, unknown>;
-    const childTarget = createCloneContainer(entry);
-    if (childTarget === undefined) {
-      setOwnProperty(target, key, cloneLeafValue(entry));
-      continue;
-    }
-    const childSource = entry as unknown[] | Record<string, unknown>;
-    if (ancestors.has(childSource)) {
-      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Cannot clone cyclic value');
-    }
-    setOwnProperty(target, key, childTarget);
-    ancestors.add(childSource);
-    stack.push({
-      source: childSource,
-      target: childTarget,
-      ...(Array.isArray(childSource) ? {} : { keys: Object.keys(childSource) }),
-      index: 0,
-    });
+    if (key !== undefined) setOwnProperty(frame.target as Record<string, unknown>, key, visit(frame.source[key]));
   }
   return rootTarget;
 }
 
+function markPairSeen(seen: WeakMap<object, WeakSet<object>>, a: object, b: object): boolean {
+  let pairSeen = seen.get(a);
+  if (pairSeen?.has(b)) return true;
+  if (!pairSeen) seen.set(a, (pairSeen = new WeakSet()));
+  pairSeen.add(b);
+  return false;
+}
+
 export function valuesEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
+  if (Object.is(left, right) || (left === 0 && right === 0)) return true;
   let seen: WeakMap<object, WeakSet<object>> | undefined;
   const stack: [unknown, unknown][] = [[left, right]];
   while (stack.length > 0) {
     const pair = stack.pop();
     if (!pair) break;
     const [a, b] = pair;
-    if (Object.is(a, b)) continue;
+    if (Object.is(a, b) || (a === 0 && b === 0)) continue;
     if (a instanceof Date || b instanceof Date) {
       if (!(a instanceof Date && b instanceof Date && Object.is(a.getTime(), b.getTime()))) return false;
       continue;
     }
+    if (a instanceof RegExp || b instanceof RegExp) {
+      if (
+        !(
+          a instanceof RegExp &&
+          b instanceof RegExp &&
+          a.source === b.source &&
+          a.flags === b.flags &&
+          a.lastIndex === b.lastIndex
+        )
+      )
+        return false;
+      continue;
+    }
     if (Array.isArray(a) && Array.isArray(b)) {
       if (a.length !== b.length) return false;
-      let pairSeen = (seen ??= new WeakMap()).get(a);
-      if (pairSeen?.has(b)) continue;
-      if (!pairSeen) {
-        pairSeen = new WeakSet();
-        seen.set(a, pairSeen);
-      }
-      pairSeen.add(b);
+      if (markPairSeen((seen ??= new WeakMap()), a, b)) continue;
       for (let i = 0; i < a.length; i += 1) {
+        if (Object.hasOwn(a, i) !== Object.hasOwn(b, i)) return false;
         stack.push([a[i], b[i]]);
       }
       continue;
     }
     if (Array.isArray(a) || Array.isArray(b)) return false;
+    if (a instanceof Map || b instanceof Map) {
+      if (!(a instanceof Map && b instanceof Map && a.size === b.size)) return false;
+      if (markPairSeen((seen ??= new WeakMap()), a, b)) continue;
+      for (const [key, val] of a) {
+        if (!b.has(key)) return false;
+        stack.push([val, b.get(key)]);
+      }
+      continue;
+    }
+    if (a instanceof Set || b instanceof Set) {
+      if (!(a instanceof Set && b instanceof Set && a.size === b.size)) return false;
+      for (const item of a) if (!b.has(item)) return false;
+      continue;
+    }
     if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object') {
       if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+      if (
+        (a instanceof Number && b instanceof Number) ||
+        (a instanceof String && b instanceof String) ||
+        (a instanceof Boolean && b instanceof Boolean)
+      ) {
+        if (!Object.is(a.valueOf(), b.valueOf()) && !(a.valueOf() === 0 && b.valueOf() === 0)) return false;
+        continue;
+      }
       const aKeys = Object.keys(a);
       const bKeys = Object.keys(b);
       if (aKeys.length !== bKeys.length) return false;
-      let pairSeen = (seen ??= new WeakMap()).get(a);
-      if (pairSeen?.has(b)) continue;
-      if (!pairSeen) {
-        pairSeen = new WeakSet();
-        seen.set(a, pairSeen);
-      }
-      pairSeen.add(b);
+      if (markPairSeen((seen ??= new WeakMap()), a, b)) continue;
       for (const key of aKeys) {
         if (!Object.hasOwn(b, key)) return false;
         stack.push([(a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]]);

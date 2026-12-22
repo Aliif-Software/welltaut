@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { AsyncValidationService, CommandType, WtEngine, WtValidation } from '../src';
+import {
+  AsyncValidationService,
+  CommandType,
+  HiddenValueBehavior,
+  PrecisionMode,
+  WtEngine,
+  WtValidation,
+} from '../src';
 import { getAdapterSnapshot, subscribeAdapter } from '../src/adapter';
 
 const draft = { text: 'aborted', message: 'Invalid' };
@@ -242,4 +249,55 @@ describe('rollback across validation owners', () => {
       engine.destroy();
     },
   );
+
+  it('preserves conditionally impure validator tracking across nested rollback and non-rule PatchMetadata', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    let mode = 2;
+    validation.registerValidator('condImpure', (_val, ctx) => {
+      if (mode === 2) {
+        const target = ctx.engine.getBlackboard().get('x');
+        return target?.kind === 'value' && target.value === 1;
+      }
+      return true;
+    });
+    engine.compile({
+      x: { value: 1 },
+      a: { value: 1, validations: [{ rule: 'condImpure', message: 'Bad x' }] },
+      b: { value: 0 },
+    });
+    expect(validation.validateField('a').valid).toBe(true);
+    mode = 1;
+    engine.execute([
+      {
+        type: CommandType.PatchMetadata,
+        path: 'a',
+        payload: { precision: PrecisionMode.Standard },
+      },
+    ]);
+    mode = 2;
+    engine.dispatch({ type: CommandType.SetValue, path: 'x', payload: 99 });
+    expect(validation.validateField('a').valid).toBe(false);
+
+    // Inner rollback beneath outer visibility.rule patch on impure field must not shadow outerImpureUndo
+    engine.batch((outer) => {
+      outer({
+        type: CommandType.PatchMetadata,
+        path: 'a',
+        payload: { visibility: { rule: 'x > 0', onHide: HiddenValueBehavior.Preserve } },
+      });
+      expect(() =>
+        engine.batch((inner) => {
+          inner({ type: CommandType.PatchMetadata, path: 'b', payload: { value: 2 } });
+          throw new Error('inner fail');
+        }),
+      ).toThrow('inner fail');
+    });
+    engine.dispatch({ type: CommandType.SetValue, path: 'x', payload: 1 });
+    expect(validation.validateField('a').valid).toBe(true);
+    engine.dispatch({ type: CommandType.SetValue, path: 'x', payload: 99 });
+    expect(validation.validateField('a').valid).toBe(false);
+    validation.destroy();
+    engine.destroy();
+  });
 });

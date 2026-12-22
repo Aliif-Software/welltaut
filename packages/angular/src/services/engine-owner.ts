@@ -280,8 +280,11 @@ export class EngineOwner {
       });
       connection = this.signals.attach(candidateEngine, candidateValidation);
     } catch (error) {
-      candidateValidation.destroy();
-      candidateEngine.destroy();
+      try {
+        candidateValidation.destroy();
+      } finally {
+        candidateEngine.destroy();
+      }
       throw error;
     }
 

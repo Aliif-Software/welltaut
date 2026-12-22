@@ -123,7 +123,17 @@ function freezeMessages(messages: readonly ValidationMessage[]): readonly Valida
 
 export function freezeEngineValue(value: EngineValue): EngineValue {
   if (!Array.isArray(value)) return value;
-  return Object.freeze(value.map((item) => freezeEngineValue(item))) as EngineValue;
+  const stack: unknown[][] = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) break;
+    if (Object.isFrozen(current)) continue;
+    Object.freeze(current);
+    for (const item of current) {
+      if (Array.isArray(item) && !Object.isFrozen(item)) stack.push(item);
+    }
+  }
+  return value;
 }
 
 export function freezeEvalError(error: EvalError): Readonly<EvalError> {

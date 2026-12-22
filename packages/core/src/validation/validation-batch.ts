@@ -25,7 +25,7 @@ interface ValidationSavepoint {
   pendingValidationPathsUndo?: Map<string, boolean>;
 }
 
-function mergeFirstTouch<K, V>(target: Map<K, V>, source: Map<K, V>): void {
+function mergeFirstTouch<K, V>(target: Map<K, V>, source: ReadonlyMap<K, V>): void {
   for (const [key, value] of source) {
     if (!target.has(key)) target.set(key, value);
   }
@@ -60,7 +60,16 @@ export class ValidationBatch {
   }
 
   getImpureUndo(): ReadonlyMap<string, boolean> | undefined {
-    return this.currentSavepoint()?.impureUndo ?? this.outerImpureUndo;
+    if (!this.outerImpureUndo?.size && this.nestedSavepoints.length === 0) return undefined;
+    let merged: Map<string, boolean> | undefined;
+    const include = (map: ReadonlyMap<string, boolean> | undefined) => {
+      if (!map?.size) return;
+      merged ??= new Map();
+      mergeFirstTouch(merged, map);
+    };
+    include(this.outerImpureUndo);
+    for (const frame of this.nestedSavepoints) include(frame.impureUndo);
+    return merged;
   }
 
   clearImpureUndo(): void {

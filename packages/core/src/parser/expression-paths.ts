@@ -1,6 +1,6 @@
 import { AstNodeType } from '../constants';
 import { type EvalError } from '../core/model';
-import { isExactNumeric } from '../precision/big-decimal';
+import { isExactNumeric, type DecimalError } from '../precision/big-decimal';
 import { type RuntimeValue } from '../precision/decimal-value';
 import type { ASTNode } from './ast';
 
@@ -57,6 +57,32 @@ export function takeFailureOperands(error: EvalError): readonly string[] | undef
   const refs = failureOperandNames.get(error);
   if (refs !== undefined) failureOperandNames.delete(error);
   return refs;
+}
+
+export function failEval(
+  code: EvalError['code'],
+  message: string,
+  nodes?: readonly ASTNode[],
+): { ok: false; error: EvalError } {
+  const error: EvalError = { code, message };
+  if (nodes?.length) recordFailureOperands(error, nodes);
+  return { ok: false, error };
+}
+
+export function failDecimal(error: DecimalError, nodes?: readonly ASTNode[]): { ok: false; error: EvalError } {
+  return failEval(error.code, error.message, nodes);
+}
+
+export function collectBadOperands(
+  leftNode: ASTNode,
+  rightNode: ASTNode,
+  leftOk: boolean,
+  rightOk: boolean,
+): ASTNode[] {
+  const bad: ASTNode[] = [];
+  if (!leftOk) bad.push(leftNode);
+  if (!rightOk) bad.push(rightNode);
+  return bad;
 }
 
 export function getWildcardPath(node: ASTNode): string | null {

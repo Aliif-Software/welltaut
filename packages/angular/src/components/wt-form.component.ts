@@ -43,9 +43,9 @@ export interface WtRootNodeEntry {
         (submit)="onSubmit($event)"
         novalidate
         class="wt-form"
-        [attr.aria-busy]="disabled() ? 'true' : null"
+        [attr.aria-busy]="formServiceRef.isDisabled() ? 'true' : null"
       >
-        <fieldset [disabled]="disabled()" class="wt-form-fieldset">
+        <fieldset [disabled]="formServiceRef.isDisabled()" class="wt-form-fieldset">
           <ng-content>
             <div class="wt-form-fields">
               @for (entry of rootEntries(); track entry.key) {
@@ -113,6 +113,9 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
 
   ngOnChanges(): void {
     this.formService.revalidateDisabled();
+    if (this.disabled() || this.readonly() || this.formService.isDisabled() || this.formService.isReadonly()) {
+      this.activeSubmit = null;
+    }
     this.syncSchema();
     this.ensureSubscriptions();
   }
@@ -130,6 +133,9 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
   private ensureSubscriptions(): void {
     if (!this.unsubModelSync) {
       this.unsubModelSync = this.formService.onModelSync(() => {
+        if (this.disabled() || this.readonly() || this.formService.isDisabled() || this.formService.isReadonly()) {
+          this.activeSubmit = null;
+        }
         this.observeValidationStatus();
         this.emitFormChanges();
       });
@@ -140,11 +146,9 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
   private observeValidationStatus(): void {
     const engine = this.engineService.getEngine();
     const validation = this.engineService.getValidation();
-    this.observedCompileRevision = engine?.getCompileRevision();
-    if (
-      this.activeSubmit &&
-      (this.activeSubmit.engine !== engine || this.activeSubmit.revision !== engine?.getSchemaRevision())
-    ) {
+    const compileRevision = engine?.getCompileRevision();
+    this.observedCompileRevision = compileRevision;
+    if (this.activeSubmit && (this.activeSubmit.engine !== engine || this.activeSubmit.revision !== compileRevision)) {
       this.activeSubmit = null;
     }
     if (validation === this.observedValidation) return;
@@ -226,7 +230,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
       return;
     }
     const engineBefore = this.engineService.getEngine();
-    const revisionBefore = engineBefore?.getSchemaRevision();
+    const revisionBefore = engineBefore?.getCompileRevision();
     if (
       this.activeSubmit &&
       this.activeSubmit.engine === engineBefore &&
@@ -246,7 +250,7 @@ export class WtFormComponent implements OnInit, OnChanges, OnDestroy {
           this.formService.isReadonly() ||
           this.formService.isDisabled() ||
           this.engineService.getEngine() !== engineBefore ||
-          engineBefore?.getSchemaRevision() !== revisionBefore ||
+          engineBefore?.getCompileRevision() !== revisionBefore ||
           this.activeSubmit !== token
         ) {
           return;

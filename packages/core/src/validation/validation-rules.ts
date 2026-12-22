@@ -46,6 +46,7 @@ export class ValidationRules {
   readonly fieldSliceCache = new Map<string, FieldSlice>();
   readonly syncResultCache = new Map<string, ValidationResult>();
   readonly impureValidationPaths = new Set<string>();
+  private readonly visibilityRuleTexts = new Map<string, string | undefined>();
   private readonly relativeBindings = new RelativeBindingIndex();
   private readonly indexed = new IndexedDependencies();
   private readonly validationReverseDeps = new RowMap<string, Set<string>>();
@@ -78,7 +79,7 @@ export class ValidationRules {
         this.indexed.materialize(path);
         const hadRules = this.validationRules.has(path);
         this.batch.recordImpure(path, this.impureValidationPaths.has(path));
-        this.updateValidationRulesForPath(path, field, this.host.getReadonlySchema());
+        this.updateValidationRulesForPath(path, field, this.host.getReadonlySchema(), true);
         const hasRules = this.validationRules.has(path);
         // Keep committed results until the frame is accepted. A rollback can
         // rebuild rule membership without losing unaffected cached values.
@@ -120,6 +121,7 @@ export class ValidationRules {
         const hadRules = this.validationRules.has(path);
         this.relativeBindings.delete(path);
         this.validationRules.delete(path);
+        this.visibilityRuleTexts.delete(path);
         this.unregisterValidationDependencies(path);
         this.batch.recordImpure(path, this.impureValidationPaths.has(path));
         this.impureValidationPaths.delete(path);
@@ -144,6 +146,7 @@ export class ValidationRules {
     this.fieldSliceCache.clear();
     this.syncResultCache.clear();
     this.impureValidationPaths.clear();
+    this.visibilityRuleTexts.clear();
     this.relativeBindings.clear();
     this.validationReverseDeps.clear();
     this.indexed.clear();
@@ -168,6 +171,7 @@ export class ValidationRules {
   initializeValidationRules(schema: Readonly<WtSchema>, skipEvaluation = false): void {
     this.validationRules.clear();
     this.ruleOrder = 0;
+    this.visibilityRuleTexts.clear();
     this.relativeBindings.clear();
     this.validationReverseDeps.clear();
     this.indexed.clear();
@@ -225,17 +229,32 @@ export class ValidationRules {
     return false;
   }
 
-  updateValidationRulesForPath(path: string, field: WtField, schema: Readonly<WtSchema>): void {
+  updateValidationRulesForPath(
+    path: string,
+    field: WtField,
+    schema: Readonly<WtSchema>,
+    preserveRuntimeImpure = false,
+  ): void {
+    const wasImpure = preserveRuntimeImpure && this.impureValidationPaths.has(path);
+    const previousRules = this.validationRules.get(path);
+    const previousVisibilityRule = this.visibilityRuleTexts.get(path);
     this.relativeBindings.delete(path);
     this.impureValidationPaths.delete(path);
     if (!field.validations || field.validations.length === 0) {
       this.validationRules.delete(path);
+      this.visibilityRuleTexts.delete(path);
       this.unregisterValidationDependencies(path);
       return;
     }
 
-    const order = this.validationRules.get(path)?.[0]?.order ?? this.ruleOrder++;
-    let isImpure = false;
+    const nextVisibilityRule = field.visibility?.rule;
+    const sameRules =
+      previousRules !== undefined &&
+      previousRules.length === field.validations.length &&
+      previousRules.every((entry, index) => entry.rule === field.validations?.[index]?.rule) &&
+      previousVisibilityRule === nextVisibilityRule;
+    const order = previousRules?.[0]?.order ?? this.ruleOrder++;
+    let isImpure = wasImpure && sameRules;
     const rules: ValidationRule[] = field.validations.map((v) => {
       const isNamedValidator = this.customValidators.has(v.rule.trim());
       if (isNamedValidator) {
@@ -267,6 +286,7 @@ export class ValidationRules {
     if (isImpure) {
       this.impureValidationPaths.add(path);
     }
+    this.visibilityRuleTexts.set(path, nextVisibilityRule);
     this.validationRules.set(path, rules);
     this.updateValidationDependenciesForField(path, field, schema, rules);
   }

@@ -21,7 +21,7 @@ import { WtControlBase } from './wt-control-base';
         class="wt-input wt-textarea"
         [class.wt-input-error]="hasError()"
         [placeholder]="field().ui?.placeholder || ''"
-        [attr.aria-invalid]="hasError()"
+        [attr.aria-invalid]="hasError() ? 'true' : null"
         [attr.aria-required]="isRequired() ? 'true' : null"
         [attr.aria-describedby]="describedBy()"
         rows="3"

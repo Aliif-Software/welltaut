@@ -118,10 +118,10 @@ export function validateCommand(
   }
 
   const path = command['path'];
-  if (commandType === CommandType.MoveItem) assertCollection(schema, path as string, 'moveItemByKey');
   if (typeof path !== 'string' || path.trim().length === 0) {
     throw new WtProtocolError(ErrorCode.InvalidCommand, `Command "${commandType}" requires a non-empty string path`);
   }
+  if (commandType === CommandType.MoveItem) assertCollection(schema, path, 'moveItemByKey');
   if (hasForbiddenProtoSegment(path)) {
     throw new WtProtocolError(
       ErrorCode.InvalidCommand,

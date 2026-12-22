@@ -1,4 +1,12 @@
-import { CommandOrigin, CommandType, HiddenValueBehavior, PrecisionMode, type ActionCommand } from '@welltaut/core';
+import {
+  CommandOrigin,
+  CommandType,
+  HiddenValueBehavior,
+  PrecisionMode,
+  type ActionCommand,
+  type AuthoringSchema,
+  type WtSchema,
+} from '@welltaut/core';
 
 import {
   JSON_SCHEMA_DRAFT_2020_12,
@@ -8,12 +16,12 @@ import {
   STRESS_MATCH_PATTERN,
 } from './constants';
 
-export interface PlaygroundPreset {
+export type PlaygroundSchema = Record<string, unknown> | WtSchema | AuthoringSchema;
+
+interface PlaygroundPresetBase {
   readonly id: PresetId;
   readonly name: string;
   readonly description: string;
-  readonly schemaFormat: SchemaFormat;
-  readonly schema: Record<string, unknown>;
   readonly data: Record<string, unknown>;
   readonly samplePreviewCommands?: readonly ActionCommand[];
   readonly stressTest?: {
@@ -23,6 +31,16 @@ export interface PlaygroundPreset {
     readonly input: string;
   };
 }
+
+export type PlaygroundPreset =
+  | (PlaygroundPresetBase & {
+      readonly schemaFormat: typeof SchemaFormat.JsonSchema;
+      readonly schema: Record<string, unknown>;
+    })
+  | (PlaygroundPresetBase & {
+      readonly schemaFormat: typeof SchemaFormat.WellTaut;
+      readonly schema: WtSchema | AuthoringSchema;
+    });
 
 export const DEFAULT_PRESET: PlaygroundPreset = {
   id: PresetId.DecimalInvoice,

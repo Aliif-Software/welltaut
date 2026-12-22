@@ -97,8 +97,9 @@ const cachedVisibilities = new WeakMap<
 const EMPTY_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({});
 const EMPTY_VISIBILITY: Readonly<Record<string, boolean>> = Object.freeze({});
 
-function getCachedEngineSnapshot(engine: WtEngine, version: number): Readonly<Record<string, unknown>> {
+function getCachedEngineSnapshot(engine: WtEngine): Readonly<Record<string, unknown>> {
   if (!engine.isCompiled()) return EMPTY_SNAPSHOT;
+  const version = getEngineSnapshot(engine);
   const cached = cachedSnapshots.get(engine);
   if (cached && cached.version === version) {
     return cached.value;
@@ -108,8 +109,9 @@ function getCachedEngineSnapshot(engine: WtEngine, version: number): Readonly<Re
   return value;
 }
 
-function getCachedEngineVisibility(engine: WtEngine, version: number): Readonly<Record<string, boolean>> {
+function getCachedEngineVisibility(engine: WtEngine): Readonly<Record<string, boolean>> {
   if (!engine.isCompiled()) return EMPTY_VISIBILITY;
+  const version = getEngineSnapshot(engine);
   const cached = cachedVisibilities.get(engine);
   if (cached && cached.version === version) {
     return cached.value;
@@ -271,13 +273,13 @@ export function useWtEngineLifecycle(
       batch,
       getValue,
       get snapshot() {
-        return getCachedEngineSnapshot(engine, getEngineSnapshot(engine));
+        return getCachedEngineSnapshot(engine);
       },
       get changeSet() {
         return getLastEngineChangeSet(engine);
       },
       get visibility() {
-        return getCachedEngineVisibility(engine, getEngineSnapshot(engine));
+        return getCachedEngineVisibility(engine);
       },
       get validations() {
         return getCurrentValidations(engine, validation);
@@ -339,11 +341,11 @@ export function useWtEngineSubscription(lifecycle: UseWtEngineResult): UseWtEngi
       batch: lifecycle.batch,
       getValue: lifecycle.getValue,
       get snapshot() {
-        return getCachedEngineSnapshot(engine, storeSnapshot.version);
+        return getCachedEngineSnapshot(engine);
       },
       changeSet: storeSnapshot.changeSet,
       get visibility() {
-        return getCachedEngineVisibility(engine, storeSnapshot.version);
+        return getCachedEngineVisibility(engine);
       },
       get validations() {
         return getCurrentValidations(engine);

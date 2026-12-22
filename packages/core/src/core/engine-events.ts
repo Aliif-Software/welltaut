@@ -37,13 +37,23 @@ function snapshotCommand(command: ActionCommand): ActionCommand {
     const raw: unknown = Reflect.get(frame.source, key);
     let copied: unknown = raw;
     if (raw && typeof raw === 'object') {
-      const existing = copies.get(raw);
-      if (existing) {
-        copied = existing;
+      if (
+        ArrayBuffer.isView(raw) ||
+        raw instanceof Date ||
+        raw instanceof RegExp ||
+        raw instanceof Map ||
+        raw instanceof Set
+      ) {
+        copied = raw;
       } else {
-        const nextTarget = allocate(raw);
-        copied = nextTarget;
-        stack.push({ source: raw, target: nextTarget, keys: Reflect.ownKeys(raw), index: 0 });
+        const existing = copies.get(raw);
+        if (existing) {
+          copied = existing;
+        } else {
+          const nextTarget = allocate(raw);
+          copied = nextTarget;
+          stack.push({ source: raw, target: nextTarget, keys: Reflect.ownKeys(raw), index: 0 });
+        }
       }
     }
     Object.defineProperty(frame.target, key, {

@@ -125,7 +125,8 @@ export class StructuredShape {
       // Flat schemas can declare a child before its collection, or omit a
       // concrete nested collection that has a real ancestor template.
       if ((indexed && !node.item) || (last && field.collection)) {
-        const owner = indexed ? schema[path.slice(0, end)] : field;
+        const ownerPath = path.slice(0, end);
+        const owner = indexed ? (Object.hasOwn(schema, ownerPath) ? schema[ownerPath] : undefined) : field;
         if (owner?.collection) node.item = this.template(owner.collection.itemSchema);
         else if (indexed && !owner && expected?.item) node.item = expected.item;
       }
@@ -188,6 +189,7 @@ export class StructuredShape {
         delete parent.names;
         parent.children?.delete(key);
       } else parent.rows?.delete(key);
+      if (this.issues.has(parent) && !parent.children?.size && !parent.rows?.size) this.issues.delete(parent);
       node = parent;
     }
   }

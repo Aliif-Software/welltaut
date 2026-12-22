@@ -25,7 +25,7 @@ import { WtControlBase } from './wt-control-base';
       [placeholder]="field().ui?.placeholder || ''"
       [attr.aria-invalid]="hasError() ? 'true' : null"
       [attr.aria-describedby]="describedBy()"
-      [attr.aria-required]="isRequired()"
+      [attr.aria-required]="isRequired() ? 'true' : null"
       [disabled]="formService.isDisabled()"
       [readOnly]="readonly() || formService.isReadonly()"
       [value]="editor.text()"

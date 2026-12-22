@@ -364,4 +364,45 @@ describe('WtForm lazy getters and static-children subscription isolation', () =>
     ).toThrow('rollback');
     expect(cachedCtx.engine.validations.find((r) => r.path === 'note')?.valid).toBe(true);
   });
+
+  it('keeps retained snapshot/visibility caches accurate and refreshes impure validations outside transactions', async () => {
+    let externalOk = true;
+    const schema = {
+      version: '1',
+      fields: {
+        flag: { type: 'checkbox' as const, value: true },
+        note: {
+          type: 'text' as const,
+          value: 'ok',
+          visibility: { rule: 'flag', onHide: HiddenValueBehavior.Preserve },
+          validations: [{ rule: 'extCheck', message: 'External failed' }],
+        },
+      },
+    };
+    let latest: ReturnType<typeof useWtEngine> | null = null;
+    function Harness() {
+      latest = useWtEngine(schema, {
+        validators: {
+          extCheck: (_v, ctx) => {
+            void ctx.engine;
+            return externalOk;
+          },
+        },
+      });
+      return null;
+    }
+    const { rerender } = render(<Harness />);
+    if (!latest) throw new Error('Expected engine hook result');
+    const retained: ReturnType<typeof useWtEngine> = latest;
+    expect(retained.validations.find((r) => r.path === 'note')?.valid).toBe(true);
+    externalOk = false;
+    expect(retained.validations.find((r) => r.path === 'note')?.valid).toBe(false);
+
+    // Reading retained getter after mutation must not poison version 1 cache slot
+    retained.setValue('flag', false);
+    expect(retained.visibility.note).toBe(false);
+    rerender(<Harness />);
+    retained.setValue('flag', true);
+    expect(retained.visibility.note).toBe(true);
+  });
 });

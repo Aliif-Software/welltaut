@@ -9,7 +9,6 @@ import type {
   PrecisionMode,
 } from '../core/model';
 import { isValidDeclarationPath, parseTemplatePath } from '../core/path';
-import { cloneValue } from '../core/transaction-values';
 
 /** Authoring schema with version and rich UI/structural metadata. */
 export interface AuthoringSchema {
@@ -243,7 +242,7 @@ export class SchemaTransform {
   private toCoreField(field: AuthoringField, path: string, visited: Set<object>): WtField {
     const coreField: WtField = {};
     if (field.value !== undefined) {
-      coreField.value = cloneValue(field.value);
+      coreField.value = clonePlainData(field.value);
     }
     if (field.rule !== undefined) coreField.rule = field.rule;
     if (field.precision !== undefined) coreField.precision = field.precision;
@@ -394,51 +393,125 @@ function isPlainRecord(value: object): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function clonePlainData<T>(value: T, seen = new WeakMap<object, unknown>()): T {
+function clonePlainData<T>(value: T): T {
   if (typeof value !== 'object' || value === null) return value;
-  const cached = seen.get(value);
-  if (cached !== undefined) return cached as T;
-
-  if (Array.isArray(value)) {
-    const copy: unknown[] = [];
-    seen.set(value, copy);
-    for (const item of value) {
-      copy.push(clonePlainData(item, seen));
+  const makeContainer = (source: object): unknown[] | Record<string, unknown> | undefined => {
+    if (Array.isArray(source)) {
+      const arr: unknown[] = [];
+      arr.length = source.length;
+      return arr;
     }
-    return copy as T;
-  }
-
-  if (!isPlainRecord(value)) {
-    return value;
-  }
-
-  const copy: Record<string, unknown> =
-    Object.getPrototypeOf(value) === null ? (Object.create(null) as Record<string, unknown>) : {};
-  seen.set(value, copy);
-  for (const [key, entry] of Object.entries(value)) {
-    Object.defineProperty(copy, key, {
-      value: clonePlainData(entry, seen),
+    if (!isPlainRecord(source)) return undefined;
+    return Object.getPrototypeOf(source) === null ? (Object.create(null) as Record<string, unknown>) : {};
+  };
+  const rootTarget = makeContainer(value);
+  if (rootTarget === undefined) return value;
+  const seen = new WeakMap<object, unknown[] | Record<string, unknown>>([[value, rootTarget]]);
+  const stack: {
+    readonly source: unknown[] | Record<string, unknown>;
+    readonly target: unknown[] | Record<string, unknown>;
+    readonly keys?: readonly string[];
+    index: number;
+  }[] = [
+    {
+      source: value as unknown[] | Record<string, unknown>,
+      target: rootTarget,
+      ...(Array.isArray(value) ? {} : { keys: Object.keys(value) }),
+      index: 0,
+    },
+  ];
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (!frame) break;
+    if (Array.isArray(frame.source)) {
+      if (frame.index >= frame.source.length) {
+        stack.pop();
+        continue;
+      }
+      const i = frame.index++;
+      if (!Object.hasOwn(frame.source, i)) continue;
+      const item = frame.source[i];
+      const target = frame.target as unknown[];
+      if (typeof item !== 'object' || item === null) {
+        target[i] = item;
+        continue;
+      }
+      const cached = seen.get(item);
+      if (cached) {
+        target[i] = cached;
+        continue;
+      }
+      const child = makeContainer(item);
+      if (child === undefined) {
+        target[i] = item;
+        continue;
+      }
+      seen.set(item, child);
+      target[i] = child;
+      stack.push({
+        source: item as unknown[] | Record<string, unknown>,
+        target: child,
+        ...(Array.isArray(item) ? {} : { keys: Object.keys(item) }),
+        index: 0,
+      });
+      continue;
+    }
+    const keys = frame.keys ?? [];
+    if (frame.index >= keys.length) {
+      stack.pop();
+      continue;
+    }
+    const key = keys[frame.index++];
+    if (key === undefined) continue;
+    const entry = frame.source[key];
+    const target = frame.target as Record<string, unknown>;
+    let cloned: unknown = entry;
+    if (typeof entry === 'object' && entry !== null) {
+      const cached = seen.get(entry);
+      if (cached) {
+        cloned = cached;
+      } else {
+        const child = makeContainer(entry);
+        if (child !== undefined) {
+          seen.set(entry, child);
+          cloned = child;
+          stack.push({
+            source: entry as unknown[] | Record<string, unknown>,
+            target: child,
+            ...(Array.isArray(entry) ? {} : { keys: Object.keys(entry) }),
+            index: 0,
+          });
+        }
+      }
+    }
+    Object.defineProperty(target, key, {
+      value: cloned,
       enumerable: true,
       configurable: true,
       writable: true,
     });
   }
-  return copy as T;
+  return rootTarget as T;
 }
 
 function freezePlainInPlace(value: unknown): void {
   if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return;
-  if (Array.isArray(value)) {
-    Object.freeze(value);
-    for (const item of value) {
-      freezePlainInPlace(item);
+  const stack: object[] = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || Object.isFrozen(current)) continue;
+    if (Array.isArray(current)) {
+      Object.freeze(current);
+      for (const item of current) {
+        if (typeof item === 'object' && item !== null && !Object.isFrozen(item)) stack.push(item);
+      }
+      continue;
     }
-    return;
-  }
-  if (!isPlainRecord(value)) return;
-  Object.freeze(value);
-  for (const entry of Object.values(value)) {
-    freezePlainInPlace(entry);
+    if (!isPlainRecord(current)) continue;
+    Object.freeze(current);
+    for (const entry of Object.values(current)) {
+      if (typeof entry === 'object' && entry !== null && !Object.isFrozen(entry)) stack.push(entry);
+    }
   }
 }
 

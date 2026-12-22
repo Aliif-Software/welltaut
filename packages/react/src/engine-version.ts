@@ -223,7 +223,7 @@ function notifyPaths(subscriptions: Subscriptions, paths: readonly string[] | un
 }
 
 export function subscribeCollection(engine: WtEngine, path: string, listener: () => void): () => void {
-  return subscribePath(engine, path, listener, undefined, true);
+  return subscribePath(engine, path, listener, getRegisteredValidation(engine), true);
 }
 
 /** One Core registration per source. Unrelated fields never enter the callback loop. */
@@ -306,6 +306,13 @@ export function getEngineStoreSnapshot(engine: WtEngine): EngineStoreSnapshot {
   return owner ? currentEntry(engine, owner).store : EMPTY_STORE_SNAPSHOT;
 }
 
+const HAS_IMPURE_VALIDATIONS = Symbol.for('welltaut.validation.hasImpure.v1');
+
+function hasImpureValidations(validation: WtValidation): boolean {
+  const probe = Reflect.get(validation, HAS_IMPURE_VALIDATIONS) as (() => boolean) | undefined;
+  return typeof probe === 'function' && probe();
+}
+
 const lifecycleValidations = new WeakMap<
   WtEngine,
   {
@@ -323,13 +330,17 @@ export function getCurrentValidations(
   const owner = stores.get(engine);
   if (owner) {
     const entry = currentEntry(engine, owner);
-    if (entry.validations) return entry.validations;
-    const preSubscribed = lifecycleValidations.get(engine);
-    if (preSubscribed && preSubscribed.validation === owner.validation && preSubscribed.clocks === entry.clocks) {
-      entry.validations = preSubscribed.validations;
-      return preSubscribed.validations;
+    const inTx = engine.isInTransaction();
+    const impure = !inTx && hasImpureValidations(owner.validation);
+    if (!impure && entry.validations) return entry.validations;
+    if (!impure) {
+      const preSubscribed = lifecycleValidations.get(engine);
+      if (preSubscribed && preSubscribed.validation === owner.validation && preSubscribed.clocks === entry.clocks) {
+        entry.validations = preSubscribed.validations;
+        return preSubscribed.validations;
+      }
     }
-    if (engine.isInTransaction()) {
+    if (inTx) {
       throw new WtProtocolError(
         ErrorCode.TransactionAlreadyActive,
         'Read validations in committed state before the batch or preview.',
@@ -341,9 +352,13 @@ export function getCurrentValidations(
   }
   if (!fallbackValidation) return EMPTY_VALIDATIONS;
   const clocks = getAdapterSnapshot(engine, fallbackValidation);
-  const cached = lifecycleValidations.get(engine);
-  if (cached && cached.validation === fallbackValidation && cached.clocks === clocks) return cached.validations;
-  if (engine.isInTransaction()) {
+  const inTx = engine.isInTransaction();
+  const impure = !inTx && hasImpureValidations(fallbackValidation);
+  if (!impure) {
+    const cached = lifecycleValidations.get(engine);
+    if (cached && cached.validation === fallbackValidation && cached.clocks === clocks) return cached.validations;
+  }
+  if (inTx) {
     throw new WtProtocolError(
       ErrorCode.TransactionAlreadyActive,
       'Read validations in committed state before the batch or preview.',

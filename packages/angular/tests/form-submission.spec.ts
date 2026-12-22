@@ -1,6 +1,6 @@
 import '@angular/compiler';
 import { DestroyRef, runInInjectionContext, signal } from '@angular/core';
-import { InvalidNumericDraftMessage, ValidationRuleName, type ValidationSummary } from '@welltaut/core';
+import { CommandType, InvalidNumericDraftMessage, ValidationRuleName, type ValidationSummary } from '@welltaut/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { WtFormComponent } from '../src/components';
@@ -210,6 +210,55 @@ describe('form submission', () => {
     formComp.ngOnChanges();
     expect(revalidateSpy).toHaveBeenCalledOnce();
     expect(formComp.formServiceRef.isDisabled()).toBe(true);
+
+    formComp.ngOnDestroy();
+    scope.destroy();
+  });
+
+  it('keeps submit alive across identical PatchMetadata and cancels on disabled/readonly toggle', async () => {
+    const scope = createFormScope();
+    const disabledSig = signal(false);
+    const readonlySig = signal(false);
+    const formComp = runInInjectionContext(scope.injector, () => new WtFormComponent());
+    bindInput(formComp, 'schema', signal({ version: '1', fields: { name: { type: WtFieldType.Text, value: 'Ada' } } }));
+    bindInput(formComp, 'disabled', disabledSig);
+    bindInput(formComp, 'readonly', readonlySig);
+    formComp.formServiceRef.bindHostInputs({ disabled: disabledSig, readonly: readonlySig });
+    formComp.ngOnInit();
+
+    const emitted: unknown[] = [];
+    formComp.submitted.subscribe((v) => emitted.push(v));
+
+    let finish = () => {};
+    let current = new Promise<readonly []>((resolve) => {
+      finish = () => resolve([]);
+    });
+    scope.engineService.getValidation()?.setAsyncValidationSource({
+      waitForPending: () => current,
+      getResolvedResults: () => [],
+    });
+
+    const p1 = formComp.onSubmit();
+    scope.engineService.getEngine()?.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'name',
+      payload: { value: 'Ada' },
+    });
+    finish();
+    await p1;
+    expect(emitted).toHaveLength(1);
+
+    current = new Promise<readonly []>((resolve) => {
+      finish = () => resolve([]);
+    });
+    const p2 = formComp.onSubmit();
+    disabledSig.set(true);
+    formComp.ngOnChanges();
+    disabledSig.set(false);
+    formComp.ngOnChanges();
+    finish();
+    await p2;
+    expect(emitted).toHaveLength(1);
 
     formComp.ngOnDestroy();
     scope.destroy();

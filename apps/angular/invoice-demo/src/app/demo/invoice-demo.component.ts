@@ -508,7 +508,7 @@ export class InvoiceDemoComponent {
         mode: ShareMode.Inputs,
         schemaFormat: SchemaFormat.WellTaut,
         preset: PresetId.NativeInvoice,
-        schema: this.schema as unknown as Record<string, unknown>,
+        schema: this.schema,
         data: data as Record<string, unknown>,
       });
       if (encoded.ok) {

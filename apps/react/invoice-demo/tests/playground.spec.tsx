@@ -4,6 +4,7 @@ import {
   CommandType,
   ErrorCode,
   importStructuredData,
+  SchemaLintCode,
   toStructuredData,
   WtEngine,
   WtValidation,
@@ -14,6 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createInvoiceSchema } from '../../../shared/invoice-schema';
 import { focusIssueTarget } from '../../../shared/issue-focus';
+import { compileAnySchema } from '../../../shared/playground/compile';
 import {
   PresetId,
   SHARE_MAX_COMPRESSED_BYTES,
@@ -47,7 +49,7 @@ describe('playground presets', () => {
         expect(checkIssues, `Preset ${preset.id} data failed JSON Schema check`).toEqual([]);
         engine.compile(compiled.value.coreSchema);
       } else {
-        engine.compile(preset.schema as unknown as Parameters<WtEngine['compile']>[0]);
+        engine.compile(preset.schema);
       }
 
       importStructuredData(engine, preset.data, { mode: 'replace' });
@@ -59,8 +61,10 @@ describe('playground presets', () => {
 
   it('computes native AuthoringSchema invoice totals with DECIMAL precision', () => {
     const preset = getPresetById(PresetId.NativeInvoice);
+    expect(preset.schemaFormat).toBe(SchemaFormat.WellTaut);
+    if (preset.schemaFormat !== SchemaFormat.WellTaut) return;
     const engine = new WtEngine(createDeterministicEngineConfig('native-inv'));
-    engine.compile(preset.schema as unknown as Parameters<WtEngine['compile']>[0]);
+    engine.compile(preset.schema);
     importStructuredData(engine, preset.data, { mode: 'replace' });
 
     const output = toStructuredData(engine);
@@ -83,6 +87,40 @@ describe('playground presets', () => {
     expect(output.subtotal).toBe('0.3');
     expect(output.grandTotal).toBe('0.3');
     engine.destroy();
+  });
+
+  it('lints transformed AuthoringSchema identically to an equivalent flat WtSchema', () => {
+    const flatResult = compileAnySchema(
+      {
+        total: { rule: 'missing + 1' },
+      },
+      SchemaFormat.WellTaut,
+    );
+    const authoringResult = compileAnySchema(
+      {
+        version: '3.0',
+        fields: {
+          total: { type: 'computed', rule: 'missing + 1' },
+        },
+      },
+      SchemaFormat.WellTaut,
+    );
+
+    expect(flatResult.ok).toBe(true);
+    expect(authoringResult.ok).toBe(true);
+    if (!flatResult.ok || !authoringResult.ok) return;
+
+    expect(flatResult.state.lintDiagnostics.some((issue) => issue.code === SchemaLintCode.UndefinedDependency)).toBe(
+      true,
+    );
+    expect(
+      authoringResult.state.lintDiagnostics.some((issue) => issue.code === SchemaLintCode.UndefinedDependency),
+    ).toBe(true);
+    expect(
+      authoringResult.state.lintDiagnostics.some(
+        (issue) => issue.code === SchemaLintCode.InvalidFieldMetadata && issue.path === 'version',
+      ),
+    ).toBe(false);
   });
 
   it('handles bounded MATCH() stress input without hanging', () => {
@@ -177,6 +215,42 @@ describe('playground URL hash sharing', () => {
     const badBase64 = await decodeShareHash('#pg=u.!!!not-base64!!!');
     expect(badBase64.ok).toBe(false);
 
+    const encodeRaw = (payload: unknown) =>
+      `#pg=u.${btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+
+    const badStateVersion = await decodeShareHash(
+      encodeRaw({
+        v: SHARE_PAYLOAD_VERSION,
+        mode: ShareMode.State,
+        preset: PresetId.BlankStarter,
+        state: { version: 99, values: {}, errors: {} },
+      }),
+    );
+    expect(badStateVersion.ok).toBe(false);
+    if (!badStateVersion.ok) expect(badStateVersion.reason).toBe('invalid');
+
+    const incompleteV2State = await decodeShareHash(
+      encodeRaw({
+        v: SHARE_PAYLOAD_VERSION,
+        mode: ShareMode.State,
+        preset: PresetId.BlankStarter,
+        state: { version: 2, values: {}, errors: {} },
+      }),
+    );
+    expect(incompleteV2State.ok).toBe(false);
+    if (!incompleteV2State.ok) expect(incompleteV2State.reason).toBe('invalid');
+
+    const invalidV1Values = await decodeShareHash(
+      encodeRaw({
+        v: SHARE_PAYLOAD_VERSION,
+        mode: ShareMode.State,
+        preset: PresetId.BlankStarter,
+        state: { version: 1, values: 'bad', errors: {} },
+      }),
+    );
+    expect(invalidV1Values.ok).toBe(false);
+    if (!invalidV1Values.ok) expect(invalidV1Values.reason).toBe('invalid');
+
     const oversized = await decodeShareHash(
       `#pg=u.${'A'.repeat(Math.ceil((SHARE_MAX_COMPRESSED_BYTES * 4) / 3) + 100)}`,
     );
@@ -267,7 +341,7 @@ describe('PlaygroundWorkspace integration', () => {
       mode: ShareMode.Inputs,
       schemaFormat: SchemaFormat.WellTaut,
       preset: PresetId.NativeInvoice,
-      schema: schema as unknown as Record<string, unknown>,
+      schema,
       data: {
         customerName: 'Acme Corporation',
         customerEmail: 'billing@acme.com',

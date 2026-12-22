@@ -16,7 +16,8 @@
       "@welltaut/core": ["./packages/core/src/index.ts"],
       "@welltaut/json-schema": ["./packages/json-schema/src/index.ts"],
       "@welltaut/angular": ["./packages/angular/src/index.ts"],
-      "@welltaut/angular/runtime": ["./packages/angular/src/runtime.ts"]
+      "@welltaut/angular/runtime": ["./packages/angular/src/runtime.ts"],
+      "@welltaut/react": ["./packages/react/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "dist"]

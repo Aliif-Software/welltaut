@@ -9,6 +9,7 @@ import { analyzeSchema } from '../core/schema-analyzer';
 import { extractCalledFunctions } from '../graph/dependency-graph';
 import type { ASTNode } from '../parser/ast';
 import { Parser } from '../parser/parser';
+import type { DecimalOptions } from '../precision/big-decimal';
 import { parseNormalizedDecimal } from '../precision/decimal-lexeme';
 
 export type SchemaLintSeverity = 'error' | 'warning' | 'info';
@@ -30,6 +31,7 @@ export interface SchemaLintOptions {
   readonly registry?: IFunctionRegistryView;
   readonly defaultPrecision?: PrecisionMode;
   readonly allowUnresolvedDependencies?: boolean;
+  readonly decimal?: DecimalOptions;
 }
 
 interface LintExpression {
@@ -86,7 +88,12 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
           typeof field.value !== 'string'
             ? 'Decimal inputs require a decimal string or null'
             : (() => {
-                const parsed = parseNormalizedDecimal(field.value);
+                const parsed = parseNormalizedDecimal(
+                  field.value,
+                  options?.decimal?.maxInputDigits,
+                  options?.decimal?.maxScale,
+                  options?.decimal?.maxExponent,
+                );
                 if (parsed === 'syntax') return 'Expected a decimal string';
                 if (parsed === 'overflow') return 'Decimal value exceeds configured precision or scale limits';
                 return undefined;

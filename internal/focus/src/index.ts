@@ -22,8 +22,8 @@ interface RegisteredTarget extends MountedFieldToken {
 
 interface MountedFieldToken {
   readonly token: symbol;
-  readonly engine: WtEngine | undefined;
-  readonly ownerGeneration: number;
+  engine: WtEngine | undefined;
+  ownerGeneration: number;
 }
 
 function captureIdentity(engine: WtEngine, path: string): FocusIdentity | null {
@@ -132,9 +132,30 @@ export class FocusSession {
 
   constructor(private readonly isFormDisabled: () => boolean = () => false) {}
 
-  /** A service owner change always drops the previous form's registrations. */
+  /** A live engine swap migrates mounted DOM registrations while cancelling pending requests. */
   syncOwner(engine: WtEngine | null): void {
     if (this.disposed || this.engine === engine) return;
+    if (this.engine && engine) {
+      this.ownerGeneration += 1;
+      this.cancelFocusRequest();
+      this.detachEngineListeners();
+      for (const [path, target] of this.targets) {
+        if (target.element.isConnected === false) {
+          this.targets.delete(path);
+          continue;
+        }
+        target.engine = engine;
+        target.ownerGeneration = this.ownerGeneration;
+      }
+      for (const entries of this.mountedFields.values()) {
+        for (const entry of entries) {
+          entry.engine = engine;
+          entry.ownerGeneration = this.ownerGeneration;
+        }
+      }
+      this.connect(engine);
+      return;
+    }
     this.clearOwner();
     if (engine) this.connect(engine);
   }

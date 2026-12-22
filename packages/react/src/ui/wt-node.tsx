@@ -50,7 +50,12 @@ export function WtNode({ path, engine: engineProp, labels }: WtNodeProps) {
               <div key={row.key}>
                 {itemSchema && typeof itemSchema === 'object'
                   ? Object.keys(itemSchema.fields).map((key) => (
-                      <WtNode key={key} {...engineProps} path={resolveFieldPath(row.key, key)} labels={nodeLabels} />
+                      <WtNode
+                        key={key}
+                        {...engineProps}
+                        path={resolveFieldPath(row.key, key)}
+                        {...(labels ? { labels } : {})}
+                      />
                     ))
                   : null}
                 <button
@@ -72,7 +77,7 @@ export function WtNode({ path, engine: engineProp, labels }: WtNodeProps) {
     return (
       <>
         {Object.keys(field.fields).map((key) => (
-          <WtNode key={key} {...engineProps} path={`${path}.${key}`} labels={nodeLabels} />
+          <WtNode key={key} {...engineProps} path={`${path}.${key}`} {...(labels ? { labels } : {})} />
         ))}
       </>
     );

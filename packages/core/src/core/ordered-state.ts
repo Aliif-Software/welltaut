@@ -1,4 +1,4 @@
-import { ErrorCode } from '../constants';
+import { ErrorCode, EvalPhase } from '../constants';
 import { type CollectionLimits, assertRowCounts, assertRowIndex } from './collection-limits';
 import { resolveSnapshotField } from './collection-template';
 import { eachParent } from './container-presence';
@@ -188,6 +188,7 @@ export function validateOrderedState(
     if (field?.collection || field?.group) reject('stateOrder', path);
     if (field && !field.rule) eachParent(path, (parent) => required.add(parent));
   }
+  const validPhases = new Set<string>(Object.values(EvalPhase));
   for (const [path, error] of Object.entries(state.errors)) {
     if (
       !hasOwners(path) ||
@@ -195,7 +196,18 @@ export function validateOrderedState(
       !record(error) ||
       typeof error.code !== 'string' ||
       typeof error.message !== 'string' ||
-      (Object.hasOwn(error, 'patternProblem') && !patternProblems.some((reason) => reason === error.patternProblem))
+      (Object.hasOwn(error, 'patternProblem') && !patternProblems.some((reason) => reason === error.patternProblem)) ||
+      (Object.hasOwn(error, 'path') && error.path !== undefined && typeof error.path !== 'string') ||
+      (Object.hasOwn(error, 'dependencyPath') &&
+        error.dependencyPath !== undefined &&
+        typeof error.dependencyPath !== 'string') ||
+      (Object.hasOwn(error, 'phase') &&
+        error.phase !== undefined &&
+        (typeof error.phase !== 'string' || !validPhases.has(error.phase))) ||
+      (Object.hasOwn(error, 'rowKey') && error.rowKey !== undefined && typeof error.rowKey !== 'string') ||
+      (Object.hasOwn(error, 'dependencyChain') &&
+        error.dependencyChain !== undefined &&
+        (!list(error.dependencyChain) || error.dependencyChain.some((entry) => typeof entry !== 'string')))
     )
       reject('stateOrder', path);
   }

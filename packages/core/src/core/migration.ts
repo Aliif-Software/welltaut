@@ -138,7 +138,12 @@ export function renamePath(state: ExportedEngineState, fromPath: string, toPath:
     for (const path of paths) eachParent(path, (parent) => paths.add(parent));
     for (const path of Object.keys(state.values)) {
       const target = rename(path);
-      if (target !== path) eachParent(target, (parent) => paths.add(parent));
+      if (target !== path) {
+        eachParent(target, (parent) => {
+          if (Object.hasOwn(next.values, parent) || Object.hasOwn(next.errors, parent)) conflict(parent);
+          paths.add(parent);
+        });
+      }
     }
     next.presentContainers = [...paths].sort();
   }

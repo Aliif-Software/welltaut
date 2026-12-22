@@ -20,7 +20,11 @@ import {
   type ReadonlyBlackboard,
   type WtField,
 } from '../src';
+import { getAdapterSnapshot } from '../src/adapter';
+import { MigrationPolicyKind } from '../src/constants';
 import { isValidEngineValue } from '../src/core/field-guards';
+import { renamePath } from '../src/core/migration';
+import { PrecisionMode } from '../src/core/model';
 import { cloneValueNode } from '../src/core/schema-validator';
 import { cloneValue, valuesEqual } from '../src/core/transaction';
 import { expectProtocolError } from './expect-protocol-error';
@@ -452,5 +456,209 @@ describe('Unified WtProtocolError contract', () => {
     expect(tx.isActive()).toBe(false);
     failOnB = false;
     expect(bb.get('b')).toEqual({ kind: 'value', value: 2 });
+
+    // Custom IBlackboard mutating before throwing mid-commit restores all writes and deletes
+    const atomicBb = new InMemoryBlackboard();
+    atomicBb.set('k1', { kind: 'value', value: 'old1' });
+    atomicBb.set('k2', { kind: 'value', value: 'old2' });
+    atomicBb.set('del1', { kind: 'value', value: 'keep1' });
+    atomicBb.set('del2', { kind: 'value', value: 'keep2' });
+    const origSet = atomicBb.set.bind(atomicBb);
+    const origDel = atomicBb.delete.bind(atomicBb);
+    let throwOnSet2 = false;
+    let throwOnDel2 = false;
+    atomicBb.set = (path, value) => {
+      origSet(path, value);
+      if (throwOnSet2 && path === 'k2') throw new Error('set boom');
+    };
+    atomicBb.delete = (path) => {
+      origDel(path);
+      if (throwOnDel2 && path === 'del2') throw new Error('del boom');
+    };
+    const atomicTx = new TransactionCoordinator(atomicBb);
+    atomicTx.begin();
+    atomicTx.stageNode('k1', { kind: 'value', value: 'new1' });
+    atomicTx.stageNode('k2', { kind: 'value', value: 'new2' });
+    throwOnSet2 = true;
+    expect(() => atomicTx.commit()).toThrow('set boom');
+    atomicTx.rollback();
+    throwOnSet2 = false;
+    expect(atomicBb.get('k1')).toEqual({ kind: 'value', value: 'old1' });
+    expect(atomicBb.get('k2')).toEqual({ kind: 'value', value: 'old2' });
+    atomicTx.begin();
+    atomicTx.stageNode('k1', { kind: 'value', value: 'new1' });
+    atomicTx.stageDeletion('del1');
+    atomicTx.stageDeletion('del2');
+    throwOnDel2 = true;
+    expect(() => atomicTx.commit()).toThrow('del boom');
+    atomicTx.rollback();
+    throwOnDel2 = false;
+    expect(atomicBb.get('k1')).toEqual({ kind: 'value', value: 'old1' });
+    expect(atomicBb.get('del1')).toEqual({ kind: 'value', value: 'keep1' });
+    expect(atomicBb.get('del2')).toEqual({ kind: 'value', value: 'keep2' });
+
+    // DAG arrays (depth 30) and deep 5000-level arrays across evaluator, Decimal, SchemaTransform, and history
+    let wideDag: EngineValue = [1, 2];
+    for (let i = 0; i < 30; i += 1) wideDag = [wideDag, wideDag];
+    const dagEngine = new WtEngine();
+    dagEngine.compile({ arr: { value: wideDag }, copy: { rule: 'arr' } });
+    expect(Array.isArray(dagEngine.exportState().values.arr)).toBe(true);
+    dagEngine.destroy();
+
+    const evalDeepEngine = new WtEngine({ defaultPrecision: PrecisionMode.Decimal });
+    const evalDeepVal = new WtValidation(evalDeepEngine);
+    evalDeepEngine.registerFunction('ID_ARR', { kind: ArityKind.Exact, count: 1 }, ([v]) => v ?? null);
+    evalDeepEngine.registerFunction('HUGE_SPARSE', { kind: ArityKind.Exact, count: 0 }, () => {
+      const sparseArr: unknown[] = [];
+      sparseArr.length = 1e9;
+      return sparseArr as never;
+    });
+    evalDeepEngine.compile({
+      arr: { value: [] },
+      copy: { rule: 'arr' },
+      viaFn: { rule: 'ID_ARR(arr)' },
+      sparse: { rule: 'HUGE_SPARSE()' },
+      nestedArr: { value: [[1]] },
+      needle: { value: [1] },
+      nestedContains: { rule: 'CONTAINS(nestedArr, needle)' },
+      checked: {
+        value: [],
+        validations: [{ rule: 'LEN(value) > 0', message: 'Non-empty' }],
+      },
+    });
+    expect(evalDeepEngine.getBlackboard().get('sparse')).toMatchObject({
+      kind: 'error',
+      error: { code: ErrorCode.EvalTypeMismatch },
+    });
+    expect(evalDeepEngine.getBlackboard().get('nestedContains')).toEqual({ kind: 'value', value: true });
+    evalDeepEngine.dispatch({ type: CommandType.SetValue, path: 'arr', payload: deep as EngineValue });
+    const deepHist = new EngineHistory(evalDeepEngine);
+    deepHist.attach();
+    deepHist.migrate({ kind: MigrationPolicyKind.Transform, transform: (s) => s });
+    expect(evalDeepVal.getFieldSlice('arr').value).toBeTruthy();
+    expect(() => evalDeepVal.validateFieldValue('checked', deep as EngineValue)).not.toThrow();
+    deepHist.detach();
+    evalDeepVal.destroy();
+    evalDeepEngine.destroy();
+
+    // SchemaTransform handles 5000-level arrays and wide DAGs cleanly
+    const deepTransform = new SchemaTransform();
+    const transformed = deepTransform.transform({
+      version: '1.0',
+      fields: {
+        d: { type: 'text', value: deep as EngineValue },
+        dag: { type: 'text', value: wideDag },
+      },
+    });
+    expect(Array.isArray(transformed.coreSchema.d?.value)).toBe(true);
+
+    // valuesEqual handles -0 vs 0, sparse holes, RegExp, Map, Set
+    expect(valuesEqual(0, -0)).toBe(true);
+    const holey: unknown[] = [];
+    holey[1] = 1;
+    expect(valuesEqual(holey, [undefined, 1])).toBe(false);
+    expect(valuesEqual(/a/, /b/)).toBe(false);
+    expect(valuesEqual(new Map([['a', 1]]), new Map())).toBe(false);
+    const cyclicMapA = new Map<string, unknown>();
+    const cyclicMapB = new Map<string, unknown>();
+    cyclicMapA.set('self', cyclicMapA);
+    cyclicMapB.set('self', cyclicMapB);
+    expect(valuesEqual(cyclicMapA, cyclicMapB)).toBe(true);
+    cyclicMapB.set('extra', 1);
+    expect(valuesEqual(cyclicMapA, cyclicMapB)).toBe(false);
+
+    // -0 write to 0 clears draft and -0 PatchMetadata is treated as an unchanged metadata write
+    const zeroEngine = new WtEngine();
+    const zeroVal = new WtValidation(zeroEngine);
+    zeroEngine.compile({ x: { value: 0 } });
+    const zeroHist = new EngineHistory(zeroEngine);
+    zeroHist.attach();
+    zeroVal.setDraft('x', { text: 'bad', message: 'Invalid' });
+    const schemaBefore = getAdapterSnapshot(zeroEngine, zeroVal).schema;
+    zeroEngine.dispatch({ type: CommandType.PatchMetadata, path: 'x', payload: { value: -0 } });
+    expect(getAdapterSnapshot(zeroEngine, zeroVal).schema).toBe(schemaBefore);
+    expect(zeroHist.getSnapshot().canUndo).toBe(false);
+    expect(zeroVal.getDrafts().has('x')).toBe(false);
+    zeroHist.detach();
+    zeroVal.destroy();
+    zeroEngine.destroy();
+
+    // V1 migrate rejects invalid value, renamePath rejects parent collision, AppendItem rejects computed override
+    const migEngine = new WtEngine();
+    migEngine.compile({ x: { value: 1 } });
+    const migHist = new EngineHistory(migEngine);
+    migHist.attach();
+    migEngine.dispatch({ type: CommandType.SetValue, path: 'x', payload: 2 });
+    expectProtocolError(
+      () =>
+        migHist.migrate({
+          kind: MigrationPolicyKind.Transform,
+          transform: () => ({ version: 1, values: { x: Number.NaN }, errors: {} }),
+        }),
+      ErrorCode.MigrationError,
+    );
+    migHist.detach();
+    migEngine.destroy();
+
+    expectProtocolError(
+      () =>
+        renamePath(
+          {
+            version: 2,
+            values: { 'old.a': 1, leaf: 42 },
+            errors: {},
+            rowKeys: {},
+            order: {},
+            presentContainers: ['old'],
+          },
+          'old.a',
+          'leaf.a',
+        ),
+      ErrorCode.MigrationError,
+    );
+
+    const colEngine = new WtEngine();
+    colEngine.compile({
+      items: { collection: { itemSchema: { qty: { value: 1 }, total: { rule: 'qty * 2' } } } },
+    });
+    expectProtocolError(() => colEngine.appendItem('items', { total: 999 }), ErrorCode.ReadOnlyComputedField);
+    expectProtocolError(
+      () =>
+        colEngine.importState({
+          version: 2,
+          values: {},
+          errors: {
+            'items[0].qty': {
+              code: ErrorCode.EvalTypeMismatch,
+              message: 'bad',
+              dependencyChain: 'nope' as unknown as string[],
+            },
+          },
+          rowKeys: {},
+          order: {},
+          presentContainers: [],
+        }),
+      ErrorCode.InvalidCommand,
+    );
+    expectProtocolError(
+      () =>
+        colEngine.dispatch({
+          type: CommandType.MoveItem,
+          path: ' ',
+          rowKey: 'k',
+          toPosition: 0,
+        }),
+      ErrorCode.InvalidCommand,
+    );
+    colEngine.destroy();
+
+    const decimalLint = lintSchema(
+      { price: { precision: PrecisionMode.Decimal, value: '12345' } },
+      { decimal: { maxInputDigits: 4 } },
+    );
+    expect(decimalLint.ok).toBe(false);
+    expect(decimalLint.issues).toContainEqual(
+      expect.objectContaining({ code: SchemaLintCode.InvalidDefaultValue, path: 'price' }),
+    );
   });
 });

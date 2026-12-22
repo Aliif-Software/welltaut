@@ -69,10 +69,17 @@ export function executeAppendCollectionItem(
   const overrides = command.payload || {};
 
   for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
-    if (fieldDef.group === true && Object.hasOwn(overrides, fieldName)) {
+    if (!Object.hasOwn(overrides, fieldName)) continue;
+    if (fieldDef.group === true) {
       throw new WtProtocolError(
         ErrorCode.InvalidCommand,
         `Cannot write scalar override to object group field "${command.path}[${nextIndex}].${fieldName}"`,
+      );
+    }
+    if (fieldDef.rule !== undefined) {
+      throw new WtProtocolError(
+        ErrorCode.ReadOnlyComputedField,
+        `Cannot write override to computed field "${command.path}[${nextIndex}].${fieldName}"`,
       );
     }
   }

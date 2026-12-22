@@ -8,14 +8,14 @@ import {
   SchemaFormat,
   ShareMode,
 } from './constants';
-import { getPresetById, PLAYGROUND_PRESETS } from './presets';
+import { getPresetById, PLAYGROUND_PRESETS, type PlaygroundSchema } from './presets';
 
 export interface InputsSharePayload {
   readonly v: typeof SHARE_PAYLOAD_VERSION;
   readonly mode: typeof ShareMode.Inputs;
   readonly schemaFormat?: SchemaFormat;
   readonly preset?: string;
-  readonly schema?: Record<string, unknown>;
+  readonly schema?: PlaygroundSchema;
   readonly data: Record<string, unknown>;
 }
 
@@ -24,7 +24,7 @@ export interface StateSharePayload {
   readonly mode: typeof ShareMode.State;
   readonly schemaFormat?: SchemaFormat;
   readonly preset?: string;
-  readonly schema?: Record<string, unknown>;
+  readonly schema?: PlaygroundSchema;
   readonly state: ExportedEngineState;
 }
 
@@ -54,9 +54,58 @@ export type ShareDecodeResult =
 
 const UNCOMPRESSED_TAG = 'u.';
 const COMPRESSED_TAG = 'z.';
+const EXPORTED_STATE_VERSION_LEGACY = 1;
+const EXPORTED_STATE_VERSION_ORDERED = 2;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isRowKeysRecord(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  for (const entries of Object.values(value)) {
+    if (!Array.isArray(entries)) return false;
+    for (const entry of entries) {
+      if (
+        !isPlainObject(entry) ||
+        typeof entry.key !== 'string' ||
+        typeof entry.index !== 'number' ||
+        !Number.isSafeInteger(entry.index) ||
+        entry.index < 0
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function isOrderRecord(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  for (const entries of Object.values(value)) {
+    if (!Array.isArray(entries) || !entries.every((key): key is string => typeof key === 'string')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isExportedEngineState(value: unknown): value is ExportedEngineState {
+  if (!isPlainObject(value)) return false;
+  if (value.schemaVersion !== undefined && typeof value.schemaVersion !== 'string') return false;
+  if (!isPlainObject(value.values) || !isPlainObject(value.errors)) return false;
+  if (value.version === EXPORTED_STATE_VERSION_LEGACY) {
+    return value.rowKeys === undefined || isRowKeysRecord(value.rowKeys);
+  }
+  if (value.version === EXPORTED_STATE_VERSION_ORDERED) {
+    return (
+      isRowKeysRecord(value.rowKeys) &&
+      isOrderRecord(value.order) &&
+      Array.isArray(value.presentContainers) &&
+      value.presentContainers.every((entry): entry is string => typeof entry === 'string')
+    );
+  }
+  return false;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -259,7 +308,7 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
     };
   }
   const preset = typeof value.preset === 'string' ? value.preset : undefined;
-  let schema: Record<string, unknown> | undefined;
+  let schema: PlaygroundSchema | undefined;
   if (isPlainObject(value.schema)) {
     schema = value.schema;
   } else if (preset) {
@@ -296,7 +345,7 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
   }
 
   if (value.mode === ShareMode.State) {
-    if (!isPlainObject(value.state)) {
+    if (!isExportedEngineState(value.state)) {
       return {
         ok: false,
         reason: 'invalid',
@@ -309,7 +358,7 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
       schemaFormat,
       ...(preset ? { preset } : {}),
       schema,
-      state: value.state as unknown as ExportedEngineState,
+      state: value.state,
     };
     return { ok: true, payload };
   }

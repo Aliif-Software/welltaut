@@ -193,15 +193,19 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       return emptyChangeSet(frame.transactionId, frame.startTime);
     const changes: Record<string, ReadonlyEngineValue> = {};
     const errors: Record<string, Readonly<EvalError>> = {};
-    const pendingWrites: [string, ValueNode][] = [];
+    const pendingWrites: [string, ValueNode, ValueNode | undefined][] = [];
     for (const [path, node] of frame.pendingChanges) {
       const existing = this.blackboard.get(path);
       if (!frame.structuralPaths.has(path) && nodeEquals(existing, node)) {
         continue;
       }
-      if (applyToBlackboard) pendingWrites.push([path, node]);
+      if (applyToBlackboard) pendingWrites.push([path, node, existing]);
       if (node.kind === 'value') setOwnProperty(changes, path, snapshotValue(node.value));
       else setOwnProperty(errors, path, freezeDetachedError(cloneEvalError(node.error)));
+    }
+    const pendingDeletes: [string, ValueNode | undefined][] = [];
+    if (applyToBlackboard) {
+      for (const path of frame.deletedPaths) pendingDeletes.push([path, this.blackboard.get(path)]);
     }
     const changeSet = Object.freeze({
       transactionId: frame.transactionId,
@@ -212,8 +216,29 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       visibilityChanges: EMPTY_RECORD,
     });
     if (applyToBlackboard) {
-      for (const [path, node] of pendingWrites) this.blackboard.set(path, node);
-      for (const path of frame.deletedPaths) this.blackboard.delete(path);
+      const undo: [string, ValueNode | undefined][] = [];
+      try {
+        for (const [path, node, previous] of pendingWrites) {
+          undo.push([path, previous]);
+          this.blackboard.set(path, node);
+        }
+        for (const [path, previous] of pendingDeletes) {
+          undo.push([path, previous]);
+          this.blackboard.delete(path);
+        }
+      } catch (error) {
+        for (let i = undo.length - 1; i >= 0; i -= 1) {
+          const entry = undo[i];
+          if (!entry) continue;
+          try {
+            if (entry[1] === undefined) this.blackboard.delete(entry[0]);
+            else this.blackboard.set(entry[0], entry[1]);
+          } catch {
+            // Preserve the original commit error after best-effort blackboard rollback.
+          }
+        }
+        throw error;
+      }
     }
     return changeSet;
   }

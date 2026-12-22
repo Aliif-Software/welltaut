@@ -272,7 +272,7 @@ function InvoiceWorkspaceBody({
                       mode: ShareMode.Inputs,
                       schemaFormat: SchemaFormat.WellTaut,
                       preset: PresetId.NativeInvoice,
-                      schema: invoiceSchema as unknown as Record<string, unknown>,
+                      schema: invoiceSchema,
                       data: data as Record<string, unknown>,
                     });
                     window.location.assign(encoded.ok ? `/playground${encoded.hash}` : '/playground');

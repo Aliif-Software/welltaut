@@ -131,6 +131,14 @@ describe('Angular WtFormService validation-to-focus contract', () => {
       expect.soft(target.focus).not.toHaveBeenCalled();
       controller.registerTarget('email', next);
       expect(dom.getActive()).toBe(next);
+
+      // Live engine swap migrates connected targets while cancelling pending requests
+      const engine2 = new WtEngine();
+      engine2.compile({ name: {}, email: {} });
+      controller.syncOwner(engine2);
+      expect(controller.requestFocus('name', engine2)).toBe('focused');
+      expect(dom.getActive()).toBe(target);
+      engine2.destroy();
     } finally {
       controller.dispose();
       engine.destroy();

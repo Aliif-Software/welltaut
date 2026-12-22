@@ -21,7 +21,7 @@ import { WtControlBase } from './wt-control-base';
         [wtFocusTarget]="fieldName()"
         [class]="inputClass"
         [class.wt-input-error]="hasError()"
-        [attr.aria-invalid]="hasError()"
+        [attr.aria-invalid]="hasError() ? 'true' : null"
         [attr.aria-required]="isRequired() ? 'true' : null"
         [attr.aria-describedby]="describedBy()"
       >

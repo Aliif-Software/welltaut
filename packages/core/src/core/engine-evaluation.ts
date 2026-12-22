@@ -3,13 +3,14 @@ import { getTargetedExecutionPlan } from '../graph/dependency-graph';
 import { type ASTNode } from '../parser/ast';
 import { Evaluator, patternCaches, takeFailureOperands } from '../parser/evaluator';
 import { PrecisionPolicy } from '../precision';
-import { DecimalArithmetic, type DecimalOptions, DecimalError } from '../precision/big-decimal';
+import { type DecimalOptions } from '../precision/big-decimal';
 import { isDecimalInput } from '../precision/decimal-input';
+import { overrideDecimalShape } from '../precision/decimal-value';
 import { collectCollectionWildcardKeys } from './collection-runtime';
 import type { EngineLifecycleObserver } from './engine-internal';
 import { PrecisionResolver, resolveFieldPrecision } from './engine-precision';
 import { EngineSchema } from './engine-schema';
-import { WtProtocolError } from './errors';
+import { applyCompileHiddenResets, applyHiddenResets, type HiddenResetContext } from './hidden-resets';
 import {
   type ReadonlyEngineView,
   WtField,
@@ -45,55 +46,26 @@ export interface ActiveTransactionTrace {
   readonly visibilityErrors: EvalError[];
 }
 
-function overrideDecimalShape(
-  value: EngineValue,
-  previous: EngineValue | undefined,
-  previousShape: DecimalShape | null | undefined,
-  inferDecimal: DecimalArithmetic | undefined,
-): DecimalShape | undefined {
-  if (typeof value === 'string') {
-    if (previousShape === true) return true;
-    if (!inferDecimal || (previous !== null && previous !== undefined)) return undefined;
-    try {
-      inferDecimal.parse(value, inferDecimal.maxIntermediateDigits);
-      return true;
-    } catch (error) {
-      if (!(error instanceof DecimalError)) throw error;
-      return undefined;
-    }
-  }
-  if (!Array.isArray(value)) return undefined;
-  const shapes = value.map(
-    (entry, index) =>
-      overrideDecimalShape(
-        entry,
-        Array.isArray(previous) ? previous[index] : undefined,
-        Array.isArray(previousShape) ? previousShape[index] : undefined,
-        inferDecimal,
-      ) ?? null,
-  );
-  return shapes.some((shape) => shape !== null) ? shapes : undefined;
-}
-
 export class EngineEvaluation {
   readonly precision: PrecisionResolver;
-  private readonly evaluator: Evaluator;
-  private decimalEvaluator: Evaluator | null = null;
-  private committedFailureCauses: Map<string, readonly string[]> | undefined;
-  private committedVisibilityFailureCauses: Map<string, readonly string[]> | undefined;
-  private readonly evalRuntime: EvalRuntimeContext;
-  private readonly resolveVisibilityEvaluator: VisibilityEvaluatorResolver;
-  private readonly precisionContext = {
+  readonly #evaluator: Evaluator;
+  #decimalEvaluator: Evaluator | null = null;
+  #committedFailureCauses: Map<string, readonly string[]> | undefined;
+  #committedVisibilityFailureCauses: Map<string, readonly string[]> | undefined;
+  readonly #evalRuntime: EvalRuntimeContext;
+  readonly #resolveVisibilityEvaluator: VisibilityEvaluatorResolver;
+  readonly #hiddenResetContext: HiddenResetContext;
+  readonly #precisionContext = {
     policy: new PrecisionPolicy(true),
     itemPrefix: undefined as string | undefined,
     getPrecision: (path: string) => {
-      const prefix = this.precisionContext.itemPrefix;
+      const prefix = this.#precisionContext.itemPrefix;
       if (prefix !== undefined) {
         const local = this.model.compiledFields.get(`${prefix}.${path}`);
-        if (local) return this.resolveFieldPrecision(local.field);
+        if (local) return this.#resolveFieldPrecision(local.field);
       }
       const direct = this.model.compiledFields.get(path);
-      if (direct) return this.resolveFieldPrecision(direct.field);
+      if (direct) return this.#resolveFieldPrecision(direct.field);
       return undefined;
     },
   };
@@ -109,24 +81,33 @@ export class EngineEvaluation {
     private readonly maxHiddenResetPasses: number,
     timeZone: string,
   ) {
-    this.precision = new PrecisionResolver(model, this.precisionContext.policy);
-    this.evalRuntime = createEvalRuntimeContext({ clock: this.tx.clockFn, timeZone });
-    this.evaluator = new Evaluator(this.functionRegistry, this.precisionContext, this.evalRuntime);
-    patternCaches.set(this.evaluator, this.tx.patterns);
-    this.resolveVisibilityEvaluator = this.createVisibilityEvaluatorResolver();
+    this.precision = new PrecisionResolver(model, this.#precisionContext.policy);
+    this.#evalRuntime = createEvalRuntimeContext({ clock: this.tx.clockFn, timeZone });
+    this.#evaluator = new Evaluator(this.functionRegistry, this.#precisionContext, this.#evalRuntime);
+    patternCaches.set(this.#evaluator, this.tx.patterns);
+    this.#resolveVisibilityEvaluator = this.#createVisibilityEvaluatorResolver();
+    this.#hiddenResetContext = {
+      visibilityStore: this.model.visibilityStore,
+      tx: this.tx,
+      maxHiddenResetPasses: this.maxHiddenResetPasses,
+      resolveFieldVisibilityLive: (path) => this.resolveFieldVisibilityLive(path),
+      invalidateTxVisibilityCacheFor: (path) => this.#invalidateTxVisibilityCacheFor(path),
+      recomputeDependents: (path) => this.#recomputeDependents(path),
+      stagePendingValue: (path, node) => this.stagePendingValue(path, node),
+    };
   }
 
   get hasDecimalEvaluator(): boolean {
-    return this.decimalEvaluator !== null;
+    return this.#decimalEvaluator !== null;
   }
 
   clearDecimalEvaluator(): void {
-    this.decimalEvaluator = null;
+    this.#decimalEvaluator = null;
   }
 
   clearFailureCauses(): void {
-    this.committedFailureCauses = undefined;
-    this.committedVisibilityFailureCauses = undefined;
+    this.#committedFailureCauses = undefined;
+    this.#committedVisibilityFailureCauses = undefined;
   }
 
   exportFailureCauses():
@@ -135,13 +116,13 @@ export class EngineEvaluation {
         readonly visibility?: Map<string, readonly string[]>;
       }
     | undefined {
-    if (!this.committedFailureCauses?.size && !this.committedVisibilityFailureCauses?.size) {
+    if (!this.#committedFailureCauses?.size && !this.#committedVisibilityFailureCauses?.size) {
       return undefined;
     }
     return {
-      ...(this.committedFailureCauses?.size ? { eval: new Map(this.committedFailureCauses) } : {}),
-      ...(this.committedVisibilityFailureCauses?.size
-        ? { visibility: new Map(this.committedVisibilityFailureCauses) }
+      ...(this.#committedFailureCauses?.size ? { eval: new Map(this.#committedFailureCauses) } : {}),
+      ...(this.#committedVisibilityFailureCauses?.size
+        ? { visibility: new Map(this.#committedVisibilityFailureCauses) }
         : {}),
     };
   }
@@ -154,8 +135,8 @@ export class EngineEvaluation {
         }
       | undefined,
   ): void {
-    this.committedFailureCauses = saved?.eval ? new Map(saved.eval) : undefined;
-    this.committedVisibilityFailureCauses = saved?.visibility ? new Map(saved.visibility) : undefined;
+    this.#committedFailureCauses = saved?.eval ? new Map(saved.eval) : undefined;
+    this.#committedVisibilityFailureCauses = saved?.visibility ? new Map(saved.visibility) : undefined;
   }
 
   getFailureCauses(path: string, phase?: EvalPhase): readonly string[] | undefined {
@@ -163,7 +144,7 @@ export class EngineEvaluation {
     if (this.tx.transactionCoordinator.isActive() && this.tx.frameManager.hasFailureCause(path, isVisibility)) {
       return this.tx.frameManager.readFailureCause(path, isVisibility);
     }
-    const committed = isVisibility ? this.committedVisibilityFailureCauses : this.committedFailureCauses;
+    const committed = isVisibility ? this.#committedVisibilityFailureCauses : this.#committedFailureCauses;
     return committed?.get(path);
   }
 
@@ -171,44 +152,44 @@ export class EngineEvaluation {
     const evalOverlay = this.tx.frameManager.takeFailureCauseOverlay(false);
     if (evalOverlay?.size) {
       for (const [path, causes] of evalOverlay) {
-        if (causes === undefined) this.committedFailureCauses?.delete(path);
-        else (this.committedFailureCauses ??= new Map()).set(path, causes);
+        if (causes === undefined) this.#committedFailureCauses?.delete(path);
+        else (this.#committedFailureCauses ??= new Map()).set(path, causes);
       }
     }
     const visibilityOverlay = this.tx.frameManager.takeFailureCauseOverlay(true);
     if (visibilityOverlay?.size) {
       for (const [path, causes] of visibilityOverlay) {
-        if (causes === undefined) this.committedVisibilityFailureCauses?.delete(path);
-        else (this.committedVisibilityFailureCauses ??= new Map()).set(path, causes);
+        if (causes === undefined) this.#committedVisibilityFailureCauses?.delete(path);
+        else (this.#committedVisibilityFailureCauses ??= new Map()).set(path, causes);
       }
     }
-    if (this.committedFailureCauses?.size === 0) this.committedFailureCauses = undefined;
-    if (this.committedVisibilityFailureCauses?.size === 0) {
-      this.committedVisibilityFailureCauses = undefined;
+    if (this.#committedFailureCauses?.size === 0) this.#committedFailureCauses = undefined;
+    if (this.#committedVisibilityFailureCauses?.size === 0) {
+      this.#committedVisibilityFailureCauses = undefined;
     }
     if (frame.importedState) {
-      if (this.committedFailureCauses?.size) {
-        for (const path of Array.from(this.committedFailureCauses.keys())) {
+      if (this.#committedFailureCauses?.size) {
+        for (const path of Array.from(this.#committedFailureCauses.keys())) {
           if (this.tx.blackboard.get(path)?.kind !== 'error') {
-            this.committedFailureCauses.delete(path);
+            this.#committedFailureCauses.delete(path);
           }
         }
-        if (this.committedFailureCauses.size === 0) this.committedFailureCauses = undefined;
+        if (this.#committedFailureCauses.size === 0) this.#committedFailureCauses = undefined;
       }
-      if (this.committedVisibilityFailureCauses?.size) {
-        for (const path of Array.from(this.committedVisibilityFailureCauses.keys())) {
+      if (this.#committedVisibilityFailureCauses?.size) {
+        for (const path of Array.from(this.#committedVisibilityFailureCauses.keys())) {
           if (!Object.hasOwn(this.model.schema, path)) {
-            this.committedVisibilityFailureCauses.delete(path);
+            this.#committedVisibilityFailureCauses.delete(path);
           }
         }
-        if (this.committedVisibilityFailureCauses.size === 0) {
-          this.committedVisibilityFailureCauses = undefined;
+        if (this.#committedVisibilityFailureCauses.size === 0) {
+          this.#committedVisibilityFailureCauses = undefined;
         }
       }
     }
   }
 
-  private resolveFailureCausePaths(
+  #resolveFailureCausePaths(
     rawOperands: readonly string[] | undefined,
     error: EvalError,
     bindings: ExpressionBindings,
@@ -230,19 +211,19 @@ export class EngineEvaluation {
     return resolved.length > 0 ? resolved : undefined;
   }
 
-  private setFailureCause(path: string, causes: readonly string[] | undefined, isVisibility: boolean): void {
+  #setFailureCause(path: string, causes: readonly string[] | undefined, isVisibility: boolean): void {
     if (this.tx.transactionCoordinator.isActive()) {
-      const committed = isVisibility ? this.committedVisibilityFailureCauses : this.committedFailureCauses;
+      const committed = isVisibility ? this.#committedVisibilityFailureCauses : this.#committedFailureCauses;
       this.tx.frameManager.stageFailureCause(path, causes, isVisibility, committed?.has(path) === true);
       return;
     }
     if (causes === undefined) {
-      if (isVisibility) this.committedVisibilityFailureCauses?.delete(path);
-      else this.committedFailureCauses?.delete(path);
+      if (isVisibility) this.#committedVisibilityFailureCauses?.delete(path);
+      else this.#committedFailureCauses?.delete(path);
       return;
     }
-    if (isVisibility) (this.committedVisibilityFailureCauses ??= new Map()).set(path, causes);
-    else (this.committedFailureCauses ??= new Map()).set(path, causes);
+    if (isVisibility) (this.#committedVisibilityFailureCauses ??= new Map()).set(path, causes);
+    else (this.#committedFailureCauses ??= new Map()).set(path, causes);
   }
 
   createView(
@@ -274,17 +255,17 @@ export class EngineEvaluation {
       this.model.containers.include(path, this.tx.frameManager.currentFrame());
     }
     this.tx.frameManager.stageValue(path, node);
-    this.invalidateTxVisibilityCacheFor(path);
+    this.#invalidateTxVisibilityCacheFor(path);
   }
 
   stagePendingDeletion(path: string): void {
     this.tx.frameManager.stageDeletion(path);
-    this.setFailureCause(path, undefined, false);
-    this.setFailureCause(path, undefined, true);
-    this.invalidateTxVisibilityCacheFor(path);
+    this.#setFailureCause(path, undefined, false);
+    this.#setFailureCause(path, undefined, true);
+    this.#invalidateTxVisibilityCacheFor(path);
   }
 
-  private resolveFieldPrecision(field: WtField | undefined): PrecisionMode | undefined {
+  #resolveFieldPrecision(field: WtField | undefined): PrecisionMode | undefined {
     return resolveFieldPrecision(field, this.model.defaultPrecision);
   }
 
@@ -303,19 +284,19 @@ export class EngineEvaluation {
   }
 
   ensureDecimalEvaluator(): Evaluator {
-    if (!this.decimalEvaluator) {
-      this.decimalEvaluator = new Evaluator(
+    if (!this.#decimalEvaluator) {
+      this.#decimalEvaluator = new Evaluator(
         this.functionRegistry,
-        this.precisionContext,
-        this.evalRuntime,
+        this.#precisionContext,
+        this.#evalRuntime,
         this.model.decimalArithmetic,
       );
-      patternCaches.set(this.decimalEvaluator, this.tx.patterns);
+      patternCaches.set(this.#decimalEvaluator, this.tx.patterns);
     }
-    return this.decimalEvaluator;
+    return this.#decimalEvaluator;
   }
 
-  private invalidateTxVisibilityCacheFor(changedPath: string): void {
+  #invalidateTxVisibilityCacheFor(changedPath: string): void {
     if (!this.model.visibilityStore.hasTxCache()) return;
     this.model.visibilityStore.invalidateTxFor(changedPath, this.model.dependencyGraph.getDependents(changedPath));
   }
@@ -325,13 +306,9 @@ export class EngineEvaluation {
     return this.tx.frameManager.readPendingNode(path) ?? this.tx.blackboard.get(path);
   }
 
-  private resolveEvaluatorForDependencies(
-    path: string,
-    field: WtField | undefined,
-    bindings: ExpressionBindings,
-  ): Evaluator {
-    const decimalEvaluator = this.decimalEvaluator;
-    if (!decimalEvaluator) return this.evaluator;
+  #resolveEvaluatorForDependencies(path: string, field: WtField | undefined, bindings: ExpressionBindings): Evaluator {
+    const decimalEvaluator = this.#decimalEvaluator;
+    if (!decimalEvaluator) return this.#evaluator;
     if (
       resolveFieldPrecision(field, this.model.defaultPrecision) === PrecisionMode.Decimal ||
       this.precision.isEffectiveDecimalPath(path)
@@ -341,13 +318,13 @@ export class EngineEvaluation {
     for (const dep of bindings.paths) {
       if (this.precision.isEffectiveDecimalPath(dep)) return decimalEvaluator;
     }
-    return this.evaluator;
+    return this.#evaluator;
   }
 
-  private createVisibilityEvaluatorResolver(): VisibilityEvaluatorResolver {
+  #createVisibilityEvaluatorResolver(): VisibilityEvaluatorResolver {
     return (compiled) => {
-      if (!compiled.visibilityBindings) return this.evaluator;
-      return this.resolveEvaluatorForDependencies(compiled.path, compiled.field, compiled.visibilityBindings);
+      if (!compiled.visibilityBindings) return this.#evaluator;
+      return this.#resolveEvaluatorForDependencies(compiled.path, compiled.field, compiled.visibilityBindings);
     };
   }
 
@@ -365,32 +342,32 @@ export class EngineEvaluation {
       return { visible: !field?.visibility?.rule };
     }
 
-    const context = this.buildScopedEvaluationContext(path, compiled.visibilityBindings, compiled.rowScope, false);
+    const context = this.#buildScopedEvaluationContext(path, compiled.visibilityBindings, compiled.rowScope, false);
     const visibilityBindings = compiled.visibilityBindings;
     let error: EvalError | undefined;
     const visible = evaluateFieldVisibility(
       field,
       compiled,
-      this.evaluator,
+      this.#evaluator,
       context,
-      this.resolveVisibilityEvaluator,
+      this.#resolveVisibilityEvaluator,
       (rawError) => {
         const operands = takeFailureOperands(rawError);
-        const causes = this.resolveFailureCausePaths(operands, rawError, visibilityBindings);
-        this.setFailureCause(path, causes, true);
+        const causes = this.#resolveFailureCausePaths(operands, rawError, visibilityBindings);
+        this.#setFailureCause(path, causes, true);
         error = this.enrichEvalError(path, rawError, EvalPhase.Visibility);
         this.tx.activeTrace?.visibilityErrors.push(error);
       },
     );
     if (!error) {
-      this.setFailureCause(path, undefined, true);
+      this.#setFailureCause(path, undefined, true);
     }
     const result: VisibilityEvaluation = error ? { visible, error } : { visible };
     this.model.visibilityStore.setTxCached(path, result);
     return result;
   }
 
-  private readNodeForEvaluation(path: string, useEffectiveValues: boolean): ValueNode | undefined {
+  #readNodeForEvaluation(path: string, useEffectiveValues: boolean): ValueNode | undefined {
     const node = this.readRawNode(path);
     if (node === undefined) return undefined;
     const raw =
@@ -408,7 +385,7 @@ export class EngineEvaluation {
     return visible ? raw : { kind: 'value', value: null };
   }
 
-  private buildScopedEvaluationContext(
+  #buildScopedEvaluationContext(
     path: string,
     bindings: ExpressionBindings,
     scope = rowScopeForPath(path),
@@ -427,18 +404,18 @@ export class EngineEvaluation {
       readNode: (concretePath) =>
         ownerOverride && concretePath === path
           ? ownerOverride
-          : this.readNodeForEvaluation(concretePath, useEffectiveValues),
+          : this.#readNodeForEvaluation(concretePath, useEffectiveValues),
     });
   }
 
-  private resolveRowKeyForPath(path: string): string | undefined {
+  #resolveRowKeyForPath(path: string): string | undefined {
     if (!path.includes('[')) return undefined;
     const owner = this.model.compiledFields.get(path)?.rowScope?.indices.at(-1) ?? innermostRowOwner(path);
     return owner && this.model.rowRegistry.getRowKey(owner.collectionPath, owner.index);
   }
 
   enrichEvalError(path: string, rawError: EvalError, phase: EvalPhase): EvalError {
-    const rowKey = this.resolveRowKeyForPath(path);
+    const rowKey = this.#resolveRowKeyForPath(path);
     const chain: string[] = rawError.dependencyChain ? [...rawError.dependencyChain] : [];
     if (chain.length === 0 && rawError.dependencyPath !== undefined && rawError.dependencyPath !== path) {
       chain.push(rawError.dependencyPath);
@@ -467,22 +444,22 @@ export class EngineEvaluation {
       activeTrace.evaluatedPaths.push(path);
     }
 
-    const context = this.buildScopedEvaluationContext(path, compiled.ruleBindings, compiled.rowScope);
-    const previousPrefix = this.precisionContext.itemPrefix;
-    this.precisionContext.itemPrefix = compiled.rowScope?.itemPrefix;
+    const context = this.#buildScopedEvaluationContext(path, compiled.ruleBindings, compiled.rowScope);
+    const previousPrefix = this.#precisionContext.itemPrefix;
+    this.#precisionContext.itemPrefix = compiled.rowScope?.itemPrefix;
     let result: EvalResult<EngineValue> & { readonly decimal?: DecimalShape };
     try {
-      const decimalEvaluator = this.decimalEvaluator;
+      const decimalEvaluator = this.#decimalEvaluator;
       const selectedEvaluator =
-        decimalEvaluator !== null && this.precision.isEffectiveDecimalPath(path) ? decimalEvaluator : this.evaluator;
+        decimalEvaluator !== null && this.precision.isEffectiveDecimalPath(path) ? decimalEvaluator : this.#evaluator;
       result = selectedEvaluator.evaluate(compiled.ruleAST.node, context);
     } finally {
-      this.precisionContext.itemPrefix = previousPrefix;
+      this.#precisionContext.itemPrefix = previousPrefix;
     }
 
     let node: ValueNode;
     if (result.ok) {
-      this.setFailureCause(path, undefined, false);
+      this.#setFailureCause(path, undefined, false);
       node = {
         kind: 'value',
         value: result.value,
@@ -490,8 +467,8 @@ export class EngineEvaluation {
       };
     } else {
       const operands = takeFailureOperands(result.error);
-      const causes = this.resolveFailureCausePaths(operands, result.error, compiled.ruleBindings);
-      this.setFailureCause(path, causes, false);
+      const causes = this.#resolveFailureCausePaths(operands, result.error, compiled.ruleBindings);
+      this.#setFailureCause(path, causes, false);
       node = {
         kind: 'error',
         error: this.enrichEvalError(path, result.error, EvalPhase.Evaluate),
@@ -511,12 +488,12 @@ export class EngineEvaluation {
       this.tx.transactionCoordinator.stageNode(path, node);
     } else {
       this.tx.blackboard.set(path, node);
-      this.invalidateTxVisibilityCacheFor(path);
+      this.#invalidateTxVisibilityCacheFor(path);
     }
     return true;
   }
 
-  private runRecomputePlan(plan: readonly string[], excludePath?: string, hasDirty = false): void {
+  #runRecomputePlan(plan: readonly string[], excludePath?: string, hasDirty = false): void {
     const activeTrace = this.tx.activeTrace;
     const compiledFields = this.model.compiledFields;
     const frameManager = this.tx.frameManager;
@@ -557,9 +534,9 @@ export class EngineEvaluation {
     }
   }
 
-  private recomputeDependents(changedPath: string, reboundPaths: readonly string[] = []): readonly string[] {
+  #recomputeDependents(changedPath: string, reboundPaths: readonly string[] = []): readonly string[] {
     const plan = this.model.dependencyGraph.getExecutionPlan([changedPath, ...reboundPaths]);
-    this.runRecomputePlan(plan, changedPath);
+    this.#runRecomputePlan(plan, changedPath);
     return plan;
   }
 
@@ -567,7 +544,7 @@ export class EngineEvaluation {
     if (sites & PositionSite.Rule || (sites & PositionSite.Visibility && this.model.visibilityStore.isOmitPath(path)))
       this.markDirty([path], true);
     if (sites & PositionSite.Visibility) {
-      this.invalidateTxVisibilityCacheFor(path);
+      this.#invalidateTxVisibilityCacheFor(path);
       this.tx.frameManager.markAffectedVisibility(path);
     }
     if (sites & PositionSite.Validation) {
@@ -640,7 +617,7 @@ export class EngineEvaluation {
         : target === undefined
           ? graph.getExecutionPlan([...dirty]).filter((path) => dirty.has(path))
           : getTargetedExecutionPlan(graph, target, dirty);
-    this.runRecomputePlan(plan, undefined, true);
+    this.#runRecomputePlan(plan, undefined, true);
   }
 
   markCollectionDependentsDirty(collectionPath: string, touchedPaths?: readonly string[]): void {
@@ -670,76 +647,11 @@ export class EngineEvaluation {
   }
 
   applyCompileHiddenResets(): void {
-    if (!this.model.visibilityStore.hasResetPaths()) return;
-    this.model.visibilityStore.withTemporaryTxCache(() => {
-      let changed = false;
-      for (let pass = 0; pass < this.maxHiddenResetPasses; pass++) {
-        changed = false;
-        for (const path of this.model.visibilityStore.getResetPaths()) {
-          const visibility = this.resolveFieldVisibilityLive(path);
-          if (visibility.visible || visibility.error) continue;
-          const node = this.tx.blackboard.get(path);
-          if (node?.kind === 'value' && node.value !== null) {
-            this.tx.blackboard.set(path, { kind: 'value', value: null });
-            this.invalidateTxVisibilityCacheFor(path);
-            this.recomputeDependents(path);
-            changed = true;
-          }
-        }
-        if (!changed) break;
-      }
-      if (changed) this.assertHiddenResetsConverged(this.model.visibilityStore.getResetPaths(), true);
-    });
+    applyCompileHiddenResets(this.#hiddenResetContext);
   }
 
   applyHiddenResets(): void {
-    if (!this.model.visibilityStore.hasResetPaths()) return;
-    const frame = this.tx.frameManager.currentFrame();
-    let changed = false;
-    for (let pass = 0; pass < this.maxHiddenResetPasses; pass++) {
-      changed = false;
-      const candidates = this.model.visibilityStore.collectResetCandidates(
-        frame?.affectedVisibilityPaths,
-        this.tx.frameManager.pendingValuePaths(),
-      );
-      for (const path of candidates) {
-        if (this.tx.frameManager.isPendingDeleted(path)) continue;
-        const visibility = this.resolveFieldVisibilityLive(path);
-        if (visibility.visible || visibility.error) continue;
-        const current = this.tx.frameManager.readPendingNode(path) ?? this.tx.blackboard.get(path);
-        if (!current || current.kind !== 'value' || current.value === null) continue;
-        const nullNode: ValueNode = { kind: 'value', value: null };
-        this.stagePendingValue(path, nullNode);
-        this.tx.transactionCoordinator.stageNode(path, nullNode);
-        this.recomputeDependents(path);
-        changed = true;
-      }
-      if (!changed) break;
-    }
-    if (changed) {
-      const candidates = this.model.visibilityStore.collectResetCandidates(
-        frame?.affectedVisibilityPaths,
-        this.tx.frameManager.pendingValuePaths(),
-      );
-      this.assertHiddenResetsConverged(candidates, false);
-    }
-  }
-
-  private assertHiddenResetsConverged(candidates: Iterable<string>, compileTime: boolean): void {
-    for (const path of candidates) {
-      if (!compileTime && this.tx.frameManager.isPendingDeleted(path)) continue;
-      const visibility = this.resolveFieldVisibilityLive(path);
-      if (visibility.visible || visibility.error) continue;
-      const current = compileTime
-        ? this.tx.blackboard.get(path)
-        : (this.tx.frameManager.readPendingNode(path) ?? this.tx.blackboard.get(path));
-      if (current?.kind === 'value' && current.value !== null) {
-        throw new WtProtocolError(
-          ErrorCode.MaxHiddenResetPassesExceeded,
-          `Hidden reset pass limit (${this.maxHiddenResetPasses}) exceeded at "${path}"`,
-        );
-      }
-    }
+    applyHiddenResets(this.#hiddenResetContext);
   }
 
   evaluateFieldExpression(
@@ -781,15 +693,15 @@ export class EngineEvaluation {
       scope.itemPrefix !== undefined && this.model.mayReadRowScope(ast),
       this.model.positionBindings,
     );
-    const context = this.buildScopedEvaluationContext(path, bindings, scope, true, ownerOverride);
+    const context = this.#buildScopedEvaluationContext(path, bindings, scope, true, ownerOverride);
     if (
       bindsValidationValue(path, schema) &&
       rawDependencies.some((dep) => dep === 'value' || indexedArrayBase(dep) === 'value')
     ) {
-      const value = ownerOverride ?? this.readNodeForEvaluation(path, true);
+      const value = ownerOverride ?? this.#readNodeForEvaluation(path, true);
       if (value?.kind === 'value') context['value'] = value;
     }
-    const selectedEvaluator = this.resolveEvaluatorForDependencies(path, compiled?.field, bindings);
+    const selectedEvaluator = this.#resolveEvaluatorForDependencies(path, compiled?.field, bindings);
     return selectedEvaluator.evaluate(ast, context);
   }
 }
