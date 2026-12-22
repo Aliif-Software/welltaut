@@ -9,6 +9,7 @@ import {
 } from '@welltaut/core';
 import { useState, type FocusEventHandler, type InputHTMLAttributes } from 'react';
 
+import { formatDisplayValue } from './format-display-value';
 import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './wt-field-parts';
 
 export interface WtInputFieldProps {
@@ -85,7 +86,7 @@ export function WtInputField({
   const showDraftError = draft !== undefined && !hideIncomplete && !gateErrors;
   const activeError = hideIncomplete ? undefined : hasError ? error : showDraftError ? draft?.message : undefined;
   const invalid = !hideIncomplete && (hasError || showDraftError);
-  const displayValue = draft?.text ?? rawDraft ?? String(value ?? '');
+  const displayValue = draft?.text ?? rawDraft ?? formatDisplayValue(value);
 
   const { style: restStyle, ...otherRest } = rest;
   const mergedStyle = restStyle ? { ...inputStyle, ...restStyle } : inputStyle;

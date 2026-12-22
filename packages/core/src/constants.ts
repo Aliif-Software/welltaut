@@ -192,6 +192,7 @@ export const EngineLimit = {
   MaxDecimalExponentMagnitude: 1000,
   AsyncValidationDebounceMs: 300,
   AsyncValidationTimeoutMs: 5000,
+  MaxRemoteValidationBodyBytes: 1_048_576,
 } as const;
 
 export const RoundingMode = {

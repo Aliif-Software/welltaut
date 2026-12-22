@@ -1,5 +1,6 @@
 import type { EngineValue } from '@welltaut/core';
 
+import { formatDisplayValue } from './format-display-value';
 import type { WtSelectOption } from './wt-field.types';
 
 /** Detect whether any two options stringify to the same HTML DOM attribute value (e.g. `1` vs `'1'`). */
@@ -16,7 +17,8 @@ export function hasOptionStringCollision(options: readonly WtSelectOption[] | un
 
 export function encodeOptionValue(value: EngineValue | undefined, useTypedEncoding: boolean): string {
   if (value === null || value === undefined) return '';
-  return useTypedEncoding ? `${typeof value}:${String(value)}` : String(value);
+  const text = formatDisplayValue(value);
+  return useTypedEncoding ? `${typeof value}:${text}` : text;
 }
 
 export function decodeOptionValue(

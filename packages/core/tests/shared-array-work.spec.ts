@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { CommandType, type EngineValue, PrecisionMode, WtEngine, WtValidation } from '../src';
+import {
+  CommandType,
+  createRemoteValidator,
+  createUniqueValidator,
+  type EngineValue,
+  PrecisionMode,
+  WtEngine,
+  WtValidation,
+} from '../src';
 import { sameBuiltinValue } from '../src/core/builtins';
 import { DecimalArithmetic } from '../src/precision/big-decimal';
 import { overrideDecimalShape } from '../src/precision/decimal-value';
@@ -77,5 +85,44 @@ describe('shared array work bounds', () => {
     engine.dispatch({ type: CommandType.SetValue, path: 'needle', payload: shared([2]) });
     expect(engine.exportState().values.found).toBe(false);
     engine.destroy();
+  });
+
+  it('rejects oversized and shared-array remote validation payloads before calling fetch', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      const validator = createRemoteValidator('https://example.invalid/check', { maxBodyBytes: 128 });
+      const signal = new AbortController().signal;
+      const sharedResult = await validator({ path: 'a', value: shared([1]), signal });
+      expect(sharedResult.valid).toBe(false);
+      expect(sharedResult.message).toContain('size limit');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      const flatResult = await validator({ path: 'a', value: new Array<number>(5000).fill(0), signal });
+      expect(flatResult.valid).toBe(false);
+      expect(flatResult.message).toContain('size limit');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('checks array equality and case sensitivity accurately in createUniqueValidator without expanding shared arrays', async () => {
+    const signal = new AbortController().signal;
+    const defaultValidator = createUniqueValidator(new Set<EngineValue>([['a', 'b'], '1', shared(['A'])]));
+    expect((await defaultValidator({ path: 'x', value: ['a,b'], signal })).valid).toBe(true);
+    expect((await defaultValidator({ path: 'x', value: ['A', 'B'], signal })).valid).toBe(false);
+    expect((await defaultValidator({ path: 'x', value: 1, signal })).valid).toBe(true);
+    const { leaf, reads } = countedLeaf('a');
+    expect((await defaultValidator({ path: 'x', value: shared(leaf), signal })).valid).toBe(false);
+    expect(reads()).toBe(1);
+
+    const sensitiveValidator = createUniqueValidator(new Set<EngineValue>([['a', 'b'], shared([1])]), {
+      caseSensitive: true,
+    });
+    expect((await sensitiveValidator({ path: 'x', value: ['a', 'b'], signal })).valid).toBe(false);
+    expect((await sensitiveValidator({ path: 'x', value: ['A', 'B'], signal })).valid).toBe(true);
+    const numLeaf = countedLeaf(1);
+    expect((await sensitiveValidator({ path: 'x', value: shared(numLeaf.leaf), signal })).valid).toBe(false);
+    expect(numLeaf.reads()).toBe(1);
   });
 });

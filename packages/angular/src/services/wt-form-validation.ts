@@ -2,6 +2,7 @@ import { ValidationError, emailError, requiredError } from '@angular/forms/signa
 import { ValidationRuleName, type WtField, type EngineValue, type ValidationResult } from '@welltaut/core';
 
 import { WtFieldType } from '../constants';
+import { formatDisplayValue } from '../format-display-value';
 import type { NgWtField } from '../schema-transform';
 import { decimalModelValue, decodeOptionDomValue } from './wt-form-model';
 
@@ -84,7 +85,7 @@ export class WtFormValidation {
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
       return value;
     }
-    return String(value);
+    return formatDisplayValue(value);
   }
 
   private toSignalFormErrors(issue: {

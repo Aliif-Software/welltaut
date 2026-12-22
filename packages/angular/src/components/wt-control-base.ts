@@ -1,5 +1,6 @@
 import { Directive, computed, inject, input } from '@angular/core';
 
+import { formatDisplayValue } from '../format-display-value';
 import { NgWtField } from '../schema-transform';
 import { WtEngineService } from '../services/wt-engine.service';
 import { WtFormService, WtSignalField, WtSignalForm } from '../services/wt-form.service';
@@ -43,6 +44,6 @@ export abstract class WtControlBase {
   }
 
   toStringValue(value: unknown): string {
-    return value === null || value === undefined ? '' : String(value);
+    return formatDisplayValue(value);
   }
 }

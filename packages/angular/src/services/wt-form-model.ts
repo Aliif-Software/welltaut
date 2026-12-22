@@ -8,6 +8,7 @@ import {
 } from '@welltaut/core';
 
 import { WtFieldType } from '../constants';
+import { formatDisplayValue } from '../format-display-value';
 import type { NgWtField } from '../schema-transform';
 import type { WtFormModel, WtFormValue } from './wt-form.types';
 
@@ -55,9 +56,9 @@ export function hasOptionValueCollision(options: readonly TypedOptionLike[] | un
 export function encodeOptionDomValue(value: unknown, options: readonly TypedOptionLike[] | undefined): string {
   if (value === null || value === undefined) return '';
   if (hasOptionValueCollision(options)) {
-    return `${typeof value}:${String(value)}`;
+    return `${typeof value}:${formatDisplayValue(value)}`;
   }
-  return String(value);
+  return formatDisplayValue(value);
 }
 
 export function decodeOptionDomValue(
@@ -68,7 +69,7 @@ export function decodeOptionDomValue(
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
       return value;
     }
-    return String(value ?? '');
+    return formatDisplayValue(value);
   }
   const useTyped = hasOptionValueCollision(options);
   if (typeof value === 'string') {
@@ -85,7 +86,7 @@ export function decodeOptionDomValue(
   if (typeof value === 'number' || typeof value === 'boolean') {
     return value;
   }
-  return String(value ?? '');
+  return formatDisplayValue(value);
 }
 
 /** Builds and normalizes the flat Signal Form model from committed engine values. */
@@ -133,6 +134,6 @@ export class WtFormModelBuilder {
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
       return value;
     }
-    return String(value);
+    return formatDisplayValue(value);
   }
 }

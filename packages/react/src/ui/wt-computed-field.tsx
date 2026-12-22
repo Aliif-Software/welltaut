@@ -1,6 +1,7 @@
 import type { EngineValue } from '@welltaut/core';
 import type { OutputHTMLAttributes } from 'react';
 
+import { formatDisplayValue } from './format-display-value';
 import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './wt-field-parts';
 
 export interface WtComputedFieldProps {
@@ -53,7 +54,7 @@ export function WtComputedField({
         {...otherRest}
         style={mergedStyle}
       >
-        {value === null || value === undefined ? '' : String(value)}
+        {formatDisplayValue(value)}
       </output>
       {hasError && error ? (
         <FieldError id={errorId} message={error} />

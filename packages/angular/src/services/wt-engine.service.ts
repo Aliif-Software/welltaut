@@ -34,6 +34,7 @@ import {
   resolveAuthoringUiField,
 } from '@welltaut/core';
 
+import { formatDisplayValue } from '../format-display-value';
 import { tryInjectOptional } from '../try-inject';
 import { OBSERVE_EDIT_RESET } from './edit-reset';
 import { EngineOwner } from './engine-owner';
@@ -243,7 +244,7 @@ export class WtEngineService implements OnDestroy {
   public selectString(path: WtPathSource, fallback = ''): Signal<string> {
     return computed(() => {
       const value = this.getValue(this.readPath(path));
-      return value === undefined || value === null ? fallback : String(value);
+      return value === undefined || value === null ? fallback : formatDisplayValue(value);
     });
   }
 

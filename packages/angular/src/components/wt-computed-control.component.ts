@@ -27,7 +27,7 @@ import { WtControlBase } from './wt-control-base';
         @if (isNumericComputed()) {
           {{ numericComputedValue() | number: '1.2-2' }}
         } @else {
-          {{ decimalDisplay() ?? computedValue() ?? '' }}
+          {{ decimalDisplay() ?? toStringValue(computedValue()) }}
         }
       </span>
     </div>

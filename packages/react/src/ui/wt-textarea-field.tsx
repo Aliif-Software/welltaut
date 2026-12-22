@@ -1,6 +1,7 @@
 import type { EngineValue } from '@welltaut/core';
 import type { FocusEventHandler, TextareaHTMLAttributes } from 'react';
 
+import { formatDisplayValue } from './format-display-value';
 import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './wt-field-parts';
 
 export interface WtTextareaFieldProps {
@@ -59,7 +60,7 @@ export function WtTextareaField({
       <textarea
         ref={controlRef}
         id={id}
-        value={value === null || value === undefined ? '' : String(value)}
+        value={formatDisplayValue(value)}
         onChange={(event) => {
           onInteract();
           onValueChange(event.target.value);

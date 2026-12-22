@@ -329,6 +329,14 @@ describe('WtEngineService', () => {
     expect(service.selectNumber(path)()).toBe(7);
     path.set('absent');
     expect(service.selectNumber(path)()).toBe(0);
+
+    let shared: unknown[] = [1];
+    for (let i = 0; i < 60; i++) shared = [shared, shared];
+    service.compile({ tags: { value: ['a', 'b'] }, huge: { value: shared as never } });
+    expect(service.selectString('tags')()).toBe('a,b');
+    const formatted = service.selectString('huge')();
+    expect(formatted.endsWith('...')).toBe(true);
+    expect(formatted.length).toBeLessThanOrEqual(259);
   });
 
   it('should list collection indices and clear a collection', () => {

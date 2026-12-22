@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { CommandType, type EngineValue, WtEngine } from '@welltaut/core';
 import { afterEach, expect, it } from 'vitest';
 
 import { haveSchemaRegistryChanged, serializeSchemaSignature } from '../src/engine-options';
 import { getEngineFieldSlice } from '../src/engine-version';
+import { formatDisplayValue } from '../src/ui/format-display-value';
+import { WtComputedField } from '../src/ui/wt-computed-field';
+import { WtInputField } from '../src/ui/wt-input-field';
+import { WtTextareaField } from '../src/ui/wt-textarea-field';
 import { useWtEngine } from '../src/use-wt-engine';
 
 afterEach(cleanup);
@@ -84,4 +88,61 @@ it('handles a deep chain without recursion in signatures or bare field reads', (
   const first = getEngineFieldSlice(engine, 'a');
   expect(getEngineFieldSlice(engine, 'a') === first).toBe(true);
   engine.destroy();
+});
+
+it('formats shared and cyclic arrays with bounded output across React fields', () => {
+  expect(formatDisplayValue(['a', 'b'])).toBe('a,b');
+  expect(formatDisplayValue(null)).toBe('');
+  const cyclic: unknown[] = ['x'];
+  cyclic.push(cyclic);
+  expect(formatDisplayValue(cyclic)).toBe('x,[Circular]');
+
+  const large = shared([1]);
+  const formatted = formatDisplayValue(large);
+  expect(formatted.endsWith('...')).toBe(true);
+  expect(formatted.length).toBeLessThanOrEqual(259);
+
+  const { container } = render(
+    <>
+      <WtInputField
+        id="in"
+        errorId="in-err"
+        required={false}
+        hasError={false}
+        error={undefined}
+        type="text"
+        value={large}
+        rawDraft={null}
+        onRawDraftChange={() => {}}
+        showIncompleteDraftError={false}
+        onValueChange={() => {}}
+        onInteract={() => {}}
+        rest={{}}
+      />
+      <WtTextareaField
+        id="ta"
+        errorId="ta-err"
+        required={false}
+        hasError={false}
+        error={undefined}
+        value={large}
+        disabled={false}
+        readOnly={false}
+        onValueChange={() => {}}
+        onInteract={() => {}}
+      />
+      <WtComputedField
+        id="co"
+        errorId="co-err"
+        path="co"
+        required={false}
+        hasError={false}
+        error={undefined}
+        value={large}
+      />
+    </>,
+  );
+  expect(container.querySelector('input')?.value).toBe(formatted);
+  expect(container.querySelector('textarea')?.value).toBe(formatted);
+  expect(container.querySelector('output')?.textContent).toBe(formatted);
 });

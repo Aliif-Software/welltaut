@@ -8,6 +8,7 @@ import {
   type FieldDraft,
 } from '@welltaut/core';
 
+import { formatDisplayValue } from './format-display-value';
 import { OBSERVE_EDIT_RESET } from './services/edit-reset';
 import type { WtEngineService, WtPathSource } from './services/wt-engine.service';
 
@@ -41,7 +42,7 @@ export function createWtNumericEditor(
     const raw = draft()?.text ?? buffer();
     if (raw !== null && raw !== undefined) return raw;
     const value = slice().value;
-    return options.format ? options.format(value) : String(value ?? '');
+    return options.format ? options.format(value) : formatDisplayValue(value);
   });
 
   const reject = (fieldPath: string, raw: string): void => {
