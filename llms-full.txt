@@ -19,15 +19,14 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 [API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
-## What's new in `0.3.0-beta.2`
+## What's new in `0.3.0-rc.1`
 
-Standalone pattern, schema and numeric helpers can now ship without the
-engine in a bundled application. Angular consumers can use headless editors
-without including form components. Core and React forms also produce smaller
-[consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks).
+This release candidate hardens async validation teardown, full-backup rollback
+invalidation, `MATCH` alias type checks, structured import limits, history
+validation, React owner replacement and JSON Schema `$ref` chains.
 
-See the [beta release notes](./docs/changelog/0.3.0-beta.2.md) and
-[upgrade notes](./docs/MIGRATION-0.3.md#upgrading-from-beta1).
+See the [release candidate notes](./docs/changelog/0.3.0-rc.1.md) and
+[upgrade notes](./docs/MIGRATION-0.3.md#upgrading-from-beta2).
 
 ## Collection ordering
 
@@ -86,11 +85,11 @@ constraints that a Core declaration alone cannot express.
 
 ## Quick Start (`@welltaut/core`)
 
-To try `0.3.0-beta.2`, install Core with the `beta` tag. Use the same
+To try `0.3.0-rc.1`, install Core with the `rc` tag. Use the same
 tag for `@welltaut/json-schema`, `@welltaut/react`, or `@welltaut/angular`.
 
 ```bash
-npm install @welltaut/core@beta
+npm install @welltaut/core@rc
 ```
 
 This quote starts with two units at 19.95 each. Preview a larger order,
@@ -260,7 +259,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The five [`0.3.0-beta.2` prerelease](./docs/changelog/0.3.0-beta.2.md) packages use the `beta` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
+- The five [`0.3.0-rc.1` prerelease](./docs/changelog/0.3.0-rc.1.md) packages use the `rc` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 
@@ -1414,7 +1413,7 @@ supplies the form's disabled state. Each adapter retains its own public
 
 # API Reference
 
-This reference covers `0.3.0-beta.2`.
+This reference covers `0.3.0-rc.1`.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
@@ -3535,17 +3534,17 @@ Compile a closed record schema into WellTaut declarations and a separate
 instance checker. This package implements a restricted profile of
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
 Use it when a form and a service share the same input contract. Its only
-runtime dependency is `@welltaut/core`. This release uses `^0.3.0-beta.2`,
+runtime dependency is `@welltaut/core`. This release uses `^0.3.0-rc.1`,
 the same range as the React and Angular adapters. Check that your app and
 the compiler resolve one copy of Core. The compiler ships without a renderer
 or Ajv runtime.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.1/docs/LIMITATIONS.md)
 
-## Install the beta
+## Install the release candidate
 
 ```bash
-pnpm add @welltaut/json-schema@beta @welltaut/core@beta
+pnpm add @welltaut/json-schema@rc @welltaut/core@rc
 ```
 
 ```typescript
@@ -4401,7 +4400,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-These limits cover `0.3.0-beta.2` and the stable `0.2.0` line where noted.
+These limits cover `0.3.0-rc.1` and the stable `0.2.0` line where noted.
 See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
 the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
@@ -4686,9 +4685,9 @@ Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https:/
 
 ## Source: docs/MIGRATION-0.3.md
 
-# Upgrading from WellTaut 0.2 to `0.3.0-beta.2`
+# Upgrading from WellTaut 0.2 to `0.3.0-rc.1`
 
-This guide covers the `0.3.0-beta.2` prerelease. Upgrade snapshot readers
+This guide covers the `0.3.0-rc.1` prerelease. Upgrade snapshot readers
 before enabling a new writer. The new engine always exports V2, even when no one
 has moved a row. Keep an untouched V1 backup if an older client may need to
 reopen the file.
@@ -4703,6 +4702,12 @@ reopen the file.
 | [M6](#m6-observe-committed-changes) | External stores and autosave | Observe committed revisions for editors. Filter emitted input changes for persistence. |
 | [M7](#m7-migrate-angular-collections-to-headless-templates) | Angular apps using `<wt-collection>` | Provide `<ng-template wtCollectionTemplate ...>` and move table markup and styles into your application. |
 
+## Upgrading from beta.2
+
+Upgrade all WellTaut packages together on the `rc` tag. Public imports,
+synchronous APIs and V2 snapshots are unchanged. See the
+[release candidate notes](./changelog/0.3.0-rc.1.md) for the pre-stable fixes.
+
 ## Upgrading from beta.1
 
 Upgrade all WellTaut packages together. Public imports, synchronous APIs
@@ -4712,7 +4717,7 @@ and Angular `dist` directories so the new chunks travel with their entry points.
 
 ## Upgrading from alpha.3
 
-Update the WellTaut packages you use together on the `beta` tag. The public
+Update the WellTaut packages you use together on the `rc` tag. The public
 imports and snapshot format are unchanged. If you copy ESM files into a
 deployment by hand, include the sibling chunks in each package's `dist` directory.
 
@@ -5146,10 +5151,12 @@ Custom field wrappers that do not register a focus target should still report mo
 
 # Roadmap
 
-## WellTaut `0.3.0-beta.2`
+## WellTaut `0.3.0-rc.1`
 
-The [second beta](./docs/changelog/0.3.0-beta.2.md) reduces the cost of
-standalone Core helpers, React fields and Angular editors. CI checks
+The [first release candidate](./docs/changelog/0.3.0-rc.1.md) hardens async
+validation teardown, full-backup rollback invalidation, `MATCH` aliases,
+structured import bounds, history validation, React owner replacement and JSON
+Schema `$ref` chains. CI checks
 [23 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
 from the packed packages, including full forms and structured data.
 
@@ -5224,6 +5231,58 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.3.0-rc.1] - 2026-12-22
+
+This release candidate hardens WellTaut 0.3 before stable `0.3.0`. Public
+imports, synchronous APIs and V2 snapshots are unchanged from `0.3.0-beta.2`.
+
+```sh
+npm install @welltaut/core@0.3.0-rc.1
+```
+
+Use the `rc` dist-tag for companion packages and rebuild your application.
+See the [migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.1/docs/MIGRATION-0.3.md)
+when upgrading from an earlier release.
+
+### Fixed
+
+- `validation.destroy()` inside a batch and nested-batch rollbacks now tear down
+  `AsyncValidationService` immediately instead of dropping or deferring cleanup.
+- Full-backup nested schema rollbacks preserve `impureValidationPaths` for custom
+  validators that read `context.engine`.
+- Registered aliases of `MATCH` now enforce strict Decimal and numeric argument
+  type checks. Pattern literal checks require `FunctionMode.Eager`, and built-in
+  evaluator identity checks own properties only.
+- Undoing a move combined with a net-zero edit in the same batch no longer clears
+  unrelated field drafts.
+- `importStructuredData()` checks collection row bounds before copying oversized
+  arrays, permits shared array references in compiled schema defaults when
+  `applyDefaults` is true, and avoids expanding huge oversized keys in error
+  pointers.
+- `EngineHistory` rejects invalid `maxDepth` values (`NaN`, negative,
+  non-integer, or non-finite). `migrateLegacyDecimalState()` prunes malformed
+  descendant and orphan entries from `presentContainers`. V2 array validation
+  rejects `Array` subclasses.
+- `CausePathResolver` separates field and visibility caches so field names
+  starting with `\0vis:` cannot collide. `PrecisionPolicy` uses a cross-format
+  `Symbol.for` brand. `updateRuntimeCallbacks()` accepts `logger` updates
+  without clearing an existing logger when omitted. Plugins whose `init()`
+  destroys the engine are disposed immediately instead of being retained.
+- React `EngineOwner` preserves a synchronous compile listener's recompile
+  across subsequent `engineOptions` swaps, validates staged validator names
+  before mutating a custom registry when no schema is set, clears pending
+  activation on engine replacement, and prunes removed paths from snapshot
+  caches.
+- `@welltaut/json-schema` resets `$ref` chain depth across `properties` and
+  `items` so independent references do not consume a single 16-hop chain budget.
+
+### Documentation
+
+- Clarified immediate pattern cache eviction outside transactions in
+  `DESIGN.md`, `subscribeToValidations()` behavior on recompile and unescaped
+  `--` in character classes in `API.md`, and `default` key exclusions plus
+  Decimal `enum`/`const` checking in `@welltaut/json-schema`.
 
 ## [0.3.0-beta.2] - 2026-12-22
 
@@ -6645,7 +6704,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-The supported stable version is `0.2.0`. The development prerelease is `0.3.0-beta.2`.
+The supported stable version is `0.2.0`. The development prerelease is `0.3.0-rc.1`.
 We release fixes in a new version and record them in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
@@ -6699,7 +6758,7 @@ independent engine evaluations or the cost of a renderer.
 
 ## Bounded patterns
 
-The `0.3.0-beta.2` matcher implements the [pattern grammar](./API.md#bounded-patterns)
+The `0.3.0-rc.1` matcher implements the [pattern grammar](./API.md#bounded-patterns)
 with an iterative Thompson machine. It never gives input patterns to a
 native regex engine. Literal patterns are checked at compile, patch, lint
 and schema restore time, even inside dead branches and empty templates.

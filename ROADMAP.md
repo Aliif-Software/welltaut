@@ -1,9 +1,11 @@
 # Roadmap
 
-## WellTaut `0.3.0-beta.2`
+## WellTaut `0.3.0-rc.1`
 
-The [second beta](./docs/changelog/0.3.0-beta.2.md) reduces the cost of
-standalone Core helpers, React fields and Angular editors. CI checks
+The [first release candidate](./docs/changelog/0.3.0-rc.1.md) hardens async
+validation teardown, full-backup rollback invalidation, `MATCH` aliases,
+structured import bounds, history validation, React owner replacement and JSON
+Schema `$ref` chains. CI checks
 [23 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
 from the packed packages, including full forms and structured data.
 

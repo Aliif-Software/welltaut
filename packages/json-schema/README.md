@@ -4,17 +4,17 @@ Compile a closed record schema into WellTaut declarations and a separate
 instance checker. This package implements a restricted profile of
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
 Use it when a form and a service share the same input contract. Its only
-runtime dependency is `@welltaut/core`. This release uses `^0.3.0-beta.2`,
+runtime dependency is `@welltaut/core`. This release uses `^0.3.0-rc.1`,
 the same range as the React and Angular adapters. Check that your app and
 the compiler resolve one copy of Core. The compiler ships without a renderer
 or Ajv runtime.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.1/docs/LIMITATIONS.md)
 
-## Install the beta
+## Install the release candidate
 
 ```bash
-pnpm add @welltaut/json-schema@beta @welltaut/core@beta
+pnpm add @welltaut/json-schema@rc @welltaut/core@rc
 ```
 
 ```typescript

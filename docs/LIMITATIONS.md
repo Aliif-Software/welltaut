@@ -1,6 +1,6 @@
 # Known Limitations
 
-These limits cover `0.3.0-beta.2` and the stable `0.2.0` line where noted.
+These limits cover `0.3.0-rc.1` and the stable `0.2.0` line where noted.
 See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
 the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
