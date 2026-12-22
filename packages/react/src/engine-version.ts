@@ -135,13 +135,27 @@ export function getRegisteredValidation(engine: WtEngine): WtValidation | undefi
 function bareValuesEqual(left: EngineValue | undefined, right: EngineValue | undefined): boolean {
   if (Object.is(left, right)) return true;
   if (!Array.isArray(left) || !Array.isArray(right)) return false;
-  if (left.length !== right.length) return false;
-  return left.every((item, idx) => bareValuesEqual(item, right[idx]));
-}
-
-function cloneBareValue(value: EngineValue): EngineValue {
-  if (!Array.isArray(value)) return value;
-  return Object.freeze(value.map((item) => cloneBareValue(item))) as EngineValue;
+  const seen = new Map<EngineValue[], Set<EngineValue[]>>();
+  const stack: [EngineValue[], EngineValue[]][] = [[left, right]];
+  while (stack.length) {
+    const pair = stack.pop();
+    if (!pair) break;
+    const [a, b] = pair;
+    if (a === b) continue;
+    if (a.length !== b.length) return false;
+    let matches = seen.get(a);
+    if (matches?.has(b)) continue;
+    if (!matches) seen.set(a, (matches = new Set()));
+    matches.add(b);
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i];
+      const y = b[i];
+      if (Object.is(x, y)) continue;
+      if (!Array.isArray(x) || !Array.isArray(y)) return false;
+      stack.push([x, y]);
+    }
+  }
+  return true;
 }
 
 export function getEngineFieldSlice(engine: WtEngine, path: string, validation?: WtValidation): FieldSlice {
@@ -186,7 +200,8 @@ export function getEngineFieldSlice(engine: WtEngine, path: string, validation?:
   }
   const slice: FieldSlice = Object.freeze({
     path,
-    value: value !== undefined ? cloneBareValue(value) : undefined,
+    // The public blackboard already returns a detached, deeply frozen value.
+    value,
     visible,
     validation: undefined,
     isValid: evaluationError === undefined,

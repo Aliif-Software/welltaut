@@ -110,78 +110,66 @@ export function overrideDecimalShape(
       return undefined;
     }
   }
-  if (!Array.isArray(value)) return undefined;
-  type Node = {
+  if (!Array.isArray(value) || (!inferDecimal && !Array.isArray(previousShape))) return undefined;
+
+  // One shared array may inherit different decimal slots at different paths.
+  type Previous = readonly EngineValue[] | undefined;
+  type Shape = readonly (DecimalShape | null)[] | undefined;
+  interface Frame {
     readonly value: readonly EngineValue[];
-    readonly previous: readonly EngineValue[] | undefined;
-    readonly previousShape: readonly (DecimalShape | null)[] | undefined;
-  };
-  const postOrder: Node[] = [];
-  const memo = new WeakMap<readonly EngineValue[], DecimalShape | null>();
-  const visited = new WeakSet<readonly EngineValue[]>();
-  const isUnkeyed = (node: Node): boolean => node.previous === undefined && node.previousShape === undefined;
-  const dfs: { readonly node: Node; index: number }[] = [
-    {
-      node: {
-        value,
-        previous: Array.isArray(previous) ? previous : undefined,
-        previousShape: Array.isArray(previousShape) ? previousShape : undefined,
-      },
-      index: 0,
-    },
-  ];
-  while (dfs.length > 0) {
-    const frame = dfs[dfs.length - 1];
+    readonly previous: Previous;
+    readonly shape: Shape;
+    index: number;
+    result?: (DecimalShape | null)[];
+  }
+  const memo = new Map<readonly EngineValue[], Map<Previous, Map<Shape, Frame>>>();
+  const stack: Frame[] = [];
+  function visit(
+    items: EngineValue[],
+    prior: EngineValue | undefined,
+    decimal: DecimalShape | null | undefined,
+  ): Shape {
+    const priorItems = inferDecimal && Array.isArray(prior) ? prior : undefined;
+    const shape = Array.isArray(decimal) ? decimal : undefined;
+    let byPrevious = memo.get(items);
+    if (!byPrevious) memo.set(items, (byPrevious = new Map()));
+    let byShape = byPrevious.get(priorItems);
+    if (!byShape) byPrevious.set(priorItems, (byShape = new Map()));
+    const cached = byShape.get(shape);
+    if (cached) return cached.result;
+    const frame: Frame = { value: items, previous: priorItems, shape, index: 0 };
+    byShape.set(shape, frame);
+    stack.push(frame);
+    return undefined;
+  }
+
+  function assign(frame: Frame, shape: DecimalShape | undefined): void {
+    if (!shape) return;
+    const result = (frame.result ??= Array.from({ length: frame.value.length }, () => null));
+    result[frame.index - 1] = shape;
+  }
+
+  visit(value, previous, previousShape);
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
     if (!frame) break;
-    if (frame.index >= frame.node.value.length) {
-      postOrder.push(frame.node);
-      dfs.pop();
+    if (frame.index >= frame.value.length) {
+      stack.pop();
+      const parent = stack[stack.length - 1];
+      if (!parent) return frame.result;
+      assign(parent, frame.result);
       continue;
     }
     const i = frame.index++;
-    const entry = frame.node.value[i];
-    if (!Array.isArray(entry)) continue;
-    const childPrev = frame.node.previous?.[i];
-    const childShape = frame.node.previousShape?.[i];
-    const child: Node = {
-      value: entry,
-      previous: Array.isArray(childPrev) ? childPrev : undefined,
-      previousShape: Array.isArray(childShape) ? childShape : undefined,
-    };
-    if (isUnkeyed(child)) {
-      if (visited.has(entry)) continue;
-      visited.add(entry);
+    const entry = frame.value[i];
+    const prior = frame.previous?.[i];
+    const shape = frame.shape?.[i];
+    if (Array.isArray(entry)) {
+      // Cached shapes are ready now. A new child fills this slot when its frame completes.
+      assign(frame, visit(entry, prior, shape));
+    } else if (typeof entry === 'string') {
+      assign(frame, overrideDecimalShape(entry, prior, shape, inferDecimal));
     }
-    dfs.push({ node: child, index: 0 });
   }
-  let rootResult: DecimalShape | null = null;
-  for (const node of postOrder) {
-    let shapes: (DecimalShape | null)[] | undefined;
-    for (let i = 0; i < node.value.length; i += 1) {
-      const entry = node.value[i];
-      const childPrev = node.previous?.[i];
-      const childShape = node.previousShape?.[i];
-      let resolved: DecimalShape | null = null;
-      if (typeof entry === 'string') {
-        if (childShape === true) resolved = true;
-        else if (inferDecimal && (childPrev === null || childPrev === undefined)) {
-          try {
-            inferDecimal.parse(entry, inferDecimal.maxIntermediateDigits);
-            resolved = true;
-          } catch (error) {
-            if (!(error instanceof DecimalError)) throw error;
-          }
-        }
-      } else if (Array.isArray(entry)) {
-        resolved = memo.get(entry) ?? null;
-      }
-      if (resolved !== null) {
-        (shapes ??= Array.from({ length: node.value.length }, () => null))[i] = resolved;
-      }
-    }
-    const result = shapes ?? null;
-    memo.set(node.value, result);
-    if (node.value === value && node === postOrder[postOrder.length - 1]) rootResult = result;
-  }
-  return rootResult ?? undefined;
+  return undefined;
 }

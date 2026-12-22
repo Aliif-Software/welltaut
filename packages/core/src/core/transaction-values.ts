@@ -254,7 +254,7 @@ export function cloneValue(value: unknown): unknown {
   return rootTarget;
 }
 
-function markPairSeen(seen: WeakMap<object, WeakSet<object>>, a: object, b: object): boolean {
+export function markPairSeen(seen: WeakMap<object, WeakSet<object>>, a: object, b: object): boolean {
   let pairSeen = seen.get(a);
   if (pairSeen?.has(b)) return true;
   if (!pairSeen) seen.set(a, (pairSeen = new WeakSet()));

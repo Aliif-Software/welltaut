@@ -25,12 +25,60 @@ interface NullableCompileOptionsInput {
   readonly positionBindings?: boolean | undefined;
 }
 
+// Intern children before their parents. Equal subtrees get the same ID whether
+// the caller shared an array or supplied equivalent, separate copies.
+function schemaSignature(root: object): string | null {
+  const definitions = new Map<string, number>();
+  const ids = new WeakMap<object, number>();
+  function frame(source: object) {
+    ids.set(source, -1);
+    const keys = Array.isArray(source) ? undefined : Object.keys(source);
+    const length = Array.isArray(source) ? source.length : (keys?.length ?? 0);
+    const parts: unknown[] = [keys ? 'object' : 'array'];
+    return { source, keys, length, parts, index: 0 };
+  }
+  const stack = [frame(root)];
+  while (stack.length) {
+    const current = stack[stack.length - 1];
+    if (!current) break;
+    if (current.index === current.length) {
+      const definition = JSON.stringify(current.parts);
+      const id = definitions.get(definition) ?? definitions.size;
+      definitions.set(definition, id);
+      ids.set(current.source, id);
+      stack.pop();
+      stack[stack.length - 1]?.parts.push([id]);
+      continue;
+    }
+    const i = current.index++;
+    const key = current.keys?.[i] ?? String(i);
+    let value: unknown = Reflect.get(current.source, key);
+    if (value && typeof value === 'object' && 'toJSON' in value && typeof value.toJSON === 'function') {
+      value = value.toJSON(key);
+    }
+    if (current.keys) {
+      if (value === undefined || typeof value === 'function' || typeof value === 'symbol') continue;
+      current.parts.push(key);
+    }
+    if (value === null || typeof value !== 'object') {
+      current.parts.push(value);
+      continue;
+    }
+    const id = ids.get(value);
+    if (id === -1) return null; // Cycle on the current path.
+    if (id === undefined) stack.push(frame(value));
+    else current.parts.push([id]);
+  }
+  // JSON escapes literal newlines, so boundaries between definitions are unambiguous.
+  return Array.from(definitions.keys()).join('\n');
+}
+
 export function serializeSchemaSignature(
   schema: WtSchema | AuthoringSchema | Record<string, AuthoringSchema> | undefined,
 ): string | null {
   if (schema === undefined) return null;
   try {
-    return JSON.stringify(schema);
+    return schemaSignature(schema);
   } catch {
     return null;
   }

@@ -31,6 +31,7 @@ import {
 } from './numeric-builtins';
 import { matchPattern } from './pattern-engine';
 import { formatUtcIsoDate } from './runtime-clock';
+import { markPairSeen } from './transaction-values';
 export {
   toNumberDefinition,
   decimalDefinition,
@@ -150,12 +151,13 @@ export const containsDefinition: FunctionDefinition = {
 export function sameBuiltinValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right) || (left === 0 && right === 0)) return true;
   if (!Array.isArray(left) || !Array.isArray(right)) return false;
+  const seen = new WeakMap<object, WeakSet<object>>();
   const stack: [readonly unknown[], readonly unknown[]][] = [[left, right]];
   while (stack.length > 0) {
     const pair = stack.pop();
     if (!pair) break;
     const [a, b] = pair;
-    if (a === b) continue;
+    if (a === b || markPairSeen(seen, a, b)) continue;
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i += 1) {
       const ai: unknown = a[i];
