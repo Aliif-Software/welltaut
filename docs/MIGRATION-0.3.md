@@ -1,6 +1,6 @@
-# Upgrading from WellTaut 0.2 to `0.3.0-beta.1`
+# Upgrading from WellTaut 0.2 to `0.3.0-beta.2`
 
-This guide covers the `0.3.0-beta.1` prerelease. Upgrade snapshot readers
+This guide covers the `0.3.0-beta.2` prerelease. Upgrade snapshot readers
 before enabling a new writer. The new engine always exports V2, even when no one
 has moved a row. Keep an untouched V1 backup if an older client may need to
 reopen the file.
@@ -14,6 +14,13 @@ reopen the file.
 | [M5](#m5-keep-previews-read-only) | Plugins, validation and scenario editors | Move registrations to setup. Read staged validation through the preview view. |
 | [M6](#m6-observe-committed-changes) | External stores and autosave | Observe committed revisions for editors. Filter emitted input changes for persistence. |
 | [M7](#m7-migrate-angular-collections-to-headless-templates) | Angular apps using `<wt-collection>` | Provide `<ng-template wtCollectionTemplate ...>` and move table markup and styles into your application. |
+
+## Upgrading from beta.1
+
+Upgrade all WellTaut packages together. Public imports, synchronous APIs
+and V2 snapshots are unchanged. Rebuild your application to pick up the
+smaller bundles. If you copy ESM files by hand, replace the complete Core
+and Angular `dist` directories so the new chunks travel with their entry points.
 
 ## Upgrading from alpha.3
 

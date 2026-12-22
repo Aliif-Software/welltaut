@@ -19,16 +19,15 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 [API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
-## What's new in `0.3.0-beta.1`
+## What's new in `0.3.0-beta.2`
 
-Compare exact decimal strings with [`compareDecimal()`](./API.md#comparedecimal).
-Async validation skips stale checks at batch commit. React and Angular preserve
-focus requests made during recompilation for the new form. Smaller ESM imports
-let applications use the decimal helper or Angular engine service without
-bundling the entire runtime.
+Standalone pattern, schema and numeric helpers can now ship without the
+engine in a bundled application. Angular consumers can use headless editors
+without including form components. Core and React forms also produce smaller
+[consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks).
 
-See the [beta release notes](./docs/changelog/0.3.0-beta.1.md) and
-[upgrade notes](./docs/MIGRATION-0.3.md#upgrading-from-alpha3).
+See the [beta release notes](./docs/changelog/0.3.0-beta.2.md) and
+[upgrade notes](./docs/MIGRATION-0.3.md#upgrading-from-beta1).
 
 ## Collection ordering
 
@@ -87,7 +86,7 @@ constraints that a Core declaration alone cannot express.
 
 ## Quick Start (`@welltaut/core`)
 
-To try `0.3.0-beta.1`, install Core with the `beta` tag. Use the same
+To try `0.3.0-beta.2`, install Core with the `beta` tag. Use the same
 tag for `@welltaut/json-schema`, `@welltaut/react`, or `@welltaut/angular`.
 
 ```bash
@@ -261,7 +260,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The five [`0.3.0-beta.1` prerelease](./docs/changelog/0.3.0-beta.1.md) packages use the `beta` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
+- The five [`0.3.0-beta.2` prerelease](./docs/changelog/0.3.0-beta.2.md) packages use the `beta` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 
@@ -1414,7 +1413,7 @@ supplies the form's disabled state. Each adapter retains its own public
 
 # API Reference
 
-This reference covers `0.3.0-beta.1`.
+This reference covers `0.3.0-beta.2`.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
@@ -3533,12 +3532,12 @@ Compile a closed record schema into WellTaut declarations and a separate
 instance checker. This package implements a restricted profile of
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
 Use it when a form and a service share the same input contract. Its only
-runtime dependency is `@welltaut/core`. This release uses `^0.3.0-beta.1`,
+runtime dependency is `@welltaut/core`. This release uses `^0.3.0-beta.2`,
 the same range as the React and Angular adapters. Check that your app and
 the compiler resolve one copy of Core. The compiler ships without a renderer
 or Ajv runtime.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.1/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/docs/LIMITATIONS.md)
 
 ## Install the beta
 
@@ -3688,8 +3687,8 @@ expressions as application logic and review them before use.
 
 # WellTaut Benchmarks
 
-In the local `0.3.0-beta.1` build, a batch of 4,000 price edits with a
-shared sum took 4.583 ms at the median. The engine can evaluate the sum
+In the local `0.3.0-beta.2` build, a batch of 4,000 price edits with a
+shared sum took 5.887 ms at the median. The engine can evaluate the sum
 once at commit. Reading it after every edit adds a scan of the column
 each time.
 
@@ -3707,7 +3706,7 @@ with gzip level 9. React, React DOM, Angular Core, Common, Platform Browser,
 RxJS and Zone are external. Angular Forms is included when reachable. The
 Angular measurement precedes application linking. CSS and source maps are excluded.
 
-### Unreleased compared with beta.1
+### Beta.2 compared with beta.1
 
 These measurements use Node 24.22.1, esbuild 0.28.2 and the same installed
 framework peers for both builds. Each row bundles only the listed exports.
@@ -3715,7 +3714,7 @@ A standalone field or editor can reuse an engine
 provided by its host. Use the form rows to estimate a form that creates
 its own engine.
 
-| Exports | Beta.1 (KiB gzip) | Unreleased (KiB gzip) |
+| Exports | Beta.1 (KiB gzip) | Beta.2 (KiB gzip) |
 | --- | ---: | ---: |
 | Core `checkPattern` | 70.54 | 2.49 |
 | Core `SchemaTransform` | 70.55 | 3.38 |
@@ -3763,6 +3762,26 @@ files. Splitting modules can increase this total while reducing what an applicat
 bundles. Direct Node ESM imports also load more files. In 15 fresh local Node
 processes per build, median time for import, engine creation and a first calculation
 went from 9.1 ms to 10.5 ms. This timing excludes process startup and varies by host.
+
+## `0.3.0-beta.2` release measurements
+
+The December 22 report ran on Node `v24.22.1` on an Apple M3 Pro
+(`darwin 27.2.0 arm64`). The last two columns repeat the Core benchmarks
+on the same machine, first with the published beta.1 package and then
+with the local beta.2 build. Each column shows medians in milliseconds.
+
+| Operation | Rows | Samples per run | Beta.2 report | Beta.1 repeat | Beta.2 repeat |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Edit all prices with a shared sum | 4,000 | 7 | 5.887 | 5.221 | 6.006 |
+| Append in one batch with a shared sum | 16,000 | 7 | 122.811 | 115.955 | 123.570 |
+| Import with a shared sum | 16,000 | 7 | 159.054 | 154.262 | 169.913 |
+| Append Decimal rows with a calculated line total | 4,096 | 3 | 79.670 | 82.048 | 81.078 |
+| Import nested rows | 4,096 | 3 | 228.566 | 248.806 | 227.900 |
+| Read each staged parent subtotal | 4,096 | 3 | 226.037 | 201.067 | 227.292 |
+
+In the repeat, beta.2 took longer for shared sums and staged subtotals
+and less time for nested imports and Decimal appends. A single pair of
+runs cannot isolate the effect of packaging from system load.
 
 ## `0.3.0-beta.1` release measurements
 
@@ -4377,7 +4396,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-These limits cover `0.3.0-beta.1` and the stable `0.2.0` line where noted.
+These limits cover `0.3.0-beta.2` and the stable `0.2.0` line where noted.
 See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
 the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
@@ -4662,9 +4681,9 @@ Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https:/
 
 ## Source: docs/MIGRATION-0.3.md
 
-# Upgrading from WellTaut 0.2 to `0.3.0-beta.1`
+# Upgrading from WellTaut 0.2 to `0.3.0-beta.2`
 
-This guide covers the `0.3.0-beta.1` prerelease. Upgrade snapshot readers
+This guide covers the `0.3.0-beta.2` prerelease. Upgrade snapshot readers
 before enabling a new writer. The new engine always exports V2, even when no one
 has moved a row. Keep an untouched V1 backup if an older client may need to
 reopen the file.
@@ -4678,6 +4697,13 @@ reopen the file.
 | [M5](#m5-keep-previews-read-only) | Plugins, validation and scenario editors | Move registrations to setup. Read staged validation through the preview view. |
 | [M6](#m6-observe-committed-changes) | External stores and autosave | Observe committed revisions for editors. Filter emitted input changes for persistence. |
 | [M7](#m7-migrate-angular-collections-to-headless-templates) | Angular apps using `<wt-collection>` | Provide `<ng-template wtCollectionTemplate ...>` and move table markup and styles into your application. |
+
+## Upgrading from beta.1
+
+Upgrade all WellTaut packages together. Public imports, synchronous APIs
+and V2 snapshots are unchanged. Rebuild your application to pick up the
+smaller bundles. If you copy ESM files by hand, replace the complete Core
+and Angular `dist` directories so the new chunks travel with their entry points.
 
 ## Upgrading from alpha.3
 
@@ -5115,12 +5141,12 @@ Custom field wrappers that do not register a focus target should still report mo
 
 # Roadmap
 
-## WellTaut `0.3.0-beta.1`
+## WellTaut `0.3.0-beta.2`
 
-The [first beta](./docs/changelog/0.3.0-beta.1.md) adds exact decimal
-comparison and React field spacing controls. It fixes stale checks in batches
-and focus requests during recompilation. CI measures the [bundle cost](./docs/BENCHMARKS.md#consumer-bundle-checks)
-of common imports from the packed packages.
+The [second beta](./docs/changelog/0.3.0-beta.2.md) reduces the cost of
+standalone Core helpers, React fields and Angular editors. CI checks
+[23 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
+from the packed packages, including full forms and structured data.
 
 The [migration guide](./docs/MIGRATION-0.3.md) covers the seven changes to
 review when moving from 0.2 to the 0.3 series.
@@ -5194,13 +5220,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+## [0.3.0-beta.2] - 2026-12-22
 
-- ESM consumers can omit structured import and export when using `WtEngine`.
+This beta reduces the JavaScript bundled by applications using selected
+WellTaut exports. Public imports, synchronous behavior and V2 snapshots
+are unchanged from beta.1.
+
+```sh
+npm install @welltaut/core@0.3.0-beta.2
+```
+
+Upgrade companion packages to the same version and rebuild your application.
+If you deploy ESM files by hand, copy all sibling chunks from each package.
+See the [migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/docs/MIGRATION-0.3.md)
+when upgrading from an earlier release.
+
+### Packaging
+
+- Core consumers can omit structured import and export when using `WtEngine`.
   Standalone pattern, schema and numeric helpers no longer pull in the engine.
-- Angular separates headless editors, history and form services from component
-  code. Public imports are unchanged. Copy all sibling chunks when deploying
-  ESM files by hand.
+- A React consumer importing only `WtField` went from 76.48 to 10.25 KiB
+  gzipped. Importing both `WtForm` and `WtField` went from 93.25 to 90.04 KiB.
+- Angular separates headless editors, history and form services from components.
+  Direct ESM imports load three more files for Angular and two more for Core.
+- CI checks 23 [consumer bundles](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-beta.2/docs/BENCHMARKS.md#consumer-bundle-checks)
+  built from the packed packages, including applications that use full forms.
 
 ## [0.3.0-beta.1] - 2026-12-20
 
@@ -6596,7 +6640,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-The supported stable version is `0.2.0`. The development prerelease is `0.3.0-beta.1`.
+The supported stable version is `0.2.0`. The development prerelease is `0.3.0-beta.2`.
 We release fixes in a new version and record them in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
@@ -6650,7 +6694,7 @@ independent engine evaluations or the cost of a renderer.
 
 ## Bounded patterns
 
-The `0.3.0-beta.1` matcher implements the [pattern grammar](./API.md#bounded-patterns)
+The `0.3.0-beta.2` matcher implements the [pattern grammar](./API.md#bounded-patterns)
 with an iterative Thompson machine. It never gives input patterns to a
 native regex engine. Literal patterns are checked at compile, patch, lint
 and schema restore time, even inside dead branches and empty templates.

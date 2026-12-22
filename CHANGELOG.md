@@ -7,16 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- ESM consumers can omit structured import and export when using `WtEngine`.
-  Standalone pattern, schema and numeric helpers no longer pull in the engine.
-- Angular separates headless editors, history and form services from component
-  code. Public imports are unchanged. Copy all sibling chunks when deploying
-  ESM files by hand.
-
 ## Releases
 
+- [0.3.0-beta.2](docs/changelog/0.3.0-beta.2.md) (2026-12-22). Smaller ESM bundles for Core helpers, React fields and Angular editors, with 23 consumer bundle checks.
 - [0.3.0-beta.1](docs/changelog/0.3.0-beta.1.md) (2026-12-20). Exact decimal comparison, React field spacing, batch validation and focus fixes, and smaller ESM imports.
 - [0.3.0-alpha.3](docs/changelog/0.3.0-alpha.3.md) (2026-12-20). Committed exports during batches, validation rollback, reliable history migration and replay, shared focus handling and compatible Core dependency ranges.
 - [0.3.0-alpha.2](docs/changelog/0.3.0-alpha.2.md) (2026-12-19). Headless Angular `<wt-collection>`, bounded evaluation `causePaths`, linear nested savepoints, committed-only `lookupAdapterField`, owner-scoped validation-to-focus contract in React and Angular, and demo/playground migrations.

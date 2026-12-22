@@ -1,11 +1,11 @@
 # Roadmap
 
-## WellTaut `0.3.0-beta.1`
+## WellTaut `0.3.0-beta.2`
 
-The [first beta](./docs/changelog/0.3.0-beta.1.md) adds exact decimal
-comparison and React field spacing controls. It fixes stale checks in batches
-and focus requests during recompilation. CI measures the [bundle cost](./docs/BENCHMARKS.md#consumer-bundle-checks)
-of common imports from the packed packages.
+The [second beta](./docs/changelog/0.3.0-beta.2.md) reduces the cost of
+standalone Core helpers, React fields and Angular editors. CI checks
+[23 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
+from the packed packages, including full forms and structured data.
 
 The [migration guide](./docs/MIGRATION-0.3.md) covers the seven changes to
 review when moving from 0.2 to the 0.3 series.

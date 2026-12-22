@@ -13,16 +13,15 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 [API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
-## What's new in `0.3.0-beta.1`
+## What's new in `0.3.0-beta.2`
 
-Compare exact decimal strings with [`compareDecimal()`](./API.md#comparedecimal).
-Async validation skips stale checks at batch commit. React and Angular preserve
-focus requests made during recompilation for the new form. Smaller ESM imports
-let applications use the decimal helper or Angular engine service without
-bundling the entire runtime.
+Standalone pattern, schema and numeric helpers can now ship without the
+engine in a bundled application. Angular consumers can use headless editors
+without including form components. Core and React forms also produce smaller
+[consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks).
 
-See the [beta release notes](./docs/changelog/0.3.0-beta.1.md) and
-[upgrade notes](./docs/MIGRATION-0.3.md#upgrading-from-alpha3).
+See the [beta release notes](./docs/changelog/0.3.0-beta.2.md) and
+[upgrade notes](./docs/MIGRATION-0.3.md#upgrading-from-beta1).
 
 ## Collection ordering
 
@@ -81,7 +80,7 @@ constraints that a Core declaration alone cannot express.
 
 ## Quick Start (`@welltaut/core`)
 
-To try `0.3.0-beta.1`, install Core with the `beta` tag. Use the same
+To try `0.3.0-beta.2`, install Core with the `beta` tag. Use the same
 tag for `@welltaut/json-schema`, `@welltaut/react`, or `@welltaut/angular`.
 
 ```bash
@@ -255,7 +254,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The five [`0.3.0-beta.1` prerelease](./docs/changelog/0.3.0-beta.1.md) packages use the `beta` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
+- The five [`0.3.0-beta.2` prerelease](./docs/changelog/0.3.0-beta.2.md) packages use the `beta` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 

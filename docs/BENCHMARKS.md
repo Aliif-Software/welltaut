@@ -1,7 +1,7 @@
 # WellTaut Benchmarks
 
-In the local `0.3.0-beta.1` build, a batch of 4,000 price edits with a
-shared sum took 4.583 ms at the median. The engine can evaluate the sum
+In the local `0.3.0-beta.2` build, a batch of 4,000 price edits with a
+shared sum took 5.887 ms at the median. The engine can evaluate the sum
 once at commit. Reading it after every edit adds a scan of the column
 each time.
 
@@ -19,7 +19,7 @@ with gzip level 9. React, React DOM, Angular Core, Common, Platform Browser,
 RxJS and Zone are external. Angular Forms is included when reachable. The
 Angular measurement precedes application linking. CSS and source maps are excluded.
 
-### Unreleased compared with beta.1
+### Beta.2 compared with beta.1
 
 These measurements use Node 24.22.1, esbuild 0.28.2 and the same installed
 framework peers for both builds. Each row bundles only the listed exports.
@@ -27,7 +27,7 @@ A standalone field or editor can reuse an engine
 provided by its host. Use the form rows to estimate a form that creates
 its own engine.
 
-| Exports | Beta.1 (KiB gzip) | Unreleased (KiB gzip) |
+| Exports | Beta.1 (KiB gzip) | Beta.2 (KiB gzip) |
 | --- | ---: | ---: |
 | Core `checkPattern` | 70.54 | 2.49 |
 | Core `SchemaTransform` | 70.55 | 3.38 |
@@ -75,6 +75,26 @@ files. Splitting modules can increase this total while reducing what an applicat
 bundles. Direct Node ESM imports also load more files. In 15 fresh local Node
 processes per build, median time for import, engine creation and a first calculation
 went from 9.1 ms to 10.5 ms. This timing excludes process startup and varies by host.
+
+## `0.3.0-beta.2` release measurements
+
+The December 22 report ran on Node `v24.22.1` on an Apple M3 Pro
+(`darwin 27.2.0 arm64`). The last two columns repeat the Core benchmarks
+on the same machine, first with the published beta.1 package and then
+with the local beta.2 build. Each column shows medians in milliseconds.
+
+| Operation | Rows | Samples per run | Beta.2 report | Beta.1 repeat | Beta.2 repeat |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Edit all prices with a shared sum | 4,000 | 7 | 5.887 | 5.221 | 6.006 |
+| Append in one batch with a shared sum | 16,000 | 7 | 122.811 | 115.955 | 123.570 |
+| Import with a shared sum | 16,000 | 7 | 159.054 | 154.262 | 169.913 |
+| Append Decimal rows with a calculated line total | 4,096 | 3 | 79.670 | 82.048 | 81.078 |
+| Import nested rows | 4,096 | 3 | 228.566 | 248.806 | 227.900 |
+| Read each staged parent subtotal | 4,096 | 3 | 226.037 | 201.067 | 227.292 |
+
+In the repeat, beta.2 took longer for shared sums and staged subtotals
+and less time for nested imports and Decimal appends. A single pair of
+runs cannot isolate the effect of packaging from system load.
 
 ## `0.3.0-beta.1` release measurements
 
