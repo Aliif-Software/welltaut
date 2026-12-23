@@ -26,6 +26,16 @@ import { roundDefinition } from '../src/core/builtins';
 const precision = PrecisionMode.Decimal;
 
 describe('exact decimal engine', () => {
+  it('accepts typed Decimal configuration instances and still validates their values', () => {
+    class Config {
+      constructor(readonly maxScale: number) {}
+    }
+    expect(canonicalDecimal('1.20', new Config(2))).toBe('1.2');
+    expect(lintSchema({}, { decimal: new Config(2) }).ok).toBe(true);
+    expect(() => canonicalDecimal('1', new Config(-1))).toThrow(RangeError);
+    expect(() => canonicalDecimal('1', new Map() as never)).toThrow(TypeError);
+  });
+
   it('retains bounded AVG headroom until rounding with zero fractional scale', () => {
     const engine = new WtEngine({
       decimal: { maxInputDigits: 4, maxIntermediateDigits: 4, maxScale: 0 },

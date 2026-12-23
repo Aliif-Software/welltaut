@@ -1,5 +1,5 @@
-import { EngineLimit, ErrorCode, RoundingMode } from '../constants';
-import { parseNormalizedDecimal } from './decimal-lexeme';
+import { ErrorCode, RoundingMode } from '../constants';
+import { parseNormalizedDecimal, validateDecimalOptions } from './decimal-lexeme';
 
 export interface DecimalOptions {
   readonly maxInputDigits?: number;
@@ -9,15 +9,6 @@ export interface DecimalOptions {
   readonly divisionScale?: number;
   readonly roundingMode?: RoundingMode;
 }
-
-const decimalOptionKeys = new Set([
-  'maxInputDigits',
-  'maxScale',
-  'maxIntermediateDigits',
-  'maxExponent',
-  'divisionScale',
-  'roundingMode',
-]);
 
 const DECIMAL_ERROR_BRAND = Symbol.for('welltaut.error.decimal.v1');
 
@@ -44,6 +35,14 @@ export class DecimalError extends Error {
 
 function overflow(): never {
   throw new DecimalError(ErrorCode.EvalNumericOverflow, 'Decimal exceeds configured arithmetic limits');
+}
+
+// Bound both the expanded multiplicity and the extra digits allowed for cancellation.
+const MAX_AGGREGATE_TERMS = BigInt(Number.MAX_SAFE_INTEGER);
+
+export function addTermCounts(total: bigint, count: bigint): bigint {
+  if (count < 0n || count > MAX_AGGREGATE_TERMS - total) overflow();
+  return total + count;
 }
 
 function abs(value: bigint): bigint {
@@ -93,13 +92,6 @@ function gcd(left: bigint, right: bigint): bigint {
   return a;
 }
 
-function option(name: string, value: number, min: number, max: number): number {
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new RangeError(`${name} must be an integer between ${min} and ${max}`);
-  }
-  return value;
-}
-
 function roundQuotient(numerator: bigint, denominator: bigint, mode: RoundingMode): bigint {
   if (denominator === 0n) throw new DecimalError(ErrorCode.EvalDivisionByZero, 'Division by zero');
   const negative = numerator < 0n !== denominator < 0n;
@@ -128,42 +120,13 @@ export class DecimalArithmetic {
   readonly roundingMode: RoundingMode;
 
   constructor(options?: DecimalOptions) {
-    if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) {
-      throw new TypeError('Decimal options must be an object');
-    }
-    for (const key of Object.keys(options ?? {})) {
-      if (!decimalOptionKeys.has(key)) throw new TypeError(`Unknown decimal option: ${key}`);
-    }
-    const hardLimit = EngineLimit.MaxDecimalPrecisionDigits;
-    this.maxInputDigits = option(
-      'maxInputDigits',
-      options?.maxInputDigits ?? EngineLimit.MaxDecimalInputDigits,
-      1,
-      hardLimit,
-    );
-    this.maxScale = option('maxScale', options?.maxScale ?? EngineLimit.MaxDecimalScale, 0, hardLimit);
-    this.maxIntermediateDigits = option(
-      'maxIntermediateDigits',
-      options?.maxIntermediateDigits ?? Math.max(this.maxInputDigits, EngineLimit.MaxDecimalIntermediateDigits),
-      this.maxInputDigits,
-      hardLimit,
-    );
-    this.maxExponent = option(
-      'maxExponent',
-      options?.maxExponent ?? EngineLimit.DefaultDecimalExponentMagnitude,
-      0,
-      EngineLimit.MaxDecimalExponentMagnitude,
-    );
-    this.divisionScale = option(
-      'divisionScale',
-      options?.divisionScale ?? Math.min(this.maxScale, EngineLimit.DecimalDivisionScale),
-      0,
-      this.maxScale,
-    );
-    this.roundingMode = options?.roundingMode ?? RoundingMode.HalfUp;
-    if (!Object.values(RoundingMode).includes(this.roundingMode)) {
-      throw new RangeError('Invalid decimal rounding mode');
-    }
+    const validated = validateDecimalOptions(options);
+    this.maxInputDigits = validated.maxInputDigits;
+    this.maxScale = validated.maxScale;
+    this.maxIntermediateDigits = validated.maxIntermediateDigits;
+    this.maxExponent = validated.maxExponent;
+    this.divisionScale = validated.divisionScale;
+    this.roundingMode = validated.roundingMode;
   }
 
   parse(text: string, inputLimit = this.maxInputDigits): BigDecimal {
@@ -320,13 +283,26 @@ export class DecimalArithmetic {
   }
 
   aggregate(values: readonly ExactNumeric[], average: boolean): ExactNumeric | null {
-    if (average && values.length === 0) return null;
+    return this.aggregateTerms(
+      values.map((value) => ({ value, count: 1n })),
+      average,
+    );
+  }
+
+  aggregateTerms(
+    terms: readonly { readonly value: ExactNumeric; readonly count: bigint }[],
+    average: boolean,
+    keepHeadroom = false,
+  ): ExactNumeric | null {
+    let totalCount = 0n;
+    for (const term of terms) totalCount = addTermCounts(totalCount, term.count);
+    if (totalCount === 0n) return average ? null : new BigDecimal(0n, 0);
     // Summing n bounded terms needs at most log10(n) extra coefficient digits.
-    const allowance = String(values.length).length;
+    const allowance = totalCount.toString().length;
     let coefficient = 0n;
     let scale = 0;
     let fraction: ExactNumeric | undefined;
-    for (const value of values) {
+    for (const { value } of terms) {
       if (fraction !== undefined || value instanceof DecimalFraction) {
         fraction = this.addFractions(
           fraction ?? new BigDecimal(coefficient, scale),
@@ -348,11 +324,10 @@ export class DecimalArithmetic {
     }
     if (average) {
       const total = this.toFraction(fraction ?? new BigDecimal(coefficient, scale));
-      return this.multiplyFractions(
-        total,
-        new DecimalFraction(1n, BigInt(values.length)),
-        this.fractionLimit + allowance,
-      );
+      return this.multiplyFractions(total, new DecimalFraction(1n, totalCount), this.fractionLimit + allowance);
+    }
+    if (keepHeadroom) {
+      return fraction ?? new BigDecimal(coefficient, scale);
     }
     if (fraction instanceof DecimalFraction) {
       return this.normalizeFraction(fraction.numerator, fraction.denominator);

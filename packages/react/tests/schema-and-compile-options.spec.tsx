@@ -520,4 +520,69 @@ describe('schema and compile options', () => {
       consoleSpy.mockRestore();
     }
   });
+
+  it('clears stale imperative compile options when the declarative schema prop changes', async () => {
+    const schemaA: AuthoringSchema = {
+      version: 'v-a',
+      fields: { a: { type: 'number', value: 1 } },
+    };
+    const schemaB: AuthoringSchema = {
+      version: 'v-b',
+      fields: { b: { type: 'number', value: 2 } },
+    };
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function Harness({ schema }: { schema: AuthoringSchema }) {
+      apiRef.current = useWtEngine(schema);
+      return <span>{apiRef.current.schemaVersion ?? 'none'}</span>;
+    }
+
+    const view = render(<Harness schema={schemaA} />);
+    act(() => {
+      apiRef.current?.compile(schemaA, { schemaVersion: 'imp-override' });
+    });
+    expect(apiRef.current?.schemaVersion).toBe('imp-override');
+
+    view.rerender(<Harness schema={schemaB} />);
+    expect(apiRef.current?.schemaVersion).toBe('v-b');
+    view.unmount();
+    await flushMicrotasks();
+  });
+
+  it('rolls back recorded initial functions and the default registry when a plugin throws during activation without an initial schema', () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let shouldFail = true;
+    const flakyPlugin: WtPluginFactory = () => ({
+      name: 'bad-init',
+      init() {
+        if (shouldFail) throw new Error('plugin init boom');
+      },
+      onDestroy() {},
+    });
+    const apiRef: { current: UseWtEngineResult | null } = { current: null };
+    function Harness() {
+      apiRef.current = useWtEngine(undefined, {
+        functions: [
+          {
+            name: 'CUSTOM_ONE',
+            arity: { kind: ArityKind.Exact, count: 0 },
+            evaluate: () => ({ ok: true, value: 1 }),
+          },
+        ],
+        plugins: [flakyPlugin],
+      });
+      return null;
+    }
+    try {
+      expect(() => render(<Harness />)).toThrow('plugin init boom');
+      shouldFail = false;
+      const view = render(<Harness />);
+      act(() => {
+        apiRef.current?.compile({ out: { rule: 'CUSTOM_ONE()' } });
+      });
+      expect(apiRef.current?.getValue('out')).toBe(1);
+      view.unmount();
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
 });

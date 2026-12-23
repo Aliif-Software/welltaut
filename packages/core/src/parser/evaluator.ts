@@ -59,27 +59,42 @@ type NodeEvaluatorMap = {
 type ArrayCheckResult =
   | { readonly kind: 'clean' }
   | { readonly kind: 'normalized'; readonly value: RuntimeValue[] }
-  | { readonly kind: 'overflow' };
+  | { readonly kind: 'overflow' }
+  | { readonly kind: 'cycle' };
+
+class CyclicArrayError extends Error {}
 
 const NON_FINITE_NUMBER_MESSAGE = 'Expression produced a non-finite number';
 const UNSUPPORTED_RETURN_MESSAGE = 'Custom function returned an unsupported value';
+const CYCLIC_ARRAY_MESSAGE = 'Cyclic array is not supported';
 
 function checkRuntimeArray(items: readonly RuntimeValue[]): ArrayCheckResult {
-  return mapArrayGraph<RuntimeValue, ArrayCheckResult>(items, (current, lookup) => {
-    let copy: RuntimeValue[] | null = null;
-    for (let i = 0; i < current.length; i += 1) {
-      const item = current[i];
-      if (typeof item === 'number') {
-        if (!Number.isFinite(item)) return { kind: 'overflow' };
-        if (Object.is(item, -0)) (copy ??= current.slice())[i] = 0;
-      } else if (Array.isArray(item)) {
-        const nested = lookup(item);
-        if (nested.kind === 'overflow') return nested;
-        if (nested.kind === 'normalized') (copy ??= current.slice())[i] = nested.value;
-      }
-    }
-    return copy === null ? { kind: 'clean' } : { kind: 'normalized', value: copy };
-  });
+  try {
+    return mapArrayGraph<RuntimeValue, ArrayCheckResult>(
+      items,
+      (current, lookup) => {
+        let copy: RuntimeValue[] | null = null;
+        for (let i = 0; i < current.length; i += 1) {
+          const item = current[i];
+          if (typeof item === 'number') {
+            if (!Number.isFinite(item)) return { kind: 'overflow' };
+            if (Object.is(item, -0)) (copy ??= current.slice())[i] = 0;
+          } else if (Array.isArray(item)) {
+            const nested = lookup(item);
+            if (nested.kind === 'overflow') return nested;
+            if (nested.kind === 'normalized') (copy ??= current.slice())[i] = nested.value;
+          }
+        }
+        return copy === null ? { kind: 'clean' } : { kind: 'normalized', value: copy };
+      },
+      () => {
+        throw new CyclicArrayError(CYCLIC_ARRAY_MESSAGE);
+      },
+    );
+  } catch (error) {
+    if (error instanceof CyclicArrayError) return { kind: 'cycle' };
+    throw error;
+  }
 }
 
 function normalizeCustomReturnValue(value: unknown): EvalResult<EngineValue> {
@@ -211,6 +226,9 @@ export class Evaluator implements IEvaluator {
       const checked = checkRuntimeArray(result.value);
       if (checked.kind === 'overflow') {
         return failEval(ErrorCode.EvalNumericOverflow, NON_FINITE_NUMBER_MESSAGE);
+      }
+      if (checked.kind === 'cycle') {
+        return failEval(ErrorCode.EvalTypeMismatch, CYCLIC_ARRAY_MESSAGE);
       }
       if (checked.kind === 'normalized') {
         return { ok: true, value: checked.value };
@@ -492,8 +510,12 @@ export class Evaluator implements IEvaluator {
       return item as EngineValue;
     };
     if (!Array.isArray(value)) return encodeScalar(value);
-    return mapArrayGraph<RuntimeValue, EngineValue[]>(value, (current, lookup) =>
-      current.map((item) => (Array.isArray(item) ? lookup(item) : encodeScalar(item))),
+    return mapArrayGraph<RuntimeValue, EngineValue[]>(
+      value,
+      (current, lookup) => current.map((item) => (Array.isArray(item) ? lookup(item) : encodeScalar(item))),
+      () => {
+        throw new DecimalError(ErrorCode.EvalTypeMismatch, CYCLIC_ARRAY_MESSAGE);
+      },
     );
   }
 

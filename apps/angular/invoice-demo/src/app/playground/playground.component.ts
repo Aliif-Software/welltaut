@@ -34,12 +34,13 @@ import {
   SchemaFormat,
   ShareMode,
 } from '../../../../../shared/playground/constants';
+import { createLoadGuard, loadSharedPayload } from '../../../../../shared/playground/load-payload';
 import { DEFAULT_PRESET, getPresetById, getPresetsByFormat } from '../../../../../shared/playground/presets';
 import { collectObjectScopes, collectSchemaFieldPaths, isRecord } from '../../../../../shared/playground/schema-utils';
 import {
   decodeShareHash,
   encodeSharePayload,
-  parseUploadedPayload,
+  readUploadedPayload,
   type SharePayload,
 } from '../../../../../shared/playground/share';
 import { CodeEditorComponent } from './code-editor.component';
@@ -77,6 +78,7 @@ export class PlaygroundComponent implements OnDestroy {
 
   private readonly engineService = inject(PlaygroundEngineService);
   private readonly fileInputRef = viewChild<ElementRef<HTMLInputElement>>('fileInput');
+  private readonly loads = createLoadGuard();
   private compileTimer: ReturnType<typeof setTimeout> | null = null;
 
   readonly schemaFormat = signal<SchemaFormat>(DEFAULT_PRESET.schemaFormat);
@@ -122,7 +124,9 @@ export class PlaygroundComponent implements OnDestroy {
   constructor() {
     this.selectPreset(DEFAULT_PRESET.id);
     if (typeof window !== 'undefined' && window.location.hash.length > 1) {
+      const current = this.loads.begin(this.engineService.validation);
       void decodeShareHash(window.location.hash).then((decoded) => {
+        if (!current()) return;
         if (decoded.ok) {
           this.applyDecodedPayload(decoded.payload);
         } else if (decoded.reason !== 'empty') {
@@ -136,6 +140,7 @@ export class PlaygroundComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.loads.cancel();
     if (this.compileTimer) clearTimeout(this.compileTimer);
   }
 
@@ -155,6 +160,7 @@ export class PlaygroundComponent implements OnDestroy {
 
   selectPreset(nextPresetId: string): void {
     if (this.compileTimer) clearTimeout(this.compileTimer);
+    this.loads.cancel();
     const preset = getPresetById(nextPresetId);
     const result = compileAnySchema(preset.schema, preset.schemaFormat);
     if (!result.ok) return;
@@ -184,6 +190,7 @@ export class PlaygroundComponent implements OnDestroy {
   }
 
   onSchemaTextChange(next: string): void {
+    this.loads.cancel();
     this.schemaText.set(next);
     if (this.compileTimer) clearTimeout(this.compileTimer);
     this.compileTimer = setTimeout(() => {
@@ -231,6 +238,11 @@ export class PlaygroundComponent implements OnDestroy {
         },
       ]);
     }
+  }
+
+  onDataTextChange(next: string): void {
+    this.loads.cancel();
+    this.dataText.set(next);
   }
 
   applyData(): void {
@@ -346,10 +358,17 @@ export class PlaygroundComponent implements OnDestroy {
   }
 
   downloadJson(): void {
-    const payload = this.buildSharePayload();
-    if (!payload) return;
-    triggerJsonDownload(`welltaut-playground-${this.presetId()}-${this.shareMode()}.json`, payload);
-    this.shareStatus.set({ kind: 'ok', message: `Downloaded ${this.shareMode()} JSON payload.` });
+    try {
+      const payload = this.buildSharePayload();
+      if (!payload) return;
+      triggerJsonDownload(`welltaut-playground-${this.presetId()}-${this.shareMode()}.json`, payload);
+      this.shareStatus.set({ kind: 'ok', message: `Downloaded ${this.shareMode()} JSON payload.` });
+    } catch (error) {
+      this.shareStatus.set({
+        kind: 'error',
+        message: error instanceof Error ? error.message : 'Unable to download JSON.',
+      });
+    }
   }
 
   openFilePicker(): void {
@@ -361,7 +380,9 @@ export class PlaygroundComponent implements OnDestroy {
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    const parsed = parseUploadedPayload(await file.text());
+    const current = this.loads.begin(this.engineService.validation);
+    const parsed = await readUploadedPayload(file);
+    if (!current()) return;
     if (!parsed.ok) {
       this.shareStatus.set({ kind: 'error', message: parsed.message });
       return;
@@ -370,56 +391,29 @@ export class PlaygroundComponent implements OnDestroy {
   }
 
   private applyDecodedPayload(payload: SharePayload): void {
-    const resolvedSchema = payload.schema ?? getPresetById(payload.preset).schema;
-    const nextFormat = payload.schemaFormat ?? SchemaFormat.JsonSchema;
-    const result = compileAnySchema(resolvedSchema, nextFormat);
-    if (!result.ok) {
+    try {
+      const next = loadSharedPayload(payload, this.engineService.engine, (schema) =>
+        this.engineService.compile(schema),
+      );
+      if (this.compileTimer !== null) clearTimeout(this.compileTimer);
+      this.compileTimer = null;
+      this.schemaFormat.set(next.compiled.schemaFormat);
+      if (payload.preset) this.presetId.set(payload.preset);
+      this.schemaText.set(next.schemaText);
+      this.schemaParseError.set(null);
+      this.compileIssues.set([]);
+      this.compiledState.set(next.compiled);
+      this.stagedCommands.set([]);
+      this.selectedInspectPath.set(next.selectedPath);
+      this.dataText.set(next.dataText);
+      this.dataError.set(null);
+      this.dataDirtyFromForm.set(false);
+      this.shareStatus.set({ kind: 'ok', message: next.message });
+    } catch (error) {
       this.shareStatus.set({
         kind: 'error',
-        message: 'Shared schema failed compilation. Keeping the active preset.',
+        message: error instanceof Error ? error.message : 'Failed to load shared payload.',
       });
-      return;
-    }
-    const compiled = result.state;
-    this.schemaFormat.set(nextFormat);
-    this.presetId.set(payload.preset ?? this.presetId());
-    this.schemaText.set(formatJson(resolvedSchema));
-    this.schemaParseError.set(null);
-    this.compileIssues.set([]);
-    this.compiledState.set(compiled);
-    this.stagedCommands.set([]);
-    this.engineService.compile(compiled.coreSchema);
-
-    const paths = collectSchemaFieldPaths(compiled.schemaObject);
-    this.selectedInspectPath.set(paths[0] ?? '');
-
-    if (payload.mode === ShareMode.Inputs) {
-      try {
-        importStructuredData(this.engineService.engine, payload.data, { mode: 'replace' });
-        this.dataText.set(formatJson(payload.data));
-        this.dataError.set(null);
-        this.dataDirtyFromForm.set(false);
-        this.shareStatus.set({ kind: 'ok', message: 'Loaded shared inputs payload.' });
-      } catch (error) {
-        this.dataError.set(error instanceof Error ? error.message : 'Failed to import shared data.');
-      }
-    } else {
-      try {
-        this.engineService.engine.importState(payload.state);
-        const exported = toStructuredData(this.engineService.engine, { includeComputed: false });
-        this.dataText.set(formatJson(exported));
-        this.dataError.set(null);
-        this.dataDirtyFromForm.set(false);
-        this.shareStatus.set({
-          kind: 'ok',
-          message: 'Loaded exact exported engine state snapshot.',
-        });
-      } catch (error) {
-        this.shareStatus.set({
-          kind: 'error',
-          message: error instanceof Error ? error.message : 'Failed to import shared engine state.',
-        });
-      }
     }
   }
 }

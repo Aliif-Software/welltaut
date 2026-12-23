@@ -31,7 +31,7 @@ import {
 } from './numeric-builtins';
 import { matchPattern } from './pattern-engine';
 import { formatUtcIsoDate } from './runtime-clock';
-import { markPairSeen } from './transaction-values';
+import { isLargeSparseArray, ownArrayIndices } from './transaction-values';
 export {
   toNumberDefinition,
   decimalDefinition,
@@ -143,29 +143,89 @@ export const containsDefinition: FunctionDefinition = {
     }
     return {
       ok: true,
-      value: haystack.some((item) => typeof item === typeof needle && sameBuiltinValue(item, needle)),
+      value: containsValue(haystack, needle),
     };
   },
 };
 
-export function sameBuiltinValue(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right) || (left === 0 && right === 0)) return true;
-  if (!Array.isArray(left) || !Array.isArray(right)) return false;
-  const seen = new WeakMap<object, WeakSet<object>>();
-  const stack: [readonly unknown[], readonly unknown[]][] = [[left, right]];
-  while (stack.length > 0) {
-    const pair = stack.pop();
-    if (!pair) break;
-    const [a, b] = pair;
-    if (a === b || markPairSeen(seen, a, b)) continue;
+type ScalarComparison = (left: unknown, right: unknown) => boolean;
+
+function sameScalar(left: unknown, right: unknown): boolean {
+  return Object.is(left, right) || (left === 0 && right === 0);
+}
+
+export function containsValue(
+  haystack: readonly unknown[],
+  needle: unknown,
+  compare: ScalarComparison = sameScalar,
+): boolean {
+  if (!Array.isArray(needle)) return haystack.some((item) => compare(item, needle));
+  const memo: PairResults = new WeakMap();
+  return haystack.some((item) => sameBuiltinValue(item, needle, compare, memo));
+}
+
+type PairResults = WeakMap<object, WeakMap<object, boolean | null>>;
+
+export function sameBuiltinValue(
+  left: unknown,
+  right: unknown,
+  compare: ScalarComparison = sameScalar,
+  memo: PairResults = new WeakMap(),
+): boolean {
+  if (!Array.isArray(left) || !Array.isArray(right)) return compare(left, right);
+  const stack: {
+    a: readonly unknown[];
+    b: readonly unknown[];
+    results: WeakMap<object, boolean | null>;
+    indices: readonly number[] | undefined;
+    next: number;
+  }[] = [];
+
+  // A completed pair can depend on an open ancestor. Discard those
+  // provisional matches if a later comparison disproves the ancestor.
+  let provisional: typeof stack | undefined;
+  function enter(a: readonly unknown[], b: readonly unknown[]): boolean {
+    if (a === b) return true;
     if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i += 1) {
-      const ai: unknown = a[i];
-      const bi: unknown = b[i];
-      if (Object.is(ai, bi) || (ai === 0 && bi === 0)) continue;
-      if (!Array.isArray(ai) || !Array.isArray(bi)) return false;
-      stack.push([ai, bi]);
+    let results = memo.get(a);
+    if (!results) memo.set(a, (results = new WeakMap()));
+    const known = results.get(b);
+    if (known === null) {
+      provisional ??= [];
+      return true;
     }
+    if (known !== undefined) return known;
+    const indices = isLargeSparseArray(a) || isLargeSparseArray(b) ? ownArrayIndices(a) : undefined;
+    if (indices && indices.length !== ownArrayIndices(b).length) {
+      results.set(b, false);
+      return false;
+    }
+    results.set(b, null);
+    stack.push({ a, b, results, indices, next: 0 });
+    return true;
+  }
+
+  if (!enter(left, right)) return false;
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
+    if (!frame) break;
+    const { a, b, indices } = frame;
+    if (frame.next >= (indices?.length ?? a.length)) {
+      frame.results.set(b, true);
+      provisional?.push(frame);
+      stack.pop();
+      continue;
+    }
+    const i = indices?.[frame.next] ?? frame.next;
+    frame.next++;
+    if (Object.hasOwn(a, i) === Object.hasOwn(b, i)) {
+      const ai = a[i];
+      const bi = b[i];
+      if (Array.isArray(ai) && Array.isArray(bi) ? enter(ai, bi) : compare(ai, bi)) continue;
+    }
+    for (const pair of provisional ?? []) pair.results.delete(pair.b);
+    for (const open of stack) open.results.set(open.b, false);
+    return false;
   }
   return true;
 }

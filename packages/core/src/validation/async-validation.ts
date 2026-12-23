@@ -5,7 +5,7 @@ import { assertNotPreview } from '../core/errors';
 import { ChangeSet, EngineValue } from '../core/model';
 import { innermostRowOwner, rowSegments } from '../core/path';
 import { cloneValue, valuesEqual } from '../core/transaction';
-import { markPairSeen } from '../core/transaction-values';
+import { assertTimerDelay } from './async-validators';
 import {
   ATTACH_ASYNC_INDEX,
   DESTROY_ASYNC,
@@ -62,14 +62,11 @@ export class AsyncValidationService {
     this.validation = validation;
     this.engine = validation.engine;
     this.assertWritable();
-    this.debounceMs = options.debounceMs ?? EngineLimit.AsyncValidationDebounceMs;
-    const timeoutMs = options.timeoutMs ?? EngineLimit.AsyncValidationTimeoutMs;
-    if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs < 0) {
-      throw new RangeError('timeoutMs must be a non-negative finite number');
-    }
-    this.timeoutMs = timeoutMs;
+    this.debounceMs = assertTimerDelay('debounceMs', options.debounceMs ?? EngineLimit.AsyncValidationDebounceMs);
+    this.timeoutMs = assertTimerDelay('timeoutMs', options.timeoutMs ?? EngineLimit.AsyncValidationTimeoutMs);
     // WtValidation invalidates evidence during preparation, before observers can start new checks.
     this.validation[ATTACH_ASYNC_INDEX](this, {
+      resolved: this.resolvedResults,
       registrations: this.asyncValidators,
       evidence: this.evidence,
       epochs: this.epochByPath,
@@ -126,8 +123,14 @@ export class AsyncValidationService {
   validateAsync(path: string, value: EngineValue): Promise<ValidationResult> {
     this.assertWritable();
     if (!this.destroyed && this.engine.isInTransaction()) {
-      const input = cloneValue(value);
-      const initial = this.engine.explain(path).value;
+      let input: EngineValue;
+      let initial: EngineValue | undefined;
+      try {
+        input = cloneValue(value);
+        initial = this.engine.explain(path).value;
+      } catch (error) {
+        return Promise.reject(error);
+      }
       const keys = rowSegments(path).map(({ collectionPath, index }) =>
         this.engine.getCollectionRowKey(collectionPath, index),
       );
@@ -160,13 +163,13 @@ export class AsyncValidationService {
       return this.createNeutralResult(path);
     }
 
+    value = cloneValue(value);
     // Cancel any pending validation for this path (clears timer + aborts + bumps epoch)
     const { hadResolved: clearedResult, epoch: discardEpoch } = this.discardValidation(path, false);
     if (this.destroyed || this.getPathEpoch(path) !== discardEpoch) {
       return this.createNeutralResult(path);
     }
 
-    value = cloneValue(value);
     const abortController = new AbortController();
     const epoch = this.bumpEpoch(path);
 
@@ -524,199 +527,4 @@ export class AsyncValidationService {
   }
 }
 
-const REMOTE_BODY_LIMIT_MESSAGE = 'Validation request payload exceeds size limit';
-
-class RemoteBodySizeError extends Error {}
-
-function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      const next = text.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        i += 1;
-      } else {
-        bytes += 3;
-      }
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
-}
-
-// Example async validators
-function stringifyValidationBody(path: string, value: EngineValue, maxBytes: number): string {
-  const parts: string[] = [];
-  let bytes = 0;
-  const append = (chunk: string): void => {
-    if (bytes + chunk.length > maxBytes) throw new RemoteBodySizeError(REMOTE_BODY_LIMIT_MESSAGE);
-    const size = utf8ByteLength(chunk);
-    if (bytes + size > maxBytes) throw new RemoteBodySizeError(REMOTE_BODY_LIMIT_MESSAGE);
-    bytes += size;
-    parts.push(chunk);
-  };
-  append('{"path":');
-  append(JSON.stringify(path));
-  append(',"value":');
-  const active = new Set<readonly unknown[]>();
-  const stack: { readonly array: readonly unknown[]; index: number }[] = [];
-  const enter = (val: unknown): void => {
-    if (!Array.isArray(val)) {
-      append(JSON.stringify(val) ?? 'null');
-      return;
-    }
-    if (active.has(val)) throw new TypeError('Converting circular structure to JSON');
-    active.add(val);
-    append('[');
-    stack.push({ array: val, index: 0 });
-  };
-  enter(value);
-  while (stack.length > 0) {
-    const frame = stack[stack.length - 1];
-    if (!frame) break;
-    if (frame.index >= frame.array.length) {
-      active.delete(frame.array);
-      stack.pop();
-      append(']');
-      continue;
-    }
-    const i = frame.index++;
-    if (i > 0) append(',');
-    enter(frame.array[i]);
-  }
-  append('}');
-  return parts.join('');
-}
-
-function engineValuesEqualIgnoreCase(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right) || (left === 0 && right === 0)) return true;
-  if (typeof left === 'string' && typeof right === 'string') return left.toLowerCase() === right.toLowerCase();
-  if (!Array.isArray(left) || !Array.isArray(right)) return false;
-  const seen = new WeakMap<object, WeakSet<object>>();
-  const stack: [readonly unknown[], readonly unknown[]][] = [[left, right]];
-  while (stack.length > 0) {
-    const pair = stack.pop();
-    if (!pair) break;
-    const [a, b] = pair;
-    if (a === b || markPairSeen(seen, a, b)) continue;
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i += 1) {
-      if (Object.hasOwn(a, i) !== Object.hasOwn(b, i)) return false;
-      const ai: unknown = a[i];
-      const bi: unknown = b[i];
-      if (Object.is(ai, bi) || (ai === 0 && bi === 0)) continue;
-      if (typeof ai === 'string' && typeof bi === 'string') {
-        if (ai.toLowerCase() !== bi.toLowerCase()) return false;
-        continue;
-      }
-      if (!Array.isArray(ai) || !Array.isArray(bi)) return false;
-      stack.push([ai, bi]);
-    }
-  }
-  return true;
-}
-
-export const createRemoteValidator = (
-  apiUrl: string,
-  options: { timeoutMs?: number; maxBodyBytes?: number } = {},
-): AsyncValidator => {
-  const timeoutMs = options.timeoutMs ?? EngineLimit.AsyncValidationTimeoutMs;
-  const maxBodyBytes = options.maxBodyBytes ?? EngineLimit.MaxRemoteValidationBodyBytes;
-  if (typeof maxBodyBytes !== 'number' || !Number.isSafeInteger(maxBodyBytes) || maxBodyBytes <= 0) {
-    throw new RangeError('maxBodyBytes must be a positive safe integer');
-  }
-
-  return async ({ path, value, signal }) => {
-    let body: string;
-    try {
-      body = stringifyValidationBody(path, value, maxBodyBytes);
-    } catch (error) {
-      if (error instanceof RemoteBodySizeError) {
-        return { path, valid: false, message: error.message };
-      }
-      return { path, valid: false, message: `Network error: ${error}` };
-    }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-    let combinedController: AbortController | null = null;
-    let onExternalAbort: (() => void) | null = null;
-    let onTimeoutAbort: (() => void) | null = null;
-    let requestSignal: AbortSignal;
-
-    if (typeof AbortSignal.any === 'function') {
-      requestSignal = AbortSignal.any([signal, controller.signal]);
-    } else {
-      combinedController = new AbortController();
-      const abortCombined = () => combinedController?.abort();
-      onExternalAbort = abortCombined;
-      onTimeoutAbort = abortCombined;
-      if (signal.aborted || controller.signal.aborted) {
-        combinedController.abort();
-      } else {
-        signal.addEventListener('abort', onExternalAbort, { once: true });
-        controller.signal.addEventListener('abort', onTimeoutAbort, { once: true });
-      }
-      requestSignal = combinedController.signal;
-    }
-
-    try {
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        signal: requestSignal,
-      });
-
-      if (!response.ok) {
-        return { path, valid: false, message: 'Remote validation failed' };
-      }
-
-      const result = (await response.json()) as { valid: unknown; message?: string };
-      return {
-        path,
-        valid: result.valid === true,
-        ...(result.message !== undefined ? { message: result.message } : {}),
-      };
-    } catch (error) {
-      if (signal.aborted) {
-        throw new Error('Validation aborted');
-      }
-      if (controller.signal.aborted) {
-        return { path, valid: false, message: 'Remote validation timed out' };
-      }
-      return { path, valid: false, message: `Network error: ${error}` };
-    } finally {
-      clearTimeout(timeoutId);
-      if (onExternalAbort) {
-        signal.removeEventListener('abort', onExternalAbort);
-      }
-      if (onTimeoutAbort) {
-        controller.signal.removeEventListener('abort', onTimeoutAbort);
-      }
-    }
-  };
-};
-
-export const createUniqueValidator = (
-  existingValues: Set<EngineValue>,
-  options: { caseSensitive?: boolean } = {},
-): AsyncValidator => {
-  return async ({ path, value }) => {
-    for (const existing of existingValues) {
-      const duplicate = options.caseSensitive
-        ? valuesEqual(existing, value)
-        : engineValuesEqualIgnoreCase(existing, value);
-      if (duplicate) {
-        return { path, valid: false, message: 'Value must be unique' };
-      }
-    }
-
-    return { path, valid: true };
-  };
-};
+export { createRemoteValidator, createUniqueValidator } from './async-validators';

@@ -62,134 +62,251 @@ export function getNodePlaceholder(node: JsonObjectSchema): string | undefined {
   return node['x-welltaut']?.ui?.placeholder;
 }
 
-/** Collect all top-level object section paths for scoped validation dropdowns. */
-export function collectObjectScopes(schema: JsonObjectSchema): string[] {
-  const scopes: string[] = [];
+export const MAX_VIEW_MODEL_NODES = 65_536;
+
+function defineFieldProperty(target: Record<string, JsonObjectSchema>, key: string, value: JsonObjectSchema): void {
+  if (key === '__proto__') {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    return;
+  }
+  target[key] = value;
+}
+
+export interface PlaygroundScope {
+  readonly path: string;
+  readonly kind: 'object' | 'collection';
+}
+
+/** Preserve the declaration kind when selecting a validation scope. */
+export function collectObjectScopes(schema: JsonObjectSchema): PlaygroundScope[] {
+  const scopes: PlaygroundScope[] = [];
+  if (!isRecord(schema)) return scopes;
   const props = schema.properties;
-  if (!props) return scopes;
+  if (!isRecord(props)) return scopes;
   for (const [key, child] of Object.entries(props)) {
-    const primary = getPrimaryType(child.type);
-    if (primary === 'object' && child.properties) {
-      scopes.push(key);
-    } else if (primary === 'array' && child.items && getPrimaryType(child.items.type) === 'object') {
-      scopes.push(key);
+    if (!isRecord(child)) continue;
+    const primary = getPrimaryType(child.type as string | readonly string[] | undefined);
+    if (primary === 'object' && isRecord(child.properties)) {
+      scopes.push({ path: key, kind: 'object' });
+    } else if (
+      primary === 'array' &&
+      isRecord(child.items) &&
+      getPrimaryType(child.items.type as string | readonly string[] | undefined) === 'object'
+    ) {
+      scopes.push({ path: key, kind: 'collection' });
     }
   }
   return scopes;
 }
 
 /** Collect known scalar/computed paths from a compiled JSON schema for inspection. */
-export function collectSchemaFieldPaths(schema: JsonObjectSchema, prefix = ''): string[] {
+export function collectSchemaFieldPaths(
+  schema: JsonObjectSchema,
+  prefix = '',
+  visited: Set<object> = new Set(),
+): string[] {
   const paths: string[] = [];
-  const props = schema.properties;
-  if (!props) return paths;
-  for (const [key, child] of Object.entries(props)) {
-    const path = prefix ? `${prefix}.${key}` : key;
-    const primary = getPrimaryType(child.type);
-    if (primary === 'object' && child.properties) {
-      paths.push(...collectSchemaFieldPaths(child, path));
-    } else if (primary === 'array' && child.items && getPrimaryType(child.items.type) === 'object') {
-      paths.push(path);
-    } else {
-      paths.push(path);
+  if (!isRecord(schema) || visited.has(schema) || !isRecord(schema.properties)) return paths;
+  const active = new Set(visited);
+  const budget = { count: 0 };
+  function frame(node: JsonObjectSchema, parent: string) {
+    active.add(node);
+    return { node, parent, entries: Object.entries<JsonObjectSchema>(node.properties ?? {}), index: 0 };
+  }
+  // Shared nodes can occur at several legitimate paths. Charge each occurrence
+  // against one traversal budget, including groups without scalar descendants.
+  const stack = [frame(schema, prefix)];
+  while (stack.length) {
+    const current = stack[stack.length - 1];
+    if (!current) break;
+    const entry = current.entries[current.index++];
+    if (!entry) {
+      active.delete(current.node);
+      stack.pop();
+      continue;
     }
+    if (!chargeViewModelNode(budget)) break;
+    const [key, child] = entry;
+    if (!child || typeof child !== 'object' || Array.isArray(child) || active.has(child)) continue;
+    const path = current.parent ? `${current.parent}.${key}` : key;
+    if (getPrimaryType(child.type) === 'object' && isRecord(child.properties)) {
+      stack.push(frame(child, path));
+    } else paths.push(path);
   }
   return paths;
 }
 
-function authoringFieldToNode(key: string, field: AuthoringField): JsonObjectSchema {
-  if (field.type === 'collection' && field.collection?.itemSchema && typeof field.collection.itemSchema !== 'string') {
-    const itemProps: Record<string, JsonObjectSchema> = {};
-    for (const [childKey, childField] of Object.entries(field.collection.itemSchema.fields)) {
-      itemProps[childKey] = authoringFieldToNode(childKey, childField);
-    }
-    return {
-      type: 'array',
-      ...(field.ui?.label ? { title: field.ui.label } : {}),
-      items: {
-        type: 'object',
-        properties: itemProps,
-      },
-      'x-welltaut': {
-        ...(field.ui
-          ? {
-              ui: {
-                ...(field.ui.label ? { label: field.ui.label } : {}),
-                ...(field.ui.hint ? { hint: field.ui.hint } : {}),
-                ...(field.ui.placeholder ? { placeholder: field.ui.placeholder } : {}),
-              },
-            }
-          : {}),
-      },
-    };
-  }
+function chargeViewModelNode(budget: { count: number }): boolean {
+  budget.count += 1;
+  return budget.count <= MAX_VIEW_MODEL_NODES;
+}
 
-  if (field.type === 'group' && field.fields) {
-    const groupProps: Record<string, JsonObjectSchema> = {};
-    for (const [childKey, childField] of Object.entries(field.fields)) {
-      groupProps[childKey] = authoringFieldToNode(childKey, childField);
-    }
-    return {
-      type: 'object',
-      ...(field.ui?.label ? { title: field.ui.label } : {}),
-      properties: groupProps,
-    };
-  }
-
-  const isDecimal = field.precision === PrecisionMode.Decimal;
-  const primaryType =
-    field.type === 'checkbox' ? 'boolean' : field.type === 'number' && !isDecimal ? 'number' : 'string';
-
-  const enumValues =
-    field.ui?.options && field.ui.options.length > 0 ? field.ui.options.map((opt) => opt.value) : undefined;
-
+function toUiViewMeta(
+  ui: unknown,
+): { readonly label?: string; readonly hint?: string; readonly placeholder?: string } | undefined {
+  if (!isRecord(ui)) return undefined;
   return {
-    type: primaryType,
-    ...(field.type === 'computed' ? { readOnly: true } : {}),
-    ...(enumValues ? { enum: enumValues } : {}),
-    'x-welltaut': {
-      ...(field.rule ? { rule: field.rule } : {}),
-      ...(isDecimal ? { precision: { mode: PrecisionMode.Decimal } } : {}),
-      ...(field.visibility ? { visibility: field.visibility } : {}),
-      ui: {
-        label: field.ui?.label ?? key,
-        ...(field.ui?.hint ? { hint: field.ui.hint } : {}),
-        ...(field.ui?.placeholder ? { placeholder: field.ui.placeholder } : {}),
-      },
-    },
+    ...(typeof ui.label === 'string' ? { label: ui.label } : {}),
+    ...(typeof ui.hint === 'string' ? { hint: ui.hint } : {}),
+    ...(typeof ui.placeholder === 'string' ? { placeholder: ui.placeholder } : {}),
   };
 }
 
-function flatFieldToNode(key: string, field: WtField): JsonObjectSchema {
-  if (field.collection?.itemSchema) {
-    const itemProps: Record<string, JsonObjectSchema> = {};
-    for (const [childKey, childField] of Object.entries(field.collection.itemSchema)) {
-      itemProps[childKey] = flatFieldToNode(childKey, childField);
+function authoringFieldToNode(
+  key: string,
+  field: AuthoringField,
+  visited: Set<object>,
+  budget: { count: number },
+): JsonObjectSchema {
+  if (!isRecord(field) || visited.has(field) || !chargeViewModelNode(budget)) {
+    return { type: 'string', 'x-welltaut': { ui: { label: key } } };
+  }
+  const typedField = field as AuthoringField;
+  const uiMeta = toUiViewMeta(typedField.ui);
+  visited.add(field);
+  try {
+    const collection = typedField.collection;
+    const itemSchema = isRecord(collection) ? collection.itemSchema : undefined;
+    if (isRecord(collection) && isRecord(itemSchema) && isRecord(itemSchema.fields)) {
+      const itemProps: Record<string, JsonObjectSchema> = {};
+      for (const [childKey, childField] of Object.entries(itemSchema.fields)) {
+        defineFieldProperty(
+          itemProps,
+          childKey,
+          authoringFieldToNode(childKey, childField as AuthoringField, visited, budget),
+        );
+      }
+      return {
+        type: 'array',
+        ...(uiMeta?.label ? { title: uiMeta.label } : {}),
+        items: {
+          type: 'object',
+          properties: itemProps,
+        },
+        'x-welltaut': {
+          ...(isRecord(typedField.visibility) ? { visibility: typedField.visibility } : {}),
+          ...(uiMeta ? { ui: uiMeta } : {}),
+        },
+      };
     }
-    return {
-      type: 'array',
-      title: key,
-      items: {
+
+    if (isRecord(typedField.fields)) {
+      const groupProps: Record<string, JsonObjectSchema> = {};
+      for (const [childKey, childField] of Object.entries(typedField.fields)) {
+        defineFieldProperty(groupProps, childKey, authoringFieldToNode(childKey, childField, visited, budget));
+      }
+      return {
         type: 'object',
-        properties: itemProps,
+        ...(uiMeta?.label ? { title: uiMeta.label } : {}),
+        properties: groupProps,
+        ...(isRecord(typedField.visibility) || uiMeta
+          ? {
+              'x-welltaut': {
+                ...(isRecord(typedField.visibility) ? { visibility: typedField.visibility } : {}),
+                ...(uiMeta ? { ui: uiMeta } : {}),
+              },
+            }
+          : {}),
+      };
+    }
+
+    const rule = typeof typedField.rule === 'string' && typedField.rule.trim().length > 0 ? typedField.rule : undefined;
+    const isDecimal = typedField.precision === PrecisionMode.Decimal;
+    const primaryType =
+      typedField.type === 'checkbox' ? 'boolean' : typedField.type === 'number' && !isDecimal ? 'number' : 'string';
+
+    const rawOptions = isRecord(typedField.ui) && Array.isArray(typedField.ui.options) ? typedField.ui.options : [];
+    const enumValues =
+      rawOptions.length > 0
+        ? rawOptions
+            .filter(
+              (opt): opt is { readonly value: string | number | boolean } =>
+                isRecord(opt) &&
+                Object.hasOwn(opt, 'value') &&
+                (typeof opt.value === 'string' ||
+                  typeof opt.value === 'boolean' ||
+                  (typeof opt.value === 'number' && Number.isFinite(opt.value))),
+            )
+            .map((opt) => opt.value)
+        : undefined;
+
+    return {
+      type: primaryType,
+      ...(typedField.type === 'computed' ? { readOnly: true } : {}),
+      ...(enumValues && enumValues.length > 0 ? { enum: enumValues } : {}),
+      'x-welltaut': {
+        ...(rule ? { rule } : {}),
+        ...(isDecimal ? { precision: { mode: PrecisionMode.Decimal } } : {}),
+        ...(isRecord(typedField.visibility) ? { visibility: typedField.visibility } : {}),
+        ui: {
+          label: isRecord(typedField.ui) && typeof typedField.ui.label === 'string' ? typedField.ui.label : key,
+          ...(isRecord(typedField.ui) && typeof typedField.ui.hint === 'string' ? { hint: typedField.ui.hint } : {}),
+          ...(isRecord(typedField.ui) && typeof typedField.ui.placeholder === 'string'
+            ? { placeholder: typedField.ui.placeholder }
+            : {}),
+        },
       },
     };
+  } finally {
+    visited.delete(field);
   }
+}
 
-  const isDecimal = field.precision === PrecisionMode.Decimal;
-  const primaryType =
-    typeof field.value === 'boolean' ? 'boolean' : typeof field.value === 'number' && !isDecimal ? 'number' : 'string';
+function flatFieldToNode(
+  key: string,
+  field: WtField,
+  visited: Set<object>,
+  budget: { count: number },
+): JsonObjectSchema {
+  if (!isRecord(field) || visited.has(field) || !chargeViewModelNode(budget)) {
+    return { type: 'string', 'x-welltaut': { ui: { label: key } } };
+  }
+  const typedField = field as WtField;
+  visited.add(field);
+  try {
+    const collection = typedField.collection;
+    if (isRecord(collection) && isRecord(collection.itemSchema)) {
+      const itemProps: Record<string, JsonObjectSchema> = {};
+      for (const [childKey, childField] of Object.entries(collection.itemSchema)) {
+        defineFieldProperty(itemProps, childKey, flatFieldToNode(childKey, childField as WtField, visited, budget));
+      }
+      return {
+        type: 'array',
+        title: key,
+        items: {
+          type: 'object',
+          properties: itemProps,
+        },
+      };
+    }
 
-  return {
-    type: primaryType,
-    ...(field.rule ? { readOnly: true } : {}),
-    'x-welltaut': {
-      ...(field.rule ? { rule: field.rule } : {}),
-      ...(isDecimal ? { precision: { mode: PrecisionMode.Decimal } } : {}),
-      ...(field.visibility ? { visibility: field.visibility } : {}),
-      ui: { label: key },
-    },
-  };
+    const rule = typeof typedField.rule === 'string' && typedField.rule.trim().length > 0 ? typedField.rule : undefined;
+    const isDecimal = typedField.precision === PrecisionMode.Decimal;
+    const primaryType =
+      typeof typedField.value === 'boolean'
+        ? 'boolean'
+        : typeof typedField.value === 'number' && !isDecimal
+          ? 'number'
+          : 'string';
+
+    return {
+      type: primaryType,
+      ...(rule ? { readOnly: true } : {}),
+      'x-welltaut': {
+        ...(rule ? { rule } : {}),
+        ...(isDecimal ? { precision: { mode: PrecisionMode.Decimal } } : {}),
+        ...(isRecord(typedField.visibility) ? { visibility: typedField.visibility } : {}),
+        ui: { label: key },
+      },
+    };
+  } finally {
+    visited.delete(field);
+  }
 }
 
 /**
@@ -198,14 +315,16 @@ function flatFieldToNode(key: string, field: WtField): JsonObjectSchema {
  */
 export function nativeSchemaToViewModel(schema: WtSchema | AuthoringSchema): JsonObjectSchema {
   const properties: Record<string, JsonObjectSchema> = {};
+  const visited = new Set<object>([schema]);
+  const budget = { count: 0 };
   if (isAuthoringSchema(schema)) {
     for (const [key, field] of Object.entries(schema.fields)) {
-      properties[key] = authoringFieldToNode(key, field);
+      defineFieldProperty(properties, key, authoringFieldToNode(key, field, visited, budget));
     }
   } else {
     for (const [key, field] of Object.entries(schema)) {
-      if (field.group) continue;
-      properties[key] = flatFieldToNode(key, field);
+      if (!isRecord(field) || field.group) continue;
+      defineFieldProperty(properties, key, flatFieldToNode(key, field, visited, budget));
     }
   }
   return {

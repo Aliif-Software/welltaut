@@ -2,7 +2,7 @@
 
 Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.2/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.2/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0-rc.2/apps/angular/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0-rc.3/apps/angular/invoice-demo)
 
 ## Install the release candidate
 
@@ -11,7 +11,7 @@ pnpm add @welltaut/angular@rc @welltaut/core@rc
 # peerDependencies: @angular/core @angular/common @angular/forms (^22.0.0), rxjs (^7.8.0)
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.2/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.2/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/changelog/0.2.0.md#upgrading-from-01).
 
 ## Entrypoints
 

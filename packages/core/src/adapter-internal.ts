@@ -11,10 +11,14 @@ declare const migrateBrand: unique symbol;
 declare const compileBrand: unique symbol;
 declare const restoreBrand: unique symbol;
 declare const attachBrand: unique symbol;
+declare const registryRollbackBrand: unique symbol;
 
 export const ATTACH_RESTORED_PLUGINS: typeof attachBrand = Symbol.for(
   'welltaut.adapter.attachPlugins.v1',
 ) as typeof attachBrand;
+export const CAPTURE_REGISTRY_ROLLBACK: typeof registryRollbackBrand = Symbol.for(
+  'welltaut.adapter.registryRollback.v1',
+) as typeof registryRollbackBrand;
 export const RESTORE_OWNED_STATE: typeof restoreBrand = Symbol.for(
   'welltaut.adapter.restore.v1',
 ) as typeof restoreBrand;

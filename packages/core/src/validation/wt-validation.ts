@@ -5,7 +5,7 @@ import type { WtEngine } from '../core/engine';
 import { type EngineInternalHost, getEngineInternalHost, safeLogError } from '../core/engine-internal';
 import { assertNotPreview } from '../core/errors';
 import type { ActionCommand, ChangeSet, WtSchema, EngineValue } from '../core/model';
-import { evalErrorsEqual, valuesEqual } from '../core/transaction';
+import { evalErrorsEqual, freezeEngineValue, valuesEqual } from '../core/transaction-values';
 import { DecimalError } from '../precision/big-decimal';
 import { canonicalDecimal } from '../precision/decimal-input';
 import { ValidationBatch } from './validation-batch';
@@ -39,7 +39,6 @@ import {
   type DraftReset,
   withIssue,
   draftResetPaths,
-  freezeEngineValue,
   freezeEvalError,
   mergeResults,
   validationResultEqual,
@@ -719,8 +718,10 @@ export class WtValidation {
     const draft = this.inputs.drafts.get(path);
     const syncResult =
       draft === undefined ? fieldResult : withIssue(fieldResult, ValidationRuleName.Draft, draft.message, draft.code);
-    const asyncResults = this.inputs.asyncValidationSource?.getResolvedResults() ?? [];
-    const asyncForPath = asyncResults.find((result) => result.path === path);
+    const resolved = this.inputs.asyncIndex?.resolved;
+    const asyncForPath = resolved
+      ? resolved.get(path)
+      : this.inputs.asyncValidationSource?.getResolvedResults().find((result) => result.path === path);
     if (!asyncForPath) return syncResult;
     return mergeResults(syncResult, asyncForPath);
   }

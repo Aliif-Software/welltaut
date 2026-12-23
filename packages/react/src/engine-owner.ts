@@ -10,12 +10,17 @@ import {
   WtValidation,
   ErrorCode,
 } from '@welltaut/core';
-import { attachRestoredPlugins, restoreOwnedState, type AdapterCompileOptions } from '@welltaut/core/adapter';
+import {
+  attachRestoredPlugins,
+  captureFunctionRegistryRollback,
+  restoreOwnedState,
+  type AdapterCompileOptions,
+} from '@welltaut/core/adapter';
 
 import {
   type UseWtEngineOptions,
   type OwnedCompileOptions,
-  serializeSchemaSignature,
+  observedSignature,
   haveEngineOptionsChanged,
   extractCompileOptions,
   haveSchemaRegistryChanged,
@@ -107,7 +112,6 @@ export class EngineOwner {
     readonly plugins: readonly WtPluginInput[];
   } | null = null;
   private lastSchema: WtSchema | AuthoringSchema | undefined;
-  private lastSchemaSignature: string | null = null;
   private lastObservedSchema: WtSchema | AuthoringSchema | undefined;
   private lastObservedSchemaSignature: string | null = null;
   private lastCompileOptions: OwnedCompileOptions | undefined;
@@ -151,8 +155,11 @@ export class EngineOwner {
     this.extensions.plugins.push(entry);
   }
 
-  private resolveEffectiveCompileOptions(nextPropOptions?: UseWtEngineOptions): OwnedCompileOptions | undefined {
-    if (this.lastSchema === undefined) {
+  private resolveEffectiveCompileOptions(
+    nextPropOptions?: UseWtEngineOptions,
+    propSchemaChanged = false,
+  ): OwnedCompileOptions | undefined {
+    if (this.lastSchema === undefined || propSchemaChanged) {
       return extractCompileOptions(nextPropOptions);
     }
     const schemaVersion =
@@ -215,6 +222,7 @@ export class EngineOwner {
 
   initializeOwnedEngine(schema?: WtSchema | AuthoringSchema, options?: UseWtEngineOptions): void {
     if (this.initialized) return;
+    const signature = observedSignature(schema);
     const { plugins, ...extensions } = compileExtensions(options);
     const committedCompileOptions = schema ? extractCompileOptions(options) : undefined;
     if (schema) {
@@ -226,11 +234,9 @@ export class EngineOwner {
     // A child can register more plugins before activation. Those are already live.
     this.pendingActivation = { phase: 'initial', plugins: plugins ?? [] };
     this.initialized = true;
-    const schemaSignature = serializeSchemaSignature(schema);
     this.lastSchema = schema;
-    this.lastSchemaSignature = schemaSignature;
     this.lastObservedSchema = schema;
-    this.lastObservedSchemaSignature = schemaSignature;
+    this.lastObservedSchemaSignature = signature;
     this.lastCompileOptions = committedCompileOptions;
     this.lastOptions = options;
   }
@@ -252,9 +258,8 @@ export class EngineOwner {
       );
     }
     const pendingFunctions = this.pendingInitialFunctions();
-    const rollback = pendingFunctions?.length
-      ? this.lastOptions?.engineOptions?.registry?.captureRegistrationRollback?.()
-      : undefined;
+    const rollback = pendingFunctions?.length ? captureFunctionRegistryRollback(this.engine) : undefined;
+    const previousFunctions = pendingFunctions?.length && rollback ? new Map(this.extensions.functions) : undefined;
     try {
       for (const fn of pendingFunctions ?? []) this.registerAndRecordFunction(this.engine, fn);
       attachRestoredPlugins(this.engine, plugins);
@@ -262,6 +267,9 @@ export class EngineOwner {
       delete this.pendingRegistry;
       this.pendingActivation = null;
     } catch (error) {
+      if (previousFunctions) {
+        this.extensions = { ...this.extensions, functions: previousFunctions };
+      }
       this.pendingRegistry?.rollback();
       rollback?.();
       throw error;
@@ -319,12 +327,8 @@ export class EngineOwner {
     let propSchemaChanged = false;
     let nextObservedSignature = this.lastObservedSchemaSignature;
     if (propSchemaRefChanged) {
-      nextObservedSignature = serializeSchemaSignature(initialSchema);
-      const sameObservedInlineSchema =
-        nextObservedSignature !== null &&
-        this.lastObservedSchemaSignature !== null &&
-        nextObservedSignature === this.lastObservedSchemaSignature;
-      propSchemaChanged = !sameObservedInlineSchema;
+      nextObservedSignature = observedSignature(initialSchema);
+      propSchemaChanged = nextObservedSignature !== this.lastObservedSchemaSignature;
     }
 
     const engineOptsChanged = haveEngineOptionsChanged(this.lastOptions?.engineOptions, options?.engineOptions);
@@ -365,7 +369,7 @@ export class EngineOwner {
       const { engine: nextEngine, validation: nextValidation } = nextPair;
 
       const stagedValidatorInputs = collectChangedPropValidators(this.lastOptions?.validators, options?.validators);
-      const effectiveCompileOpts = this.resolveEffectiveCompileOptions(options);
+      const effectiveCompileOpts = this.resolveEffectiveCompileOptions(options, propSchemaChanged);
       const registry = options?.engineOptions?.registry;
       // Core owns registration rollback when compiling a schema.
       const rollback =
@@ -404,7 +408,6 @@ export class EngineOwner {
       this.pendingActivation = null;
       this.schemaWriteSerial += 1;
       this.lastSchema = targetSchema;
-      this.lastSchemaSignature = propSchemaChanged ? nextObservedSignature : this.lastSchemaSignature;
       this.lastObservedSchema = initialSchema;
       this.lastObservedSchemaSignature = initialSchema !== undefined ? nextObservedSignature : null;
       this.lastCompileOptions = targetSchema ? effectiveCompileOpts : undefined;
@@ -421,7 +424,7 @@ export class EngineOwner {
     if (propSchemaChanged || (compileOptsChanged && targetSchema)) {
       const activeValidation = this.validation;
       if (targetSchema) {
-        const effectiveCompileOpts = this.resolveEffectiveCompileOptions(options);
+        const effectiveCompileOpts = this.resolveEffectiveCompileOptions(options, propSchemaChanged);
         const serial = this.schemaWriteSerial;
         this.compileAndRecordExtensions(activeValidation, targetSchema, effectiveCompileOpts, {
           validators: changedValidators,
@@ -429,7 +432,6 @@ export class EngineOwner {
         if (this.schemaWriteSerial === serial) {
           this.schemaWriteSerial += 1;
           this.lastSchema = targetSchema;
-          this.lastSchemaSignature = propSchemaChanged ? nextObservedSignature : this.lastSchemaSignature;
           this.lastCompileOptions = effectiveCompileOpts;
         }
         this.lastObservedSchema = initialSchema;
@@ -469,7 +471,6 @@ export class EngineOwner {
     if (this.schemaWriteSerial === serial) {
       this.schemaWriteSerial += 1;
       this.lastSchema = schema;
-      this.lastSchemaSignature = serializeSchemaSignature(schema);
       this.lastCompileOptions = normalizedCompileOpts;
     }
   }

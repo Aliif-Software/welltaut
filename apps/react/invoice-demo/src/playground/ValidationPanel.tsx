@@ -2,7 +2,6 @@ import {
   toStructuredData,
   type ActionCommand,
   type ValidationIssue,
-  type ValidationQuery,
   type WtEngine,
   type WtValidation,
 } from '@welltaut/core';
@@ -11,6 +10,7 @@ import { useState } from 'react';
 
 import { formatValidationIssueMessage } from '../../../../shared/issue-focus';
 import { SchemaFormat } from '../../../../shared/playground/constants';
+import type { PlaygroundScope } from '../../../../shared/playground/schema-utils';
 import { PreviewPanel } from './PreviewPanel';
 import { SelectMenu } from './SelectMenu';
 
@@ -22,7 +22,7 @@ export interface ValidationPanelProps {
   readonly compiledSchema: CompiledJsonSchema | null;
   readonly dataForCheck: unknown;
   readonly fieldPaths: readonly string[];
-  readonly objectScopes: readonly string[];
+  readonly objectScopes: readonly PlaygroundScope[];
   readonly stagedCommands: readonly ActionCommand[];
   readonly onChangeStagedCommands: (next: readonly ActionCommand[]) => void;
   readonly sampleCommands?: readonly ActionCommand[];
@@ -54,7 +54,9 @@ export function ValidationPanel({
   onFocusIssue,
   onCommitted,
 }: ValidationPanelProps) {
-  const [selectedScope, setSelectedScope] = useState('all');
+  const [selectedScope, setSelectedScope] = useState('');
+  const scope = objectScopes.find(({ path }) => path === selectedScope);
+  if (selectedScope && !scope) setSelectedScope('');
 
   let jsonCheckIssues: readonly JsonSchemaIssue[] = [];
   let jsonCheckError: string | null = null;
@@ -70,21 +72,9 @@ export function ValidationPanel({
   let validationIssues: ReturnType<WtValidation['getValidationStatus']>['issues'] = [];
   let validationReady = false;
   if (compiled) {
-    const query: ValidationQuery =
-      selectedScope === 'all'
-        ? {}
-        : {
-            scopes: [{ kind: 'object', path: selectedScope }],
-          };
-    try {
-      const status = validation.getValidationStatus(query);
-      validationIssues = status.issues;
-      validationReady = status.ready;
-    } catch {
-      const fallback = validation.getValidationStatus({});
-      validationIssues = fallback.issues;
-      validationReady = fallback.ready;
-    }
+    const status = validation.getValidationStatus(scope ? { scopes: [scope] } : {});
+    validationIssues = status.issues;
+    validationReady = status.ready;
   }
 
   return (
@@ -184,8 +174,8 @@ export function ValidationPanel({
                 ariaLabel="Validation scope"
                 value={selectedScope}
                 options={[
-                  { value: 'all', label: 'all (whole form)' },
-                  ...objectScopes.map((scope) => ({ value: scope, label: scope })),
+                  { value: '', label: 'all (whole form)' },
+                  ...objectScopes.map(({ path }) => ({ value: path, label: path })),
                 ]}
                 onChange={setSelectedScope}
                 mono

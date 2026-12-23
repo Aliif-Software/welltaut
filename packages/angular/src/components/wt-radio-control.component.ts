@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 
 import { WtFocusTargetDirective } from '../directives/wt-focus-target.directive';
-import { encodeOptionDomValue } from '../services/wt-form-model';
+import { encodeOptionDomValue, encodeOptionDomValueWithMode, hasOptionValueCollision } from '../services/wt-form-model';
 import { WtControlBase } from './wt-control-base';
 
 /** Strongly typed control component for radio button groups (`FieldTree<string, string>`). */
@@ -23,12 +23,12 @@ import { WtControlBase } from './wt-control-base';
         [attr.aria-invalid]="hasError() ? 'true' : null"
         [attr.aria-describedby]="describedBy()"
       >
-        @for (opt of resolvedOptions(); track encodeOptionValue(opt.value)) {
+        @for (opt of optionEntries(); track $index + ':' + opt.encoded) {
           <label class="wt-radio-option">
             <input
               type="radio"
               [formField]="cf"
-              [value]="encodeOptionValue(opt.value)"
+              [value]="opt.encoded"
               [wtFocusTarget]="$index === 0 ? fieldName() : null"
               class="wt-radio-input"
             />
@@ -51,6 +51,15 @@ export class WtRadioControlComponent extends WtControlBase {
       label: this.resolveOptionLabel(opt.value, opt.label),
     })),
   );
+
+  readonly optionEntries = computed(() => {
+    const options = this.field().ui?.options ?? [];
+    const useTyped = hasOptionValueCollision(options);
+    return this.resolvedOptions().map((opt) => ({
+      ...opt,
+      encoded: encodeOptionDomValueWithMode(opt.value, useTyped),
+    }));
+  });
 
   encodeOptionValue(value: string | number | boolean): string {
     return encodeOptionDomValue(value, this.field().ui?.options);

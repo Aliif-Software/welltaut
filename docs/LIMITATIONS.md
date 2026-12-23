@@ -1,12 +1,19 @@
 # Known Limitations
 
-These limits cover `0.3.0-rc.2` and the stable `0.2.0` line where noted.
+These limits cover `0.3.0-rc.3` and the stable `0.2.0` line where noted.
 See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
 the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
 
 ## Schema keys and validation expressions
 
+- The root schema counts as one level. Nested authoring groups and collection schemas
+  can reach `EngineLimit.MaxSchemaDepth` (256). Core reports excessive nesting as
+  invalid metadata. This limit applies to declarations, independently of array values.
+  `SchemaTransform` allows 65,536 expanded authoring nodes, including groups.
+  Core compilation and migration allow 100,000 expanded field declarations.
+  Each use of a shared collection template counts toward that limit. Migration
+  reports cycles and limit violations as `ErrorCode.MigrationError`.
 - Flat schemas and metadata patches can address `orders[2].items[0].price`. Each row
   index must be a nonnegative safe integer without leading zeros. A key must end in a
   field name. Empty path segments, literal brackets, `items[0]` and `items[*].price`
@@ -274,6 +281,10 @@ or HTTP request budget is implied.
 
 ## React Adapter (`@welltaut/react`)
 
+- Inline schema comparisons allow 100,000 open objects or arrays. If a `toJSON`
+  hook fails or the path is deeper, React retries with the underlying data up to
+  200,000 levels. Each pass allows 100,000 dynamically generated children.
+  If both passes fail, the adapter reports invalid metadata to protect live edits.
 - Initial plugins run at the first visible layout commit. Use plugin factories when
   restoring an Activity or replacing an engine. Start with a fresh API reference
   after replacement when compiling a schema or registering extensions.

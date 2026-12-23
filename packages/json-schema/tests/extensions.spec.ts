@@ -23,6 +23,28 @@ const mode = PrecisionMode.Decimal;
 const replace = { mode: 'replace' } as const;
 
 describe('closed WellTaut extension', () => {
+  it('promotes Standard visibility and validation through a Decimal dependency', () => {
+    const rule = 'price >= DECIMAL("100")';
+    const { coreSchema } = compile(
+      record({
+        price: extended({ precision: { mode } }),
+        note: extended({ visibility: { rule, onHide: HiddenValueBehavior.Preserve } }),
+        label: extended({ validations: [{ rule, message: 'Below minimum' }] }),
+      }),
+    );
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile(coreSchema);
+    for (const price of ['99', '100']) {
+      importStructuredData(engine, { price, note: 'n', label: 'l' }, replace);
+      expect(engine.getVisibilityError('note')).toBeUndefined();
+      expect(engine.isFieldVisible('note')).toBe(price === '100');
+      expect(validation.validateField('label').valid).toBe(price === '100');
+    }
+    validation.destroy();
+    engine.destroy();
+  });
+
   it('is inert when empty and rejects other extension syntax', () => {
     expect(compile(field(extended({}))).coreSchema.x).toEqual({
       precision: PrecisionMode.Standard,
@@ -61,6 +83,22 @@ describe('closed WellTaut extension', () => {
       'conflict',
       FieldMetadataKey.Precision,
       at + '/precision',
+    );
+  });
+
+  it('retains the enclosing reference trace for a required calculated property', () => {
+    rejects(
+      {
+        ...field(ref('Order')),
+        $defs: {
+          Order: record({ total: ref('Total') }, ['total']),
+          Total: extended({ rule: '1' }, 'number'),
+        },
+      },
+      'conflict',
+      FieldMetadataKey.Rule,
+      '/$defs/Total/x-welltaut/rule',
+      ['/properties/x/$ref', '/$defs/Order/properties/total/$ref'],
     );
   });
 
@@ -548,6 +586,46 @@ describe('closed WellTaut extension', () => {
       'schema',
       'x-welltaut',
       x + '/default/x-welltaut',
+    );
+
+    // Property or definition literally named "default" is still a schema, not annotation data.
+    rejects(
+      record({
+        default: extended({ bad: true }),
+      }),
+      'extension',
+      'bad',
+      '/properties/default/x-welltaut/bad',
+    );
+    rejects(
+      {
+        ...record({ x: ref('default') }),
+        $defs: { default: extended({ bad: true }) },
+      },
+      'extension',
+      'bad',
+      '/$defs/default/x-welltaut/bad',
+      ['/properties/x/$ref'],
+    );
+
+    // const, enum, and examples hold JSON data even when containing 'x-welltaut'.
+    rejects(
+      record({ x: { type: 'string', const: { 'x-welltaut': () => true } } }),
+      'schema',
+      'x-welltaut',
+      x + '/const/x-welltaut',
+    );
+    rejects(
+      record({ x: { type: 'string', enum: [{ 'x-welltaut': () => true }] } }),
+      'schema',
+      'x-welltaut',
+      x + '/enum/0/x-welltaut',
+    );
+    rejects(
+      record({ x: { type: 'string', examples: [{ 'x-welltaut': () => true }] } }),
+      'schema',
+      'x-welltaut',
+      x + '/examples/0/x-welltaut',
     );
   });
 });

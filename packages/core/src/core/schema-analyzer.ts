@@ -1,4 +1,11 @@
-import { AstNodeType, ErrorCode, FieldMetadataKey, SchemaLintCode, ValidationRuleName } from '../constants';
+import {
+  AstNodeType,
+  EngineLimit,
+  ErrorCode,
+  FieldMetadataKey,
+  SchemaLintCode,
+  ValidationRuleName,
+} from '../constants';
 import { DependencyGraph, extractDependencies, visitCalls } from '../graph/dependency-graph';
 import type { ASTNode } from '../parser/ast';
 import type { Parser } from '../parser/parser';
@@ -240,9 +247,22 @@ export function collectFields(
 ): Map<string, AnalyzedField> {
   const fields = new Map<string, AnalyzedField>();
   const ancestors = new Set<WtSchema>();
+  const maxCollectedFields = EngineLimit.MaxSchemaFields;
+  let collected = 0;
   const visit = (current: WtSchema, prefix: string): void => {
     ancestors.add(current);
     for (const [key, field] of Object.entries(current)) {
+      collected += 1;
+      if (collected > maxCollectedFields) {
+        report({
+          path: prefix + key,
+          code: SchemaLintCode.InvalidCollectionField,
+          error: ErrorCode.CompileInvalidMetadata,
+          message: `Schema expansion exceeded maximum field count (${maxCollectedFields})`,
+        });
+        ancestors.delete(current);
+        return;
+      }
       const path = prefix + key;
       if (isPlainRecord(field) === false) {
         report({
@@ -276,6 +296,13 @@ export function collectFields(
             error: ErrorCode.CompileInvalidMetadata,
             path,
             message: `Circular collection schema reference at "${path}"`,
+          });
+        } else if (ancestors.size >= EngineLimit.MaxSchemaDepth) {
+          report({
+            code: SchemaLintCode.InvalidCollectionField,
+            error: ErrorCode.CompileInvalidMetadata,
+            path,
+            message: 'Collection schema exceeds maximum nesting depth.',
           });
         } else {
           visit(items, `${path}[*].`);

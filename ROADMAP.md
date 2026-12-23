@@ -1,10 +1,10 @@
 # Roadmap
 
-## WellTaut `0.3.0-rc.2`
+## WellTaut `0.3.0-rc.3`
 
-The [second release candidate](./docs/changelog/0.3.0-rc.2.md) bounds repeated
-work on shared arrays across decimal shape resolution, `CONTAINS`, React field
-reads, and React inline schema signatures. CI checks
+The [third release candidate](./docs/changelog/0.3.0-rc.3.md) closes
+deep-review findings across Core, validation, JSON Schema, React, Angular,
+focus management, the playground, and the edge API. CI checks
 [24 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
 from the packed packages, including full forms and structured data.
 

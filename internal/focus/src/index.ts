@@ -1,6 +1,9 @@
 import type { WtEngine } from '@welltaut/core';
 import { lookupAdapterField, subscribeAdapter, type AdapterRowAncestor } from '@welltaut/core/adapter';
 
+export { canClearNumericEdit, hasDecimalSyntax, parseNumericEdit } from './numeric-edit';
+export { serializeOptionArray } from './option-key';
+
 type FocusRequestResult = 'focused' | 'pending' | 'unavailable';
 
 interface FocusIdentity {
@@ -121,6 +124,7 @@ export class FocusSession {
   private programmaticFocus = false;
   private unsubAdapter: (() => void) | null = null;
   private unsubCompile: (() => void) | null = null;
+  private onCompile: (() => void) | undefined = undefined;
   private listeningDoc: Document | null = null;
 
   private readonly onUserIntent = (): void => {
@@ -138,6 +142,8 @@ export class FocusSession {
     if (this.engine && engine) {
       this.ownerGeneration += 1;
       this.cancelFocusRequest();
+      const onCompile = this.onCompile;
+      const wasAttached = this.attached;
       this.detachEngineListeners();
       for (const [path, target] of this.targets) {
         if (target.element.isConnected === false) {
@@ -147,17 +153,23 @@ export class FocusSession {
         target.engine = engine;
         target.ownerGeneration = this.ownerGeneration;
       }
-      for (const entries of this.mountedFields.values()) {
+      for (const [path, entries] of this.mountedFields) {
         for (const entry of entries) {
           entry.engine = engine;
           entry.ownerGeneration = this.ownerGeneration;
         }
+        if (entries.size === 0) this.mountedFields.delete(path);
       }
+      this.engine = engine;
+      if (wasAttached) this.connect(engine, onCompile);
+      return;
+    }
+    if (engine) {
+      this.adoptRegistrations(engine);
       this.connect(engine);
       return;
     }
     this.clearOwner();
-    if (engine) this.connect(engine);
   }
 
   /** React refs can mount before the first effect and survive a detach/reattach of the same owner. */
@@ -175,7 +187,9 @@ export class FocusSession {
 
   private adoptRegistrations(engine: WtEngine): void {
     for (const [path, target] of this.targets) {
-      if (target.engine !== undefined && target.engine !== engine) this.targets.delete(path);
+      if ((target.engine !== undefined && target.engine !== engine) || target.element.isConnected === false) {
+        this.targets.delete(path);
+      }
     }
     for (const [path, entries] of this.mountedFields) {
       for (const entry of entries) {
@@ -188,6 +202,7 @@ export class FocusSession {
   private connect(engine: WtEngine, onCompile?: () => void): void {
     this.engine = engine;
     this.attached = true;
+    this.onCompile = onCompile;
     this.unsubAdapter = subscribeAdapter(engine, () => {
       if (this.engine === engine && this.attached) this.revalidatePending();
     });
@@ -202,6 +217,7 @@ export class FocusSession {
   detach(engine: WtEngine): void {
     if (this.engine !== engine) return;
     this.attached = false;
+    this.onCompile = undefined;
     this.cancelFocusRequest();
     this.detachEngineListeners();
   }
@@ -213,6 +229,7 @@ export class FocusSession {
 
   private clearOwner(): void {
     this.attached = false;
+    this.onCompile = undefined;
     this.ownerGeneration += 1;
     this.cancelFocusRequest();
     this.detachEngineListeners();

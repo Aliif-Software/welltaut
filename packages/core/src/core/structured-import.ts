@@ -190,7 +190,7 @@ export class StructuredImport {
       } else if (replace && data && this.options.applyDefaults && field.value !== undefined) {
         // An array default can legitimately be shared by every row template.
         const local = Array.isArray(field.value) ? new WeakSet<object>() : undefined;
-        const payload = this.input(field, at, this.json.copy(field.value, at, name, undefined, local, true));
+        const payload = this.input(field, at, this.json.copy(field.value, at, undefined, undefined, local, true));
         this.steps.push({ type: CommandType.SetValue, path, payload });
       } else {
         // A derived write before a later presence step would otherwise

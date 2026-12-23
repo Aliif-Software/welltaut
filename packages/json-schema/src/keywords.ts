@@ -193,7 +193,7 @@ function conflicts(node: Node) {
   interactions({ node, site }, false);
   for (const key of node.required ?? []) {
     const entry = node.properties.get(key);
-    if (entry) interactions(use(entry), true);
+    if (entry) interactions(use(entry, site), true);
   }
 }
 

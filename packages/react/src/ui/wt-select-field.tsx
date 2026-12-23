@@ -78,14 +78,14 @@ export function WtSelectField({
         {...otherRest}
         style={mergedStyle}
       >
-        {(options ?? []).map((option) => (
-          <option
-            key={`${typeof option.value}:${String(option.value)}`}
-            value={encodeOptionValue(option.value, useTypedEncoding)}
-          >
-            {option.label}
-          </option>
-        ))}
+        {(options ?? []).map((option, index) => {
+          const encoded = encodeOptionValue(option.value, useTypedEncoding);
+          return (
+            <option key={`${index}:${encoded}`} value={encoded}>
+              {option.label}
+            </option>
+          );
+        })}
       </select>
       {hasError && error ? (
         <FieldError id={errorId} message={error} />

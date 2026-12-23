@@ -42,7 +42,6 @@ export class WtNumberControlComponent extends WtControlBase {
     {
       integer: this.integer,
       normalize: (raw) => this.textResolver?.numericInput?.(raw, this.fieldName(), this.field()) ?? raw,
-      commit: (value) => this.formService.setFieldValue(this.fieldName(), value),
     },
   );
 

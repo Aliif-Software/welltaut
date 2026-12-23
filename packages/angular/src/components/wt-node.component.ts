@@ -67,11 +67,9 @@ export interface WtChildNodeEntry {
                 @for (row of rows; track row.key; let idx = $index) {
                   <div>
                     @for (key of itemFieldKeys(); track key) {
-                      <wt-node
-                        [path]="resolveFieldPath(row.key, key)"
-                        [field]="getItemField(key)"
-                        [level]="level() + 1"
-                      />
+                      @if (resolveFieldPath(row.key, key); as itemPath) {
+                        <wt-node [path]="itemPath" [field]="getItemField(key)" [level]="level() + 1" />
+                      }
                     }
                     <button
                       type="button"
@@ -138,7 +136,7 @@ export class WtNodeComponent {
 
   getItemField(key: string): NgWtField | undefined {
     const schema = this.resolveItemSchema();
-    return schema?.fields[key];
+    return schema?.fields && Object.hasOwn(schema.fields, key) ? schema.fields[key] : undefined;
   }
 
   private resolveItemSchema() {

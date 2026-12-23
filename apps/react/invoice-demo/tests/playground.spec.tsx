@@ -17,15 +17,22 @@ import { createInvoiceSchema } from '../../../shared/invoice-schema';
 import { focusIssueTarget } from '../../../shared/issue-focus';
 import { compileAnySchema } from '../../../shared/playground/compile';
 import {
+  PLAYGROUND_VERSION_LABEL,
   PresetId,
   SHARE_MAX_COMPRESSED_BYTES,
+  SHARE_MAX_DECOMPRESSED_BYTES,
   SHARE_PAYLOAD_VERSION,
   SchemaFormat,
   ShareMode,
 } from '../../../shared/playground/constants';
 import { createDeterministicEngineConfig } from '../../../shared/playground/determinism';
 import { getPresetById, getPresetsByFormat, PLAYGROUND_PRESETS } from '../../../shared/playground/presets';
-import { decodeShareHash, encodeSharePayload } from '../../../shared/playground/share';
+import {
+  collectObjectScopes,
+  collectSchemaFieldPaths,
+  nativeSchemaToViewModel,
+} from '../../../shared/playground/schema-utils';
+import { decodeShareHash, encodeSharePayload, parseUploadedPayload } from '../../../shared/playground/share';
 import { PlaygroundWorkspace } from '../src/playground/PlaygroundWorkspace';
 
 afterEach(() => {
@@ -423,6 +430,39 @@ describe('PlaygroundWorkspace integration', () => {
     expect(screen.getByTestId('share-status-banner').textContent).toContain('Invalid share link');
   });
 
+  it('restricts validation to collection rows and forgets scopes missing from the next preset', () => {
+    render(<PlaygroundWorkspace />);
+    const discount = document.querySelector('input[data-wt-path="discount"]');
+    if (!discount) throw new Error('Missing discount');
+    fireEvent.change(discount, { target: { value: '-' } });
+    fireEvent.click(screen.getByTestId('output-tab-validation'));
+    const panel = screen.getByTestId('wt-validation-panel');
+    expect(panel.textContent).toContain('discount');
+    fireEvent.click(screen.getByLabelText('Validation scope'));
+    fireEvent.click(screen.getByRole('button', { name: 'items' }));
+    expect(panel.textContent).not.toContain('discount');
+    expect(panel.textContent).toContain('All runtime validation rules pass');
+    for (const name of ['Conditional Visibility', 'Exact Decimal Invoice']) {
+      fireEvent.click(screen.getByTestId('preset-selector'));
+      fireEvent.click(screen.getByRole('button', { name }));
+    }
+    expect(screen.getByLabelText('Validation scope').textContent).toContain('whole form');
+  });
+
+  it('distinguishes object and collection scopes in native schemas', () => {
+    const view = nativeSchemaToViewModel({
+      version: '1',
+      fields: {
+        group: { type: 'object', fields: { x: { type: 'text' } } },
+        items: { type: 'collection', collection: { itemSchema: { version: '1', fields: { y: { type: 'text' } } } } },
+      },
+    });
+    expect(collectObjectScopes(view)).toEqual([
+      { path: 'group', kind: 'object' },
+      { path: 'items', kind: 'collection' },
+    ]);
+  });
+
   it('defers focus across tab changes through the real requestFocus contract and skips unavailable causes', async () => {
     render(<PlaygroundWorkspace />);
 
@@ -512,5 +552,191 @@ describe('PlaygroundWorkspace integration', () => {
     freshEl.remove();
     controller.dispose();
     engine.destroy();
+  });
+
+  it('hardens share encoding/decoding against __proto__, deep nesting, literal $t arrays, cyclic data, and byte limits', async () => {
+    expect(PLAYGROUND_VERSION_LABEL).not.toContain('undefined');
+
+    const literalTable = ['$t', ['a'], [[1]]];
+    const protoRow = JSON.parse('{"__proto__":{"polluted":true},"v":1}') as Record<string, unknown>;
+    const protoRowTwo = JSON.parse('{"__proto__":{"polluted":false},"v":2}') as Record<string, unknown>;
+    const encoded = await encodeSharePayload({
+      v: SHARE_PAYLOAD_VERSION,
+      mode: ShareMode.Inputs,
+      preset: PresetId.NativeInvoice,
+      data: { raw: literalTable, rows: [protoRow, protoRowTwo] },
+    });
+    expect(encoded.ok).toBe(true);
+    if (!encoded.ok) return;
+
+    const decoded = await decodeShareHash(encoded.hash);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(decoded.payload.schemaFormat).toBe(SchemaFormat.WellTaut);
+    if (decoded.payload.mode === ShareMode.Inputs) {
+      expect(decoded.payload.data.raw).toEqual(literalTable);
+      const rows = decoded.payload.data.rows as Record<string, unknown>[];
+      expect(Object.hasOwn(rows[0] ?? {}, '__proto__')).toBe(true);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    }
+
+    const encodeRaw = (payload: unknown) =>
+      `#pg=u.${btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+    let deep: unknown = 1;
+    for (let i = 0; i < 100; i += 1) deep = [deep];
+    const deepDecoded = await decodeShareHash(
+      encodeRaw({
+        v: SHARE_PAYLOAD_VERSION,
+        mode: ShareMode.Inputs,
+        preset: PresetId.BlankStarter,
+        data: { deep },
+      }),
+    );
+    expect(deepDecoded.ok).toBe(false);
+
+    const mismatchedRow = await decodeShareHash(
+      encodeRaw({
+        v: SHARE_PAYLOAD_VERSION,
+        mode: ShareMode.Inputs,
+        preset: PresetId.BlankStarter,
+        data: { rows: ['$t', ['a', 'b'], [[1]]] },
+      }),
+    );
+    expect(mismatchedRow.ok).toBe(false);
+
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    const cyclicEncoded = await encodeSharePayload({
+      v: SHARE_PAYLOAD_VERSION,
+      mode: ShareMode.Inputs,
+      preset: PresetId.BlankStarter,
+      data: cyclic,
+    });
+    expect(cyclicEncoded.ok).toBe(false);
+
+    const multiByte = '😀'.repeat(Math.ceil(SHARE_MAX_DECOMPRESSED_BYTES / 4) + 1);
+    expect(multiByte.length).toBeLessThan(SHARE_MAX_DECOMPRESSED_BYTES);
+    expect(parseUploadedPayload(JSON.stringify({ s: multiByte })).ok).toBe(false);
+
+    const malformedNative = compileAnySchema(
+      { version: '3.0', fields: { items: { type: 'collection', collection: null } } } as never,
+      SchemaFormat.WellTaut,
+    );
+    expect(malformedNative.ok).toBe(false);
+
+    const bigStr = 'x'.repeat(100_000);
+    let sharedBig: unknown = [bigStr];
+    for (let i = 0; i < 15; i += 1) sharedBig = [sharedBig, sharedBig];
+    expect(
+      (
+        await encodeSharePayload({
+          v: SHARE_PAYLOAD_VERSION,
+          mode: ShareMode.Inputs,
+          preset: PresetId.BlankStarter,
+          data: { sharedBig },
+        })
+      ).ok,
+    ).toBe(false);
+
+    const sparse: unknown[] = [];
+    sparse.length = 200_000;
+    sparse[0] = 1;
+    expect(
+      (
+        await encodeSharePayload({
+          v: SHARE_PAYLOAD_VERSION,
+          mode: ShareMode.Inputs,
+          preset: PresetId.BlankStarter,
+          data: { sparse },
+        })
+      ).ok,
+    ).toBe(false);
+
+    const sharedLeaf = [[1]];
+    let deepBranch: unknown = sharedLeaf;
+    for (let i = 0; i < 63; i += 1) deepBranch = [deepBranch];
+    expect(
+      (
+        await encodeSharePayload({
+          v: SHARE_PAYLOAD_VERSION,
+          mode: ShareMode.Inputs,
+          preset: PresetId.BlankStarter,
+          data: { a: sharedLeaf, b: deepBranch },
+        })
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      (
+        await encodeSharePayload({
+          v: SHARE_PAYLOAD_VERSION,
+          mode: ShareMode.Inputs,
+          preset: PresetId.BlankStarter,
+          data: { d: new Date('2026-01-15T00:00:00Z') },
+        })
+      ).ok,
+    ).toBe(true);
+    const emptyCols = await decodeShareHash(
+      encodeRaw({
+        v: SHARE_PAYLOAD_VERSION,
+        mode: ShareMode.Inputs,
+        preset: PresetId.BlankStarter,
+        data: { r: ['$t', [], [[], []]] },
+      }),
+    );
+    expect(emptyCols.ok).toBe(false);
+    const dupCols = await decodeShareHash(
+      encodeRaw({
+        v: SHARE_PAYLOAD_VERSION,
+        mode: ShareMode.Inputs,
+        preset: PresetId.BlankStarter,
+        data: { r: ['$t', ['a', 'a'], [[1, 2]]] },
+      }),
+    );
+    expect(dupCols.ok).toBe(false);
+    const badFormat = await decodeShareHash(
+      encodeRaw({
+        v: SHARE_PAYLOAD_VERSION,
+        mode: ShareMode.Inputs,
+        preset: PresetId.BlankStarter,
+        schemaFormat: 'yaml',
+        data: {},
+      }),
+    );
+    expect(badFormat.ok).toBe(false);
+
+    const vmNullOpt = nativeSchemaToViewModel({
+      version: '3.0',
+      fields: {
+        s: {
+          type: 'select',
+          ui: {
+            options: [
+              null,
+              'bad',
+              Object.create({ value: 'inherited' }),
+              { value: {} },
+              { value: NaN },
+              { label: 'OK', value: 'ok' },
+            ],
+          },
+        },
+        g: { type: 'object', fields: { inner: { type: 'text' } } },
+      },
+    } as never);
+    expect(vmNullOpt.properties?.s?.enum).toEqual(['ok']);
+    expect(vmNullOpt.properties?.g?.type).toBe('object');
+
+    for (const rule of ['  ', 1, {}]) {
+      const model = nativeSchemaToViewModel({ a: { rule } } as never);
+      expect(model.properties?.a?.readOnly).toBeUndefined();
+      expect(model.properties?.a?.['x-welltaut']?.rule).toBeUndefined();
+    }
+    const flatProto = nativeSchemaToViewModel(JSON.parse('{"__proto__":{"value":1}}') as never);
+    expect(Object.hasOwn(flatProto.properties ?? {}, '__proto__')).toBe(true);
+    expect(collectObjectScopes({ properties: { a: null } } as never)).toEqual([]);
+    const cyclicView: Record<string, unknown> = { type: 'object' };
+    cyclicView.properties = { self: cyclicView };
+    expect(collectSchemaFieldPaths(cyclicView as never)).toEqual([]);
   });
 });

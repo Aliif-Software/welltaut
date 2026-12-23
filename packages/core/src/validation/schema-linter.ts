@@ -1,6 +1,6 @@
 import { AstNodeType, SchemaLintCode } from '../constants';
 import { isBuiltinEvaluator } from '../core/builtins';
-import { resolveFieldPrecision } from '../core/engine-precision';
+import { callsDecimal, resolveFieldPrecision } from '../core/engine-precision';
 import { isValidEngineValue } from '../core/field-guards';
 import { FunctionName, PrecisionMode, type WtField, type WtSchema, type IFunctionRegistryView } from '../core/model';
 import { ROW_WILDCARD, normalizeToWildcard, wildcardMatcher } from '../core/path';
@@ -10,7 +10,8 @@ import { extractCalledFunctions } from '../graph/dependency-graph';
 import type { ASTNode } from '../parser/ast';
 import { Parser } from '../parser/parser';
 import type { DecimalOptions } from '../precision/big-decimal';
-import { parseNormalizedDecimal } from '../precision/decimal-lexeme';
+import { isDecimalInput } from '../precision/decimal-input';
+import { parseNormalizedDecimal, validateDecimalOptions } from '../precision/decimal-lexeme';
 
 export type SchemaLintSeverity = 'error' | 'warning' | 'info';
 
@@ -44,7 +45,7 @@ interface PrecisionField {
   readonly field: WtField;
   readonly rule?: ASTNode;
   readonly dependencies?: readonly string[];
-  readonly extraExpressions?: readonly LintExpression[];
+  readonly extraExpressions: readonly LintExpression[];
 }
 
 /**
@@ -53,6 +54,7 @@ interface PrecisionField {
  * false`.
  */
 export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintResult {
+  const decimalOptions = options?.decimal !== undefined ? validateDecimalOptions(options.decimal) : undefined;
   const issues: SchemaLintIssue[] = [];
   const parser = new Parser();
   const registry: IFunctionRegistryView = options?.registry ?? FunctionRegistry.createWithBuiltins();
@@ -66,14 +68,6 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
   );
   const referenced = new Set<string>();
   const precisionFields = new Map<string, PrecisionField>();
-  const isDecimalInputField = (field: WtField): boolean =>
-    field.rule === undefined &&
-    field.collection === undefined &&
-    field.group !== true &&
-    (field.precision === PrecisionMode.Decimal ||
-      (field.precision === undefined &&
-        field.numericInput === true &&
-        options?.defaultPrecision === PrecisionMode.Decimal));
   for (const [path, { field, rule, visibility, validations }] of fields) {
     if (field.value !== undefined && field.rule !== undefined && !field.collection && field.group !== true) {
       issues.push({
@@ -82,7 +76,11 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
         path,
         message: `Field "${path}" defines both "value" and "rule". The rule overwrites the value at compile time.`,
       });
-    } else if (isDecimalInputField(field) && field.value !== undefined && isValidEngineValue(field.value)) {
+    } else if (
+      isDecimalInput(field, options?.defaultPrecision) &&
+      field.value !== undefined &&
+      isValidEngineValue(field.value)
+    ) {
       if (field.value !== null) {
         const message =
           typeof field.value !== 'string'
@@ -90,9 +88,9 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
             : (() => {
                 const parsed = parseNormalizedDecimal(
                   field.value,
-                  options?.decimal?.maxInputDigits,
-                  options?.decimal?.maxScale,
-                  options?.decimal?.maxExponent,
+                  decimalOptions?.maxInputDigits,
+                  decimalOptions?.maxScale,
+                  decimalOptions?.maxExponent,
                 );
                 if (parsed === 'syntax') return 'Expected a decimal string';
                 if (parsed === 'overflow') return 'Decimal value exceeds configured precision or scale limits';
@@ -104,24 +102,9 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
       }
     }
     const extraExpressions: LintExpression[] = [];
-    if (visibility) {
-      extraExpressions.push({ node: visibility.node, dependencies: visibility.dependencies, label: 'Visibility rule' });
-    }
-    validations?.forEach((validation, index) => {
-      if (validation === undefined) return;
-      extraExpressions.push({
-        node: validation.node,
-        dependencies: validation.dependencies,
-        label: `Validation rule #${index + 1}`,
-      });
-    });
-    precisionFields.set(path, {
-      field,
-      ...(rule ? { rule: rule.node, dependencies: rule.dependencies } : {}),
-      ...(extraExpressions.length > 0 ? { extraExpressions } : {}),
-    });
-    const inspect = (expression: typeof rule, label: string): void => {
+    const inspect = (expression: typeof rule, label: string, extra = false): void => {
       if (expression === undefined) return;
+      if (extra) extraExpressions.push({ node: expression.node, dependencies: expression.dependencies, label });
       lintImpureCalls(expression.node, path, label, registry, issues);
       for (const dep of expression.dependencies) {
         referenced.add(dep);
@@ -129,22 +112,30 @@ export function lintSchema(schema: WtSchema, options?: SchemaLintOptions): Schem
       }
     };
     inspect(rule, 'Rule');
-    inspect(visibility, 'Visibility rule');
-    validations?.forEach((validation, index) => inspect(validation, `Validation rule #${index + 1}`));
+    inspect(visibility, 'Visibility rule', true);
+    validations?.forEach((validation, index) => inspect(validation, `Validation rule #${index + 1}`, true));
+    precisionFields.set(path, {
+      field,
+      ...(rule ? { rule: rule.node, dependencies: rule.dependencies } : {}),
+      extraExpressions,
+    });
   }
 
-  const { decimalPaths, concreteColumns } = resolveDecimalLintPaths(precisionFields, options?.defaultPrecision);
+  const { decimalPaths, concreteColumns } = resolveDecimalLintPaths(
+    precisionFields,
+    options?.defaultPrecision,
+    registry,
+  );
   for (const [path, { field, rule, extraExpressions }] of precisionFields) {
-    if (rule) lintPrecisionRound(rule, path, decimalPaths.has(path), registry, issues, 'Rule');
-    if (!extraExpressions) continue;
-    const fieldDecimal =
-      resolveFieldPrecision(field, options?.defaultPrecision) === PrecisionMode.Decimal || decimalPaths.has(path);
+    const fieldDecimal = decimalPaths.has(path);
+    if (rule) lintPrecisionRound(rule, path, fieldDecimal, registry, issues, 'Rule');
     for (const expression of extraExpressions) {
       const decimal =
         fieldDecimal ||
         expression.dependencies.some((dep) =>
           resolveLintSources(dep, precisionFields, concreteColumns).some((source) => decimalPaths.has(source)),
-        );
+        ) ||
+        (field.precision !== PrecisionMode.Standard && callsDecimal(expression.node, registry));
       lintPrecisionRound(expression.node, path, decimal, registry, issues, expression.label);
     }
   }
@@ -279,11 +270,15 @@ function resolveLintSources(
 function resolveDecimalLintPaths(
   fields: ReadonlyMap<string, PrecisionField>,
   defaultPrecision: PrecisionMode | undefined,
+  registry: IFunctionRegistryView,
 ): { readonly decimalPaths: ReadonlySet<string>; readonly concreteColumns: ReadonlyMap<string, readonly string[]> } {
   const concreteColumns = new Map<string, string[]>();
   const decimalPaths = new Set<string>();
-  for (const [path, { field }] of fields) {
-    if (resolveFieldPrecision(field, defaultPrecision) === PrecisionMode.Decimal) {
+  for (const [path, { field, rule }] of fields) {
+    if (
+      resolveFieldPrecision(field, defaultPrecision) === PrecisionMode.Decimal ||
+      (field.precision === undefined && rule && callsDecimal(rule, registry))
+    ) {
       decimalPaths.add(path);
     }
     const wildcard = normalizeToWildcard(path);

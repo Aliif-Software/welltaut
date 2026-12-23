@@ -6,6 +6,8 @@ import {
   WtPluginInput,
   WtSchema,
   EngineOptions,
+  ErrorCode,
+  WtProtocolError,
   SchemaTransformOptions,
 } from '@welltaut/core';
 
@@ -25,63 +27,126 @@ interface NullableCompileOptionsInput {
   readonly positionBindings?: boolean | undefined;
 }
 
+// Bound generated children independently of the number of scalar entries in a schema.
+const MAX_DYNAMIC_READS = 100_000;
+// A proxy can also synthesize a matching descriptor. Limit the open path, not array width.
+export const MAX_SIGNATURE_DEPTH = 100_000;
+
+function signatureScalarMarker(value: unknown): unknown {
+  if (value === undefined) return ['undef'];
+  if (typeof value === 'bigint') return ['bigint', String(value)];
+  if (typeof value === 'function' || typeof value === 'symbol') return [typeof value];
+  if (typeof value === 'number') {
+    if (Number.isNaN(value)) return ['num', 'NaN'];
+    if (!Number.isFinite(value)) return ['num', value > 0 ? 'Inf' : '-Inf'];
+    if (Object.is(value, -0)) return ['num', '-0'];
+  }
+  return value;
+}
+
 // Intern children before their parents. Equal subtrees get the same ID whether
 // the caller shared an array or supplied equivalent, separate copies.
-function schemaSignature(root: object): string | null {
+function schemaSignature(root: object, plain = false): string | null {
   const definitions = new Map<string, number>();
   const ids = new WeakMap<object, number>();
-  function frame(source: object) {
-    ids.set(source, -1);
-    const keys = Array.isArray(source) ? undefined : Object.keys(source);
-    const length = Array.isArray(source) ? source.length : (keys?.length ?? 0);
-    const parts: unknown[] = [keys ? 'object' : 'array'];
-    return { source, keys, length, parts, index: 0 };
+  const activeReceivers = new Set<object>();
+  let dynamicReads = 0;
+  let entered = 0;
+  function frame(source: object, receiver?: object) {
+    // Negative IDs identify open ancestors. Only the plain metadata fallback
+    // records back-references. Core validates arrays used as field values.
+    entered += 1;
+    ids.set(source, -entered);
+    if (receiver !== undefined) activeReceivers.add(receiver);
+    // Encode present indices and length so sparse arrays cost only their actual entries.
+    const array = Array.isArray(source);
+    const keys = array
+      ? Object.getOwnPropertyNames(source).filter((key) => {
+          const index = Number(key);
+          return Number.isInteger(index) && index >= 0 && index < source.length && String(index) === key;
+        })
+      : Object.keys(source);
+    // Plain traversal skips toJSON, but a Date stores its time outside its enumerable keys.
+    const parts: unknown[] =
+      plain && source instanceof Date
+        ? ['date', signatureScalarMarker(Date.prototype.getTime.call(source))]
+        : array
+          ? ['array', source.length]
+          : ['object'];
+    return { source, receiver, keys, array, parts, index: 0 };
   }
   const stack = [frame(root)];
   while (stack.length) {
     const current = stack[stack.length - 1];
     if (!current) break;
-    if (current.index === current.length) {
+    const key = current.keys[current.index++];
+    if (key === undefined) {
       const definition = JSON.stringify(current.parts);
       const id = definitions.get(definition) ?? definitions.size;
       definitions.set(definition, id);
       ids.set(current.source, id);
+      if (current.receiver !== undefined) activeReceivers.delete(current.receiver);
       stack.pop();
       stack[stack.length - 1]?.parts.push([id]);
       continue;
     }
-    const i = current.index++;
-    const key = current.keys?.[i] ?? String(i);
-    let value: unknown = Reflect.get(current.source, key);
-    if (value && typeof value === 'object' && 'toJSON' in value && typeof value.toJSON === 'function') {
-      value = value.toJSON(key);
+    const raw: unknown = Reflect.get(current.source, key);
+    let value: unknown = raw;
+    let receiver: object | undefined;
+    if (
+      !plain &&
+      raw &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      'toJSON' in raw &&
+      typeof raw.toJSON === 'function'
+    ) {
+      if (activeReceivers.has(raw) || (ids.get(raw) ?? 0) < 0) return null;
+      receiver = raw;
+      value = raw.toJSON(key);
     }
-    if (current.keys) {
-      if (value === undefined || typeof value === 'function' || typeof value === 'symbol') continue;
-      current.parts.push(key);
-    }
+    if (!current.array && (value === undefined || typeof value === 'function' || typeof value === 'symbol')) continue;
+    current.parts.push(key);
     if (value === null || typeof value !== 'object') {
-      current.parts.push(value);
+      current.parts.push(signatureScalarMarker(value));
       continue;
     }
     const id = ids.get(value);
-    if (id === -1) return null; // Cycle on the current path.
-    if (id === undefined) stack.push(frame(value));
-    else current.parts.push([id]);
+    if (!plain && ((id !== undefined && id < 0) || activeReceivers.has(value))) return null;
+    if (id === undefined) {
+      // A proxy can manufacture a child even when the target has a plain data descriptor.
+      const generated = receiver || Object.getOwnPropertyDescriptor(current.source, key)?.value !== raw;
+      if (
+        stack.length >= (plain ? 2 * MAX_SIGNATURE_DEPTH : MAX_SIGNATURE_DEPTH) ||
+        (generated && ++dynamicReads > MAX_DYNAMIC_READS)
+      )
+        return null;
+      stack.push(frame(value, receiver));
+    } else current.parts.push([id]);
   }
   // JSON escapes literal newlines, so boundaries between definitions are unambiguous.
   return Array.from(definitions.keys()).join('\n');
 }
 
-export function serializeSchemaSignature(
-  schema: WtSchema | AuthoringSchema | Record<string, AuthoringSchema> | undefined,
-): string | null {
+type SignatureInput = WtSchema | AuthoringSchema | Record<string, AuthoringSchema> | undefined;
+
+export function serializeSchemaSignature(schema: SignatureInput, plain = false): string | null {
   if (schema === undefined) return null;
   try {
-    return schemaSignature(schema);
+    return schemaSignature(schema, plain);
   } catch {
     return null;
   }
+}
+
+// A bounded JSON signature can fail for a toJSON hook or a very deep but finite
+// value. Compare the underlying data before deciding to discard live edits.
+export function observedSignature(schema: SignatureInput): string | null {
+  const signature = serializeSchemaSignature(schema);
+  if (signature !== null || !schema) return signature;
+  const plain = serializeSchemaSignature(schema, true);
+  if (plain !== null) return 'plain:' + plain;
+  throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, 'Cannot safely compare inline schemas.');
 }
 
 function shallowRecordEqualIgnoringFunctions(
@@ -183,9 +248,7 @@ export function haveSchemaRegistryChanged(
   next: Record<string, AuthoringSchema> | undefined,
 ): boolean {
   if (prev === next) return false;
-  const prevReg = serializeSchemaSignature(prev);
-  const nextReg = serializeSchemaSignature(next);
-  return prevReg === null || nextReg === null || prevReg !== nextReg;
+  return observedSignature(prev) !== observedSignature(next);
 }
 
 export function haveCompileOptionsChanged(

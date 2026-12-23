@@ -10,6 +10,11 @@ function checkObservation(core, other, react, entries) {
   const adapters = [entries['@welltaut/core/adapter'], entries['welltaut/adapter']];
   const engine = new core.WtEngine();
   const validation = new other.WtValidation(engine);
+  for (const adapter of adapters) {
+    const undo = adapter.captureFunctionRegistryRollback(engine);
+    if (typeof undo !== 'function') throw new Error('Missing registry rollback');
+    undo();
+  }
   const bare = [];
   const paired = [];
   const values = [];

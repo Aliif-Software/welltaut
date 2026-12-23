@@ -1,12 +1,21 @@
-import { extractDependencies, wildcardMatcher } from '../graph/dependency-graph';
+import { extractCalledFunctions, extractDependencies, wildcardMatcher } from '../graph/dependency-graph';
+import type { ASTNode } from '../parser/ast';
 import { PrecisionPolicy } from '../precision';
+import { isBuiltinEvaluator } from './builtins';
 import { findWildcardTemplateField } from './collection-template';
 import { type EngineLifecycleObserver } from './engine-internal';
 import type { EngineSchema } from './engine-schema';
-import { WtSchema, WtField, PrecisionMode } from './model';
+import { FunctionName, type IFunctionRegistryView, WtSchema, WtField, PrecisionMode } from './model';
 import { ROW_WILDCARD, wildcardColumn, splitCollectionRow, templateRows, trailingCollection } from './path';
 import { canonicalizeSingleDependency, indexedArrayBase, isRuntimeScopedBinding } from './schema-validator';
 import type { CompiledField } from './visibility-runtime';
+
+export function callsDecimal(ast: ASTNode, registry: IFunctionRegistryView): boolean {
+  return (
+    extractCalledFunctions(ast).includes(FunctionName.Decimal) &&
+    isBuiltinEvaluator(FunctionName.Decimal, registry.get(FunctionName.Decimal)?.evaluate)
+  );
+}
 
 export function resolveFieldPrecision(
   field: WtField | undefined,
@@ -60,6 +69,7 @@ export class PrecisionResolver {
       | 'schema'
       | 'defaultPrecision'
       | 'parser'
+      | 'registry'
       | 'compiledFields'
       | 'dependencyGraph'
       | 'wildcardConcretePaths'
@@ -98,6 +108,7 @@ export class PrecisionResolver {
     if (!this.policy.promotionEnabled || !templateField.rule) return standard;
     const parsed = this.model.parser.parse(templateField.rule);
     if (!parsed.ok) return standard;
+    if (callsDecimal(parsed.node, this.model.registry)) return { value: true, complete: true };
 
     // A missing row has no compiled field. Bind its dependencies in the template's row scope.
     const indices = templateRows(path);
@@ -229,7 +240,10 @@ export class PrecisionResolver {
         this.cache.set(path, false);
         return { value: false, complete: true };
       }
-      if (resolveFieldPrecision(compiled.field, this.model.defaultPrecision) === PrecisionMode.Decimal) {
+      if (
+        resolveFieldPrecision(compiled.field, this.model.defaultPrecision) === PrecisionMode.Decimal ||
+        (compiled.ruleAST?.ok && callsDecimal(compiled.ruleAST.node, this.model.registry))
+      ) {
         this.cache.set(path, true);
         return { value: true, complete: true };
       }

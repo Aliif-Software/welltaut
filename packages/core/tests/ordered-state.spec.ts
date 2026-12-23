@@ -465,3 +465,16 @@ describe('ordered state', () => {
     engine.destroy();
   });
 });
+
+it('accepts an explicitly undefined optional pattern problem but rejects unknown reasons', () => {
+  const engine = new WtEngine();
+  engine.compile({ bad: { rule: '1 / 0' } });
+  const state = engine.exportState();
+  const error = state.errors.bad;
+  if (!error) throw new Error('Expected a calculation error');
+  Object.defineProperty(error, 'patternProblem', { enumerable: true, writable: true, value: undefined });
+  expect(() => engine.importState(state)).not.toThrow();
+  Object.assign(error, { patternProblem: 'unknown' });
+  expect(() => engine.importState(state)).toThrow(expect.objectContaining({ code: ErrorCode.InvalidCommand }));
+  engine.destroy();
+});

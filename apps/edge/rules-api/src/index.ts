@@ -121,6 +121,7 @@ async function executeInvoiceRules(payload: EvaluateRequestBody, explainPath?: s
         message: 'Schema validation failed',
         errorsByPath: summary.errorsByPath,
         details: summary.results.filter((entry) => !entry.valid),
+        ...(Object.keys(summary.evaluationErrors).length > 0 ? { evaluationErrors: summary.evaluationErrors } : {}),
       };
     }
     if (!summary.ready) {

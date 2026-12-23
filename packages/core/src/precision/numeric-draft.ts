@@ -21,8 +21,9 @@ export function normalizeNumericText(raw: string, decimalSeparator = '.'): strin
 }
 
 export function parseNumericDraft(raw: string, options?: NumericDraftOptions): NumericDraftResult {
-  const text = (options?.normalize?.(raw) ?? raw).trim();
-  if (text === '') return { kind: 'empty', value: null };
+  const normalized = options?.normalize?.(raw);
+  const text = (typeof normalized === 'string' ? normalized : raw).trim();
+  if (text === '') return raw.trim() === '' ? { kind: 'empty', value: null } : { kind: 'invalid' };
   if (options?.integer) {
     if (text === '+' || text === '-') return { kind: 'incomplete' };
     if (!/^[+-]?\d+$/.test(text)) return { kind: 'invalid' };

@@ -1,4 +1,84 @@
-import { EngineLimit } from '../constants';
+import { EngineLimit, RoundingMode } from '../constants';
+
+export interface ValidatedDecimalOptions {
+  readonly maxInputDigits: number;
+  readonly maxScale: number;
+  readonly maxIntermediateDigits: number;
+  readonly maxExponent: number;
+  readonly divisionScale: number;
+  readonly roundingMode: RoundingMode;
+}
+
+const DECIMAL_OPTION_KEYS = new Set([
+  'maxInputDigits',
+  'maxScale',
+  'maxIntermediateDigits',
+  'maxExponent',
+  'divisionScale',
+  'roundingMode',
+]);
+
+function validateDecimalOptionRange(name: string, value: number, min: number, max: number): number {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new RangeError(`${name} must be an integer between ${min} and ${max}`);
+  }
+  return value;
+}
+
+export function validateDecimalOptions(options?: {
+  readonly maxInputDigits?: number;
+  readonly maxScale?: number;
+  readonly maxIntermediateDigits?: number;
+  readonly maxExponent?: number;
+  readonly divisionScale?: number;
+  readonly roundingMode?: RoundingMode;
+}): ValidatedDecimalOptions {
+  if (
+    options !== undefined &&
+    (Array.isArray(options) || Object.prototype.toString.call(options) !== '[object Object]')
+  ) {
+    throw new TypeError('Decimal options must be an object');
+  }
+  for (const key of Object.keys(options ?? {})) {
+    if (!DECIMAL_OPTION_KEYS.has(key)) throw new TypeError(`Unknown decimal option: ${key}`);
+  }
+  const hardLimit = EngineLimit.MaxDecimalPrecisionDigits;
+  const maxInputDigits = validateDecimalOptionRange(
+    'maxInputDigits',
+    options?.maxInputDigits ?? EngineLimit.MaxDecimalInputDigits,
+    1,
+    hardLimit,
+  );
+  const maxScale = validateDecimalOptionRange(
+    'maxScale',
+    options?.maxScale ?? EngineLimit.MaxDecimalScale,
+    0,
+    hardLimit,
+  );
+  const maxIntermediateDigits = validateDecimalOptionRange(
+    'maxIntermediateDigits',
+    options?.maxIntermediateDigits ?? Math.max(maxInputDigits, EngineLimit.MaxDecimalIntermediateDigits),
+    maxInputDigits,
+    hardLimit,
+  );
+  const maxExponent = validateDecimalOptionRange(
+    'maxExponent',
+    options?.maxExponent ?? EngineLimit.DefaultDecimalExponentMagnitude,
+    0,
+    EngineLimit.MaxDecimalExponentMagnitude,
+  );
+  const divisionScale = validateDecimalOptionRange(
+    'divisionScale',
+    options?.divisionScale ?? Math.min(maxScale, EngineLimit.DecimalDivisionScale),
+    0,
+    maxScale,
+  );
+  const roundingMode = options?.roundingMode ?? RoundingMode.HalfUp;
+  if (!Object.values(RoundingMode).includes(roundingMode)) {
+    throw new RangeError('Invalid decimal rounding mode');
+  }
+  return { maxInputDigits, maxScale, maxIntermediateDigits, maxExponent, divisionScale, roundingMode };
+}
 
 /** Raw decimal parts shared by expression evaluation and display rounding. */
 export function parseDecimalLexeme(text: string) {

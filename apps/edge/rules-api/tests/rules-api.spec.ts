@@ -563,4 +563,32 @@ describe('Cloudflare Workers Hono rules API', () => {
     };
     expect(explainBody.explanation.exists).toBe(false);
   });
+
+  it('reports specific DecimalError messages on out-of-range decimal inputs', async () => {
+    const response = await postJson('/evaluate', {
+      items: [{ description: 'Huge', quantity: 1, unitPrice: '1'.repeat(200) }],
+      clock: FIXED_CLOCK_MS,
+    });
+    expect(response.status).toBe(HttpStatus.BadRequest);
+    const body = (await response.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe(ApiErrorCode.InvalidPayload);
+    expect(body.error.message).toContain('is invalid:');
+  });
+
+  it('omits evaluationErrors when validation fails with zero evaluation errors and rejects out-of-range clock', async () => {
+    const invalidRes = await postJson('/evaluate', {
+      items: [{ description: 'Item', quantity: 1, unitPrice: '10' }],
+      inputs: { customerEmail: 'not-an-email' },
+      clock: FIXED_CLOCK_MS,
+    });
+    expect(invalidRes.status).toBe(HttpStatus.BadRequest);
+    const invalidBody = (await invalidRes.json()) as { error: Record<string, unknown> };
+    expect('evaluationErrors' in invalidBody.error).toBe(false);
+
+    const clockRes = await postJson('/evaluate', {
+      items: [{ description: 'Item', quantity: 1, unitPrice: '10' }],
+      clock: 1e20,
+    });
+    expect(clockRes.status).toBe(HttpStatus.BadRequest);
+  });
 });

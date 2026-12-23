@@ -4,8 +4,10 @@ import {
   ErrorCode,
   WtProtocolError,
   type DecimalOptions,
+  type EngineValue,
   type WtSchema,
 } from '@welltaut/core';
+import { serializeOptionArray } from '@welltaut/internal-focus';
 
 import { WtFieldType } from '../constants';
 import { formatDisplayValue } from '../format-display-value';
@@ -39,32 +41,33 @@ export function isTextInput(type: string | undefined): boolean {
 }
 
 export interface TypedOptionLike {
-  readonly value: string | number | boolean;
+  readonly value: EngineValue;
 }
 
 export function hasOptionValueCollision(options: readonly TypedOptionLike[] | undefined): boolean {
-  if (!options || options.length < 2) return false;
+  if (!options || options.length === 0) return false;
   const seen = new Set<string>();
   for (const opt of options) {
-    const key = String(opt.value);
+    if (Array.isArray(opt.value)) return true;
+    const key = formatDisplayValue(opt.value);
     if (seen.has(key)) return true;
     seen.add(key);
   }
   return false;
 }
 
-export function encodeOptionDomValue(value: unknown, options: readonly TypedOptionLike[] | undefined): string {
+export function encodeOptionDomValueWithMode(value: unknown, useTyped: boolean): string {
   if (value === null || value === undefined) return '';
-  if (hasOptionValueCollision(options)) {
-    return `${typeof value}:${formatDisplayValue(value)}`;
-  }
-  return formatDisplayValue(value);
+  if (Array.isArray(value)) return serializeOptionArray(value);
+  const text = formatDisplayValue(value);
+  return useTyped ? `${typeof value}:${text}` : text;
 }
 
-export function decodeOptionDomValue(
-  value: unknown,
-  options: readonly TypedOptionLike[] | undefined,
-): string | number | boolean {
+export function encodeOptionDomValue(value: unknown, options: readonly TypedOptionLike[] | undefined): string {
+  return encodeOptionDomValueWithMode(value, hasOptionValueCollision(options));
+}
+
+export function decodeOptionDomValue(value: unknown, options: readonly TypedOptionLike[] | undefined): EngineValue {
   if (!options || options.length === 0) {
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
       return value;
@@ -74,14 +77,21 @@ export function decodeOptionDomValue(
   const useTyped = hasOptionValueCollision(options);
   if (typeof value === 'string') {
     if (useTyped) {
-      const exact = options.find((opt) => `${typeof opt.value}:${String(opt.value)}` === value);
+      const exact = options.find((opt) => encodeOptionDomValueWithMode(opt.value, true) === value);
       if (exact) return exact.value;
+      return value;
     }
     const exactString = options.find((opt) => typeof opt.value === 'string' && opt.value === value);
     if (exactString) return exactString.value;
-    const matched = options.find((opt) => String(opt.value) === value);
+    const matched = options.find((opt) => encodeOptionDomValueWithMode(opt.value, false) === value);
     if (matched) return matched.value;
     return value;
+  }
+  if (Array.isArray(value)) {
+    const encoded = encodeOptionDomValueWithMode(value, useTyped);
+    const matched = options.find((opt) => encodeOptionDomValueWithMode(opt.value, useTyped) === encoded);
+    if (matched) return matched.value;
+    return formatDisplayValue(value);
   }
   if (typeof value === 'number' || typeof value === 'boolean') {
     return value;

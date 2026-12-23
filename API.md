@@ -1,6 +1,6 @@
 # API Reference
 
-This reference covers `0.3.0-rc.2`.
+This reference covers `0.3.0-rc.3`.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
@@ -541,7 +541,14 @@ source. `SUM_IF` uses the source precision or the projection's precision when pr
 `TO_NUMBER` produces Standard precision and `DECIMAL` produces Decimal precision.
 Enabling promotion permits mixed operands. For a standalone evaluator,
 the fourth argument selects the arithmetic. `WtEngine` enables promotion and selects
-the evaluator from the schema and its dependencies.
+the evaluator from the schema and its dependencies. A call to the built-in
+`DECIMAL(text)` selects exact arithmetic for that calculation, visibility rule or
+validation expression even on a default engine. An explicit
+`precision: PrecisionMode.Standard` disables promotion by the call itself.
+Visibility and validation still use exact arithmetic when they depend on a
+Decimal field. For example, a Standard text field can use
+`price >= DECIMAL("100")` when `price` is Decimal. Evaluating `DECIMAL` in
+Standard arithmetic fails with `EVAL_TYPE_MISMATCH`.
 
 ### `compareDecimal`
 
@@ -598,7 +605,7 @@ class WtValidation {
   getValidationState(path: string): ValidationResult | undefined
   getFieldSlice(path: string): FieldSlice
   subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void
-  notifyValidationListeners(): void
+  notifyValidationListeners(notifyStatus?: boolean): void
   destroy(): void
 }
 ```
@@ -939,6 +946,8 @@ to history checkpoints. Persist the map alongside the state for offline use.
 - Enforces execution timeout `timeoutMs` after debounce (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`; `0` disables timeout).
 - Timed-out requests abort `AbortController`, record `'Async validation timed out'` once so `validateAsync()` and `getValidationSummary()` settle cleanly, and discard late completions.
 - Retains the latest resolved result per path until that path is edited again so submit gating sees async failures.
+- `createRemoteValidator(apiUrl, options?)` accepts `{ timeoutMs?: number; maxBodyBytes?: number }`. `timeoutMs` must be a non-negative finite number (default `EngineLimit.AsyncValidationTimeoutMs`; `0` disables the timer). `maxBodyBytes` must be a positive safe integer (default `EngineLimit.MaxRemoteValidationBodyBytes`, 1 MiB) and bounds the UTF-8 JSON body before `fetch()` is called, including shared or cyclic arrays and long strings. Non-object JSON responses fail closed.
+- `createUniqueValidator(existingValues, options?)` accepts `{ caseSensitive?: boolean }`. It compares values structurally with `valuesEqual()` when `caseSensitive` is `true`, and with bounded iterative case-insensitive array comparison by default (Unicode folding `ß` to `ss`, `İ` to `i`, and `ς` to `σ`, falling back to `valuesEqual()` for non-array objects).
 
 ### `lintSchema(schema, options?)`
 
@@ -948,6 +957,7 @@ interface SchemaLintOptions {
   readonly allowUnresolvedDependencies?: boolean;
   readonly registry?: IFunctionRegistryView;
   readonly defaultPrecision?: PrecisionMode;
+  readonly decimal?: DecimalOptions;
 }
 
 function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintResult;
@@ -1112,6 +1122,11 @@ const migrated = applyMigrations(state, targetSchema, '2.0', [
 engine.importState(migrated.state);
 ```
 
+Before running a migration step, `applyMigrations()` checks the target schema for
+cycles, excessive depth and excessive expanded field count. These failures use
+`ErrorCode.MigrationError`. Sibling collections receive independent mutable copies
+of a shared item schema.
+
 #### Advanced engine wrappers and detached history
 
 If your wrapper hides Core's internal history hooks, forward the optional
@@ -1250,6 +1265,7 @@ as a type from the same subpath.
 | --- | --- |
 | `getAdapterSnapshot(engine, validation?)` | Reads the frozen, committed `AdapterSnapshot` for this engine and optional validation instance in constant time. |
 | `subscribeAdapter(engine, listener, validation?)` | Delivers one `AdapterEvent` per publication affecting this selection. Returns an idempotent unsubscribe function. |
+| `captureFunctionRegistryRollback(engine)` | Returns a callback to undo function registrations or `undefined` if the registry lacks rollback support. |
 | `compileWithExtensions(validation, schema, options)` | Compiles a Core schema with the engine owned by `validation`. Accepts `AdapterCompileOptions`, including functions, validator entries and plugins. |
 | `subscribeToDraftChanges(validation, listener)` | Delivers a `FieldDraftChange` for edits and committed resets. Returns an unsubscribe function. |
 | `subscribeToEditReset(validation, path, listener)` | Clears local editor formatting on a committed reset of that path. Returns an unsubscribe function. |
@@ -1354,6 +1370,10 @@ An edit carries a single `path`. A reset may include a `paths` set, a `removedPa
 array for cache cleanup and `schemaOnly: true` when the schema changed without a state
 emission. A reset with no `paths` covers every editor. Subscribe to the engine's regular
 change events as well to observe value commits.
+
+`captureFunctionRegistryRollback(engine)` returns a rollback callback for initial
+function registrations when supported by the engine's registry (including the
+default registry), or `undefined` when a custom registry omits rollback support.
 
 ## Core Types
 
@@ -1594,7 +1614,7 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 | `ABS` | 1 | Absolute value |
 | `MIN` / `MAX` | Variadic (1+) | Minimum or maximum numeric value across arguments or collection wildcards. `null` operands are skipped and an all-null set returns `null` |
 | `ROUND` | 2 or 3 | Round at the requested scale. Decimal rules accept an optional rounding mode |
-| `DECIMAL` / `TO_NUMBER` | 1, 1 | Parse a decimal string in an exact rule or explicitly convert a decimal to a JavaScript number |
+| `DECIMAL` / `TO_NUMBER` | 1, 1 | Parse a decimal string with exact arithmetic or explicitly convert a decimal to a JavaScript number |
 | `SUM` / `COUNT` / `AVG` | Variadic (1+) | Sum, count, or average across arguments or collection wildcards. `null` operands are skipped |
 | `IF` | 3 | Lazy conditional branch `IF(condition, whenTrue, whenFalse)`. Both `IF` and ternary `cond ? a : b` require a boolean condition (`EVAL_TYPE_MISMATCH` otherwise) |
 | `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
@@ -1605,6 +1625,15 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 | `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
 | `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
 
+- Decimal `SUM`, `AVG`, `COUNT`, `MIN` and `MAX` visit nested array leaves and skip
+  `null`. `COUNT` includes nonnumeric leaves. The other four require numbers.
+  Each reference to a shared subtree contributes its full multiplicity to
+  `SUM`, `AVG` and `COUNT`. More than `Number.MAX_SAFE_INTEGER` non-null terms
+  across all arguments raises `EVAL_NUMERIC_OVERFLOW`. For `x = [[99, 99], [-99]]`,
+  Decimal `SUM(x)`, `COUNT(x)` and `AVG(x)` return `"99"`, `"3"` and `"33"`.
+- Standard aggregates inspect one array level. `COUNT` counts each non-null
+  entry, including a nested array as one entry. Standard `SUM`, `AVG`, `MIN`
+  and `MAX` reject a nested array as a nonnumeric operand.
 - Standard numbers use positive zero in defaults, writes, imports and calculations, including
   nested array elements. JSON round trips preserve that sign.
 - Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`.
@@ -1632,6 +1661,10 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   The authoring transform marks number fields for `defaultPrecision`. An explicit
   `PrecisionMode.Standard` opts a field out. Use `canonicalDecimal()` to parse an ASCII value
   outside the engine. Angular and React support `WtTextResolver.numericInput` for locale input.
+  The editors retain accepted text on blur if normalizing the canonical display would
+  change it. Angular `setFieldValue()` and Signal Forms accept ASCII decimal strings
+  first. For example, `"1.234"` means a fraction in a model write even when the
+  locale uses a dot for grouping. User edits use the locale parser.
 - When upgrading 0.1 snapshots, use `migrateLegacyDecimalState(state, targetSchema)` within an
   explicit schema version migration and then import the migrated state. The helper converts
   only declared Decimal inputs and retains row keys, sparse indices, and hidden values.

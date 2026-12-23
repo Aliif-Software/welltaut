@@ -9,6 +9,7 @@ import {
   WtValidation,
 } from '../src';
 import { getAdapterSnapshot, subscribeAdapter } from '../src/adapter';
+import { ValidationBatch } from '../src/validation/validation-batch';
 
 const draft = { text: 'aborted', message: 'Invalid' };
 const write = { type: CommandType.SetValue, path: 'y', payload: 1 } as const;
@@ -299,5 +300,24 @@ describe('rollback across validation owners', () => {
     expect(validation.validateField('a').valid).toBe(false);
     validation.destroy();
     engine.destroy();
+  });
+
+  it('returns only the rolling-back frame impure undo entries when a sibling nested batch fails', () => {
+    const batch = new ValidationBatch();
+    batch.recordImpure('a', true);
+    const inner = batch.beginNested();
+    batch.recordImpure('a', false);
+    inner.commit();
+
+    const sibling = batch.beginNested();
+    batch.recordImpure('b', true);
+    const siblingUndo = batch.getImpureUndo();
+    expect(siblingUndo?.has('a')).toBe(false);
+    expect(siblingUndo?.get('b')).toBe(true);
+    sibling.rollback();
+
+    const outerUndo = batch.getImpureUndo();
+    expect(outerUndo?.get('a')).toBe(true);
+    expect(outerUndo?.has('b')).toBe(false);
   });
 });

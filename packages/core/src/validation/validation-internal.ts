@@ -11,6 +11,7 @@ export interface AsyncEvidence {
 }
 
 export interface AsyncIndex {
+  readonly resolved: ReadonlyMap<string, ValidationResult>;
   readonly registrations: ReadonlyMap<string, readonly unknown[]>;
   readonly evidence: ReadonlyMap<string, AsyncEvidence>;
   readonly epochs: ReadonlyMap<string, number>;

@@ -72,7 +72,7 @@ export function WtRadioField({
           const optionId = `${id}-opt-${index}`;
           const isChecked = value !== null && value !== undefined && Object.is(value, option.value);
           return (
-            <label key={`${typeof option.value}:${String(option.value)}`} htmlFor={optionId}>
+            <label key={`${index}:${encoded}`} htmlFor={optionId}>
               <input
                 ref={index === 0 ? controlRef : undefined}
                 id={optionId}

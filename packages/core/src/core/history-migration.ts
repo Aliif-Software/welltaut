@@ -35,22 +35,35 @@ export function restorableStatesEqual(
   right: ExportedEngineState,
 ): boolean {
   // An import restores inputs and row identities. Calculations regenerate their values and errors.
-  if (right.version === StateVersion.Ordered) {
-    if (left.version === StateVersion.Ordered) {
-      if (!valuesEqual(left.order, right.order) || !valuesEqual(left.presentContainers, right.presentContainers))
+  const ordered =
+    right.version === StateVersion.Ordered ? right : left.version === StateVersion.Ordered ? left : undefined;
+  if (ordered) {
+    const other = ordered === right ? left : right;
+    if (other.version === StateVersion.Ordered) {
+      if (!valuesEqual(other.order, ordered.order) || !valuesEqual(other.presentContainers, ordered.presentContainers))
         return false;
     } else {
       // A v1 import resets display order to ascending slots and infers containers from schema and inputs.
+      if (Object.keys(ordered.order).length !== Object.keys(ordered.rowKeys).length) return false;
       const nonEmptyRoots: string[] = [];
-      for (const [path, rows] of Object.entries(right.rowKeys)) {
-        if (rows.some(({ key }, i) => right.order[path]?.[i] !== key)) return false;
+      for (const [path, rows] of Object.entries(ordered.rowKeys)) {
+        const orderKeys = Object.hasOwn(ordered.order, path) ? ordered.order[path] : undefined;
+        if (!orderKeys || orderKeys.length !== rows.length || rows.some(({ key }, i) => orderKeys[i] !== key)) {
+          return false;
+        }
         if (rows.length > 0) nonEmptyRoots.push(path);
       }
-      const inferred = [...inferContainers(schema, (path) => Object.hasOwn(left.values, path), nonEmptyRoots)].sort();
-      if (!valuesEqual(inferred, right.presentContainers)) return false;
+      const inferred = [...inferContainers(schema, (path) => Object.hasOwn(other.values, path), nonEmptyRoots)].sort();
+      if (!valuesEqual(inferred, ordered.presentContainers)) return false;
     }
   }
-  if (!restorableRowsEqual(left, right, schema)) return false;
+  const rowsMatch =
+    left.rowKeys === undefined && right.rowKeys !== undefined
+      ? restorableRowsEqual(left, right, schema)
+      : left.rowKeys !== undefined && right.rowKeys === undefined
+        ? restorableRowsEqual(right, left, schema)
+        : restorableRowsEqual(left, right, schema);
+  if (!rowsMatch) return false;
   for (const [path, field] of Object.entries(schema)) {
     if (!isRestorableInput(field)) continue;
     const hasLeft = Object.hasOwn(left.values, path);

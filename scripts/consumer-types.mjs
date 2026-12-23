@@ -212,11 +212,14 @@ if (compiled.ok) {
 `;
 
 const observationConsumer = `
-import { getAdapterSnapshot, subscribeAdapter, type AdapterSnapshot, type AdapterEvent } from '@welltaut/core/adapter';
-import { getAdapterSnapshot as mirroredRead, subscribeAdapter as mirroredSubscribe,
+import { captureFunctionRegistryRollback, getAdapterSnapshot, subscribeAdapter, type AdapterSnapshot, type AdapterEvent } from '@welltaut/core/adapter';
+import { captureFunctionRegistryRollback as mirroredRollback, getAdapterSnapshot as mirroredRead, subscribeAdapter as mirroredSubscribe,
   type AdapterSnapshot as MirrorSnapshot, type AdapterEvent as MirrorEvent } from 'welltaut/adapter';
 import { subscribeEngine, getEngineSnapshot, useWtCollection } from '@welltaut/react';
 import type { Signal } from '@angular/core';
+const undo: (() => void) | undefined = captureFunctionRegistryRollback(engine);
+const mirroredUndo: typeof undo = mirroredRollback(engine);
+void mirroredUndo;
 const bare: AdapterSnapshot = mirroredRead(engine);
 const pair: MirrorSnapshot = getAdapterSnapshot(engine, validation);
 const onEvent = (event: AdapterEvent) => {

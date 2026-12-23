@@ -259,6 +259,12 @@ function validateDomainFieldValue(
             return { ok: true, value: canonicalDecimal(value) };
           } catch (error) {
             if (!(error instanceof DecimalError)) throw error;
+            return {
+              ok: false,
+              status: HttpStatus.BadRequest,
+              code: ApiErrorCode.InvalidPayload,
+              message: `Field "${fieldPath}" is invalid: ${error.message}`,
+            };
           }
         }
         return {
@@ -385,12 +391,16 @@ export function parseEvaluateBody(raw: unknown): ParseResult<EvaluateRequestBody
 
   let clock: number | undefined;
   if (raw['clock'] !== undefined) {
-    if (typeof raw['clock'] !== 'number' || !Number.isFinite(raw['clock'])) {
+    if (
+      typeof raw['clock'] !== 'number' ||
+      !Number.isFinite(raw['clock']) ||
+      Math.abs(raw['clock']) > 8_640_000_000_000_000
+    ) {
       return {
         ok: false,
         status: HttpStatus.BadRequest,
         code: ApiErrorCode.InvalidPayload,
-        message: 'Field "clock" must be a finite epoch millisecond number',
+        message: 'Field "clock" must be a finite epoch millisecond number within Date range',
       };
     }
     clock = raw['clock'];

@@ -285,7 +285,7 @@
           <div class="flex-1 min-h-[380px]">
             <app-code-editor
               [value]="dataText()"
-              (valueChange)="dataText.set($event)"
+              (valueChange)="onDataTextChange($event)"
               (submitShortcut)="applyData()"
               ariaLabel="Domain data JSON editor"
               testId="data-editor"

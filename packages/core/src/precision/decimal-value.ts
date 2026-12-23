@@ -1,5 +1,6 @@
+import { ErrorCode } from '../constants';
 import type { Primitive, EngineValue, DecimalShape, ValueNode } from '../core/model';
-import { mapArrayGraph } from '../core/transaction-values';
+import { isLargeSparseArray, mapArrayGraph } from '../core/transaction-values';
 import { DecimalError, isExactNumeric, type ExactNumeric, type DecimalArithmetic } from './big-decimal';
 
 export type RuntimeValue = Primitive | ExactNumeric | RuntimeValue[];
@@ -29,6 +30,9 @@ export function encodeValue(value: RuntimeValue, arithmetic: DecimalArithmetic):
         }
       }
       return { value: values, decimal: shapes };
+    },
+    () => {
+      throw new DecimalError(ErrorCode.EvalTypeMismatch, 'Cyclic array is not supported');
     },
   );
   return {
@@ -153,6 +157,9 @@ export function overrideDecimalShape(
   while (stack.length) {
     const frame = stack[stack.length - 1];
     if (!frame) break;
+    if (frame.index === 0 && isLargeSparseArray(frame.value)) {
+      throw new DecimalError(ErrorCode.EvalTypeMismatch, 'Sparse array is not supported');
+    }
     if (frame.index >= frame.value.length) {
       stack.pop();
       const parent = stack[stack.length - 1];

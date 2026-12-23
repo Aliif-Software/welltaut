@@ -1,9 +1,30 @@
 import { describe, it, expect } from 'vitest';
 
-import { ErrorCode } from '../src/constants';
+import { EngineLimit, ErrorCode } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
 import { applyMigrations, ensureDefault, migrateLegacyDecimalState, renamePath } from '../src/core/migration';
-import { PrecisionMode } from '../src/core/model';
+import { PrecisionMode, type WtSchema } from '../src/core/model';
+import { StateVersion } from '../src/core/state-version';
+
+it('rejects malformed migration records before running a step', () => {
+  const state = { version: StateVersion.Legacy, values: {}, errors: {} };
+  const step = { from: 'a', to: 'b', migrate: () => state };
+  const schemas: unknown[] = [
+    null,
+    [],
+    { a: null },
+    { a: new Date() },
+    { a: { collection: null } },
+    { a: { collection: {} } },
+    { a: { collection: { itemSchema: null } } },
+    { a: { collection: { itemSchema: { b: 1 } } } },
+  ];
+  for (const schema of schemas) {
+    expect(() => applyMigrations(state, schema as WtSchema, 'a', 'b', [step])).toThrow(
+      expect.objectContaining({ code: ErrorCode.MigrationError }),
+    );
+  }
+});
 
 it('includes the concrete numeric path in a failing legacy migration', () => {
   const path = 'items[2].adjustments[1].amount';
@@ -32,6 +53,60 @@ it('includes the concrete numeric path in a failing legacy migration', () => {
 });
 
 describe('applyMigrations', () => {
+  it('bounds shared, cyclic and deeply nested schemas before calling a migration', () => {
+    const state = { version: StateVersion.Legacy, values: {}, errors: {} } as const;
+    let called = false;
+    const migrate = () => {
+      called = true;
+      return state;
+    };
+    const reject = (schema: WtSchema) => {
+      expect(() => applyMigrations(state, schema, '1', '2', [{ from: '1', to: '2', migrate }])).toThrow(
+        expect.objectContaining({ code: ErrorCode.MigrationError }),
+      );
+    };
+    let reads = 0;
+    let shared: WtSchema = {
+      get price() {
+        if (++reads > 2) throw new Error('Repeated template expansion');
+        return { value: 1 };
+      },
+    };
+    for (let i = 0; i < 60; i++) {
+      const collection = { itemSchema: shared };
+      shared = { a: { collection }, b: { collection } };
+    }
+    reject(shared);
+    expect(reads).toBe(1);
+    const cycle: WtSchema = {};
+    cycle.rows = { collection: { itemSchema: cycle } };
+    reject(cycle);
+    const leaf = { price: { value: 1 } };
+    let deep: WtSchema = leaf;
+    for (let i = 0; i < EngineLimit.MaxSchemaDepth - 1; i++) deep = { rows: { collection: { itemSchema: deep } } };
+    reject({ shallow: { collection: { itemSchema: leaf } }, deep: { collection: { itemSchema: deep } } });
+    expect(called).toBe(false);
+  });
+
+  it('gives migrations independent writable copies of sibling templates', () => {
+    const itemSchema = { price: { value: 1 } };
+    const schema = { a: { collection: { itemSchema } }, b: { collection: { itemSchema } } };
+    applyMigrations({ version: StateVersion.Legacy, values: {}, errors: {} }, schema, '1', '2', [
+      {
+        from: '1',
+        to: '2',
+        migrate(state, copy) {
+          const price = copy.a?.collection?.itemSchema.price;
+          if (!price) throw new Error('Missing price');
+          price.value = 2;
+          expect(copy.b?.collection?.itemSchema.price?.value).toBe(1);
+          return state;
+        },
+      },
+    ]);
+    expect(itemSchema.price.value).toBe(1);
+  });
+
   it('renames paths across versions', () => {
     const result = applyMigrations(
       { version: 1, values: { oldPrice: 42 }, errors: {} },

@@ -1,11 +1,13 @@
 import '@angular/compiler';
 import { runInInjectionContext, signal } from '@angular/core';
+import type { EngineValue } from '@welltaut/core';
 import { describe, expect, it } from 'vitest';
 
 import { WtRadioControlComponent, WtSelectControlComponent } from '../src/components';
 import { WtFieldType } from '../src/constants';
+import { formatDisplayValue } from '../src/format-display-value';
 import { type NgWtSchema } from '../src/schema-transform';
-import { encodeOptionDomValue } from '../src/services/wt-form-model';
+import { decodeOptionDomValue, encodeOptionDomValue, hasOptionValueCollision } from '../src/services/wt-form-model';
 import { bindInput } from './helpers/bind-input';
 import { createFormScope } from './helpers/form-scope';
 
@@ -108,5 +110,41 @@ describe('select and radio values', () => {
     expect(scope.engineService.getValue('tier')).toBe('1');
     expect(dispatched).toEqual(['name']);
     scope.destroy();
+  });
+
+  it('round-trips array options that differ beyond the old display and step limits', () => {
+    const prefix = Array.from({ length: 2048 }, () => 0);
+    const first = [...prefix, 1];
+    const second = [...prefix, 2];
+    const options = [{ value: first }, { value: second }];
+    expect(decodeOptionDomValue(encodeOptionDomValue(second, options), options)).toBe(second);
+  });
+
+  it('keeps option encoding consistent with formatDisplayValue and handles display edge cases safely', () => {
+    expect(formatDisplayValue(['a', '😀'], 3)).toBe('a,...');
+    expect(formatDisplayValue(['a', 'b'], Number.NaN)).toBe('a,b');
+    expect(formatDisplayValue(Object.create(null))).toBe('[Object]');
+
+    const options = [{ value: '1' }];
+    expect(encodeOptionDomValue(['1'], options)).not.toBe('1');
+    let shared: EngineValue[] = ['z'];
+    for (let i = 0; i < 40; i += 1) shared = [shared, shared];
+    const sharedOptions = [{ value: shared }, { value: 'plain' }];
+    expect(hasOptionValueCollision(sharedOptions)).toBe(true);
+    expect(decodeOptionDomValue(encodeOptionDomValue(shared, sharedOptions), sharedOptions)).toBe(shared);
+
+    const throwingFn = () => {};
+    throwingFn.toString = () => {
+      throw new Error('fn toString boom');
+    };
+    expect(formatDisplayValue(throwingFn)).toBe('[Object]');
+    const arrOptions = [
+      { value: [1] },
+      { value: ['1'] },
+      { value: ['a', 'b'] },
+      { value: ['a,b'] },
+      { value: 'array:1' },
+    ];
+    expect(new Set(arrOptions.map((opt) => encodeOptionDomValue(opt.value, arrOptions))).size).toBe(arrOptions.length);
   });
 });

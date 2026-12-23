@@ -9,10 +9,12 @@ import {
   type WtPlugin,
   type WtPluginFactory,
 } from '@welltaut/core';
+// @vitest-environment jsdom
+import { captureFunctionRegistryRollback } from '@welltaut/core/adapter';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-// @vitest-environment jsdom
+import { EngineOwner } from '../src/engine-owner';
 import { useEngineVersion, useWtEngine, type UseWtEngineOptions, type UseWtEngineResult } from '../src/use-wt-engine';
 import { flushMicrotasks } from './helpers/flush-microtasks';
 
@@ -340,6 +342,28 @@ describe('compile lifecycle', () => {
 
     rerender({ schema: schemaA, engineOptions: { logger: {}, maxCollectionRows: 100 } });
     expect(result.current.getValue('v')).toBe('b');
+  });
+
+  it('retains registrations after partial activation when a custom registry cannot roll back', () => {
+    const base = FunctionRegistry.createWithBuiltins();
+    const registry = {
+      get: base.get.bind(base),
+      freeze: base.freeze.bind(base),
+      isFrozen: base.isFrozen.bind(base),
+      register: base.register.bind(base),
+      registerFunction: base.registerFunction.bind(base),
+    };
+    const fn = { name: 'ADDED', arity: { kind: ArityKind.Exact, count: 0 }, evaluate: () => 42 };
+    const options = { engineOptions: { registry }, functions: [fn, fn] };
+    const owner = new EngineOwner(options);
+    owner.initializeOwnedEngine(undefined, options);
+    expect(captureFunctionRegistryRollback(owner.engine)).toBeUndefined();
+    expect(() => owner.activateOwnedEngine()).toThrow();
+    expect(base.get(fn.name)).toBeDefined();
+    owner.update({ result: { rule: 'ADDED()' } }, undefined, () => {});
+    expect(owner.engine.explain('result').value).toBe(42);
+    owner.validation.destroy();
+    owner.engine.destroy();
   });
 
   it('rejects invalid staged validator names before mutating a custom registry without rollback when no schema is set', () => {

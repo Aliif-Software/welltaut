@@ -508,7 +508,25 @@ export class ValidationRules {
   ): 'valid' | 'failed' | 'exception' | ValidationMessage {
     const customValidator = validators.get(rule.rule.trim());
     if (customValidator) {
-      const validatorValue = Array.isArray(value) ? cloneValue(value) : value;
+      let validatorValue: EngineValue | undefined;
+      try {
+        validatorValue = Array.isArray(value) ? cloneValue(value) : value;
+      } catch (error) {
+        if (error instanceof WtProtocolError && error.details?.reason === previewMutation) throw error;
+        if (this.host.isProjectingValidation()) {
+          return {
+            rule: rule.rule,
+            code: ErrorCode.PreviewValidator,
+            message: `Cannot evaluate validator "${rule.rule}" in a preview`,
+          };
+        }
+        safeLogError(
+          this.host.getLogger(),
+          `Custom validator "${rule.rule}" input clone failed at path "${rule.path}":`,
+          error,
+        );
+        return 'exception';
+      }
       if (this.host.isProjectingValidation()) {
         return previewValidator(customValidator, rule.rule, rule.path, validatorValue);
       }

@@ -21,6 +21,7 @@ import {
   AppendItemCommand,
   RemoveItemCommand,
   PrecisionMode,
+  FunctionName,
 } from './model';
 import { normalizeToWildcard, type RowScope, rowScopeForPath, rowSegments } from './path';
 import type { BindingChange } from './relative-binding-index';
@@ -50,9 +51,18 @@ function addDependencies(bindings: ExpressionBindings, schema: Readonly<WtSchema
   }
 }
 
+// Include dormant templates and metadata patches. The resolver checks the
+// parsed call and registry identity before promoting an expression.
+function mayNeedDecimal(field: WtField, defaultPrecision: PrecisionMode | undefined): boolean {
+  return (
+    resolveFieldPrecision(field, defaultPrecision) === PrecisionMode.Decimal ||
+    (field.precision === undefined && field.rule?.includes(FunctionName.Decimal) === true)
+  );
+}
+
 function schemaHasDecimalField(schema: WtSchema, defaultPrecision: PrecisionMode | undefined): boolean {
   for (const field of Object.values(schema)) {
-    if (resolveFieldPrecision(field, defaultPrecision) === PrecisionMode.Decimal) {
+    if (mayNeedDecimal(field, defaultPrecision)) {
       return true;
     }
     const itemSchema: WtSchema | undefined = field.collection?.itemSchema;
@@ -215,7 +225,7 @@ export class EngineCompiler {
     if (this.model.compiled && path.includes('[') && rowScope?.indices.length !== 1)
       this.model.rowRegistry.trackField(path, this.model.schema, rowScope);
     this.model.indexField(compiled, rowScope);
-    if (resolveFieldPrecision(field, this.model.defaultPrecision) === PrecisionMode.Decimal) {
+    if (mayNeedDecimal(field, this.model.defaultPrecision)) {
       this.evaluation.ensureDecimalEvaluator();
     }
     this.model.visibilityStore.updateIndexes(path, compiled);

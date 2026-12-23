@@ -34,12 +34,13 @@ import {
   type PresetId,
 } from '../../../../shared/playground/constants';
 import { createDeterministicEngineConfig } from '../../../../shared/playground/determinism';
+import { createLoadGuard, loadSharedPayload } from '../../../../shared/playground/load-payload';
 import { DEFAULT_PRESET, getPresetById, getPresetsByFormat } from '../../../../shared/playground/presets';
 import { collectObjectScopes, collectSchemaFieldPaths, isRecord } from '../../../../shared/playground/schema-utils';
 import {
   decodeShareHash,
   encodeSharePayload,
-  parseUploadedPayload,
+  readUploadedPayload,
   type SharePayload,
 } from '../../../../shared/playground/share';
 export interface PlaygroundWorkspaceProps {
@@ -87,6 +88,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
   } | null>(null);
 
   const compileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [loads] = useState(createLoadGuard);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const seededInitialDataRef = useRef(false);
   const hashCheckedRef = useRef(false);
@@ -103,57 +105,30 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
 
   const applyDecodedPayload = useCallback(
     (payload: SharePayload) => {
-      const resolvedSchema = payload.schema ?? getPresetById(payload.preset).schema;
-      const nextFormat = payload.schemaFormat ?? SchemaFormat.JsonSchema;
-      const nextCompile = compileAnySchema(resolvedSchema, nextFormat);
-      if (!nextCompile.ok) {
-        setCompileIssues(nextCompile.issues);
+      try {
+        const next = loadSharedPayload(payload, wt.engine, wt.compile);
+        if (compileTimerRef.current !== null) clearTimeout(compileTimerRef.current);
+        compileTimerRef.current = null;
+        setSchemaFormat(next.compiled.schemaFormat);
+        if (payload.preset) setPresetId(payload.preset);
+        setSchemaText(next.schemaText);
+        setSchemaParseError(null);
+        setCompileIssues([]);
+        setCompiledState(next.compiled);
+        setStagedCommands([]);
+        setSelectedInspectPath(next.selectedPath);
+        setDataText(next.dataText);
+        setDataError(null);
+        setDataDirtyFromForm(false);
+        setShareStatus({ kind: 'ok', message: next.message });
+      } catch (error) {
         setShareStatus({
           kind: 'error',
-          message: 'Shared schema failed compilation. Falling back to the active preset.',
+          message: error instanceof Error ? error.message : 'Failed to load shared payload.',
         });
-        return;
-      }
-      const nextCompiledState = nextCompile.state;
-      setSchemaFormat(nextFormat);
-      setPresetId(payload.preset ?? presetId);
-      setSchemaText(formatJson(resolvedSchema));
-      setSchemaParseError(null);
-      setCompileIssues([]);
-      setCompiledState(nextCompiledState);
-      setStagedCommands([]);
-      wt.compile(nextCompiledState.coreSchema);
-
-      const paths = collectSchemaFieldPaths(nextCompiledState.schemaObject);
-      setSelectedInspectPath(paths[0] ?? '');
-
-      if (payload.mode === ShareMode.Inputs) {
-        try {
-          importStructuredData(wt.engine, payload.data, { mode: 'replace' });
-          setDataText(formatJson(payload.data));
-          setDataError(null);
-          setDataDirtyFromForm(false);
-          setShareStatus({ kind: 'ok', message: 'Loaded shared inputs payload.' });
-        } catch (error) {
-          setDataError(error instanceof Error ? error.message : 'Failed to import shared data.');
-        }
-      } else {
-        try {
-          wt.importState(payload.state);
-          const exported = toStructuredData(wt.engine, { includeComputed: false });
-          setDataText(formatJson(exported));
-          setDataError(null);
-          setDataDirtyFromForm(false);
-          setShareStatus({ kind: 'ok', message: 'Loaded exact exported engine state snapshot.' });
-        } catch (error) {
-          setShareStatus({
-            kind: 'error',
-            message: error instanceof Error ? error.message : 'Failed to import shared engine state.',
-          });
-        }
       }
     },
-    [presetId, wt],
+    [wt],
   );
 
   // Decode untrusted URL hash once on mount (no useEffect).
@@ -161,7 +136,9 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     hashCheckedRef.current = true;
     const rawHash = initialHash !== undefined ? initialHash : typeof window !== 'undefined' ? window.location.hash : '';
     if (rawHash.length > 1) {
+      const current = loads.begin(wt.validation);
       void decodeShareHash(rawHash).then((decoded) => {
+        if (!current()) return;
         if (decoded.ok) {
           applyDecodedPayload(decoded.payload);
         } else if (decoded.reason !== 'empty') {
@@ -221,6 +198,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
   );
 
   const handleSchemaChange = (next: string) => {
+    loads.cancel();
     setSchemaText(next);
     if (compileTimerRef.current) clearTimeout(compileTimerRef.current);
     compileTimerRef.current = setTimeout(() => {
@@ -260,6 +238,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
 
   const handleSelectPreset = (nextPresetId: string) => {
     if (compileTimerRef.current) clearTimeout(compileTimerRef.current);
+    loads.cancel();
     const preset = getPresetById(nextPresetId);
     const nextCompiled = compileInitialPreset(preset.schema, preset.schemaFormat);
     if (!nextCompiled) return;
@@ -355,18 +334,23 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
   };
 
   const handleDownloadJson = () => {
-    const payload = buildSharePayload();
-    if (!payload) return;
-    triggerJsonDownload(`welltaut-playground-${presetId}-${shareMode}.json`, payload);
-    setShareStatus({ kind: 'ok', message: `Downloaded ${shareMode} JSON payload.` });
+    try {
+      const payload = buildSharePayload();
+      if (!payload) return;
+      triggerJsonDownload(`welltaut-playground-${presetId}-${shareMode}.json`, payload);
+      setShareStatus({ kind: 'ok', message: `Downloaded ${shareMode} JSON payload.` });
+    } catch (error) {
+      setShareStatus({ kind: 'error', message: error instanceof Error ? error.message : 'Unable to download JSON.' });
+    }
   };
 
   const handleLoadJsonFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const text = await file.text();
-    const parsed = parseUploadedPayload(text);
+    const current = loads.begin(wt.validation);
+    const parsed = await readUploadedPayload(file);
+    if (!current()) return;
     if (!parsed.ok) {
       setShareStatus({ kind: 'error', message: parsed.message });
       return;
@@ -468,7 +452,10 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     setOutputTab,
     schemaText,
     dataText,
-    setDataText,
+    setDataText: (text: string) => {
+      loads.cancel();
+      setDataText(text);
+    },
     dataDirtyFromForm,
     setDataDirtyFromForm,
     compiledState,

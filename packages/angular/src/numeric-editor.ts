@@ -3,10 +3,10 @@ import {
   ErrorCode,
   InvalidNumericDraftMessage,
   WtProtocolError,
-  parseNumericDraft,
   type EngineValue,
   type FieldDraft,
 } from '@welltaut/core';
+import { canClearNumericEdit, parseNumericEdit } from '@welltaut/internal-focus';
 
 import { formatDisplayValue } from './format-display-value';
 import { OBSERVE_EDIT_RESET } from './services/edit-reset';
@@ -32,21 +32,21 @@ export function createWtNumericEditor(
     service.version();
     return service.getEngine();
   });
-  const buffer = linkedSignal<string | null>(() => {
+  const buffer = linkedSignal<{ text: string | null; canonical: boolean } | null>(() => {
     engine();
     service[OBSERVE_EDIT_RESET](readPath());
     return null;
   });
   const draft = computed(() => slice().draft);
   const text = computed(() => {
-    const raw = draft()?.text ?? buffer();
+    const raw = draft()?.text ?? buffer()?.text;
     if (raw !== null && raw !== undefined) return raw;
     const value = slice().value;
     return options.format ? options.format(value) : formatDisplayValue(value);
   });
 
-  const reject = (fieldPath: string, raw: string): void => {
-    buffer.set(null);
+  const reject = (fieldPath: string, raw: string, canonical: boolean): void => {
+    buffer.set({ text: null, canonical });
     service.setDraft(fieldPath, {
       ...(options.issue?.() ?? { message: InvalidNumericDraftMessage }),
       text: raw,
@@ -61,14 +61,16 @@ export function createWtNumericEditor(
       const activeEngine = service.getEngine();
       const exact = activeEngine?.isDecimalInput(fieldPath) ?? false;
       const decimal = exact ? activeEngine?.getDecimalOptions() : undefined;
-      const parsed = parseNumericDraft(raw, {
+      const edit = buffer();
+      const mode = draft() || edit?.text != null ? (edit?.canonical ?? false) : undefined;
+      const { parsed, canonical } = parseNumericEdit(raw, text(), slice().value, mode, {
+        ...(options.normalize ? { normalize: options.normalize } : {}),
         exact,
         integer: options.integer?.() ?? false,
         ...(decimal ? { decimal } : {}),
-        ...(options.normalize ? { normalize: options.normalize } : {}),
       });
       if (parsed.kind !== 'value' && parsed.kind !== 'empty') {
-        reject(fieldPath, raw);
+        reject(fieldPath, raw, canonical);
         return;
       }
 
@@ -78,15 +80,18 @@ export function createWtNumericEditor(
           else service.setValue(fieldPath, parsed.value);
         } catch (error) {
           if (!(error instanceof WtProtocolError) || error.code !== ErrorCode.InvalidCommand) throw error;
-          reject(fieldPath, raw);
+          reject(fieldPath, raw, canonical);
           return;
         }
       }
       service.setDraft(fieldPath, undefined);
-      buffer.set(Object.is(parsed.value, slice().value) ? raw : null);
+      buffer.set(Object.is(parsed.value, slice().value) ? { text: raw, canonical } : null);
     },
     blur(): void {
-      buffer.set(null);
+      if (buffer()?.text == null) return;
+      const value = slice().value;
+      const display = options.format ? options.format(value) : formatDisplayValue(value);
+      if (canClearNumericEdit(display, options.normalize)) buffer.set(null);
     },
   };
 }

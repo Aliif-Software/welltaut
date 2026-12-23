@@ -8,10 +8,11 @@ import {
 } from '@welltaut/core';
 import { compileJsonSchema, type CompiledJsonSchema, type JsonSchemaIssue } from '@welltaut/json-schema';
 
-import { SchemaFormat } from './constants';
+import { JSON_FILE_MAX_BYTES, SchemaFormat } from './constants';
 import type { PlaygroundSchema } from './presets';
 import { isRecord, nativeSchemaToViewModel, type JsonObjectSchema } from './schema-utils';
 import { type SharePayload } from './share';
+import { assertFileTree, exceedsFileLimit, ShareTransformError } from './share-tables';
 
 export interface CompiledState {
   readonly schemaFormat: SchemaFormat;
@@ -57,8 +58,8 @@ export function compileAnySchema(
       const schemaForLint: WtSchema = isAuthoringSchema(nativeSchema)
         ? new SchemaTransform().transform(nativeSchema).coreSchema
         : nativeSchema;
-      const viewModel = nativeSchemaToViewModel(nativeSchema);
       const lintDiagnostics = lintSchema(schemaForLint).issues;
+      const viewModel = nativeSchemaToViewModel(nativeSchema);
       return {
         ok: true,
         state: {
@@ -110,8 +111,19 @@ export function formatJson(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
+export function serializeDownload(payload: SharePayload): string {
+  assertFileTree(payload);
+  const text = JSON.stringify(payload, null, 2);
+  if (!exceedsFileLimit(text)) return text;
+  const compact = JSON.stringify(payload);
+  if (exceedsFileLimit(compact)) {
+    throw new ShareTransformError('oversized', `JSON file exceeds the ${JSON_FILE_MAX_BYTES}-byte limit.`);
+  }
+  return compact;
+}
+
 export function triggerJsonDownload(filename: string, payload: SharePayload): void {
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const blob = new Blob([serializeDownload(payload)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

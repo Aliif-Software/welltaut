@@ -48,27 +48,66 @@ export function emptyChangeSet(transactionId: string, timestamp: number): Change
   });
 }
 
+const LARGE_SPARSE_ARRAY_THRESHOLD = 1024;
+
+export function isLargeSparseArray(value: readonly unknown[]): boolean {
+  if (value.length <= LARGE_SPARSE_ARRAY_THRESHOLD) return false;
+  // Named properties and symbols do not fill holes. Stop at the first missing index.
+  for (let i = 0; i < value.length; i++) if (!Object.hasOwn(value, i)) return true;
+  return false;
+}
+
+export function ownArrayIndices(value: readonly unknown[]): number[] {
+  const indices: number[] = [];
+  for (const key of Object.getOwnPropertyNames(value)) {
+    const idx = Number(key);
+    if (Number.isInteger(idx) && idx >= 0 && idx < value.length && String(idx) === key) {
+      indices.push(idx);
+    }
+  }
+  return indices;
+}
+
 export function mapArrayGraph<T, R>(
   root: readonly T[],
   transform: (array: readonly T[], lookup: (child: readonly T[]) => R) => R,
+  onCycle?: () => never,
 ): R {
   const results = new WeakMap<readonly T[], R>();
   const visited = new WeakSet<readonly T[]>();
+  const active = new Set<readonly T[]>();
   const order: (readonly T[])[] = [];
-  const stack: { readonly array: readonly T[]; index: number }[] = [{ array: root, index: 0 }];
+  const stack: { readonly array: readonly T[]; readonly sparseIndices?: readonly number[]; index: number }[] = [
+    { array: root, ...(isLargeSparseArray(root) ? { sparseIndices: ownArrayIndices(root) } : {}), index: 0 },
+  ];
   visited.add(root);
+  active.add(root);
   while (stack.length > 0) {
     const top = stack[stack.length - 1];
     if (!top) break;
-    if (top.index >= top.array.length) {
+    const limit = top.sparseIndices ? top.sparseIndices.length : top.array.length;
+    if (top.index >= limit) {
+      active.delete(top.array);
       order.push(top.array);
       stack.pop();
       continue;
     }
-    const item = top.array[top.index++];
-    if (Array.isArray(item) && !visited.has(item)) {
+    const idx = top.sparseIndices ? top.sparseIndices[top.index++] : top.index++;
+    if (idx === undefined) continue;
+    const item = top.array[idx];
+    if (!Array.isArray(item)) continue;
+    if (active.has(item)) {
+      if (onCycle) onCycle();
+      throw new WtProtocolError(ErrorCode.InvalidCommand, 'Cyclic array is not supported');
+    }
+    if (!visited.has(item)) {
       visited.add(item);
-      stack.push({ array: item, index: 0 });
+      active.add(item);
+      stack.push({
+        array: item,
+        ...(isLargeSparseArray(item) ? { sparseIndices: ownArrayIndices(item) } : {}),
+        index: 0,
+      });
     }
   }
   const lookup = (child: readonly T[]): R => results.get(child) as R;
@@ -84,20 +123,31 @@ export function snapshotValue(value: EngineValue): ReadonlyEngineValue {
   rootCopy.length = value.length;
   memo.set(value, rootCopy);
   active.add(value);
-  const stack: { readonly source: readonly unknown[]; readonly target: unknown[]; index: number }[] = [
-    { source: value, target: rootCopy, index: 0 },
+  const stack: {
+    readonly source: readonly unknown[];
+    readonly target: unknown[];
+    readonly sparseIndices?: readonly number[];
+    index: number;
+  }[] = [
+    {
+      source: value,
+      target: rootCopy,
+      ...(isLargeSparseArray(value) ? { sparseIndices: ownArrayIndices(value) } : {}),
+      index: 0,
+    },
   ];
   while (stack.length > 0) {
     const frame = stack[stack.length - 1];
     if (!frame) break;
-    if (frame.index >= frame.source.length) {
+    const limit = frame.sparseIndices ? frame.sparseIndices.length : frame.source.length;
+    if (frame.index >= limit) {
       active.delete(frame.source);
       Object.freeze(frame.target);
       stack.pop();
       continue;
     }
-    const i = frame.index++;
-    if (!Object.hasOwn(frame.source, i)) continue;
+    const i = frame.sparseIndices ? frame.sparseIndices[frame.index++] : frame.index++;
+    if (i === undefined || !Object.hasOwn(frame.source, i)) continue;
     const item = frame.source[i];
     if (!Array.isArray(item)) {
       frame.target[i] = cloneLeafValue(item);
@@ -112,11 +162,39 @@ export function snapshotValue(value: EngineValue): ReadonlyEngineValue {
       child.length = item.length;
       memo.set(item, child);
       active.add(item);
-      stack.push({ source: item, target: child, index: 0 });
+      stack.push({
+        source: item,
+        target: child,
+        ...(isLargeSparseArray(item) ? { sparseIndices: ownArrayIndices(item) } : {}),
+        index: 0,
+      });
     }
     frame.target[i] = child;
   }
   return rootCopy as ReadonlyEngineValue;
+}
+
+/** Freeze detached field values once per array, including repeated siblings. */
+export function freezeEngineValue(value: EngineValue): EngineValue {
+  if (!Array.isArray(value) || Object.isFrozen(value)) return value;
+  const stack: EngineValue[][] = [];
+  function enqueue(item: EngineValue | undefined): void {
+    if (!Array.isArray(item) || Object.isFrozen(item)) return;
+    // Mark on discovery so a second edge cannot enqueue the same array.
+    Object.freeze(item);
+    stack.push(item);
+  }
+  enqueue(value);
+  while (stack.length) {
+    const current = stack.pop();
+    if (!current) break;
+    if (isLargeSparseArray(current)) {
+      for (const index of ownArrayIndices(current)) enqueue(current[index]);
+    } else {
+      for (const item of current) enqueue(item);
+    }
+  }
+  return value;
 }
 
 export function freezeDetachedError(error: EvalError): Readonly<EvalError> {
@@ -173,6 +251,7 @@ interface CloneFrame {
   readonly source: unknown[] | Record<string, unknown>;
   readonly target: unknown[] | Record<string, unknown>;
   readonly keys?: readonly string[];
+  readonly indices?: readonly number[];
   index: number;
 }
 
@@ -202,14 +281,11 @@ export function cloneValue(value: unknown): unknown {
   const rootSource = value as unknown[] | Record<string, unknown>;
   const ancestors = new Set<object>([rootSource]);
   const memo = new WeakMap<object, unknown[] | Record<string, unknown>>([[rootSource, rootTarget]]);
-  const stack: CloneFrame[] = [
-    {
-      source: rootSource,
-      target: rootTarget,
-      ...(Array.isArray(rootSource) ? {} : { keys: Object.keys(rootSource) }),
-      index: 0,
-    },
-  ];
+  const frameFor = (source: CloneFrame['source'], target: CloneFrame['target']): CloneFrame => {
+    if (!Array.isArray(source)) return { source, target, index: 0, keys: Object.keys(source) };
+    return { source, target, index: 0, ...(isLargeSparseArray(source) ? { indices: ownArrayIndices(source) } : {}) };
+  };
+  const stack: CloneFrame[] = [frameFor(rootSource, rootTarget)];
   const visit = (entry: unknown): unknown => {
     if (entry === null || typeof entry !== 'object' || entry instanceof Date) return cloneLeafValue(entry);
     const childSource = entry as unknown[] | Record<string, unknown>;
@@ -220,12 +296,7 @@ export function cloneValue(value: unknown): unknown {
       if (!childTarget) return cloneLeafValue(childSource);
       memo.set(childSource, childTarget);
       ancestors.add(childSource);
-      stack.push({
-        source: childSource,
-        target: childTarget,
-        ...(Array.isArray(childSource) ? {} : { keys: Object.keys(childSource) }),
-        index: 0,
-      });
+      stack.push(frameFor(childSource, childTarget));
     }
     return childTarget;
   };
@@ -233,13 +304,14 @@ export function cloneValue(value: unknown): unknown {
     const frame = stack[stack.length - 1];
     if (!frame) break;
     if (Array.isArray(frame.source)) {
-      if (frame.index >= frame.source.length) {
+      const limit = frame.indices?.length ?? frame.source.length;
+      if (frame.index >= limit) {
         ancestors.delete(frame.source);
         stack.pop();
         continue;
       }
-      const i = frame.index++;
-      if (Object.hasOwn(frame.source, i)) (frame.target as unknown[])[i] = visit(frame.source[i]);
+      const i = frame.indices ? frame.indices[frame.index++] : frame.index++;
+      if (i !== undefined && Object.hasOwn(frame.source, i)) (frame.target as unknown[])[i] = visit(frame.source[i]);
       continue;
     }
     const keys = frame.keys ?? [];
@@ -291,6 +363,17 @@ export function valuesEqual(left: unknown, right: unknown): boolean {
     if (Array.isArray(a) && Array.isArray(b)) {
       if (a.length !== b.length) return false;
       if (markPairSeen((seen ??= new WeakMap()), a, b)) continue;
+      if (isLargeSparseArray(a) || isLargeSparseArray(b)) {
+        const aKeys = ownArrayIndices(a);
+        const bKeys = ownArrayIndices(b);
+        if (aKeys.length !== bKeys.length) return false;
+        for (let j = 0; j < aKeys.length; j += 1) {
+          const idx = aKeys[j];
+          if (idx === undefined || bKeys[j] !== idx) return false;
+          stack.push([a[idx], b[idx]]);
+        }
+        continue;
+      }
       for (let i = 0; i < a.length; i += 1) {
         if (Object.hasOwn(a, i) !== Object.hasOwn(b, i)) return false;
         stack.push([a[i], b[i]]);

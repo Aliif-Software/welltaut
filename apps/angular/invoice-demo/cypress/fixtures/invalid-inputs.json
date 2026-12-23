@@ -1,0 +1,7 @@
+{
+  "v": 1,
+  "mode": "inputs",
+  "schemaFormat": "welltaut",
+  "schema": { "note": { "value": "initial" } },
+  "data": { "unknown": "bad" }
+}

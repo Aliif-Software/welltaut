@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  lintSchema,
+  SchemaLintCode,
   canonicalDecimal,
   compareDecimal,
   applyMigrations,
@@ -19,8 +21,98 @@ import {
   WtValidation,
   EngineHistory,
 } from '../src';
+import { getEngineInternalHost } from '../src/core/engine-internal';
 
 const precision = PrecisionMode.Decimal;
+
+describe('builtin DECIMAL promotion', () => {
+  const rule = 'DECIMAL("0.1") + DECIMAL("0.2") == DECIMAL("0.3")';
+  const visibility = { rule, onHide: HiddenValueBehavior.Preserve };
+  const validations = [{ rule, message: 'Inexact' }];
+
+  it('selects exact arithmetic independently for rules, visibility and validation', () => {
+    const engine = new WtEngine();
+    const validation = new WtValidation(engine);
+    engine.compile({ shown: { value: 1, visibility }, checked: { value: 1, validations } });
+    expect(engine.getVisibilityError('shown')).toBeUndefined();
+    expect(engine.isFieldVisible('shown')).toBe(true);
+    expect(validation.validateField('checked').valid).toBe(true);
+    engine.compile({
+      check: { rule },
+      amount: { rule: 'DECIMAL("0.1")' },
+      dependent: { rule: 'amount + 0.2' },
+      literal: { rule: 'IF(true, 1, "DECIMAL")' },
+    });
+    expect(engine.exportState().values).toMatchObject({ check: true, amount: '0.1', dependent: '0.3', literal: 1 });
+    validation.destroy();
+    engine.destroy();
+  });
+
+  it('honors explicit Standard even when a Decimal evaluator is available', () => {
+    const engine = new WtEngine({ defaultPrecision: precision });
+    const validation = new WtValidation(engine);
+    const standard = PrecisionMode.Standard;
+    engine.compile({
+      check: { precision: standard, rule },
+      shown: { precision: standard, value: 1, visibility },
+      checked: { precision: standard, value: 1, validations },
+    });
+    expect(engine.explain('check').error?.code).toBe(ErrorCode.EvalTypeMismatch);
+    expect(engine.getVisibilityError('shown')?.code).toBe(ErrorCode.EvalTypeMismatch);
+    expect(validation.validateField('checked').valid).toBe(false);
+    const host = getEngineInternalHost(engine);
+    const parsed = host.parseExpression(rule);
+    if (!parsed.ok) throw new Error('Expected a valid expression');
+    expect(host.evaluateFieldExpression('checked', parsed.node, [])).toMatchObject({
+      ok: false,
+      error: { code: ErrorCode.EvalTypeMismatch },
+    });
+    validation.destroy();
+    engine.destroy();
+  });
+
+  it('promotes empty wildcard templates and recalculates after metadata patches', () => {
+    const engine = new WtEngine();
+    engine.compile({
+      rows: { collection: { itemSchema: { amount: { rule: 'DECIMAL("0.1")' } } } },
+      total: { rule: 'SUM(rows[*].amount) + 0.2' },
+    });
+    expect(engine.explain('total').value).toBe('0.2');
+    engine.appendItem('rows');
+    expect(engine.explain('total').value).toBe('0.3');
+    engine.compile({ amount: { rule: '1' } });
+    engine.dispatch({ type: CommandType.PatchMetadata, path: 'amount', payload: { rule } });
+    expect(engine.explain('amount').value).toBe(true);
+    engine.destroy();
+  });
+
+  it('lints Decimal dependencies in Standard visibility and validation expressions', () => {
+    const expression = 'TO_NUMBER(price / 3) > DECIMAL("1")';
+    const { issues } = lintSchema({
+      price: { precision },
+      shown: { precision: PrecisionMode.Standard, visibility: { ...visibility, rule: expression } },
+      checked: { precision: PrecisionMode.Standard, validations: [{ rule: expression, message: 'Low' }] },
+    });
+    expect(
+      issues
+        .filter((issue) => issue.code === SchemaLintCode.UnroundedDecimalDivision)
+        .map((issue) => issue.path)
+        .sort(),
+    ).toEqual(['checked', 'shown']);
+  });
+
+  it('lints DECIMAL conversions and downstream division as exact expressions', () => {
+    const { issues } = lintSchema({
+      amount: { rule: 'ROUND(DECIMAL("0.12"), 1)' },
+      third: { rule: 'amount / 3' },
+      shown: { visibility: { ...visibility, rule: 'ROUND(DECIMAL("0.12"), 1) > 0' } },
+    });
+    expect(issues.some((issue) => issue.code === SchemaLintCode.NonDecimalRound)).toBe(false);
+    expect(issues).toContainEqual(
+      expect.objectContaining({ path: 'third', code: SchemaLintCode.UnroundedDecimalDivision }),
+    );
+  });
+});
 
 describe('compareDecimal', () => {
   it.each([

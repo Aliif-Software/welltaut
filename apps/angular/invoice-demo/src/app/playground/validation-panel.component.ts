@@ -1,9 +1,10 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
-import { toStructuredData, type ActionCommand, type ValidationIssue, type ValidationQuery } from '@welltaut/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, linkedSignal } from '@angular/core';
+import { toStructuredData, type ActionCommand, type ValidationIssue } from '@welltaut/core';
 import type { CompiledJsonSchema, JsonSchemaIssue } from '@welltaut/json-schema';
 
 import { formatValidationIssueMessage } from '../../../../../shared/issue-focus';
 import { SchemaFormat } from '../../../../../shared/playground/constants';
+import type { PlaygroundScope } from '../../../../../shared/playground/schema-utils';
 import { PlaygroundEngineService } from './playground-engine.service';
 import { PreviewPanelComponent } from './preview-panel.component';
 import { SelectMenuComponent } from './select-menu.component';
@@ -123,7 +124,7 @@ import { SelectMenuComponent } from './select-menu.component';
           @if (engineValidation().issues.length === 0) {
             <p class="text-xs text-ok">All runtime validation rules pass.</p>
           } @else {
-            <ul className="space-y-1.5">
+            <ul class="space-y-1.5">
               @for (issue of engineValidation().issues; track $index) {
                 <li class="rounded border border-line bg-page text-xs">
                   <button
@@ -163,7 +164,7 @@ export class ValidationPanelComponent {
   readonly compiledSchema = input<CompiledJsonSchema | null>(null);
   readonly dataForCheck = input<unknown>({});
   readonly fieldPaths = input.required<readonly string[]>();
-  readonly objectScopes = input.required<readonly string[]>();
+  readonly objectScopes = input.required<readonly PlaygroundScope[]>();
   readonly stagedCommands = input.required<readonly ActionCommand[]>();
   readonly sampleCommands = input<readonly ActionCommand[]>([]);
   readonly stressTest = input<
@@ -182,10 +183,13 @@ export class ValidationPanelComponent {
   readonly committed = output<void>();
 
   private readonly engineService = inject(PlaygroundEngineService);
-  readonly selectedScope = signal('all');
+  readonly selectedScope = linkedSignal({
+    source: this.objectScopes,
+    computation: (scopes, previous): string => scopes.find(({ path }) => path === previous?.value)?.path ?? '',
+  });
   readonly scopeOptions = computed(() => [
-    { value: 'all', label: 'all (whole form)' },
-    ...this.objectScopes().map((scope) => ({ value: scope, label: scope })),
+    { value: '', label: 'all (whole form)' },
+    ...this.objectScopes().map(({ path }) => ({ value: path, label: path })),
   ]);
 
   readonly jsonCheck = computed<{ issues: readonly JsonSchemaIssue[]; error: string | null }>(() => {
@@ -211,20 +215,10 @@ export class ValidationPanelComponent {
   }>(() => {
     this.engineService.version();
     if (!this.engineService.engine.isCompiled()) return { issues: [], ready: false };
-    const scope = this.selectedScope();
-    const query: ValidationQuery = scope === 'all' ? {} : { scopes: [{ kind: 'object', path: scope }] };
-    try {
-      const status = this.engineService.validation.getValidationStatus(query);
-      return { issues: status.issues, ready: status.ready };
-    } catch {
-      const fallback = this.engineService.validation.getValidationStatus({});
-      return { issues: fallback.issues, ready: fallback.ready };
-    }
+    const selected = this.selectedScope();
+    const scope = this.objectScopes().find(({ path }) => path === selected);
+    return this.engineService.validation.getValidationStatus(scope ? { scopes: [scope] } : {});
   });
-
-  onScopeChange(event: Event): void {
-    this.selectedScope.set((event.target as HTMLSelectElement).value);
-  }
 
   getCausePaths(issue: ValidationIssue): readonly string[] {
     return issue.kind === 'evaluation' && issue.causePaths ? issue.causePaths : [];

@@ -186,7 +186,7 @@ export const sumDefinition: FunctionDefinition = {
   },
 };
 
-/** COUNT skips null scalars and null entries in each array argument. */
+/** Standard COUNT visits one level. Decimal aggregates traverse nested arrays. */
 export function countValues(args: readonly unknown[]): number {
   let count = 0;
   for (const arg of args) {

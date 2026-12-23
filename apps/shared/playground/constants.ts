@@ -1,7 +1,8 @@
 import { TimeZone } from '@welltaut/core';
 import { publishConfig, version as coreVersion } from '@welltaut/core/package.json';
 
-export const PLAYGROUND_VERSION_LABEL = `${coreVersion} · @${publishConfig.tag}`;
+const releaseTag = (publishConfig as { readonly tag?: string } | undefined)?.tag ?? 'latest';
+export const PLAYGROUND_VERSION_LABEL = `${coreVersion} · @${releaseTag}`;
 
 export const PLAYGROUND_CLOCK_EPOCH_MS = Date.UTC(2026, 0, 15, 12, 0, 0);
 export const PLAYGROUND_TIME_ZONE = TimeZone.Utc;
@@ -10,6 +11,8 @@ export const SCHEMA_COMPILE_DEBOUNCE_MS = 200;
 export const SHARE_PAYLOAD_VERSION = 1;
 export const SHARE_MAX_COMPRESSED_BYTES = 16 * 1024;
 export const SHARE_MAX_DECOMPRESSED_BYTES = 128 * 1024;
+export const JSON_FILE_MAX_BYTES = 16 * 1024 * 1024;
+export const JSON_FILE_MAX_NODES = 1_000_000;
 export const SHARE_HASH_PREFIX = '#pg=';
 
 export const ShareMode = {

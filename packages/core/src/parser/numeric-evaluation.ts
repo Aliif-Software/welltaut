@@ -1,5 +1,5 @@
 import { AstNodeType, ErrorCode, RoundingMode } from '../constants';
-import { countValues, createElementIterationScope, isBuiltinEvaluator, sameBuiltinValue } from '../core/builtins';
+import { containsValue, createElementIterationScope, isBuiltinEvaluator } from '../core/builtins';
 import {
   FunctionName,
   PrecisionMode,
@@ -7,7 +7,9 @@ import {
   type IFunctionRegistryView,
   type ValueNode,
 } from '../core/model';
+import { isLargeSparseArray, mapArrayGraph, ownArrayIndices } from '../core/transaction-values';
 import {
+  addTermCounts,
   BigDecimal,
   DecimalArithmetic,
   DecimalError,
@@ -54,6 +56,8 @@ function argumentAt(args: readonly ASTNode[], index: number): ASTNode {
   }
   return node;
 }
+
+type AggregateTerm = { readonly value: ExactNumeric; readonly count: bigint };
 
 function failExpected(
   operation: string,
@@ -314,9 +318,6 @@ export class NumericEvaluation {
       }
       return { ok: true, value: arithmetic.fromInteger(BigInt(value.length)) };
     }
-    if (name === FunctionName.Count) {
-      return { ok: true, value: arithmetic.fromInteger(BigInt(countValues(args.value))) };
-    }
     if (name === FunctionName.IsNull) {
       return { ok: true, value: args.value[0] === null };
     }
@@ -329,53 +330,51 @@ export class NumericEvaluation {
       if (!Array.isArray(haystack) || needle === undefined) {
         return failExpected(name, haystack ?? null, 'array or string with a text needle');
       }
-      return {
-        ok: true,
-        value: haystack.some((item) => {
-          const itemNumeric = isExactNumeric(item) || typeof item === 'number';
-          const needleNumeric = isExactNumeric(needle) || typeof needle === 'number';
-          if (itemNumeric && needleNumeric) {
-            return arithmetic.compare(this.exactNumber(item), this.exactNumber(needle)) === 0;
-          }
-          return sameBuiltinValue(item, needle);
-        }),
-      };
-    }
-    if (name === FunctionName.Sum || name === FunctionName.Avg) {
-      const values: ExactNumeric[] = [];
-      for (const item of args.value.flat()) {
-        if (item !== null) values.push(this.exactNumber(item));
+      try {
+        return {
+          ok: true,
+          value: containsValue(haystack, needle, (a, b) => {
+            if ((isExactNumeric(a) || typeof a === 'number') && (isExactNumeric(b) || typeof b === 'number'))
+              return arithmetic.compare(this.exactNumber(a), this.exactNumber(b)) === 0;
+            return Object.is(a, b);
+          }),
+        };
+      } catch (error) {
+        if (!(error instanceof DecimalError)) throw error;
+        return failDecimal(error, [argumentAt(node.args, 0)]);
       }
-      return { ok: true, value: arithmetic.aggregate(values, name === FunctionName.Avg) };
     }
-    if (name === FunctionName.Min || name === FunctionName.Max) {
-      let best: ExactNumeric | null = null;
-      for (const item of args.value.flat()) {
-        if (item === null) continue;
-        const value = this.exactNumber(item);
-        const order = best === null ? 0 : arithmetic.compare(value, best);
-        if (best === null || (name === FunctionName.Min ? order < 0 : order > 0)) best = value;
-      }
-      return { ok: true, value: best };
+    if (
+      name === FunctionName.Sum ||
+      name === FunctionName.Avg ||
+      name === FunctionName.Count ||
+      name === FunctionName.Min ||
+      name === FunctionName.Max
+    ) {
+      return this.#aggregate(node, args.value, arithmetic);
     }
     let a: ExactNumeric;
     try {
       a = this.exactNumber(args.value[0] ?? null);
     } catch (error) {
       if (!(error instanceof DecimalError)) throw error;
-      if (name === FunctionName.Abs || name === FunctionName.Sqrt) {
-        return failDecimal(error, [argumentAt(node.args, 0)]);
-      }
-      throw error;
+      return failDecimal(error, [argumentAt(node.args, 0)]);
     }
     let value: ExactNumeric;
     switch (name) {
       case FunctionName.Abs:
         value = arithmetic.absolute(a);
         break;
-      case FunctionName.Mod:
+      case FunctionName.Mod: {
+        let b: ExactNumeric;
         try {
-          value = arithmetic.mod(a, this.exactNumber(args.value[1] ?? null));
+          b = this.exactNumber(args.value[1] ?? null);
+        } catch (error) {
+          if (!(error instanceof DecimalError)) throw error;
+          return failDecimal(error, [argumentAt(node.args, 1)]);
+        }
+        try {
+          value = arithmetic.mod(a, b);
         } catch (error) {
           if (!(error instanceof DecimalError)) throw error;
           return failDecimal(
@@ -384,9 +383,29 @@ export class NumericEvaluation {
           );
         }
         break;
-      case FunctionName.Power:
-        value = arithmetic.power(a, this.exactNumber(args.value[1] ?? null));
+      }
+      case FunctionName.Power: {
+        let b: ExactNumeric;
+        try {
+          b = this.exactNumber(args.value[1] ?? null);
+        } catch (error) {
+          if (!(error instanceof DecimalError)) throw error;
+          return failDecimal(error, [argumentAt(node.args, 1)]);
+        }
+        try {
+          value = arithmetic.power(a, b);
+        } catch (error) {
+          if (!(error instanceof DecimalError)) throw error;
+          const culprit =
+            error.code === ErrorCode.EvalDivisionByZero
+              ? [argumentAt(node.args, 0)]
+              : error.code === ErrorCode.EvalInvalidArgument
+                ? [argumentAt(node.args, 1)]
+                : undefined;
+          return failDecimal(error, culprit);
+        }
         break;
+      }
       case FunctionName.Sqrt:
         try {
           value = arithmetic.sqrt(a);
@@ -459,6 +478,82 @@ export class NumericEvaluation {
     return { ok: true, value: round(scale, mode) };
   }
 
+  #aggregate(node: CallExpressionNode, args: RuntimeValue[], arithmetic: DecimalArithmetic): EvalResult<RuntimeValue> {
+    const name = node.callee;
+    const extrema = name === FunctionName.Min || name === FunctionName.Max;
+    const countOnly = name === FunctionName.Count;
+    const terms: AggregateTerm[] = [];
+    let best: ExactNumeric | null = null;
+    let total = 0n;
+    const zero = arithmetic.fromInteger(0n);
+    const consider = (item: RuntimeValue) => {
+      const value = this.exactNumber(item);
+      const order = best === null ? 0 : arithmetic.compare(value, best);
+      if (best === null || (name === FunctionName.Min ? order < 0 : order > 0)) best = value;
+    };
+
+    for (const [index, entry] of args.entries()) {
+      if (entry === null) continue;
+      try {
+        if (!Array.isArray(entry)) {
+          if (extrema) consider(entry);
+          else {
+            total = addTermCounts(total, 1n);
+            if (!countOnly) terms.push({ value: this.exactNumber(entry), count: 1n });
+          }
+          continue;
+        }
+        // Count every edge, but compute each shared subtree only once. MIN
+        // and MAX are independent of multiplicity and need no subtotal.
+        let invalid: DecimalError | undefined;
+        const term = mapArrayGraph<RuntimeValue, AggregateTerm>(
+          entry,
+          (current, lookup) => {
+            let count = 0n;
+            const parts: AggregateTerm[] = [];
+            const indices = isLargeSparseArray(current) ? ownArrayIndices(current) : undefined;
+            for (let j = 0; j < (indices?.length ?? current.length); j++) {
+              const i = indices?.[j] ?? j;
+              if (!Object.hasOwn(current, i)) continue;
+              const item = current[i];
+              if (item === null || item === undefined) continue;
+              if (extrema) {
+                if (!Array.isArray(item)) consider(item);
+                continue;
+              }
+              const child = Array.isArray(item) ? lookup(item) : undefined;
+              count = addTermCounts(count, child?.count ?? 1n);
+              if (countOnly || invalid || child?.count === 0n) continue;
+              try {
+                parts.push(child ?? { value: this.exactNumber(item), count: 1n });
+              } catch (error) {
+                if (!(error instanceof DecimalError)) throw error;
+                // Finish the bounded count so an oversized graph always fails as overflow.
+                invalid = error;
+              }
+            }
+            const value = parts.length && !invalid ? arithmetic.aggregateTerms(parts, false, true) : zero;
+            return { value: value ?? zero, count };
+          },
+          () => {
+            throw new DecimalError(ErrorCode.EvalTypeMismatch, 'Cyclic array is not supported');
+          },
+        );
+        if (invalid) throw invalid;
+        total = addTermCounts(total, term.count);
+        if (!countOnly && term.count) terms.push(term);
+      } catch (error) {
+        if (!(error instanceof DecimalError)) throw error;
+        return failDecimal(error, [argumentAt(node.args, index)]);
+      }
+    }
+    if (extrema) return { ok: true, value: best };
+    return {
+      ok: true,
+      value: countOnly ? arithmetic.fromInteger(total) : arithmetic.aggregateTerms(terms, name === FunctionName.Avg),
+    };
+  }
+
   #evaluateExactIterator(
     node: CallExpressionNode,
     context: EvalContext,
@@ -489,7 +584,12 @@ export class NumericEvaluation {
             ? this.evaluateChecked(argumentAt(node.args, 2), scope)
             : { ok: true as const, value: item };
         if (!selected.ok) return selected;
-        selectedValues.push(this.exactNumber(selected.value));
+        try {
+          selectedValues.push(this.exactNumber(selected.value));
+        } catch (error) {
+          if (!(error instanceof DecimalError)) throw error;
+          return failDecimal(error, [argumentAt(node.args, node.args.length === 3 ? 2 : 0)]);
+        }
       }
     }
     return {

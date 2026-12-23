@@ -1,10 +1,11 @@
-import { ErrorCode } from '../constants';
+import { EngineLimit, ErrorCode } from '../constants';
 import { DecimalArithmetic, type DecimalOptions } from '../precision/big-decimal';
 import { isDecimalInput, normalizeDecimalInput } from '../precision/decimal-input';
 import { resolveSnapshotField } from './collection-template';
 import { eachParent } from './container-presence';
 import { resolveCollection } from './engine-state-io';
 import { WtProtocolError } from './errors';
+import { isPlainRecord } from './field-guards';
 import { type PrecisionMode, type WtSchema, type EngineValue, type ExportedEngineState } from './model';
 import { hasForbiddenProtoSegment, isDescendantPath, isValidDeclarationPath } from './path';
 import { cloneSchema } from './schema-validator';
@@ -26,6 +27,63 @@ export interface MigrationResult {
   to: string;
   steps: string[];
   state: ExportedEngineState;
+}
+
+// Migrations also accept uncompiled schemas. Snapshot each template once so
+// getters cannot change the graph between counting and cloning. Each expanded
+// occurrence still needs its own mutable copy for the migration callback.
+function cloneMigrationSchema(root: WtSchema): WtSchema {
+  const templates = new Map<WtSchema, { schema: WtSchema; size: number; height: number }>();
+  const active = new Set<WtSchema>();
+  let fields = 0;
+
+  function charge(count: number, height: number): void {
+    fields += count;
+    if (fields > EngineLimit.MaxSchemaFields || active.size + height > EngineLimit.MaxSchemaDepth) {
+      throw new WtProtocolError(ErrorCode.MigrationError, 'Migration schema exceeds field or nesting limits.');
+    }
+  }
+
+  function requireRecord(value: unknown): void {
+    if (!isPlainRecord(value)) {
+      throw new WtProtocolError(ErrorCode.MigrationError, 'Expected a plain record in migration schema.');
+    }
+  }
+
+  function visit(source: WtSchema) {
+    requireRecord(source);
+    const known = templates.get(source);
+    if (known) {
+      charge(known.size, known.height);
+      return known;
+    }
+    if (active.has(source)) {
+      throw new WtProtocolError(ErrorCode.MigrationError, 'Circular collection schema in migration.');
+    }
+    charge(0, 1);
+    const start = fields;
+    active.add(source);
+    const schema: WtSchema = {};
+    let height = 1;
+    for (const [path, field] of Object.entries(source)) {
+      charge(1, 0);
+      requireRecord(field);
+      const copy = { ...field };
+      if (copy.collection !== undefined) {
+        requireRecord(copy.collection);
+        const child = visit(copy.collection.itemSchema);
+        height = Math.max(height, child.height + 1);
+        copy.collection = { itemSchema: child.schema };
+      }
+      setOwnProperty(schema, path, copy);
+    }
+    active.delete(source);
+    const result = { schema, size: fields - start, height };
+    templates.set(source, result);
+    return result;
+  }
+
+  return cloneSchema(visit(root).schema);
 }
 
 /**
@@ -80,7 +138,7 @@ export function applyMigrations(
 
   let current = fromVersion;
   let currentState = cloneState(state);
-  const workingSchema = cloneSchema(schema);
+  const workingSchema = cloneMigrationSchema(schema);
   const steps: string[] = [];
   const guard = migrations.length + 2;
 
@@ -131,20 +189,27 @@ export function renamePath(state: ExportedEngineState, fromPath: string, toPath:
   renameEntries(next.values, destination);
   renameEntries(next.errors, destination);
   if (next.rowKeys) renameEntries(next.rowKeys, destination);
-  if (next.version === StateVersion.Ordered) {
-    renameEntries(next.order, rename);
+  if (next.version === StateVersion.Ordered && state.version === StateVersion.Ordered) {
+    renameEntries(next.order, destination);
     const paths = new Set(next.presentContainers.map(destination));
     if (paths.size !== next.presentContainers.length) conflict(toPath);
     for (const path of paths) eachParent(path, (parent) => paths.add(parent));
-    for (const path of Object.keys(state.values)) {
-      const target = rename(path);
-      if (target !== path) {
-        eachParent(target, (parent) => {
-          if (Object.hasOwn(next.values, parent) || Object.hasOwn(next.errors, parent)) conflict(parent);
-          paths.add(parent);
-        });
+    const checkRenamedParents = (keys: Iterable<string>): void => {
+      for (const path of keys) {
+        const target = rename(path);
+        if (target !== path) {
+          eachParent(target, (parent) => {
+            if (hasAncestorConflict(next, parent)) conflict(parent);
+            paths.add(parent);
+          });
+        }
       }
-    }
+    };
+    checkRenamedParents(Object.keys(state.values));
+    checkRenamedParents(Object.keys(state.errors));
+    checkRenamedParents(Object.keys(state.rowKeys));
+    checkRenamedParents(Object.keys(state.order));
+    checkRenamedParents(state.presentContainers);
     next.presentContainers = [...paths].sort();
   }
   for (const error of Object.values(next.errors)) {
@@ -155,15 +220,27 @@ export function renamePath(state: ExportedEngineState, fromPath: string, toPath:
   return next;
 }
 
-// V2 cannot represent a value, diagnostic or collection at the same
-// destination. Check the original records, independently of rename order.
+function hasAncestorConflict(
+  state: Extract<ExportedEngineState, { version: typeof StateVersion.Ordered }>,
+  parent: string,
+): boolean {
+  return (
+    Object.hasOwn(state.values, parent) ||
+    Object.hasOwn(state.errors, parent) ||
+    Object.hasOwn(state.rowKeys, parent) ||
+    Object.hasOwn(state.order, parent)
+  );
+}
+
+// Check the original records independently of rename order so values, diagnostics,
+// row identities, and containers never collide on the same destination.
 function assertUnused(state: ExportedEngineState, path: string): void {
   if (
-    state.version === StateVersion.Ordered &&
-    (Object.hasOwn(state.values, path) ||
-      Object.hasOwn(state.errors, path) ||
-      Object.hasOwn(state.rowKeys, path) ||
-      state.presentContainers.includes(path))
+    Object.hasOwn(state.values, path) ||
+    Object.hasOwn(state.errors, path) ||
+    (state.rowKeys !== undefined && Object.hasOwn(state.rowKeys, path)) ||
+    (state.version === StateVersion.Ordered &&
+      (Object.hasOwn(state.order, path) || state.presentContainers.includes(path)))
   )
     conflict(path);
 }
@@ -193,9 +270,12 @@ export function ensureDefault(state: ExportedEngineState, path: string, value: E
     assertTarget(path);
     assertUnused(state, path);
     setOwnProperty(next.values, path, cloneValue(value));
-    if (next.version === StateVersion.Ordered) {
+    if (next.version === StateVersion.Ordered && state.version === StateVersion.Ordered) {
       const present = new Set(next.presentContainers);
-      eachParent(path, (parent) => present.add(parent));
+      eachParent(path, (parent) => {
+        if (hasAncestorConflict(next, parent)) conflict(parent);
+        present.add(parent);
+      });
       next.presentContainers = [...present].sort();
     }
   }
@@ -239,7 +319,13 @@ export function migrateLegacyDecimalState(
       }
     }
   }
-  if (next.version === StateVersion.Ordered) {
+  if (next.version === StateVersion.Ordered && state.version === StateVersion.Ordered) {
+    for (const path of Object.keys(next.order)) {
+      if (!snapshotRowSegments(schema, path)) {
+        delete next.order[path];
+        removedRows.push(path);
+      }
+    }
     next.presentContainers = next.presentContainers.filter(
       (container) =>
         Boolean(snapshotRowSegments(schema, container)) &&

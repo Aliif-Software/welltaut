@@ -88,6 +88,7 @@ export function createInitialPair(
 
   // Core freezes its view at compile time. Keep the caller's registry reversible until
   // visible activation succeeds, preserving its own registration and lookup semantics.
+  const capture = registry.captureRegistrationRollback?.bind(registry);
   let activated = false;
   let frozen = false;
   let undo: (() => void) | undefined;
@@ -117,11 +118,13 @@ export function createInitialPair(
         assertMutable();
         registry.registerFunction(...args);
       },
-      captureRegistrationRollback: () => {
-        if (activated || frozen) return registry.captureRegistrationRollback?.() ?? (() => {});
-        undo = registry.captureRegistrationRollback?.();
-        return rollback;
-      },
+      ...(capture && {
+        captureRegistrationRollback: () => {
+          if (activated || frozen) return capture();
+          undo = capture();
+          return rollback;
+        },
+      }),
     },
   });
   return {

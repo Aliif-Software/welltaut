@@ -7,6 +7,7 @@ import {
   type EngineValue,
   type NumericDraftOptions,
 } from '@welltaut/core';
+import { canClearNumericEdit, parseNumericEdit } from '@welltaut/internal-focus';
 import { useState, type FocusEventHandler, type InputHTMLAttributes } from 'react';
 
 import { formatDisplayValue } from './format-display-value';
@@ -76,7 +77,9 @@ export function WtInputField({
     setBlurredDraft(null);
   }
   const numeric = type === 'number';
-  const parsed = numeric && draft ? parseNumericDraft(draft.text, draftOptions) : null;
+  const [canonical, setCanonical] = useState(false);
+  const mode = draft || rawDraft !== null ? canonical : undefined;
+  const parsed = numeric && draft ? parseNumericDraft(draft.text, mode ? undefined : draftOptions) : null;
   const hideIncomplete =
     numeric &&
     draft &&
@@ -110,7 +113,9 @@ export function WtInputField({
         onBlur={(event) => {
           onInteract();
           setBlurredDraft(draft ? { path: draftPath, text: draft.text } : null);
-          if (numeric) onRawDraftChange(null);
+          if (numeric && rawDraft !== null && canClearNumericEdit(formatDisplayValue(value), draftOptions?.normalize)) {
+            onRawDraftChange(null);
+          }
           onBlur?.(event);
         }}
         onChange={(event) => {
@@ -120,7 +125,8 @@ export function WtInputField({
             onValueChange(raw);
             return;
           }
-          const next = parseNumericDraft(raw, draftOptions);
+          const { parsed: next, canonical } = parseNumericEdit(raw, displayValue, value, mode, draftOptions);
+          setCanonical(canonical);
           setBlurredDraft(null);
           if (next.kind === 'value' || next.kind === 'empty') {
             try {

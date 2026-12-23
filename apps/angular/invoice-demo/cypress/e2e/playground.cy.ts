@@ -14,11 +14,49 @@ describe('Playground route', () => {
     cy.get('[data-testid="json-schema-check-panel"]').should('be.visible');
     cy.get('[data-testid="wt-validation-panel"]').should('be.visible');
 
-    // Switching presets recompiles cleanly with no compile banner errors.
+    const scope = 'button[aria-label="Validation scope"]';
+    cy.get(scope).click();
+    cy.contains('[role="option"]', 'items').click();
+    cy.get(scope).should('contain.text', 'items');
     cy.get('[data-testid="preset-selector"]').click();
     cy.contains('[role="option"]', 'Conditional Visibility').click();
+    cy.get(scope).should('not.exist');
+    cy.get('[data-testid="preset-selector"]').click();
+    cy.contains('[role="option"]', 'Exact Decimal Invoice').click();
+    cy.get(scope).should('contain.text', 'whole form');
     cy.contains('button', 'Live Form').click();
     cy.contains('Auto-compiles as you edit').should('be.visible');
+  });
+
+  it('retains invalid numeric drafts and scopes validation to collection rows', () => {
+    cy.visit('/playground');
+    const price = 'input[data-wt-path="items[0].unitPrice"]';
+    const qty = 'input[data-wt-path="items[0].qty"]';
+    for (const text of ['-', '.', '1e-', 'abc']) {
+      cy.get(price).clear().type(text).blur().should('have.value', text);
+    }
+    cy.get(qty).clear().type('-').blur().should('have.value', '-');
+    cy.get('input[data-wt-path="discount"]').clear().type('-');
+    cy.contains('button', 'Validation & Preview').click();
+    const panel = '[data-testid="wt-validation-panel"]';
+    cy.get(panel).should('contain.text', 'discount').and('contain.text', 'items[0].unitPrice');
+    cy.get('button[aria-label="Validation scope"]').click();
+    cy.contains('[role="option"]', 'items').click();
+    cy.get(panel).should('not.contain.text', 'discount').and('contain.text', 'items[0].qty');
+    cy.contains('button', 'Live Form').click();
+    cy.get(price).should('have.value', 'abc').clear().type('0.25').blur().should('have.value', '0.25');
+    cy.get(qty).clear().type('2');
+    cy.contains('button', 'Validation & Preview').click();
+    cy.get(panel).should('not.contain.text', 'items[0].unitPrice').and('not.contain.text', 'items[0].qty');
+  });
+
+  it('keeps an edited form when uploaded data does not match its schema', () => {
+    cy.visit('/playground');
+    const quantity = 'input[data-wt-path="items[0].qty"]';
+    cy.get(quantity).clear().type('37').blur();
+    cy.get('input[type="file"]').selectFile('cypress/fixtures/invalid-inputs.json', { force: true });
+    cy.get('[data-testid="share-status-banner"]').should('contain.text', 'unknownKey');
+    cy.get(quantity).should('have.value', '37');
   });
 
   it('focuses an editable field when clicking an evaluation issue on the Validation tab', () => {

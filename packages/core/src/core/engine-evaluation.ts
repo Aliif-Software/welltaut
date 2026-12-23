@@ -8,7 +8,7 @@ import { isDecimalInput } from '../precision/decimal-input';
 import { overrideDecimalShape } from '../precision/decimal-value';
 import { collectCollectionWildcardKeys } from './collection-runtime';
 import type { EngineLifecycleObserver } from './engine-internal';
-import { PrecisionResolver, resolveFieldPrecision } from './engine-precision';
+import { callsDecimal, PrecisionResolver, resolveFieldPrecision } from './engine-precision';
 import { EngineSchema } from './engine-schema';
 import { applyCompileHiddenResets, applyHiddenResets, type HiddenResetContext } from './hidden-resets';
 import {
@@ -306,25 +306,33 @@ export class EngineEvaluation {
     return this.tx.frameManager.readPendingNode(path) ?? this.tx.blackboard.get(path);
   }
 
-  #resolveEvaluatorForDependencies(path: string, field: WtField | undefined, bindings: ExpressionBindings): Evaluator {
-    const decimalEvaluator = this.#decimalEvaluator;
-    if (!decimalEvaluator) return this.#evaluator;
+  #resolveEvaluatorForDependencies(
+    path: string,
+    field: WtField | undefined,
+    bindings: ExpressionBindings,
+    ast: ASTNode,
+  ): Evaluator {
     if (
-      resolveFieldPrecision(field, this.model.defaultPrecision) === PrecisionMode.Decimal ||
-      this.precision.isEffectiveDecimalPath(path)
-    ) {
-      return decimalEvaluator;
-    }
-    for (const dep of bindings.paths) {
-      if (this.precision.isEffectiveDecimalPath(dep)) return decimalEvaluator;
-    }
-    return this.#evaluator;
+      this.#decimalEvaluator &&
+      (resolveFieldPrecision(field, this.model.defaultPrecision) === PrecisionMode.Decimal ||
+        this.precision.isEffectiveDecimalPath(path) ||
+        bindings.paths.some((dep) => this.precision.isEffectiveDecimalPath(dep)))
+    )
+      return this.#decimalEvaluator;
+    return field?.precision !== PrecisionMode.Standard && callsDecimal(ast, this.functionRegistry)
+      ? this.ensureDecimalEvaluator()
+      : this.#evaluator;
   }
 
   #createVisibilityEvaluatorResolver(): VisibilityEvaluatorResolver {
     return (compiled) => {
-      if (!compiled.visibilityBindings) return this.#evaluator;
-      return this.#resolveEvaluatorForDependencies(compiled.path, compiled.field, compiled.visibilityBindings);
+      if (!compiled.visibilityBindings || !compiled.visibilityAST?.ok) return this.#evaluator;
+      return this.#resolveEvaluatorForDependencies(
+        compiled.path,
+        compiled.field,
+        compiled.visibilityBindings,
+        compiled.visibilityAST.node,
+      );
     };
   }
 
@@ -701,7 +709,7 @@ export class EngineEvaluation {
       const value = ownerOverride ?? this.#readNodeForEvaluation(path, true);
       if (value?.kind === 'value') context['value'] = value;
     }
-    const selectedEvaluator = this.#resolveEvaluatorForDependencies(path, compiled?.field, bindings);
+    const selectedEvaluator = this.#resolveEvaluatorForDependencies(path, compiled?.field, bindings, ast);
     return selectedEvaluator.evaluate(ast, context);
   }
 }

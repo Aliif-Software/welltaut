@@ -1,5 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
-import { CommandOrigin, CommandType, type EngineValue } from '@welltaut/core';
+import {
+  CommandOrigin,
+  CommandType,
+  InvalidNumericDraftMessage,
+  parseNumericDraft,
+  type EngineValue,
+} from '@welltaut/core';
 
 import {
   getNodeHint,
@@ -349,11 +355,8 @@ export class PlaygroundFormRendererComponent {
 
   getDisplayValue(path: string): string {
     this.engineService.version();
-    const node = this.engineService.engine.getBlackboard().get(path);
-    if (!node || node.kind !== 'value' || node.value === null || node.value === undefined) {
-      return '';
-    }
-    return String(node.value);
+    const { draft, value } = this.engineService.validation.getFieldSlice(path);
+    return draft?.text ?? String(value ?? '');
   }
 
   isChecked(path: string): boolean {
@@ -412,18 +415,21 @@ export class PlaygroundFormRendererComponent {
   }
 
   onValueInput(path: string, entry: SchemaEntry, event: Event): void {
-    const target = event.target as HTMLInputElement | HTMLSelectElement;
-    const raw = target.value;
+    const raw = (event.target as HTMLInputElement).value;
     let payload: EngineValue = raw;
-    if (entry.isDecimal) {
-      payload = raw.trim() === '' ? null : raw.trim();
-    } else if (entry.primaryType === 'integer' || entry.primaryType === 'number') {
-      if (raw.trim() === '') {
-        payload = null;
-      } else {
-        const parsed = Number(raw);
-        payload = Number.isFinite(parsed) ? parsed : raw;
+    const { engine, validation } = this.engineService;
+    if (entry.isDecimal || entry.primaryType === 'integer' || entry.primaryType === 'number') {
+      const parsed = parseNumericDraft(raw, {
+        exact: entry.isDecimal,
+        integer: entry.primaryType === 'integer',
+        decimal: engine.getDecimalOptions(),
+      });
+      if (parsed.kind !== 'value' && parsed.kind !== 'empty') {
+        validation.setDraft(path, { text: raw, message: InvalidNumericDraftMessage });
+        this.formEdit.emit();
+        return;
       }
+      payload = parsed.value;
     }
     this.engineService.dispatch({
       type: CommandType.SetValue,
@@ -431,6 +437,7 @@ export class PlaygroundFormRendererComponent {
       payload,
       origin: CommandOrigin.User,
     });
+    validation.setDraft(path, undefined);
     this.formEdit.emit();
   }
 

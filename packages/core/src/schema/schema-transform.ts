@@ -1,5 +1,6 @@
-import { ErrorCode } from '../constants';
+import { EngineLimit, ErrorCode } from '../constants';
 import { WtProtocolError } from '../core/errors';
+import { isPlainRecord } from '../core/field-guards';
 import type {
   WtField,
   WtSchema,
@@ -9,6 +10,7 @@ import type {
   PrecisionMode,
 } from '../core/model';
 import { isValidDeclarationPath, parseTemplatePath } from '../core/path';
+import { setOwnProperty } from '../core/transaction-values';
 
 /** Authoring schema with version and rich UI/structural metadata. */
 export interface AuthoringSchema {
@@ -81,19 +83,6 @@ export interface SchemaTransformOptions {
 const PATH_SEPARATOR = '.';
 const FORBIDDEN_PROTO_KEY = '__proto__';
 
-function defineOwnField<T>(target: Record<string, T>, key: string, value: T): void {
-  if (key === FORBIDDEN_PROTO_KEY) {
-    Object.defineProperty(target, key, {
-      value,
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-    return;
-  }
-  target[key] = value;
-}
-
 function assertSafeAuthoringKey(key: string, currentPath: string): void {
   if (key === FORBIDDEN_PROTO_KEY) {
     throw new WtProtocolError(
@@ -117,12 +106,21 @@ export function isAuthoringSchema(schema: WtSchema | AuthoringSchema): schema is
   );
 }
 
+const MAX_AUTHORING_NODES = 65_536;
+const LARGE_SPARSE_ARRAY_THRESHOLD = 1024;
+
 export class SchemaTransform {
   constructor(private readonly options: SchemaTransformOptions = {}) {}
 
   transform(authoring: AuthoringSchema): SchemaTransformResult {
-    if (!authoring.version || authoring.version.trim() === '') {
+    if (!isPlainRecord(authoring)) {
+      throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, 'Authoring schema must be an object.');
+    }
+    if (typeof authoring.version !== 'string' || authoring.version.trim() === '') {
       throw new WtProtocolError(ErrorCode.InvalidSchemaVersion, 'Schema version is required');
+    }
+    if (!isPlainRecord(authoring.fields)) {
+      throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, 'Authoring schema "fields" must be an object.');
     }
 
     const toCanonical = new Map<string, string>();
@@ -130,9 +128,11 @@ export class SchemaTransform {
     const coreFields: WtSchema = {};
     const visitedCoreSchemas = new Set<object>([authoring]);
     const visitedUiSchemas = new Set<object>([authoring]);
+    const coreBudget = { count: 0 };
+    const uiBudget = { count: 0 };
 
-    this.transformFields(authoring.fields, '', coreFields, toCanonical, toAuthoring, visitedCoreSchemas);
-    const resolvedUiSchema = this.resolveUiSchema(authoring, '', visitedUiSchemas);
+    this.transformFields(authoring.fields, '', coreFields, toCanonical, toAuthoring, visitedCoreSchemas, coreBudget);
+    const resolvedUiSchema = this.resolveUiSchema(authoring, '', visitedUiSchemas, uiBudget);
 
     return {
       schemaVersion: authoring.version,
@@ -142,8 +142,24 @@ export class SchemaTransform {
     };
   }
 
+  private chargeNode(budget: { count: number }, path: string): void {
+    budget.count += 1;
+    if (budget.count > MAX_AUTHORING_NODES) {
+      throw new WtProtocolError(
+        ErrorCode.CompileInvalidMetadata,
+        `Authoring schema expansion exceeded maximum size (${MAX_AUTHORING_NODES}) at "${path}".`,
+      );
+    }
+  }
+
   private resolveItemSchema(itemSchema: AuthoringSchema | string, path: string): AuthoringSchema {
     if (typeof itemSchema !== 'string') {
+      if (!isPlainRecord(itemSchema) || !isPlainRecord(itemSchema.fields)) {
+        throw new WtProtocolError(
+          ErrorCode.CompileInvalidMetadata,
+          `Collection itemSchema at "${path}" must be an object with a "fields" object.`,
+        );
+      }
       return itemSchema;
     }
     const registry = this.options.schemaRegistry;
@@ -155,6 +171,12 @@ export class SchemaTransform {
           'Register it via SchemaTransformOptions.schemaRegistry.',
       );
     }
+    if (!isPlainRecord(resolved) || !isPlainRecord(resolved.fields)) {
+      throw new WtProtocolError(
+        ErrorCode.CompileInvalidMetadata,
+        `Registered collection itemSchema "${itemSchema}" at "${path}" must have a "fields" object.`,
+      );
+    }
     return resolved;
   }
 
@@ -162,13 +184,15 @@ export class SchemaTransform {
     schema: AuthoringSchema,
     parentPath: string = '',
     visited: Set<object> = new Set([schema]),
+    budget: { count: number } = { count: 0 },
   ): AuthoringSchema {
     const resolvedFields: Record<string, AuthoringField> = {};
 
     for (const [key, field] of Object.entries(schema.fields)) {
       const currentPath = parentPath ? `${parentPath}.${key}` : key;
       assertSafeAuthoringKey(key, currentPath);
-      defineOwnField(resolvedFields, key, this.resolveUiField(field, currentPath, visited));
+      this.chargeNode(budget, currentPath);
+      setOwnProperty(resolvedFields, key, this.resolveUiField(field, currentPath, visited, budget));
     }
 
     const clone: AuthoringSchema = {
@@ -187,7 +211,12 @@ export class SchemaTransform {
     return clone;
   }
 
-  private resolveUiField(field: AuthoringField, path: string, visited: Set<object>): AuthoringField {
+  private resolveUiField(
+    field: AuthoringField,
+    path: string,
+    visited: Set<object>,
+    budget: { count: number },
+  ): AuthoringField {
     const clone: AuthoringField = { type: field.type };
     for (const [key, value] of Object.entries(field)) {
       if (key === 'type' || key === 'collection' || key === 'fields') continue;
@@ -210,7 +239,7 @@ export class SchemaTransform {
       try {
         clone.collection = {
           ...field.collection,
-          itemSchema: this.resolveUiSchema(target, path, visited),
+          itemSchema: this.resolveUiSchema(target, path, visited, budget),
         };
       } finally {
         visited.delete(target);
@@ -229,7 +258,8 @@ export class SchemaTransform {
         for (const [nestedKey, nestedField] of Object.entries(field.fields)) {
           const nestedPath = `${path}.${nestedKey}`;
           assertSafeAuthoringKey(nestedKey, nestedPath);
-          defineOwnField(nested, nestedKey, this.resolveUiField(nestedField, nestedPath, visited));
+          this.chargeNode(budget, nestedPath);
+          setOwnProperty(nested, nestedKey, this.resolveUiField(nestedField, nestedPath, visited, budget));
         }
         clone.fields = nested;
       } finally {
@@ -239,7 +269,7 @@ export class SchemaTransform {
     return clone;
   }
 
-  private toCoreField(field: AuthoringField, path: string, visited: Set<object>): WtField {
+  private toCoreField(field: AuthoringField, path: string, visited: Set<object>, budget: { count: number }): WtField {
     const coreField: WtField = {};
     if (field.value !== undefined) {
       coreField.value = clonePlainData(field.value);
@@ -247,10 +277,26 @@ export class SchemaTransform {
     if (field.rule !== undefined) coreField.rule = field.rule;
     if (field.precision !== undefined) coreField.precision = field.precision;
     if (field.type === 'number') coreField.numericInput = true;
-    if (field.validations !== undefined) {
-      coreField.validations = field.validations.map((entry) => ({ ...entry }));
+    const validations = field.validations;
+    if (validations !== undefined) {
+      if (!Array.isArray(validations)) {
+        throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, `Field validations at "${path}" must be an array.`);
+      }
+      coreField.validations = [];
+      for (let i = 0; i < validations.length; i++) {
+        const entry = Object.hasOwn(validations, i) ? validations[i] : undefined;
+        if (!isPlainRecord(entry)) {
+          throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, `Invalid validation at "${path}" (index ${i}).`);
+        }
+        coreField.validations.push({ ...entry });
+      }
     }
-    if (field.visibility !== undefined) coreField.visibility = { ...field.visibility };
+    if (field.visibility !== undefined) {
+      if (!isPlainRecord(field.visibility)) {
+        throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, `Field visibility at "${path}" must be an object.`);
+      }
+      coreField.visibility = { ...field.visibility };
+    }
     if (field.collection) {
       const itemSchema = this.resolveItemSchema(field.collection.itemSchema, path);
       if (visited.has(itemSchema)) {
@@ -262,7 +308,7 @@ export class SchemaTransform {
       visited.add(itemSchema);
       try {
         coreField.collection = {
-          itemSchema: this.transformToCoreFields(itemSchema.fields, visited),
+          itemSchema: this.transformToCoreFields(itemSchema.fields, visited, budget),
         };
       } finally {
         visited.delete(itemSchema);
@@ -278,10 +324,15 @@ export class SchemaTransform {
     toCanonical: Map<string, string>,
     toAuthoring: Map<string, string>,
     visited: Set<object>,
+    budget: { count: number },
   ): void {
+    if (visited.size > EngineLimit.MaxSchemaDepth) {
+      throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, 'Authoring schema exceeds maximum nesting depth.');
+    }
     for (const [key, field] of Object.entries(fields)) {
       const currentPath = parentPath ? `${parentPath}.${key}` : key;
       assertSafeAuthoringKey(key, currentPath);
+      this.chargeNode(budget, currentPath);
 
       if (key.trim() === '') {
         throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, 'Authoring field keys cannot be empty');
@@ -293,9 +344,33 @@ export class SchemaTransform {
         );
       }
 
+      if (!isPlainRecord(field)) {
+        throw new WtProtocolError(
+          ErrorCode.CompileInvalidMetadata,
+          `Authoring field at "${currentPath}" must be an object.`,
+        );
+      }
+      if (field.collection !== undefined && !isPlainRecord(field.collection)) {
+        throw new WtProtocolError(
+          ErrorCode.CompileInvalidMetadata,
+          `Collection metadata at "${currentPath}" must be an object.`,
+        );
+      }
+      if (field.fields !== undefined && !isPlainRecord(field.fields)) {
+        throw new WtProtocolError(
+          ErrorCode.CompileInvalidMetadata,
+          `Nested "fields" at "${currentPath}" must be an object.`,
+        );
+      }
+      if (field.collection && field.fields) {
+        throw new WtProtocolError(
+          ErrorCode.CompileInvalidMetadata,
+          `Field "${currentPath}" cannot define both "collection" and "fields".`,
+        );
+      }
       if (field.collection) {
-        const coreField = this.toCoreField(field, currentPath, visited);
-        defineOwnField(coreFields, currentPath, coreField);
+        const coreField = this.toCoreField(field, currentPath, visited, budget);
+        setOwnProperty(coreFields, currentPath, coreField);
         toCanonical.set(currentPath, currentPath);
         toAuthoring.set(currentPath, currentPath);
       } else if (field.fields) {
@@ -306,32 +381,42 @@ export class SchemaTransform {
           );
         }
         if (field.visibility !== undefined) {
+          if (!isPlainRecord(field.visibility)) {
+            throw new WtProtocolError(
+              ErrorCode.CompileInvalidMetadata,
+              `Field visibility at "${currentPath}" must be an object.`,
+            );
+          }
           const groupField: WtField = {
             group: true,
             visibility: { ...field.visibility },
           };
-          defineOwnField(coreFields, currentPath, groupField);
+          setOwnProperty(coreFields, currentPath, groupField);
           toCanonical.set(currentPath, currentPath);
           toAuthoring.set(currentPath, currentPath);
         }
         visited.add(field.fields);
         try {
-          this.transformFields(field.fields, currentPath, coreFields, toCanonical, toAuthoring, visited);
+          this.transformFields(field.fields, currentPath, coreFields, toCanonical, toAuthoring, visited, budget);
         } finally {
           visited.delete(field.fields);
         }
       } else {
-        const coreField = this.toCoreField(field, currentPath, visited);
-        defineOwnField(coreFields, currentPath, coreField);
+        const coreField = this.toCoreField(field, currentPath, visited, budget);
+        setOwnProperty(coreFields, currentPath, coreField);
         toCanonical.set(currentPath, currentPath);
         toAuthoring.set(currentPath, currentPath);
       }
     }
   }
 
-  private transformToCoreFields(fields: Record<string, AuthoringField>, visited: Set<object>): Record<string, WtField> {
+  private transformToCoreFields(
+    fields: Record<string, AuthoringField>,
+    visited: Set<object>,
+    budget: { count: number },
+  ): Record<string, WtField> {
     const coreFields: Record<string, WtField> = {};
-    this.transformFields(fields, '', coreFields, new Map(), new Map(), visited);
+    this.transformFields(fields, '', coreFields, new Map(), new Map(), visited, budget);
     return coreFields;
   }
 
@@ -388,110 +473,55 @@ export function parseCanonicalPath(path: string): Array<string | number> {
   );
 }
 
-function isPlainRecord(value: object): value is Record<string, unknown> {
-  const proto = Object.getPrototypeOf(value) as object | null;
-  return proto === Object.prototype || proto === null;
-}
-
 function clonePlainData<T>(value: T): T {
-  if (typeof value !== 'object' || value === null) return value;
-  const makeContainer = (source: object): unknown[] | Record<string, unknown> | undefined => {
+  type Container = unknown[] | Record<string, unknown>;
+  const seen = new WeakMap<object, Container>();
+  const stack: { source: Container; target: Container; keys?: string[]; index: number }[] = [];
+
+  // Register each copy before visiting its children to preserve sharing and cycles.
+  function copy(source: unknown): unknown {
+    if (typeof source !== 'object' || source === null) return source;
+    const cached = seen.get(source);
+    if (cached) return cached;
+    let target: Container;
     if (Array.isArray(source)) {
-      const arr: unknown[] = [];
-      arr.length = source.length;
-      return arr;
+      target = [];
+      target.length = source.length;
+      stack.push({ source, target, index: 0 });
+    } else {
+      if (!isPlainRecord(source)) return source;
+      target = Object.getPrototypeOf(source) === null ? (Object.create(null) as Record<string, unknown>) : {};
+      stack.push({ source, target, keys: Object.keys(source), index: 0 });
     }
-    if (!isPlainRecord(source)) return undefined;
-    return Object.getPrototypeOf(source) === null ? (Object.create(null) as Record<string, unknown>) : {};
-  };
-  const rootTarget = makeContainer(value);
-  if (rootTarget === undefined) return value;
-  const seen = new WeakMap<object, unknown[] | Record<string, unknown>>([[value, rootTarget]]);
-  const stack: {
-    readonly source: unknown[] | Record<string, unknown>;
-    readonly target: unknown[] | Record<string, unknown>;
-    readonly keys?: readonly string[];
-    index: number;
-  }[] = [
-    {
-      source: value as unknown[] | Record<string, unknown>,
-      target: rootTarget,
-      ...(Array.isArray(value) ? {} : { keys: Object.keys(value) }),
-      index: 0,
-    },
-  ];
-  while (stack.length > 0) {
+    seen.set(source, target);
+    return target;
+  }
+
+  const root = copy(value);
+  while (stack.length) {
     const frame = stack[stack.length - 1];
     if (!frame) break;
-    if (Array.isArray(frame.source)) {
-      if (frame.index >= frame.source.length) {
-        stack.pop();
-        continue;
+    const { source, target } = frame;
+    const i = frame.index++;
+    if (Array.isArray(source)) {
+      if (i >= source.length) stack.pop();
+      else if (Object.hasOwn(source, i)) (target as unknown[])[i] = copy(source[i]);
+      else if (source.length > LARGE_SPARSE_ARRAY_THRESHOLD) {
+        throw new WtProtocolError(ErrorCode.CompileInvalidMetadata, 'Sparse arrays are not supported.');
       }
-      const i = frame.index++;
-      if (!Object.hasOwn(frame.source, i)) continue;
-      const item = frame.source[i];
-      const target = frame.target as unknown[];
-      if (typeof item !== 'object' || item === null) {
-        target[i] = item;
-        continue;
-      }
-      const cached = seen.get(item);
-      if (cached) {
-        target[i] = cached;
-        continue;
-      }
-      const child = makeContainer(item);
-      if (child === undefined) {
-        target[i] = item;
-        continue;
-      }
-      seen.set(item, child);
-      target[i] = child;
-      stack.push({
-        source: item as unknown[] | Record<string, unknown>,
-        target: child,
-        ...(Array.isArray(item) ? {} : { keys: Object.keys(item) }),
-        index: 0,
+      continue;
+    }
+    const key = frame.keys?.[i];
+    if (key === undefined) stack.pop();
+    else
+      Object.defineProperty(target, key, {
+        value: copy(source[key]),
+        enumerable: true,
+        configurable: true,
+        writable: true,
       });
-      continue;
-    }
-    const keys = frame.keys ?? [];
-    if (frame.index >= keys.length) {
-      stack.pop();
-      continue;
-    }
-    const key = keys[frame.index++];
-    if (key === undefined) continue;
-    const entry = frame.source[key];
-    const target = frame.target as Record<string, unknown>;
-    let cloned: unknown = entry;
-    if (typeof entry === 'object' && entry !== null) {
-      const cached = seen.get(entry);
-      if (cached) {
-        cloned = cached;
-      } else {
-        const child = makeContainer(entry);
-        if (child !== undefined) {
-          seen.set(entry, child);
-          cloned = child;
-          stack.push({
-            source: entry as unknown[] | Record<string, unknown>,
-            target: child,
-            ...(Array.isArray(entry) ? {} : { keys: Object.keys(entry) }),
-            index: 0,
-          });
-        }
-      }
-    }
-    Object.defineProperty(target, key, {
-      value: cloned,
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
   }
-  return rootTarget as T;
+  return root as T;
 }
 
 function freezePlainInPlace(value: unknown): void {
@@ -538,12 +568,18 @@ export function resolveAuthoringUiField(
   let current: AuthoringField | undefined;
   let fields: Readonly<Record<string, AuthoringField>> | undefined = schema.fields;
   for (const segment of parts) {
-    if (segment.kind !== 'field') continue;
+    if (segment.kind !== 'field') {
+      if (!current?.collection) return undefined;
+      const itemSchema: AuthoringSchema | string | undefined = current.collection.itemSchema;
+      fields = itemSchema && typeof itemSchema === 'object' ? itemSchema.fields : undefined;
+      current = undefined;
+      continue;
+    }
+    if (current?.collection) return undefined;
     const part = segment.name;
     current = fields && Object.hasOwn(fields, part) ? fields[part] : undefined;
     if (!current) return undefined;
-    const itemSchema: AuthoringSchema | string | undefined = current.collection?.itemSchema;
-    fields = itemSchema && typeof itemSchema === 'object' ? itemSchema.fields : current.fields;
+    fields = current.collection ? undefined : current.fields;
   }
   return current;
 }

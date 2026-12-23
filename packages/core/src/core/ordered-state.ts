@@ -196,7 +196,9 @@ export function validateOrderedState(
       !record(error) ||
       typeof error.code !== 'string' ||
       typeof error.message !== 'string' ||
-      (Object.hasOwn(error, 'patternProblem') && !patternProblems.some((reason) => reason === error.patternProblem)) ||
+      (Object.hasOwn(error, 'patternProblem') &&
+        error.patternProblem !== undefined &&
+        !patternProblems.some((reason) => reason === error.patternProblem)) ||
       (Object.hasOwn(error, 'path') && error.path !== undefined && typeof error.path !== 'string') ||
       (Object.hasOwn(error, 'dependencyPath') &&
         error.dependencyPath !== undefined &&

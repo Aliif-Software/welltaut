@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { CommandType } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
@@ -21,6 +21,18 @@ describe('AsyncValidationService', () => {
     asyncService.destroy();
     validation.destroy();
     engine.destroy();
+  });
+
+  it('reads async hits and misses by path without enumerating all results', async () => {
+    engine.compile({ price: { value: 1 }, other: { value: 2 } });
+    asyncService.registerAsyncValidator('price', async ({ path }) => ({ path, valid: false, message: 'Too low' }));
+    await asyncService.validateAsync('price', 1);
+    const all = vi.spyOn(asyncService, 'getResolvedResults');
+    expect(validation.getFieldSlice('price').error).toBe('Too low');
+    expect(validation.getValidationState('price')?.valid).toBe(false);
+    expect(validation.getFieldSlice('other').isValid).toBe(true);
+    expect(validation.getValidationState('other')?.valid).toBe(true);
+    expect(all).not.toHaveBeenCalled();
   });
 
   describe('basic async validation', () => {

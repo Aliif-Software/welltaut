@@ -1,5 +1,6 @@
 import {
   ATTACH_RESTORED_PLUGINS,
+  CAPTURE_REGISTRY_ROLLBACK,
   COMPILE_WITH_EXTENSIONS,
   ENGINE_INTERNAL_HOST,
   HAS_RULE,
@@ -122,6 +123,11 @@ export function restoreOwnedState(engine: WtEngine, state: ExportedEngineState):
 /** Attach plugins when an owner becomes active, replaying the current schema once. */
 export function attachRestoredPlugins(engine: WtEngine, plugins: readonly WtPluginInput[]): void {
   engine[ATTACH_RESTORED_PLUGINS](plugins);
+}
+
+/** Capture a function-registry rollback handle when supported by the engine's registry. */
+export function captureFunctionRegistryRollback(engine: WtEngine): (() => void) | undefined {
+  return engine[CAPTURE_REGISTRY_ROLLBACK]();
 }
 
 /**

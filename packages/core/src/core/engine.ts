@@ -1,5 +1,5 @@
 import { type AdapterCompileOptions } from '../adapter';
-import { ATTACH_RESTORED_PLUGINS, RESTORE_OWNED_STATE } from '../adapter-internal';
+import { ATTACH_RESTORED_PLUGINS, CAPTURE_REGISTRY_ROLLBACK, RESTORE_OWNED_STATE } from '../adapter-internal';
 import { CommandType, ErrorCode, TimeZone } from '../constants';
 import { type DecimalOptions } from '../precision/big-decimal';
 import { type AuthoringSchema, type SchemaTransformOptions } from '../schema';
@@ -457,6 +457,10 @@ export class WtEngine implements IWtEngine, EngineWithInternalHost {
       safeLogWarn(this.events.logger, 'Registering plugin after compile() may miss initial state');
     }
     this.events.initializePlugin(plugin);
+  }
+
+  [CAPTURE_REGISTRY_ROLLBACK](): (() => void) | undefined {
+    return this.functionRegistry.captureRegistrationRollback?.();
   }
 
   [ATTACH_RESTORED_PLUGINS](plugins: readonly WtPluginInput[]): void {

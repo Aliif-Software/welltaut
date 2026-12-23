@@ -28,7 +28,11 @@ export interface Visit {
   instance?: string;
   extension?: boolean;
   data?: boolean;
+  map?: boolean;
 }
+
+const mapKeywords = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
+const dataKeywords = new Set(['default', 'const', 'enum', 'examples']);
 
 interface Container {
   readonly input: object;
@@ -115,23 +119,31 @@ export function snapshot(schema: unknown): StructuredValue {
     if (node === null || typeof node !== 'object') return node;
     try {
       const { input, keys, size } = node;
-      const { site, keyword, extension, data } = visit;
+      const { site, keyword, extension, data, map } = visit;
       if (!keys) {
         const array: StructuredValue[] = [];
         for (let i = 0; i < size; i++) {
-          const at = { site: child(site, i), keyword, extension: !!extension, data: !!data };
+          const at = {
+            site: child(site, i),
+            keyword,
+            extension: !!extension,
+            data: !!data,
+            ...(map ? { map: true } : {}),
+          };
           array.push(copy(own(input, i, at), at, depth + 1));
         }
         return Object.freeze(array);
       }
       const output: Record<string, StructuredValue> = Object.create(null);
       for (const key of keys) {
-        const isData = !!data || key === 'default';
+        const isData = !!data || (!map && !extension && dataKeywords.has(key));
+        const isMap = !isData && !extension && !map && mapKeywords.has(key);
         const at = {
           site: child(site, key),
           keyword: key,
-          extension: extension || (!isData && key === extensionKey),
+          extension: extension || (!isData && !map && key === extensionKey),
           data: isData,
+          ...(isMap ? { map: true } : {}),
         };
         if (key === 'constructor' || key === 'prototype' || key === '__proto__') fail('path', key, at.site);
         output[key] = copy(own(input, key, at), at, depth + 1);

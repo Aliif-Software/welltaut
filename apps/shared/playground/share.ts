@@ -1,6 +1,7 @@
 import type { ExportedEngineState } from '@welltaut/core';
 
 import {
+  JSON_FILE_MAX_BYTES,
   SHARE_HASH_PREFIX,
   SHARE_MAX_COMPRESSED_BYTES,
   SHARE_MAX_DECOMPRESSED_BYTES,
@@ -9,6 +10,16 @@ import {
   ShareMode,
 } from './constants';
 import { getPresetById, PLAYGROUND_PRESETS, type PlaygroundSchema } from './presets';
+import {
+  assertBoundedTree,
+  assertFileTree,
+  exceedsFileLimit,
+  canonicalJson,
+  compactTables,
+  expandTables,
+  isPlainObject,
+  ShareTransformError,
+} from './share-tables';
 
 export interface InputsSharePayload {
   readonly v: typeof SHARE_PAYLOAD_VERSION;
@@ -56,10 +67,6 @@ const UNCOMPRESSED_TAG = 'u.';
 const COMPRESSED_TAG = 'z.';
 const EXPORTED_STATE_VERSION_LEGACY = 1;
 const EXPORTED_STATE_VERSION_ORDERED = 2;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isRowKeysRecord(value: unknown): boolean {
   if (!isPlainObject(value)) return false;
@@ -197,84 +204,17 @@ async function decompressDeflateRaw(compressed: Uint8Array, maxBytes: number): P
   }
 }
 
-const TABLE_TAG = '$t';
-
-function compactTables(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    if (value.length >= 2 && value.every((entry) => isPlainObject(entry))) {
-      const first = value[0];
-      if (isPlainObject(first)) {
-        const cols = Object.keys(first).sort();
-        const sameShape =
-          cols.length > 0 &&
-          value.every((entry) => {
-            if (!isPlainObject(entry)) return false;
-            const keys = Object.keys(entry);
-            return keys.length === cols.length && cols.every((key) => Object.hasOwn(entry, key));
-          });
-        if (sameShape) {
-          const rows = value.map((entry) => {
-            const record = entry as Record<string, unknown>;
-            return cols.map((col) => compactTables(record[col]));
-          });
-          return [TABLE_TAG, cols, rows];
-        }
-      }
-    }
-    return value.map(compactTables);
-  }
-  if (isPlainObject(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      out[key] = compactTables(entry);
-    }
-    return out;
-  }
-  return value;
-}
-
-function expandTables(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    if (
-      value.length === 3 &&
-      value[0] === TABLE_TAG &&
-      Array.isArray(value[1]) &&
-      value[1].every((col): col is string => typeof col === 'string') &&
-      Array.isArray(value[2])
-    ) {
-      const cols = value[1];
-      const rows = value[2];
-      return rows.map((row) => {
-        if (!Array.isArray(row)) return row;
-        const obj: Record<string, unknown> = {};
-        for (let i = 0; i < cols.length; i += 1) {
-          const col = cols[i];
-          if (col !== undefined) {
-            obj[col] = expandTables(row[i]);
-          }
-        }
-        return obj;
-      });
-    }
-    return value.map(expandTables);
-  }
-  if (isPlainObject(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      out[key] = expandTables(entry);
-    }
-    return out;
-  }
-  return value;
-}
-
 function compactSharePayload(payload: SharePayload): SharePayload {
+  // Bound the original trees before comparing presets or serializing an uncompressed state.
+  if (payload.schema) assertBoundedTree(payload.schema);
+  if (payload.mode === ShareMode.State) assertBoundedTree(payload.state);
+  else assertBoundedTree(payload.data, Infinity); // Column names are charged once by compactTables.
   let next: SharePayload = payload;
   if (payload.preset && payload.schema) {
     const matched = PLAYGROUND_PRESETS.find((preset) => preset.id === payload.preset);
     if (matched) {
       try {
-        if (JSON.stringify(matched.schema) === JSON.stringify(payload.schema)) {
+        if (canonicalJson(matched.schema) === canonicalJson(payload.schema)) {
           const { schema: _omitted, ...rest } = payload;
           next = rest as SharePayload;
         }
@@ -292,7 +232,11 @@ function compactSharePayload(payload: SharePayload): SharePayload {
   return next;
 }
 
-function validateSharePayload(value: unknown): ShareDecodeResult {
+function describeTag(value: unknown): string {
+  return value !== null && typeof value === 'object' ? (Array.isArray(value) ? 'array' : 'object') : String(value);
+}
+
+function validateSharePayload(value: unknown, source: 'link' | 'file'): ShareDecodeResult {
   if (!isPlainObject(value)) {
     return {
       ok: false,
@@ -304,16 +248,16 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
     return {
       ok: false,
       reason: 'unsupported_version',
-      message: `Unsupported share payload version: ${String(value.v)}. Expected v: ${SHARE_PAYLOAD_VERSION}.`,
+      message: `Unsupported share payload version: ${describeTag(value.v)}. Expected v: ${SHARE_PAYLOAD_VERSION}.`,
     };
   }
   const preset = typeof value.preset === 'string' ? value.preset : undefined;
+  const matched = preset ? PLAYGROUND_PRESETS.find((entry) => entry.id === preset) : undefined;
   let schema: PlaygroundSchema | undefined;
   if (isPlainObject(value.schema)) {
     schema = value.schema;
-  } else if (preset) {
-    const matched = PLAYGROUND_PRESETS.find((entry) => entry.id === preset);
-    if (matched) schema = getPresetById(preset).schema;
+  } else if (preset && matched) {
+    schema = getPresetById(preset).schema;
   }
   if (!schema) {
     return {
@@ -322,8 +266,34 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
       message: 'Shared payload is missing a valid schema object or known preset id.',
     };
   }
+  if (
+    value.schemaFormat !== undefined &&
+    value.schemaFormat !== SchemaFormat.WellTaut &&
+    value.schemaFormat !== SchemaFormat.JsonSchema
+  ) {
+    return {
+      ok: false,
+      reason: 'invalid',
+      message: `Invalid schema format: ${describeTag(value.schemaFormat)}.`,
+    };
+  }
   const schemaFormat: SchemaFormat =
-    value.schemaFormat === SchemaFormat.WellTaut ? SchemaFormat.WellTaut : SchemaFormat.JsonSchema;
+    value.schemaFormat === SchemaFormat.WellTaut
+      ? SchemaFormat.WellTaut
+      : value.schemaFormat === SchemaFormat.JsonSchema
+        ? SchemaFormat.JsonSchema
+        : (matched?.schemaFormat ?? SchemaFormat.JsonSchema);
+
+  try {
+    if (source === 'file') assertFileTree(value);
+    else assertBoundedTree(schema);
+  } catch (error) {
+    return {
+      ok: false,
+      reason: 'invalid',
+      message: error instanceof Error ? error.message : 'Shared schema is invalid.',
+    };
+  }
 
   if (value.mode === ShareMode.Inputs) {
     if (!isPlainObject(value.data)) {
@@ -333,13 +303,28 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
         message: 'Shared inputs payload is missing a valid data object.',
       };
     }
+    let expandedData: Record<string, unknown>;
+    try {
+      // Downloaded JSON contains literal user data. Only links carry the table codec.
+      if (source === 'link') {
+        expandedData = expandTables(value.data) as Record<string, unknown>;
+      } else {
+        expandedData = value.data;
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        message: error instanceof Error ? error.message : 'Shared inputs payload is invalid.',
+      };
+    }
     const payload: InputsSharePayload = {
       v: SHARE_PAYLOAD_VERSION,
       mode: ShareMode.Inputs,
       schemaFormat,
       ...(preset ? { preset } : {}),
       schema,
-      data: expandTables(value.data) as Record<string, unknown>,
+      data: expandedData,
     };
     return { ok: true, payload };
   }
@@ -350,6 +335,15 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
         ok: false,
         reason: 'invalid',
         message: 'Shared state payload is missing a valid exported state object.',
+      };
+    }
+    try {
+      if (source === 'link') assertBoundedTree(value.state);
+    } catch (error) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        message: error instanceof Error ? error.message : 'Shared state is invalid.',
       };
     }
     const payload: StateSharePayload = {
@@ -366,16 +360,23 @@ function validateSharePayload(value: unknown): ShareDecodeResult {
   return {
     ok: false,
     reason: 'invalid',
-    message: `Invalid share mode: ${String(value.mode)}. Expected "${ShareMode.Inputs}" or "${ShareMode.State}".`,
+    message: `Invalid share mode: ${describeTag(value.mode)}. Expected "${ShareMode.Inputs}" or "${ShareMode.State}".`,
   };
 }
 
 export async function encodeSharePayload(payload: SharePayload): Promise<ShareEncodeResult> {
-  const compacted = compactSharePayload(payload);
   let json: string;
   try {
+    const compacted = compactSharePayload(payload);
     json = JSON.stringify(compacted);
-  } catch {
+  } catch (error) {
+    if (error instanceof ShareTransformError) {
+      return {
+        ok: false,
+        reason: error.reason === 'oversized' ? 'oversized' : 'encode_error',
+        message: error.message,
+      };
+    }
     return {
       ok: false,
       reason: 'encode_error',
@@ -506,17 +507,24 @@ export async function decodeShareHash(hash: string): Promise<ShareDecodeResult> 
     };
   }
 
-  return validateSharePayload(parsed);
+  return validateSharePayload(parsed, 'link');
+}
+
+function fileTooLarge(): ShareDecodeResult {
+  return { ok: false, reason: 'oversized', message: `Uploaded JSON exceeds the ${JSON_FILE_MAX_BYTES}-byte limit.` };
+}
+
+export async function readUploadedPayload(file: File): Promise<ShareDecodeResult> {
+  if (file.size > JSON_FILE_MAX_BYTES) return fileTooLarge();
+  try {
+    return parseUploadedPayload(await file.text());
+  } catch {
+    return { ok: false, reason: 'malformed', message: 'Unable to read uploaded JSON.' };
+  }
 }
 
 export function parseUploadedPayload(text: string): ShareDecodeResult {
-  if (text.length > SHARE_MAX_DECOMPRESSED_BYTES) {
-    return {
-      ok: false,
-      reason: 'oversized',
-      message: `Uploaded JSON exceeds the ${SHARE_MAX_DECOMPRESSED_BYTES}-byte limit.`,
-    };
-  }
+  if (exceedsFileLimit(text)) return fileTooLarge();
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -527,5 +535,5 @@ export function parseUploadedPayload(text: string): ShareDecodeResult {
       message: 'Uploaded file is not valid JSON.',
     };
   }
-  return validateSharePayload(parsed);
+  return validateSharePayload(parsed, 'file');
 }

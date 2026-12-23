@@ -182,6 +182,8 @@ export const EngineLimit = {
   MaxDerivedCommands: 256,
   MaxEngineHistoryDepth: 50,
   MaxExpressionDepth: 100,
+  MaxSchemaDepth: 256,
+  MaxSchemaFields: 100_000,
   MaxRoundDigits: 15,
   MaxDecimalPrecisionDigits: 1000,
   MaxDecimalInputDigits: 64,

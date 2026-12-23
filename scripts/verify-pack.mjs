@@ -364,15 +364,21 @@ async function main() {
     }
   }
   for (const [format, mod] of [
-    ['CJS (adapter)', unscopedAdapterCjs],
-    ['ESM (adapter)', unscopedAdapterEsm],
+    ['@welltaut/core/adapter CJS', require(path.resolve(rootDir, 'packages/core/dist/adapter.js'))],
+    [
+      '@welltaut/core/adapter ESM',
+      await import(pathToFileURL(path.resolve(rootDir, 'packages/core/dist/adapter.mjs')).href),
+    ],
+    ['welltaut/adapter CJS', unscopedAdapterCjs],
+    ['welltaut/adapter ESM', unscopedAdapterEsm],
   ]) {
     if (
+      typeof mod.captureFunctionRegistryRollback !== 'function' ||
       typeof mod.subscribeToDraftChanges !== 'function' ||
       typeof mod.compileWithExtensions !== 'function' ||
       typeof mod.hasValidationRule !== 'function'
     ) {
-      throw new Error(`[verify-pack] welltaut ${format} missing expected adapter re-exports`);
+      throw new Error(`[verify-pack] ${format} missing expected adapter exports`);
     }
   }
 

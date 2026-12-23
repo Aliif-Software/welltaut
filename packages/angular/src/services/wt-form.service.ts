@@ -36,6 +36,7 @@ import {
   type FieldDraft,
   type ValueNode,
 } from '@welltaut/core';
+import { hasDecimalSyntax } from '@welltaut/internal-focus';
 
 import { WtDraftErrorKind, WtFieldType } from '../constants';
 import { NgWtField, NgWtSchema, SchemaTransform, SchemaTransformOptions } from '../schema-transform';
@@ -376,11 +377,17 @@ export class WtFormService implements OnDestroy {
     const engine = this.engineService.getEngine();
     if (typeof value === 'string' && engine?.isDecimalInput(path)) {
       const field = this.resolveField(path);
-      if (isTextInput(field?.type)) {
+      if (isTextInput(field?.type) || field?.type === WtFieldType.Number) {
+        // Model writes include canonical engine values. Prefer decimal syntax
+        // for these, while still accepting explicitly localized input.
+        const normalize = this.textResolver?.numericInput;
         const parsed = parseNumericDraft(value, {
           exact: true,
           decimal: engine.getDecimalOptions(),
           integer: field?.ui?.integer === true,
+          ...(field && normalize && !hasDecimalSyntax(value)
+            ? { normalize: (raw) => normalize(raw, path, field) }
+            : {}),
         });
         if (parsed.kind === 'value' || parsed.kind === 'empty') {
           return { kind: 'value', value: parsed.value };
@@ -438,11 +445,13 @@ export class WtFormService implements OnDestroy {
     const draft = this.engineService[READ_FIELD_DRAFT](path);
     if (draft === undefined) return [];
     const field = this.resolveField(path);
-    const text = field && this.textResolver?.numericInput?.(draft.text, path, field);
+    const rawText = field && this.textResolver?.numericInput?.(draft.text, path, field);
+    const text = typeof rawText === 'string' ? rawText : draft.text;
+    if (draft.text.trim() !== '' && text.trim() === '') return [issue.message];
     const engine = this.engineService.getEngine();
     const exact = engine?.isDecimalInput(path) === true;
     const decimal = exact ? engine?.getDecimalOptions() : undefined;
-    const parsed = parseNumericDraft(text ?? draft.text, {
+    const parsed = parseNumericDraft(text, {
       exact,
       integer: field?.ui?.integer === true,
       ...(decimal ? { decimal } : {}),

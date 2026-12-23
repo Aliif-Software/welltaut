@@ -60,16 +60,10 @@ export class ValidationBatch {
   }
 
   getImpureUndo(): ReadonlyMap<string, boolean> | undefined {
-    if (!this.outerImpureUndo?.size && this.nestedSavepoints.length === 0) return undefined;
-    let merged: Map<string, boolean> | undefined;
-    const include = (map: ReadonlyMap<string, boolean> | undefined) => {
-      if (!map?.size) return;
-      merged ??= new Map();
-      mergeFirstTouch(merged, map);
-    };
-    include(this.outerImpureUndo);
-    for (const frame of this.nestedSavepoints) include(frame.impureUndo);
-    return merged;
+    // Only the rolling-back frame matches the restored schema backup (outer or nested).
+    return this.nestedSavepoints.length > 0
+      ? this.nestedSavepoints[this.nestedSavepoints.length - 1]?.impureUndo
+      : this.outerImpureUndo;
   }
 
   clearImpureUndo(): void {

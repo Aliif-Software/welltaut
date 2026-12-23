@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 
 import { WtFocusTargetDirective } from '../directives/wt-focus-target.directive';
-import { encodeOptionDomValue } from '../services/wt-form-model';
+import { encodeOptionDomValue, encodeOptionDomValueWithMode, hasOptionValueCollision } from '../services/wt-form-model';
 import { WtControlBase } from './wt-control-base';
 
 /** Strongly typed control component for select dropdowns (`FieldTree<string, string>`). */
@@ -25,8 +25,8 @@ import { WtControlBase } from './wt-control-base';
         [attr.aria-required]="isRequired() ? 'true' : null"
         [attr.aria-describedby]="describedBy()"
       >
-        @for (opt of resolvedOptions(); track encodeOptionValue(opt.value)) {
-          <option [value]="encodeOptionValue(opt.value)">{{ opt.label }}</option>
+        @for (opt of optionEntries(); track $index + ':' + opt.encoded) {
+          <option [value]="opt.encoded">{{ opt.label }}</option>
         }
       </select>
     }
@@ -44,6 +44,15 @@ export class WtSelectControlComponent extends WtControlBase {
       label: this.resolveOptionLabel(opt.value, opt.label),
     })),
   );
+
+  readonly optionEntries = computed(() => {
+    const options = this.field().ui?.options ?? [];
+    const useTyped = hasOptionValueCollision(options);
+    return this.resolvedOptions().map((opt) => ({
+      ...opt,
+      encoded: encodeOptionDomValueWithMode(opt.value, useTyped),
+    }));
+  });
 
   encodeOptionValue(value: string | number | boolean): string {
     return encodeOptionDomValue(value, this.field().ui?.options);

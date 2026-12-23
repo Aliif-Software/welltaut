@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { CommandOrigin, CommandType, WtEngine } from '@welltaut/core';
 import { subscribeAdapter } from '@welltaut/core/adapter';
+import { FocusSession } from '@welltaut/internal-focus';
 import { Activity, StrictMode, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -408,5 +409,46 @@ describe('React validation-to-focus contract', () => {
       </StrictMode>,
     );
     expect(ctx.current?.requestFocus('name')).toBe('focused');
+  });
+
+  it('preserves pre-registered targets, onCompile listeners, detach state, and prunes disconnected mounts on syncOwner', () => {
+    const engineA = new WtEngine();
+    const engineB = new WtEngine();
+    engineA.compile({ name: { value: 'Ada' }, email: { value: 'a@example.com' } });
+    engineB.compile({ name: { value: 'Grace' }, email: { value: 'b@example.com' } });
+    const controller = new FocusSession();
+    const onCompile = vi.fn();
+    const nameEl = document.createElement('input');
+    const detachedEl = document.createElement('input');
+    document.body.append(nameEl);
+    try {
+      controller.registerTarget('name', nameEl, engineA);
+      controller.syncOwner(engineA);
+      expect(controller.requestFocus('name')).toBe('focused');
+
+      controller.attach(engineA, onCompile);
+      controller.registerFieldMount('email', engineA);
+      controller.registerTarget('email', detachedEl, engineA);
+      controller.syncOwner(engineB);
+      expect(controller.requestFocus('email')).toBe('unavailable');
+      engineB.compile({ name: { value: 'Grace' }, email: { value: 'b@example.com' } });
+      expect(onCompile).toHaveBeenCalledTimes(1);
+
+      controller.detach(engineB);
+      controller.syncOwner(engineA);
+      expect(controller.requestFocus('name')).toBe('unavailable');
+
+      const fresh = new FocusSession();
+      fresh.registerTarget('name', detachedEl, engineA);
+      fresh.syncOwner(engineA);
+      expect(fresh.requestFocus('name')).toBe('pending');
+      fresh.dispose();
+    } finally {
+      controller.dispose();
+      nameEl.remove();
+      detachedEl.remove();
+      engineA.destroy();
+      engineB.destroy();
+    }
   });
 });

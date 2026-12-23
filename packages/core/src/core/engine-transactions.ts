@@ -443,11 +443,15 @@ export class EngineTransactions {
         try {
           if (this.tx.transactionCoordinator.isActive()) this.tx.transactionCoordinator.rollback();
           this.tx.frameManager.popFrame();
-          this.rollbackFrameSavepoint(frame, isOutermost);
-          this.model.restoreRevision(schemaRevisionAtStart);
-          const { nestedHandles } = frame;
-          if (nestedHandles) {
-            for (let i = nestedHandles.length - 1; i >= 0; i--) nestedHandles[i]?.rollback();
+          // onSchemaRestored reads ValidationBatch.getImpureUndo() while the rolling-back frame is still on top.
+          try {
+            this.rollbackFrameSavepoint(frame, isOutermost);
+            this.model.restoreRevision(schemaRevisionAtStart);
+          } finally {
+            const { nestedHandles } = frame;
+            if (nestedHandles) {
+              for (let i = nestedHandles.length - 1; i >= 0; i--) nestedHandles[i]?.rollback();
+            }
           }
         } finally {
           this.tx.patterns.end(cacheMark, false);

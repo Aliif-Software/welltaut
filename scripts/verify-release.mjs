@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 
 import { renderChangelog } from './changelog.mjs';
+import { checkDocumentVersions, prereleasePattern } from './release-documents.mjs';
 
 const WORKSPACE_NODE_ENGINE = '^24.15.0 || ^26.0.0';
 const CONSUMER_NODE_ENGINE = `^22.12.0 || ${WORKSPACE_NODE_ENGINE}`;
@@ -65,7 +66,6 @@ const DEMO_VERSION_SOURCES = [
     label: 'apps/react/invoice-demo/src/App.tsx',
   },
 ];
-const STALE_PRERELEASE_PATTERN = /\b\d+\.\d+\.\d+-(?:alpha|beta|rc)\.\d+\b/g;
 const BUNDLE_SIZE_TARGETS = [
   {
     label: '@welltaut/core (ESM, all root chunks)',
@@ -119,15 +119,11 @@ function verifyDocumentVersions(targetVersion) {
       continue;
     }
     const content = fs.readFileSync(fullPath, 'utf8');
-    if (!content.includes(targetVersion)) {
-      errors.push(`${label}: expected version "${targetVersion}" to match package.json`);
-    }
-    if (!allowHistoricalPrereleases) {
-      for (const match of content.matchAll(STALE_PRERELEASE_PATTERN)) {
-        if (match[0] !== targetVersion) {
-          errors.push(`${label}: contains stale "${match[0]}" version reference`);
-        }
-      }
+    for (const issue of checkDocumentVersions(content, targetVersion, EXPECTED_PUBLISH_TAG, {
+      relPath,
+      allowHistoricalPrereleases,
+    })) {
+      errors.push(`${label}: ${issue}`);
     }
   }
   for (const { relPath, label } of DEMO_VERSION_SOURCES) {
@@ -137,7 +133,7 @@ function verifyDocumentVersions(targetVersion) {
       continue;
     }
     const content = fs.readFileSync(fullPath, 'utf8');
-    for (const match of content.matchAll(STALE_PRERELEASE_PATTERN)) {
+    for (const match of content.matchAll(prereleasePattern)) {
       errors.push(
         `${label}: contains hardcoded "${match[0]}" version reference; read from @welltaut/core/package.json instead`,
       );
