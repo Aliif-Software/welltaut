@@ -5,6 +5,7 @@ Define calculations, validation and visibility once and run them in a browser,
 a Node.js service or an edge worker.
 
 [![CI](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25613563.svg)](https://doi.org/10.5281/zenodo.25613563)
 
 WellTaut tracks which rules depend on each input. Edit a line item and the
 engine recalculates its subtotal and the invoice total. You can preview a
@@ -329,6 +330,14 @@ packages/react                     React hooks, form context, and headless primi
 - [Security Policy](./SECURITY.md)
 - [Changelog](./CHANGELOG.md)
 - [Style Guide](./STYLE_GUIDE.md)
+
+## Citation
+
+If you use WellTaut in your work, see [CITATION.cff](./CITATION.cff). To cite all versions, use the concept DOI `10.5281/zenodo.25613563`. For `v0.3.0`:
+
+```text
+Beketa, A. (2026). WellTaut (Version v0.3.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25613564
+```
 
 ## License
 

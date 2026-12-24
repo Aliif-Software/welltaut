@@ -5,6 +5,11 @@ title: WellTaut
 abstract: Deterministic calculation, validation, and visibility for schema-driven forms and APIs.
 version: 0.3.0
 date-released: '2026-12-24'
+doi: 10.5281/zenodo.25613564
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25613563
+    description: Concept DOI representing all versions of WellTaut.
 license: MIT
 repository-code: https://github.com/Aliif-Software/welltaut
 authors:
