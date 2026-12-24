@@ -136,13 +136,13 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
         title: 'Install the core',
         paragraphs: ['Install Core and the companion packages you use from the same release.'],
         code: `# pnpm
-pnpm add @welltaut/core@rc
+pnpm add @welltaut/core
 
 # npm
-npm install @welltaut/core@rc
+npm install @welltaut/core
 
 # yarn
-yarn add @welltaut/core@rc`,
+yarn add @welltaut/core`,
       },
       {
         title: 'Add an adapter',

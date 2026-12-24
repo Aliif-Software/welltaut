@@ -10,13 +10,13 @@ export const adapterPages: DocsPage[] = [
         title: 'Install',
         paragraphs: ['Install the engine and the Angular adapter from the same release.'],
         code: `# pnpm
-pnpm add @welltaut/core@rc @welltaut/angular@rc
+pnpm add @welltaut/core @welltaut/angular
 
 # npm
-npm install @welltaut/core@rc @welltaut/angular@rc
+npm install @welltaut/core @welltaut/angular
 
 # yarn
-yarn add @welltaut/core@rc @welltaut/angular@rc`,
+yarn add @welltaut/core @welltaut/angular`,
       },
       {
         title: 'Provide the form',
@@ -170,13 +170,13 @@ export class OrderFormComponent {}`,
         title: 'Install',
         paragraphs: ['Install the engine and the React adapter from the same release.'],
         code: `# pnpm
-pnpm add @welltaut/core@rc @welltaut/react@rc
+pnpm add @welltaut/core @welltaut/react
 
 # npm
-npm install @welltaut/core@rc @welltaut/react@rc
+npm install @welltaut/core @welltaut/react
 
 # yarn
-yarn add @welltaut/core@rc @welltaut/react@rc`,
+yarn add @welltaut/core @welltaut/react`,
       },
       {
         title: 'Form setup',

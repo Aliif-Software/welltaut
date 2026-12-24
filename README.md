@@ -13,13 +13,14 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 [API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
-## What's new in `0.3.0-rc.4`
+## What's new in `0.3.0`
 
-React and Angular now use the locale parser when you replace a restored
-decimal. Both adapters keep the resolver instance when calling its methods.
-The playground pauses pending schema edits while it reads a file.
+Reorder invoice lines without changing field paths, exchange nested JSON
+with a service and validate one row or section at a time. The new
+`@welltaut/json-schema` package compiles closed record schemas into Core
+declarations and checks input and output documents.
 
-Read the [release notes](./docs/changelog/0.3.0-rc.4.md) and
+Read the [release notes](./docs/changelog/0.3.0.md) and
 [upgrade guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## Collection ordering
@@ -82,7 +83,7 @@ constraints that a Core declaration alone cannot express.
 Install Core and any companion packages from the same release.
 
 ```bash
-npm install @welltaut/core@rc
+npm install @welltaut/core
 ```
 
 This quote starts with two units at 19.95 each. Preview a larger order,
@@ -252,7 +253,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The five [`0.3.0-rc.4` packages](./docs/changelog/0.3.0-rc.4.md) use the `rc` npm tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
+- All five packages use the `latest` npm tag for [`0.3.0`](./docs/changelog/0.3.0.md). Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 

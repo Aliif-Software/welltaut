@@ -2,16 +2,16 @@
 
 React hooks, form context, pluggable field renderer registry, and headless collection primitives for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0-rc.4/apps/react/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0/apps/react/invoice-demo)
 
 ## Installation
 
 ```bash
-pnpm add @welltaut/react@rc @welltaut/core@rc
+pnpm add @welltaut/react @welltaut/core
 # peerDependencies: react (^18.0.0 || ^19.0.0)
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0/docs/changelog/0.2.0.md#upgrading-from-01).
 
 ## Hooks (`useWtEngine`, `useWtField`, `useWtCollection`, `useWtHistory`)
 

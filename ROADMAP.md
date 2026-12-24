@@ -1,9 +1,9 @@
 # Roadmap
 
-## WellTaut `0.3.0-rc.4`
+## WellTaut `0.3.0`
 
-The [fourth release candidate](./docs/changelog/0.3.0-rc.4.md) fixes localized
-number edits and playground uploads. CI checks
+The [0.3.0 release](./docs/changelog/0.3.0.md) adds ordered collections,
+structured data and scoped validation. CI checks
 [24 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
 from the packed packages, including full forms and structured data.
 
@@ -63,7 +63,7 @@ lists the application, extension and framework contracts.
 ## Graduation to `1.0.0`
 
 Review production results, documented behavior and the compatibility tests. Aim to keep
-working `0.2.0` applications compatible without a rewrite. Document migration paths for any
+working `0.3.0` applications compatible without a rewrite. Document migration paths for any
 changes justified by production evidence.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) and [DESIGN.md](./DESIGN.md) for contribution guidance.

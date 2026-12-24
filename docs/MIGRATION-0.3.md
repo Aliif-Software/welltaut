@@ -1,4 +1,4 @@
-# Upgrading from WellTaut 0.2 to `0.3.0-rc.4`
+# Upgrading from WellTaut 0.2 to `0.3.0`
 
 Upgrade snapshot readers before enabling a new writer. The new engine always
 exports V2, even when no one has moved a row. Keep an untouched V1 backup
@@ -16,9 +16,10 @@ if an older client may need to reopen the file.
 
 ## Upgrading from a release candidate
 
-Install the packages you use together on the `rc` tag and rebuild against one
-copy of Core. [RC.4](./changelog/0.3.0-rc.4.md) keeps the RC.3 imports and V2
-snapshot format. Test a grouped paste over a restored fraction if you use
+Update every WellTaut package you use to `0.3.0` and rebuild against one
+copy of Core. The stable release keeps the [RC.4](./changelog/0.3.0-rc.4.md)
+runtime, public imports and V2 snapshot format. If you are upgrading from an
+earlier candidate, test a grouped paste over a restored fraction if you use
 `numericInput`. In a custom Angular control, pass the new value as both
 arguments to `editor.input(value, value)` after a full-field paste or drop.
 
