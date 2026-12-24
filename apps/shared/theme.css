@@ -14,15 +14,19 @@
   /* Semantic palette: overridden by .dark below */
   --color-page: #f4f5f7;
   --color-surface: #ffffff;
+  --color-inset: #f4f5f7;
   --color-surface-hover: #f3f4f6;
   --color-line: #d5d9e0;
   --color-line-hover: #b3b9c4;
   --color-foreground: #111827;
   --color-dim: #374151;
   --color-muted: #5f6673;
+  --color-logo: #166534;
   --color-brand: #166534;
   --color-brand-hover: #14532d;
   --color-brand-soft: #f0fdf4;
+  --color-brand-text: #166534;
+  --color-brand-text-hover: #14532d;
   --color-on-brand: #ffffff;
   --color-danger: #b91c1c;
   --color-danger-soft: #fef2f2;
@@ -56,29 +60,59 @@
 
 .dark {
   color-scheme: dark;
-  --color-input-bg: var(--color-surface-hover);
+  --color-input-bg: #121a26;
   --color-code-key: #9ecbff;
   --color-code-string: #9ed7a0;
   --color-code-number: #f3b480;
   --color-code-literal: #dfb1f0;
-  --color-code-punctuation: #aeb5bf;
-  --color-code-selection: #303e51;
+  --color-code-punctuation: #b8b8b8;
+  --color-code-selection: #323944;
   --color-page: #0a0a0a;
-  --color-surface: #11161d;
-  --color-surface-hover: #181e26;
-  --color-line: #4a4a4a;
-  --color-line-hover: #6b6b6b;
+  --color-surface: #101318;
+  --color-inset: #0d1014;
+  --color-surface-hover: #1a1e24;
+  --color-line: #353a43;
+  --color-line-hover: #707681;
   --color-foreground: #f5f5f5;
-  --color-dim: #c7c7c7;
-  --color-muted: #9a9a9a;
-  --color-brand: #15803d;
-  --color-brand-hover: #16a34a;
-  --color-brand-soft: #052e16;
+  --color-dim: #cccccc;
+  --color-muted: #a3a3a3;
+  --color-brand: #6d6d6d;
+  --color-brand-hover: #747474;
+  --color-brand-soft: #262626;
+  --color-brand-text: #d4d4d4;
+  --color-brand-text-hover: #ffffff;
   --color-on-brand: #ffffff;
-  --color-danger: #f87171;
-  --color-danger-soft: #450a0a;
-  --color-ok: #34d399;
-  --color-ok-soft: #064e3b;
+  --color-danger: #ffa0ac;
+  --color-danger-soft: #27191d;
+  --color-ok: #70dbc2;
+  --color-ok-soft: #142420;
+}
+
+.dark button {
+  --color-surface: #050505;
+  --color-inset: #050505;
+  --color-surface-hover: #0d0d0d;
+  --color-line: #6a6a6a;
+  --color-line-hover: #737373;
+  --color-brand: #050505;
+  --color-brand-hover: #0d0d0d;
+  --color-brand-soft: #080808;
+}
+
+.dark button:is(.bg-brand, .bg-brand-hover, .bg-brand-soft) {
+  box-shadow: inset 0 0 0 1px var(--color-line-hover);
+}
+
+.dark button:is([aria-pressed='true'], :active:not(:disabled)),
+.dark [aria-selected='true'] > button {
+  --color-active-line: #a3a3a3;
+  border-color: var(--color-active-line);
+  box-shadow: inset 0 0 0 1px var(--color-active-line);
+}
+
+.dark button:focus-visible {
+  outline: 2px solid var(--color-foreground);
+  outline-offset: 2px;
 }
 
 html {
@@ -129,7 +163,7 @@ select:focus {
 :is(input:not([type='checkbox']), textarea):read-only,
 output,
 .wt-computed-box {
-  background-color: var(--color-page);
+  background-color: var(--color-inset);
   color: var(--color-muted);
   border: 1px dashed var(--color-line);
   cursor: default;

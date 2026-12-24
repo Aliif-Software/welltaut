@@ -64,7 +64,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
     <div class="space-y-3">
       @for (entry of entries(); track entry.path) {
         @if (entry.kind === 'object') {
-          <fieldset class="rounded border border-line bg-page p-3 space-y-2">
+          <fieldset class="rounded border border-line bg-inset p-3 space-y-2">
             <legend class="px-1.5 text-xs font-semibold text-foreground">
               {{ entry.label }}
               <span class="ml-2 font-mono text-xs font-normal text-muted">{{ entry.path }}</span>
@@ -77,7 +77,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
             />
           </fieldset>
         } @else if (entry.kind === 'collection') {
-          <div class="space-y-2 rounded border border-line bg-page p-3">
+          <div class="space-y-2 rounded border border-line bg-inset p-3">
             <div class="flex items-center justify-between gap-2">
               <div>
                 <h3 class="text-xs font-semibold text-foreground">{{ entry.label }}</h3>
@@ -155,7 +155,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
                               <button
                                 type="button"
                                 (click)="inspectPath.emit(itemEntry.path)"
-                                class="cursor-pointer rounded border border-line bg-page px-1.5 py-0.5 text-xs font-mono text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
+                                class="cursor-pointer rounded border border-line bg-inset px-1.5 py-0.5 text-xs font-mono text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
                               >
                                 {{ itemEntry.isComputed ? 'rule' : itemEntry.isDecimal ? 'decimal' : 'field' }}
                               </button>
@@ -212,7 +212,7 @@ function buildDefaultRow(itemSchema: JsonObjectSchema): Record<string, EngineVal
               <button
                 type="button"
                 (click)="inspectPath.emit(entry.path)"
-                class="cursor-pointer rounded border border-line bg-page px-1.5 py-0.5 text-xs font-mono text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
+                class="cursor-pointer rounded border border-line bg-inset px-1.5 py-0.5 text-xs font-mono text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
                 [title]="'Inspect explain(' + entry.path + ')'"
               >
                 {{ entry.isComputed ? 'rule' : entry.isDecimal ? 'decimal' : 'field' }} ·

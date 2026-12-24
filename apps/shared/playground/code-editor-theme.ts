@@ -31,7 +31,7 @@ const editorTheme = EditorView.theme({
     fontFamily: 'inherit',
   },
   '.cm-gutters': {
-    backgroundColor: 'var(--color-page)',
+    backgroundColor: 'var(--color-inset)',
     color: 'var(--color-muted)',
     borderRight: '1px solid var(--color-line)',
     userSelect: 'none',
@@ -53,7 +53,7 @@ const editableTheme = EditorView.theme({
 });
 
 const readOnlyTheme = EditorView.theme({
-  '&': { backgroundColor: 'var(--color-page)' },
+  '&': { backgroundColor: 'var(--color-inset)' },
 });
 
 export function playgroundCodeTheme(readOnly: boolean) {

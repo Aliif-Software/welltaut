@@ -49,7 +49,7 @@ function parseCommandValue(raw: string): EngineValue {
   imports: [SelectMenuComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="space-y-3 rounded border border-line bg-page p-3">
+    <section class="space-y-3 rounded border border-line bg-inset p-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-xs font-semibold text-foreground">Stage Preview (withPreview())</h3>
@@ -154,7 +154,7 @@ function parseCommandValue(raw: string): EngineValue {
 
           <div class="overflow-x-auto rounded border border-line bg-surface">
             <table class="w-full text-left text-xs">
-              <thead class="border-b border-line bg-page text-muted">
+              <thead class="border-b border-line bg-inset text-muted">
                 <tr>
                   <th class="px-2 py-1.5 font-medium">Path</th>
                   <th class="px-2 py-1.5 font-medium">Committed</th>

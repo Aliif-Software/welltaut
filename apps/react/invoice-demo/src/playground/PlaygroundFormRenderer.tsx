@@ -78,7 +78,7 @@ function ScalarNode({ name, path, node, required, onInspectPath }: ScalarNodePro
           <button
             type="button"
             onClick={() => onInspectPath(path)}
-            className="ml-auto cursor-pointer rounded border border-line bg-page px-1.5 py-0.5 text-xs font-mono text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
+            className="ml-auto cursor-pointer rounded border border-line bg-inset px-1.5 py-0.5 text-xs font-mono text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
             title={`Inspect explain("${path}")`}
           >
             {isComputed ? 'rule' : isDecimal ? 'decimal' : 'field'} · {path}
@@ -121,7 +121,7 @@ function CollectionNode({ name, path, node, onInspectPath, onFormEdit }: Collect
       {({ rows: _numericRows, resolveFieldPath, append, removeByKey }) => {
         const rows = engineCtx?.engine.isCompiled() ? engineCtx.engine.getPresentationRows(path) : _numericRows;
         return (
-          <div className="space-y-2 rounded border border-line bg-page p-3">
+          <div className="space-y-2 rounded border border-line bg-inset p-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-semibold text-foreground">{label}</h3>
@@ -250,7 +250,7 @@ export function PlaygroundFormRenderer({
 
         if (primary === 'object' && child.properties) {
           return (
-            <fieldset key={path} className="rounded border border-line bg-page p-3 space-y-2">
+            <fieldset key={path} className="rounded border border-line bg-inset p-3 space-y-2">
               <legend className="px-1.5 text-xs font-semibold text-foreground">
                 {getNodeLabel(key, child)}
                 <span className="ml-2 font-mono text-xs font-normal text-muted">{path}</span>

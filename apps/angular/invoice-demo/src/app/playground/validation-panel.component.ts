@@ -17,7 +17,7 @@ import { SelectMenuComponent } from './select-menu.component';
   template: `
     <div class="space-y-4">
       @if (stressTest(); as st) {
-        <div class="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-page px-3 py-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-inset px-3 py-2">
           <div class="text-xs">
             <span class="font-semibold text-foreground">Bounded NFA Stress Test</span>
             <span class="ml-2 font-mono text-xs text-muted">{{ st.pattern }}</span>
@@ -126,7 +126,7 @@ import { SelectMenuComponent } from './select-menu.component';
           } @else {
             <ul class="space-y-1.5">
               @for (issue of engineValidation().issues; track $index) {
-                <li class="rounded border border-line bg-page text-xs">
+                <li class="rounded border border-line bg-inset text-xs">
                   <button
                     type="button"
                     (click)="focusIssue.emit(issue)"

@@ -13,7 +13,7 @@ import { version as coreVersion } from '@welltaut/core/package.json';
       <header class="sticky top-0 z-50 bg-surface/80 backdrop-blur border-b border-line">
         <div class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-14 flex items-center justify-between">
           <div class="flex items-center gap-3">
-            <div class="w-8 h-8 rounded-lg bg-brand text-on-brand flex items-center justify-center">
+            <div class="w-8 h-8 rounded-lg bg-logo text-on-brand flex items-center justify-center">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 width="16"

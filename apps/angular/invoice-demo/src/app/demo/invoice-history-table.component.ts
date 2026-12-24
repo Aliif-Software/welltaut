@@ -25,7 +25,7 @@ import type { FinalizedInvoice } from './invoice.models';
         </div>
         <div class="bg-surface border border-line rounded-lg overflow-hidden">
           <table data-cy="history-table" class="w-full text-sm">
-            <thead class="bg-page border-b border-line">
+            <thead class="bg-inset border-b border-line">
               <tr>
                 <th class="px-4 py-2.5 text-left text-xs font-semibold text-muted">Customer</th>
                 <th class="px-4 py-2.5 text-left text-xs font-semibold text-muted">Date</th>
@@ -38,7 +38,7 @@ import type { FinalizedInvoice } from './invoice.models';
             </thead>
             <tbody class="divide-y divide-line">
               @for (invoice of paginated(); track invoice.id) {
-                <tr class="hover:bg-page transition-colors">
+                <tr class="hover:bg-inset transition-colors">
                   <td class="px-4 py-3 font-medium text-foreground">{{ invoice.customerName }}</td>
                   <td class="px-4 py-3 text-muted">{{ invoice.invoiceDate }}</td>
                   <td class="px-4 py-3 text-right font-mono text-foreground">
@@ -67,7 +67,7 @@ import type { FinalizedInvoice } from './invoice.models';
             </tbody>
           </table>
           @if (totalPages() > 1) {
-            <div class="flex items-center justify-between px-4 py-3 border-t border-line bg-page">
+            <div class="flex items-center justify-between px-4 py-3 border-t border-line bg-inset">
               <span class="text-xs text-muted">
                 {{ page() * pageSize() + 1 }}–{{ endIndex() }} of {{ invoices().length }}
               </span>

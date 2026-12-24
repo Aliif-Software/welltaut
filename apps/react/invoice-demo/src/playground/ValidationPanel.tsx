@@ -80,7 +80,7 @@ export function ValidationPanel({
   return (
     <div className="space-y-4">
       {stressTest && onRunStressTest ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-page px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-inset px-3 py-2">
           <div className="text-xs">
             <span className="font-semibold text-foreground">Bounded NFA Stress Test</span>
             <span className="ml-2 font-mono text-xs text-muted">{stressTest.pattern}</span>
@@ -192,7 +192,7 @@ export function ValidationPanel({
                 const detail = formatValidationIssueMessage(issue);
                 const causes = issue.kind === 'evaluation' ? (issue.causePaths ?? []) : [];
                 return (
-                  <li key={`${issue.path}-${issue.kind}-${idx}`} className="rounded border border-line bg-page text-xs">
+                  <li key={`${issue.path}-${issue.kind}-${idx}`} className="rounded border border-line bg-inset text-xs">
                     <button
                       type="button"
                       onClick={() => onFocusIssue?.(issue)}

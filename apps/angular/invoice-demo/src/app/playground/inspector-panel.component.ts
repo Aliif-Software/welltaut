@@ -82,7 +82,7 @@ import { SelectMenuComponent } from './select-menu.component';
         }
 
         @if (explanation(); as exp) {
-          <div data-testid="explain-panel" class="rounded border border-line bg-page p-3 space-y-2 text-xs">
+          <div data-testid="explain-panel" class="rounded border border-line bg-inset p-3 space-y-2 text-xs">
             <div class="flex items-center justify-between border-b border-line pb-1.5">
               <span class="font-mono font-semibold text-foreground">{{ exp.path }}</span>
               <span

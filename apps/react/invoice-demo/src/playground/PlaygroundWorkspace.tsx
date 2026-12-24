@@ -71,7 +71,7 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-xs">
+            <div className="flex items-center gap-1 rounded border border-line bg-inset p-0.5 text-xs">
               <button
                 type="button"
                 data-testid="format-json-schema"
@@ -112,7 +112,7 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
               className="min-w-[210px]"
             />
 
-            <div className="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-xs">
+            <div className="flex items-center gap-1 rounded border border-line bg-inset p-0.5 text-xs">
               <button
                 type="button"
                 data-testid="share-mode-inputs"
@@ -315,7 +315,7 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
                 ) : null}
 
                 {compiledState && compiledState.lintDiagnostics.length > 0 && compileIssues.length === 0 ? (
-                  <div className="rounded border border-line bg-page px-3 py-2 text-xs text-dim space-y-1">
+                  <div className="rounded border border-line bg-inset px-3 py-2 text-xs text-dim space-y-1">
                     <div className="font-semibold text-foreground">
                       Schema lint ({compiledState.lintDiagnostics.length})
                     </div>
@@ -349,7 +349,7 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
                 ) : null}
                 <p className="text-xs text-muted">
                   Edits apply only when you click <strong>Apply Data</strong> or press{' '}
-                  <kbd className="rounded border border-line bg-page px-1 font-mono">Cmd/Ctrl+Enter</kbd>. Form edits
+                  <kbd className="rounded border border-line bg-inset px-1 font-mono">Cmd/Ctrl+Enter</kbd>. Form edits
                   never overwrite unsaved JSON here.
                 </p>
                 <div className="flex-1 min-h-[380px]">

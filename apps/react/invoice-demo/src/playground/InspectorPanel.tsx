@@ -137,7 +137,7 @@ export function InspectorPanel({ engine, compiled, fieldPaths, selectedPath, onS
         ) : null}
 
         {explanation ? (
-          <div data-testid="explain-panel" className="rounded border border-line bg-page p-3 space-y-2 text-xs">
+          <div data-testid="explain-panel" className="rounded border border-line bg-inset p-3 space-y-2 text-xs">
             <div className="flex items-center justify-between border-b border-line pb-1.5">
               <span className="font-mono font-semibold text-foreground">{explanation.path}</span>
               <span

@@ -65,7 +65,7 @@ const ITEM_COLUMNS = [
             <div class="overflow-x-auto overflow-y-auto max-h-[480px] rounded-lg border border-line">
               <table class="w-full border-collapse text-sm">
                 <thead class="sticky top-0 z-10">
-                  <tr class="border-b border-line bg-page">
+                  <tr class="border-b border-line bg-inset">
                     <th class="w-10 px-3 py-2.5 text-left text-xs font-semibold text-muted">#</th>
                     @for (col of columns; track col.key) {
                       <th class="px-3 py-2.5 text-left text-xs font-semibold text-muted">
@@ -119,7 +119,7 @@ const ITEM_COLUMNS = [
                   }
                 </tbody>
                 <tfoot>
-                  <tr class="border-t border-line bg-page">
+                  <tr class="border-t border-line bg-inset">
                     <td [attr.colspan]="columns.length + 2" class="px-3 py-2">
                       <div class="flex items-center justify-between gap-2">
                         <span class="text-xs text-muted">
@@ -165,7 +165,7 @@ const ITEM_COLUMNS = [
                 data-wt-action="add-first-item"
                 [disabled]="disabled"
                 (click)="append()"
-                class="cursor-pointer mt-2 rounded text-sm font-medium text-brand hover:text-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
+                class="cursor-pointer mt-2 rounded text-sm font-medium text-brand-text hover:text-brand-text-hover disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Add your first item
               </button>

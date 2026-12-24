@@ -32,7 +32,7 @@ export interface EngineStateRow {
                 [class]="
                   path === selectedPath()
                     ? 'cursor-pointer rounded border border-brand bg-brand px-2 py-0.5 font-mono text-xs font-semibold text-on-brand transition-colors'
-                    : 'cursor-pointer rounded border border-line bg-page px-2 py-0.5 font-mono text-xs text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
+                    : 'cursor-pointer rounded border border-line bg-inset px-2 py-0.5 font-mono text-xs text-foreground hover:border-line-hover hover:bg-surface-hover transition-colors'
                 "
               >
                 {{ path }}
@@ -40,7 +40,7 @@ export interface EngineStateRow {
             }
           </div>
           @if (explanation(); as exp) {
-            <dl class="rounded border border-line bg-page p-2.5 text-xs space-y-1">
+            <dl class="rounded border border-line bg-inset p-2.5 text-xs space-y-1">
               <div class="flex items-baseline justify-between gap-2">
                 <dt class="text-muted">value</dt>
                 <dd class="font-mono font-semibold text-foreground">
@@ -62,7 +62,7 @@ export interface EngineStateRow {
         </div>
       }
 
-      <div class="mt-3 bg-page border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto">
+      <div class="mt-3 bg-inset border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto">
         <table class="w-full text-xs font-mono">
           <thead class="bg-surface border-b border-line">
             <tr>

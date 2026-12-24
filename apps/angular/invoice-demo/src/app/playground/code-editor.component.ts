@@ -26,7 +26,7 @@ import { playgroundCodeTheme } from '../../../../../shared/playground/code-edito
       [attr.data-testid]="testId() ?? null"
       [class]="
         readOnly()
-          ? 'h-full min-h-0 w-full overflow-hidden rounded border border-dashed border-line bg-page transition-colors'
+          ? 'h-full min-h-0 w-full overflow-hidden rounded border border-dashed border-line bg-inset transition-colors'
           : 'h-full min-h-0 w-full overflow-hidden rounded border border-line-hover bg-surface focus-within:border-brand transition-colors'
       "
     ></div>

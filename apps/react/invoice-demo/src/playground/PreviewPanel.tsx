@@ -188,7 +188,7 @@ export function PreviewPanel({
   };
 
   return (
-    <section className="space-y-3 rounded border border-line bg-page p-3">
+    <section className="space-y-3 rounded border border-line bg-inset p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-semibold text-foreground">Stage Preview (`withPreview()`)</h3>
@@ -310,7 +310,7 @@ export function PreviewPanel({
 
           <div className="overflow-x-auto rounded border border-line bg-surface">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-line bg-page text-muted">
+              <thead className="border-b border-line bg-inset text-muted">
                 <tr>
                   <th className="px-2 py-1.5 font-medium">Path</th>
                   <th className="px-2 py-1.5 font-medium">Committed</th>

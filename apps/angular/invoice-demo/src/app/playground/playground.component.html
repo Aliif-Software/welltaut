@@ -12,7 +12,7 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <div class="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-xs">
+        <div class="flex items-center gap-1 rounded border border-line bg-inset p-0.5 text-xs">
           <button
             type="button"
             data-testid="format-json-schema"
@@ -50,7 +50,7 @@
           hostClass="min-w-[210px]"
         />
 
-        <div class="flex items-center gap-1 rounded border border-line bg-page p-0.5 text-xs">
+        <div class="flex items-center gap-1 rounded border border-line bg-inset p-0.5 text-xs">
           <button
             type="button"
             data-testid="share-mode-inputs"
@@ -250,7 +250,7 @@
             </div>
           }
           @if (compiledState()?.lintDiagnostics?.length && compileIssues().length === 0) {
-            <div class="rounded border border-line bg-page px-3 py-2 text-xs text-dim space-y-1">
+            <div class="rounded border border-line bg-inset px-3 py-2 text-xs text-dim space-y-1">
               <div class="font-semibold text-foreground">
                 Schema lint ({{ compiledState()?.lintDiagnostics?.length }})
               </div>
@@ -279,7 +279,7 @@
           }
           <p class="text-xs text-muted">
             Edits apply only when you click <strong>Apply Data</strong> or press
-            <kbd class="rounded border border-line bg-page px-1 font-mono">Cmd/Ctrl+Enter</kbd>. Form edits never
+            <kbd class="rounded border border-line bg-inset px-1 font-mono">Cmd/Ctrl+Enter</kbd>. Form edits never
             overwrite unsaved JSON here.
           </p>
           <div class="flex-1 min-h-[380px]">

@@ -46,7 +46,7 @@ export function EngineStatePanel({
                   className={`cursor-pointer rounded border px-2 py-0.5 font-mono text-xs transition-colors ${
                     active
                       ? 'border-brand bg-brand text-on-brand font-semibold'
-                      : 'border-line bg-page text-foreground hover:border-line-hover hover:bg-surface-hover'
+                      : 'border-line bg-inset text-foreground hover:border-line-hover hover:bg-surface-hover'
                   }`}
                 >
                   {path}
@@ -55,7 +55,7 @@ export function EngineStatePanel({
             })}
           </div>
           {explanation ? (
-            <dl className="rounded border border-line bg-page p-2.5 text-xs space-y-1">
+            <dl className="rounded border border-line bg-inset p-2.5 text-xs space-y-1">
               <div className="flex items-baseline justify-between gap-2">
                 <dt className="text-muted">value</dt>
                 <dd className="font-mono font-semibold text-foreground">{String(explanation.value ?? 'null')}</dd>
@@ -75,7 +75,7 @@ export function EngineStatePanel({
         </div>
       ) : null}
 
-      <div className="mt-3 bg-page border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto">
+      <div className="mt-3 bg-inset border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto">
         <table className="w-full text-xs font-mono">
           <thead className="bg-surface border-b border-line">
             <tr>

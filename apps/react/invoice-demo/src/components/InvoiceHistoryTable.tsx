@@ -29,7 +29,7 @@ export function InvoiceHistoryTable({
       </div>
       <div className="bg-surface border border-line rounded-lg overflow-hidden">
         <table data-cy="history-table" className="w-full text-sm">
-          <thead className="bg-page border-b border-line">
+          <thead className="bg-inset border-b border-line">
             <tr>
               <th className="px-4 py-2.5 text-left text-xs font-semibold text-muted">Customer</th>
               <th className="px-4 py-2.5 text-left text-xs font-semibold text-muted">Date</th>
@@ -41,7 +41,7 @@ export function InvoiceHistoryTable({
           </thead>
           <tbody className="divide-y divide-line">
             {invoices.map((invoice) => (
-              <tr key={invoice.id} className="hover:bg-page transition-colors">
+              <tr key={invoice.id} className="hover:bg-inset transition-colors">
                 <td className="px-4 py-3 font-medium text-foreground">{invoice.customerName}</td>
                 <td className="px-4 py-3 text-muted">{invoice.invoiceDate}</td>
                 <td className="px-4 py-3 text-right font-mono">{invoice.itemCount}</td>

@@ -95,7 +95,7 @@ export function CodeEditor({ value, onChange, onSubmit, readOnly = false, ariaLa
       ref={containerRef}
       data-testid={testId}
       className={`h-full min-h-0 w-full overflow-hidden rounded border transition-colors ${
-        readOnly ? 'border-dashed border-line bg-page' : 'border-line-hover bg-surface focus-within:border-brand'
+        readOnly ? 'border-dashed border-line bg-inset' : 'border-line-hover bg-surface focus-within:border-brand'
       }`}
     />
   );

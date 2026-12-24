@@ -12,12 +12,12 @@
 
 .dark {
   --wt-color-page: #0a0a0a;
-  --wt-color-surface: #11161d;
-  --wt-color-surface-hover: #181e26;
-  --wt-color-line: #4a4a4a;
-  --wt-color-line-hover: #6b6b6b;
+  --wt-color-surface: #101318;
+  --wt-color-surface-hover: #1a1e24;
+  --wt-color-line: #353a43;
+  --wt-color-line-hover: #707681;
   --wt-color-foreground: #f5f5f5;
-  --wt-color-dim: #c7c7c7;
-  --wt-color-danger: #ef4444;
-  --wt-color-danger-soft: #450a0a;
+  --wt-color-dim: #cccccc;
+  --wt-color-danger: #ffa0ac;
+  --wt-color-danger-soft: #27191d;
 }
