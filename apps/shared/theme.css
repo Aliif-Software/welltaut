@@ -33,6 +33,12 @@
 :root {
   color-scheme: light;
   --color-input-bg: var(--color-surface);
+  --color-code-key: #1d4b89;
+  --color-code-string: #166534;
+  --color-code-number: #81451f;
+  --color-code-literal: #692c8c;
+  --color-code-punctuation: #5f6673;
+  --color-code-selection: #dcecfb;
   --wt-color-page: var(--color-page);
   --wt-color-surface: var(--color-surface);
   --wt-color-surface-hover: var(--color-surface-hover);
@@ -51,9 +57,15 @@
 .dark {
   color-scheme: dark;
   --color-input-bg: var(--color-surface-hover);
+  --color-code-key: #9ecbff;
+  --color-code-string: #9ed7a0;
+  --color-code-number: #f3b480;
+  --color-code-literal: #dfb1f0;
+  --color-code-punctuation: #aeb5bf;
+  --color-code-selection: #303e51;
   --color-page: #0a0a0a;
-  --color-surface: #171717;
-  --color-surface-hover: #262626;
+  --color-surface: #11161d;
+  --color-surface-hover: #181e26;
   --color-line: #4a4a4a;
   --color-line-hover: #6b6b6b;
   --color-foreground: #f5f5f5;

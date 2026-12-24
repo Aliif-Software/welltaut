@@ -32,6 +32,15 @@ importers:
       '@arethetypeswrong/cli':
         specifier: ^0.18.6
         version: 0.18.6
+      '@codemirror/language':
+        specifier: ^6.13.1
+        version: 6.13.1
+      '@codemirror/view':
+        specifier: ^6.44.3
+        version: 6.44.3
+      '@lezer/highlight':
+        specifier: ^1.2.5
+        version: 1.2.5
       '@tailwindcss/postcss':
         specifier: ^4.3.5
         version: 4.3.5
@@ -86,9 +95,6 @@ importers:
       '@codemirror/state':
         specifier: ^6.7.6
         version: 6.7.6
-      '@codemirror/view':
-        specifier: ^6.44.3
-        version: 6.44.3
       '@welltaut/angular':
         specifier: workspace:*
         version: link:../../../packages/angular
@@ -175,9 +181,6 @@ importers:
       '@codemirror/state':
         specifier: ^6.7.6
         version: 6.7.6
-      '@codemirror/view':
-        specifier: ^6.44.3
-        version: 6.44.3
       '@welltaut/core':
         specifier: workspace:*
         version: link:../../../packages/core

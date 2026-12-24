@@ -33,10 +33,21 @@ import {
   nativeSchemaToViewModel,
 } from '../../../shared/playground/schema-utils';
 import { decodeShareHash, encodeSharePayload, parseUploadedPayload } from '../../../shared/playground/share';
+import { CodeEditor } from '../src/playground/CodeEditor';
 import { PlaygroundWorkspace } from '../src/playground/PlaygroundWorkspace';
 
 afterEach(() => {
   cleanup();
+});
+
+it('highlights JSON keys, values, and punctuation in the schema editor', () => {
+  render(<CodeEditor ariaLabel="Schema" value={'{"type":"string","minLength":1,"readOnly":true,"default":null}'} />);
+  const tokens = screen.getByLabelText('Schema').querySelectorAll('.cm-line span');
+  const tokenClasses = new Map(Array.from(tokens, (token) => [token.textContent, token.className]));
+  const classes = ['{', '"type"', '"string"', '1', 'true'].map((token) => tokenClasses.get(token));
+  expect(classes.every(Boolean)).toBe(true);
+  expect(new Set(classes).size).toBe(classes.length);
+  expect(tokenClasses.get('null')).toBe(tokenClasses.get('true'));
 });
 
 describe('playground presets', () => {

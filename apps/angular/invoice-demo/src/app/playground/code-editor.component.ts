@@ -14,49 +14,7 @@ import { json } from '@codemirror/lang-json';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 
-const editableTheme = EditorView.theme({
-  '&': { backgroundColor: 'var(--color-input-bg)' },
-});
-
-const readOnlyTheme = EditorView.theme({
-  '&': { backgroundColor: 'var(--color-page)', color: 'var(--color-muted)' },
-});
-
-const playgroundTheme = EditorView.theme({
-  '&': {
-    color: 'var(--color-foreground)',
-    fontSize: '0.8125rem',
-    height: '100%',
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-  },
-  '.cm-content': {
-    caretColor: 'var(--color-brand)',
-    padding: '0.5rem 0',
-  },
-  '.cm-scroller': {
-    overflow: 'auto',
-    fontFamily: 'inherit',
-  },
-  '.cm-gutters': {
-    backgroundColor: 'var(--color-page)',
-    color: 'var(--color-muted)',
-    borderRight: '1px solid var(--color-line)',
-    userSelect: 'none',
-  },
-  '.cm-activeLineGutter': {
-    backgroundColor: 'var(--color-surface-hover)',
-    color: 'var(--color-foreground)',
-  },
-  '.cm-activeLine': {
-    backgroundColor: 'var(--color-surface-hover)',
-  },
-  '.cm-selectionBackground': {
-    backgroundColor: 'var(--color-brand-soft)',
-  },
-  '&.cm-focused': {
-    outline: 'none',
-  },
-});
+import { playgroundCodeTheme } from '../../../../../shared/playground/code-editor-theme';
 
 @Component({
   selector: 'app-code-editor',
@@ -68,7 +26,7 @@ const playgroundTheme = EditorView.theme({
       [attr.data-testid]="testId() ?? null"
       [class]="
         readOnly()
-          ? 'h-full min-h-0 w-full overflow-hidden rounded border border-dashed border-line bg-page opacity-80 transition-colors'
+          ? 'h-full min-h-0 w-full overflow-hidden rounded border border-dashed border-line bg-page transition-colors'
           : 'h-full min-h-0 w-full overflow-hidden rounded border border-line-hover bg-surface focus-within:border-brand transition-colors'
       "
     ></div>
@@ -117,8 +75,7 @@ export class CodeEditorComponent implements AfterViewInit, OnDestroy {
         lineNumbers(),
         history(),
         json(),
-        playgroundTheme,
-        isReadOnly ? readOnlyTheme : editableTheme,
+        playgroundCodeTheme(isReadOnly),
         EditorView.lineWrapping,
         EditorState.readOnly.of(isReadOnly),
         EditorView.editable.of(!isReadOnly),
