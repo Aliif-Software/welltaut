@@ -56,19 +56,26 @@ export function createWtNumericEditor(
   return {
     text,
     draft,
-    input(raw: string): void {
+    input(raw: string, insertedText?: string | null): void {
       const fieldPath = readPath();
       const activeEngine = service.getEngine();
       const exact = activeEngine?.isDecimalInput(fieldPath) ?? false;
       const decimal = exact ? activeEngine?.getDecimalOptions() : undefined;
       const edit = buffer();
       const mode = draft() || edit?.text != null ? (edit?.canonical ?? false) : undefined;
-      const { parsed, canonical } = parseNumericEdit(raw, text(), slice().value, mode, {
-        ...(options.normalize ? { normalize: options.normalize } : {}),
-        exact,
-        integer: options.integer?.() ?? false,
-        ...(decimal ? { decimal } : {}),
-      });
+      const { parsed, canonical } = parseNumericEdit(
+        raw,
+        text(),
+        slice().value,
+        mode,
+        {
+          ...(options.normalize ? { normalize: options.normalize } : {}),
+          exact,
+          integer: options.integer?.() ?? false,
+          ...(decimal ? { decimal } : {}),
+        },
+        insertedText,
+      );
       if (parsed.kind !== 'value' && parsed.kind !== 'empty') {
         reject(fieldPath, raw, canonical);
         return;

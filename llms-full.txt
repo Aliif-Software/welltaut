@@ -19,13 +19,14 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 [API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
-## What's new in `0.3.0-rc.3`
+## What's new in `0.3.0-rc.4`
 
-This release candidate closes deep-review findings across Core, validation,
-JSON Schema, React, Angular, focus management, the playground, and the edge API.
+React and Angular now use the locale parser when you replace a restored
+decimal. Both adapters keep the resolver instance when calling its methods.
+The playground pauses pending schema edits while it reads a file.
 
-See the [release candidate notes](./docs/changelog/0.3.0-rc.3.md) and
-[upgrade notes](./docs/MIGRATION-0.3.md#upgrading-from-beta2).
+Read the [release notes](./docs/changelog/0.3.0-rc.4.md) and
+[upgrade guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## Collection ordering
 
@@ -56,7 +57,7 @@ order and discards their keys and slots. Use `exportState()` for a saved
 session. Watch `presenceChangedPaths` to distinguish a missing container
 from an empty one.
 
-## Pattern preview
+## Bounded patterns
 
 Check a pattern with `checkPattern(source)` and search with
 `testPattern(text, source)`. Both use the same [bounded language](./API.md#bounded-patterns)
@@ -64,7 +65,7 @@ as `MATCH`. Invalid literal patterns now fail compilation or metadata
 patching. Review [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns)
 before upgrading saved expressions.
 
-## JSON Schema preview
+## JSON Schema compiler
 
 The [standalone compiler](./packages/json-schema/README.md) accepts a
 closed subset of Draft 2020-12. Call `compileJsonSchema(schema)` and check
@@ -78,14 +79,13 @@ constraints that a Core declaration alone cannot express.
 |---------|-------------|
 | [`@welltaut/core`](./packages/core) | Zero-dependency computation and rules runtime: AST parser, incremental DAG, transactional state updates, schema transform, validation, tracing, static schema linter, undo/redo history, and state migrations |
 | [`welltaut`](./packages/welltaut) | Unscoped convenience package re-exporting `@welltaut/core` |
-| [`@welltaut/json-schema`](./packages/json-schema) | Preview compiler for closed JSON Schema records with separate instance checks and annotations |
+| [`@welltaut/json-schema`](./packages/json-schema) | Compiler for closed JSON Schema records with separate instance checks and annotations |
 | [`@welltaut/angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, SSR-safe form-scoped DI (`provideWtForm`, `provideWtEngine`), and custom field renderer registry (`provideWtFieldRenderers`) |
 | [`@welltaut/react`](./packages/react) | React 18/19 hooks (`useWtEngine`, `useWtField`, `useWtCollection`, `useWtHistory`), `<WtForm>` context, recursive `<WtNode>`, pluggable field `renderers`, and headless `<WtCollection>` |
 
 ## Quick Start (`@welltaut/core`)
 
-To try `0.3.0-rc.3`, install Core with the `rc` tag. Use the same
-tag for `@welltaut/json-schema`, `@welltaut/react`, or `@welltaut/angular`.
+Install Core and any companion packages from the same release.
 
 ```bash
 npm install @welltaut/core@rc
@@ -258,7 +258,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The five [`0.3.0-rc.3` prerelease](./docs/changelog/0.3.0-rc.3.md) packages use the `rc` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
+- The five [`0.3.0-rc.4` packages](./docs/changelog/0.3.0-rc.4.md) use the `rc` npm tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 
@@ -489,7 +489,7 @@ type FunctionDefinition =
   Runtime index bindings never contribute schema dependencies or Decimal precision.
 - `cloneValue()` normalizes negative zero recursively. The evaluator copies custom function
   arrays before initial compilation can write them directly to the blackboard.
-- In the 0.3 preview, `MATCH` and the two root helpers use the
+- `MATCH` and the two root helpers use the
   [bounded pattern language](./API.md#bounded-patterns). Resolve the built-in
   evaluator by identity. Check literal second arguments in every expression
   at compile, lint, patch and restore time, including dead branches and
@@ -1339,7 +1339,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, `importState()`, or structured import exceeds `maxCollectionRows`, `maxTotalCollectionRows`, `[0, maxCollectionIndex]`, or the safe key range. |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or either preview method. |
 
-### 4.15 Closed JSON Schema preview
+### 4.15 Closed JSON Schema profile
 
 `@welltaut/json-schema` owns the [Draft 2020-12 profile](./packages/json-schema/README.md#keyword-matrix).
 It imports the public Core root. Core and its convenience package expose
@@ -1413,7 +1413,7 @@ supplies the form's disabled state. Each adapter retains its own public
 
 # API Reference
 
-This reference covers `0.3.0-rc.3`.
+This reference covers `0.3.0-rc.4`.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
@@ -2043,7 +2043,7 @@ A field slice can expose an `evaluationError` alongside its validation result. R
 resets validation state and notifies status, draft, and adapter listeners; it does not notify
 `subscribeToValidations()` listeners.
 
-#### Scoped validation in the 0.3 preview
+#### Scoped validation
 
 Pass a query to check one step or several regions together.
 `validation.getValidationStatus(query)` requires committed state. During
@@ -2604,7 +2604,7 @@ request order. Its totals are checked against the same fixture.
 
 ## `@welltaut/json-schema`
 
-The [compiler preview](./packages/json-schema/README.md) has one runtime
+The [compiler](./packages/json-schema/README.md) has one runtime
 export. Import it from `@welltaut/json-schema`. The package also exports
 `JsonSchemaCode`, `JsonSchemaIssue`, `JsonSchemaAnnotations`,
 `CompiledJsonSchema` and `JsonSchemaCompilation` as types.
@@ -3077,7 +3077,11 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   The editors retain accepted text on blur if normalizing the canonical display would
   change it. Angular `setFieldValue()` and Signal Forms accept ASCII decimal strings
   first. For example, `"1.234"` means a fraction in a model write even when the
-  locale uses a dot for grouping. User edits use the locale parser.
+  locale uses a dot for grouping. Pasting or dropping text over the entire field uses the locale
+  parser. Editing part of a restored ASCII fraction keeps its decimal point.
+  In a custom Angular control, pass the final input value as both arguments to
+  `editor.input(value, value)` after a full-field paste or drop. For other edits, use
+  `editor.input(value, event.data)` when insertion data is available.
 - When upgrading 0.1 snapshots, use `migrateLegacyDecimalState(state, targetSchema)` within an
   explicit schema version migration and then import the migrated state. The helper converts
   only declared Decimal inputs and retains row keys, sparse indices, and hidden values.
@@ -3572,14 +3576,14 @@ Compile a closed record schema into WellTaut declarations and a separate
 instance checker. This package implements a restricted profile of
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
 Use it when a form and a service share the same input contract. Its only
-runtime dependency is `@welltaut/core`. This release uses `^0.3.0-rc.3`,
+runtime dependency is `@welltaut/core`. This release uses `^0.3.0-rc.4`,
 the same range as the React and Angular adapters. Check that your app and
 the compiler resolve one copy of Core. The compiler ships without a renderer
 or Ajv runtime.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/LIMITATIONS.md)
 
-## Install the release candidate
+## Installation
 
 ```bash
 pnpm add @welltaut/json-schema@rc @welltaut/core@rc
@@ -3729,8 +3733,8 @@ expressions as application logic and review them before use.
 
 # WellTaut Benchmarks
 
-In the local `0.3.0-beta.2` build, a batch of 4,000 price edits with a
-shared sum took 5.887 ms at the median. The engine can evaluate the sum
+In the December 23 pre-release build, a batch of 4,000 price edits with a
+shared sum took 5.451 ms at the median. The engine can evaluate the sum
 once at commit. Reading it after every edit adds a scan of the column
 each time.
 
@@ -3747,6 +3751,25 @@ in an isolated consumer and bundles each set of exports with esbuild. The
 with gzip level 9. React, React DOM, Angular Core, Common, Platform Browser,
 RxJS and Zone are external. Angular Forms is included when reachable. The
 Angular measurement precedes application linking. CSS and source maps are excluded.
+
+### 0.3.0-rc.4 packed consumers
+
+These measurements use Node 24.22.1 and esbuild 0.28.2. Each row bundles
+only the listed exports from the installed packages.
+
+| Exports | KiB gzip | Limit (KiB gzip) |
+| --- | ---: | ---: |
+| Core `SchemaTransform` | 3.99 | 5 |
+| Core `lintSchema` | 21.98 | 22 |
+| Core `WtEngine` | 71.83 | 72 |
+| Core `WtEngine` and `WtValidation` | 83.41 | 84 |
+| JSON Schema `compileJsonSchema` | 32.09 | 34 |
+| React `useWtEngine` | 88.95 | 89 |
+| React `WtField` | 12.32 | 12.5 |
+| React `WtForm` and `WtField` | 97.67 | 98 |
+| Angular runtime `createWtNumericEditor` | 5.94 | 6 |
+| Angular runtime `WtEngineService` | 88.59 | 89 |
+| Angular runtime `WtEngineService` and `WtFormService` | 121.47 | 122 |
 
 ### Beta.2 compared with beta.1
 
@@ -3804,6 +3827,24 @@ files. Splitting modules can increase this total while reducing what an applicat
 bundles. Direct Node ESM imports also load more files. In 15 fresh local Node
 processes per build, median time for import, engine creation and a first calculation
 went from 9.1 ms to 10.5 ms. This timing excludes process startup and varies by host.
+
+## December 23 pre-release measurements
+
+Selected medians from `pnpm run benchmark:report` on December 23, 2026.
+The local build ran on Node 24.22.1, Darwin 27.2.0 arm64 and an Apple M3 Pro.
+The bulk operations start with a fresh engine per sample and exclude
+compilation and snapshot creation. JSON Schema compilation includes Core
+analysis. The string check reuses a compiled plan.
+
+| Operation | Scale | Samples | Median (ms) |
+| --- | ---: | ---: | ---: |
+| Single edit in a flat graph | 50,000 fields | 100 | 0.012 |
+| Decimal row edit with automatic history | 10,000 rows | 50 | 3.363 |
+| `execute` price edits with a shared sum | 4,000 rows | 7 | 5.451 |
+| Append in a batch with a shared sum | 16,000 rows | 7 | 115.118 |
+| `importState` with a shared sum | 16,000 rows | 7 | 151.840 |
+| Compile JSON Schema | 4,096 source nodes | 7 | 21.96 |
+| Check unique strings | 4,096 strings | 7 | 7.70 |
 
 ## `0.3.0-beta.2` release measurements
 
@@ -3893,7 +3934,7 @@ The transaction still saves a structural backup for metadata rollback.
 Run `pnpm --filter @welltaut/core run benchmark adapter-work`. Set
 `WT_ADAPTER_COUNTS` to an empty file path for the per-case JSON records.
 
-## JSON Schema preview
+## JSON Schema compiler
 
 `pnpm run benchmark` includes the [compiler work tests](../packages/json-schema/benchmarks/json-schema-work.bench.spec.ts).
 They count operations separately from the production timing run. A
@@ -4438,7 +4479,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-These limits cover `0.3.0-rc.3` and the stable `0.2.0` line where noted.
+These limits cover `0.3.0-rc.4` and, where noted, `0.2.0`.
 See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
 the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
@@ -4467,7 +4508,7 @@ saved data from 0.1.
   fail at compile time. Each collection in an imported snapshot requires unique
   row keys and indices.
 
-### Scoped validation in the 0.3 preview
+### Scoped validation
 
 `validation.getValidationStatus(query)` requires committed state. A query
 object inside an active batch or preview throws `ErrorCode.TransactionAlreadyActive`.
@@ -4496,7 +4537,7 @@ A built-in async check certifies the submitted path and value. Recheck
 external dependencies yourself. A custom `AsyncValidationSource` without
 indexed evidence leaves selected visible inputs and calculations unready.
 No query starts requests. The existing exact-path and summary APIs retain
-their original policy. See [scoped validation](../API.md#scoped-validation-in-the-03-preview).
+their original policy. See [scoped validation](../API.md#scoped-validation).
 
 ## Expression Language
 
@@ -4511,7 +4552,7 @@ their original policy. See [scoped validation](../API.md#scoped-validation-in-th
 - **No Wall-Clock Subscriptions:** `TODAY()` does not react to midnight rollovers. Bind an explicit date input (such as `effectiveDate`) for reactive updates, and use `lintSchema()` to flag impure calls.
 - **Async Validation Timeout:** `AsyncValidationService` defaults `timeoutMs` to `EngineLimit.AsyncValidationTimeoutMs` (`5000`) once debounce elapses (`0` disables timeout). Timed-out validators abort `AbortSignal`, resolve `getValidationSummary()` with `valid: false` / `ready: false` (`'Async validation timed out'`), and discard late completions.
 
-### Bounded patterns in the 0.3 preview
+### Bounded patterns
 
 `MATCH` and `testPattern` search UTF-16 units. A single dot skips line
 terminators and cannot consume a surrogate pair. Use absolute anchors
@@ -4564,7 +4605,7 @@ or HTTP request budget is implied.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 - **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
 
-## Structured data in the 0.3 preview
+## Structured data
 
 - [Domain documents](../API.md#structured-domain-data) require an unambiguous
   object shape. Flat paths that overlap a leaf and a container or index a
@@ -4594,7 +4635,7 @@ or HTTP request budget is implied.
   Bound transport size separately in bytes. Configured engine limits
   still apply, including aggregate row capacity across untouched lists.
 
-## JSON Schema in the 0.3 preview
+## JSON Schema
 
 - The [closed profile](../packages/json-schema/README.md#keyword-matrix)
   supports typed Draft 2020-12 records. Explicitly close every object.
@@ -4735,12 +4776,11 @@ Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https:/
 
 ## Source: docs/MIGRATION-0.3.md
 
-# Upgrading from WellTaut 0.2 to `0.3.0-rc.3`
+# Upgrading from WellTaut 0.2 to `0.3.0-rc.4`
 
-This guide covers the `0.3.0-rc.3` prerelease. Upgrade snapshot readers
-before enabling a new writer. The new engine always exports V2, even when no one
-has moved a row. Keep an untouched V1 backup if an older client may need to
-reopen the file.
+Upgrade snapshot readers before enabling a new writer. The new engine always
+exports V2, even when no one has moved a row. Keep an untouched V1 backup
+if an older client may need to reopen the file.
 
 | Change | Check your application | Action |
 | --- | --- | --- |
@@ -4752,11 +4792,42 @@ reopen the file.
 | [M6](#m6-observe-committed-changes) | External stores and autosave | Observe committed revisions for editors. Filter emitted input changes for persistence. |
 | [M7](#m7-migrate-angular-collections-to-headless-templates) | Angular apps using `<wt-collection>` | Provide `<ng-template wtCollectionTemplate ...>` and move table markup and styles into your application. |
 
+## Upgrading from a release candidate
+
+Install the packages you use together on the `rc` tag and rebuild against one
+copy of Core. [RC.4](./changelog/0.3.0-rc.4.md) keeps the RC.3 imports and V2
+snapshot format. Test a grouped paste over a restored fraction if you use
+`numericInput`. In a custom Angular control, pass the new value as both
+arguments to `editor.input(value, value)` after a full-field paste or drop.
+
+## Decimal expressions
+
+These changes first shipped in RC.3. For example, set `x` to
+`[[99, 99], [-99]]` and run the following rules on a default engine.
+
+| Rule | Field precision | Before (0.2.0 and RC.2) | After (RC.3 and RC.4) |
+| --- | --- | --- | --- |
+| `COUNT(x)` | Decimal | `"2"` | `"3"` |
+| `COUNT(x)` | Standard | `2` | `2` |
+| `SUM(x) / COUNT(x)` | Decimal | `EVAL_TYPE_MISMATCH` | `"33"`, the same as `AVG(x)` |
+| `DECIMAL("0.1") + DECIMAL("0.2")` | Unspecified | `EVAL_TYPE_MISMATCH` | `"0.3"` |
+
+Decimal `COUNT` now counts every non-null leaf, including repeated references
+to the same values. If you need the number of non-null top-level entries,
+set `precision: PrecisionMode.Standard` on the count field. Check callers
+that expect a decimal string because Standard returns a number.
+
+The built-in `DECIMAL(text)` now selects exact arithmetic for calculations,
+visibility rules and validation rules. An explicit `PrecisionMode.Standard`
+prevents the call alone from selecting exact arithmetic. Visibility and
+validation still use exact arithmetic when a dependency is Decimal.
+For example, a Standard text field can use `price >= DECIMAL("100")` as
+its visibility rule when `price` is Decimal.
+
 ## Upgrading from beta.2
 
-Upgrade all WellTaut packages together on the `rc` tag. Public imports,
-synchronous APIs and V2 snapshots are unchanged. See the
-[release candidate notes](./changelog/0.3.0-rc.3.md),
+Public imports, synchronous APIs and V2 snapshots are unchanged. See the
+[`0.3.0-rc.3` notes](./changelog/0.3.0-rc.3.md),
 [`0.3.0-rc.2` notes](./changelog/0.3.0-rc.2.md), and
 [`0.3.0-rc.1` notes](./changelog/0.3.0-rc.1.md) for the pre-stable fixes.
 
@@ -4781,7 +4852,7 @@ and Angular `dist` directories so the new chunks travel with their entry points.
 
 ## Upgrading from alpha.3
 
-Update the WellTaut packages you use together on the `rc` tag. The public
+Update the WellTaut packages you use together. The public
 imports and snapshot format are unchanged. If you copy ESM files into a
 deployment by hand, include the sibling chunks in each package's `dist` directory.
 
@@ -4931,7 +5002,7 @@ original engine identities. The remapping rule below applies to snapshots.
 | Reader | V1 file | V2 file |
 | --- | --- | --- |
 | 0.2 | Existing behavior | Rejects with `UnsupportedStateVersion` before mutation |
-| 0.3 preview | Numeric order, defaults on | Saved order and presence, defaults off |
+| 0.3 | Numeric order, defaults on | Saved order and presence, defaults off |
 
 Both formats accept an explicit `applyDefaults` option. Keep application
 `schemaVersion` separate from the file's `version`. Older files can omit
@@ -5215,11 +5286,10 @@ Custom field wrappers that do not register a focus target should still report mo
 
 # Roadmap
 
-## WellTaut `0.3.0-rc.3`
+## WellTaut `0.3.0-rc.4`
 
-The [third release candidate](./docs/changelog/0.3.0-rc.3.md) closes
-deep-review findings across Core, validation, JSON Schema, React, Angular,
-focus management, the playground, and the edge API. CI checks
+The [fourth release candidate](./docs/changelog/0.3.0-rc.4.md) fixes localized
+number edits and playground uploads. CI checks
 [24 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
 from the packed packages, including full forms and structured data.
 
@@ -5270,8 +5340,8 @@ lists the application, extension and framework contracts.
 - Independently review the bounded `MATCH` implementation and its work limits.
   Check production patterns against [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns).
 - Independently review the shared adapter contract across silent edits, owner
-  replacement, rollback and framework teardown. Check the migration matrix and
-  cumulative bundle changes before the stable release.
+  replacement, rollback and framework teardown. Track the migration matrix and
+  cumulative bundle changes across releases.
 - Try existing form renderers with nested invoice data. Check whether the application can
   keep row identities, edited values and validation messages aligned when it sorts rows
   or loads new data. Use the results to guide API changes.
@@ -5294,6 +5364,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.3.0-rc.4] - 2026-12-24
+
+This release candidate fixes localized numeric input in React and Angular
+and a file upload race in both playgrounds. The V2 snapshot format is unchanged.
+
+Install the packages you use on the `rc` tag and rebuild against one copy of
+Core. See the [migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/MIGRATION-0.3.md)
+when upgrading from 0.2.
+
+```sh
+npm install @welltaut/core@0.3.0-rc.4
+```
+
+### Fixed
+
+- When a locale uses a dot for grouping, pasting or dropping `1.234` over an entire
+  restored value such as `1.2` or `10.4` commits `1234`. Editing part of the
+  restored fraction still preserves its decimal point. Custom Angular
+  controls can pass the new value as both arguments to
+  `editor.input(value, value)` after detecting a full-field paste or drop.
+- React fields and Angular model writes call `numericInput` with the resolver
+  as `this`. Class methods can read the current locale from the instance.
+- Both playgrounds pause pending schema compilation while reading a file.
+  A successful load discards the earlier edit. A rejected file lets the edit
+  compile. Newer uploads and edits still take precedence.
 
 ## [0.3.0-rc.3] - 2026-12-22
 
@@ -7061,7 +7157,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-The supported stable version is `0.2.0`. The development prerelease is `0.3.0-rc.3`.
+The supported stable version is `0.2.0`. The development prerelease is `0.3.0-rc.4`.
 We release fixes in a new version and record them in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
@@ -7088,7 +7184,7 @@ runtime guards enabled:
   If you configure `onQueuedDispatchError`, avoid recording raw command payloads
   in logs. They may contain user input.
 
-## Closed JSON Schema preview
+## Closed JSON Schema profile
 
 The [compiler](./packages/json-schema/README.md#diagnostics-and-limits)
 accepts decoded data. Bound request bytes and reject duplicate keys before
@@ -7115,7 +7211,7 @@ independent engine evaluations or the cost of a renderer.
 
 ## Bounded patterns
 
-The `0.3.0-rc.3` matcher implements the [pattern grammar](./API.md#bounded-patterns)
+The `0.3.0-rc.4` matcher implements the [pattern grammar](./API.md#bounded-patterns)
 with an iterative Thompson machine. It never gives input patterns to a
 native regex engine. Literal patterns are checked at compile, patch, lint
 and schema restore time, even inside dead branches and empty templates.

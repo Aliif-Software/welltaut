@@ -2,7 +2,7 @@ import { importStructuredData, toStructuredData, WtEngine, type WtValidation } f
 import { getAdapterSnapshot } from '@welltaut/core/adapter';
 
 import { compileAnySchema, formatJson, type CompiledState } from './compile';
-import { SchemaFormat, ShareMode } from './constants';
+import { SCHEMA_COMPILE_DEBOUNCE_MS, SchemaFormat, ShareMode } from './constants';
 import { createDeterministicEngineConfig } from './determinism';
 import { getPresetById } from './presets';
 import { collectSchemaFieldPaths } from './schema-utils';
@@ -12,14 +12,54 @@ import type { SharePayload } from './share';
 // detects form edits, including rejected drafts, before a read completes.
 export function createLoadGuard() {
   let generation = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending: (() => void) | undefined;
+
+  function resumeCompile() {
+    if (!pending || timer !== undefined) return;
+    timer = setTimeout(() => {
+      const compile = pending;
+      timer = undefined;
+      pending = undefined;
+      compile?.();
+    }, SCHEMA_COMPILE_DEBOUNCE_MS);
+  }
+
+  function reset() {
+    generation++;
+    clearTimeout(timer);
+    timer = undefined;
+    pending = undefined;
+  }
+
   return {
-    cancel() {
+    reset,
+    cancelRead() {
       generation++;
+      resumeCompile();
+    },
+    scheduleCompile(compile: () => void) {
+      reset();
+      pending = compile;
+      resumeCompile();
     },
     begin(validation: WtValidation) {
+      // An older debounce must not change the snapshot while the file is being read.
+      clearTimeout(timer);
+      timer = undefined;
       const token = ++generation;
       const snapshot = getAdapterSnapshot(validation.engine, validation);
-      return () => token === generation && snapshot === getAdapterSnapshot(validation.engine, validation);
+      return () => {
+        if (token !== generation) return false;
+        if (snapshot !== getAdapterSnapshot(validation.engine, validation)) {
+          // A newer form edit supersedes both the read and the paused compile.
+          reset();
+          return false;
+        }
+        // A successful import calls reset synchronously. Failed imports keep the edit.
+        resumeCompile();
+        return true;
+      };
     },
   };
 }

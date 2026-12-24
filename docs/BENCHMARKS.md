@@ -1,7 +1,7 @@
 # WellTaut Benchmarks
 
-In the local `0.3.0-beta.2` build, a batch of 4,000 price edits with a
-shared sum took 5.887 ms at the median. The engine can evaluate the sum
+In the December 23 pre-release build, a batch of 4,000 price edits with a
+shared sum took 5.451 ms at the median. The engine can evaluate the sum
 once at commit. Reading it after every edit adds a scan of the column
 each time.
 
@@ -18,6 +18,25 @@ in an isolated consumer and bundles each set of exports with esbuild. The
 with gzip level 9. React, React DOM, Angular Core, Common, Platform Browser,
 RxJS and Zone are external. Angular Forms is included when reachable. The
 Angular measurement precedes application linking. CSS and source maps are excluded.
+
+### 0.3.0-rc.4 packed consumers
+
+These measurements use Node 24.22.1 and esbuild 0.28.2. Each row bundles
+only the listed exports from the installed packages.
+
+| Exports | KiB gzip | Limit (KiB gzip) |
+| --- | ---: | ---: |
+| Core `SchemaTransform` | 3.99 | 5 |
+| Core `lintSchema` | 21.98 | 22 |
+| Core `WtEngine` | 71.83 | 72 |
+| Core `WtEngine` and `WtValidation` | 83.41 | 84 |
+| JSON Schema `compileJsonSchema` | 32.09 | 34 |
+| React `useWtEngine` | 88.95 | 89 |
+| React `WtField` | 12.32 | 12.5 |
+| React `WtForm` and `WtField` | 97.67 | 98 |
+| Angular runtime `createWtNumericEditor` | 5.94 | 6 |
+| Angular runtime `WtEngineService` | 88.59 | 89 |
+| Angular runtime `WtEngineService` and `WtFormService` | 121.47 | 122 |
 
 ### Beta.2 compared with beta.1
 
@@ -75,6 +94,24 @@ files. Splitting modules can increase this total while reducing what an applicat
 bundles. Direct Node ESM imports also load more files. In 15 fresh local Node
 processes per build, median time for import, engine creation and a first calculation
 went from 9.1 ms to 10.5 ms. This timing excludes process startup and varies by host.
+
+## December 23 pre-release measurements
+
+Selected medians from `pnpm run benchmark:report` on December 23, 2026.
+The local build ran on Node 24.22.1, Darwin 27.2.0 arm64 and an Apple M3 Pro.
+The bulk operations start with a fresh engine per sample and exclude
+compilation and snapshot creation. JSON Schema compilation includes Core
+analysis. The string check reuses a compiled plan.
+
+| Operation | Scale | Samples | Median (ms) |
+| --- | ---: | ---: | ---: |
+| Single edit in a flat graph | 50,000 fields | 100 | 0.012 |
+| Decimal row edit with automatic history | 10,000 rows | 50 | 3.363 |
+| `execute` price edits with a shared sum | 4,000 rows | 7 | 5.451 |
+| Append in a batch with a shared sum | 16,000 rows | 7 | 115.118 |
+| `importState` with a shared sum | 16,000 rows | 7 | 151.840 |
+| Compile JSON Schema | 4,096 source nodes | 7 | 21.96 |
+| Check unique strings | 4,096 strings | 7 | 7.70 |
 
 ## `0.3.0-beta.2` release measurements
 
@@ -164,7 +201,7 @@ The transaction still saves a structural backup for metadata rollback.
 Run `pnpm --filter @welltaut/core run benchmark adapter-work`. Set
 `WT_ADAPTER_COUNTS` to an empty file path for the per-case JSON records.
 
-## JSON Schema preview
+## JSON Schema compiler
 
 `pnpm run benchmark` includes the [compiler work tests](../packages/json-schema/benchmarks/json-schema-work.bench.spec.ts).
 They count operations separately from the production timing run. A

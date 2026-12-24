@@ -1,10 +1,9 @@
 # Roadmap
 
-## WellTaut `0.3.0-rc.3`
+## WellTaut `0.3.0-rc.4`
 
-The [third release candidate](./docs/changelog/0.3.0-rc.3.md) closes
-deep-review findings across Core, validation, JSON Schema, React, Angular,
-focus management, the playground, and the edge API. CI checks
+The [fourth release candidate](./docs/changelog/0.3.0-rc.4.md) fixes localized
+number edits and playground uploads. CI checks
 [24 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
 from the packed packages, including full forms and structured data.
 
@@ -55,8 +54,8 @@ lists the application, extension and framework contracts.
 - Independently review the bounded `MATCH` implementation and its work limits.
   Check production patterns against [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns).
 - Independently review the shared adapter contract across silent edits, owner
-  replacement, rollback and framework teardown. Check the migration matrix and
-  cumulative bundle changes before the stable release.
+  replacement, rollback and framework teardown. Track the migration matrix and
+  cumulative bundle changes across releases.
 - Try existing form renderers with nested invoice data. Check whether the application can
   keep row identities, edited values and validation messages aligned when it sorts rows
   or loads new data. Use the results to guide API changes.

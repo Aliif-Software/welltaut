@@ -59,6 +59,30 @@ describe('Playground route', () => {
     cy.get(quantity).should('have.value', '37');
   });
 
+  it('pauses schema compilation while reading a file and resumes after rejection', () => {
+    const afterDebounce = 1_000;
+    let finishRead: (text: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finishRead = resolve;
+    });
+    cy.fixture('invalid-inputs.json').then((payload) => {
+      cy.visit('/playground');
+      cy.get('[data-testid="schema-editor"] .cm-content').should('be.visible');
+      cy.clock(Date.now(), ['setTimeout', 'clearTimeout']);
+      cy.window().then((window) => {
+        cy.stub(window.File.prototype, 'text').returns(pending);
+      });
+      cy.get('[data-testid="schema-editor"] .cm-content').type('{selectall}invalid', { delay: 0, force: true });
+      cy.get('input[type="file"]').selectFile('cypress/fixtures/invalid-inputs.json', { force: true });
+      cy.tick(afterDebounce);
+      cy.get('[data-testid="schema-error-banner"]').should('not.exist');
+      cy.then(() => finishRead(JSON.stringify(payload)));
+      cy.get('[data-testid="share-status-banner"]').should('contain.text', 'unknownKey');
+      cy.tick(afterDebounce);
+      cy.get('[data-testid="schema-error-banner"]').should('be.visible');
+    });
+  });
+
   it('focuses an editable field when clicking an evaluation issue on the Validation tab', () => {
     cy.visit('/playground');
     // Clear an editable line-item qty to trigger an evaluation issue with causePaths.

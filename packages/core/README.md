@@ -2,15 +2,15 @@
 
 Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/LIMITATIONS.md)
 
-## Install the release candidate
+## Installation
 
 ```bash
 pnpm add @welltaut/core@rc
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/changelog/0.2.0.md#upgrading-from-01).
 
 Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
 
@@ -212,7 +212,7 @@ to restore inputs and row keys without running plugin derivations again. Use
 `attachRestoredPlugins(engine, plugins)` to initialize the new plugins and deliver
 the compiled schema to them.
 
-## Pattern preview
+## Bounded patterns
 
 `checkPattern(source)` checks syntax and size. `testPattern(text, source)`
 returns an `EvalResult<boolean>` using the same bounded search as `MATCH`.

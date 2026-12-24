@@ -1,9 +1,8 @@
-# Upgrading from WellTaut 0.2 to `0.3.0-rc.3`
+# Upgrading from WellTaut 0.2 to `0.3.0-rc.4`
 
-This guide covers the `0.3.0-rc.3` prerelease. Upgrade snapshot readers
-before enabling a new writer. The new engine always exports V2, even when no one
-has moved a row. Keep an untouched V1 backup if an older client may need to
-reopen the file.
+Upgrade snapshot readers before enabling a new writer. The new engine always
+exports V2, even when no one has moved a row. Keep an untouched V1 backup
+if an older client may need to reopen the file.
 
 | Change | Check your application | Action |
 | --- | --- | --- |
@@ -15,11 +14,42 @@ reopen the file.
 | [M6](#m6-observe-committed-changes) | External stores and autosave | Observe committed revisions for editors. Filter emitted input changes for persistence. |
 | [M7](#m7-migrate-angular-collections-to-headless-templates) | Angular apps using `<wt-collection>` | Provide `<ng-template wtCollectionTemplate ...>` and move table markup and styles into your application. |
 
+## Upgrading from a release candidate
+
+Install the packages you use together on the `rc` tag and rebuild against one
+copy of Core. [RC.4](./changelog/0.3.0-rc.4.md) keeps the RC.3 imports and V2
+snapshot format. Test a grouped paste over a restored fraction if you use
+`numericInput`. In a custom Angular control, pass the new value as both
+arguments to `editor.input(value, value)` after a full-field paste or drop.
+
+## Decimal expressions
+
+These changes first shipped in RC.3. For example, set `x` to
+`[[99, 99], [-99]]` and run the following rules on a default engine.
+
+| Rule | Field precision | Before (0.2.0 and RC.2) | After (RC.3 and RC.4) |
+| --- | --- | --- | --- |
+| `COUNT(x)` | Decimal | `"2"` | `"3"` |
+| `COUNT(x)` | Standard | `2` | `2` |
+| `SUM(x) / COUNT(x)` | Decimal | `EVAL_TYPE_MISMATCH` | `"33"`, the same as `AVG(x)` |
+| `DECIMAL("0.1") + DECIMAL("0.2")` | Unspecified | `EVAL_TYPE_MISMATCH` | `"0.3"` |
+
+Decimal `COUNT` now counts every non-null leaf, including repeated references
+to the same values. If you need the number of non-null top-level entries,
+set `precision: PrecisionMode.Standard` on the count field. Check callers
+that expect a decimal string because Standard returns a number.
+
+The built-in `DECIMAL(text)` now selects exact arithmetic for calculations,
+visibility rules and validation rules. An explicit `PrecisionMode.Standard`
+prevents the call alone from selecting exact arithmetic. Visibility and
+validation still use exact arithmetic when a dependency is Decimal.
+For example, a Standard text field can use `price >= DECIMAL("100")` as
+its visibility rule when `price` is Decimal.
+
 ## Upgrading from beta.2
 
-Upgrade all WellTaut packages together on the `rc` tag. Public imports,
-synchronous APIs and V2 snapshots are unchanged. See the
-[release candidate notes](./changelog/0.3.0-rc.3.md),
+Public imports, synchronous APIs and V2 snapshots are unchanged. See the
+[`0.3.0-rc.3` notes](./changelog/0.3.0-rc.3.md),
 [`0.3.0-rc.2` notes](./changelog/0.3.0-rc.2.md), and
 [`0.3.0-rc.1` notes](./changelog/0.3.0-rc.1.md) for the pre-stable fixes.
 
@@ -44,7 +74,7 @@ and Angular `dist` directories so the new chunks travel with their entry points.
 
 ## Upgrading from alpha.3
 
-Update the WellTaut packages you use together on the `rc` tag. The public
+Update the WellTaut packages you use together. The public
 imports and snapshot format are unchanged. If you copy ESM files into a
 deployment by hand, include the sibling chunks in each package's `dist` directory.
 
@@ -194,7 +224,7 @@ original engine identities. The remapping rule below applies to snapshots.
 | Reader | V1 file | V2 file |
 | --- | --- | --- |
 | 0.2 | Existing behavior | Rejects with `UnsupportedStateVersion` before mutation |
-| 0.3 preview | Numeric order, defaults on | Saved order and presence, defaults off |
+| 0.3 | Numeric order, defaults on | Saved order and presence, defaults off |
 
 Both formats accept an explicit `applyDefaults` option. Keep application
 `schemaVersion` separate from the file's `version`. Older files can omit

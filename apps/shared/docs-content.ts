@@ -134,17 +134,15 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
       },
       {
         title: 'Install the core',
-        paragraphs: [
-          'Use the beta tag for the 0.3 prerelease. Install Core and any companion packages from the same release.',
-        ],
+        paragraphs: ['Install Core and the companion packages you use from the same release.'],
         code: `# pnpm
-pnpm add @welltaut/core@beta
+pnpm add @welltaut/core@rc
 
 # npm
-npm install @welltaut/core@beta
+npm install @welltaut/core@rc
 
 # yarn
-yarn add @welltaut/core@beta`,
+yarn add @welltaut/core@rc`,
       },
       {
         title: 'Add an adapter',

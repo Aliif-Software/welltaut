@@ -1,7 +1,7 @@
 import type { WtEngine } from '@welltaut/core';
 import { lookupAdapterField, subscribeAdapter, type AdapterRowAncestor } from '@welltaut/core/adapter';
 
-export { canClearNumericEdit, hasDecimalSyntax, parseNumericEdit } from './numeric-edit';
+export { canClearNumericEdit, createNumericTransfer, hasDecimalSyntax, parseNumericEdit } from './numeric-edit';
 export { serializeOptionArray } from './option-key';
 
 type FocusRequestResult = 'focused' | 'pending' | 'unavailable';

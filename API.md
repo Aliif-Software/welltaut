@@ -1,6 +1,6 @@
 # API Reference
 
-This reference covers `0.3.0-rc.3`.
+This reference covers `0.3.0-rc.4`.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
@@ -630,7 +630,7 @@ A field slice can expose an `evaluationError` alongside its validation result. R
 resets validation state and notifies status, draft, and adapter listeners; it does not notify
 `subscribeToValidations()` listeners.
 
-#### Scoped validation in the 0.3 preview
+#### Scoped validation
 
 Pass a query to check one step or several regions together.
 `validation.getValidationStatus(query)` requires committed state. During
@@ -1191,7 +1191,7 @@ request order. Its totals are checked against the same fixture.
 
 ## `@welltaut/json-schema`
 
-The [compiler preview](./packages/json-schema/README.md) has one runtime
+The [compiler](./packages/json-schema/README.md) has one runtime
 export. Import it from `@welltaut/json-schema`. The package also exports
 `JsonSchemaCode`, `JsonSchemaIssue`, `JsonSchemaAnnotations`,
 `CompiledJsonSchema` and `JsonSchemaCompilation` as types.
@@ -1664,7 +1664,11 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
   The editors retain accepted text on blur if normalizing the canonical display would
   change it. Angular `setFieldValue()` and Signal Forms accept ASCII decimal strings
   first. For example, `"1.234"` means a fraction in a model write even when the
-  locale uses a dot for grouping. User edits use the locale parser.
+  locale uses a dot for grouping. Pasting or dropping text over the entire field uses the locale
+  parser. Editing part of a restored ASCII fraction keeps its decimal point.
+  In a custom Angular control, pass the final input value as both arguments to
+  `editor.input(value, value)` after a full-field paste or drop. For other edits, use
+  `editor.input(value, event.data)` when insertion data is available.
 - When upgrading 0.1 snapshots, use `migrateLegacyDecimalState(state, targetSchema)` within an
   explicit schema version migration and then import the migrated state. The helper converts
   only declared Decimal inputs and retains row keys, sparse indices, and hidden values.

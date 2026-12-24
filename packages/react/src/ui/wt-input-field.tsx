@@ -7,7 +7,7 @@ import {
   type EngineValue,
   type NumericDraftOptions,
 } from '@welltaut/core';
-import { canClearNumericEdit, parseNumericEdit } from '@welltaut/internal-focus';
+import { canClearNumericEdit, createNumericTransfer, parseNumericEdit } from '@welltaut/internal-focus';
 import { useState, type FocusEventHandler, type InputHTMLAttributes } from 'react';
 
 import { formatDisplayValue } from './format-display-value';
@@ -91,7 +91,8 @@ export function WtInputField({
   const invalid = !hideIncomplete && (hasError || showDraftError);
   const displayValue = draft?.text ?? rawDraft ?? formatDisplayValue(value);
 
-  const { style: restStyle, ...otherRest } = rest;
+  const [transfer] = useState(createNumericTransfer);
+  const { style: restStyle, onPaste, onDrop, ...otherRest } = rest;
   const mergedStyle = restStyle ? { ...inputStyle, ...restStyle } : inputStyle;
 
   return (
@@ -110,7 +111,16 @@ export function WtInputField({
         spellCheck={numeric ? false : undefined}
         data-wt-numeric-draft={numeric ? draftPath : undefined}
         value={displayValue}
+        onPaste={(event) => {
+          onPaste?.(event);
+          if (numeric) transfer.capture(event.nativeEvent, event.currentTarget);
+        }}
+        onDrop={(event) => {
+          onDrop?.(event);
+          if (numeric) transfer.capture(event.nativeEvent, event.currentTarget);
+        }}
         onBlur={(event) => {
+          transfer.clear();
           onInteract();
           setBlurredDraft(draft ? { path: draftPath, text: draft.text } : null);
           if (numeric && rawDraft !== null && canClearNumericEdit(formatDisplayValue(value), draftOptions?.normalize)) {
@@ -120,12 +130,12 @@ export function WtInputField({
         }}
         onChange={(event) => {
           onInteract();
-          const raw = event.target.value;
           if (!numeric) {
-            onValueChange(raw);
+            onValueChange(event.target.value);
             return;
           }
-          const { parsed: next, canonical } = parseNumericEdit(raw, displayValue, value, mode, draftOptions);
+          const { raw, inserted } = transfer.read(event.target.value, event.nativeEvent as InputEvent | undefined);
+          const { parsed: next, canonical } = parseNumericEdit(raw, displayValue, value, mode, draftOptions, inserted);
           setCanonical(canonical);
           setBlurredDraft(null);
           if (next.kind === 'value' || next.kind === 'empty') {

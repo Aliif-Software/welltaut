@@ -10,6 +10,7 @@ import {
   type AuthoringSchema,
   type WtPluginFactory,
 } from '@welltaut/core';
+import { createNumericTransfer } from '@welltaut/internal-focus';
 import { Activity, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -443,4 +444,107 @@ it('preserves localized fractions across blur, canonical reload and submission',
   expect(api?.getValue('amount')).toBe('1234.506');
   fireEvent.change(input, { target: { value: '2.345,6' } });
   expect(api?.getValue('amount')).toBe('2345.6');
+});
+
+it.each([
+  { initial: '1.2', start: 0, action: 'paste', raw: '1.234', expected: '1234' },
+  { initial: '10.4', start: 0, action: 'paste', raw: '1.234', expected: '1234' },
+  { initial: '1.2', start: 2, action: 'paste', raw: '1.234', expected: '1.234' },
+  { initial: '1.2', start: 0, action: 'drop', raw: '1.234', expected: '1234' },
+  { initial: '1.2', start: 0, action: 'drop', raw: '1.234', expected: '123', maxLength: 4 },
+  { initial: '1.2', start: 2, action: 'drop', raw: '1.234', expected: '1.234' },
+  { initial: '1.2', start: 0, action: 'change', raw: '1.23', expected: '1.23' },
+  { initial: '1.2', start: 0, action: 'cancel paste', raw: '1.234', expected: '1.234' },
+  { initial: '1.2', start: 0, action: 'expire paste', raw: '1.234', expected: '1.234' },
+  { initial: '1.2', start: 0, action: 'blur after paste', raw: '1.234', expected: '1.234' },
+])(
+  'handles $action over $initial with selection starting at $start',
+  async ({ initial, start, action, raw, expected, maxLength }) => {
+    let api: UseWtEngineResult | undefined;
+    render(
+      <WtForm
+        schema={{
+          version: '1',
+          fields: { amount: { type: 'number', precision: PrecisionMode.Decimal, value: initial } },
+        }}
+        textResolver={{ numericInput: (raw) => raw.replaceAll('.', '').replace(',', '.') }}
+        onValidSubmit={() => {}}
+      >
+        {(wt) => {
+          api = wt;
+          return (
+            <WtField
+              path="amount"
+              maxLength={maxLength}
+              onPaste={(event) => {
+                if (action === 'cancel paste') event.preventDefault();
+              }}
+            />
+          );
+        }}
+      </WtForm>,
+    );
+    const input = screen.getByRole<HTMLInputElement>('textbox');
+    input.focus();
+    input.setSelectionRange(start, input.value.length);
+    if (action === 'change') fireEvent.change(input, { target: { value: raw } });
+    else {
+      const dataTransfer = { getData: () => raw.slice(start) };
+      if (action === 'drop') fireEvent.drop(input, { dataTransfer });
+      else fireEvent.paste(input, { clipboardData: dataTransfer });
+      if (action === 'blur after paste') fireEvent.blur(input);
+      if (action === 'expire paste') await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      fireEvent.input(input, {
+        target: { value: action === 'drop' && start === 0 ? (initial + raw).slice(0, maxLength) : raw },
+        inputType: action === 'drop' ? 'insertFromDrop' : 'insertFromPaste',
+        data: null,
+      });
+    }
+    fireEvent.blur(input);
+    expect(api?.getValue('amount')).toBe(expected);
+  },
+);
+
+it('cancels transfer expiration on consumption and clearing', () => {
+  vi.useFakeTimers();
+  try {
+    const input = document.createElement('input');
+    const event = { clipboardData: { getData: () => '1.234' } } as unknown as ClipboardEvent;
+    const transfer = createNumericTransfer();
+    transfer.capture(event, input);
+    transfer.capture(event, input);
+    expect(vi.getTimerCount()).toBe(1);
+    transfer.read('1.234', new InputEvent('input', { inputType: 'insertFromPaste' }));
+    expect(vi.getTimerCount()).toBe(0);
+    transfer.capture(event, input);
+    transfer.clear();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('preserves the receiver of a numericInput method', () => {
+  class Resolver {
+    separator = ',';
+    numericInput(text: string) {
+      return text.replace(this.separator, '.');
+    }
+  }
+  let api: UseWtEngineResult | undefined;
+  render(
+    <WtForm
+      schema={{ version: '1', fields: { amount: { type: 'number', precision: PrecisionMode.Decimal, value: '1' } } }}
+      textResolver={new Resolver()}
+      onValidSubmit={() => {}}
+    >
+      {(wt) => {
+        api = wt;
+        return <WtField path="amount" />;
+      }}
+    </WtForm>,
+  );
+  const input = screen.getByRole<HTMLInputElement>('textbox');
+  fireEvent.input(input, { target: { value: '1,25' } });
+  expect(api?.getValue('amount')).toBe('1.25');
 });

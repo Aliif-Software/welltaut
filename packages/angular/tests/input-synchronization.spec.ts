@@ -166,6 +166,25 @@ describe('input synchronization', () => {
       expect(formService.getFieldValue('amount')).toBe('1234');
       enter('', '1.234');
       expect(formService.getFieldValue('amount')).toBe('1234');
+      for (const { initial, text, expected } of [
+        { initial: '1.2', text: '1.234', expected: '1234' },
+        { initial: '10.4', text: '1.234', expected: '1234' },
+        { initial: '1.2', text: '234', expected: '1.234' },
+      ]) {
+        for (const inputType of ['insertFromPaste', 'insertFromDrop']) {
+          formService.setFieldValue('amount', initial);
+          const dataTransfer = { getData: () => text };
+          const target = { value: initial, selectionStart: text === '234' ? 2 : 0, selectionEnd: initial.length };
+          if (inputType === 'insertFromPaste') {
+            control.onTransfer({ target, clipboardData: dataTransfer } as unknown as ClipboardEvent);
+          } else {
+            control.onTransfer({ target, dataTransfer } as unknown as DragEvent);
+          }
+          const value = inputType === 'insertFromDrop' && text === '1.234' ? initial + text : '1.234';
+          control.onDraft({ target: { value }, inputType, data: null } as unknown as InputEvent);
+          expect(formService.getFieldValue('amount')).toBe(expected);
+        }
+      }
       formService.setFieldValue('amount', '0.5');
       enter('.5', '.');
       expect(formService.getFieldValue('amount')).toBe('0.5');
@@ -239,4 +258,44 @@ describe('input synchronization', () => {
     expect(emptyNormScope.engineService[READ_FIELD_DRAFT]('amount')?.text).toBe('abc');
     emptyNormScope.destroy();
   });
+});
+
+it.each(['1', '98.5'])('treats a replacement of %s as a localized edit without event data', (initial) => {
+  const scope = createFormScope();
+  const { engineService, formService } = scope;
+  try {
+    formService.createForm({
+      version: '1',
+      fields: { amount: { type: WtFieldType.Number, precision: PrecisionMode.Decimal, value: initial } },
+    });
+    const editor = createWtNumericEditor(engineService, 'amount', {
+      normalize: (raw) => raw.replaceAll('.', '').replace(',', '.'),
+    });
+    editor.input('1.234');
+    editor.blur();
+    expect(formService.getFieldValue('amount')).toBe('1234');
+  } finally {
+    scope.destroy();
+  }
+});
+
+it('writes a localized number using the injected resolver', () => {
+  class Resolver {
+    separator = ',';
+    numericInput(text: string) {
+      return text.replace(this.separator, '.');
+    }
+  }
+  const scope = createFormScope([{ provide: WT_TEXT_RESOLVER, useValue: new Resolver() }]);
+  try {
+    const { formService } = scope;
+    formService.createForm({
+      version: '1',
+      fields: { amount: { type: WtFieldType.Number, precision: PrecisionMode.Decimal, value: '1' } },
+    });
+    formService.setFieldValue('amount', '1,25');
+    expect(formService.getFieldValue('amount')).toBe('1.25');
+  } finally {
+    scope.destroy();
+  }
 });

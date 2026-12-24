@@ -29,7 +29,6 @@ import {
   InputTab,
   OutputTab,
   PLAYGROUND_VERSION_LABEL,
-  SCHEMA_COMPILE_DEBOUNCE_MS,
   SHARE_PAYLOAD_VERSION,
   SchemaFormat,
   ShareMode,
@@ -79,7 +78,6 @@ export class PlaygroundComponent implements OnDestroy {
   private readonly engineService = inject(PlaygroundEngineService);
   private readonly fileInputRef = viewChild<ElementRef<HTMLInputElement>>('fileInput');
   private readonly loads = createLoadGuard();
-  private compileTimer: ReturnType<typeof setTimeout> | null = null;
 
   readonly schemaFormat = signal<SchemaFormat>(DEFAULT_PRESET.schemaFormat);
   readonly presetId = signal<string>(DEFAULT_PRESET.id);
@@ -124,9 +122,9 @@ export class PlaygroundComponent implements OnDestroy {
   constructor() {
     this.selectPreset(DEFAULT_PRESET.id);
     if (typeof window !== 'undefined' && window.location.hash.length > 1) {
-      const current = this.loads.begin(this.engineService.validation);
+      const finishRead = this.loads.begin(this.engineService.validation);
       void decodeShareHash(window.location.hash).then((decoded) => {
-        if (!current()) return;
+        if (!finishRead()) return;
         if (decoded.ok) {
           this.applyDecodedPayload(decoded.payload);
         } else if (decoded.reason !== 'empty') {
@@ -140,8 +138,7 @@ export class PlaygroundComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.loads.cancel();
-    if (this.compileTimer) clearTimeout(this.compileTimer);
+    this.loads.reset();
   }
 
   switchFormat(nextFormat: SchemaFormat): void {
@@ -159,8 +156,7 @@ export class PlaygroundComponent implements OnDestroy {
   }
 
   selectPreset(nextPresetId: string): void {
-    if (this.compileTimer) clearTimeout(this.compileTimer);
-    this.loads.cancel();
+    this.loads.reset();
     const preset = getPresetById(nextPresetId);
     const result = compileAnySchema(preset.schema, preset.schemaFormat);
     if (!result.ok) return;
@@ -190,12 +186,8 @@ export class PlaygroundComponent implements OnDestroy {
   }
 
   onSchemaTextChange(next: string): void {
-    this.loads.cancel();
     this.schemaText.set(next);
-    if (this.compileTimer) clearTimeout(this.compileTimer);
-    this.compileTimer = setTimeout(() => {
-      this.runSchemaCompile(next);
-    }, SCHEMA_COMPILE_DEBOUNCE_MS);
+    this.loads.scheduleCompile(() => this.runSchemaCompile(next));
   }
 
   private runSchemaCompile(source: string): void {
@@ -241,7 +233,7 @@ export class PlaygroundComponent implements OnDestroy {
   }
 
   onDataTextChange(next: string): void {
-    this.loads.cancel();
+    this.loads.cancelRead();
     this.dataText.set(next);
   }
 
@@ -380,9 +372,10 @@ export class PlaygroundComponent implements OnDestroy {
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    const current = this.loads.begin(this.engineService.validation);
+    this.shareStatus.set(null);
+    const finishRead = this.loads.begin(this.engineService.validation);
     const parsed = await readUploadedPayload(file);
-    if (!current()) return;
+    if (!finishRead()) return;
     if (!parsed.ok) {
       this.shareStatus.set({ kind: 'error', message: parsed.message });
       return;
@@ -395,8 +388,7 @@ export class PlaygroundComponent implements OnDestroy {
       const next = loadSharedPayload(payload, this.engineService.engine, (schema) =>
         this.engineService.compile(schema),
       );
-      if (this.compileTimer !== null) clearTimeout(this.compileTimer);
-      this.compileTimer = null;
+      this.loads.reset();
       this.schemaFormat.set(next.compiled.schemaFormat);
       if (payload.preset) this.presetId.set(payload.preset);
       this.schemaText.set(next.schemaText);

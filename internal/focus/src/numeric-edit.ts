@@ -1,5 +1,45 @@
 import { parseNumericDraft, type NumericDraftOptions, type NumericDraftResult } from '@welltaut/core';
 
+/** Match a transfer to its input event even when the browser omits InputEvent.data. */
+export function createNumericTransfer() {
+  let pending: { type: string; text: string; replace: boolean } | undefined;
+  let expiration: ReturnType<typeof setTimeout> | undefined;
+  function clear(): void {
+    clearTimeout(expiration);
+    pending = undefined;
+    expiration = undefined;
+  }
+  return {
+    capture(event: ClipboardEvent | DragEvent, input: HTMLInputElement): void {
+      clear();
+      if (event.defaultPrevented) return;
+      const paste = 'clipboardData' in event;
+      const transfer = paste ? event.clipboardData : event.dataTransfer;
+      const text = transfer?.getData('text/plain').replace(/[\r\n]/g, '');
+      if (!text) return;
+      // A browser can insert at the drop point even when the entire field is selected.
+      const replace = !paste && input.selectionStart === 0 && input.selectionEnd === input.value.length;
+      const limit = input.maxLength;
+      const inserted = replace && limit >= 0 ? text.slice(0, limit) : text;
+      pending = { type: paste ? 'insertFromPaste' : 'insertFromDrop', text: inserted, replace };
+      // The matching input follows the default action in the same browser task.
+      expiration = setTimeout(() => {
+        pending = undefined;
+        expiration = undefined;
+      }, 0);
+    },
+    read(raw: string, event?: InputEvent) {
+      const entry = pending;
+      clear();
+      if (entry && event?.inputType === entry.type) {
+        return { raw: entry.replace ? entry.text : raw, inserted: entry.text };
+      }
+      return { raw, inserted: event?.data };
+    },
+    clear,
+  };
+}
+
 // Only select the input syntax here. Core still enforces precision, scale
 // and integer constraints, including for out-of-range ASCII decimals.
 export function hasDecimalSyntax(text: string): boolean {
@@ -22,9 +62,14 @@ export function parseNumericEdit(
   value: unknown,
   mode: boolean | undefined,
   options?: NumericDraftOptions,
+  insertedText?: string | null,
 ): { canonical: boolean; parsed: NumericDraftResult } {
+  // A replacement starts a localized edit even if it shares digits with the
+  // restored value. Without input event data, look for a retained prefix or suffix.
   const canonical =
     !!options?.normalize &&
+    raw !== insertedText &&
+    (raw[0] === previous[0] || raw.at(-1) === previous.at(-1)) &&
     /^[0-9.eE+-]+$/.test(raw.trim()) &&
     (mode ??
       (previous.includes('.') &&

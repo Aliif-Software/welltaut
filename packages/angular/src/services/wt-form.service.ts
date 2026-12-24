@@ -386,7 +386,7 @@ export class WtFormService implements OnDestroy {
           decimal: engine.getDecimalOptions(),
           integer: field?.ui?.integer === true,
           ...(field && normalize && !hasDecimalSyntax(value)
-            ? { normalize: (raw) => normalize(raw, path, field) }
+            ? { normalize: (raw) => normalize.call(this.textResolver, raw, path, field) }
             : {}),
         });
         if (parsed.kind === 'value' || parsed.kind === 'empty') {

@@ -174,10 +174,10 @@ export function WtField({
             exact,
             integer,
             ...(exact ? { decimal: rawEngine.getDecimalOptions() } : {}),
-            ...(uiField && normalize ? { normalize: (text) => normalize(text, path, uiField) } : {}),
+            ...(uiField && normalize ? { normalize: (text) => normalize.call(textResolver, text, path, uiField) } : {}),
           }
         : undefined,
-    [numeric, exact, integer, rawEngine, uiField, normalize, path],
+    [numeric, exact, integer, rawEngine, uiField, normalize, textResolver, path],
   );
   const subscribeToReset = useCallback(
     (listener: () => void) => (numeric ? subscribeNumericEditReset(validation, path, listener) : () => {}),

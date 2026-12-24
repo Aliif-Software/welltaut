@@ -14,7 +14,15 @@ import {
   type WtEngineContextValue,
   type WtFormContextValue,
 } from '@welltaut/react';
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent } from 'react';
+import {
+  useCallback,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+} from 'react';
 
 import { focusIssueTarget } from '../../../../shared/issue-focus';
 import {
@@ -27,7 +35,6 @@ import {
 import {
   InputTab,
   OutputTab,
-  SCHEMA_COMPILE_DEBOUNCE_MS,
   SHARE_PAYLOAD_VERSION,
   SchemaFormat,
   ShareMode,
@@ -87,8 +94,9 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     readonly showDownload?: boolean;
   } | null>(null);
 
-  const compileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loads] = useState(createLoadGuard);
+  // Reset on actual unmount. StrictMode replays layout and passive effects.
+  useInsertionEffect(() => loads.reset, [loads]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const seededInitialDataRef = useRef(false);
   const hashCheckedRef = useRef(false);
@@ -107,8 +115,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     (payload: SharePayload) => {
       try {
         const next = loadSharedPayload(payload, wt.engine, wt.compile);
-        if (compileTimerRef.current !== null) clearTimeout(compileTimerRef.current);
-        compileTimerRef.current = null;
+        loads.reset();
         setSchemaFormat(next.compiled.schemaFormat);
         if (payload.preset) setPresetId(payload.preset);
         setSchemaText(next.schemaText);
@@ -128,7 +135,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
         });
       }
     },
-    [wt],
+    [wt, loads],
   );
 
   // Decode untrusted URL hash once on mount (no useEffect).
@@ -136,9 +143,9 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     hashCheckedRef.current = true;
     const rawHash = initialHash !== undefined ? initialHash : typeof window !== 'undefined' ? window.location.hash : '';
     if (rawHash.length > 1) {
-      const current = loads.begin(wt.validation);
+      const finishRead = loads.begin(wt.validation);
       void decodeShareHash(rawHash).then((decoded) => {
-        if (!current()) return;
+        if (!finishRead()) return;
         if (decoded.ok) {
           applyDecodedPayload(decoded.payload);
         } else if (decoded.reason !== 'empty') {
@@ -198,12 +205,8 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
   );
 
   const handleSchemaChange = (next: string) => {
-    loads.cancel();
     setSchemaText(next);
-    if (compileTimerRef.current) clearTimeout(compileTimerRef.current);
-    compileTimerRef.current = setTimeout(() => {
-      runSchemaCompile(next);
-    }, SCHEMA_COMPILE_DEBOUNCE_MS);
+    loads.scheduleCompile(() => runSchemaCompile(next));
   };
 
   const handleApplyData = () => {
@@ -237,8 +240,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
   };
 
   const handleSelectPreset = (nextPresetId: string) => {
-    if (compileTimerRef.current) clearTimeout(compileTimerRef.current);
-    loads.cancel();
+    loads.reset();
     const preset = getPresetById(nextPresetId);
     const nextCompiled = compileInitialPreset(preset.schema, preset.schemaFormat);
     if (!nextCompiled) return;
@@ -348,9 +350,10 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const current = loads.begin(wt.validation);
+    setShareStatus(null);
+    const finishRead = loads.begin(wt.validation);
     const parsed = await readUploadedPayload(file);
-    if (!current()) return;
+    if (!finishRead()) return;
     if (!parsed.ok) {
       setShareStatus({ kind: 'error', message: parsed.message });
       return;
@@ -453,7 +456,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     schemaText,
     dataText,
     setDataText: (text: string) => {
-      loads.cancel();
+      loads.cancelRead();
       setDataText(text);
     },
     dataDirtyFromForm,

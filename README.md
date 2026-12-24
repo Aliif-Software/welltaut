@@ -13,13 +13,14 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 [API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
-## What's new in `0.3.0-rc.3`
+## What's new in `0.3.0-rc.4`
 
-This release candidate closes deep-review findings across Core, validation,
-JSON Schema, React, Angular, focus management, the playground, and the edge API.
+React and Angular now use the locale parser when you replace a restored
+decimal. Both adapters keep the resolver instance when calling its methods.
+The playground pauses pending schema edits while it reads a file.
 
-See the [release candidate notes](./docs/changelog/0.3.0-rc.3.md) and
-[upgrade notes](./docs/MIGRATION-0.3.md#upgrading-from-beta2).
+Read the [release notes](./docs/changelog/0.3.0-rc.4.md) and
+[upgrade guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## Collection ordering
 
@@ -50,7 +51,7 @@ order and discards their keys and slots. Use `exportState()` for a saved
 session. Watch `presenceChangedPaths` to distinguish a missing container
 from an empty one.
 
-## Pattern preview
+## Bounded patterns
 
 Check a pattern with `checkPattern(source)` and search with
 `testPattern(text, source)`. Both use the same [bounded language](./API.md#bounded-patterns)
@@ -58,7 +59,7 @@ as `MATCH`. Invalid literal patterns now fail compilation or metadata
 patching. Review [migration M4](./docs/MIGRATION-0.3.md#m4-audit-patterns)
 before upgrading saved expressions.
 
-## JSON Schema preview
+## JSON Schema compiler
 
 The [standalone compiler](./packages/json-schema/README.md) accepts a
 closed subset of Draft 2020-12. Call `compileJsonSchema(schema)` and check
@@ -72,14 +73,13 @@ constraints that a Core declaration alone cannot express.
 |---------|-------------|
 | [`@welltaut/core`](./packages/core) | Zero-dependency computation and rules runtime: AST parser, incremental DAG, transactional state updates, schema transform, validation, tracing, static schema linter, undo/redo history, and state migrations |
 | [`welltaut`](./packages/welltaut) | Unscoped convenience package re-exporting `@welltaut/core` |
-| [`@welltaut/json-schema`](./packages/json-schema) | Preview compiler for closed JSON Schema records with separate instance checks and annotations |
+| [`@welltaut/json-schema`](./packages/json-schema) | Compiler for closed JSON Schema records with separate instance checks and annotations |
 | [`@welltaut/angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, SSR-safe form-scoped DI (`provideWtForm`, `provideWtEngine`), and custom field renderer registry (`provideWtFieldRenderers`) |
 | [`@welltaut/react`](./packages/react) | React 18/19 hooks (`useWtEngine`, `useWtField`, `useWtCollection`, `useWtHistory`), `<WtForm>` context, recursive `<WtNode>`, pluggable field `renderers`, and headless `<WtCollection>` |
 
 ## Quick Start (`@welltaut/core`)
 
-To try `0.3.0-rc.3`, install Core with the `rc` tag. Use the same
-tag for `@welltaut/json-schema`, `@welltaut/react`, or `@welltaut/angular`.
+Install Core and any companion packages from the same release.
 
 ```bash
 npm install @welltaut/core@rc
@@ -252,7 +252,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- The five [`0.3.0-rc.3` prerelease](./docs/changelog/0.3.0-rc.3.md) packages use the `rc` npm dist-tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
+- The five [`0.3.0-rc.4` packages](./docs/changelog/0.3.0-rc.4.md) use the `rc` npm tag. The stable `0.2.0` packages remain on `latest`. Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 

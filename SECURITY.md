@@ -6,7 +6,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-The supported stable version is `0.2.0`. The development prerelease is `0.3.0-rc.3`.
+The supported stable version is `0.2.0`. The development prerelease is `0.3.0-rc.4`.
 We release fixes in a new version and record them in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
@@ -33,7 +33,7 @@ runtime guards enabled:
   If you configure `onQueuedDispatchError`, avoid recording raw command payloads
   in logs. They may contain user input.
 
-## Closed JSON Schema preview
+## Closed JSON Schema profile
 
 The [compiler](./packages/json-schema/README.md#diagnostics-and-limits)
 accepts decoded data. Bound request bytes and reject duplicate keys before
@@ -60,7 +60,7 @@ independent engine evaluations or the cost of a renderer.
 
 ## Bounded patterns
 
-The `0.3.0-rc.3` matcher implements the [pattern grammar](./API.md#bounded-patterns)
+The `0.3.0-rc.4` matcher implements the [pattern grammar](./API.md#bounded-patterns)
 with an iterative Thompson machine. It never gives input patterns to a
 native regex engine. Literal patterns are checked at compile, patch, lint
 and schema restore time, even inside dead branches and empty templates.

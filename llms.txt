@@ -18,6 +18,7 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 ## Project records
 
+- [0.3.0-rc.4 release notes](docs/changelog/0.3.0-rc.4.md) cover localized numeric input and playground file uploads.
 - [0.3.0-rc.3 release notes](docs/changelog/0.3.0-rc.3.md) cover deep-review fixes across Core, validation, JSON Schema, React, Angular, focus management, the playground, and the edge API.
 - [0.3.0-rc.2 release notes](docs/changelog/0.3.0-rc.2.md) cover bounded shared-array traversal in decimal shape resolution, `CONTAINS`, React field slices, and React inline schema signatures.
 - [0.3.0-rc.1 release notes](docs/changelog/0.3.0-rc.1.md) cover pre-stable hardening for async teardown, rollback invalidation, `MATCH` aliases, structured import, history, React owner replacement and JSON Schema `$ref` chains.
@@ -26,7 +27,7 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 - [0.3.0-alpha.3 release notes](docs/changelog/0.3.0-alpha.3.md) cover committed exports, validation rollback, history migration and replay, shared focus handling and Core dependency ranges.
 - [0.3.0-alpha.2 release notes](docs/changelog/0.3.0-alpha.2.md) cover headless Angular collections, evaluation cause paths, focus requests and the playground.
 - [0.3.0-alpha.1 release notes](docs/changelog/0.3.0-alpha.1.md) cover transactional row ordering, V2 snapshots, structured domain data, bounded `MATCH`, scoped and staged validation, `@welltaut/json-schema`, and unified committed adapter snapshots.
-- [0.3 migration guide](docs/MIGRATION-0.3.md) covers M1 through M7 from 0.2 and upgrades from alpha.2, alpha.3, beta.1 and beta.2.
+- [0.3 migration guide](docs/MIGRATION-0.3.md) covers M1 through M7 from 0.2 and upgrades from prereleases.
 - [0.2.0 release notes](docs/changelog/0.2.0.md) cover exact Decimal strings, scenario previews, collection performance and migration from 0.1.
 - [Changelog](CHANGELOG.md): notable changes and breaking changes.
 - [Contributing](CONTRIBUTING.md): development workflow and checks.

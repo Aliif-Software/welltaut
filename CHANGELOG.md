@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Releases
 
+- [0.3.0-rc.4](docs/changelog/0.3.0-rc.4.md) (2026-12-24). Localized decimal replacements, class-based numeric resolvers and playground uploads during pending schema edits.
 - [0.3.0-rc.3](docs/changelog/0.3.0-rc.3.md) (2026-12-22). Deep-review fixes across Core, validation, JSON Schema, React, Angular, focus management, the playground, and the edge API.
 - [0.3.0-rc.2](docs/changelog/0.3.0-rc.2.md) (2026-12-22). Bounded shared-array traversal in decimal shape resolution, `CONTAINS`, React field slices, and React inline schema signatures.
 - [0.3.0-rc.1](docs/changelog/0.3.0-rc.1.md) (2026-12-22). Pre-stable hardening for async validation teardown, full-backup rollback invalidation, `MATCH` aliases, structured import bounds, history validation, React owner replacement and JSON Schema `$ref` chains.

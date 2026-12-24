@@ -1,6 +1,6 @@
 # Known Limitations
 
-These limits cover `0.3.0-rc.3` and the stable `0.2.0` line where noted.
+These limits cover `0.3.0-rc.4` and, where noted, `0.2.0`.
 See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
 the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
@@ -29,7 +29,7 @@ saved data from 0.1.
   fail at compile time. Each collection in an imported snapshot requires unique
   row keys and indices.
 
-### Scoped validation in the 0.3 preview
+### Scoped validation
 
 `validation.getValidationStatus(query)` requires committed state. A query
 object inside an active batch or preview throws `ErrorCode.TransactionAlreadyActive`.
@@ -58,7 +58,7 @@ A built-in async check certifies the submitted path and value. Recheck
 external dependencies yourself. A custom `AsyncValidationSource` without
 indexed evidence leaves selected visible inputs and calculations unready.
 No query starts requests. The existing exact-path and summary APIs retain
-their original policy. See [scoped validation](../API.md#scoped-validation-in-the-03-preview).
+their original policy. See [scoped validation](../API.md#scoped-validation).
 
 ## Expression Language
 
@@ -73,7 +73,7 @@ their original policy. See [scoped validation](../API.md#scoped-validation-in-th
 - **No Wall-Clock Subscriptions:** `TODAY()` does not react to midnight rollovers. Bind an explicit date input (such as `effectiveDate`) for reactive updates, and use `lintSchema()` to flag impure calls.
 - **Async Validation Timeout:** `AsyncValidationService` defaults `timeoutMs` to `EngineLimit.AsyncValidationTimeoutMs` (`5000`) once debounce elapses (`0` disables timeout). Timed-out validators abort `AbortSignal`, resolve `getValidationSummary()` with `valid: false` / `ready: false` (`'Async validation timed out'`), and discard late completions.
 
-### Bounded patterns in the 0.3 preview
+### Bounded patterns
 
 `MATCH` and `testPattern` search UTF-16 units. A single dot skips line
 terminators and cannot consume a surrogate pair. Use absolute anchors
@@ -126,7 +126,7 @@ or HTTP request budget is implied.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. `importState()` rejects differing defined `schemaVersion` values with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 - **Submission Readiness vs. Validation Validity:** `ValidationSummary.valid` reflects field validation rules, while `ValidationSummary.evaluationErrors` tracks visible blackboard `EvalError` nodes and `ValidationSummary.ready` checks both. `<WtForm>` and the Edge rules API gate submission readiness on `summary.ready` so overflow or division errors cannot silently finalize or return `200 OK`.
 
-## Structured data in the 0.3 preview
+## Structured data
 
 - [Domain documents](../API.md#structured-domain-data) require an unambiguous
   object shape. Flat paths that overlap a leaf and a container or index a
@@ -156,7 +156,7 @@ or HTTP request budget is implied.
   Bound transport size separately in bytes. Configured engine limits
   still apply, including aggregate row capacity across untouched lists.
 
-## JSON Schema in the 0.3 preview
+## JSON Schema
 
 - The [closed profile](../packages/json-schema/README.md#keyword-matrix)
   supports typed Draft 2020-12 records. Explicitly close every object.

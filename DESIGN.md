@@ -146,7 +146,7 @@ type FunctionDefinition =
   Runtime index bindings never contribute schema dependencies or Decimal precision.
 - `cloneValue()` normalizes negative zero recursively. The evaluator copies custom function
   arrays before initial compilation can write them directly to the blackboard.
-- In the 0.3 preview, `MATCH` and the two root helpers use the
+- `MATCH` and the two root helpers use the
   [bounded pattern language](./API.md#bounded-patterns). Resolve the built-in
   evaluator by identity. Check literal second arguments in every expression
   at compile, lint, patch and restore time, including dead branches and
@@ -996,7 +996,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `WT_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, `PATCH_METADATA`, `importState()`, or structured import exceeds `maxCollectionRows`, `maxTotalCollectionRows`, `[0, maxCollectionIndex]`, or the safe key range. |
 | `WT_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or either preview method. |
 
-### 4.15 Closed JSON Schema preview
+### 4.15 Closed JSON Schema profile
 
 `@welltaut/json-schema` owns the [Draft 2020-12 profile](./packages/json-schema/README.md#keyword-matrix).
 It imports the public Core root. Core and its convenience package expose

@@ -2,16 +2,16 @@
 
 Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0-rc.3/apps/angular/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.0-rc.4/apps/angular/invoice-demo)
 
-## Install the release candidate
+## Installation
 
 ```bash
 pnpm add @welltaut/angular@rc @welltaut/core@rc
 # peerDependencies: @angular/core @angular/common @angular/forms (^22.0.0), rxjs (^7.8.0)
 ```
 
-Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.3/docs/changelog/0.2.0.md#upgrading-from-01).
+Upgrading from 0.2? See the [0.3 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/MIGRATION-0.3.md). Upgrading from 0.1? See the [0.2.0 migration guide](https://github.com/Aliif-Software/welltaut/blob/v0.3.0-rc.4/docs/changelog/0.2.0.md#upgrading-from-01).
 
 ## Entrypoints
 
@@ -95,8 +95,9 @@ this.engineService.clearCollection('items');
 - `selectValue(path)`, `selectNumber(path, fallback?)`, `selectString(path, fallback?)`, and `selectBoolean(path, fallback?)`: reactive selectors accepting a path string, a `Signal<string>`, or a lazy getter `() => string`.
 - `selectFieldSlice(path)`: returns a cached `FieldSlice` with `Object.is` equality so unrelated field edits or async validations trigger zero downstream recomputations.
 - `createWtNumericEditor(engineService, path, options)` is available from
-  `@welltaut/angular/runtime`. Bind `editor.text()`, pass raw input to `editor.input(text)`,
-  and call `editor.blur()` on blur. Custom controls can supply localization and an issue code.
+  `@welltaut/angular/runtime`. Bind `editor.text()` and call `editor.blur()` on blur.
+  Pass `editor.input(value, event.data)` for ordinary input. After a full-field
+  paste or drop, pass the new value as both arguments with `editor.input(value, value)`. Custom controls can supply localization and an issue code.
   `editor.draft()` reads the rejected text and issue from the field slice.
 - Decimal text and textarea fields use the numeric editor. An empty edit commits `null`.
   Incomplete edits block submission. Use `WtFormService.setFieldValue()` to replace a
