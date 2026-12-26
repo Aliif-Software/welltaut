@@ -1,8 +1,13 @@
 import { version as coreVersion } from '@welltaut/core/package.json';
 import { lazy, Suspense, useState } from 'react';
-import { Navigate, NavLink, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 
 import { GITHUB_URL } from '../../../shared/docs-model';
+import { FOOTER_SECTIONS, TAUTQUOTE_URL, resolveRouteMeta, syncThemeColorMeta } from '../../../shared/site-meta';
+
+const HOME_TITLE = 'WellTaut React Invoice Demo';
+const HOME_DESCRIPTION =
+  'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.';
 
 const DocsPanel = lazy(async () => ({ default: (await import('./DocsPanel')).DocsPanel }));
 const InvoiceWorkspace = lazy(async () => ({
@@ -12,7 +17,32 @@ const PlaygroundWorkspace = lazy(async () => ({
   default: (await import('./playground/PlaygroundWorkspace')).PlaygroundWorkspace,
 }));
 
+function ExternalArrowIcon({ size = 11, className }: { size?: number; className?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={size}
+      height={size}
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="2"
+      className={className}
+      aria-hidden="true"
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" d="M14 5h5v5M19 5l-9 9" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a1 1 0 00-1 1v11a1 1 0 001 1h11a1 1 0 001-1v-4" />
+    </svg>
+  );
+}
+
+function scrollToTop() {
+  window.scrollTo({ top: 0 });
+}
+
 export function App() {
+  const location = useLocation();
+  const routeMeta = resolveRouteMeta(location.pathname, HOME_TITLE, HOME_DESCRIPTION);
   const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
   );
@@ -20,6 +50,7 @@ export function App() {
   const toggleDark = () => {
     const next = document.documentElement.classList.toggle('dark');
     setIsDark(next);
+    syncThemeColorMeta();
     try {
       localStorage.setItem('theme', next ? 'dark' : 'light');
     } catch {
@@ -27,34 +58,48 @@ export function App() {
     }
   };
 
+  const themeLabel = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+
   return (
     <div className="min-h-screen flex flex-col bg-page">
+      <title>{routeMeta.title}</title>
+
       {/* Header */}
-      <header className="sticky top-0 z-50 bg-surface/80 backdrop-blur border-b border-line">
-        <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-logo text-on-brand flex items-center justify-center">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="16"
-                height="16"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"
-                />
-              </svg>
-            </div>
-            <span className="text-sm font-semibold text-foreground">WellTaut React Invoice Demo</span>
-            <nav className="ml-3 flex items-center gap-1">
+      <header className="sticky top-0 z-50 bg-surface/90 backdrop-blur border-b border-line">
+        <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 min-h-14 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
+            <Link
+              to="/"
+              onClick={scrollToTop}
+              className="inline-flex items-center gap-2.5 min-w-0 text-foreground hover:opacity-90"
+            >
+              <div className="w-8 h-8 shrink-0 rounded-lg bg-logo text-on-brand flex items-center justify-center">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  aria-hidden="true"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"
+                  />
+                </svg>
+              </div>
+              <span className="text-sm font-semibold text-foreground whitespace-nowrap">
+                WellTaut React Invoice Demo
+              </span>
+            </Link>
+            <nav aria-label="Primary navigation" className="flex items-center gap-1 sm:ml-2">
               <NavLink
                 to="/"
                 end
+                onClick={scrollToTop}
                 data-cy="view-demo"
                 className={({ isActive }) =>
                   `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
@@ -66,6 +111,7 @@ export function App() {
               </NavLink>
               <NavLink
                 to="/playground"
+                onClick={scrollToTop}
                 data-cy="view-playground"
                 className={({ isActive }) =>
                   `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
@@ -77,6 +123,7 @@ export function App() {
               </NavLink>
               <NavLink
                 to="/docs"
+                onClick={scrollToTop}
                 data-cy="view-docs"
                 className={({ isActive }) =>
                   `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
@@ -88,7 +135,7 @@ export function App() {
               </NavLink>
             </nav>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <a
               data-cy="github-link"
               href={GITHUB_URL}
@@ -115,7 +162,8 @@ export function App() {
               data-cy="theme-toggle"
               onClick={toggleDark}
               className="p-2 rounded-md text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
-              title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label={themeLabel}
+              title={themeLabel}
             >
               {isDark ? (
                 <svg
@@ -126,6 +174,7 @@ export function App() {
                   viewBox="0 0 24 24"
                   stroke="currentColor"
                   strokeWidth="2"
+                  aria-hidden="true"
                 >
                   <path
                     strokeLinecap="round"
@@ -142,6 +191,7 @@ export function App() {
                   viewBox="0 0 24 24"
                   stroke="currentColor"
                   strokeWidth="2"
+                  aria-hidden="true"
                 >
                   <path
                     strokeLinecap="round"
@@ -170,11 +220,83 @@ export function App() {
 
       {/* Footer */}
       <footer className="border-t border-line bg-surface">
-        <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-12 flex items-center justify-between">
-          <span className="text-xs text-muted">
-            Built with WellTaut React &middot; {new Date().getFullYear()} &middot; MIT License
-          </span>
-          <span className="text-xs font-mono text-muted">v{coreVersion}</span>
+        <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-10">
+          <div className="grid grid-cols-1 gap-8 md:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 shrink-0 rounded-md bg-logo text-on-brand flex items-center justify-center">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="14"
+                    height="14"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    aria-hidden="true"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"
+                    />
+                  </svg>
+                </div>
+                <span className="text-sm font-semibold text-foreground">WellTaut</span>
+              </div>
+              <p className="max-w-xs text-xs leading-relaxed text-muted">
+                Deterministic rule and exact-decimal computation engine for schema-driven forms in Angular and React.
+              </p>
+              <a
+                href={TAUTQUOTE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-inset px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-line-hover hover:bg-surface-hover"
+              >
+                Try TautQuote CPQ demo
+                <ExternalArrowIcon size={12} />
+              </a>
+            </div>
+
+            {FOOTER_SECTIONS.map((section) => (
+              <div key={section.heading}>
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">{section.heading}</h2>
+                <ul className="mt-3 space-y-2">
+                  {section.links.map((link) => {
+                    const isHttp = link.href.startsWith('http');
+                    return (
+                      <li key={link.href}>
+                        {link.external ? (
+                          <a
+                            href={link.href}
+                            target={isHttp ? '_blank' : undefined}
+                            rel={isHttp ? 'noopener noreferrer' : undefined}
+                            className="inline-flex items-center gap-1 text-xs text-dim transition-colors hover:text-foreground"
+                          >
+                            {link.label}
+                            {isHttp ? <ExternalArrowIcon className="text-muted" /> : null}
+                          </a>
+                        ) : (
+                          <Link
+                            to={link.href}
+                            onClick={scrollToTop}
+                            className="text-xs text-dim transition-colors hover:text-foreground"
+                          >
+                            {link.label}
+                          </Link>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-5 text-xs text-muted">
+            <span>Built with WellTaut React &middot; {new Date().getFullYear()} &middot; MIT License</span>
+            <span className="font-mono">v{coreVersion}</span>
+          </div>
         </div>
       </footer>
     </div>

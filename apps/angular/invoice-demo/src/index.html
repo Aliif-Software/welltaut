@@ -2,25 +2,35 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>WellTaut Angular Invoice Demo</title>
+    <title>WellTaut: Deterministic Rule Engine and Angular Demo</title>
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Interactive Angular Signal Forms demo of the WellTaut rule engine with nested collections, computed fields, validation, and undo and redo."
+      content="Interactive Angular Signal Forms demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo."
     />
     <meta name="theme-color" content="#f4f5f7" />
-    <meta property="og:title" content="WellTaut Angular Invoice Demo" />
+    <meta property="og:site_name" content="WellTaut" />
+    <meta property="og:title" content="WellTaut: Deterministic Rule Engine and Angular Demo" />
     <meta
       property="og:description"
-      content="Interactive Angular Signal Forms demo of the WellTaut rule engine with nested collections, computed fields, validation, and undo and redo."
+      content="Interactive Angular Signal Forms demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo."
     />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://aliif-software.github.io/welltaut/" />
-    <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="WellTaut Angular Invoice Demo" />
-    <meta name="twitter:description" content="Interactive Angular Signal Forms demo of the WellTaut rule engine." />
-    <link rel="canonical" href="https://aliif-software.github.io/welltaut/" />
+    <meta property="og:url" content="https://welltaut.aliif.dev/" />
+    <meta property="og:image" content="https://welltaut.aliif.dev/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="WellTaut: Deterministic rule engine for schema-driven forms" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="WellTaut: Deterministic Rule Engine and Angular Demo" />
+    <meta
+      name="twitter:description"
+      content="Interactive Angular Signal Forms demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo."
+    />
+    <meta name="twitter:image" content="https://welltaut.aliif.dev/og-image.png" />
+    <meta name="twitter:image:alt" content="WellTaut: Deterministic rule engine for schema-driven forms" />
+    <link rel="canonical" href="https://welltaut.aliif.dev/" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <script type="application/ld+json">
       {
@@ -29,8 +39,11 @@
         "name": "WellTaut",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Web",
-        "url": "https://github.com/aliif-software/welltaut",
-        "description": "Deterministic rule and computation engine for schema-driven forms.",
+        "url": "https://welltaut.aliif.dev/",
+        "image": "https://welltaut.aliif.dev/og-image.png",
+        "license": "https://opensource.org/licenses/MIT",
+        "sameAs": ["https://github.com/Aliif-Software/welltaut", "https://tautquote.aliif.dev"],
+        "description": "Deterministic rule and exact-decimal computation engine for schema-driven forms.",
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
       }
     </script>
@@ -41,6 +54,9 @@
           const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
           const isDark = stored ? stored === 'dark' : systemDark;
           if (isDark) document.documentElement.classList.add('dark');
+          const themeColor = getComputedStyle(document.documentElement).getPropertyValue('--color-page').trim();
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (themeColor && meta) meta.setAttribute('content', themeColor);
         } catch (e) {}
       })();
     </script>

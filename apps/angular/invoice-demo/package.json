@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "start": "ng serve",
-    "build": "ng build",
+    "build": "ng build && node ../../../scripts/generate-demo-seo.mjs --out dist/invoice-demo/browser --app angular",
     "serve": "ng serve --open",
     "lint": "oxlint src --import-plugin --node-plugin",
     "lint:fix": "oxlint src --import-plugin --node-plugin --fix",

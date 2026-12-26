@@ -238,7 +238,21 @@ export const referencePages: DocsPage[] = [
       {
         title: 'Project',
         links: [
-          { label: 'Source code', href: GITHUB_URL, description: 'The full monorepo on GitHub.' },
+          {
+            label: 'TautQuote CPQ demo',
+            href: 'https://tautquote.aliif.dev',
+            description: 'Live B2B quoting workbench with exact-decimal rules and Ed25519 receipts.',
+          },
+          {
+            label: 'llms.txt',
+            href: '/llms.txt',
+            description: 'Concise documentation index for language models and tooling.',
+          },
+          {
+            label: 'Source code',
+            href: GITHUB_URL,
+            description: 'The full monorepo on GitHub.',
+          },
           {
             label: 'Issues',
             href: `${GITHUB_URL}/issues`,

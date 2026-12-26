@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { WtValidation } from '@welltaut/core';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -22,9 +22,10 @@ describe('InvoiceWorkspace integration', () => {
     expect(githubLink.getAttribute('target')).toBe('_blank');
     expect(githubLink.getAttribute('rel')).toBe('noopener noreferrer');
     expect(githubLink.querySelector('svg')).toBeTruthy();
-    fireEvent.click(screen.getByRole('link', { name: 'Docs' }));
+    const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
+    fireEvent.click(within(nav).getByRole('link', { name: 'Docs' }));
     expect(await screen.findByRole('heading', { name: 'Overview', level: 1 })).toBeTruthy();
-    fireEvent.click(screen.getByRole('link', { name: 'Demo' }));
+    fireEvent.click(within(nav).getByRole('link', { name: 'Demo' }));
     expect(await screen.findByText('Line Items (10)')).toBeTruthy();
   });
 

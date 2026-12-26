@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://aliif-software.github.io/welltaut/sitemap.xml
+Sitemap: https://welltaut.aliif.dev/sitemap.xml

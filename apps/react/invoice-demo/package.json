@@ -5,7 +5,7 @@
   "scripts": {
     "start": "vite --port 4201",
     "dev": "vite --port 4201",
-    "build": "vite build",
+    "build": "vite build && node ../../../scripts/generate-demo-seo.mjs --out dist --app react",
     "preview": "vite preview --port 4201",
     "test": "vitest run --config vitest.config.mts",
     "typecheck": "tsc -p tsconfig.json --noEmit",

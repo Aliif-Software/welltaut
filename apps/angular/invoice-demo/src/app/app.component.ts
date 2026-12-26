@@ -1,8 +1,21 @@
-import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { version as coreVersion } from '@welltaut/core/package.json';
+import { filter } from 'rxjs';
 
 import { GITHUB_URL } from '../../../../shared/docs-model';
+import {
+  FOOTER_SECTIONS,
+  TAUTQUOTE_URL,
+  applyDocumentMeta,
+  resolveRouteMeta,
+  syncThemeColorMeta,
+} from '../../../../shared/site-meta';
+
+const HOME_TITLE = 'WellTaut: Deterministic Rule Engine and Angular Demo';
+const HOME_DESCRIPTION =
+  'Interactive Angular Signal Forms demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.';
 
 @Component({
   selector: 'app-root',
@@ -12,28 +25,33 @@ import { GITHUB_URL } from '../../../../shared/docs-model';
   template: `
     <div class="min-h-screen flex flex-col bg-page">
       <!-- Header -->
-      <header class="sticky top-0 z-50 bg-surface/80 backdrop-blur border-b border-line">
-        <div class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-14 flex items-center justify-between">
-          <div class="flex items-center gap-3">
-            <div class="w-8 h-8 rounded-lg bg-logo text-on-brand flex items-center justify-center">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="16"
-                height="16"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"
-                />
-              </svg>
-            </div>
-            <span class="text-sm font-semibold text-foreground">WellTaut Invoice Demo</span>
-            <nav class="ml-3 flex items-center gap-1">
+      <header class="sticky top-0 z-50 bg-surface/90 backdrop-blur border-b border-line">
+        <div
+          class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 min-h-14 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+        >
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
+            <a routerLink="/" class="inline-flex items-center gap-2.5 min-w-0 text-foreground hover:opacity-90">
+              <div class="w-8 h-8 shrink-0 rounded-lg bg-logo text-on-brand flex items-center justify-center">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"
+                  />
+                </svg>
+              </div>
+              <span class="text-sm font-semibold text-foreground whitespace-nowrap">WellTaut Invoice Demo</span>
+            </a>
+            <nav aria-label="Primary navigation" class="flex items-center gap-1 sm:ml-2">
               <a
                 data-cy="view-demo"
                 routerLink="/"
@@ -61,7 +79,7 @@ import { GITHUB_URL } from '../../../../shared/docs-model';
               </a>
             </nav>
           </div>
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-1 shrink-0">
             <a
               data-cy="github-link"
               [href]="githubUrl"
@@ -86,9 +104,11 @@ import { GITHUB_URL } from '../../../../shared/docs-model';
               <span class="hidden sm:inline">GitHub</span>
             </a>
             <button
+              type="button"
               data-cy="theme-toggle"
               (click)="toggleDark()"
               class="p-2 rounded-md text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
+              [attr.aria-label]="isDark() ? 'Switch to light mode' : 'Switch to dark mode'"
               [title]="isDark() ? 'Switch to light mode' : 'Switch to dark mode'"
             >
               @if (isDark()) {
@@ -100,6 +120,7 @@ import { GITHUB_URL } from '../../../../shared/docs-model';
                   viewBox="0 0 24 24"
                   stroke="currentColor"
                   stroke-width="2"
+                  aria-hidden="true"
                 >
                   <path
                     stroke-linecap="round"
@@ -116,6 +137,7 @@ import { GITHUB_URL } from '../../../../shared/docs-model';
                   viewBox="0 0 24 24"
                   stroke="currentColor"
                   stroke-width="2"
+                  aria-hidden="true"
                 >
                   <path
                     stroke-linecap="round"
@@ -136,26 +158,152 @@ import { GITHUB_URL } from '../../../../shared/docs-model';
 
       <!-- Footer -->
       <footer class="border-t border-line bg-surface">
-        <div class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-12 flex items-center justify-between">
-          <span class="text-xs text-muted"
-            >Built with WellTaut Angular &middot; {{ currentYear }} &middot; MIT License</span
+        <div class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-10">
+          <div class="grid grid-cols-1 gap-8 md:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]">
+            <div class="space-y-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-7 h-7 shrink-0 rounded-md bg-logo text-on-brand flex items-center justify-center">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="14"
+                    height="14"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    aria-hidden="true"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"
+                    />
+                  </svg>
+                </div>
+                <span class="text-sm font-semibold text-foreground">WellTaut</span>
+              </div>
+              <p class="max-w-xs text-xs leading-relaxed text-muted">
+                Deterministic rule and exact-decimal computation engine for schema-driven forms in Angular and React.
+              </p>
+              <a
+                [href]="tautQuoteUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 rounded-md border border-line bg-inset px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-line-hover hover:bg-surface-hover"
+              >
+                Try TautQuote CPQ demo
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="12"
+                  height="12"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M14 5h5v5M19 5l-9 9" />
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    d="M10 6H6a1 1 0 00-1 1v11a1 1 0 001 1h11a1 1 0 001-1v-4"
+                  />
+                </svg>
+              </a>
+            </div>
+
+            @for (section of footerSections; track section.heading) {
+              <div>
+                <h2 class="text-xs font-semibold uppercase tracking-wide text-muted">{{ section.heading }}</h2>
+                <ul class="mt-3 space-y-2">
+                  @for (link of section.links; track link.href) {
+                    <li>
+                      @if (link.external) {
+                        <a
+                          [href]="link.href"
+                          [attr.target]="isHttp(link.href) ? '_blank' : null"
+                          [attr.rel]="isHttp(link.href) ? 'noopener noreferrer' : null"
+                          class="inline-flex items-center gap-1 text-xs text-dim transition-colors hover:text-foreground"
+                        >
+                          {{ link.label }}
+                          @if (isHttp(link.href)) {
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              width="11"
+                              height="11"
+                              fill="none"
+                              viewBox="0 0 24 24"
+                              stroke="currentColor"
+                              stroke-width="2"
+                              class="text-muted"
+                              aria-hidden="true"
+                            >
+                              <path stroke-linecap="round" stroke-linejoin="round" d="M14 5h5v5M19 5l-9 9" />
+                              <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                d="M10 6H6a1 1 0 00-1 1v11a1 1 0 001 1h11a1 1 0 001-1v-4"
+                              />
+                            </svg>
+                          }
+                        </a>
+                      } @else {
+                        <a [routerLink]="link.href" class="text-xs text-dim transition-colors hover:text-foreground">
+                          {{ link.label }}
+                        </a>
+                      }
+                    </li>
+                  }
+                </ul>
+              </div>
+            }
+          </div>
+
+          <div
+            class="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-5 text-xs text-muted"
           >
-          <span class="text-xs font-mono text-muted">v{{ coreVersion }}</span>
+            <span>Built with WellTaut Angular &middot; {{ currentYear }} &middot; MIT License</span>
+            <span class="font-mono">v{{ coreVersion }}</span>
+          </div>
         </div>
       </footer>
     </div>
   `,
 })
 export class AppComponent {
+  private readonly router = inject(Router);
   readonly coreVersion = coreVersion;
   readonly githubUrl = GITHUB_URL;
+  readonly tautQuoteUrl = TAUTQUOTE_URL;
+  readonly footerSections = FOOTER_SECTIONS;
   readonly currentYear = new Date().getFullYear();
   readonly isDark = signal(typeof document !== 'undefined' && document.documentElement.classList.contains('dark'));
+
+  constructor() {
+    syncThemeColorMeta();
+    if (typeof location !== 'undefined') {
+      applyDocumentMeta(resolveRouteMeta(location.pathname, HOME_TITLE, HOME_DESCRIPTION));
+    }
+    this.router.events
+      .pipe(
+        filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+        takeUntilDestroyed(),
+      )
+      .subscribe((event) => {
+        const pathname = event.urlAfterRedirects.split(/[?#]/)[0] ?? '/';
+        applyDocumentMeta(resolveRouteMeta(pathname, HOME_TITLE, HOME_DESCRIPTION));
+      });
+  }
+
+  isHttp(href: string): boolean {
+    return href.startsWith('http');
+  }
 
   toggleDark(): void {
     const html = document.documentElement;
     const next = html.classList.toggle('dark');
     this.isDark.set(next);
+    syncThemeColorMeta();
     try {
       localStorage.setItem('theme', next ? 'dark' : 'light');
     } catch {

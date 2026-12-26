@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-content';
+import { prefersReducedMotion } from '../../../../shared/site-meta';
 
 @Component({
   selector: 'app-docs-panel',
@@ -24,6 +25,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                   <li>
                     <a
                       [routerLink]="['/docs', item.slug]"
+                      [attr.aria-current]="item.slug === page().slug ? 'page' : null"
                       [class]="
                         item.slug === page().slug
                           ? 'block rounded-md bg-surface-hover px-2 py-1 text-xs leading-5 font-semibold text-foreground shadow-[inset_2px_0_0_var(--color-brand)] transition-colors'
@@ -53,6 +55,7 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                       <a
                         [attr.data-cy]="'docs-nav-' + item.slug"
                         [routerLink]="['/docs', item.slug]"
+                        [attr.aria-current]="item.slug === page().slug ? 'page' : null"
                         [class]="
                           item.slug === page().slug
                             ? 'block rounded-md bg-surface-hover px-2 py-1 text-xs leading-5 font-semibold text-foreground shadow-[inset_2px_0_0_var(--color-brand)] transition-colors'
@@ -69,6 +72,13 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
         </aside>
 
         <article class="min-w-0 max-w-3xl">
+          @if (isUnknownSlug()) {
+            <p role="status" class="mb-6 rounded-lg border border-line bg-surface px-4 py-3 text-xs text-dim">
+              No documentation page found for <code class="font-mono text-foreground">{{ rawSlug() }}</code>. Showing
+              Overview instead.
+            </p>
+          }
+
           <header class="mb-8 border-b border-line pb-6">
             <p class="text-xs font-semibold uppercase tracking-wide text-muted">
               {{ page().group }}
@@ -137,15 +147,35 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
                   <ul class="grid gap-2 sm:grid-cols-2">
                     @for (link of section.links; track link.href) {
                       <li>
-                        @if (isExternal(link.href)) {
+                        @if (isNativeLink(link.href)) {
                           <a
                             [href]="link.href"
-                            target="_blank"
-                            rel="noreferrer"
+                            [attr.target]="isHttp(link.href) ? '_blank' : null"
+                            [attr.rel]="isHttp(link.href) ? 'noopener noreferrer' : null"
                             class="block h-full rounded-lg border border-line bg-surface p-3 transition-colors hover:border-line-hover hover:bg-surface-hover"
                           >
                             <span class="flex items-center gap-1 font-medium text-foreground">
-                              {{ link.label }} <span aria-hidden="true">↗</span>
+                              {{ link.label }}
+                              @if (isHttp(link.href)) {
+                                <svg
+                                  xmlns="http://www.w3.org/2000/svg"
+                                  width="12"
+                                  height="12"
+                                  fill="none"
+                                  viewBox="0 0 24 24"
+                                  stroke="currentColor"
+                                  stroke-width="2"
+                                  class="text-muted"
+                                  aria-hidden="true"
+                                >
+                                  <path stroke-linecap="round" stroke-linejoin="round" d="M14 5h5v5M19 5l-9 9" />
+                                  <path
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    d="M10 6H6a1 1 0 00-1 1v11a1 1 0 001 1h11a1 1 0 001-1v-4"
+                                  />
+                                </svg>
+                              }
                             </span>
                             @if (link.description) {
                               <span class="mt-1 block text-xs text-muted">{{ link.description }}</span>
@@ -203,7 +233,12 @@ import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-conten
               @for (section of page().sections; track section.title) {
                 <li>
                   <a
-                    class="block text-xs leading-5 text-dim hover:text-foreground"
+                    [attr.aria-current]="activeSection() === sectionId(section.title) ? 'location' : null"
+                    [class]="
+                      activeSection() === sectionId(section.title)
+                        ? '-ml-[17px] block border-l-2 border-brand pl-[15px] text-xs leading-5 font-semibold text-foreground'
+                        : 'block text-xs leading-5 text-dim hover:text-foreground'
+                    "
                     [attr.href]="'#' + sectionId(section.title)"
                     (click)="scrollTo($event, section.title)"
                   >
@@ -232,8 +267,12 @@ export class DocsPanelComponent {
     sections: [],
   };
 
-  readonly pageSlug = computed(() => this.params().get('page') ?? 'overview');
-  readonly page = computed(() => docsPages.find((item) => item.slug === this.pageSlug()) ?? this.fallbackPage);
+  readonly rawSlug = computed(() => this.params().get('page'));
+  readonly pageSlug = computed(() => this.rawSlug() ?? 'overview');
+  readonly matchedPage = computed(() => docsPages.find((item) => item.slug === this.pageSlug()));
+  readonly isUnknownSlug = computed(() => this.rawSlug() !== null && !this.matchedPage());
+  readonly page = computed(() => this.matchedPage() ?? this.fallbackPage);
+  readonly activeSection = signal<string>('');
   readonly previousPage = computed(() => {
     const index = docsPages.indexOf(this.page());
     return index > 0 ? (docsPages[index - 1] ?? null) : null;
@@ -248,14 +287,56 @@ export class DocsPanelComponent {
   }));
   readonly sectionId = sectionId;
 
-  isExternal(href: string): boolean {
+  constructor() {
+    effect((onCleanup) => {
+      const current = this.page();
+      const firstId = current.sections[0] ? sectionId(current.sections[0].title) : '';
+      this.activeSection.set(firstId);
+      if (typeof IntersectionObserver === 'undefined' || typeof document === 'undefined') {
+        return;
+      }
+      const ids = current.sections.map((section) => sectionId(section.title));
+      const observer = new IntersectionObserver(
+        (entries) => {
+          const visible = entries
+            .filter((entry) => entry.isIntersecting)
+            .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+          const top = visible[0]?.target.id;
+          if (top) {
+            this.activeSection.set(top);
+          }
+        },
+        { rootMargin: '-15% 0px -70% 0px', threshold: 0 },
+      );
+      const timer = window.setTimeout(() => {
+        for (const id of ids) {
+          const el = document.getElementById(id);
+          if (el) observer.observe(el);
+        }
+      }, 0);
+      onCleanup(() => {
+        window.clearTimeout(timer);
+        observer.disconnect();
+      });
+    });
+  }
+
+  isHttp(href: string): boolean {
     return href.startsWith('http');
+  }
+
+  isNativeLink(href: string): boolean {
+    return href.startsWith('http') || href.endsWith('.txt');
   }
 
   scrollTo(event: Event, title: string): void {
     event.preventDefault();
     const id = sectionId(title);
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    this.activeSection.set(id);
+    document.getElementById(id)?.scrollIntoView({
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      block: 'start',
+    });
     history.replaceState(null, '', `${location.pathname}#${id}`);
   }
 }
