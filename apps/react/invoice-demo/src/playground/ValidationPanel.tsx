@@ -192,7 +192,10 @@ export function ValidationPanel({
                 const detail = formatValidationIssueMessage(issue);
                 const causes = issue.kind === 'evaluation' ? (issue.causePaths ?? []) : [];
                 return (
-                  <li key={`${issue.path}-${issue.kind}-${idx}`} className="rounded border border-line bg-inset text-xs">
+                  <li
+                    key={`${issue.path}-${issue.kind}-${idx}`}
+                    className="rounded border border-line bg-inset text-xs"
+                  >
                     <button
                       type="button"
                       onClick={() => onFocusIssue?.(issue)}
