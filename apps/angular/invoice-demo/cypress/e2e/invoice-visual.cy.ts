@@ -1,3 +1,5 @@
+import { GITHUB_URL } from '../../../../shared/docs-model';
+
 /**
  * Invoice Demo: Visual Regression Tests
  *
@@ -15,6 +17,16 @@ describe('Invoice Demo: Visual', () => {
         cy.contains('WellTaut Invoice Demo').should('be.visible');
         cy.get('svg').should('exist');
       });
+    });
+
+    it('shows GitHub repository link in header', () => {
+      cy.get('header a[data-cy="github-link"]')
+        .should('be.visible')
+        .and('have.attr', 'href', GITHUB_URL)
+        .and('have.attr', 'target', '_blank')
+        .and('have.attr', 'rel', 'noopener noreferrer')
+        .find('svg')
+        .should('exist');
     });
 
     it('shows dark mode toggle button', () => {

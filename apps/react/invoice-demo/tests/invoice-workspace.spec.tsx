@@ -3,6 +3,7 @@ import { WtValidation } from '@welltaut/core';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { GITHUB_URL } from '../../../shared/docs-model';
 import { App } from '../src/App';
 import { InvoiceWorkspace } from '../src/InvoiceWorkspace';
 
@@ -16,6 +17,11 @@ describe('InvoiceWorkspace integration', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Line Items (10)')).toBeTruthy();
+    const githubLink = screen.getByRole('link', { name: 'View WellTaut on GitHub' });
+    expect(githubLink.getAttribute('href')).toBe(GITHUB_URL);
+    expect(githubLink.getAttribute('target')).toBe('_blank');
+    expect(githubLink.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(githubLink.querySelector('svg')).toBeTruthy();
     fireEvent.click(screen.getByRole('link', { name: 'Docs' }));
     expect(await screen.findByRole('heading', { name: 'Overview', level: 1 })).toBeTruthy();
     fireEvent.click(screen.getByRole('link', { name: 'Demo' }));
