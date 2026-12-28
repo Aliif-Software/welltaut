@@ -164,6 +164,15 @@ type AsyncResponse<Request> = { ok: true } & (Request extends { type: 'begin' }
       ? { pending: Record<string, number>; resolved: ValidationResult[] }
       : unknown);
 
+export interface FieldLookup {
+  path: string;
+  isGroup: boolean;
+  isCollection: boolean;
+  isComputed: boolean;
+  visible: boolean;
+  ancestors: readonly (Row & { collectionPath: string })[];
+}
+
 export interface Explanation {
   path: string;
   exists: boolean;
@@ -199,10 +208,19 @@ export interface FunctionCommand {
 
 type Operation =
   | { schema: readonly string[] | null }
+  | { lookup: string }
   | { explain: string }
   | { asyncValidation: AsyncRequest }
   | SnapshotCommand
   | { compile: Calculation }
+  | {
+      restore: {
+        state: Snapshot;
+        schema?: Schema;
+        sourceRows?: Record<string, Row[]>;
+        options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean };
+      };
+    }
   | { import: { state: Snapshot; options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean } } }
   | { read: readonly string[] | null }
   | { visibility: readonly string[] | null }
@@ -219,6 +237,7 @@ type Operation =
 export type ReadCommand = Extract<
   Operation,
   | { schema: unknown }
+  | { lookup: string }
   | { explain: string }
   | { read: unknown }
   | { visibility: unknown }
@@ -257,21 +276,23 @@ type Reply<C> = C extends { stage: { read: infer Q } }
       ? { ok: true; paths: string[] }
       : C extends { schema: unknown }
         ? { ok: true; schema: Schema; exact: string[] }
-        : C extends { explain: string }
-          ? { ok: true; explanation: Explanation }
-          : C extends { asyncValidation: infer Request }
-            ? AsyncResponse<Request>
-            : C extends { validate: unknown }
-              ? { ok: true; result: ValidationResult }
-              : C extends { validationStatus: unknown } | { validationView: unknown }
-                ? { ok: true; status: ValidationStatus }
-                : C extends { visibility: unknown }
-                  ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
-                  : C extends { export: null }
-                    ? { ok: true; state: OrderedSnapshot }
-                    : C extends SnapshotCommand
-                      ? { ok: true; state: Snapshot }
-                      : Updates;
+        : C extends { lookup: string }
+          ? { ok: true; field: FieldLookup | null }
+          : C extends { explain: string }
+            ? { ok: true; explanation: Explanation }
+            : C extends { asyncValidation: infer Request }
+              ? AsyncResponse<Request>
+              : C extends { validate: unknown }
+                ? { ok: true; result: ValidationResult }
+                : C extends { validationStatus: unknown } | { validationView: unknown }
+                  ? { ok: true; status: ValidationStatus }
+                  : C extends { visibility: unknown }
+                    ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
+                    : C extends { export: null }
+                      ? { ok: true; state: OrderedSnapshot }
+                      : C extends SnapshotCommand
+                        ? { ok: true; state: Snapshot }
+                        : Updates;
 
 export type SessionResult<C extends Command | FunctionCommand = Command> =
   | Failure

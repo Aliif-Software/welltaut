@@ -38,3 +38,18 @@ test "ordered imports validate the complete candidate before changing history" {
     let result = list_rows(s.engine.layout.rows, "lines", false)
     assert result[1].index == 7 && result[1].key == "lines#35"
 }
+
+test "history declarations follow all row owners and disappear with an absent parent" {
+    let source = new_rows()
+    let target = new_rows()
+    register_row(mut source, "orders", 3, "outer")?
+    register_row(mut source, "orders[3].lines", 5, "inner")?
+    register_row(mut target, "orders", 1, "outer")?
+    register_row(mut target, "orders[1].lines", 7, "inner")?
+    let name = "orders[3].lines[5].extra"
+    assert checkpoint_path(name, source, target) == .Some("orders[1].lines[7].extra")
+    let replaced = new_rows()
+    register_row(mut replaced, "orders", 3, "other")?
+    register_row(mut replaced, "orders[3].lines", 5, "inner")?
+    assert checkpoint_path(name, source, replaced).is_none()
+}

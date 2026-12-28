@@ -2,7 +2,7 @@ import type { ValidationContext } from './calculate.mjs';
 import type { Input, ValidationQuery, ValidationResult, ValidationStatus } from './calculate.mjs';
 import { Engine, request } from './engine.mts';
 import { WtProtocolError } from './errors.mts';
-import { immutable } from './immutable.mts';
+import { immutable, sameData } from './immutable.mts';
 import { checkQuery, selectedFields } from './validation-query.mts';
 import { Validators, type CustomValidator } from './validators.mts';
 
@@ -37,6 +37,7 @@ export class WtValidation {
   readonly #statuses = new Set<() => void>();
   #source?: AsyncValidationSource;
   #disposed = false;
+  readonly #slices = new Map<string, ReturnType<WtValidation['readFieldSlice']>>();
   readonly #drafts = new Map<string, FieldDraft>();
   readonly #editListeners = new Set<(change: FieldDraftChange) => void>();
   readonly #resetListeners = new Set<(paths: readonly string[] | null) => void>();
@@ -64,6 +65,8 @@ export class WtValidation {
       } else {
         for (const path of touched) if (this.#drafts.delete(path)) removed = true;
       }
+      if (!change) this.#slices.clear();
+      else for (const path of change.deletedPaths ?? []) this.#slices.delete(path);
       this.#validators.refresh(change);
       this.notifyValidationListeners();
       if (removed) this.#emit(this.#editListeners, { kind: 'reset', ...(touched ? { paths: touched } : {}) });
@@ -219,12 +222,22 @@ export class WtValidation {
     return this.getValidationStatus([path]).results[0];
   }
   getFieldSlice(path: string) {
+    const previous = this.#slices.get(path);
+    const next = this.readFieldSlice(path);
+    if (previous && previous.draft === next.draft && sameData(previous, next)) return previous;
+    if (previous && sameData(previous.validation, next.validation)) next.validation = previous.validation;
+    const slice = immutable(next);
+    if (!this.engine.isInTransaction() && !this.#disposed) this.#slices.set(path, slice);
+    return slice;
+  }
+  private readFieldSlice(path: string) {
     const status = this.getValidationStatus([path]);
     const validation = status.results[0];
-    const explanation = this.engine.explain(path);
+    const explanation =
+      this.engine.isCompiled() && !this.#disposed ? this.engine.explain(path) : { value: undefined, visible: true };
     const evaluationError = status.evaluationErrors[path];
     const draft = explanation.visible ? this.#drafts.get(path) : undefined;
-    return immutable({
+    return {
       path,
       value: explanation.value,
       visible: explanation.visible,
@@ -233,7 +246,7 @@ export class WtValidation {
       error: draft?.message ?? validation?.errors[0]?.message ?? evaluationError?.message,
       ...(evaluationError ? { evaluationError } : {}),
       ...(draft ? { draft } : {}),
-    });
+    };
   }
   validateField(path: string) {
     return immutable(
@@ -322,5 +335,6 @@ export class WtValidation {
     this.#editListeners.clear();
     this.#resetListeners.clear();
     this.#drafts.clear();
+    this.#slices.clear();
   }
 }

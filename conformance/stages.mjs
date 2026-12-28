@@ -42,7 +42,12 @@ export async function checkStages({ runtime, nativeFile, example, directory }) {
     stage({ apply: { type: 'APPEND_ITEM', path: 'lines' } });
     stage({ commit: null });
     assert.equal(read('total').value, 4);
+    assert.equal(run({ lookup: 'lines[0].price' }).field, null);
+    assert.deepEqual(stage({ read: { lookup: 'lines[0].price' } }).field.ancestors, [
+      { collectionPath: 'lines', index: 0, key: 'lines#1' },
+    ]);
     const delta = stage({ seal: null });
+    assert.deepEqual(delta.evaluatedPaths, ['amount', 'total']);
     assert.equal(delta.values['lines[0].price'], 4);
     assert.deepEqual(run({ read: null }), initial);
     stage({ apply: { path: 'n', value: 99 } }, 'WT_INVALID_COMMAND');
@@ -59,6 +64,13 @@ export async function checkStages({ runtime, nativeFile, example, directory }) {
     assert.equal(committed.revision, 2);
     run({ undo: null });
     assert.deepEqual(run({ read: null }).values, initial.values);
+    const state = run({ export: null }).state;
+    const schema = run({ schema: null }).schema;
+    run({ batch: [{ type: 'PATCH_METADATA', path: 'amount', payload: { rule: 'n+7' } }] });
+    run({ restore: { state, schema: { ...schema, amount: { rule: '(' } } } }, 'COMPILE_INVALID_SYNTAX');
+    assert.equal(run({ explain: 'amount' }).explanation.value, 9);
+    run({ restore: { state, schema } });
+    assert.deepEqual(run({ export: null }).state, state);
     assert.deepEqual(await runNativeCommands(sequence, example, nativeFile, directory, 'stages'), replies);
     console.log(
       sequence.length +

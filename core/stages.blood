@@ -54,7 +54,7 @@ priv fn stage_mutation(mut s: Session, operation: Mutation) fails { SessionIssue
     }
     let draft = current_draft(s)
     apply_mutation(mut draft, operation, s)?
-    let candidate = compile_candidate(move draft.layout, s.today.clone(), .Some(move draft.inputs), s.host, true)?
+    let candidate = compile_replacement(move draft, s, true)?
     candidate.trace = std.mem.replace(mut s.trace, EvaluationTrace {})
     transfer_validation(s, mut candidate, false)
     s = move candidate
@@ -62,7 +62,7 @@ priv fn stage_mutation(mut s: Session, operation: Mutation) fails { SessionIssue
 
 priv fn prepare_read(mut s: Session, kind: str, query: std.json.Value) fails { SessionIssue } {
     if kind == "schema" || kind == "rows" || kind == "validationPaths" { return }
-    if kind == "explain" {
+    if kind == "explain" || kind == "lookup" {
         let .Some(path) = query.as_str() else { fail bad_request(kind) }
         flush_path(mut s, path)?
     } else if (kind == "read" || kind == "visibility") && !(query is std.json.Value.Null) {
@@ -99,6 +99,7 @@ priv fn stage_read(mut live: LiveSession, request: std.json.Value) -> str fails 
         "read" => select_fields(live, values.get(0))?,
         "rows" => render_rows(live, values.get(0))?,
         "schema" => render_schema(live, values.get(0))?,
+        "lookup" => render_lookup(live, values.get(0))?,
         "explain" => render_explanation(live, values.get(0))?,
         "visibility" => render_visibility(live, values.get(0))?,
         "validate" => validate_request(live, values.get(0))?,

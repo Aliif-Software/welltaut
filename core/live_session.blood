@@ -89,7 +89,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         if !extensions { fail bad_request(op) }
         return execute_host_command(mut live, values.get(0))?
     }
-    if !live.stages.is_empty() && (op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "import") {
+    if !live.stages.is_empty() && (op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "restore" || op == "import") {
         fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: op.clone() }
     }
     if op == "compile" { return replace_session(mut live, values.get(0))? }
@@ -98,7 +98,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
     if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
     match op {
         "stage" => stage_command(mut live, values.get(0))?,
-        "import" => import_state(mut live, values.get(0))?,
+        "import" | "restore" => import_state(mut live, values.get(0), op == "restore")?,
         "export" => {
             if !(values.get(0) is std.json.Value.Null) { fail bad_request(op) }
             snapshot_reply(export_state(live.engine)?, live_status(live))?
@@ -112,6 +112,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         },
         "visibility" => render_visibility(live, values.get(0))?,
         "schema" => render_schema(live, values.get(0))?,
+        "lookup" => render_lookup(live, values.get(0))?,
         "explain" => render_explanation(live, values.get(0))?,
         "read" => select_fields(live, values.get(0))?,
         "rows" => render_rows(live, values.get(0))?,

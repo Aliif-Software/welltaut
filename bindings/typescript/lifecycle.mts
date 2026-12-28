@@ -1,0 +1,104 @@
+import type { FieldLookup, Row, Schema, Snapshot } from './calculate.mjs';
+import type { Action, ChangeSet, EngineOptions, ValueNode } from './engine.mjs';
+import type { FieldDraftChange } from './validation.mjs';
+
+export const internalHost = Symbol.for('welltaut.internalHost.v1');
+
+interface LifecycleObserver {
+  onCompile?(schema: Schema): void;
+  onBeforeEmit?(
+    change: ChangeSet,
+    resets?: ReadonlySet<string>,
+    unchanged?: ReadonlySet<string>,
+    valuesOnly?: boolean,
+  ): void;
+  onAfterSilentCommit?(
+    change: ChangeSet,
+    resets?: ReadonlySet<string>,
+    unchanged?: ReadonlySet<string>,
+    schemaChanged?: boolean,
+  ): void;
+  onAfterImportCommit?(): void;
+  onRollback?(): void;
+  onDestroy?(): void;
+}
+
+export interface Notice {
+  status: boolean;
+  draft?: FieldDraftChange;
+  draftUpdated?: boolean;
+  paths?: Iterable<string>;
+  notify(): void;
+}
+
+// Adapter clocks and listener lists belong to the host. The low-level client
+// has no framework dependencies and can run directly in Node without bundling.
+export interface Publisher {
+  commit(
+    change: ChangeSet | undefined,
+    schema: boolean,
+    compiled: boolean,
+    prepare: () => void,
+    declarations?: () => ReadonlySet<string> | 'all' | undefined,
+  ): void;
+  afterPreparation(fn: () => void): void;
+  attach(owner: object): void;
+  detach(owner: object): void;
+  validation(owner: object, notice: Notice): void;
+  assertWritable(owner?: object): void;
+  destroy(): void;
+}
+
+export type PublisherFactory = (
+  inPreview: () => boolean,
+  publish: (run: () => void) => void,
+  invoke: (run: () => void) => void,
+) => Publisher;
+
+export interface LifecycleQueries {
+  lookupField(path: string): FieldLookup | undefined;
+  getRawBlackboardNode(path: string): ValueNode | undefined;
+  getCompileRevision(): number;
+  getLogger(): EngineOptions['logger'];
+  getReadonlySchema(): Schema;
+  captureRuntimeSchema(): Schema;
+  isInPreview(): boolean;
+  replayHistoryCommands(commands: readonly Action[]): void;
+  restoreHistoryCheckpoint(
+    state: Snapshot,
+    schema?: Schema,
+    options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean },
+    sourceRows?: Record<string, Row[]>,
+  ): ChangeSet;
+}
+
+export class Lifecycle {
+  readonly #observers = new Set<LifecycleObserver>();
+  readonly adapters?: Publisher;
+  readonly #deliver: (fn: () => void) => void;
+
+  constructor(invoke: (fn: () => void) => void, publisher?: Publisher) {
+    this.adapters = publisher;
+    this.#deliver = invoke;
+  }
+
+  attachLifecycleObserver = (observer: LifecycleObserver) => {
+    this.#observers.add(observer);
+    return () => this.#observers.delete(observer);
+  };
+
+  notify(run: (observer: LifecycleObserver) => void) {
+    for (const observer of [...this.#observers]) this.#deliver(() => run(observer));
+  }
+
+  prepare(change: ChangeSet | undefined, schema: boolean, compiled: boolean, fn: () => void, paths?: string[]) {
+    if (this.adapters) this.adapters.commit(change, schema, compiled, fn, paths ? () => new Set(paths) : undefined);
+    else fn();
+  }
+
+  destroy() {
+    this.notify((o) => o.onDestroy?.());
+    this.#observers.clear();
+    this.adapters?.destroy();
+  }
+}

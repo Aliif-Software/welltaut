@@ -2,12 +2,14 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 import { createRuntime, createTransportSession } from '../bindings/typescript/calculate.mts';
-import { Engine } from '../bindings/typescript/engine.mts';
-
-export { WtValidation } from '../bindings/typescript/validation.mts';
-export { AsyncValidationService } from '../bindings/typescript/async-validation.mts';
-// These host-only callbacks use fetch and user-provided sets.
-export { createUniqueValidator, createRemoteValidator } from '../packages/core/src/validation/async-validators.ts';
+import { createEngineClass } from '../bindings/typescript/client.ts';
+export {
+  WtValidation,
+  AsyncValidationService,
+  createRemoteValidator,
+  createUniqueValidator,
+  EngineHistory,
+} from '../bindings/typescript/client.ts';
 
 function nativeRuntime(path) {
   const native = createRequire(import.meta.url)(path);
@@ -27,8 +29,4 @@ const runtime =
     ? nativeRuntime(process.env.WT_NODE)
     : createRuntime(new WebAssembly.Module(readFileSync(process.env.WT_APPLICATION)));
 
-export class WtEngine extends Engine {
-  constructor(options) {
-    super(runtime, options);
-  }
-}
+export const WtEngine = createEngineClass(runtime);

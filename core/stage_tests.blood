@@ -41,3 +41,15 @@ test "a discarded staged schema leaves no rows, keys, history or retained views"
     assert live.engine.layout.rows.sequence == 0
     assert live.past.is_empty() && live.revision == 1
 }
+
+test "structural edits invalidate changed dependency sets and preserve unrelated results" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"x\":{\"value\":2},\"unrelated\":{\"rule\":\"x*2\"},\"items\":{\"collection\":{\"itemSchema\":{\"n\":{\"value\":1}}}},\"total\":{\"rule\":\"SUM(items[*].n)\"}}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":true}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"items\"}}}")?
+    let reply = execute_command(mut live, "{\"stage\":{\"seal\":null}}")?
+    assert reply.contains("\"evaluatedPaths\":[\"total\"]")
+    let _ = execute_command(mut live, "{\"stage\":{\"commit\":null}}")?
+    assert as_number(live.engine.read("unrelated")?)? == 4.0
+    assert as_number(live.engine.read("total")?)? == 1.0
+}

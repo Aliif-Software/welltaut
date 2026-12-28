@@ -82,3 +82,29 @@ priv fn render_explanation(live: LiveSession, request: std.json.Value) -> str fa
     data.push("}")
     check_reply("{\"ok\":true,\"explanation\":${data}${live_status(live)}}")?
 }
+
+// A point query for host subscriptions and staged async work. Read only the
+// declaration and its owning rows. Avoid enumerating sibling fields or rows.
+priv fn render_lookup(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(path) = request.as_str() else { fail bad_request("path") }
+    let s = live.engine
+    let .Some(field) = s.layout.fields.get_view(path) else {
+        return "{\"ok\":true,\"field\":null${live_status(live)}}"
+    }
+    let data = "{\"path\":${std.json.encode(path)},\"isGroup\":${field.group}"
+    data.push(",\"isCollection\":${field.template.is_some()},\"isComputed\":${field.rule.is_some()}")
+    data.push(",\"visible\":${s.is_visible(path)},\"ancestors\":[")
+    let scope = row_scope(path)
+    let comma = false
+    for i in 0..scope.starts.len() {
+        let name = path[..scope.starts[i]]
+        let index = scope.indices[i]
+        let .Some(group) = s.layout.rows.roots.get_view(name) else { continue }
+        let .Some(key) = group.keys.get_view(index) else { continue }
+        if comma { data.push(",") }
+        data.push("{\"collectionPath\":${std.json.encode(name)},\"index\":$index,\"key\":${std.json.encode(key)}}")
+        comma = true
+    }
+    data.push("]}")
+    check_reply("{\"ok\":true,\"field\":${data}${live_status(live)}}")?
+}

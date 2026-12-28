@@ -14,6 +14,9 @@ trap 'rm -rf -- "$out"' EXIT
 )
 packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \
     --module nodenext --skipLibCheck --allowImportingTsExtensions bindings/typescript/*.mts
+packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \
+    --module esnext --moduleResolution bundler --skipLibCheck --allowImportingTsExtensions bindings/typescript/client.ts
+node conformance/client-bundle.mjs
 dotnet build examples/blood/Invoice.csproj --artifacts-path "$out/dotnet" --disable-build-servers -m:1 -p:NuGetAudit=false -v:q
 node conformance/hosts.mjs "$out/welltaut.wasm" "$out/welltaut.native" "$out/dotnet/bin/Invoice/debug/Invoice.dll"
 
@@ -32,7 +35,11 @@ sh conformance/build-node.sh "$out"
             tests/validation-dependencies.spec.ts tests/validation-requests.spec.ts \
             tests/validation-async-recovery.spec.ts tests/wildcard-dependencies.spec.ts \
             tests/engine-plugins.spec.ts tests/queued-dispatch.spec.ts tests/protocol-errors-limits.spec.ts \
-            tests/boolean-rules.spec.ts tests/async-validation-failures.spec.ts
+            tests/boolean-rules.spec.ts tests/async-validation-failures.spec.ts \
+            tests/transaction-evaluation.spec.ts tests/transaction-preview.spec.ts \
+            tests/batch-contract.spec.ts tests/history-committed-state.spec.ts \
+            tests/history-failures.spec.ts tests/change-set.spec.ts \
+            tests/validation-async-batch.spec.ts tests/adapter-lookup.spec.ts
     done
 )
 

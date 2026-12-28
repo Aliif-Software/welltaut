@@ -1,4 +1,5 @@
 import { DispatchQueue, plainRecord } from './delivery.mts';
+import { Lifecycle, internalHost, type LifecycleQueries, type PublisherFactory } from './lifecycle.mts';
 import { Plugins, type Plugin, type PreviewView } from './plugins.mts';
 import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
 export type { PreviewView, ReadonlyEngineView, Plugin } from './plugins.mts';
@@ -154,8 +155,14 @@ function changed(cs: ChangeSet) {
 
 /** One application session. Host state holds listeners and pending callback commands only. */
 export class Engine {
-  readonly session: Session;
-  readonly #functions: FunctionHost;
+  readonly #runtime: Pick<Runtime, 'createSession'>;
+  readonly #lifecycle: Lifecycle;
+  readonly [internalHost]: LifecycleQueries & Pick<Lifecycle, 'adapters' | 'attachLifecycleObserver'>;
+  #functions: FunctionHost;
+  #compiled = false;
+  get session(): Session {
+    return this.#functions;
+  }
   readonly #limits: Limits;
   readonly #clock: () => number;
   readonly #logger: EngineOptions['logger'];
@@ -170,7 +177,7 @@ export class Engine {
   #disposed = false;
   #emitting = false;
   #sequence = 0;
-  readonly #staged: Session;
+  #staged: Session;
   readonly #plugins: Plugins;
   readonly #queue: DispatchQueue;
   readonly #id?: () => string;
@@ -180,12 +187,10 @@ export class Engine {
   #projecting = false;
   #deriving = false;
 
-  constructor(runtime: Pick<Runtime, 'createSession'>, options: EngineOptions = {}) {
+  constructor(runtime: Pick<Runtime, 'createSession'>, options: EngineOptions = {}, makePublisher?: PublisherFactory) {
+    this.#runtime = runtime;
     this.#limits = readLimits(options);
-    this.#functions = new FunctionHost(runtime.createSession(), (error) =>
-      this.logError('Validation function failed', error),
-    );
-    this.session = this.#functions;
+    this.#functions = this.#open();
     this.#staged = stageReader(this.session);
     this.#id = options.idGenerator;
     this.#trace = options.onTrace;
@@ -193,10 +198,58 @@ export class Engine {
     this.#queue = new DispatchQueue(this.#limits.maxReentrantQueueDepth);
     this.#plugins = new Plugins(
       this.#view(() => {}),
-      (fn) => this.#deliver(fn),
+      (fn, label) => this.#deliver(fn, label),
     );
     this.#clock = options.clock ?? Date.now;
     this.#logger = options.logger;
+    const invoke = (fn: () => void) => this.#deliver(fn);
+    const adapters = makePublisher?.(
+      () => this.inPreview(),
+      (fn) => this.#emit(fn),
+      invoke,
+    );
+    this.#lifecycle = new Lifecycle(invoke, adapters);
+    const schema = () => (this.isCompiled() ? request(this.session, { schema: null }).schema : {});
+    this[internalHost] = {
+      adapters,
+      attachLifecycleObserver: this.#lifecycle.attachLifecycleObserver,
+      getCompileRevision: () => this.getCompileRevision(),
+      getLogger: () => this.#logger,
+      lookupField: (path) =>
+        this.isCompiled() && !this.isInTransaction()
+          ? immutable(request(this.session, { lookup: path }).field ?? undefined)
+          : undefined,
+      getRawBlackboardNode: (path) => this.#board.get(path),
+      isInPreview: () => this.inPreview(),
+      getReadonlySchema: schema,
+      captureRuntimeSchema: schema,
+      restoreHistoryCheckpoint: (state, schema, options, sourceRows) => {
+        this.assertWritable();
+        return this.#publish(
+          request(this.session, {
+            restore: {
+              state,
+              ...(schema && { schema }),
+              ...(options && { options }),
+              ...(sourceRows && { sourceRows }),
+            },
+          }),
+          false,
+          false,
+          undefined,
+          true,
+        );
+      },
+      replayHistoryCommands: (commands) => {
+        this.assertWritable();
+        this.#publish(request(this.session, { batch: commands.map(encodeAction) }), false);
+      },
+    };
+  }
+  #open() {
+    return new FunctionHost(this.#runtime.createSession(), (error) =>
+      this.logError('Validation function failed', error),
+    );
   }
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback, options?: { pure?: boolean }) {
     this.assertWritable();
@@ -208,6 +261,11 @@ export class Engine {
   compile(schema: Schema, options: Calculation['options'] = {}): void {
     this.assertWritable();
     if (this.isInTransaction()) throw new WtProtocolError('WT_RECOMPILE_INSIDE_BATCH');
+    if (this.#disposed) {
+      this.#functions = this.#open();
+      this.#staged = stageReader(this.session);
+      this.#disposed = false;
+    }
     const today = this.today();
     request(this.session, {
       compile: {
@@ -217,15 +275,21 @@ export class Engine {
       },
     });
     this.#functions.freeze();
+    this.#compiled = true;
     this.#revision++;
     this.#schemaRevision++;
     this.#version = options.schemaVersion;
-    for (const listener of [...this.#updates]) this.#deliver(() => listener(null));
-    this.#plugins.compiled(schema);
-    for (const listener of [...this.#compiles]) this.#deliver(listener);
+    this.#emit(() => {
+      this.#lifecycle.prepare(undefined, true, true, () => {
+        this.#lifecycle.notify((o) => o.onCompile?.(schema));
+        for (const listener of [...this.#updates]) this.#deliver(() => listener(null));
+      });
+      this.#plugins.compiled(schema);
+      for (const listener of [...this.#compiles]) this.#deliver(listener, 'Compile listener error:');
+    });
   }
   isCompiled() {
-    return !this.#disposed && this.#revision > 0;
+    return this.#compiled;
   }
   isEmitting() {
     return this.#emitting;
@@ -234,7 +298,7 @@ export class Engine {
     return this.#frame !== undefined;
   }
   get readSession() {
-    return this.#frame && !this.#projecting ? this.#staged : this.session;
+    return this.#frame ? this.#staged : this.session;
   }
   inPreview() {
     return this.#projecting;
@@ -364,11 +428,11 @@ export class Engine {
       // Logging must never interfere with delivery or cleanup.
     }
   }
-  #deliver(listener: () => void) {
+  #deliver(listener: () => void, label = 'Listener failed') {
     try {
       listener();
     } catch (error) {
-      this.logError('Listener failed', error);
+      this.logError(label, error);
     }
   }
   #publish(result: Updates, preview: boolean, silent = false, frame?: Frame, imported = false): ChangeSet {
@@ -386,18 +450,46 @@ export class Engine {
     immutable(change);
     if (preview) return change;
     const effective = changed(change);
-    if (result.orderChangedPaths?.length || result.metadataChangedPaths?.length) this.#schemaRevision++;
-    this.#emitting = true;
-    try {
-      if (effective || result.metadataChangedPaths?.length || imported) {
-        for (const listener of [...this.#updates]) this.#deliver(() => listener(imported ? null : result));
-      }
-      if (frame) for (const effect of frame.effects) this.#deliver(effect.commit);
+    const schemaChanged = !!(result.orderChangedPaths?.length || result.metadataChangedPaths?.length);
+    if (schemaChanged) this.#schemaRevision++;
+    this.#emit(() => {
+      this.#lifecycle.prepare(
+        effective && !silent ? change : undefined,
+        schemaChanged,
+        false,
+        () => {
+          if (effective || schemaChanged || imported) {
+            if (imported) this.#lifecycle.notify((o) => o.onAfterImportCommit?.());
+            if (effective && !silent)
+              this.#lifecycle.notify((o) =>
+                o.onBeforeEmit?.(
+                  change,
+                  undefined,
+                  undefined,
+                  !schemaChanged && !result.presenceChangedPaths?.length && !imported,
+                ),
+              );
+            else this.#lifecycle.notify((o) => o.onAfterSilentCommit?.(change, undefined, undefined, schemaChanged));
+            for (const listener of [...this.#updates]) this.#deliver(() => listener(imported ? null : result));
+          }
+          if (frame) for (const effect of frame.effects) this.#deliver(effect.commit);
+        },
+        result.metadataChangedPaths,
+      );
       if (this.#trace && frame) this.#emitTrace(change, result, frame);
       if (effective && !silent) {
         this.#plugins.committed(change);
         for (const observer of [...this.#observers]) this.#deliver(() => observer(change));
       }
+    });
+    return change;
+  }
+
+  #emit(run: () => void) {
+    if (this.#emitting) return run();
+    this.#emitting = true;
+    try {
+      run();
     } finally {
       this.#emitting = false;
     }
@@ -408,7 +500,6 @@ export class Engine {
         else this.logError('Queued dispatch failed', error);
       },
     );
-    return change;
   }
 
   #emitTrace(change: ChangeSet, result: Updates, frame: Frame) {
@@ -466,7 +557,7 @@ export class Engine {
 
   registerPlugin(plugin: Plugin) {
     this.assertWritable();
-    if (this.#plugins.register(plugin) && this.isCompiled()) this.#plugins.compiled(this.getSchema(), [plugin]);
+    this.#plugins.register(plugin);
   }
 
   #apply(frame: Frame, command: Action) {
@@ -606,6 +697,7 @@ export class Engine {
       };
     } catch (error) {
       this.#discard(frame, outer);
+      this.#lifecycle.notify((o) => o.onRollback?.());
       for (const listener of [...this.#rollback]) this.#deliver(listener);
       throw frame.failed?.error ?? error;
     }
@@ -621,6 +713,8 @@ export class Engine {
     this.assertWritable();
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#lifecycle.destroy();
+    this.#compiled = false;
     const frame = this.#frame;
     this.#frame = undefined;
     if (frame) {

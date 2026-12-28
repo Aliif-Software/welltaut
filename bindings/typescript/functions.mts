@@ -78,6 +78,7 @@ function evaluates(command: Command) {
     'compile' in command ||
     'batch' in command ||
     'preview' in command ||
+    'restore' in command ||
     'import' in command ||
     'undo' in command ||
     'redo' in command ||

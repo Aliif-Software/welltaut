@@ -1,5 +1,6 @@
 import type { AsyncRequest, Input, Session, ValidationResult } from './calculate.mjs';
-import { immutable } from './immutable.mts';
+import { request } from './engine.mts';
+import { immutable, sameData } from './immutable.mts';
 import type { WtValidation } from './validation.mjs';
 
 export interface AsyncValidationRequest {
@@ -68,7 +69,13 @@ export class AsyncValidationService {
       if (revision === null) this.#close(false);
       else this.reconcile();
     });
-    this.#owner?.setAsyncValidationSource(this);
+    if (this.#owner)
+      this.#owner.engine.stageEffect(
+        () => {
+          if (!this.#destroyed) this.#owner?.setAsyncValidationSource(this);
+        },
+        () => this.#close(false),
+      );
   }
 
   reconcile() {
@@ -97,6 +104,10 @@ export class AsyncValidationService {
 
   registerAsyncValidator(path: string, validator: AsyncValidator): void {
     if (this.#destroyed) return;
+    if (this.#owner?.engine.isInTransaction()) {
+      this.#owner.engine.stageEffect(() => this.registerAsyncValidator(path, validator));
+      return;
+    }
     send(this.#session, { type: 'register', path });
     this.#validators.set(path, [...(this.#validators.get(path) ?? []), validator]);
     this.#advance(path);
@@ -107,6 +118,28 @@ export class AsyncValidationService {
   async validateAsync(path: string, value: Input): Promise<ValidationResult> {
     if (this.#destroyed) return neutral(path);
     const input = structuredClone(value);
+    const engine = this.#owner?.engine;
+    if (engine?.isInTransaction()) {
+      engine.assertWritable();
+      const field = request(engine.readSession, { lookup: path }).field;
+      if (!field?.visible) return neutral(path);
+      const before = engine.explain(path).value;
+      return new Promise((resolve, reject) => {
+        const discard = () => resolve(neutral(path));
+        engine.stageEffect(() => {
+          if (this.#destroyed) return discard();
+          try {
+            const current = request(this.#session, { lookup: path }).field;
+            if (!current?.visible || !sameData(field.ancestors, current.ancestors)) return discard();
+            const after = engine.explain(path).value;
+            if (!sameData(before, after) && !sameData(input, after)) return discard();
+            resolve(this.validateAsync(path, input));
+          } catch (error) {
+            reject(error);
+          }
+        }, discard);
+      });
+    }
     const { ticket } = send(this.#session, { type: 'begin', path, value: input });
     this.#advance(path);
     const previous = this.pendingValidations.get(path);

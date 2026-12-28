@@ -24,9 +24,9 @@ export interface Plugin {
 export class Plugins {
   readonly #entries = new Set<Plugin>();
   readonly #view: ReadonlyEngineView;
-  readonly #deliver: (fn: () => void) => void;
+  readonly #deliver: (fn: () => void, label?: string) => void;
 
-  constructor(view: ReadonlyEngineView, deliver: (fn: () => void) => void) {
+  constructor(view: ReadonlyEngineView, deliver: (fn: () => void, label?: string) => void) {
     this.#view = view;
     this.#deliver = deliver;
   }
@@ -46,7 +46,8 @@ export class Plugins {
   }
   compiled(schema: Schema, entries: Iterable<Plugin> = this.#entries) {
     for (const plugin of [...entries])
-      if (plugin.onCompile) this.#deliver(() => plugin.onCompile!(structuredClone(schema), this.#view));
+      if (plugin.onCompile)
+        this.#deliver(() => plugin.onCompile!(structuredClone(schema), this.#view), 'Plugin onCompile error:');
   }
   get derives() {
     for (const entry of this.#entries) if (entry.deriveCommands) return true;
