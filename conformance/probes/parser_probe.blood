@@ -7,6 +7,7 @@ priv fn record(node: Node) -> str {
         Node.Text { value } => "text:$value",
         Node.Boolean { value } => "bool:$value",
         Node.Null => "null",
+        Node.RowIndex { value, .. } => "row:$value",
         Node.Identifier { name } => "id:$name",
         Node.Unary { op, .. } => "unary:$op",
         Node.Binary { op, .. } => "binary:$op",

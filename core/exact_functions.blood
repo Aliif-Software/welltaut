@@ -8,6 +8,7 @@ priv fn exact_number(value: Value) -> Decimal fails { EvalIssue } {
     match value {
         Value.Exact { value: x } => x.clone(),
         Value.Number { value: x } => {
+            if x.abs() > 9007199254740991.0 { fail overflow() }
             let text = ""
             std.text.push_f64_shortest(mut text, x)
             parse_decimal(text)?

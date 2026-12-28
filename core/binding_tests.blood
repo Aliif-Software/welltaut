@@ -1,0 +1,37 @@
+namespace welltaut
+
+test "numeric subscripts invalidate the reader when the source array changes" {
+    let inputs = Map.new<str, Value>()
+    inputs.insert("a", Value.Array { items: [Value.Number { value: 3.0 }] })
+    let rules = Map.new<str, str>()
+    rules.insert("result", "a[0] + 1")
+    let s = compile_session(inputs, rules)?
+    assert as_number(s.read("result")?)? == 4.0
+    s.edit("a", Value.Array { items: [] })?
+    let failed = try { let _ = s.read("result")?; false } catch {
+        EvalIssue { code, message } => code == "EVAL_OUT_OF_BOUNDS" && message == "Index 0 is out of bounds for array of length 0",
+    }
+    assert failed
+}
+
+test "bind sibling fields, ancestor aliases and row indices before evaluating a rule" {
+    let inputs = Map.new<str, Value>()
+    inputs.insert("x", Value.Number { value: 100.0 })
+    inputs.insert("g[1].x", Value.Number { value: 20.0 })
+    inputs.insert("g[1].r[4].x", Value.Number { value: 3.0 })
+    let rules = Map.new<str, str>()
+    rules.insert("g[1].r[4].v", "$$parent2.x + $$parent.x + x + $$parent.index + $$index")
+    let s = compile_session(inputs, rules)?
+    assert as_number(s.read("g[1].r[4].v")?)? == 128.0
+    assert s.graph.dependencies("g[1].r[4].v").len() == 3
+}
+
+test "a bad literal pattern on a dead branch is a compilation error" {
+    let inputs = Map.new<str, Value>()
+    let rules = Map.new<str, str>()
+    rules.insert("result", "IF(false, MATCH('x','('), true)")
+    let failed = try { let _ = compile_session(inputs, rules)?; false } catch {
+        SessionIssue { code, path } => code == "COMPILE_INVALID_SYNTAX" && path == "result",
+    }
+    assert failed
+}

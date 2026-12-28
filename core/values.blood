@@ -24,6 +24,19 @@ priv fn numeric(x: f64) -> Value fails { EvalIssue } {
     Value.Number { value: if x == 0.0 { 0.0 } else { x } }
 }
 
+priv fn value_type(v: Value) -> str {
+    match v {
+        Value.Null | Value.Array { .. } | Value.Exact { .. } => "object",
+        Value.Number { .. } => "number",
+        Value.Boolean { .. } => "boolean",
+        Value.Text { .. } => "string",
+    }
+}
+
+priv fn null_access(property: str, parent: Value) -> EvalIssue {
+    EvalIssue { code: "EVAL_NULL_ACCESS", message: "Cannot access property \"$property\" on ${value_type(parent)}" }
+}
+
 priv fn mismatch() -> EvalIssue { EvalIssue { code: "EVAL_TYPE_MISMATCH" } }
 
 priv fn as_number(v: Value) -> f64 fails { EvalIssue } {
@@ -65,24 +78,28 @@ priv fn equal_values(a: Value, b: Value) -> bool fails { EvalIssue } {
     }
 }
 
-priv fn apply_binary(op: str, left: Value, right: Value) -> Value fails { EvalIssue } {
+priv fn apply_binary(op: str, left: Value, right: Value, decimal: bool) -> Value fails { EvalIssue } {
+    if decimal && !(left is Value.Null) && !(right is Value.Null) {
+        if (op != "==" && op != "!=") || left is Value.Exact { .. } || right is Value.Exact { .. } {
+            let lhs = exact_number(left)?
+            let rhs = exact_number(right)?
+            if op == "+" || op == "-" || op == "*" || op == "/" {
+                return Value.Exact { value: lhs.combine(op, rhs)? }
+            }
+            let a = lhs.numerator.mul(rhs.denominator)
+            let b = rhs.numerator.mul(lhs.denominator)
+            return Value.Boolean { value: match op {
+                ">" => a > b, "<" => a < b, ">=" => a >= b, "<=" => a <= b,
+                "==" => a == b, "!=" => a != b,
+                _ => fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" },
+            } }
+        }
+    }
     if op == "==" || op == "!=" {
         let equal = equal_values(left, right)?
         return Value.Boolean { value: equal == (op == "==") }
     }
-    if right is Value.Null { fail EvalIssue { code: "EVAL_NULL_OPERAND" } }
-    if left is Value.Exact { value: lhs } {
-        let Value.Exact { value: rhs } = right else { fail mismatch() }
-        let a = lhs.numerator.mul(rhs.denominator)
-        let b = rhs.numerator.mul(lhs.denominator)
-        return match op {
-            ">" => Value.Boolean { value: a > b },
-            "<" => Value.Boolean { value: a < b },
-            ">=" => Value.Boolean { value: a >= b },
-            "<=" => Value.Boolean { value: a <= b },
-            _ => Value.Exact { value: lhs.combine(op, rhs)? },
-        }
-    }
+    if left is Value.Null || right is Value.Null { fail EvalIssue { code: "EVAL_NULL_OPERAND" } }
     let a = as_number(left)?
     let b = as_number(right)?
     match op {

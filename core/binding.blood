@@ -1,0 +1,105 @@
+namespace welltaut
+
+// A reference is resolved once, in the scope of its owning declaration.
+// A trailing subscript reads a value array. Embedded indices still name rows.
+priv struct RowScope {
+    ends: Vec<u64>
+    indices: Vec<u64>
+}
+
+priv fn row_scope(owner: str) -> RowScope {
+    let scope = RowScope { ends: [], indices: [] }
+    let pos: u64 = 0
+    while pos < owner.len() {
+        let end = row_end(owner, pos)
+        if end == pos { pos += 1; continue }
+        if parse_row_index(owner[pos + 1..end - 1]) is .Some(index) {
+            scope.indices.push(index)
+            scope.ends.push(end)
+        }
+        pos = end
+    }
+    scope
+}
+
+priv fn undefined_reference(path: str) -> SessionIssue {
+    SessionIssue { code: "COMPILE_UNDEFINED_IDENTIFIER", path: path.clone() }
+}
+
+priv fn row_index(scope: RowScope, level: u64, name: str) -> Node fails { SessionIssue } {
+    if level >= scope.indices.len() { fail undefined_reference(name) }
+    Node.RowIndex { value: scope.indices[scope.indices.len() - level - 1], item_alias: name == "$$item.index" }
+}
+
+priv fn parent_reference(owner: str, scope: RowScope, name: str) -> Node fails { SessionIssue } {
+    if scope.ends.is_empty() { fail undefined_reference(name) }
+    let dot: u64 = 7
+    while dot < name.len() && name.byte(dot) != '.' { dot += 1 }
+    if dot == name.len() { fail undefined_reference(name) }
+    let level: u64 = 1
+    if dot > 7 {
+        let .Some(n) = parse_row_index(name[7..dot]) else { fail undefined_reference(name) }
+        if n < 2 { fail undefined_reference(name) }
+        level = n
+    }
+    let rest = name[dot + 1..].clone()
+    if rest == "index" { return row_index(scope, level, name)? }
+    if level >= scope.ends.len() { return Node.Identifier { name: move rest } }
+    let prefix = owner[..scope.ends[scope.ends.len() - level - 1]]
+    Node.Identifier { name: "${prefix}.${rest}" }
+}
+
+priv fn relative_reference(owner: str, scope: RowScope, name: str, fields: Set<str>) -> Node fails { SessionIssue } {
+    if name == "$$index" || name == "$$item.index" { return row_index(scope, 0, name)? }
+    if name.starts_with("$$parent") { return parent_reference(owner, scope, name)? }
+    if !scope.ends.is_empty() && !name.starts_with("$$") {
+        let prefix = owner[..scope.ends[scope.ends.len() - 1]]
+        let local = "${prefix}.${name}"
+        if fields.contains(local) { return Node.Identifier { name: move local } }
+        for i in 0..name.len() {
+            if name.byte(i) != '[' { continue }
+            if fields.contains("${prefix}.${name[..i]}") { return Node.Identifier { name: move local } }
+            break
+        }
+    }
+    Node.Identifier { name: name.clone() }
+}
+
+priv fn check_patterns(rule: Expression, owner: str) fails { SessionIssue } {
+    for node in rule.nodes {
+        let Node.Call { name, args } = node else { continue }
+        if name != "MATCH" || args.len() < 2 { continue }
+        let Node.Text { value } = rule.nodes[args[1]] else { continue }
+        try { let _ = compile_pattern(value)? } catch {
+            PatternIssue { .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: owner.clone() },
+        }
+    }
+}
+
+priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>) -> Vec<str> fails { SessionIssue } {
+    check_patterns(rule, owner)?
+    let scope = row_scope(owner)
+    let dependencies = Vec.new<str>()
+    for root in reference_roots(rule) {
+        let id = root
+        while rule.nodes[id] is Node.Index { base, .. } { id = base }
+        let .Some(name) = reference_path(rule, id) else { continue }
+        // Iterator bodies get a fresh item scope. A numeric access on $item
+        // is an indexed dependency, unlike a member of that scope.
+        if name == "$$item" || name.starts_with("$$item.") && name != "$$item.index" {
+            if name == "$$item" && root != id { fail undefined_reference(name) }
+            continue
+        }
+        let node = relative_reference(owner, scope, name, fields)?
+        if node is Node.Identifier { name: path } {
+            if !fields.contains(path) { fail undefined_reference(path) }
+            if root != id {
+                let .Some(full) = reference_path(rule, root) else { fail undefined_reference(name) }
+                dependencies.push("${path}${full[name.len()..]}")
+            }
+            dependencies.push(path.clone())
+        }
+        rule.nodes[id] = move node
+    }
+    dependencies
+}

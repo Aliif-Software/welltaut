@@ -5,9 +5,16 @@ import { scenarios } from './scenarios.mjs';
 import { compareTargets } from './targets.mjs';
 
 function encode(value) {
+  if (Array.isArray(value)) return 'array:' + JSON.stringify(value.map(encode));
   return value === null ? 'null' : typeof value + ':' + String(value);
 }
+function normalize(encoded) {
+  if (encoded.startsWith('number:')) return encode(Number(encoded.slice(7)));
+  if (encoded.startsWith('array:')) return 'array:' + JSON.stringify(JSON.parse(encoded.slice(6)).map(normalize));
+  return encoded;
+}
 function field([key, value]) {
+  if (Array.isArray(value)) return [key, 'array', JSON.stringify(value.map((child) => field(['', child])))];
   return [key, value === null ? 'null' : typeof value, String(value)];
 }
 function observe({ inputs, rules, edits, decimal = [], standard = [] }) {
@@ -57,11 +64,7 @@ compareTargets('session', Buffer.from(JSON.stringify(cases)), 65536, (platform, 
   for (const [i, rows] of actual.entries()) {
     assert.equal(rows.length, expected[i].length, JSON.stringify([i, rows[0], expected[i][0]]));
     for (const [step, row] of rows.entries()) {
-      assert.deepEqual(
-        row.map((v) => (v.startsWith('number:') ? encode(Number(v.slice(7))) : v)),
-        expected[i][step],
-        platform + ' scenario ' + i + ' step ' + step,
-      );
+      assert.deepEqual(row.map(normalize), expected[i][step], platform + ' scenario ' + i + ' step ' + step);
     }
   }
   console.log(platform + ' matched ' + cases.length + ' session scenarios');

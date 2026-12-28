@@ -40,7 +40,7 @@ priv fn snapshot(session: Session, paths: [str]) -> Vec<str> {
 priv fn scenario_steps(s: Scenario) -> Vec<Vec<str>> fails { SessionIssue } {
     let inputs = Map.new<str, Value>()
     for row in s.inputs {
-        let v = decode_scalar(row)?
+        let v = decode_value(row, 0)?
         inputs.insert(row[0].clone(), move v)
     }
     let rules = Map.new<str, str>()
@@ -55,7 +55,7 @@ priv fn scenario_steps(s: Scenario) -> Vec<Vec<str>> fails { SessionIssue } {
     let results = Vec.new<Vec<str>>()
     results.push(snapshot(session, s.reads))
     for row in s.edits {
-        let v = decode_scalar(row)?
+        let v = decode_value(row, 0)?
         session.edit(row[0], move v)?
         results.push(snapshot(session, s.reads))
     }

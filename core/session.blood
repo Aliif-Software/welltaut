@@ -20,6 +20,21 @@ pub fn compile_session(inputs: Map<str, Value>, rules: Map<str, str>) -> Session
 }
 
 pub fn compile_with_precision(inputs: Map<str, Value>, rules: Map<str, str>, precision: Precision) -> Session fails { SessionIssue } {
+    if inputs.len() + rules.len() > 100000 { fail SessionIssue { code: "COMPILE_INVALID_METADATA", path: "" } }
+    let fields = Set.new<str>()
+    for name in inputs.keys_view() { let _ = fields.insert(name.clone()) }
+    for name in rules.keys_view() { let _ = fields.insert(name.clone()) }
+    for name in fields.items_view() {
+        if parse_path(name, false).is_none() { fail SessionIssue { code: "COMPILE_INVALID_METADATA", path: name.clone() } }
+    }
+    for name in precision.decimal.items_view() {
+        if !fields.contains(name) || precision.standard.contains(name) {
+            fail SessionIssue { code: "COMPILE_INVALID_METADATA", path: name.clone() }
+        }
+    }
+    for name in precision.standard.items_view() {
+        if !fields.contains(name) { fail SessionIssue { code: "COMPILE_INVALID_METADATA", path: name.clone() } }
+    }
     let session = Session {
         frames: []
         dirty: Set.new()
@@ -43,12 +58,7 @@ pub fn compile_with_precision(inputs: Map<str, Value>, rules: Map<str, str>, pre
         let rule = try { parse_expression(rules.values_view()[i])? } catch {
             ParseIssue { .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: path.clone() },
         }
-        let dependencies = rule.dependencies()
-        for dep in dependencies {
-            if !inputs.contains(dep) && !rules.contains(dep) {
-                fail SessionIssue { code: "COMPILE_UNDEFINED_IDENTIFIER", path: dep.clone() }
-            }
-        }
+        let dependencies = bind_rule(path, mut rule, fields)?
         session.graph.register(path, dependencies)
         session.rules.insert(move path, move rule)
     }

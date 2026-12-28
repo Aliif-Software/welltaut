@@ -7,6 +7,7 @@ pub enum Node {
     Boolean { value: bool }
     Null
     Identifier { name: str }
+    RowIndex { value: u64, item_alias: bool }
     Unary { op: str, argument: u64 }
     Binary { op: str, left: u64, right: u64 }
     Conditional { test_id: u64, yes: u64, no: u64 }

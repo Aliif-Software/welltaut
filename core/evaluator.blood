@@ -15,7 +15,7 @@ pub fn Expression.evaluate_with(expr: Expression, cells: Map<str, Cell>, runtime
 
 priv fn read_cell(cells: Map<str, Cell>, path: str) -> Value fails { EvalIssue } {
     let .Some(cell) = cells.get_view(path) else {
-        fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE" }
+        fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"$path\" is not defined" }
     }
     match cell {
         Cell.Ready { value } => value.clone(),
@@ -39,6 +39,10 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
         Node.Boolean { value } => Value.Boolean { value },
         Node.Text { value } => Value.Text { value: value.clone() },
         Node.Null => Value.Null,
+        Node.RowIndex { value, item_alias } => {
+            if item_alias && !binding.is_empty() { fail null_access("index", binding[0]) }
+            numeric(value.to_f64())?
+        },
         Node.Identifier { name } => {
             if name == "$$item" && !binding.is_empty() { return binding[0].clone() }
             read_operand(cells, name, runtime)?
@@ -46,7 +50,8 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
         Node.Unary { op, argument } => {
             let v = evaluate_node(expr, cells, runtime, binding, argument)?
             if op == "!" { return Value.Boolean { value: !as_boolean(v)? } }
-            if v is Value.Exact { value } {
+            if runtime.decimal && !(v is Value.Null) {
+                let value = exact_number(v)?
                 return Value.Exact { value: Decimal { numerator: value.numerator.neg(), denominator: value.denominator.clone() } }
             }
             numeric(-as_number(v)?)?
@@ -59,7 +64,7 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
                 return Value.Boolean { value: as_boolean(b)? }
             }
             let b = evaluate_node(expr, cells, runtime, binding, right)?
-            apply_binary(op, a, b)?
+            apply_binary(op, a, b, runtime.decimal)?
         },
         Node.Conditional { test_id, yes, no } => {
             let condition = evaluate_node(expr, cells, runtime, binding, test_id)?
@@ -74,20 +79,28 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
                 if cells.contains(path) { return read_operand(cells, path, runtime)? }
             }
             let parent = evaluate_node(expr, cells, runtime, binding, base)?
-            let Value.Array { items } = parent else { fail mismatch() }
-            if index >= items.len() { fail EvalIssue { code: "EVAL_OUT_OF_BOUNDS" } }
+            let Value.Array { items } = parent else {
+                fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot index ${value_type(parent)} with [$index]" }
+            }
+            if index >= items.len() {
+                fail EvalIssue { code: "EVAL_OUT_OF_BOUNDS", message: "Index $index is out of bounds for array of length ${items.len()}" }
+            }
             items[index].clone()
         },
-        Node.Wildcard { base } | Node.Member { base, .. } => {
-            let .Some(path) = reference_path(expr, id) else {
-                let _ = evaluate_node(expr, cells, runtime, binding, base)?
-                fail mismatch()
+        Node.Wildcard { base } => {
+            if reference_path(expr, id) is .Some(path) { return read_column(cells, path)? }
+            let _ = evaluate_node(expr, cells, runtime, binding, base)?
+            fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Wildcard [*] requires a collection path" }
+        },
+        Node.Member { base, name } => {
+            if reference_path(expr, id) is .Some(path) {
+                if path.contains("[*]") { return read_column(cells, path)? }
+                if (binding.is_empty() || !path.starts_with("$$item.")) && cells.contains(path) {
+                    return read_operand(cells, path, runtime)?
+                }
             }
-            if path.contains("[*]") { return read_column(cells, path)? }
-            if !binding.is_empty() && path.starts_with("$$item.") {
-                fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE" }
-            }
-            read_operand(cells, path, runtime)?
+            let parent = evaluate_node(expr, cells, runtime, binding, base)?
+            fail null_access(name, parent)
         },
     }
 }

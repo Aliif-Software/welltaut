@@ -21,7 +21,7 @@ priv fn reference_path(expr: Expression, id: u64) -> Option<str> {
     }
 }
 
-pub fn Expression.dependencies(expr: Expression) -> Vec<str> {
+priv fn reference_roots(expr: Expression) -> Vec<u64> {
     let extended = Set.new<u64>()
     for node in expr.nodes {
         match node {
@@ -31,9 +31,20 @@ pub fn Expression.dependencies(expr: Expression) -> Vec<str> {
             _ => {},
         }
     }
-    let ordered = Map.new<str, bool>()
+    let roots = Vec.new<u64>()
     for i in 0..expr.nodes.len() {
         if extended.contains(i) { continue }
+        match expr.nodes[i] {
+            Node.Identifier { .. } | Node.Member { .. } | Node.Wildcard { .. } | Node.Index { .. } => roots.push(i),
+            _ => {},
+        }
+    }
+    roots
+}
+
+pub fn Expression.dependencies(expr: Expression) -> Vec<str> {
+    let ordered = Map.new<str, bool>()
+    for i in reference_roots(expr) {
         let .Some(path) = reference_path(expr, i) else { continue }
         // Terminal numeric access indexes a wildcard's result, so sparse
         // membership changes must invalidate the whole column.

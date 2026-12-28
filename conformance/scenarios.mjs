@@ -1,5 +1,78 @@
 export const scenarios = [
   {
+    inputs: { a: [0.1, 0.2], n: 2 },
+    rules: {
+      selection: 'a[0]',
+      total: 'a[0]+a[1]',
+      weighted: 'SUM_IF(a,$item>0,$item*n)',
+      identity: 'n',
+      negate: '-n',
+      equality: 'n==2',
+      unsafe: 'n + 0.1',
+    },
+    decimal: ['selection', 'total', 'weighted', 'identity', 'negate', 'equality', 'unsafe'],
+    edits: [
+      ['n', 9007199254740992],
+      ['n', 3],
+      ['a', [0.2, 0.3]],
+    ],
+  },
+  {
+    inputs: { lines: [1, 3, 4], table: [[2, 3], [5]], threshold: 2 },
+    rules: {
+      selected: 'lines[1]',
+      doubled: 'selected * 2',
+      cell: 'table[0][1]',
+      out: 'lines[8]',
+      count: 'COUNT_IF(lines,$item>threshold)',
+      sum: 'SUM_IF(lines, $item > threshold, $item * 2)',
+      some: 'ANY(lines, $item == threshold)',
+      every: 'ALL(lines,$item > 0)',
+    },
+    edits: [
+      ['threshold', 3],
+      ['lines', [3, 9]],
+      ['table', [[]]],
+      ['lines', []],
+      ['table', [[4, 7]]],
+    ],
+  },
+  {
+    inputs: { x: 7, 'groups[2].x': 3, 'groups[2].rows[5].x': 9, arr: [1, 2], 'groups[2].arr': [5, 6] },
+    rules: {
+      'groups[2].sub': 'x + $parent.x + $index + arr[1]',
+      'groups[2].rows[5].nested': 'x + $parent.x + $parent2.x + $parent.index + $item.index + $index',
+      'groups[2].rows[5].total': 'nested + $parent.sub + $parent.arr[0]',
+      total: 'groups[2].rows[5].total',
+    },
+    edits: [
+      ['x', 3],
+      ['groups[2].x', 1],
+      ['groups[2].arr', [0, 2]],
+      ['groups[2].rows[5].x', 0],
+    ],
+  },
+  { inputs: {}, rules: { unselected: 'IF(false,MATCH("x","("),true)' }, edits: [] },
+  {
+    inputs: { p: '(' },
+    rules: { dynamic: 'MATCH("x",p)', skip: 'IF(false,MATCH("x",p),true)', invalid: 'MATCH("x",2)' },
+    edits: [
+      ['p', 'x'],
+      ['p', '^y$'],
+    ],
+  },
+  { inputs: {}, rules: { bad: '$index' }, edits: [] },
+  { inputs: { x: 1 }, rules: { bad: '$parent.x' }, edits: [] },
+  { inputs: { x: 1 }, rules: { 'lines[1].bad': '$parent1.x' }, edits: [] },
+  { inputs: {}, rules: { 'lines[1].bad': '$parent.index' }, edits: [] },
+  { inputs: { x: 2 }, rules: { bad: 'x[0]', free: '$item', member: '$item.x' }, edits: [] },
+  {
+    inputs: { 'rows[3].list': [4, 5] },
+    rules: { 'rows[3].bad': 'COUNT_IF(list,$item.index>1)', 'rows[3].good': 'SUM_IF(list,$item>0,$item+$index)' },
+    edits: [],
+  },
+
+  {
     inputs: { price: '0.10', qty: 3 },
     decimal: ['price'],
     standard: ['optOut'],
