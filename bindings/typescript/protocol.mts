@@ -361,6 +361,7 @@ type StageOperations = {
   planImport: Method<ImportRequest, { ok: true; removals: Record<string, number[]> }>;
   import: Method<ImportRequest>;
   seal: Method<null, Updates>;
+  finish: Method<null, Updates>;
   commit: Method<null, Updates>;
   discard: Method<null>;
 };

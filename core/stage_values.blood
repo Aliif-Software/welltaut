@@ -28,7 +28,7 @@ priv fn render_value_stage(s: Session, change: Delta, move status: str) -> str f
     render_updates(s, change.after, paths, changes, move status)?
 }
 
-priv fn seal_values(mut live: LiveSession, index: u64) -> str fails { SessionIssue } {
+priv fn seal_values(mut live: LiveSession, index: u64, finish: bool) -> str fails { SessionIssue } {
     live.engine.begin()
     try {
         for edit in live.stages[index].writes {
@@ -37,7 +37,17 @@ priv fn seal_values(mut live: LiveSession, index: u64) -> str fails { SessionIss
         flush_dirty(mut live.engine)?
         reset_visibility(mut live.engine, true)?
         let change = delta(mut live.engine)?
-        let reply = render_value_stage(live.engine, change, live_status(live))?
+        let publish = finish && changed_values(change)
+        let status = if publish { committed_status(live) } else { live_status(live) }
+        let reply = render_value_stage(live.engine, change, move status)?
+        if finish {
+            // The entire reply fits. No intermediate reader needs the old
+            // revision, so keep the journal in place instead of replaying it.
+            if publish { publish_values(mut live, move change) }
+            else { live.engine.rollback()? }
+            let _ = live.stages.try_pop()
+            return reply
+        }
         // Readers of the owner continue to see the committed revision. A
         // failed callback can resubmit the same seal after supplying answers.
         live.stages[index].state.patterns = live.engine.patterns.clone()
@@ -66,14 +76,18 @@ priv fn read_prepared_values(mut live: LiveSession, index: u64, request: std.jso
     stage_query(live, keys.get(0), values.get(0))?
 }
 
-priv fn commit_values(mut live: LiveSession, move change: Delta, move patterns: PatternCache) -> str fails { SessionIssue } {
-    if change.after.is_empty() && change.visibility_after.is_empty() {
-        return render_value_stage(live.engine, change, live_status(live))?
+priv fn commit_values(mut live: LiveSession, index: u64) -> str fails { SessionIssue } {
+    let .Some(prepared) = live.stages[index].prepared else { fail no_transaction() }
+    let publish = changed_values(prepared)
+    let status = if publish { committed_status(live) } else { live_status(live) }
+    let reply = render_value_stage(live.engine, prepared, move status)?
+    let .Some(child) = live.stages.try_pop() else { fail no_transaction() }
+    if publish {
+        let .Some(change) = child.prepared else { fail no_transaction() }
+        restore_delta(mut live.engine, change, true)
+        live.engine.patterns = move child.state.patterns
+        reserve_pattern_slot(mut live.engine.patterns)
+        record_history(mut live, HistoryEntry.Values { change: move change })
     }
-    let reply = render_value_stage(live.engine, change, committed_status(live))?
-    restore_delta(mut live.engine, change, true)
-    live.engine.patterns = move patterns
-    reserve_pattern_slot(mut live.engine.patterns)
-    record_history(mut live, HistoryEntry.Values { change: move change })
     reply
 }

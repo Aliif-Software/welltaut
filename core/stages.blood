@@ -248,40 +248,50 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
     fail bad_request(kind)
 }
 
-priv fn seal_stage(mut live: LiveSession, index: u64) -> str fails { SessionIssue } {
-    if index != 0 || live.stages[index].sealed { fail bad_request("seal") }
-    if live.stages[index].buffering { return seal_values(mut live, index)? }
+priv fn prepare_outer_stage(mut live: LiveSession, index: u64) fails { SessionIssue } {
     bind_pending_rows(mut live.stages[index])?
     std.mem.swap(mut live.stages[index].state.host, mut live.engine.host)
     defer std.mem.swap(mut live.stages[index].state.host, mut live.engine.host)
     prepare_stage(mut live.stages[index].state, "seal", std.json.Value.Null)?
-    let changes = structural_changes(live.engine, live.stages[index].state)
-    let meta = live_status(live)
-    meta.push(trace_fields(live.stages[index].state.trace))
-    let reply = render_changes(live.stages[index].state, changes, move meta)?
-    clear_evidence(mut live.stages[index].state)
-    if !live.stages[index].imported { transfer_validation(live.engine, mut live.stages[index].state, false) }
-    live.stages[index].sealed = true
-    reply
+}
+
+priv fn stage_reply(mut live: LiveSession, index: u64, finish: bool) -> str fails { SessionIssue } {
+    let reply = candidate_reply(live, live.stages[index].state, !finish)?
+    if finish {
+        let .Some(child) = live.stages.try_pop() else { fail no_transaction() }
+        if reply.publish {
+            child.state.trace = EvaluationTrace {}
+            child.state.frames.clear()
+            clear_evidence(mut child.state)
+            install_candidate(mut live, move child.state)
+        }
+        if child.imported { clear_evidence(mut live.engine) }
+    } else {
+        clear_evidence(mut live.stages[index].state)
+        if !live.stages[index].imported { transfer_validation(live.engine, mut live.stages[index].state, false) }
+        live.stages[index].sealed = true
+    }
+    move reply.body
+}
+
+priv fn seal_stage(mut live: LiveSession, index: u64, finish: bool) -> str fails { SessionIssue } {
+    if index != 0 || live.stages[index].sealed { fail bad_request("seal") }
+    if live.stages[index].buffering { return seal_values(mut live, index, finish)? }
+    prepare_outer_stage(mut live, index)?
+    stage_reply(mut live, index, finish)?
 }
 
 priv fn commit_stage(mut live: LiveSession, index: u64) -> str fails { SessionIssue } {
-    if index == 0 && !live.stages[index].sealed { fail bad_request("commit") }
-    if index > 0 { bind_pending_rows(mut live.stages[index])? }
-    let .Some(child) = live.stages.try_pop() else { fail no_transaction() }
     if index > 0 {
+        bind_pending_rows(mut live.stages[index])?
+        let .Some(child) = live.stages.try_pop() else { fail no_transaction() }
         live.stages[index - 1] = move child
         return staged_ok(live)
     }
-    if child.prepared is .Some(change) {
-        return commit_values(mut live, move change, move child.state.patterns)?
-    }
-    child.state.trace = EvaluationTrace {}
-    child.state.frames.clear()
-    clear_evidence(mut child.state)
-    let reply = publish_candidate(mut live, move child.state, false)?
-    if child.imported { clear_evidence(mut live.engine) }
-    reply
+    if !live.stages[index].sealed { fail bad_request("commit") }
+    if live.stages[index].prepared.is_some() { return commit_values(mut live, index)? }
+    live.stages[index].state.trace = EvaluationTrace {}
+    stage_reply(mut live, index, true)?
 }
 
 priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
@@ -316,7 +326,8 @@ priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fai
     let index = live.stages.len() - 1
     if kind != "discard" && live.stages[index].plan.is_some() { fail record_conflict("") }
     match kind {
-        "seal" => seal_stage(mut live, index)?,
+        "seal" => seal_stage(mut live, index, false)?,
+        "finish" => seal_stage(mut live, index, true)?,
         "commit" => commit_stage(mut live, index)?,
         "discard" => {
             let _ = live.stages.try_pop()

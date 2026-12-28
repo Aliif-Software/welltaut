@@ -28,3 +28,22 @@ test "reject malformed function arities and nested command envelopes" {
     assert issue_code(mut s, "{\"withFunctions\":{\"functions\":{},\"command\":{\"withFunctions\":{}}}}") == "WT_INVALID_COMMAND"
     assert s.revision == 0
 }
+
+test "finishing an outer stage waits for callback answers before publishing" {
+    for traced in [false, true] {
+        let s = new_live_session()
+        let setup = "{\"compile\":{\"schema\":{\"n\":{\"value\":1},\"x\":{\"rule\":\"DOUBLE(n)\"}}}}"
+        let definitions = "\"functions\":{\"DOUBLE\":{\"kind\":\"exact\",\"count\":1}}"
+        let _ = execute_command(mut s, "{\"withFunctions\":{$definitions,\"answers\":{\"0:value:x\":[{\"value\":2}]},\"command\":$setup}}")?
+        let _ = execute_command(mut s, "{\"stage\":{\"begin\":$traced}}")?
+        let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"n\",\"value\":4}}}")?
+        let finish = "\"command\":{\"stage\":{\"finish\":null}}"
+        assert execute_command(mut s, "{\"withFunctions\":{$definitions,$finish}}")?.contains("\"calls\"")
+        assert s.revision == 1 && s.stages.len() == 1 && s.engine.frames.is_empty()
+        assert as_number(s.engine.read("x")?)? == 2.0
+        let answers = "\"answers\":{\"0:value:x\":[{\"value\":8}]}"
+        let result = execute_command(mut s, "{\"withFunctions\":{$definitions,$answers,\"revision\":1,$finish}}")?
+        assert result.contains("\"x\":8") && s.revision == 2
+        assert s.stages.is_empty() && s.engine.host.answers.is_empty()
+    }
+}

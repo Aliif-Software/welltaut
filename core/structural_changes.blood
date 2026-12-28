@@ -229,26 +229,40 @@ priv fn render_rows(live: LiveSession, v: std.json.Value) -> str fails { Session
     check_reply(live.engine.layout.reply_limit, render_fields(live.engine, live.engine.cells, [], status))?
 }
 
-priv fn publish_candidate(mut live: LiveSession, move candidate: Session, preview: bool) -> str fails { SessionIssue } {
+priv struct CandidateReply {
+    body: str
+    publish: bool
+}
+
+// Check the complete reply before consuming a draft or advancing history.
+priv fn candidate_reply(live: LiveSession, candidate: Session, preview: bool) -> CandidateReply fails { SessionIssue } {
     let changes = structural_changes(live.engine, candidate)
     let effective = changed_structure(changes) || candidate.layout.rows.sequence != live.engine.layout.rows.sequence
     let publish = effective && !preview
     let status = if publish { committed_status(live) } else { live_status(live) }
-    let reply = render_changes(candidate, changes, move status)?
-    if publish {
-        candidate.deletions.clear()
-        candidate.retired_fields.clear()
-        reserve_pattern_slot(mut candidate.patterns)
-        // A host may provide checkpoints of its own. Avoid copying a second
-        // complete declaration table for every structural edit in that case.
-        if live.engine.layout.retain_history {
-            let previous = current_draft(live.engine)
-            record_history(mut live, HistoryEntry.Structure { restore: move previous })
-        } else { live.revision += 1 }
-        transfer_validation(live.engine, mut candidate, false)
-        live.engine = move candidate
-    }
-    reply
+    if candidate.trace.enabled { status.push(trace_fields(candidate.trace)) }
+    let body = render_changes(candidate, changes, move status)?
+    CandidateReply { body: move body, publish }
+}
+
+priv fn install_candidate(mut live: LiveSession, move candidate: Session) {
+    candidate.deletions.clear()
+    candidate.retired_fields.clear()
+    reserve_pattern_slot(mut candidate.patterns)
+    // A host may provide checkpoints of its own. Avoid copying a second
+    // complete declaration table for every structural edit in that case.
+    if live.engine.layout.retain_history {
+        let previous = current_draft(live.engine)
+        record_history(mut live, HistoryEntry.Structure { restore: move previous })
+    } else { live.revision += 1 }
+    transfer_validation(live.engine, mut candidate, false)
+    live.engine = move candidate
+}
+
+priv fn publish_candidate(mut live: LiveSession, move candidate: Session, preview: bool) -> str fails { SessionIssue } {
+    let reply = candidate_reply(live, candidate, preview)?
+    if reply.publish { install_candidate(mut live, move candidate) }
+    move reply.body
 }
 
 priv fn apply_commands(mut live: LiveSession, v: std.json.Value, mode: EditMode) -> str fails { SessionIssue } {

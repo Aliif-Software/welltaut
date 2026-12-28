@@ -21,6 +21,14 @@ if (staged.ok) {
   void staged.schema;
 }
 
+const finished = session.execute({ stage: { finish: null } });
+if (finished.ok) {
+  finished.revision satisfies number;
+  void finished.values.x;
+}
+// @ts-expect-error A single-step commit takes no additional edits.
+session.execute({ stage: { finish: [] } });
+
 const selection = choose ? ({ dependencies: 'x' } as const) : ({ lookup: 'x' } as const);
 const lookup = session.execute(selection);
 if (lookup.ok) {

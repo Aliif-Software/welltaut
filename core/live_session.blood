@@ -73,18 +73,26 @@ priv enum EditMode {
     Project
 }
 
+priv fn changed_values(changes: Delta) -> bool {
+    !changes.after.is_empty() || !changes.visibility_after.is_empty()
+}
+
+priv fn publish_values(mut live: LiveSession, move changes: Delta) {
+    finish_commit(mut live.engine, changes)
+    record_history(mut live, HistoryEntry.Values { change: move changes })
+}
+
 priv fn edit_session(mut live: LiveSession, edits: [Edit], mode: EditMode) -> str fails { SessionIssue } {
     live.engine.begin()
     try {
         for edit in edits { live.engine.stage(edit.path, edit.value.clone())? }
         let changes = delta(mut live.engine)?
-        let publish = mode is EditMode.Commit && (!changes.after.is_empty() || !changes.visibility_after.is_empty())
+        let publish = mode is EditMode.Commit && changed_values(changes)
         let status = if publish { committed_status(live) } else { live_status(live) }
         // Size checks happen while rollback is still possible.
         let reply = render_delta(live.engine, changes, true, move status)?
         if publish {
-            finish_commit(mut live.engine, changes)
-            record_history(mut live, HistoryEntry.Values { change: move changes })
+            publish_values(mut live, move changes)
         } else {
             let patterns = live.engine.patterns.stats
             live.engine.rollback()?

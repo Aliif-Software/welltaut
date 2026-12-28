@@ -77,6 +77,28 @@ export async function checkStages({ runtime, nativeFile, example, directory }) {
     assert.deepEqual(run({ export: null }).state, state);
     stage({ discard: null });
     assert.deepEqual(run({ export: null }).state, state);
+    stage({ begin: null });
+    stage({ apply: { path: 'n', value: 6 } });
+    const direct = stage({ finish: null });
+    assert.equal(direct.values.amount, 12);
+    stage({ finish: null }, 'WT_NO_ACTIVE_TRANSACTION');
+    stage({ begin: null });
+    stage({ apply: { path: 'n', value: 6 } });
+    assert.equal(stage({ finish: null }).revision, direct.revision);
+    run({ undo: null });
+    assert.deepEqual(run({ export: null }).state, state);
+    stage({ begin: true });
+    stage({ begin: null });
+    stage({ finish: null }, 'WT_INVALID_COMMAND');
+    stage({ apply: { type: 'APPEND_ITEM', path: 'lines' } });
+    stage({ commit: null });
+    const structural = stage({ finish: null });
+    assert.deepEqual(structural.evaluatedPaths, ['total']);
+    assert.equal(structural.values.total, 4);
+    run({ undo: null });
+    assert.deepEqual(run({ export: null }).state, state);
+    run({ redo: null });
+    assert.equal(run({ explain: 'total' }).explanation.value, 4);
     assert.deepEqual(await runNativeCommands(sequence, example, nativeFile, directory, 'stages'), replies);
     console.log(
       sequence.length +

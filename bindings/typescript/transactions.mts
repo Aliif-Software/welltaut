@@ -363,6 +363,20 @@ export class Transactions {
     frame.moveDelta = { moves: frame.moves, before };
   }
 
+  #finish(frame: Frame): Updates {
+    const session = this.#owner.session;
+    if (!frame.moves.length) return request(session, { stage: { finish: null } });
+    // Move history needs the old revision while the candidate is available.
+    const prepared = request(session, { stage: { seal: null } });
+    this.#recordMoves(frame, prepared);
+    return {
+      ...request(session, { stage: { commit: null } }),
+      evaluatedPaths: prepared.evaluatedPaths,
+      traceVisibilityErrors: prepared.traceVisibilityErrors,
+      skippedNoOpCount: prepared.skippedNoOpCount,
+    };
+  }
+
   #createFrame() {
     return new Frame(this.#frame?.rows ?? this.#rows, new RowIndex(() => this.#staged));
   }
@@ -400,17 +414,9 @@ export class Transactions {
         outer.merge(frame);
         return emptyChange();
       }
-      const prepared = request(this.#owner.session, { stage: { seal: null } });
-      this.#recordMoves(frame, prepared);
-      const result = request(this.#owner.session, { stage: { commit: null } });
+      committed = this.#finish(frame);
       this.#frame = undefined;
-      committed = {
-        ...result,
-        ...(frame.written.length && { writtenPaths: frame.written }),
-        evaluatedPaths: prepared.evaluatedPaths,
-        traceVisibilityErrors: prepared.traceVisibilityErrors,
-        skippedNoOpCount: prepared.skippedNoOpCount,
-      };
+      if (frame.written.length) committed = { ...committed, writtenPaths: frame.written };
     } catch (error) {
       const rollback = () => {
         this.#discard(frame, outer);
