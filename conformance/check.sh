@@ -13,7 +13,7 @@ trap 'rm -rf -- "$out"' EXIT
     blood build welltaut --target wasm32-unknown --emit cdylib -o "$out/welltaut.wasm"
 )
 packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \
-    --module nodenext --skipLibCheck --allowImportingTsExtensions bindings/typescript/*.mts
+    --module nodenext --skipLibCheck --allowImportingTsExtensions bindings/typescript/*.mts conformance/protocol-types.mts
 packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \
     --module esnext --moduleResolution bundler --skipLibCheck --allowImportingTsExtensions bindings/typescript/client.ts
 node conformance/client-bundle.mjs

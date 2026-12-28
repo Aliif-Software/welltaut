@@ -43,7 +43,7 @@ export class RowListings {
         return empty;
       throw new WtProtocolError(result.code, path, result.code, { path, reason: 'collection' });
     }
-    const { numeric, presentation } = result.rows!;
+    const { numeric, presentation } = result.rows;
     const current = immutable({ numeric: previous?.numeric ?? numeric, presentation });
     this.#cache.set(path, current);
     return current[mode];
