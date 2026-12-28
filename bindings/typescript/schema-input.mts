@@ -1,4 +1,6 @@
+import { plainRecord } from './delivery.mts';
 import { WtProtocolError } from './errors.mts';
+import { cloneData } from './immutable.mts';
 import type { Schema } from './protocol.mjs';
 import { isInput } from './value-input.mts';
 
@@ -33,4 +35,23 @@ export function usesCalendar(schema: Schema): boolean {
     if (field?.collection?.itemSchema && usesCalendar(field.collection.itemSchema)) return true;
   }
   return false;
+}
+
+export function normalizeSchema(schema: Schema): Schema {
+  if (!plainRecord(schema)) throw new WtProtocolError('COMPILE_INVALID_METADATA');
+  checkSchemaDepth(schema);
+  return normalizeFields(schema);
+}
+
+function normalizeFields(schema: Schema): Schema {
+  const fields = Object.entries(schema).map(([path, field]) => {
+    if (!plainRecord(field)) throw new WtProtocolError('COMPILE_INVALID_METADATA', path);
+    const normalized = Object.fromEntries(Object.entries(field).filter(([, value]) => value !== undefined));
+    if (Array.isArray(field.value)) normalized.value = cloneData(field.value);
+    const collection = schema[path]!.collection;
+    if (collection?.itemSchema)
+      normalized.collection = { ...collection, itemSchema: normalizeFields(collection.itemSchema) };
+    return [path, normalized];
+  });
+  return Object.fromEntries(fields);
 }

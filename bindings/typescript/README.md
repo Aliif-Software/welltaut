@@ -4,7 +4,7 @@ The 0.0.1 preview exposes the WellTaut 0.3.0 API through a Blood engine compiled
 
 Use a separate engine per form or request. Call destroy when done.
 
-~~~js
+```js
 import { WtEngine } from '@welltaut/core';
 
 const engine = new WtEngine();
@@ -14,6 +14,6 @@ try {
 } finally {
   engine.destroy();
 }
-~~~
+```
 
 The standalone WebAssembly module is exported as @welltaut/core/welltaut.wasm. The snapshot format is V2. The versioned session ABI is independent of the snapshot format.

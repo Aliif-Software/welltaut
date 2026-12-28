@@ -8,7 +8,7 @@ const snapshot = session.execute({ export: null });
 if (snapshot.ok) {
   snapshot.state satisfies OrderedSnapshot;
   // @ts-expect-error A snapshot has no deletedPaths property.
-  snapshot.deletedPaths;
+  void snapshot.deletedPaths;
 } else {
   snapshot.code satisfies string;
 }
@@ -18,7 +18,7 @@ if (staged.ok) {
   staged.rows.presentation satisfies Row[];
   staged.rows.numeric satisfies Row[];
   // @ts-expect-error A row listing does not include the schema.
-  staged.schema;
+  void staged.schema;
 }
 
 const selection = choose ? ({ dependencies: 'x' } as const) : ({ lookup: 'x' } as const);
@@ -35,16 +35,16 @@ if (started.ok && started.ticket !== null) {
   });
   if (reply.ok && reply.accepted) reply.result satisfies ValidationResult;
   // @ts-expect-error Stale tickets have no result.
-  if (reply.ok && !reply.accepted) reply.result;
+  if (reply.ok && !reply.accepted) void reply.result;
 }
 
 const wrapped = session.execute({
   withFunctions: { command: { read: null }, functions: {}, answers: {} },
 });
-if (wrapped.ok && !('calls' in wrapped)) wrapped.values.x;
+if (wrapped.ok && !('calls' in wrapped)) void wrapped.values.x;
 
 // @ts-expect-error Only queries may run through the savepoint reader.
-const invalid: Command = { stage: { read: { batch: [] } } };
+void ({ stage: { read: { batch: [] } } } satisfies Command);
 // @ts-expect-error A row query needs the collection path.
 session.execute({ rows: null });
 // @ts-expect-error Async completion requires the original ticket.

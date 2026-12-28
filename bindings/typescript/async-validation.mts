@@ -92,7 +92,8 @@ export class AsyncValidationService {
       this.#advance(path);
       changed = true;
     }
-    for (const [path, job] of [...this.pendingValidations]) {
+    const pendingJobs = [...this.pendingValidations];
+    for (const [path, job] of pendingJobs) {
       if (pending[path] === job.ticket) continue;
       this.#advance(path);
       this.#abandon(path, job);
@@ -304,7 +305,8 @@ export class AsyncValidationService {
         }
       }
     } finally {
-      for (const [path, job] of [...this.pendingValidations]) this.#abandon(path, job);
+      const pendingJobs = [...this.pendingValidations];
+      for (const [path, job] of pendingJobs) this.#abandon(path, job);
       this.#validators.clear();
       this.#resolved.clear();
       this.#epochs.clear();

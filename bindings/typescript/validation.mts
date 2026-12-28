@@ -463,7 +463,8 @@ export class WtValidation {
     };
   }
   #emit<T>(listeners: Set<(arg: T) => void>, arg: T) {
-    for (const listener of [...listeners]) {
+    const currentListeners = [...listeners];
+    for (const listener of currentListeners) {
       try {
         listener(arg);
       } catch (error) {

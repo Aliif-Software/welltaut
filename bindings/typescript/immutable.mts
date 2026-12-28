@@ -25,7 +25,7 @@ export function cloneData<T>(value: T): T {
     const array = Array.isArray(item);
     if (!array && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null)
       return structuredClone(item);
-    const clone = array ? new Array(item.length) : {};
+    const clone = array ? [] : {};
     seen.set(item, clone);
     pending.push([item, clone]);
     return clone;
@@ -36,6 +36,8 @@ export function cloneData<T>(value: T): T {
     // Arrays carry indexed data only. Ignore host annotations such as toJSON
     // and retain any non-enumerable entries.
     if (Array.isArray(source)) {
+      // Preserve holes until validation, including a missing final element.
+      Reflect.set(target, 'length', source.length);
       for (let i = 0; i < source.length; i++) if (Object.hasOwn(source, i)) Reflect.set(target, i, copy(source[i]));
       continue;
     }

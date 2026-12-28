@@ -66,10 +66,19 @@ export function createRuntime(module: WebAssembly.Module): Runtime {
     throw new Error('Response size changed during retry');
   }
 
+  // Abandoned sessions should not pin their arena in a long-lived module.
+  // Hold only the numeric token. An explicit dispose always releases it now.
+  const cleanup =
+    typeof FinalizationRegistry === 'function'
+      ? new FinalizationRegistry<bigint>((handle) => {
+          wasm.wt_session_dispose_v1(handle);
+        })
+      : undefined;
+
   function createSession(): Session {
     const handle = wasm.wt_session_create_v1();
     if (!handle) throw new Error('Cannot allocate session');
-    return createTransportSession(
+    const session: Session = createTransportSession(
       (input) => {
         const n = scratch(input.length, (ptr) => {
           bytes(ptr, input.length).set(input);
@@ -82,9 +91,12 @@ export function createRuntime(module: WebAssembly.Module): Runtime {
         });
       },
       () => {
+        cleanup?.unregister(session);
         if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
       },
     );
+    cleanup?.register(session, handle, session);
+    return session;
   }
 
   return { calculate, createSession };
@@ -100,7 +112,8 @@ export function createTransportSession(exchange: (input: Uint8Array) => string, 
   let revision = 0;
   const observers = new Set<(revision: number | null) => void>();
   function notify(next: number | null) {
-    for (const observer of [...observers]) {
+    const currentObservers = [...observers];
+    for (const observer of currentObservers) {
       try {
         observer(next);
       } catch (error) {

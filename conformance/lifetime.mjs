@@ -3,6 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { createRuntime } from '../bindings/typescript/calculate.mts';
+import { createGraphClass } from '../bindings/typescript/standalone.mts';
+
 export async function checkLimits(runtime, example, nativeFile, directory) {
   const rules = { big: 'CONCAT(v,v,v,v,v,v,v)' };
   const value = 'w'.repeat(600_000);
@@ -39,7 +42,44 @@ export async function checkLimits(runtime, example, nativeFile, directory) {
   }
 }
 
+// Isolate the optional finalization hook from GC scheduling. Explicit
+// disposal must work in runtimes that have no FinalizationRegistry at all.
+function checkCleanup(module) {
+  const Registry = globalThis.FinalizationRegistry;
+  const tokens = new Set();
+  try {
+    globalThis.FinalizationRegistry = class {
+      register(session, handle, token) {
+        assert.equal(token, session);
+        assert.equal(typeof handle, 'bigint');
+        tokens.add(token);
+      }
+      unregister(token) {
+        assert.ok(tokens.delete(token));
+      }
+    };
+    const session = createRuntime(module).createSession();
+    assert.ok(tokens.has(session));
+    session.dispose();
+    session.dispose();
+    assert.equal(tokens.size, 0);
+    globalThis.FinalizationRegistry = undefined;
+    const Graph = createGraphClass(createRuntime(module));
+    const graph = new Graph();
+    graph.register('total', ['amount']);
+    const clone = graph.clone();
+    graph.dispose();
+    assert.deepEqual(clone.getDependencies('total'), ['amount']);
+    clone.dispose();
+    clone.dispose();
+    assert.throws(() => clone.hasPath('total'), /disposed/);
+  } finally {
+    globalThis.FinalizationRegistry = Registry;
+  }
+}
+
 export function checkHandles(module) {
+  checkCleanup(module);
   const wasm = new WebAssembly.Instance(module).exports;
   wasm.__wasm_call_ctors?.();
   const ptr = wasm.blood_alloc(1024, 16) >>> 0;

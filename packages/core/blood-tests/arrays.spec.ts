@@ -60,7 +60,9 @@ it('rejects getter, cyclic and sparse arrays on import without accessing user co
     const getter = Object.defineProperty([], 0, { get, enumerable: true });
     const cycle: EngineValue[] = [];
     cycle.push(cycle);
-    for (const a of [cycle, getter, new Array(10)]) {
+    const sparse: EngineValue[] = [];
+    sparse.length = 10;
+    for (const a of [cycle, getter, sparse]) {
       expect(() => engine.importState({ ...saved, values: { a } })).toThrow(
         expect.objectContaining({ code: ErrorCode.InvalidCommand }),
       );
@@ -83,6 +85,37 @@ it('separates null multiplicity from the exact term budget and uses shallow Stan
     });
     const { total, n, shallow } = engine.exportState().values;
     expect([total, n, shallow]).toEqual(['2', '1', 2]);
+  } finally {
+    engine.destroy();
+  }
+});
+
+it('transports only indexed array entries for direct edits, previews, defaults and row creation', () => {
+  const engine = new WtEngine();
+  const toJSON = vi.fn(() => ['replaced']);
+  const leaf = Object.assign([1, 2], { toJSON });
+  const payload = Object.assign([leaf, leaf], { toJSON });
+  const expected = [
+    [1, 2],
+    [1, 2],
+  ];
+  try {
+    engine.compile({
+      value: { value: [] },
+      initial: { value: payload },
+      items: { collection: { itemSchema: { data: { value: [] } } } },
+    });
+    const set = { type: CommandType.SetValue, path: 'value', payload } as const;
+    expect(engine.preview([set]).changes.value).toEqual(expected);
+    expect(engine.exportState().values.value).toEqual([]);
+    engine.dispatch(set);
+    engine.appendItem('items', { data: payload });
+    engine.dispatch({ type: CommandType.PatchMetadata, path: 'value', payload: { value: [leaf] } });
+    expect(engine.getSchema().value?.value).toEqual([[1, 2]]);
+    const state = engine.exportState();
+    expect(state.values.initial).toEqual(expected);
+    expect(state.values['items[0].data']).toEqual(expected);
+    expect(toJSON).not.toHaveBeenCalled();
   } finally {
     engine.destroy();
   }

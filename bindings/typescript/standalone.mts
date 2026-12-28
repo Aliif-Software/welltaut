@@ -18,7 +18,7 @@ function release({ owner, id }: Handle) {
 // with its parent while owning a separate native graph. Dispose is also
 // available to callers with a deterministic lifetime.
 export function createGraphClass(runtime: Host) {
-  const cleanup = new FinalizationRegistry<Handle>(release);
+  const cleanup = typeof FinalizationRegistry === 'function' ? new FinalizationRegistry<Handle>(release) : undefined;
   return class DependencyGraph {
     readonly #owner: Owner;
     readonly #id: number;
@@ -39,7 +39,7 @@ export function createGraphClass(runtime: Host) {
           throw error;
         }
       }
-      cleanup.register(this, { owner: this.#owner, id: this.#id }, this);
+      cleanup?.register(this, { owner: this.#owner, id: this.#id }, this);
     }
     #run(command: GraphCommand) {
       if (this.#disposed) throw new Error('Graph is disposed');
@@ -48,7 +48,7 @@ export function createGraphClass(runtime: Host) {
     dispose() {
       if (this.#disposed) return;
       this.#disposed = true;
-      cleanup.unregister(this);
+      cleanup?.unregister(this);
       release({ owner: this.#owner, id: this.#id });
     }
     register(path: string, paths: string[]) {

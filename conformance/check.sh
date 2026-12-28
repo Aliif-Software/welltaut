@@ -5,9 +5,20 @@ out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 sh scripts/blood-targets.sh "$out"
 packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \
-    --module nodenext --skipLibCheck --allowImportingTsExtensions bindings/typescript/*.mts conformance/protocol-types.mts
+    --module nodenext --noUnusedLocals --skipLibCheck --allowImportingTsExtensions bindings/typescript/*.mts conformance/protocol-types.mts
 packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \
     --module esnext --moduleResolution bundler --skipLibCheck --allowImportingTsExtensions bindings/typescript/public.ts
+(
+    cd packages/core
+    node_modules/.bin/tsc --ignoreConfig --strict --noEmit --types node --target es2022 \
+        --module esnext --moduleResolution bundler --skipLibCheck --allowImportingTsExtensions \
+        blood-tests/*.ts blood-benchmarks/*.ts
+)
+(
+    cd packages/json-schema
+    node_modules/.bin/tsc --ignoreConfig --strict --noEmit --types node --target es2022 \
+        --module esnext --moduleResolution bundler --skipLibCheck --allowImportingTsExtensions blood-benchmarks/*.ts
+)
 node --input-type=module -e "await import('./bindings/typescript/engine.mts')"
 node conformance/client-bundle.mjs
 dotnet build examples/blood/Invoice.csproj --artifacts-path "$out/dotnet" --disable-build-servers -m:1 -p:NuGetAudit=false -v:q

@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+set -- bindings/typescript conformance examples/blood packages/core/blood-benchmarks \
+    packages/core/blood-tests packages/json-schema/blood-benchmarks scripts/*blood*.mjs
+packages/core/node_modules/.bin/oxlint --deny-warnings --import-plugin --node-plugin "$@"
+node_modules/.bin/oxfmt --check "$@"
+node scripts/check-file-length.mjs

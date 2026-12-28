@@ -43,8 +43,8 @@ it('replaces the complete declaration set on recompile', () => {
   expect(Object.keys(engine.getSchema())).toHaveLength(2);
   engine.compile({ a: { value: 1 }, b: { value: 2 }, c: { value: 3 } });
   expect(Object.keys(engine.getSchema())).toEqual(['a', 'b', 'c']);
-  expect(engine.getBlackboard().has('x')).toBe(false);
-  expect(engine.getBlackboard().has('computed')).toBe(false);
+  expect(engine.getBlackboard().get('x')).toBeUndefined();
+  expect(engine.getBlackboard().get('computed')).toBeUndefined();
   engine.destroy();
 });
 

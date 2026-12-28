@@ -1,5 +1,5 @@
 import type { Command, FunctionCommand, ReadCommand, Session, SessionResult } from './calculate.mjs';
-import type { Action, ChangeSet } from './engine.mjs';
+import type { Action, ChangeSet } from './engine-options.mjs';
 import { WtProtocolError } from './errors.mts';
 import { immutable } from './immutable.mts';
 import type { RowMove, MoveDelta } from './lifecycle.mjs';

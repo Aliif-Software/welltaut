@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 import { build } from 'esbuild';
 
+import { checkEdge } from './worker-fixture.mjs';
+
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const packageUrl = new URL('../build/blood/core/', import.meta.url);
@@ -89,30 +91,7 @@ try {
     engine.destroy();
   }
   const { default: app } = await import(appUrl);
-  const request = (body) =>
-    app.fetch(
-      new Request('https://example.test/evaluate', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body,
-      }),
-    );
-  const invoice = JSON.stringify({
-    items: [
-      { description: 'Review', quantity: 10, unitPrice: '150' },
-      { description: 'Shipping', quantity: 5, unitPrice: '100' },
-    ],
-    inputs: { discountRate: '0.1' },
-    clock: Date.UTC(2026, 2, 15, 12),
-    idPrefix: 'invoice',
-  });
-  for (const reply of await Promise.all([request(invoice), request(invoice)])) {
-    assert.equal(reply.status, 200);
-    const { values, changeSet } = await reply.json();
-    assert.equal(values.total, '1944');
-    assert.equal(changeSet.transactionId, 'invoice-1');
-  }
-  assert.equal((await request('{')).status, 400);
+  await checkEdge(app);
   console.log('Static edge bundle calculated two independent invoices and rejected invalid JSON.');
 } finally {
   hooks.deregister();

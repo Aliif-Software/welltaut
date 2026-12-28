@@ -1,5 +1,5 @@
 import type { Explanation, Row, Schema } from './calculate.mjs';
-import type { Action, ChangeSet, ValueNode } from './engine.mjs';
+import type { Action, ChangeSet, ValueNode } from './engine-options.mjs';
 import { WtProtocolError } from './errors.mts';
 import { cloneData } from './immutable.mts';
 
@@ -61,7 +61,8 @@ export class Plugins {
     if (this.#entries.delete(plugin)) this.#deliver(() => plugin.onDestroy(), 'Plugin onDestroy error:');
   }
   compiled(schema: Schema, entries: Iterable<Plugin> = this.#entries) {
-    for (const plugin of [...entries])
+    const plugins = [...entries];
+    for (const plugin of plugins)
       if (this.#entries.has(plugin) && plugin.onCompile)
         this.#deliver(() => plugin.onCompile!(cloneData(schema), this.#view), 'Plugin onCompile error:');
   }
@@ -78,7 +79,8 @@ export class Plugins {
     }
   }
   committed(change: ChangeSet) {
-    for (const entry of [...this.#entries])
+    const plugins = [...this.#entries];
+    for (const entry of plugins)
       if (this.#entries.has(entry) && entry.afterTransaction)
         this.#deliver(() => entry.afterTransaction!(change, this.#view), 'Plugin afterTransaction error:');
   }

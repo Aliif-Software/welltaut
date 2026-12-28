@@ -12,6 +12,10 @@ const sources = [
   'apps/*/*/{src,tests,cypress}/**/*',
   'apps/shared/**/*',
   'scripts/**/*',
+  'bindings/typescript/*',
+  'conformance/**/*',
+  'examples/blood/*',
+  'packages/*/{blood-tests,blood-benchmarks}/**/*',
 ];
 const files = globSync(sources.map((source) => `${source}.${extensions}`));
 let overTarget = 0;

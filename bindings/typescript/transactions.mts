@@ -1,0 +1,432 @@
+import { assertAction, encodeAction, isWrite } from './commands.mts';
+import { plainRecord } from './delivery.mts';
+import type { EngineEvents } from './engine-events.mjs';
+import type { Action, ChangeSet, Limits, ValueNode } from './engine-options.mjs';
+import { fieldNode, previewView } from './engine-view.mts';
+import type { Engine } from './engine.mjs';
+import { WtProtocolError } from './errors.mts';
+import { cloneData } from './immutable.mts';
+import type { PreviewView } from './plugins.mjs';
+import type { Session, Snapshot, StructuredImport, Updates } from './protocol.mjs';
+import { request } from './request.mts';
+import { RowIndex, type RowListings } from './rows.mts';
+import { usesCalendar } from './schema-input.mts';
+import { snapshotData } from './snapshot.mts';
+import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
+
+export interface CommitOptions {
+  silent?: boolean;
+  frame?: Frame;
+  imported?: boolean;
+  actions?: readonly Action[];
+}
+
+interface TransactionContext {
+  events: EngineEvents;
+  limits: Limits;
+  rows: RowListings;
+  watchCalendar: () => void;
+  publish: (result: Updates, options?: CommitOptions) => ChangeSet;
+}
+
+/** Coordinate callback lifetimes, savepoints, plugin derivation and preview isolation. */
+export class Transactions {
+  readonly #owner: Engine;
+  readonly #events: EngineEvents;
+  readonly #limits: Limits;
+  readonly #rows: RowListings;
+  readonly #watchCalendar: () => void;
+  readonly #publish: TransactionContext['publish'];
+  positionBindings = false;
+  #staged: Session;
+  #frame?: Frame;
+  #projecting = false;
+  #projectingValidation = false;
+  #deriving = false;
+
+  constructor(owner: Engine, context: TransactionContext) {
+    this.#owner = owner;
+    this.#events = context.events;
+    this.#limits = context.limits;
+    this.#rows = context.rows;
+    this.#watchCalendar = context.watchCalendar;
+    this.#publish = context.publish;
+    this.#staged = stageReader(owner.session);
+  }
+
+  get frame() {
+    return this.#frame;
+  }
+
+  reopen() {
+    this.#staged = stageReader(this.#owner.session);
+  }
+  get readSession() {
+    return this.#frame ? this.#staged : this.#owner.session;
+  }
+  inPreview() {
+    return this.#projecting;
+  }
+  isProjectingValidation() {
+    return this.#projectingValidation;
+  }
+  beginValidationProjection() {
+    if (!this.#projecting || !this.#frame || this.#projectingValidation)
+      throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
+    this.#projectingValidation = true;
+    const paths = new Set<string>();
+    for (const command of this.#frame.commands) {
+      if ('type' in command && ['REMOVE_ITEM', 'APPEND_ITEM', 'MOVE_ITEM'].includes(command.type)) continue;
+      paths.add(command.path);
+      if ('type' in command && command.type === 'RESET' && command.payload?.scope === 'SUBTREE') {
+        for (const path of Object.keys(this.#owner.getSchema()))
+          if (path.startsWith(command.path + '.') || path.startsWith(command.path + '[')) paths.add(path);
+      }
+    }
+    return paths;
+  }
+  assertWritable() {
+    if (this.#projecting)
+      throw new WtProtocolError('WT_INVALID_COMMAND', '', 'A preview is read-only.', { reason: 'previewMutation' });
+  }
+  stageEffect(commit: () => void, discard?: () => void) {
+    this.assertWritable();
+    if (this.#frame) this.#frame.effects.push({ commit, discard });
+    else commit();
+  }
+  importDocument(input: StructuredImport, writtenPaths: string[]): ChangeSet {
+    this.assertWritable();
+    if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    if (!this.#frame && !this.#events.plugins.derives && !this.#events.trace)
+      return this.#publish({ ...request(this.#owner.session, { structuredImport: input }), writtenPaths });
+    return this.batch(() => {
+      const frame = this.#frame!;
+      frame.structured = true;
+      if (!this.#events.plugins.derives) {
+        request(this.#owner.session, { stage: { structuredImport: input } });
+        for (const path of writtenPaths) frame.written.push(path);
+        frame.rows.clear();
+        return;
+      }
+      request(this.#owner.session, { stage: { structuredBegin: input } });
+      for (;;) {
+        const { action } = request(this.#owner.session, { stage: { structuredNext: null } });
+        if (!action) break;
+        this.#apply(frame, { ...action, origin: 'SYSTEM' }, true);
+      }
+    });
+  }
+
+  importState(
+    state: Snapshot,
+    options: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean } = {},
+  ): ChangeSet {
+    this.assertWritable();
+    if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    state = snapshotData(state);
+    if (this.#frame || this.#events.plugins.derives || this.#events.trace) {
+      return this.batch((send) => {
+        if (this.#events.plugins.derives) {
+          const { removals } = request(this.#owner.session, { stage: { planImport: { state, options } } });
+          for (const [path, indices] of Object.entries(removals)) {
+            for (const index of indices) send({ type: 'REMOVE_ITEM', path, index, origin: 'SYSTEM' });
+          }
+        }
+        request(this.#owner.session, { stage: { import: { state, options } } });
+        this.#frame!.imported = true;
+        this.#frame!.rows.clear();
+        this.#frame!.rowIndex?.clear();
+        const schema = this.#owner.getSchema();
+        const input = (path: string) => {
+          const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
+          return field && !field.rule && !field.group && !field.collection;
+        };
+        for (const [path, payload] of Object.entries(state.values)) {
+          if (input(path)) send({ type: 'SET_VALUE', path, payload, origin: 'SYSTEM' });
+        }
+        const defaults = options.applyDefaults ?? state.version === 1;
+        for (const [path, field] of Object.entries(schema)) {
+          if (!input(path) || Object.hasOwn(state.values, path)) continue;
+          if (defaults && field.value !== undefined)
+            send({ type: 'SET_VALUE', path, payload: field.value, origin: 'SYSTEM' });
+          else if (this.#owner.getBlackboard().has(path)) send({ type: 'DELETE', path, origin: 'SYSTEM' });
+        }
+      });
+    }
+    return this.#publish(request(this.#owner.session, { import: { state, options } }), { imported: true });
+  }
+  #apply(frame: Frame, command: Action, alreadyApplied = false) {
+    if (frame !== this.#frame) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
+    frame.check();
+    try {
+      let pass = 0;
+      let commands = [command];
+      while (commands.length) {
+        const next: Action[] = [];
+        for (const action of commands) {
+          assertAction(action);
+          const isolated = cloneData(action);
+          this.#trackDate(isolated);
+          if ('type' in isolated && isolated.type === 'MOVE_ITEM' && this.#events.lifecycle.recordMoves) {
+            const { path, rowKey, toPosition } = isolated;
+            const { position: from } = request(this.readSession, { row: { path, rowKey } });
+            if (from !== undefined && from !== toPosition)
+              frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
+          }
+          if (alreadyApplied) alreadyApplied = false;
+          else request(this.#owner.session, { stage: { apply: encodeAction(isolated) } });
+          frame.rows.stage(isolated);
+          if ('type' in isolated && ['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type)) {
+            frame.rowIndex?.clear();
+            frame.schemaEdits++;
+          }
+          frame.commands.push(isolated);
+          if (this.#events.plugins.derives) {
+            const prior = this.#deriving;
+            this.#deriving = true;
+            try {
+              this.#events.plugins.derive(isolated, (derived) => {
+                if (++frame.derived > this.#limits.maxDerivedCommands)
+                  throw new WtProtocolError('WT_MAX_DERIVED_COMMANDS_EXCEEDED');
+                next.push(derived);
+              });
+            } finally {
+              this.#deriving = prior;
+            }
+          }
+        }
+        if (next.length && ++pass > this.#limits.maxDerivationPasses)
+          throw new WtProtocolError('MAX_DERIVATION_PASSES_EXCEEDED');
+        commands = next;
+      }
+    } catch (error) {
+      frame.failed ??= { error };
+      throw error;
+    }
+  }
+
+  #trackDate(command: Action) {
+    if ('type' in command && command.type === 'PATCH_METADATA' && usesCalendar({ [command.path]: command.payload }))
+      this.#watchCalendar();
+  }
+
+  dispatch(command: Action): ChangeSet {
+    this.assertWritable();
+    if (this.#events.emitting) {
+      this.#events.enqueue(command);
+      return emptyChange();
+    }
+    // Blood validates and reserves one append atomically. Without a plugin
+    // that can derive more edits, a nested copy of the whole form is redundant.
+    const frame = this.#frame;
+    if (
+      frame &&
+      !this.#deriving &&
+      !this.#events.plugins.derives &&
+      plainRecord(command) &&
+      'type' in command &&
+      command.type === 'APPEND_ITEM'
+    ) {
+      frame.check();
+      try {
+        this.#apply(frame, command);
+        return emptyChange();
+      } catch (error) {
+        frame.failed = undefined;
+        this.#events.rollback();
+        throw error;
+      }
+    }
+    // Other imperative dispatches have their own savepoint so a caught
+    // rejection does not poison the outer callback's dispatcher.
+    if (frame && !this.#deriving) return this.batch((send) => send(command));
+    return this.execute([command]);
+  }
+  execute(commands: readonly Action[]): ChangeSet {
+    this.assertWritable();
+    if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
+    if (!this.#owner.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED', '', 'Engine not compiled');
+    if (this.#events.emitting || this.#deriving) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    if (this.#frame) {
+      for (const command of commands) this.#apply(this.#frame, command);
+      return emptyChange();
+    }
+    const captureMoves =
+      this.#events.lifecycle.recordMoves && commands.some((cmd) => plainRecord(cmd) && cmd.type === 'MOVE_ITEM');
+    const singleMove = captureMoves && commands.length === 1 && !this.positionBindings;
+    if (this.#events.plugins.derives || this.#events.trace || (captureMoves && !singleMove))
+      return this.batch((send) => {
+        for (const command of commands) send(command);
+      });
+    const batch = commands.map(encodeAction);
+    for (const command of commands) this.#trackDate(command);
+    const move = batch[0];
+    let history: Frame | undefined;
+    if (singleMove && 'type' in move && move.type === 'MOVE_ITEM') {
+      const { path, rowKey, toPosition: to } = move;
+      const { position: from } = request(this.#owner.session, { row: { path, rowKey } });
+      if (from !== undefined && from !== to) {
+        history = new Frame();
+        history.moveDelta = { moves: [{ collectionPath: path, rowKey, from, to }], before: new Map() };
+      }
+    }
+    return this.#publish(request(this.#owner.session, { batch }), {
+      silent: commands.every((cmd) => cmd.silent),
+      frame: history,
+      actions: commands,
+    });
+  }
+
+  preview(commands: readonly Action[]): ChangeSet {
+    if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
+    this.#assertCanPreview();
+    if (this.#events.plugins.derives) return this.withPreview(commands, (_, change) => change);
+    return this.#events.change(request(this.#owner.session, { preview: commands.map(encodeAction) }), true);
+  }
+  #assertCanPreview() {
+    if (this.#projecting || this.#frame) throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
+    if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
+  }
+
+  #preparePreview(frame: Frame, commands: readonly Action[]): Updates {
+    if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
+    if (!this.#events.plugins.derives && !this.#events.trace && commands.every(isWrite)) {
+      const project = commands.map((command) => {
+        assertAction(command);
+        const copy = cloneData(command);
+        frame.commands.push(copy);
+        return copy;
+      });
+      const result = request(this.#owner.session, { stage: { project } });
+      this.#frame = frame;
+      return result;
+    }
+    this.#begin(frame);
+    for (const command of commands) this.#apply(frame, command);
+    return request(this.#owner.session, { stage: { seal: null } });
+  }
+
+  withPreview<T>(commands: readonly Action[], project: (view: PreviewView, change: ChangeSet) => SyncResult<T>): T {
+    this.#assertCanPreview();
+    const frame = this.#createFrame();
+    let active = true;
+    try {
+      this.#projecting = true;
+      const changes = this.#events.change(this.#preparePreview(frame, commands), true);
+      const view = previewView(
+        this.#owner,
+        () => {
+          if (!active) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
+        },
+        this.#staged,
+      );
+      const value = project(view, changes);
+      active = false;
+      assertSynchronous(value, 'asyncProjection');
+      return value;
+    } finally {
+      active = false;
+      this.#projectingValidation = false;
+      this.#projecting = false;
+      this.#discard(frame);
+    }
+  }
+
+  // Before a move is published, retain only the old values of affected
+  // inputs. Rules are evaluated against the restored positions on replay.
+  #recordMoves(frame: Frame, delta: Updates) {
+    if (
+      !frame.moves.length ||
+      !delta.orderChangedPaths?.length ||
+      delta.metadataChangedPaths?.length ||
+      delta.presenceChangedPaths?.length ||
+      delta.removedFields?.length ||
+      frame.commands.some(
+        (cmd) =>
+          'type' in cmd && (cmd.type === 'REMOVE_ITEM' || cmd.type === 'APPEND_ITEM' || cmd.type === 'PATCH_METADATA'),
+      )
+    )
+      return;
+    const paths = [...Object.keys(delta.values), ...(delta.deletedPaths ?? [])];
+    const before = new Map<string, ValueNode | undefined>();
+    if (paths.length) {
+      const schema = request(this.#owner.session, { schema: paths }).schema;
+      const fields = request(this.#owner.session, { read: paths });
+      for (const path of paths) if (!schema[path]?.rule) before.set(path, fieldNode(fields, path));
+    }
+    frame.moveDelta = { moves: frame.moves, before };
+  }
+
+  #createFrame() {
+    return new Frame(this.#frame?.rows ?? this.#rows, new RowIndex(() => this.#staged));
+  }
+  #begin(frame = this.#createFrame()) {
+    frame.derived = this.#frame?.derived ?? 0;
+    frame.schemaEdits = this.#frame?.schemaEdits ?? 0;
+    request(this.#owner.session, { stage: { begin: !!this.#events.trace } });
+    this.#frame = frame;
+    return frame;
+  }
+  #discard(frame: Frame, parent?: Frame) {
+    frame.active = false;
+    if (this.#frame !== frame) return;
+    this.#frame = parent;
+    if (parent) parent.derived = frame.derived;
+    request(this.#owner.session, { stage: { discard: null } });
+    for (const effect of frame.effects) if (effect.discard) this.#events.deliver(effect.discard);
+  }
+  batch<T>(callback: (send: (action: Action) => void) => SyncResult<T>): ChangeSet {
+    this.assertWritable();
+    if (this.#events.emitting || (this.#deriving && !this.#frame?.structured))
+      throw new WtProtocolError('REENTRANT_TRANSACTION');
+    const outer = this.#frame;
+    const frame = this.#begin();
+    let committed: Updates;
+    try {
+      const value = callback((command) => this.#apply(frame, command));
+      frame.active = false;
+      if (this.#frame !== frame) return emptyChange();
+      if (frame.failed) throw frame.failed.error;
+      assertSynchronous(value, 'asyncBatch');
+      if (outer) {
+        request(this.#owner.session, { stage: { commit: null } });
+        this.#frame = outer;
+        outer.merge(frame);
+        return emptyChange();
+      }
+      const prepared = request(this.#owner.session, { stage: { seal: null } });
+      this.#recordMoves(frame, prepared);
+      const result = request(this.#owner.session, { stage: { commit: null } });
+      this.#frame = undefined;
+      committed = {
+        ...result,
+        ...(frame.written.length && { writtenPaths: frame.written }),
+        evaluatedPaths: prepared.evaluatedPaths,
+        traceVisibilityErrors: prepared.traceVisibilityErrors,
+        skippedNoOpCount: prepared.skippedNoOpCount,
+      };
+    } catch (error) {
+      const rollback = () => {
+        this.#discard(frame, outer);
+        this.#events.rollback();
+      };
+      if (outer) rollback();
+      else this.#events.emit(() => this.#events.lifecycle.prepare(undefined, false, false, rollback));
+      throw frame.failed?.error ?? error;
+    }
+    return this.#publish(committed, {
+      silent: !frame.structured && !frame.imported && frame.commands.every((command) => command.silent),
+      frame,
+      imported: frame.imported,
+    });
+  }
+
+  close() {
+    const frame = this.#frame;
+    this.#frame = undefined;
+    if (frame) {
+      frame.active = false;
+      for (const effect of frame.effects) if (effect.discard) this.#events.deliver(effect.discard);
+    }
+  }
+}

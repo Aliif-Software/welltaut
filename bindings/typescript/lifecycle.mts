@@ -9,7 +9,7 @@ import type {
   Schema,
   Snapshot,
 } from './calculate.mjs';
-import type { Action, ChangeSet, EngineOptions, ValueNode } from './engine.mjs';
+import type { Action, ChangeSet, EngineOptions, ValueNode } from './engine-options.mjs';
 import type { FieldDraftChange } from './validation.mjs';
 
 export const internalHost = Symbol.for('welltaut.internalHost.v1');
@@ -127,7 +127,8 @@ export class Lifecycle {
   }
 
   notify(run: (observer: LifecycleObserver) => void) {
-    for (const observer of [...this.#observers]) this.#deliver(() => run(observer));
+    const currentObservers = [...this.#observers];
+    for (const observer of currentObservers) this.#deliver(() => run(observer));
   }
 
   prepare(change: ChangeSet | undefined, schema: boolean, compiled: boolean, fn: () => void, paths?: string[] | 'all') {

@@ -1,4 +1,4 @@
-import type { Action } from './engine.mjs';
+import type { Action } from './engine-options.mjs';
 import { WtProtocolError } from './errors.mts';
 import { cloneData } from './immutable.mts';
 
