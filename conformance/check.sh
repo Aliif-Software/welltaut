@@ -3,15 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
-(
-    cd core
-    blood check
-    blood lint
-    blood test
-    blood build welltaut --emit cdylib --emit-header "$out/welltaut.h" -o "$out/welltaut.native"
-    if [ -n "${WASM_CC:-}" ]; then export BLOOD_CC="$WASM_CC"; fi
-    blood build welltaut --target wasm32-unknown --emit cdylib -o "$out/welltaut.wasm"
-)
+sh scripts/blood-targets.sh "$out"
 packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \
     --module nodenext --skipLibCheck --allowImportingTsExtensions bindings/typescript/*.mts conformance/protocol-types.mts
 packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \

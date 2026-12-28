@@ -3,6 +3,7 @@ import { DispatchQueue, plainRecord } from './delivery.mts';
 import { createExpressionTools, invokeLazy, utcDay } from './expressions.mts';
 import { Lifecycle, internalHost, type LifecycleQueries, type PublisherFactory } from './lifecycle.mts';
 import { Plugins, type Plugin, type PluginInput, type PreviewView } from './plugins.mts';
+import { request, structuredContext, importDocument } from './request.mts';
 import { RowIndex, RowListings } from './rows.mts';
 import { checkSchemaDepth, usesCalendar } from './schema-input.mts';
 import { snapshotData } from './snapshot.mts';
@@ -22,7 +23,6 @@ import { cloneData, immutable } from './immutable.mts';
 export { WtProtocolError } from './errors.mts';
 import type {
   Calculation,
-  Command,
   Diagnostic,
   DecimalOptions,
   Fields,
@@ -33,7 +33,6 @@ import type {
   Runtime,
   Schema,
   Session,
-  SessionResult,
   Snapshot,
   StructuredImport,
   Updates,
@@ -73,8 +72,6 @@ export type CompileExtensions = NonNullable<Calculation['options']> & {
   plugins?: readonly PluginInput[];
 };
 
-export const structuredContext = Symbol('structuredContext');
-export const importDocument = Symbol('importDocument');
 export const compileExtensions = Symbol.for('welltaut.adapter.compile.v1');
 const attachPlugins = Symbol.for('welltaut.adapter.attachPlugins.v1');
 const restoreOwned = Symbol.for('welltaut.adapter.restore.v1');
@@ -115,30 +112,6 @@ export interface ChangeSet {
 }
 
 export type ValueNode = { kind: 'value'; value: Input; decimal?: true } | { kind: 'error'; error: Diagnostic };
-
-export function request<C extends Command>(session: Session, command: C): Extract<SessionResult<C>, { ok: true }> {
-  const result = session.execute(command);
-  if (!result.ok) {
-    if (result.details) throw new WtProtocolError(result.code, '', result.message ?? result.code, result.details);
-    if (result.message) {
-      const { code, path, reason, message } = result;
-      const operation =
-        reason?.startsWith('position') && !('compile' in command) ? { operation: 'PATCH_METADATA' } : {};
-      throw new WtProtocolError(code, '', message, { path, reason, ...operation });
-    }
-    let message = result.code;
-    if (result.code === 'WT_ENGINE_NOT_COMPILED') message = 'Engine not compiled';
-    else if (result.code === 'COMPILE_INVALID_METADATA' && ('batch' in command || 'preview' in command))
-      message = 'Invalid PATCH_METADATA';
-    throw new WtProtocolError(
-      result.code,
-      result.path,
-      message,
-      result.reason ? { reason: result.reason, path: result.path } : undefined,
-    );
-  }
-  return result as Extract<SessionResult<C>, { ok: true }>;
-}
 
 function node(fields: Fields, path: string): ValueNode | undefined {
   if (Object.hasOwn(fields.values, path))
@@ -1013,7 +986,14 @@ export class Engine {
     // Blood validates and reserves one append atomically. Without a plugin
     // that can derive more edits, a nested copy of the whole form is redundant.
     const frame = this.#frame;
-    if (frame && !this.#deriving && !this.#plugins.derives && plainRecord(command) && 'type' in command && command.type === 'APPEND_ITEM') {
+    if (
+      frame &&
+      !this.#deriving &&
+      !this.#plugins.derives &&
+      plainRecord(command) &&
+      'type' in command &&
+      command.type === 'APPEND_ITEM'
+    ) {
       frame.check();
       try {
         this.#apply(frame, command);

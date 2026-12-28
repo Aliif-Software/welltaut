@@ -1,9 +1,10 @@
 import type { ValidationContext } from './calculate.mjs';
 import type { Input, ValidationQuery, ValidationResult, ValidationStatus } from './calculate.mjs';
-import { Engine, request, type Commit, compileExtensions, type CompileExtensions } from './engine.mts';
+import { Engine, type Commit, compileExtensions, type CompileExtensions } from './engine.mts';
 import { WtProtocolError } from './errors.mts';
 import { immutable, sameData } from './immutable.mts';
 import { internalHost } from './lifecycle.mts';
+import { request } from './request.mts';
 import { ValidationDelivery } from './validation-delivery.mts';
 import { checkQuery, selectedFields } from './validation-query.mts';
 import { ValidationRules } from './validation-rules.mts';

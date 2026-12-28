@@ -1,6 +1,7 @@
 import type { Updates, ValidationResult } from './calculate.mjs';
-import { type Engine, request } from './engine.mts';
+import { type Engine } from './engine.mts';
 import { immutable, sameData } from './immutable.mts';
+import { request } from './request.mts';
 import type { Validators } from './validators.mts';
 
 /**

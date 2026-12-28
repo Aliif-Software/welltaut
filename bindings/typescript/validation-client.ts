@@ -4,15 +4,9 @@ import {
   projectValidation,
 } from '../../packages/core/src/validation/validation-preview';
 import type { ValidationQuery, ValidationContext, ValidationStatus, ValidationResult } from './calculate.mts';
-import {
-  request,
-  structuredContext,
-  WtProtocolError,
-  type Action,
-  type ChangeSet,
-  type PreviewView,
-} from './engine.mts';
+import { WtProtocolError, type Action, type ChangeSet, type PreviewView } from './engine.mts';
 import { cloneData, immutable, sameData } from './immutable.mts';
+import { request, structuredContext } from './request.mts';
 import type { SyncResult } from './stage.mts';
 import { checkQuery, selectedFields } from './validation-query.mts';
 import { WtValidation as LiveValidation } from './validation.mts';

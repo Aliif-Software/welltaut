@@ -35,9 +35,21 @@ const budgets = [
   ],
 ];
 
-export function verifyConsumerBundles(consumerDir) {
+// A Blood consumer pays the embedded module cost once. Pure host helpers
+// keep the same budgets and must never pull the module into their bundles.
+const embeddedModuleKiB = 544;
+function loadsModule(pkg, names) {
+  if (pkg === '@welltaut/json-schema') return true;
+  if (pkg === '@welltaut/react') return names !== 'WtField';
+  if (pkg === '@welltaut/angular/runtime') return names.startsWith('WtEngineService');
+  return /^(?:WtEngine|lintSchema|checkPattern|testPattern)\b/.test(names);
+}
+
+export function verifyConsumerBundles(consumerDir, { blood = false } = {}) {
   const failures = [];
-  for (const [pkg, names, limit] of budgets) {
+  for (const [pkg, names, jsLimit] of budgets) {
+    const wasm = blood && loadsModule(pkg, names);
+    const limit = jsLimit + (wasm ? embeddedModuleKiB : 0);
     const result = buildSync({
       absWorkingDir: consumerDir,
       stdin: { contents: `export { ${names} } from '${pkg}';`, resolveDir: consumerDir },
@@ -60,6 +72,9 @@ export function verifyConsumerBundles(consumerDir) {
         'zone.js',
       ],
     });
+    if (blood && result.outputFiles[0].text.includes('AGFzbQEAAAA') !== wasm) {
+      failures.push(pkg + ' (' + names + ') unexpected WASM inclusion or omission');
+    }
     const bytes = gzipSync(result.outputFiles[0].contents, { level: 9 }).length;
     const measurement = `${pkg} (${names}) ${(bytes / 1024).toFixed(2)} KiB gzip, limit ${limit} KiB`;
     console.log(`[consumer-bundles] ${measurement}`);

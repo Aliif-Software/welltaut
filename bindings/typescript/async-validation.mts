@@ -1,7 +1,8 @@
 import type { AsyncRequest, Input, Session, ValidationResult } from './calculate.mjs';
-import { request, type ChangeSet } from './engine.mts';
+import { type ChangeSet } from './engine.mts';
 import { cloneData, immutable, sameData } from './immutable.mts';
 import { internalHost } from './lifecycle.mts';
+import { request } from './request.mts';
 import type { WtValidation } from './validation.mjs';
 
 export interface AsyncValidationRequest {

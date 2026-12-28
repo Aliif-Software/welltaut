@@ -78,7 +78,7 @@ function packAndLint(tempDir, env) {
   return tarballs;
 }
 
-function checkIsolatedConsumerInstall(packed) {
+function checkIsolatedConsumerInstall(packed, options) {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), consumerTempPrefix));
   const cleanEnv = { ...process.env };
   delete cleanEnv.NODE_PATH;
@@ -155,7 +155,7 @@ function checkIsolatedConsumerInstall(packed) {
     }
 
     // Force declaration emit in each resolution mode so leaked private types fail the build.
-    verifyConsumerBundles(tempDir);
+    verifyConsumerBundles(tempDir, options);
 
     const tscBin = path.join(tempDir, 'node_modules', 'typescript', 'bin', 'tsc');
     for (const [resolution, module, extensions] of [
@@ -277,10 +277,10 @@ function checkPackageTargets(pkgDir) {
 }
 
 async function main() {
-  if (process.argv[2] === '--consumer') {
+  if (process.argv[2] === '--consumer' || process.argv[2] === '--blood-consumer') {
     const packed = process.argv.slice(3).map((file) => path.resolve(file));
     if (packed.length !== packageDirs.length) throw new Error('Expected all five package tarballs');
-    checkIsolatedConsumerInstall(packed);
+    checkIsolatedConsumerInstall(packed, { blood: process.argv[2] === '--blood-consumer' });
     process.stdout.write(`[verify-pack] Node ${process.version} isolated ESM and CJS consumer checks passed.\n`);
     return;
   }

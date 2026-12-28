@@ -1,5 +1,5 @@
-import { request } from './engine.mts';
 import type { GraphCommand, Runtime, Session } from './protocol.mjs';
+import { request } from './request.mts';
 
 type Host = Pick<Runtime, 'createSession'>;
 type Owner = { session: Session; references: number };

@@ -12,10 +12,11 @@ import {
 import { StructuredShape, type Shape } from '../../packages/core/src/core/structured-shape';
 import { isDecimalInput } from '../../packages/core/src/precision/decimal-input';
 import { parseNormalizedDecimal } from '../../packages/core/src/precision/decimal-lexeme';
-import { type Engine, type ValueNode, importDocument, structuredContext, request } from './engine.mts';
+import { type Engine, type ValueNode } from './engine.mts';
 import { WtProtocolError } from './errors.mts';
 import { cloneData, immutable } from './immutable.mts';
 import type { StructuredData, StructuredValue } from './protocol.mts';
+import { request, importDocument, structuredContext } from './request.mts';
 
 // A caller-provided blackboard can hold references which cannot cross a
 // JSON transport. Blood supplies the visited shape and concrete leaf paths.

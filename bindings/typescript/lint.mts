@@ -1,7 +1,7 @@
 import type { Calculation, Runtime, Schema, SchemaLintResult } from './calculate.mts';
-import { request } from './engine.mts';
 import { WtProtocolError } from './errors.mts';
 import { builtinIdentity } from './functions.mts';
+import { request } from './request.mts';
 import { checkSchemaDepth } from './schema-input.mts';
 
 interface RegistryView {

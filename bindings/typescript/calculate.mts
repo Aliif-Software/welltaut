@@ -3,16 +3,7 @@ import type { Calculation, Command, FunctionCommand, Result, Runtime, Session, S
 
 export type * from './protocol.mjs';
 
-interface EngineExports extends WebAssembly.Exports {
-  memory: WebAssembly.Memory;
-  blood_alloc(size: number, alignment: number): number;
-  blood_free(ptr: number, size: number): void;
-  wt_calculate_v1(input: number, length: number, output: number, capacity: number): number;
-  wt_session_create_v1(): bigint;
-  wt_session_submit_v1(handle: bigint, input: number, length: number): number;
-  wt_session_take_v1(handle: bigint, output: number, capacity: number): number;
-  wt_session_dispose_v1(handle: bigint): number;
-}
+type EngineExports = typeof import('./wasm-exports.mjs') & WebAssembly.Exports;
 
 const maxRequest = 1_048_576;
 export const maxSessionBytes = 128 * 1024 * 1024;
