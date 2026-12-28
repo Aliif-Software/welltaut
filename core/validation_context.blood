@@ -54,7 +54,7 @@ priv fn validation_context(request: std.json.Value) -> ValidationContext fails {
 
 priv fn supplied_check(context: ValidationContext, path: str, source: str) -> Option<std.json.Value> {
     let .Some(results) = context.validators.get_view(path) else { return .None }
-    let .Some(reply) = results.get_view(source.trim()) else { return .None }
+    let .Some(reply) = results.get_view(trim_space(source)) else { return .None }
     .Some(reply.to_owned())
 }
 

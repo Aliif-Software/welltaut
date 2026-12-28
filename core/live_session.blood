@@ -30,7 +30,8 @@ priv fn live_status(live: LiveSession) -> str {
     live_metadata(live.revision, live.past.len(), live.future.len())
 }
 
-priv fn check_reply(limit: u64, move reply: str) -> str fails { SessionIssue } {
+priv fn check_reply(limit: u64, move encoded: str) -> str fails { SessionIssue } {
+    let reply = restore_units(move encoded, UnitOutput.Json)
     if reply.len() > limit { fail SessionIssue { code: "WT_RESPONSE_TOO_LARGE", path: "" } }
     reply
 }

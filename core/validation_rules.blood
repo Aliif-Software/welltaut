@@ -21,7 +21,7 @@ pub struct ValidationResult {
 }
 
 priv fn builtin_check(source: str) -> Option<CompiledCheck> {
-    match source.trim() {
+    match trim_space(source) {
         "required" => .Some(.Required),
         "requiredTrue" => .Some(.RequiredTrue),
         "email" => .Some(.Email),

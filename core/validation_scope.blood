@@ -42,7 +42,7 @@ priv fn select_scope(s: Session, mut selection: Selection, raw: std.json.Value) 
     let exists = field || collection || object
     if kind == "row" {
         let key = scope_text(raw, "rowKey")?
-        if keys.len() != 3 || key.trim().is_empty() || exists && !collection { fail bad_request(path) }
+        if keys.len() != 3 || trim_space(key).is_empty() || exists && !collection { fail bad_request(path) }
         if slot_for_key(s.layout.rows, path, key) is .Some(index) {
             walk_scope(s, mut selection, "${path}[$index]")
         } else if selection.missing_rows.insert("${path.len()}:${path}$key") {

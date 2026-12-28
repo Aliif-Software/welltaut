@@ -18,6 +18,12 @@ Call `wt_calculate_v1(input, inputLength, output, capacity)`. A positive result 
 
 For the example, `values.total` is `"39.98"`. Check `ok` before reading fields. Command rejection returns `ok: false` with a code and path. A successful reply may still contain individual field errors. `decimals` identifies computed decimal values, which are serialized as canonical strings.
 
+## Text
+
+Use UTF-8 for JSON. The engine counts UTF-16 units for `LEN`, parser offsets and pattern matching. It preserves isolated surrogate units when supplied as JSON escapes such as `\ud800`. A host whose own decoder rejects isolated units should restrict strings to valid Unicode scalars.
+
+`UPPER` and `LOWER` use locale-independent Unicode 17.0 mappings, including multi-character expansions and contextual final sigma. `TRIM` and expression parsing use ECMAScript whitespace. This pins results across runtimes with different Unicode versions. Check or regenerate `core/unicode_data.blood` with `node scripts/generate-blood-unicode.mjs --check` or `node scripts/generate-blood-unicode.mjs` on Node 24.22.1.
+
 ## Keep a session
 
 Allocate a separate handle for each independent document. Serialize operations per handle, including host callback rounds. One command object contains exactly one operation. The following lines are four separate requests.

@@ -7,17 +7,21 @@ priv struct Shape {
     unregistered_rows: Map<str, Vec<str>> = Map.new()
 }
 
-// At the first differing scalar, supplementary characters sort between
-// U+D7FF and U+E000 when comparing UTF-16 code units.
+// Compare common ASCII prefixes directly. Across a surrogate boundary the
+// same leading UTF-16 unit may belong to two different Unicode scalars.
 priv fn compare_names(a: str, b: str) -> std.Ordering {
     let i: u64 = 0
     while i < a.len() && i < b.len() && a.byte(i) == b.byte(i) { i += 1 }
     if i == a.len() || i == b.len() { return a.len().cmp(b.len()) }
-    let x = a.byte(i)
-    let y = b.byte(i)
-    let rank_a = if x == 238 || x == 239 { x.to_u64() + 16 } else { x.to_u64() }
-    let rank_b = if y == 238 || y == 239 { y.to_u64() + 16 } else { y.to_u64() }
-    rank_a.cmp(rank_b)
+    if a.byte(i) < 128 || b.byte(i) < 128 { return a.byte(i).cmp(b.byte(i)) }
+    let left = UnitCursor { at: a.floor_char_boundary(i) }
+    let right = UnitCursor { at: b.floor_char_boundary(i) }
+    loop {
+        let x = next_unit(mut left, a)
+        let y = next_unit(mut right, b)
+        if x == UNIT_END || y == UNIT_END { return y.cmp(x) }
+        if x != y { return x.cmp(y) }
+    }
 }
 
 priv fn index_shape(layout: Layout) -> Shape {

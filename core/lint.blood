@@ -45,7 +45,7 @@ priv fn lint_warning(mut report: LintReport, path: str, code: str, message: str)
 
 priv fn lint_expression(mut report: LintReport, layout: Layout, symbols: Symbols, move site: LintSite, source: str) {
     let path = site.path
-    if source.trim().is_empty() {
+    if trim_space(source).is_empty() {
         lint_error(mut report, path, site.empty, "${site.label} at \"$path\" is empty")
         return
     }

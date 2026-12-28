@@ -62,17 +62,6 @@ priv fn document_limit(operation: str, at: Location, actual: u64, limit: u64, un
     fail structured_issue(operation, at, "resource", code, extra.finish())
 }
 
-priv fn document_units(text: str) -> u64 {
-    let units: u64 = 0
-    let i: u64 = 0
-    while i < text.len() {
-        let size = std.text.scalar_len(text.byte(i))
-        units += if size == 4 { 2 } else { 1 }
-        i += size
-    }
-    units
-}
-
 priv fn charge_text(mut budget: JsonBudget, at: Location, units: u64) fails { SessionIssue } {
     budget.units += units
     document_limit(budget.operation, at, budget.units, 16777216, "UTF-16 units", "WT_INVALID_COMMAND")?
@@ -84,13 +73,13 @@ priv fn check_capacity(budget: JsonBudget, at: Location, children: u64) fails { 
 
 priv fn document_path(operation: str, at: Location) fails { SessionIssue } {
     if at.path.len() > 4096 {
-        document_limit(operation, at, document_units(at.path), 4096, "path UTF-16 units", "WT_INVALID_COMMAND")?
+        document_limit(operation, at, utf16_length(at.path), 4096, "path UTF-16 units", "WT_INVALID_COMMAND")?
     }
 }
 
 priv fn valid_record_key(name: str) -> bool {
     name != "constructor" && name != "prototype" && name != "__proto__" &&
-        !name.trim().is_empty() && !name.contains(".") && !name.contains("[") && !name.contains("]")
+        !trim_space(name).is_empty() && !name.contains(".") && !name.contains("[") && !name.contains("]")
 }
 
 priv fn enter_document(mut budget: JsonBudget, at: Location, key: Option<str>) fails { SessionIssue } {
@@ -98,7 +87,7 @@ priv fn enter_document(mut budget: JsonBudget, at: Location, key: Option<str>) f
     check_capacity(budget, at, 1)?
     budget.nodes += 1
     if key is .Some(name) {
-        let units = document_units(name)
+        let units = utf16_length(name)
         document_limit(budget.operation, at, units, 256, "key UTF-16 units", "WT_INVALID_COMMAND")?
         if !valid_record_key(name) { fail document_error(budget.operation, at, "key") }
         charge_text(mut budget, at, units)?
@@ -110,7 +99,7 @@ priv fn enter_document(mut budget: JsonBudget, at: Location, key: Option<str>) f
 // boundaries. Charge every occurrence, even when a default is reused.
 priv fn check_leaf(mut budget: JsonBudget, at: Location, value: std.json.Value) fails { SessionIssue } {
     match value {
-        .Str { value: text } => charge_text(mut budget, at, document_units(text))?,
+        .Str { value: text } => charge_text(mut budget, at, utf16_length(text))?,
         .Number { .. } => {
             let .Some(n) = value.as_f64() else { fail document_error(budget.operation, at, "number") }
             if n > 9007199254740991.0 || n < -9007199254740991.0 {

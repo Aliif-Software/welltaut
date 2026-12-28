@@ -28,7 +28,7 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
         if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
         if args[0] is Value.Text { value } {
             let Value.Text { value: needle } = args[1] else { fail mismatch() }
-            return Value.Boolean { value: value.contains(needle) }
+            return Value.Boolean { value: includes_text(value, needle) }
         }
         if args[0] is Value.Packed { table } {
             return Value.Boolean { value: contains_table_value(table, args[1]) }
@@ -45,16 +45,14 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
             let Value.Text { value } = arg else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "CONCAT expected strings, got ${value_type(arg)}" } }
             text.push(value)
         }
-        return Value.Text { value: move text }
+        return Value.Text { value: restore_units(move text, UnitOutput.Text) }
     }
     if args.len() != 1 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
     if name == "IS_NULL" { return Value.Boolean { value: args[0] is Value.Null } }
     if name == "LEN" {
         if is_array(args[0]) { return numeric(array_length(args[0])?.to_f64())? }
         let Value.Text { value } = args[0] else { fail mismatch() }
-        let units: u64 = 0
-        for ch in value.chars() { units += if ch > 65535 { 2 } else { 1 } }
-        return numeric(units.to_f64())?
+        return numeric(utf16_length(value).to_f64())?
     }
     if name == "TEXT" {
         let text = match args[0] {
@@ -71,11 +69,7 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
     }
     if name == "TRIM" || name == "UPPER" || name == "LOWER" {
         let Value.Text { value } = args[0] else { fail mismatch() }
-        let result = match name {
-            "UPPER" => std.text.upper(value),
-            "LOWER" => std.text.lower(value),
-            _ => value.trim(),
-        }
+        let result = if name == "TRIM" { trim_space(value) } else { change_case(value, name == "UPPER") }
         return Value.Text { value: move result }
     }
     if args[0] is Value.Null { fail mismatch() }

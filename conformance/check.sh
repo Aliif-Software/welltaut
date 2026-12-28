@@ -24,6 +24,11 @@ pnpm --filter @welltaut/core run build:types
 )
 node --input-type=module -e "await import('./bindings/typescript/engine.mts')"
 node conformance/client-bundle.mjs
+# Other Node versions may assign different case properties to new letters.
+if [ "$(node -p 'process.versions.unicode')" = '17.0' ]; then
+    node scripts/generate-blood-unicode.mjs --check
+    node conformance/unicode.mjs "$out/welltaut.wasm"
+fi
 dotnet build examples/blood/Invoice.csproj --artifacts-path "$out/dotnet" --disable-build-servers -m:1 -p:NuGetAudit=false -v:q
 node conformance/hosts.mjs "$out/welltaut.wasm" "$out/welltaut.native" "$out/dotnet/bin/Invoice/debug/Invoice.dll"
 

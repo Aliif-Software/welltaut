@@ -19,10 +19,8 @@ priv fn skip_space(mut p: Parser) {
         if c == ' ' || (c >= 9 && c <= 13) {
             p.pos += 1
         } else if c >= 128 {
-            let end = p.pos + 1
-            while !p.source.is_char_boundary(end) { end += 1 }
-            if !p.source[p.pos..end].trim().is_empty() { break }
-            p.pos = end
+            if !js_space(std.text.scalar_at(p.source, p.pos)) { break }
+            p.pos += std.text.scalar_len(c)
         } else { break }
     }
 }

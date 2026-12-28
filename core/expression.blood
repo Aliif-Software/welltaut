@@ -59,7 +59,7 @@ pub fn ParserOptions.new() -> ParserOptions {
 }
 
 pub fn parse_with_options(source: str, move options: ParserOptions) -> Expression fails { ParseIssue } {
-    let p = Parser { source: source.trim(), pos: 0, nodes: [], options: move options }
+    let p = Parser { source: trim_space(source), pos: 0, nodes: [], options: move options }
     if p.options.max_depth == 0 {
         fail ParseIssue { offset: 0, code: "COMPILE_INVALID_METADATA", message: "Invalid parser maxDepth" }
     }
@@ -72,11 +72,7 @@ pub fn parse_with_options(source: str, move options: ParserOptions) -> Expressio
 
 // The TypeScript API reports UTF-16 offsets, while the lexer advances in bytes.
 priv fn position(p: Parser) -> u64 {
-    let offset: u64 = 0
-    for ch in p.source[..p.pos].chars() {
-        offset += if ch > 65535 { 2 } else { 1 }
-    }
-    offset
+    utf16_length(p.source[..p.pos])
 }
 
 priv fn issue(p: Parser, message: str) -> ParseIssue {

@@ -11,17 +11,12 @@ priv fn pattern_error(reason: str, offset: u64) -> PatternIssue {
 
 priv fn utf16_units(text: str, limit: u64, reason: str) -> Vec<u32> fails { PatternIssue } {
     let units = Vec.new<u32>()
-    let i: u64 = 0
-    while i < text.len() {
-        let cp = std.text.scalar_at(text, i)
-        i += std.text.scalar_len(text.byte(i))
-        if cp <= 65535 { units.push(cp) }
-        else {
-            let code = cp - 65536
-            units.push(55296 + code / 1024)
-            units.push(56320 + code % 1024)
-        }
-        if units.len() > limit { fail pattern_error(reason, if reason == "input" { 0 } else { limit }) }
+    let cursor = UnitCursor {}
+    loop {
+        let unit = next_unit(mut cursor, text)
+        if unit == UNIT_END { break }
+        if units.len() == limit { fail pattern_error(reason, if reason == "input" { 0 } else { limit }) }
+        units.push(unit)
     }
     units
 }

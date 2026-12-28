@@ -55,7 +55,7 @@ priv fn imported_rows(state: Snapshot, layout: Layout) -> ImportedRows fails { S
         let slots = Map.new<u64, str>()
         let last: u64 = 0
         for row in rows {
-            if row.key.trim().is_empty() || !keys.insert(row.key.clone()) || slots.contains(row.index) {
+            if trim_space(row.key).is_empty() || !keys.insert(row.key.clone()) || slots.contains(row.index) {
                 fail bad_request(root)
             }
             if ordered && !slots.is_empty() && row.index <= last { fail bad_request(root) }

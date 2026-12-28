@@ -28,7 +28,7 @@ pub fn parse_path(path: str, template: bool) -> Option<Vec<Segment>> {
             pos += 1
         }
         let name = path[start..pos].clone()
-        if name.trim().is_empty() { return .None }
+        if trim_space(name).is_empty() { return .None }
         segments.push(Segment.Field { name: move name })
         let subscripts: u64 = 0
         let wildcard = false

@@ -73,7 +73,7 @@ priv fn validate_request(live: LiveSession, request: std.json.Value) -> str fail
 }
 
 priv fn issue_kind(rule: str) -> str {
-    let name = rule.trim()
+    let name = trim_space(rule)
     if name == "required" || name == "requiredTrue" { return "incomplete" }
     if rule == "unavailable" { return "unavailable" }
     "invalid"
