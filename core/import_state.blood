@@ -1,0 +1,117 @@
+namespace welltaut
+
+priv fn validate_diagnostic(v: std.json.Value, path: str) fails { SessionIssue } {
+    let .Object { keys, values } = v else { fail bad_request(path) }
+    if v.get_view("code").is_none() || v.get_view("message").is_none() { fail bad_request(path) }
+    for i in 0..keys.len() {
+        let field = keys.get(i)
+        let value = values.get(i)
+        match field {
+            "code" | "message" | "path" | "dependencyPath" | "rowKey" => {
+                if !value.is_str() { fail bad_request(path) }
+            },
+            "phase" => {
+                let .Some(phase) = value.as_str() else { fail bad_request(path) }
+                if phase != "compile" && phase != "evaluate" && phase != "derive" && phase != "visibility" { fail bad_request(path) }
+            },
+            "patternProblem" => {
+                let .Some(reason) = value.as_str() else { fail bad_request(path) }
+                match reason {
+                    "syntax" | "unsupported" | "length" | "depth" | "repeat" | "expansion" |
+                    "states" | "input" | "steps" | "storage" => {},
+                    _ => fail bad_request(path),
+                }
+            },
+            "dependencyChain" => { let _ = json_strings(value, path)? },
+            _ => {},
+        }
+    }
+}
+
+priv fn validate_presence(mut draft: Draft, state: Snapshot, plan: ImportedRows) fails { SessionIssue } {
+    let possible = Set.new<str>()
+    let required = Set.new<str>()
+    for i in 0..draft.layout.fields.len() {
+        let path = draft.layout.fields.keys_view()[i]
+        let field = draft.layout.fields.values_view()[i]
+        if field.group || field.template.is_some() { let _ = possible.insert(path.clone()) }
+        include_parents(mut possible, path)
+    }
+    for i in 0..state.row_keys.len() {
+        let root = state.row_keys.keys_view()[i]
+        let _ = possible.insert(root.clone())
+        include_parents(mut possible, root)
+        if !state.row_keys.values_view()[i].is_empty() { let _ = required.insert(root.clone()) }
+    }
+    for i in 0..state.values.len() {
+        let path = state.values.keys_view()[i]
+        if !owned_path(draft.layout, plan, path) { fail bad_request(path) }
+        let _ = decode_input(state.values.values_view()[i], path)?
+        if draft.layout.fields.get_view(path) is .Some(field) {
+            if field.template.is_some() || field.group { fail bad_request(path) }
+            if field.rule.is_none() { include_parents(mut required, path) }
+        }
+    }
+    for i in 0..state.errors.len() {
+        let path = state.errors.keys_view()[i]
+        if state.values.contains(path) || !owned_path(draft.layout, plan, path) { fail bad_request(path) }
+        validate_diagnostic(state.errors.values_view()[i], path)?
+    }
+    let previous = ""
+    for path in state.containers {
+        if !possible.contains(path) || path <= previous { fail bad_request(path) }
+        include_parents(mut required, path)
+        let _ = draft.layout.present.insert(path.clone())
+        previous = path.clone()
+    }
+    for path in required.items_view() {
+        if !draft.layout.present.contains(path) { fail bad_request(path) }
+    }
+}
+
+// Values belonging to rules are only a serialized observation. Re-evaluate
+// them with the receiving schema after restoring input presence and identity.
+priv fn restore_inputs(mut draft: Draft, state: Snapshot, defaults: bool) fails { SessionIssue } {
+    for i in 0..draft.layout.fields.len() {
+        let path = draft.layout.fields.keys_view()[i]
+        let field = draft.layout.fields.values_view()[i]
+        if field.rule.is_some() || field.template.is_some() || field.group { continue }
+        let input = if state.values.get_view(path) is .Some(raw) {
+            decode_input(raw, path)?
+        } else if defaults && field.initial.is_some() {
+            let .Some(initial) = field.initial else { continue }
+            initial.clone()
+        } else { continue }
+        let value = normalize_input(path, move input, field.precision is NumericMode.Decimal, "WT_INVALID_COMMAND")?
+        draft.inputs.insert(path.clone(), move value)
+        include_parents(mut draft.layout.present, path)
+    }
+}
+
+priv fn import_state(mut live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(raw) = request.get_view("state") else { fail bad_request("state") }
+    let state = decode_snapshot(raw)?
+    let defaults = state.version == 1
+    let mismatch_allowed = false
+    if request.get_view("options") is .Some(options) {
+        let fields = object_fields(options)?
+        for i in 0..fields.len() {
+            let name = fields.keys_view()[i]
+            let .Some(flag) = fields.values_view()[i].as_bool() else { fail bad_request(name) }
+            if name == "applyDefaults" { defaults = flag }
+            else if name == "allowSchemaVersionMismatch" { mismatch_allowed = flag }
+            else { fail bad_request(name) }
+        }
+    }
+    if !mismatch_allowed && state.schema_version.is_some() && live.engine.layout.version.is_some() {
+        if state.schema_version != live.engine.layout.version {
+            fail SessionIssue { code: "WT_SCHEMA_VERSION_MISMATCH", path: "schemaVersion" }
+        }
+    }
+    let plan = imported_rows(state, live.engine.layout)?
+    let draft = import_layout(live.engine.layout, state, plan)?
+    if state.version == 2 { validate_presence(mut draft, state, plan)? }
+    restore_inputs(mut draft, state, defaults)?
+    let candidate = compile_draft(move draft, live.engine.today)?
+    publish_candidate(mut live, move candidate, false)?
+}

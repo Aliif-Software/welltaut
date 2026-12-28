@@ -91,6 +91,7 @@ type SnapshotCommand = { export: null } | { migrate: { state: Snapshot; steps: r
 export type Command =
   | SnapshotCommand
   | { compile: Calculation }
+  | { import: { state: Snapshot; options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean } } }
   | { read: readonly string[] | null }
   | { rows: string }
   | { batch: readonly Mutation[] }

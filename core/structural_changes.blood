@@ -58,11 +58,26 @@ priv fn changed_structure(changes: StructuralChanges) -> bool {
     !changes.fields.is_empty() || !changes.deleted.is_empty() || !changes.order.is_empty() || !changes.presence.is_empty()
 }
 
+priv fn render_delta(s: Session, change: Delta, forward: bool, move status: str) -> str fails { SessionIssue } {
+    let changes = StructuralChanges { presence: change.added_containers.clone() }
+    if forward {
+        return render_updates(s, change.after, change.after.keys_view(), changes, move status)?
+    }
+    for i in 0..change.before.len() {
+        if change.before.values_view()[i] is Cell.Missing { changes.deleted.push(change.before.keys_view()[i].clone()) }
+    }
+    render_updates(s, change.before, change.before.keys_view(), changes, move status)?
+}
+
 priv fn render_changes(next: Session, changes: StructuralChanges, move status: str) -> str fails { SessionIssue } {
+    render_updates(next, next.cells, changes.fields, changes, move status)?
+}
+
+priv fn render_updates(next: Session, cells: Map<str, Cell>, paths: [str], changes: StructuralChanges, move status: str) -> str fails { SessionIssue } {
     if !changes.deleted.is_empty() { status.push(",\"deletedPaths\":${std.json.encode(changes.deleted)}") }
     if !changes.order.is_empty() { status.push(",\"orderChangedPaths\":${std.json.encode(changes.order)}") }
     if !changes.presence.is_empty() { status.push(",\"presenceChangedPaths\":${std.json.encode(changes.presence)}") }
-    check_reply(render_fields(next, next.cells, changes.fields, status))?
+    check_reply(render_fields(next, cells, paths, status))?
 }
 
 priv fn render_rows(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {

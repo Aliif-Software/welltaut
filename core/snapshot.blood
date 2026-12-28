@@ -41,6 +41,20 @@ priv fn decode_rows(v: std.json.Value, path: str) -> Vec<Row> fails { SessionIss
     rows
 }
 
+// V1 ignores unrecognized value and error keys when reconstructing rows.
+// V2 validates all paths before attempting to materialize a slot.
+priv fn snapshot_entries(v: std.json.Value, version: u64) -> Map<str, std.json.Value> fails { SessionIssue } {
+    if version == 2 { return object_fields(v)? }
+    let .Object { keys, values } = v else { fail bad_request("") }
+    let entries = Map.new<str, std.json.Value>()
+    for i in 0..keys.len() {
+        let path = keys.get(i).clone()
+        if entries.contains(path) { fail bad_request(path) }
+        entries.insert(move path, values.get(i).clone())
+    }
+    entries
+}
+
 priv fn decode_snapshot(v: std.json.Value) -> Snapshot fails { SessionIssue } {
     let fields = object_fields(v)?
     let unsupported = SessionIssue { code: "WT_UNSUPPORTED_STATE_VERSION", path: "version" }
@@ -54,8 +68,8 @@ priv fn decode_snapshot(v: std.json.Value) -> Snapshot fails { SessionIssue } {
     }
     let .Some(values) = fields.get_view("values") else { fail bad_request("values") }
     let .Some(errors) = fields.get_view("errors") else { fail bad_request("errors") }
-    state.values = object_fields(values)?
-    state.errors = object_fields(errors)?
+    state.values = snapshot_entries(values, version)?
+    state.errors = snapshot_entries(errors, version)?
     if fields.get_view("rowKeys") is .Some(raw) {
         let row_keys = object_fields(raw)?
         state.has_keys = true

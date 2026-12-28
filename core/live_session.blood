@@ -59,7 +59,7 @@ priv fn edit_session(mut live: LiveSession, edits: [Edit], preview: bool) -> str
         let publish = !preview && !changes.after.is_empty()
         let status = if publish { live_metadata(live.revision + 1, live.past.len() + 1, 0) } else { live_status(live) }
         // Size checks happen while rollback is still possible.
-        let reply = check_reply(render_fields(live.engine, changes.after, changes.after.keys_view(), status))?
+        let reply = render_delta(live.engine, changes, true, move status)?
         if publish {
             finish_commit(mut live.engine, changes)
             record_history(mut live, HistoryEntry.Values { change: move changes })
@@ -83,6 +83,7 @@ priv fn execute_command(mut live: LiveSession, input: [u8]) -> str fails { Sessi
     if op == "migrate" { return migrate_request(values.get(0), live_status(live))? }
     if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
     match op {
+        "import" => import_state(mut live, values.get(0))?,
         "export" => {
             if !(values.get(0) is std.json.Value.Null) { fail bad_request(op) }
             snapshot_reply(export_state(live.engine)?, live_status(live))?

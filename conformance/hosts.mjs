@@ -12,6 +12,7 @@ import { checkMigrations } from './migrations.mjs';
 import { WtEngine, EngineHistory } from './reference.mjs';
 import { scenarios } from './scenarios.mjs';
 import { schemas } from './schemas.mjs';
+import { checkStates } from './states.mjs';
 
 const [wasmFile, nativeFile, example] = process.argv.slice(2);
 const module = await WebAssembly.compile(await readFile(wasmFile));
@@ -140,6 +141,7 @@ try {
   await checkSessions({ runtime, nativeFile, example, directory, compile, snapshot, EngineHistory, invoice });
   await checkCollections({ runtime, example, nativeFile, directory, compile, snapshot });
   await checkMigrations({ runtime, example, nativeFile, directory });
+  await checkStates({ runtime, example, nativeFile, directory, compile });
   checkHandles(module);
   await checkLimits(runtime, example, nativeFile, directory);
   for (let i = 0; i < 200; i++) assert.deepEqual(calculate(invoice), results[0]);

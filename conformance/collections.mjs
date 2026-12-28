@@ -33,6 +33,8 @@ const request = {
       slot: { rule: '$index' },
     }),
     extras: rows({}),
+    'user.address.name': {},
+    'user.address.city': {},
     all: { rule: 'SUM(orders[*].lines[*].line)' },
     total: { rule: 'SUM(orders[*].subtotal)' },
     first: { rule: 'SUM(orders[0].lines[*].line)' },
@@ -49,6 +51,12 @@ function operations() {
     b = 'orders[1].lines';
   const mutations = [
     { compile: request },
+    { preview: [write('user.address.city', null)] },
+    batch(write('user.address.city', null), write('total', 0)),
+    batch(write('user.address.city', null), write('user.address.name', 'J')),
+    { undo: null },
+    { redo: null },
+    batch(erase('user.address.city')),
     { preview: [append('orders'), append(a, { price: '2.15' })] },
     batch(append('orders'), append('orders', { factor: 3 })),
     batch(

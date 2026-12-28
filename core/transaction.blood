@@ -15,6 +15,7 @@ pub struct Edit {
 pub struct Delta {
     before: Map<str, Cell>
     after: Map<str, Cell>
+    added_containers: Vec<str> = []
 }
 
 priv fn empty_delta() -> Delta { Delta { before: Map.new(), after: Map.new() } }
@@ -111,14 +112,19 @@ priv fn delta(mut s: Session) -> Delta fails { SessionIssue } {
         flush(mut s, plan)
     }
     let result = empty_delta()
+    let parents = Set.new<str>()
     let top = s.frames.len() - 1
     for i in 0..s.frames[top].before.len() {
         let path = s.frames[top].before.keys_view()[i].clone()
         let original = s.frames[top].before.values_view()[i].clone()
         let .Some(current) = s.cells.get_view(path) else { continue }
         if same_cell(original, current) { continue }
+        if original is Cell.Missing && !s.rules.contains(path) { include_parents(mut parents, path) }
         result.before.insert(path.clone(), move original)
         result.after.insert(move path, current.to_owned())
+    }
+    for name in parents.items_view() {
+        if !s.layout.present.contains(name) { result.added_containers.push(name.clone()) }
     }
     result
 }
@@ -143,6 +149,7 @@ pub fn Session.commit(mut s: Session) -> Delta fails { SessionIssue } {
 
 priv fn finish_commit(mut s: Session, changes: Delta) {
     let _ = s.frames.try_pop()
+    for path in changes.added_containers { let _ = s.layout.present.insert(path.clone()) }
     invalidate_validation(mut s, changes.after.keys_view())
 }
 
