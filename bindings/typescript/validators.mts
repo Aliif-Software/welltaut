@@ -10,10 +10,28 @@ export class Validators {
   readonly #callbacks = new Map<string, CustomValidator>();
   readonly #names = new Map<string, string[]>();
   readonly #cache = new Map<string, Outcomes>();
-  readonly #impure = new Set<string>();
+  readonly impure = new Set<string>();
 
   constructor(engine: Engine) {
     this.#engine = engine;
+  }
+
+  snapshot() {
+    const before = new Validators(this.#engine);
+    for (const [key, fn] of this.#callbacks) before.#callbacks.set(key, fn);
+    for (const [key, value] of this.#cache) before.#cache.set(key, value);
+    return before;
+  }
+
+  affected(previous: Validators) {
+    const schema = this.#engine.getSchema();
+    previous.#index(schema);
+    this.#index(schema);
+    const paths: string[] = [];
+    for (const [path, names] of this.#names) {
+      if (names.some((key) => previous.#callbacks.get(key) !== this.#callbacks.get(key))) paths.push(path);
+    }
+    return paths;
   }
 
   register(entries: readonly (readonly [string, CustomValidator])[]): void {
@@ -24,7 +42,14 @@ export class Validators {
       next.set(trimmed, fn);
     }
     for (const [name, fn] of next) this.#callbacks.set(name, fn);
-    if (this.#engine.isCompiled()) this.refresh(null);
+    if (this.#engine.isCompiled()) {
+      this.#index(this.#engine.getSchema());
+      for (const [path, names] of this.#names) {
+        if (!names.some((key) => next.has(key))) continue;
+        this.#cache.delete(path);
+        this.impure.delete(path);
+      }
+    }
   }
 
   has(name: string) {
@@ -57,11 +82,11 @@ export class Validators {
       : new Set(this.#names.keys());
     for (const path of paths) {
       this.#cache.delete(path);
-      this.#impure.delete(path);
+      if (!change || !this.#names.has(path)) this.impure.delete(path);
     }
     if (!change)
       for (const path of this.#names.keys()) {
-        if (!this.#cache.has(path) && !this.#impure.has(path)) this.#evaluate(path);
+        if (!this.#cache.has(path) && !this.impure.has(path)) this.#evaluate(path);
       }
   }
 
@@ -91,8 +116,8 @@ export class Validators {
         }
       }
     }
-    if (stored) {
-      if (accessed) this.#impure.add(path);
+    if (stored && !engine.isInTransaction()) {
+      if (accessed || this.impure.has(path)) this.impure.add(path);
       else this.#cache.set(path, entries);
     }
     return entries;
@@ -107,13 +132,14 @@ export class Validators {
     if (!this.#names.size) return context;
     if (path !== undefined) {
       if (this.#names.has(path)) {
-        const current = candidate === undefined ? this.#cache.get(path) : undefined;
+        const current = candidate === undefined && !this.#engine.isInTransaction() ? this.#cache.get(path) : undefined;
         context.validators = { [path]: current ?? this.#evaluate(path, candidate) };
       }
     } else {
       const all: Record<string, Outcomes> = Object.create(null);
       for (const key of selection ?? this.#names.keys()) {
-        if (this.#names.has(key)) all[key] = this.#cache.get(key) ?? this.#evaluate(key);
+        if (this.#names.has(key))
+          all[key] = (this.#engine.isInTransaction() ? undefined : this.#cache.get(key)) ?? this.#evaluate(key);
       }
       context.validators = all;
     }

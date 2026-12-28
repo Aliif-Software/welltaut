@@ -8,6 +8,8 @@ priv struct StructuralChanges {
     membership: Vec<str> = []
     presence: Vec<str> = []
     metadata: Vec<str> = []
+    ranks: Vec<str> = []
+    precision: Vec<str> = []
     visibility: Map<str, bool> = Map.new()
     visibility_errors: Map<str, std.json.Value> = Map.new()
 }
@@ -58,6 +60,7 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
         if next is Cell.Missing && !(previous is Cell.Missing) { changes.deleted.push(path.clone()) }
     }
     for path in after.layout.fields.keys_view() {
+        if before.exact.contains(path) != after.exact.contains(path) { changes.precision.push(path.clone()) }
         if metadata_changed(before.layout, after.layout, path) { changes.metadata.push(path.clone()) }
         let .Some(next) = after.cells.get_view(path) else { continue }
         if next is Cell.Missing { continue }
@@ -77,6 +80,9 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
             changes.order.push(name.clone())
             if !same_members(before.layout.rows, after.layout.rows, name) { changes.membership.push(name.clone()) }
         }
+    }
+    if !changes.order.is_empty() && after.layout.positions {
+        changes.ranks = changed_validation_ranks(before, after)
     }
     for name in before.layout.present.items_view() {
         if !after.layout.present.contains(name) { changes.presence.push(name.clone()) }
@@ -110,6 +116,10 @@ priv fn render_changes(next: Session, changes: StructuralChanges, move status: s
 }
 
 priv fn render_updates(next: Session, cells: Map<str, Cell>, paths: [str], changes: StructuralChanges, move status: str) -> str fails { SessionIssue } {
+    if !next.validation.checks.is_empty() {
+        let affected = affected_validations(next, paths, changes)
+        if !affected.is_empty() { status.push(",\"validationChangedPaths\":${std.json.encode(affected)}") }
+    }
     if !changes.metadata.is_empty() { status.push(",\"metadataChangedPaths\":${std.json.encode(changes.metadata)}") }
     if !changes.visibility.is_empty() { status.push(",\"visibilityChanges\":${std.json.encode(changes.visibility)}") }
     if !changes.visibility_errors.is_empty() { status.push(",\"visibilityErrorChanges\":${std.json.encode(changes.visibility_errors)}") }

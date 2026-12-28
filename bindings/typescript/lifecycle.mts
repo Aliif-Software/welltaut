@@ -110,8 +110,15 @@ export class Lifecycle {
     for (const observer of [...this.#observers]) this.#deliver(() => run(observer));
   }
 
-  prepare(change: ChangeSet | undefined, schema: boolean, compiled: boolean, fn: () => void, paths?: string[]) {
-    if (this.adapters) this.adapters.commit(change, schema, compiled, fn, paths ? () => new Set(paths) : undefined);
+  prepare(change: ChangeSet | undefined, schema: boolean, compiled: boolean, fn: () => void, paths?: string[] | 'all') {
+    if (this.adapters)
+      this.adapters.commit(
+        change,
+        schema,
+        compiled,
+        fn,
+        paths ? () => (paths === 'all' ? 'all' : new Set(paths)) : undefined,
+      );
     else fn();
   }
 

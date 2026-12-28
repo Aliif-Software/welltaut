@@ -1,6 +1,7 @@
 import type { AsyncRequest, Input, Session, ValidationResult } from './calculate.mjs';
-import { request } from './engine.mts';
+import { request, type ChangeSet } from './engine.mts';
 import { immutable, sameData } from './immutable.mts';
+import { internalHost } from './lifecycle.mts';
 import type { WtValidation } from './validation.mjs';
 
 export interface AsyncValidationRequest {
@@ -60,6 +61,7 @@ export class AsyncValidationService {
   #destroyed = false;
 
   constructor(host: Session | WtValidation, options: AsyncOptions = {}) {
+    if ('session' in host) host.engine.assertWritable();
     const session = 'session' in host ? host.session : host;
     this.#session = session;
     this.#debounce = delay('debounceMs', options.debounceMs ?? 300);
@@ -92,18 +94,18 @@ export class AsyncValidationService {
   #advance(path: string) {
     this.#epochs.set(path, this.getPathEpoch(path) + 1);
   }
-  #notify(results = false) {
-    if (!this.#owner || this.#destroyed) return;
-    try {
-      if (results) this.#owner.notifyValidationListeners(false);
-    } catch (error) {
-      this.#owner.engine.logError('Async validation listener failed', error);
-    }
-    this.#owner.notifyStatus();
+  #assertWritable() {
+    const engine = this.#owner?.engine;
+    engine?.assertWritable();
+    engine?.[internalHost].adapters?.assertWritable(this.#owner);
+  }
+  #notify(path: string, results = false) {
+    if (!this.#destroyed) this.#owner?.notifyStatus(results, [path]);
   }
 
   registerAsyncValidator(path: string, validator: AsyncValidator): void {
     if (this.#destroyed) return;
+    this.#assertWritable();
     if (this.#owner?.engine.isInTransaction()) {
       this.#owner.engine.stageEffect(() => this.registerAsyncValidator(path, validator));
       return;
@@ -112,10 +114,15 @@ export class AsyncValidationService {
     this.#validators.set(path, [...(this.#validators.get(path) ?? []), validator]);
     this.#advance(path);
     this.#abandon(path, this.pendingValidations.get(path));
-    this.#notify();
+    this.#notify(path);
   }
 
-  async validateAsync(path: string, value: Input): Promise<ValidationResult> {
+  validateAsync(path: string, value: Input): Promise<ValidationResult> {
+    this.#assertWritable();
+    return this.#validate(path, value);
+  }
+
+  async #validate(path: string, value: Input): Promise<ValidationResult> {
     if (this.#destroyed) return neutral(path);
     const input = structuredClone(value);
     const engine = this.#owner?.engine;
@@ -140,6 +147,7 @@ export class AsyncValidationService {
         }, discard);
       });
     }
+    const cleared = this.getResolvedResults().some((result) => result.path === path);
     const { ticket } = send(this.#session, { type: 'begin', path, value: input });
     this.#advance(path);
     const previous = this.pendingValidations.get(path);
@@ -158,7 +166,7 @@ export class AsyncValidationService {
     job.debounce = setTimeout(() => void this.#run(path, input, job), this.#debounce);
     // Aborting the preceding request can itself trigger a newer request.
     this.#abandon(path, previous);
-    if (this.pendingValidations.get(path) === job) this.#notify();
+    if (this.pendingValidations.get(path) === job) this.#notify(path, cleared);
     return promise;
   }
 
@@ -195,7 +203,7 @@ export class AsyncValidationService {
         ...(context ? { context } : {}),
       });
       job.resolve(response.accepted ? immutable(response.result) : neutral(path));
-      if (response.accepted) this.#notify(true);
+      if (response.accepted) this.#notify(path, true);
     } catch (error) {
       try {
         send(this.#session, { type: 'cancel', path, ticket: job.ticket });
@@ -219,17 +227,39 @@ export class AsyncValidationService {
     job.controller.abort();
   }
 
-  cancelPendingValidation(path: string): void {
-    if (this.#destroyed) return;
+  #cancel(path: string) {
     send(this.#session, { type: 'cancel', path });
     this.#advance(path);
     this.#abandon(path, this.pendingValidations.get(path));
-    this.#notify();
   }
-
+  cancelPendingValidation(path: string): void {
+    if (this.#destroyed) return;
+    this.#assertWritable();
+    const engine = this.#owner?.engine;
+    if (engine?.isInTransaction()) return engine.stageEffect(() => this.cancelPendingValidation(path));
+    const resolved = this.getResolvedResults().some((result) => result.path === path);
+    if (!resolved && !this.pendingValidations.has(path)) return;
+    this.#cancel(path);
+    this.#notify(path, resolved);
+  }
   cancelAllPending(): void {
     if (this.#destroyed) return;
-    const paths = new Set([...this.pendingValidations.keys(), ...this.getResolvedResults().map((r) => r.path)]);
+    this.#assertWritable();
+    const engine = this.#owner?.engine;
+    if (engine?.isInTransaction()) return engine.stageEffect(() => this.cancelAllPending());
+    const resolved = this.getResolvedResults();
+    const paths = new Set([...this.pendingValidations.keys(), ...resolved.map((result) => result.path)]);
+    for (const path of paths) this.#cancel(path);
+    if (paths.size) this.#owner?.notifyStatus(resolved.length > 0, paths);
+  }
+  invalidateForChangeSet(change: ChangeSet) {
+    this.#assertWritable();
+    const paths = new Set([
+      ...Object.keys(change.changes),
+      ...Object.keys(change.errors),
+      ...Object.keys(change.visibilityChanges),
+      ...change.deletedPaths,
+    ]);
     for (const path of paths) this.cancelPendingValidation(path);
   }
 
@@ -264,6 +294,10 @@ export class AsyncValidationService {
     }
   }
   destroy(): void {
+    if (this.#destroyed) return;
+    this.#assertWritable();
+    const engine = this.#owner?.engine;
+    if (engine?.isInTransaction()) return engine.stageEffect(() => this.destroy());
     this.#close(true);
   }
 }

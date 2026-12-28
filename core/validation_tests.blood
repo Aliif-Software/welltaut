@@ -115,3 +115,22 @@ test "a replacement cannot reuse an earlier validation identity" {
     let .Some(verdict) = live.engine.verdict("name") else { assert false; return }
     assert verdict.errors.len() == 2 && verdict.errors[1].message == "second"
 }
+
+test "dependency invalidations include removed wildcard members and changed positions" {
+    let live = new_live_session()
+    let schema = "{\"lines\":{\"collection\":{\"itemSchema\":{\"n\":{\"value\":1,\"validations\":[{\"rule\":\"$$position == 0\",\"message\":\"first\"}]}}}},\"ok\":{\"validations\":[{\"rule\":\"SUM(lines[*].n) > 1\",\"message\":\"more\"}]}}"
+    let _ = execute_command(mut live, "{\"compile\":{\"options\":{\"positionBindings\":true},\"schema\":${schema}}}")?
+    let _ = execute_command(mut live, "{\"batch\":[{\"type\":\"APPEND_ITEM\",\"path\":\"lines\"},{\"type\":\"APPEND_ITEM\",\"path\":\"lines\"}]}")?
+    let moved = execute_command(mut live, "{\"batch\":[{\"type\":\"MOVE_ITEM\",\"path\":\"lines\",\"rowKey\":\"lines#2\",\"toPosition\":0}]}")?
+    assert moved.contains("\"validationChangedPaths\":[\"lines[0].n\",\"lines[1].n\"]")
+    let erased = execute_command(mut live, "{\"batch\":[{\"type\":\"REMOVE_ITEM\",\"path\":\"lines\",\"index\":0}]}")?
+    assert erased.contains("\"validationChangedPaths\":[\"ok\"]")
+}
+
+test "function discovery uses call nodes from all validation branches and ignores strings" {
+    let live = new_live_session()
+    let schema = "{\"x\":{\"validations\":[{\"rule\":\"IF(true, 'TODAY()', TEXT(ABS(1)))\",\"message\":\"bad\"}]}}"
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":${schema}}}")?
+    let functions = execute_command(mut live, "{\"validationFunctions\":null}")?
+    assert functions.contains("\"functions\":{\"x\":[\"ABS\",\"TEXT\",\"IF\"]}")
+}

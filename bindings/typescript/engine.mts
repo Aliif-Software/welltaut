@@ -144,6 +144,13 @@ class Board {
 }
 
 export type Action = Mutation & { origin?: string; silent?: boolean };
+export interface Commit {
+  fields: Updates | null;
+  imported?: boolean;
+  effective?: boolean;
+  schemaChanged?: boolean;
+  actions?: readonly Action[];
+}
 type Observer = (change: ChangeSet) => void;
 
 function normalizeSchema(schema: Schema): Schema {
@@ -198,7 +205,7 @@ export class Engine {
   readonly #rows = new RowListings();
   readonly #board = new Board(this);
   readonly #observers = new Set<Observer>();
-  readonly #updates = new Set<(fields: Updates | null, unchangedImport?: boolean) => void>();
+  readonly #updates = new Set<(commit: Commit) => void>();
   readonly #compiles = new Set<() => void>();
   readonly #rollback = new Set<() => void>();
   #revision = 0;
@@ -313,7 +320,7 @@ export class Engine {
     this.#emit(() => {
       this.#lifecycle.prepare(undefined, true, true, () => {
         this.#lifecycle.notify((o) => o.onCompile?.(schema));
-        for (const listener of [...this.#updates]) this.#deliver(() => listener(null));
+        for (const listener of [...this.#updates]) this.#deliver(() => listener({ fields: null }));
       });
       this.#plugins.compiled(schema);
       for (const listener of [...this.#compiles]) this.#deliver(listener, 'Compile listener error:');
@@ -462,7 +469,7 @@ export class Engine {
     this.#rollback.add(listener);
     return () => this.#rollback.delete(listener);
   }
-  observeUpdates(listener: (fields: Updates | null, unchangedImport?: boolean) => void) {
+  observeUpdates(listener: (commit: Commit) => void) {
     this.#updates.add(listener);
     return () => {
       this.#updates.delete(listener);
@@ -493,12 +500,19 @@ export class Engine {
   }
   #deliver(listener: () => void, label = 'Listener failed') {
     try {
-      listener();
+      this.#queue.invoke(listener);
     } catch (error) {
       this.logError(label, error);
     }
   }
-  #publish(result: Updates, preview: boolean, silent = false, frame?: Frame, imported = false): ChangeSet {
+  #publish(
+    result: Updates,
+    preview: boolean,
+    silent = false,
+    frame?: Frame,
+    imported = false,
+    actions: readonly Action[] = frame?.commands ?? [],
+  ): ChangeSet {
     const change: ChangeSet = {
       transactionId: preview ? 'preview' : (this.#id?.() ?? 'txn-' + ++this.#sequence),
       timestamp: this.#clock(),
@@ -519,7 +533,14 @@ export class Engine {
       result.removedFields?.length ||
       result.membershipChangedPaths?.length
     );
-    if (schemaChanged) this.#schemaRevision++;
+    const edits =
+      frame?.schemaEdits ??
+      actions.filter((cmd) => 'type' in cmd && ['APPEND_ITEM', 'REMOVE_ITEM', 'PATCH_METADATA'].includes(cmd.type))
+        .length;
+    this.#schemaRevision += edits || (schemaChanged ? 1 : 0);
+    const declarations = new Set<string>();
+    for (const cmd of actions) if ('type' in cmd && cmd.type === 'PATCH_METADATA') declarations.add(cmd.path);
+    for (const path of result.metadataChangedPaths ?? []) declarations.add(path);
     this.#emit(() => {
       this.#lifecycle.prepare(
         effective && !silent ? change : undefined,
@@ -543,12 +564,14 @@ export class Engine {
                 ),
               );
             else this.#lifecycle.notify((o) => o.onAfterSilentCommit?.(change, undefined, undefined, schemaChanged));
-            for (const listener of [...this.#updates])
-              this.#deliver(() => listener(imported ? null : result, imported && !effective && !schemaChanged));
+          }
+          if (effective || schemaChanged || imported || actions.length) {
+            const event = { fields: result, imported, schemaChanged, effective: !!effective && !silent, actions };
+            for (const listener of [...this.#updates]) this.#deliver(() => listener(event));
           }
           if (frame) for (const effect of frame.effects) this.#deliver(effect.commit);
         },
-        result.metadataChangedPaths,
+        imported ? 'all' : [...declarations],
       );
       if (this.#trace && (frame || imported)) this.#emitTrace(change, result, frame ?? new Frame());
       if (effective && !silent) {
@@ -686,6 +709,9 @@ export class Engine {
       this.#queue.add(command);
       return emptyChange();
     }
+    // An imperative dispatch has its own savepoint. A rejected edit can
+    // be caught without poisoning the enclosing callback's dispatcher.
+    if (this.#frame && !this.#deriving) return this.batch((send) => send(command));
     return this.execute([command]);
   }
   execute(commands: readonly Action[]): ChangeSet {
@@ -707,6 +733,9 @@ export class Engine {
       request(this.session, { batch: commands.map(encodeAction) }),
       false,
       commands.every((cmd) => cmd.silent),
+      undefined,
+      false,
+      commands,
     );
   }
 
@@ -724,12 +753,12 @@ export class Engine {
     const frame = this.#begin();
     let active = true;
     try {
+      this.#projecting = true;
       for (const command of commands) this.#apply(frame, command);
       const changes = this.#publish(request(this.session, { stage: { seal: null } }), true);
       const view = this.#view(() => {
         if (!active) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
       }, true);
-      this.#projecting = true;
       const value = project(view, changes);
       active = false;
       assertSynchronous(value, 'asyncProjection');
@@ -811,9 +840,13 @@ export class Engine {
         skippedNoOpCount: prepared.skippedNoOpCount,
       };
     } catch (error) {
-      this.#discard(frame, outer);
-      this.#lifecycle.notify((o) => o.onRollback?.());
-      for (const listener of [...this.#rollback]) this.#deliver(listener);
+      const rollback = () => {
+        this.#discard(frame, outer);
+        this.#lifecycle.notify((o) => o.onRollback?.());
+        for (const listener of [...this.#rollback]) this.#deliver(listener);
+      };
+      if (outer) rollback();
+      else this.#emit(() => this.#lifecycle.prepare(undefined, false, false, rollback));
       throw frame.failed?.error ?? error;
     }
     return this.#publish(

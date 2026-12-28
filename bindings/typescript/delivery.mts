@@ -43,6 +43,21 @@ export class DispatchQueue {
     }
   }
 
+  /** A failing observer cannot leave partial edits in the delivery queue. */
+  invoke(run: () => void) {
+    const start = this.#items.length;
+    const reserved = this.#reserved;
+    try {
+      run();
+    } catch (error) {
+      if (this.#items.length > start) {
+        this.#items.length = start;
+        this.#reserved = reserved;
+      }
+      throw error;
+    }
+  }
+
   drain(run: (value: Action) => void, failed: (action: Action, error: unknown) => void) {
     if (this.#draining || !this.#items.length) return;
     this.#draining = true;

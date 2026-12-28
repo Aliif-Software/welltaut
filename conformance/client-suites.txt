@@ -1,3 +1,5 @@
+adapter-async
+adapter-delivery
 adapter-lookup
 async-validation-failures
 batch-contract
@@ -20,10 +22,13 @@ indexed-paths
 nested-collections
 nested-collections-parents
 nested-rule-scope
+nested-savepoints
+nested-savepoints-values
 order-history
 order-model.fast-check
 ordered-state
 position-bindings
+position-validation
 presentation-order
 protocol-errors-limits
 protocol.fast-check-state
@@ -36,11 +41,14 @@ state-io-rows
 structural-edits
 transaction-evaluation
 transaction-preview
+validation
 validation-async
 validation-async-batch
 validation-async-recovery
 validation-dependencies
+validation-notifications
 validation-requests
+validation-rollback
 validation-rules
 validation-visibility
 visibility-runtime
