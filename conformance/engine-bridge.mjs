@@ -3,6 +3,8 @@ import { createRequire } from 'node:module';
 
 import {
   createRuntime,
+  createGraphClass,
+  createPatternTools,
   createExpressionTools,
   createTransportSession,
   createEngineClass,
@@ -47,7 +49,10 @@ const runtime =
     ? nativeRuntime(process.env.WT_NODE)
     : createRuntime(new WebAssembly.Module(readFileSync(process.env.WT_APPLICATION)));
 
-export const { Parser, Evaluator, FunctionRegistry, extractDependencies } = createExpressionTools(runtime);
+export const { Parser, Evaluator, FunctionRegistry, extractDependencies, extractCalledFunctions } =
+  createExpressionTools(runtime);
+export const DependencyGraph = createGraphClass(runtime);
+export const { checkPattern, testPattern } = createPatternTools(runtime);
 export const lintSchema = createLinter(runtime);
 // The generated structured tests also inspect the private descriptor index.
 export class WtEngine extends createEngineClass(runtime) {

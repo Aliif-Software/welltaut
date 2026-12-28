@@ -7,6 +7,7 @@ priv struct LiveSession {
     past: Vec<HistoryEntry>
     future: Vec<HistoryEntry>
     stages: Vec<Stage> = []
+    graphs: GraphStore = GraphStore {}
 }
 
 priv fn new_live_session() -> LiveSession {
@@ -96,6 +97,8 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
     if !live.stages.is_empty() && (op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "restore" || op == "import" || op == "structuredImport") {
         fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: op.clone() }
     }
+    if op == "graph" { return graph_request(mut live, values.get(0))? }
+    if op == "pattern" { return pattern_request(live, values.get(0))? }
     if op == "parse" { return parse_request(live, values.get(0))? }
     if op == "evaluate" { return evaluate_request_json(live, values.get(0))? }
     if op == "compile" { return replace_session(mut live, values.get(0))? }

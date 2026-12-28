@@ -70,3 +70,38 @@ test "an index before a member keeps its concrete row" {
     let expr = parse_expression("groups[*].items[1].price + items[0] + ABS(x).field")?
     assert std.text.join(expr.dependencies(), ",") == "groups[*].items[1].price,items[0],x"
 }
+
+// Public function discovery follows source order, including an outer call
+// before the calls in its arguments. Arena order alone is postorder.
+pub fn Expression.called_functions(expr: Expression) -> Vec<str> {
+    let names = Set.new<str>()
+    let stack: Vec<u64> = [expr.root]
+    while !stack.is_empty() {
+        let last = stack.len() - 1
+        let id = stack[last]
+        stack.truncate(last)
+        match expr.nodes[id] {
+            .Call { name, args } => {
+                let _ = names.insert(name.clone())
+                let i = args.len()
+                while i > 0 {
+                    i -= 1
+                    stack.push(args[i])
+                }
+            },
+            .Unary { argument, .. } => stack.push(argument),
+            .Binary { left, right, .. } => {
+                stack.push(right)
+                stack.push(left)
+            },
+            .Conditional { test_id, yes, no } => {
+                stack.push(no)
+                stack.push(yes)
+                stack.push(test_id)
+            },
+            .Wildcard { base } | .Member { base, .. } | .Index { base, .. } => stack.push(base),
+            _ => {},
+        }
+    }
+    names.items_view().to_vec()
+}

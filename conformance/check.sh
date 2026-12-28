@@ -64,10 +64,11 @@ node conformance/session.mjs "$out/engine.wasm" "$out/engine.native"
         echo "Running reference suites against $target"
         WT_TARGET="$target" node_modules/.bin/vitest run --configLoader native \
             --config ../../conformance/vitest.config.mjs \
-            tests/dependency-graph.spec.ts tests/pattern.spec.ts
+            tests/dependency-graph.spec.ts tests/pattern.spec.ts tests/pattern-model.fast-check.spec.ts
     done
+    # Keep the independent 16,000 private matcher observations on top of public API checks.
     WT_TARGET=wasm WT_PATTERN_REPLAY="$out/pattern.jsonl" node_modules/.bin/vitest run \
-        --configLoader native --config ../../conformance/vitest.config.mjs \
+        --configLoader native --config ../../conformance/pattern-replay.config.mjs \
         tests/pattern-model.fast-check.spec.ts
     python3 ../../conformance/native.py "$WT_NATIVE" 256 pattern "$out/pattern.jsonl"
 )

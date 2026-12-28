@@ -16,6 +16,7 @@ import { createLinter as createSchemaLinter, type LintOptions } from './lint.mts
 export { toStructuredData, importStructuredData } from './structured';
 export type { StructuredData, StructuredValue } from './protocol.mts';
 export type { StructuredImportOptions, StructuredExportOptions } from '../../packages/core/src/core/model';
+export { createGraphClass, createPatternTools } from './standalone.mts';
 export { createExpressionTools } from './expressions.mts';
 export {
   PrecisionPolicy,

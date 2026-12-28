@@ -158,18 +158,28 @@ export class FunctionHost implements Session {
   #calling = false;
 
   readonly #registry?: Registry;
+  readonly #defaults?: RegistryView;
 
   readonly view = Object.freeze({
     get: (name: string) =>
-      this.#registry ? this.#registry.get(name) : (this.#extensions.get(name) ?? builtins.get(name)),
+      this.#registry
+        ? this.#registry.get(name)
+        : (this.#extensions.get(name) ?? this.#defaults?.get(name) ?? builtins.get(name)),
     isFrozen: () => this.#frozen || !!this.#registry?.isFrozen(),
   });
 
   dateForEvaluation?: () => string | null;
   readonly #lazy?: LazyHandler;
   readonly #onError: (error: unknown) => void;
-  constructor(base: Session, onError: (error: unknown) => void, registry?: Registry, lazy?: LazyHandler) {
+  constructor(
+    base: Session,
+    onError: (error: unknown) => void,
+    registry?: Registry,
+    lazy?: LazyHandler,
+    defaults?: RegistryView,
+  ) {
     this.#lazy = lazy;
+    this.#defaults = defaults;
     this.#registry = registry;
     this.#onError = onError;
     this.#base = base;

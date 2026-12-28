@@ -15,9 +15,7 @@ priv struct HostFunctions {
 priv fn inspect_calls(mut host: HostFunctions, expr: Expression, owner: str) fails { SessionIssue } {
     if !host.discover { check_patterns(expr, owner, host.definitions)? }
     if !host.inspecting { return }
-    for node in expr.nodes {
-        if node is Node.Call { name, .. } { let _ = host.functions.insert(name.clone()) }
-    }
+    for name in expr.called_functions() { let _ = host.functions.insert(name.clone()) }
 }
 
 @derive(Copy)

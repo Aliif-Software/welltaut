@@ -1,0 +1,37 @@
+namespace welltaut
+
+// Accept actual UTF-16 code units to preserve unpaired surrogates as well
+// as supplementary characters. Callers may send just the first limit + 1.
+priv fn pattern_units(v: std.json.Value, limit: u64) -> Vec<u32> fails { SessionIssue } {
+    let .List { items } = v else { fail bad_request("pattern") }
+    let units = Vec.new<u32>()
+    for i in 0..items.len() {
+        if i > limit { break }
+        let .Some(n) = items.get(i).as_u64() else { fail bad_request("pattern") }
+        if n > 65535 { fail bad_request("pattern") }
+        units.push(n.to_u32())
+    }
+    units
+}
+
+priv fn check_or_search(move source: Vec<u32>, input: Option<Vec<u32>>) -> str fails { PatternIssue } {
+    if source.len() > 200 { fail pattern_error("length", 200) }
+    if input is .Some(text) {
+        if text.len() > 16384 { fail pattern_error("input", 0) }
+        let found = compile_units(move source)?.search_units(text)?
+        return "{\"ok\":true,\"value\":$found}"
+    }
+    let _ = compile_units(move source)?
+    "{\"ok\":true}"
+}
+
+priv fn pattern_request(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(raw) = v.get_view("source") else { fail bad_request("source") }
+    let source = pattern_units(raw, 200)?
+    let subject: Option<Vec<u32>> = .None
+    if v.get_view("subject") is .Some(input) { subject = .Some(pattern_units(input, 16384)?) }
+    let result = try { check_or_search(move source, subject)? } catch {
+        PatternIssue { reason, offset } => "{\"ok\":false,\"reason\":${std.json.encode(reason)},\"offset\":$offset}",
+    }
+    "{\"ok\":true,\"result\":${result}${live_status(live)}}"
+}

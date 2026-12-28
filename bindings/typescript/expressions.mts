@@ -56,8 +56,7 @@ function parse(runtime: Host, request: SyntaxRequest): ParseResult {
     if (!reply.ok) throw new WtProtocolError(reply.code, reply.path);
     if ('error' in reply) return { ok: false, error: reply.error };
     const node = restoreSyntax(reply.nodes)[reply.root]!;
-    const functions = reply.nodes.flatMap((n) => (n.type === 'CallExpression' ? [n.callee] : []));
-    parsed.set(node, { request, dependencies: reply.dependencies, functions });
+    parsed.set(node, { request, dependencies: reply.dependencies, functions: reply.functions });
     return { ok: true, node };
   } finally {
     session.dispose();
@@ -295,6 +294,7 @@ export function createExpressionTools(runtime: Host) {
     Parser,
     Evaluator,
     FunctionRegistry,
+    extractCalledFunctions: (node: ASTNode) => prepare(runtime, node).functions.slice(),
     extractDependencies: (node: ASTNode) => prepare(runtime, node).dependencies.slice(),
   };
 }

@@ -50,7 +50,7 @@ export type { ASTNode };
 export type SyntaxNode = Leaf | { type: 'Number'; raw: string } | Nodes<number>[keyof Nodes<number>];
 export type ParseReply =
   | { ok: true; error: ParseError }
-  | { ok: true; nodes: SyntaxNode[]; root: number; dependencies: string[] };
+  | { ok: true; nodes: SyntaxNode[]; root: number; dependencies: string[]; functions: string[] };
 export type ParseResult = { ok: false; error: ParseError } | { ok: true; node: ASTNode };
 export interface LazyArguments {
   nodes: SyntaxNode[];

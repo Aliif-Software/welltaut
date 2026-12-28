@@ -311,7 +311,20 @@ type Queries = {
   validationView: Method<{ query: ValidationQuery; context: ValidationContext }, StatusReply>;
 };
 
+export type GraphCommand =
+  | { op: 'create' }
+  | { op: 'clone' | 'release' | 'reset' | 'cycles'; id: number }
+  | { op: 'plan'; id: number; paths: readonly string[] }
+  | { op: 'has' | 'dependencies' | 'dependents' | 'unregister' | 'clear'; id: number; path: string }
+  | { op: 'register' | 'replace'; id: number; path: string; paths: readonly string[] }
+  | { op: 'add' | 'remove'; id: number; path: string; member: string }
+  | { op: 'wire'; id: number; path: string; columns: Record<string, readonly string[]> };
+
+type PatternResult = { ok: true; value?: boolean } | { ok: false; reason: string; offset: number };
+
 type Operations = Queries & {
+  pattern: Method<{ source: number[]; subject?: number[] }, { ok: true; result: PatternResult }>;
+  graph: Method<GraphCommand, { ok: true; result: number | boolean | string[] | string[][] | null }>;
   parse: Method<SyntaxRequest, ParseReply>;
   evaluate: Method<EvaluationRequest, { ok: true; result: EvaluationResult }>;
   discover: Method<Calculation, { ok: true; functionNames: string[] }>;

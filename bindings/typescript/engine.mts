@@ -255,6 +255,17 @@ function changed(cs: ChangeSet) {
   );
 }
 
+const defaultRegistries = new WeakMap<Pick<Runtime, 'createSession'>, Registry>();
+function builtinRegistry(runtime: Pick<Runtime, 'createSession'>) {
+  let registry = defaultRegistries.get(runtime);
+  if (!registry) {
+    registry = createExpressionTools(runtime).FunctionRegistry.createWithBuiltins();
+    registry.freeze();
+    defaultRegistries.set(runtime, registry);
+  }
+  return registry;
+}
+
 /** One application session. Host state holds listeners and pending callback commands only. */
 export class Engine {
   readonly #runtime: Pick<Runtime, 'createSession'>;
@@ -387,6 +398,7 @@ export class Engine {
           formatDate: this.#formatDate,
           timeZone: this.#timeZone,
         }),
+      this.#registry ? undefined : builtinRegistry(this.#runtime),
     );
   }
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback, options?: { pure?: boolean }) {

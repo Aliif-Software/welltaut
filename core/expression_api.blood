@@ -143,7 +143,7 @@ priv fn parse_request(live: LiveSession, request: std.json.Value) -> str fails {
     }
     let nodes = syntax_nodes(expr)
     let paths = expr.dependencies()
-    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"nodes\":${nodes.encode()},\"root\":${expr.root},\"dependencies\":${std.json.encode(paths)}${live_status(live)}}")?
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"nodes\":${nodes.encode()},\"root\":${expr.root},\"dependencies\":${std.json.encode(paths)},\"functions\":${std.json.encode(expr.called_functions())}${live_status(live)}}")?
 }
 
 priv fn context_cells(request: std.json.Value, runtime: Runtime) -> Map<str, Cell> fails { SessionIssue } {
