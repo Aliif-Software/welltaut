@@ -12,6 +12,9 @@ pub enum Value {
 pub struct EvalIssue {
     code: str
     message: str = ""
+    dependency: str = ""
+    chain: Vec<str> = []
+    pattern: str = ""
 }
 
 pub enum Cell {
@@ -22,7 +25,7 @@ pub enum Cell {
 }
 
 priv fn numeric(x: f64) -> Value fails { EvalIssue } {
-    if !x.is_finite() { fail EvalIssue { code: "EVAL_NUMERIC_OVERFLOW" } }
+    if !x.is_finite() { fail EvalIssue { code: "EVAL_NUMERIC_OVERFLOW", message: "Expression produced a non-finite number" } }
     Value.Number { value: if x == 0.0 { 0.0 } else { x } }
 }
 
@@ -36,7 +39,7 @@ priv fn value_type(v: Value) -> str {
 }
 
 priv fn null_access(property: str, parent: Value) -> EvalIssue {
-    EvalIssue { code: "EVAL_NULL_ACCESS", message: "Cannot access property \"$property\" on ${value_type(parent)}" }
+    EvalIssue { code: "EVAL_NULL_ACCESS", dependency: property.clone(), message: "Cannot access property \"$property\" on ${value_type(parent)}" }
 }
 
 priv fn mismatch() -> EvalIssue { EvalIssue { code: "EVAL_TYPE_MISMATCH" } }
@@ -98,10 +101,21 @@ priv fn apply_binary(op: str, left: Value, right: Value, decimal: bool) -> Value
         }
     }
     if op == "==" || op == "!=" {
-        let equal = equal_values(left, right)?
+        let equal = try { equal_values(left, right)? } catch {
+            EvalIssue { .. } => fail EvalIssue {
+                code: "EVAL_TYPE_MISMATCH", message: "Cannot compare ${value_type(left)} with ${value_type(right)} using $op"
+            },
+        }
         return Value.Boolean { value: equal == (op == "==") }
     }
-    if left is Value.Null || right is Value.Null { fail EvalIssue { code: "EVAL_NULL_OPERAND" } }
+    if left is Value.Null || right is Value.Null {
+        fail EvalIssue { code: "EVAL_NULL_OPERAND", message: "Operator $op cannot be applied to null" }
+    }
+    if !(left is Value.Number { .. }) || !(right is Value.Number { .. }) {
+        fail EvalIssue {
+            code: "EVAL_TYPE_MISMATCH", message: "Operator $op requires numbers, got ${value_type(left)} and ${value_type(right)}"
+        }
+    }
     let a = as_number(left)?
     let b = as_number(right)?
     match op {
@@ -109,7 +123,7 @@ priv fn apply_binary(op: str, left: Value, right: Value, decimal: bool) -> Value
         "-" => numeric(a - b)?,
         "*" => numeric(a * b)?,
         "/" => {
-            if b == 0.0 { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" } }
+            if b == 0.0 { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO", message: "Division by zero" } }
             numeric(a / b)?
         },
         ">" => Value.Boolean { value: a > b },

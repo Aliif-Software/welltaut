@@ -54,7 +54,42 @@ export interface Row {
   index: number;
 }
 
+export interface Diagnostic {
+  code: string;
+  message: string;
+  path?: string;
+  phase?: 'compile' | 'evaluate' | 'visibility' | 'derive';
+  dependencyPath?: string;
+  dependencyChain?: string[];
+  rowKey?: string;
+  patternProblem?: string;
+}
+
+interface SnapshotBase {
+  schemaVersion?: string;
+  values: Record<string, Input>;
+  errors: Record<string, Diagnostic>;
+}
+
+export interface LegacySnapshot extends SnapshotBase {
+  version: 1;
+  rowKeys?: Record<string, Row[]>;
+}
+
+export interface OrderedSnapshot extends SnapshotBase {
+  version: 2;
+  rowKeys: Record<string, Row[]>;
+  order: Record<string, string[]>;
+  presentContainers: string[];
+}
+
+export type Snapshot = LegacySnapshot | OrderedSnapshot;
+export type Migration = { type: 'rename'; from: string; to: string } | { type: 'default'; path: string; value: Input };
+
+type SnapshotCommand = { export: null } | { migrate: { state: Snapshot; steps: readonly Migration[] } };
+
 export type Command =
+  | SnapshotCommand
   | { compile: Calculation }
   | { read: readonly string[] | null }
   | { rows: string }
@@ -63,20 +98,29 @@ export type Command =
   | { undo: null }
   | { redo: null };
 
-export type SessionResult =
+interface Updates extends Fields {
+  rows?: { numeric: Row[]; presentation: Row[] };
+  deletedPaths?: string[];
+  orderChangedPaths?: string[];
+  presenceChangedPaths?: string[];
+}
+
+type Reply<C> = C extends { export: null }
+  ? { ok: true; state: OrderedSnapshot }
+  : C extends SnapshotCommand
+    ? { ok: true; state: Snapshot }
+    : Updates;
+
+export type SessionResult<C extends Command = Command> =
   | Failure
-  | (Fields & {
+  | (Reply<C> & {
       revision: number;
       canUndo: boolean;
       canRedo: boolean;
-      rows?: { numeric: Row[]; presentation: Row[] };
-      deletedPaths?: string[];
-      orderChangedPaths?: string[];
-      presenceChangedPaths?: string[];
     });
 
 export interface Session {
-  execute(command: Command): SessionResult;
+  execute<C extends Command>(command: C): SessionResult<C>;
   dispose(): void;
 }
 
@@ -171,7 +215,7 @@ export function createRuntime(module: WebAssembly.Module): Runtime {
       if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
     }
     return {
-      execute(command) {
+      execute<C extends Command>(command: C): SessionResult<C> {
         if (disposed) throw new Error('Session is disposed');
         const input = encode(command);
         const n = scratch(input.length, (ptr) => {
@@ -182,7 +226,7 @@ export function createRuntime(module: WebAssembly.Module): Runtime {
           if (n <= 0 || n > maxResponse) throw new RangeError('Invalid session response size');
           return scratch(n, (ptr) => {
             if (wasm.wt_session_take_v1(handle, ptr, n) !== n) throw new Error('Cannot retrieve session result');
-            return JSON.parse(decoder.decode(bytes(ptr, n))) as SessionResult;
+            return JSON.parse(decoder.decode(bytes(ptr, n))) as SessionResult<C>;
           });
         } catch (error) {
           // The command may have committed. Never repeat it to recover a lost reply.

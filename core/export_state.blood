@@ -1,0 +1,59 @@
+namespace welltaut
+
+priv fn issue_record(s: Session, path: str, issue: EvalIssue, phase: str) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("code", std.json.Value.Str { value: issue.code.clone() })
+    obj.push("message", std.json.Value.Str { value: issue.message.clone() })
+    obj.push("path", std.json.Value.Str { value: path.clone() })
+    obj.push("phase", std.json.Value.Str { value: phase.clone() })
+    if !issue.dependency.is_empty() {
+        obj.push("dependencyPath", std.json.Value.Str { value: issue.dependency.clone() })
+    }
+    if !issue.pattern.is_empty() {
+        obj.push("patternProblem", std.json.Value.Str { value: issue.pattern.clone() })
+    }
+    let chain = std.buf.new<std.json.Value>()
+    for source in issue.chain { chain.push(std.json.Value.Str { value: source.clone() }) }
+    obj.push("dependencyChain", std.json.Value.List { items: move chain })
+    let scope = row_scope(path)
+    if !scope.starts.is_empty() {
+        let i = scope.starts.len() - 1
+        let root = path[..scope.starts[i]]
+        if s.layout.rows.roots.get_view(root) is .Some(set) {
+            if set.keys.lookup(scope.indices[i]) is .Some(key) {
+                obj.push("rowKey", std.json.Value.Str { value: move key })
+            }
+        }
+    }
+    obj.finish()
+}
+
+priv fn export_state(s: Session) -> Snapshot fails { SessionIssue } {
+    let state = new_snapshot(2)
+    state.schema_version = s.layout.version.clone()
+    state.has_keys = true
+    for path in s.layout.fields.keys_view() {
+        let .Some(cell) = s.cells.get_view(path) else { continue }
+        match cell {
+            Cell.Ready { value } => {
+                let result = try { encode_result(value)? } catch {
+                    EvalIssue { code, .. } => fail SessionIssue { code: code.clone(), path: path.clone() },
+                }
+                state.values.insert(path.clone(), move result)
+            },
+            Cell.Failed { issue } => {
+                state.errors.insert(path.clone(), issue_record(s, path, issue, "evaluate"))
+            },
+            Cell.Missing | Cell.Column { .. } => {},
+        }
+    }
+    for path in s.layout.rows.roots.keys_view() {
+        state.row_keys.insert(path.clone(), list_rows(s.layout.rows, path, false))
+        let keys = Vec.new<str>()
+        for entry in list_rows(s.layout.rows, path, true) { keys.push(entry.key.clone()) }
+        state.order.insert(path.clone(), move keys)
+    }
+    state.containers = s.layout.present.items_view().to_vec()
+    state.containers.sort()
+    state
+}

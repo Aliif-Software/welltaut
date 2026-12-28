@@ -8,6 +8,7 @@ import { createRuntime } from '../bindings/typescript/calculate.mts';
 import { checkCollections } from './collections.mjs';
 import { checkHandles, checkLimits } from './lifetime.mjs';
 import { checkSessions } from './live.mjs';
+import { checkMigrations } from './migrations.mjs';
 import { WtEngine, EngineHistory } from './reference.mjs';
 import { scenarios } from './scenarios.mjs';
 import { schemas } from './schemas.mjs';
@@ -138,6 +139,7 @@ try {
   assert.equal(results[0].values.total, '89.96');
   await checkSessions({ runtime, nativeFile, example, directory, compile, snapshot, EngineHistory, invoice });
   await checkCollections({ runtime, example, nativeFile, directory, compile, snapshot });
+  await checkMigrations({ runtime, example, nativeFile, directory });
   checkHandles(module);
   await checkLimits(runtime, example, nativeFile, directory);
   for (let i = 0; i < 200; i++) assert.deepEqual(calculate(invoice), results[0]);

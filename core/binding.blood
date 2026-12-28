@@ -140,8 +140,8 @@ priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>, layout: La
                 dependencies.push("${path}${full[name.len()..]}")
             }
             dependencies.push(path.clone())
-        }
-        rule.nodes[id] = move node
+            rule.nodes[id] = Node.Bound { path: path.clone(), name: move name }
+        } else { rule.nodes[id] = move node }
     }
     dependencies
 }

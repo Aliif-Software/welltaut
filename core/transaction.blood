@@ -79,7 +79,7 @@ priv fn flush(mut s: Session, plan: [str]) {
     for path in plan {
         if !s.dirty.remove(path) { continue }
         let .Some(expr) = s.rules.get_view(path) else { continue }
-        let result = calculate(expr, s, s.exact.contains(path))
+        let result = calculate(path, expr, s, s.exact.contains(path))
         write_cell(mut s, path, move result)
     }
 }

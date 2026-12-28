@@ -80,8 +80,13 @@ priv fn execute_command(mut live: LiveSession, input: [u8]) -> str fails { Sessi
     if keys.len() != 1 { fail bad_request("") }
     let op = keys.get(0).clone()
     if op == "compile" { return replace_session(mut live, values.get(0))? }
+    if op == "migrate" { return migrate_request(values.get(0), live_status(live))? }
     if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
     match op {
+        "export" => {
+            if !(values.get(0) is std.json.Value.Null) { fail bad_request(op) }
+            snapshot_reply(export_state(live.engine)?, live_status(live))?
+        },
         "read" => select_fields(live, values.get(0))?,
         "rows" => render_rows(live, values.get(0))?,
         "preview" | "batch" => apply_commands(mut live, values.get(0), op == "preview")?,

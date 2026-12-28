@@ -18,6 +18,28 @@ function changed(before, after, path) {
 function operations(invoice) {
   const sequence = [
     { read: null },
+    {
+      compile: {
+        schema: {
+          zero: { value: 0 },
+          absent: {},
+          nil: { value: null },
+          text: { value: 'bad' },
+          arr: { value: [1] },
+          ratio: { rule: '1/zero' },
+          downstream: { rule: 'ratio * 2' },
+          last: { rule: 'downstream+ratio' },
+          missing: { rule: 'absent+1' },
+          invalid: { rule: 'text / 2' },
+          nullValue: { rule: 'nil+1' },
+          bounds: { rule: 'arr[7]' },
+          unknown: { rule: 'UNKNOWN(1)' },
+          arity: { rule: 'ABS(1,2)' },
+          pattern: { rule: 'MATCH(text,CONCAT("("))' },
+        },
+      },
+    },
+    { export: null },
     { compile: invoice },
     { read: ['total', 'quantity', 'total'] },
     { preview: [edit('quantity', 9)] },
@@ -107,6 +129,8 @@ export async function checkSessions({
           history.attach();
           revision++;
           expected = snapshot(active.engine, active.paths);
+        } else if ('export' in op) {
+          assert.deepEqual(actual.state, active.engine.exportState(), label + ' snapshot');
         } else if ('read' in op) {
           expected = snapshot(active.engine, new Set(op.read ?? active.paths));
         } else if (op.preview) {

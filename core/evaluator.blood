@@ -15,15 +15,24 @@ pub fn Expression.evaluate_with(expr: Expression, cells: Map<str, Cell>, runtime
 
 priv fn read_cell(cells: Map<str, Cell>, path: str) -> Value fails { EvalIssue } {
     let .Some(cell) = cells.get_view(path) else {
-        fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"$path\" is not defined" }
+        fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE", dependency: path.clone(), message: "Identifier \"$path\" is not defined" }
     }
     match cell {
         Cell.Missing | Cell.Column { .. } => fail EvalIssue {
-            code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"$path\" is not defined"
+            code: "EVAL_UNDEFINED_RUNTIME_VALUE", dependency: path.clone(), message: "Identifier \"$path\" is not defined"
         },
         Cell.Ready { value } => value.clone(),
-        Cell.Failed { issue } => fail issue.clone(),
+        Cell.Failed { issue } => {
+            let upstream = issue.clone()
+            upstream.dependency = path.clone()
+            fail upstream
+        },
     }
+}
+
+priv fn absent(cells: Map<str, Cell>, path: str) -> bool {
+    let .Some(cell) = cells.get_view(path) else { return true }
+    cell is Cell.Missing
 }
 
 priv fn parse_numeric(raw: str) -> Value fails { EvalIssue } {
@@ -42,6 +51,16 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
         Node.Boolean { value } => Value.Boolean { value },
         Node.Text { value } => Value.Text { value: value.clone() },
         Node.Null => Value.Null,
+        Node.Bound { path, name } => {
+            if path.contains("[*]") { return read_column(cells, path, runtime)? }
+            if absent(cells, path) {
+                let end: u64 = 0
+                while end < name.len() && name.byte(end) != '.' && name.byte(end) != '[' { end += 1 }
+                let root = name[..end].clone()
+                fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"$root\" is not defined", dependency: move root }
+            }
+            read_operand(cells, path, runtime)?
+        },
         Node.RowIndex { value, item_alias } => {
             if item_alias && !binding.is_empty() { fail null_access("index", binding[0]) }
             numeric(value.to_f64())?
@@ -53,8 +72,14 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
         },
         Node.Unary { op, argument } => {
             let v = evaluate_node(expr, cells, runtime, binding, argument)?
-            if op == "!" { return Value.Boolean { value: !as_boolean(v)? } }
-            if runtime.decimal && !(v is Value.Null) {
+            if op == "!" {
+                let Value.Boolean { value } = v else {
+                    fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Logical NOT requires boolean, got ${value_type(v)}" }
+                }
+                return Value.Boolean { value: !value }
+            }
+            if v is Value.Null { fail EvalIssue { code: "EVAL_NULL_OPERAND", message: "Unary minus cannot be applied to null" } }
+            if runtime.decimal {
                 let value = exact_number(v)?
                 return Value.Exact { value: Decimal { numerator: value.numerator.neg(), denominator: value.denominator.clone() } }
             }
@@ -87,7 +112,7 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
                 fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot index ${value_type(parent)} with [$index]" }
             }
             if index >= items.len() {
-                fail EvalIssue { code: "EVAL_OUT_OF_BOUNDS", message: "Index $index is out of bounds for array of length ${items.len()}" }
+                fail EvalIssue { code: "EVAL_OUT_OF_BOUNDS", dependency: "[$index]", message: "Index $index is out of bounds for array of length ${items.len()}" }
             }
             items[index].clone()
         },

@@ -11,10 +11,10 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
     }
     if name == "MATCH" {
         if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
-        let Value.Text { value: text } = args[0] else { fail mismatch() }
-        let Value.Text { value: pattern } = args[1] else { fail mismatch() }
+        let Value.Text { value: text } = args[0] else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "MATCH expected two strings" } }
+        let Value.Text { value: pattern } = args[1] else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "MATCH expected two strings" } }
         let matched = try { compile_pattern(pattern)?.search(text)? } catch {
-            PatternIssue { reason, .. } => fail EvalIssue { code: "EVAL_INVALID_ARGUMENT", message: reason.clone() },
+            PatternIssue { reason, .. } => fail EvalIssue { code: "EVAL_INVALID_ARGUMENT", message: "MATCH failed ($reason).", pattern: reason.clone() },
         }
         return Value.Boolean { value: matched }
     }
@@ -35,7 +35,7 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
         let Value.Number { value: y } = args[1] else { fail mismatch() }
         if name == "ROUND" { return standard_round(x, y)? }
         if name == "POWER" { return numeric(x.pow(y))? }
-        if y == 0.0 { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" } }
+        if y == 0.0 { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO", message: "Modulo by zero" } }
         let magnitude = x.abs().rem_euclid(y.abs())
         return numeric(if x < 0.0 { -magnitude } else { magnitude })?
     }
@@ -54,7 +54,7 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
     if name == "CONCAT" {
         let text = ""
         for arg in args {
-            let Value.Text { value } = arg else { fail mismatch() }
+            let Value.Text { value } = arg else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "CONCAT expected strings, got ${value_type(arg)}" } }
             text.push(value)
         }
         return Value.Text { value: move text }
@@ -97,7 +97,7 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
         "CEIL" => numeric(x.ceil())?,
         "FLOOR" => numeric(x.floor())?,
         "SQRT" => {
-            if x < 0.0 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENT" } }
+            if x < 0.0 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENT", message: "SQRT cannot take a negative number" } }
             numeric(x.sqrt())?
         },
         _ => fail EvalIssue { code: "EVAL_UNKNOWN_FUNCTION" },
@@ -111,7 +111,7 @@ priv fn aggregate(name: str, args: [Value]) -> Value fails { EvalIssue } {
         if arg is Value.Null { continue }
         count += 1
         if name == "COUNT" { continue }
-        let x = as_number(arg)?
+        let Value.Number { value: x } = arg else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected numbers, got ${value_type(arg)}" } }
         if name == "MIN" {
             if count == 1 || x < result { result = x }
         } else if name == "MAX" {

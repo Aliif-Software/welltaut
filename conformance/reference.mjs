@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 const { outputFiles } = await build({
   stdin: {
     contents:
-      "export * from './graph/dependency-graph'; export {WtEngine} from './core/engine'; export {EngineHistory} from './core/history'; export {Parser} from './parser/parser';",
+      "export * from './graph/dependency-graph'; export {WtEngine} from './core/engine'; export {EngineHistory} from './core/history'; export {renamePath,ensureDefault} from './core/migration'; export {Parser} from './parser/parser';",
     resolveDir: fileURLToPath(new URL('../packages/core/src/', import.meta.url)),
     loader: 'ts',
   },
@@ -13,5 +13,13 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 });
-export const { WtEngine, EngineHistory, DependencyGraph, getTargetedExecutionPlan, Parser, extractDependencies } =
-  await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
+export const {
+  WtEngine,
+  EngineHistory,
+  renamePath,
+  ensureDefault,
+  DependencyGraph,
+  getTargetedExecutionPlan,
+  Parser,
+  extractDependencies,
+} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));

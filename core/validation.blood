@@ -87,7 +87,7 @@ pub fn Session.preserve_visibility(mut s: Session, path: str, source: str) fails
 priv fn refresh_visibility(mut s: Session, path: str) {
     let .Some(expr) = s.validation.visibility.get_view(path) else { return }
     let decimal = s.exact.contains(path) || uses_decimal(s.validation.watchers.dependencies(path), s.exact)
-    let result = calculate(expr, s, decimal)
+    let result = calculate(path, expr, s, decimal)
     let _ = s.validation.failures.remove(path)
     let visible = match result {
         Cell.Missing | Cell.Column { .. } => false,

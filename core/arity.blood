@@ -11,7 +11,13 @@ priv fn check_arity(name: str, n: u64) fails { EvalIssue } {
         "IF" => n == 3,
         "ROUND" | "SUM_IF" => n == 2 || n == 3,
         "COALESCE" | "CONCAT" | "SUM" | "COUNT" | "MIN" | "MAX" | "AVG" => n >= 1,
-        _ => fail EvalIssue { code: "EVAL_UNKNOWN_FUNCTION" },
+        _ => fail EvalIssue { code: "EVAL_UNKNOWN_FUNCTION", message: "Unknown function: $name", dependency: name.clone() },
     }
-    if !ok { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+    if !ok {
+        fail EvalIssue {
+            code: "EVAL_INVALID_ARGUMENTS"
+            message: "Function $name received $n arguments, which does not match its arity"
+            dependency: name.clone()
+        }
+    }
 }

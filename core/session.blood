@@ -45,9 +45,17 @@ priv fn compile_for_date(inputs: Map<str, Value>, rules: Map<str, str>, precisio
     compile_layout(move layout, move today)?
 }
 
-priv fn calculate(expr: Expression, s: Session, decimal: bool) -> Cell {
+priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool) -> Cell {
     let value = try { materialize(expr.evaluate_with(s.cells, Runtime { decimal, today: s.today.clone() })?)? } catch {
-        EvalIssue { code, message } => return Cell.Failed { issue: EvalIssue { code: code.clone(), message: message.clone() } },
+        EvalIssue { code, message, chain, dependency, pattern } => {
+            let cause = chain.clone()
+            if cause.is_empty() && !dependency.is_empty() && dependency != path { cause.push(dependency.clone()) }
+            if cause.is_empty() || cause[cause.len() - 1] != path { cause.push(path.clone()) }
+            return Cell.Failed { issue: EvalIssue {
+                code: code.clone(), message: message.clone(), pattern: pattern.clone()
+                dependency: dependency.clone(), chain: move cause
+            } }
+        },
     }
     Cell.Ready { value: move value }
 }
@@ -55,7 +63,7 @@ priv fn calculate(expr: Expression, s: Session, decimal: bool) -> Cell {
 priv fn recompute(mut session: Session, plan: [str]) {
     for path in plan {
         let .Some(expr) = session.rules.get_view(path) else { continue }
-        let cell = calculate(expr, session, session.exact.contains(path))
+        let cell = calculate(path, expr, session, session.exact.contains(path))
         session.cells.insert(path.clone(), move cell)
     }
 }

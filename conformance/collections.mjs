@@ -89,6 +89,7 @@ function operations() {
   return mutations.flatMap((operation) => [
     operation,
     { read: null },
+    { export: null },
     ...['orders', a, b, 'orders[2].lines', 'extras'].map((path) => ({ rows: path })),
   ]);
 }
@@ -146,6 +147,8 @@ export async function checkCollections({ runtime, example, nativeFile, directory
         assert.deepEqual(actual.values, state.values, label + ' values');
         assert.deepEqual(actual.errors, state.errors, label + ' errors');
         assert.deepEqual([...actual.decimals].sort(), state.decimals.sort(), label + ' decimal tags');
+      } else if ('export' in op) {
+        assert.deepEqual(actual.state, engine.exportState(), label + ' V2 state');
       } else if (op.rows) {
         assert.deepEqual(actual.rows.numeric, engine.getCollectionRows(op.rows), label + ' numeric rows');
         assert.deepEqual(actual.rows.presentation, expected, label + ' presentation rows');
