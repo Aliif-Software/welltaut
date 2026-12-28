@@ -24,7 +24,7 @@ async function stageAdapter(name) {
   manifest.dependencies['@welltaut/core'] = '^' + version;
   delete manifest.scripts;
   delete manifest.devDependencies;
-  delete manifest.publishConfig;
+  manifest.publishConfig = { ...manifest.publishConfig, tag: 'blood' };
   await rm(dir, { force: true, recursive: true });
   await mkdir(dir);
   for (const file of manifest.files) {

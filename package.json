@@ -15,6 +15,8 @@
     "build": "pnpm -r run build",
     "build:blood": "sh scripts/build-blood.sh",
     "check:blood": "pnpm run test:blood && pnpm run verify:blood",
+    "build:blood:demos": "pnpm run build:blood && node conformance/demos.mjs",
+    "test:blood:browser": "pnpm run build:blood:demos && node conformance/browser.mjs",
     "test:blood": "sh conformance/check.sh",
     "test:blood:consumers": "pnpm run build:blood && sh conformance/consumers.sh",
     "pack:blood": "pnpm run build:blood && pnpm --filter @welltaut/core run build:types && pnpm --filter @welltaut/angular --filter @welltaut/react --filter @welltaut/json-schema --filter welltaut run build && node scripts/pack-blood.mjs",

@@ -19,7 +19,7 @@ if (!version) throw new Error('Missing version in core/package.blood');
 const pkg = JSON.parse(await readFile(join(core, 'package.json'), 'utf8'));
 delete pkg.scripts;
 delete pkg.devDependencies;
-delete pkg.publishConfig;
+pkg.publishConfig = { ...pkg.publishConfig, tag: 'blood' };
 pkg.version = version;
 pkg.exports['.'] = { workerd: { types: './dist/index.d.mts', default: './dist/worker.mjs' }, ...pkg.exports['.'] };
 pkg.exports['./welltaut.wasm'] = { types: './dist/wasm-exports.d.ts', default: './dist/welltaut.wasm' };

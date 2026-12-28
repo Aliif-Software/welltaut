@@ -1,0 +1,41 @@
+namespace welltaut
+
+// A draft pays for a reverse index only when a row is removed. Keep names
+// in declaration order so removing a tail row also removes tail entries.
+priv struct RowContents {
+    active: bool = false
+    members: Map<str, Set<str>> = Map.new()
+}
+
+priv fn add_member(mut contents: RowContents, name: str) {
+    for i in 0..name.len() {
+        if name.byte(i) != ']' { continue }
+        let slot = contents.members.ensure(name[..i+1].clone(), Set.new())
+        contents.members.with_value_mut(slot) { mut names => let _ = names.insert(name.clone()) }
+    }
+}
+
+priv fn extend_contents(mut draft: Draft, fields: u64, present: u64) {
+    if !draft.contents.active { return }
+    for i in fields..draft.layout.fields.len() { add_member(mut draft.contents, draft.layout.fields.keys_view()[i]) }
+    for i in present..draft.layout.present.len() { add_member(mut draft.contents, draft.layout.present.items_view()[i]) }
+}
+
+priv fn remove_item(mut draft: Draft, path: str, slot: u64) fails { SessionIssue } {
+    let _ = collection_template(draft.layout, path)?
+    if row_position(draft.layout.rows, path, slot).is_none() { return }
+    if !draft.contents.active {
+        draft.contents.active = true
+        extend_contents(mut draft, 0, 0)
+    }
+    let _ = remove_row(mut draft.layout.rows, path, slot)
+    let .Some(members) = draft.contents.members.remove("${path}[${slot}]") else { return }
+    let i = members.len()
+    while i > 0 {
+        i -= 1
+        let key = members.items_view()[i]
+        let _ = draft.inputs.remove(key)
+        let _ = draft.layout.present.remove(key)
+        let _ = draft.layout.fields.shift_remove(key)
+    }
+}

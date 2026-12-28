@@ -67,10 +67,28 @@ priv fn set_metadata(mut field: Declaration, key: str, raw: std.json.Value, path
     }
 }
 
+// Existing row owners need no template discovery for an ordinary leaf
+// update or an extension outside their template.
+priv fn patch_is_local(layout: Layout, path: str) -> bool {
+    let scope = row_scope(path)
+    if scope.starts.is_empty() { return true }
+    for level in 0..scope.starts.len() {
+        let root = path[..scope.starts[level]]
+        // An explicit leaf can reserve a slot before its collection is
+        // materialized. Declaring that collection changes wildcard binding.
+        if !layout.fields.contains(root) || row_position(layout.rows, root, scope.indices[level]).is_none() { return false }
+    }
+    if layout.fields.contains(path) { return true }
+    let level = scope.starts.len() - 1
+    let .Some(root) = layout.fields.get_view(path[..scope.starts[level]]) else { return false }
+    let .Some(id) = root.template else { return false }
+    !layout.templates[id].contains(path[scope.ends[level]+1..])
+}
+
 // A patch on a declared template field can introduce a sparse row. Unknown
 // runtime extensions use an identity without filling unrelated defaults.
 priv fn materialize_patch(mut draft: Draft, path: str) fails { SessionIssue } {
-    if !path.contains("[") { return }
+    if patch_is_local(draft.layout, path) { return }
     let existing = draft.layout.fields.contains(path)
     let names = collect_symbols(draft.layout)?
     let templated = !existing && names.templates.contains(wildcard_column(path))

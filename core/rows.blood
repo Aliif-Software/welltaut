@@ -25,6 +25,7 @@ priv struct RowSet {
 
 priv struct Rows {
     roots: Map<str, RowSet>
+    descendants: RowContents = RowContents {}
     sequence: u64
     count: u64
     limits: RowLimits
@@ -35,6 +36,8 @@ priv fn new_rows() -> Rows {
 }
 
 priv fn ensure_collection(mut rows: Rows, path: str) -> u64 {
+    if rows.roots.index_of_opt(path) is .Some(i) { return i }
+    add_member(mut rows.descendants, path)
     rows.roots.ensure(path.clone(), RowSet {
         keys: Map.new(), slots: Map.new(), order: [], positions: Map.new(), next: 0
     })
@@ -108,17 +111,24 @@ priv fn remove_row(mut rows: Rows, path: str, index: u64) -> bool {
         let _ = group.order.try_remove(position)
         for rank in position..group.order.len() { group.positions.insert(group.order[rank], rank) }
         if index + 1 == group.next {
-            group.next = 0
-            for other in group.keys.keys_view() {
-                if other >= group.next { group.next = other + 1 }
+            group.next = index
+            if index > 0 && !group.keys.contains(index - 1) {
+                group.next = 0
+                for other in group.keys.keys_view() {
+                    if other >= group.next { group.next = other + 1 }
+                }
             }
         }
     }
     rows.count -= 1
-    let prefix = "${path}[${index}]."
-    for root in rows.roots.keys() {
-        if root.starts_with(prefix) {
-            if rows.roots.shift_remove(root) is .Some(subtree) { rows.count -= subtree.keys.len() }
+    if rows.descendants.members.remove("${path}[${index}]") is .Some(nested) {
+        for root in nested.items_view() {
+            if rows.roots.shift_remove(root) is .Some(subtree) {
+                rows.count -= subtree.keys.len()
+                for child in subtree.keys.keys_view() {
+                    let _ = rows.descendants.members.remove("${root}[${child}]")
+                }
+            }
         }
     }
     true

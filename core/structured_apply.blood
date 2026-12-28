@@ -23,6 +23,7 @@ priv fn retire_regions(mut draft: Draft, plan: RecordPlan) {
         else {
             let group = draft.layout.rows.roots.values_view()[i]
             rows.count += group.order.len()
+            add_member(mut rows.descendants, path)
             rows.roots.insert(path.clone(), group.clone())
         }
     }

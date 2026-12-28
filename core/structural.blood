@@ -7,6 +7,7 @@ priv struct Draft {
     inputs: Map<str, Value>
     recheck: Set<str> = Set.new()
     deletions: Set<str> = Set.new()
+    contents: RowContents = RowContents {}
 }
 
 priv fn current_draft(s: Session) -> Draft {
@@ -116,24 +117,9 @@ priv fn append_item(mut draft: Draft, path: str, overrides: Map<str, Value>) fai
     let _ = append_row(mut draft, path, true, overrides)?
 }
 
-priv fn remove_item(mut draft: Draft, path: str, slot: u64) fails { SessionIssue } {
-    let _ = collection_template(draft.layout, path)?
-    if !remove_row(mut draft.layout.rows, path, slot) { return }
-    let prefix = "${path}[${slot}]."
-    let keep = Map.new<str, Declaration>()
-    let fields = std.mem.replace(mut draft.layout.fields, Map.new())
-    for i in 0..fields.len() {
-        let key = fields.keys_view()[i]
-        if key.starts_with(prefix) { let _ = draft.inputs.remove(key) }
-        else { keep.insert(key.clone(), fields.values_view()[i].clone()) }
-    }
-    draft.layout.fields = move keep
-    for key in draft.layout.present.items_view().to_vec() {
-        if key.starts_with(prefix) { let _ = draft.layout.present.remove(key) }
-    }
-}
-
 priv fn apply_mutation(mut draft: Draft, command: Mutation, source: Session) fails { SessionIssue } {
+    let fields = draft.layout.fields.len()
+    let present = draft.layout.present.len()
     match command {
         Mutation.Write { edit } => set_draft_input(mut draft, edit.path, edit.value)?,
         Mutation.Delete { path } => {
@@ -157,4 +143,5 @@ priv fn apply_mutation(mut draft: Draft, command: Mutation, source: Session) fai
             let _ = move_row(mut draft.layout.rows, path, key, position)?
         },
     }
+    extend_contents(mut draft, fields, present)
 }

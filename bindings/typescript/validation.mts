@@ -208,11 +208,11 @@ export class WtValidation {
   setDraft(path: string, draft: FieldDraft | undefined) {
     this.#assertWritable();
     if (this.#disposed) return;
-    if (
-      draft &&
-      (!this.engine.isCompiled() || !Object.hasOwn(this.engine.getSchema(), path) || !this.engine.isFieldVisible(path))
-    )
-      return;
+    if (draft) {
+      if (!this.engine.isCompiled()) return;
+      const lookup = this.engine.readSession.execute({ lookup: path });
+      if (!lookup.ok || !lookup.field?.visible) return;
+    }
     if (this.engine.isInTransaction()) {
       const copy = draft && { ...draft };
       this.engine.stageEffect(() => this.setDraft(path, copy));
