@@ -13,7 +13,7 @@ trap 'rm -rf -- "$out"' EXIT
     blood build welltaut --target wasm32-unknown --emit cdylib -o "$out/welltaut.wasm"
 )
 packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \
-    --module nodenext --skipLibCheck bindings/typescript/calculate.mts
+    --module nodenext --skipLibCheck bindings/typescript/*.mts
 dotnet build examples/blood/Invoice.csproj --artifacts-path "$out/dotnet" --disable-build-servers -m:1 -p:NuGetAudit=false -v:q
 node conformance/hosts.mjs "$out/welltaut.wasm" "$out/welltaut.native" "$out/dotnet/bin/Invoice/debug/Invoice.dll"
 

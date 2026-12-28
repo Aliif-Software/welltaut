@@ -34,6 +34,7 @@ priv fn replay(mut engine: Session, mut source: Vec<HistoryEntry>, mut destinati
         let reply = render_changes(candidate, changes, move status)?
         destination.push(HistoryEntry.Structure { restore: current_draft(engine) })
         let _ = source.try_pop()
+        transfer_validation(engine, mut candidate, false)
         engine = move candidate
         return reply
     }

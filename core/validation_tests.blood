@@ -21,9 +21,9 @@ test "superseded and hidden completions cannot overwrite valid evidence" {
     s.edit("show", Value.Boolean { value: true })?
     let .Some(first) = s.begin_validation("name", Value.Null) else { assert false; return }
     let .Some(second) = s.begin_validation("name", Value.Null) else { assert false; return }
-    assert !s.resolve_validation(first, Verdict { valid: false, message: "stale" })
+    assert !s.resolve_validation(first, ["stale"])
     assert s.pending("name")
-    assert s.resolve_validation(second, Verdict { valid: true, message: "" })
+    assert s.resolve_validation(second, [])
     assert !s.pending("name")
     assert s.verdict("name").is_some()
     s.edit("show", Value.Boolean { value: false })?
@@ -32,7 +32,7 @@ test "superseded and hidden completions cannot overwrite valid evidence" {
     let .Some(late) = s.begin_validation("name", Value.Null) else { assert false; return }
     s.edit("show", Value.Boolean { value: false })?
     s.edit("show", Value.Boolean { value: true })?
-    assert !s.resolve_validation(late, Verdict { valid: false, message: "stale" })
+    assert !s.resolve_validation(late, ["stale"])
     assert s.verdict("name").is_none()
 }
 
@@ -60,7 +60,7 @@ test "nested rollback restores omission, staged reads and active validation tick
     s.rollback()?
     assert s.is_visible("fee")
     assert as_number(s.read("total")?)? == 5.0
-    assert s.resolve_validation(ticket, Verdict { valid: true, message: "" })
+    assert s.resolve_validation(ticket, [])
     s.edit("show", Value.Boolean { value: false })?
     assert s.verdict("fee").is_none()
     assert as_number(s.read("fee")?)? == 4.0
@@ -98,4 +98,20 @@ test "scope traversal follows presentation, de-duplicates branches and keeps mis
     assert matches[1].path == "items[1].a"
     assert matches[4].path == "items[0].z"
     assert matches[5].missing_key == .Some("old")
+}
+
+test "a replacement cannot reuse an earlier validation identity" {
+    let live = new_live_session()
+    let request = "{\"compile\":{\"schema\":{\"name\":{\"value\":\"good\"}}}}"
+    let _ = execute_command(mut live, request)?
+    let .Some(old) = live.engine.begin_validation("name", Value.Text { value: "good" }) else { assert false; return }
+    let _ = execute_command(mut live, request)?
+    let .Some(current) = live.engine.begin_validation("name", Value.Text { value: "good" }) else { assert false; return }
+    assert current.id > old.id
+    assert !live.engine.resolve_validation(old, ["obsolete"])
+    assert live.engine.pending("name")
+    assert live.engine.resolve_validation(current, ["first", "second"])
+    assert !live.engine.resolve_validation(current, [])
+    let .Some(verdict) = live.engine.verdict("name") else { assert false; return }
+    assert verdict.errors.len() == 2 && verdict.errors[1].message == "second"
 }

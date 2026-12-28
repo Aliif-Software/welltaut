@@ -29,6 +29,7 @@ priv fn replace_session(mut live: LiveSession, request: std.json.Value) -> str f
     let candidate = compile_request(request)?
     let meta = live_metadata(live.revision + 1, 0, 0)
     let reply = check_reply(render_fields(candidate, candidate.cells, candidate.graph.declarations.keys_view(), meta))?
+    transfer_validation(live.engine, mut candidate, true)
     live.engine = move candidate
     live.revision += 1
     live.past.clear()
@@ -81,6 +82,7 @@ priv fn execute_command(mut live: LiveSession, input: [u8]) -> str fails { Sessi
     let op = keys.get(0).clone()
     if op == "compile" { return replace_session(mut live, values.get(0))? }
     if op == "migrate" { return migrate_request(values.get(0), live_status(live))? }
+    if op == "asyncValidation" { return async_command(mut live, values.get(0))? }
     if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
     match op {
         "import" => import_state(mut live, values.get(0))?,

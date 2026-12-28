@@ -1,52 +1,50 @@
 namespace welltaut
 
-// The host runs validators and owns timers. Only current tickets can publish.
+// A ticket belongs to a live session. Recompilation clears evidence while
+// retaining the host's registrations and monotonically increasing sequence.
 pub struct ValidationTicket {
     path: str
     id: u64
-    candidate: Value
-}
-
-pub struct Verdict {
-    valid: bool
-    message: str
 }
 
 priv struct ValidationState {
-    next: u64
-    pending: Map<str, u64>
-    resolved: Map<str, Verdict>
-    checks: Map<str, Vec<CompiledCheck>>
-    watchers: Graph
-}
-
-priv fn new_validation() -> ValidationState {
-    ValidationState {
-        next: 0
-        pending: Map.new()
-        resolved: Map.new()
-        checks: Map.new()
-        watchers: Graph.new()
-    }
+    next: u64 = 0
+    registered: Set<str> = Set.new()
+    pending: Map<str, u64> = Map.new()
+    candidates: Map<str, Value> = Map.new()
+    resolved: Map<str, ValidationResult> = Map.new()
+    checks: Map<str, Vec<CompiledCheck>> = Map.new()
+    watchers: Graph = Graph.new()
 }
 
 pub fn Session.cancel_validation(mut s: Session, path: str) {
-    let _ = s.validation.pending.remove(path)
-    let _ = s.validation.resolved.remove(path)
+    let _ = s.validation.pending.shift_remove(path)
+    let _ = s.validation.candidates.remove(path)
+    let _ = s.validation.resolved.shift_remove(path)
 }
 
 pub fn Session.begin_validation(mut s: Session, path: str, move candidate: Value) -> Option<ValidationTicket> {
     s.cancel_validation(path)
     if !s.graph.has_path(path) || !s.is_visible(path) { return .None }
+    if s.validation.next == 9007199254740991 { return .None }
     s.validation.next += 1
     s.validation.pending.insert(path.clone(), s.validation.next)
-    .Some(ValidationTicket { path: path.clone(), id: s.validation.next, candidate: move candidate })
+    s.validation.candidates.insert(path.clone(), move candidate)
+    .Some(ValidationTicket { path: path.clone(), id: s.validation.next })
 }
 
-pub fn Session.resolve_validation(mut s: Session, ticket: ValidationTicket, move result: Verdict) -> bool {
+priv fn remote_result(path: str, errors: [str]) -> ValidationResult {
+    let result = ValidationResult { path: path.clone() }
+    for message in errors {
+        result.errors.push(ValidationMessage { rule: "async", message: message.clone() })
+    }
+    result
+}
+
+pub fn Session.resolve_validation(mut s: Session, ticket: ValidationTicket, errors: [str]) -> bool {
     if s.validation.pending.lookup(ticket.path) != .Some(ticket.id) { return false }
-    let _ = s.validation.pending.remove(ticket.path)
-    s.validation.resolved.insert(ticket.path.clone(), move result)
+    let _ = s.validation.pending.shift_remove(ticket.path)
+    s.validation.resolved.insert(ticket.path.clone(), remote_result(ticket.path, errors))
     true
 }
 
@@ -54,13 +52,65 @@ pub fn Session.pending(s: Session, path: str) -> bool {
     s.validation.pending.contains(path)
 }
 
-pub fn Session.verdict(s: Session, path: str) -> Option<Verdict> {
+pub fn Session.verdict(s: Session, path: str) -> Option<ValidationResult> {
     s.validation.resolved.lookup(path)
 }
 
 priv fn invalidate_validation(mut s: Session, changed: [str]) {
-    for path in changed {
-        s.cancel_validation(path)
-        for field in s.validation.watchers.consumers(path) { s.cancel_validation(field) }
+    if s.validation.candidates.is_empty() { return }
+    for path in changed { s.cancel_validation(path) }
+}
+
+priv fn matching_candidate(s: Session, path: str) -> bool {
+    let .Some(expected) = s.validation.candidates.get_view(path) else { return false }
+    let .Some(cell) = s.cells.get_view(path) else { return false }
+    let Cell.Ready { value } = cell else { return false }
+    if value is Value.Exact { value: decimal } {
+        let Value.Text { value: text } = expected else { return false }
+        return try { decimal.canonical()? == text } catch { EvalIssue { .. } => false }
+    }
+    same_value(value, expected)
+}
+
+priv fn same_row_owners(before: Rows, after: Rows, path: str) -> bool {
+    let scope = row_scope(path)
+    for i in 0..scope.starts.len() {
+        let name = path[..scope.starts[i]]
+        let index = scope.indices[i]
+        let old: Option<str> = if before.roots.get_view(name) is .Some(rows) { rows.keys.lookup(index) } else { .None }
+        let next: Option<str> = if after.roots.get_view(name) is .Some(rows) { rows.keys.lookup(index) } else { .None }
+        if old != next { return false }
+    }
+    true
+}
+
+priv fn retain_request(before: Session, after: Session, path: str) -> bool {
+    if !after.is_visible(path) { return false }
+    let .Some(previous) = before.cells.get_view(path) else { return false }
+    let .Some(current) = after.cells.get_view(path) else { return false }
+    same_cell(previous, current) && same_row_owners(before.layout.rows, after.layout.rows, path)
+}
+
+// Undo and redo restore field state only. Never revive a cancelled request
+// from a historical checkpoint, even when a replacement row has the same value.
+priv fn transfer_validation(before: Session, mut after: Session, recompile: bool) {
+    after.validation.next = before.validation.next
+    after.validation.registered = before.validation.registered.clone()
+    if recompile { return }
+    for i in 0..before.validation.pending.len() {
+        let name = before.validation.pending.keys_view()[i]
+        if !retain_request(before, after, name) { continue }
+        if before.validation.candidates.lookup(name) is .Some(value) {
+            after.validation.pending.insert(name.clone(), before.validation.pending.values_view()[i])
+            after.validation.candidates.insert(name.clone(), move value)
+        }
+    }
+    for i in 0..before.validation.resolved.len() {
+        let name = before.validation.resolved.keys_view()[i]
+        if !retain_request(before, after, name) { continue }
+        if before.validation.candidates.lookup(name) is .Some(value) {
+            after.validation.resolved.insert(name.clone(), before.validation.resolved.values_view()[i].clone())
+            after.validation.candidates.insert(name.clone(), move value)
+        }
     }
 }

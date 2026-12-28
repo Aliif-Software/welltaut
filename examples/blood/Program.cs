@@ -7,6 +7,11 @@ if (args.Length < 2)
 }
 
 using var engine = new Calculator(args[0]);
+if (args[1] == "--async")
+{
+    await AsyncCheck.Run(engine);
+    return 0;
+}
 using var session = args[1] == "--session" ? engine.CreateSession() : null;
 foreach (var file in args.Skip(session is null ? 1 : 2))
 {

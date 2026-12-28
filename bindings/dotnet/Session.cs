@@ -63,7 +63,7 @@ public sealed unsafe partial class Calculator
     }
 }
 
-public sealed class Session : IDisposable
+public sealed partial class Session : IDisposable
 {
     private readonly Calculator owner;
     private readonly ulong handle;

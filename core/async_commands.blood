@@ -1,0 +1,64 @@
+namespace welltaut
+
+priv fn inspect_async(live: LiveSession) -> str fails { SessionIssue } {
+    let results = Vec.new<std.json.Value>()
+    for item in live.engine.validation.resolved.values_view() { results.push(result_record(item)) }
+    let data = "{\"ok\":true,\"pending\":${std.json.encode(live.engine.validation.pending)}"
+    data.push(",\"resolved\":${std.json.encode(results)}${live_status(live)}}")
+    check_reply(move data)?
+}
+
+priv fn validation_ticket(request: std.json.Value) -> u64 fails { SessionIssue } {
+    let .Some(value) = request.get_view("ticket") else { fail bad_request("ticket") }
+    let .Some(id) = value.as_u64() else { fail bad_request("ticket") }
+    if id == 0 || id > 9007199254740991 { fail bad_request("ticket") }
+    id
+}
+
+priv fn finish_validation(mut live: LiveSession, path: str, request: std.json.Value) -> str fails { SessionIssue } {
+    let id = validation_ticket(request)?
+    let .Some(raw) = request.get_view("errors") else { fail bad_request("errors") }
+    let errors = json_strings(raw, "errors")?
+    let status = live_status(live)
+    if live.engine.validation.pending.lookup(path) != .Some(id) {
+        return "{\"ok\":true,\"accepted\":false${status}}"
+    }
+    let .Some(value) = live.engine.validation.candidates.lookup(path) else { fail bad_request(path) }
+    let result = validate_candidate(live.engine, path, move value)
+    for message in errors {
+        result.errors.push(ValidationMessage { rule: "async", message: message.clone() })
+    }
+    let reply = check_reply("{\"ok\":true,\"accepted\":true,\"result\":${result_record(result).encode()}${status}}")?
+    let _ = live.engine.resolve_validation(ValidationTicket { path: path.clone(), id }, errors)
+    reply
+}
+
+priv fn async_command(mut live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let kind = scope_text(request, "type")?
+    if kind == "inspect" { return inspect_async(live)? }
+    let path = scope_text(request, "path")?
+    if !valid_declaration(path, false) { fail bad_request(path) }
+    let status = live_status(live)
+    if kind == "register" || kind == "unregister" {
+        if kind == "register" { let _ = live.engine.validation.registered.insert(path.clone()) }
+        else { let _ = live.engine.validation.registered.remove(path) }
+        live.engine.cancel_validation(path)
+        return "{\"ok\":true${status}}"
+    }
+    if kind == "cancel" {
+        if request.get_view("ticket").is_none() || live.engine.validation.pending.lookup(path) == .Some(validation_ticket(request)?) {
+            live.engine.cancel_validation(path)
+        }
+        return "{\"ok\":true${status}}"
+    }
+    if kind == "begin" {
+        let .Some(raw) = request.get_view("value") else { fail bad_request("value") }
+        let candidate = decode_input(raw, path)?
+        if live.engine.begin_validation(path, move candidate) is .Some(ticket) {
+            return "{\"ok\":true,\"ticket\":${ticket.id}${status}}"
+        }
+        return "{\"ok\":true,\"ticket\":null${status}}"
+    }
+    if kind == "resolve" { return finish_validation(mut live, path, request)? }
+    fail bad_request(kind)
+}

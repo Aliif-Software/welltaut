@@ -5,11 +5,11 @@ priv fn missing_result(path: str) -> ValidationResult {
     ValidationResult { path: path.clone(), errors: [move problem] }
 }
 
-priv fn combined_validation(s: Session, path: str) -> ValidationResult {
+priv fn combined_validation(s: Session, path: str, include_remote: bool) -> ValidationResult {
     let result = s.validate_field(path, .None)
-    if s.is_visible(path) {
+    if include_remote && s.is_visible(path) {
         if s.validation.resolved.get_view(path) is .Some(verdict) {
-            if !verdict.valid { result.errors.push(ValidationMessage { rule: "async", message: verdict.message.clone() }) }
+            for error in verdict.errors { result.errors.push(error.clone()) }
         }
     }
     result
@@ -30,11 +30,13 @@ priv fn scoped_report(s: Session, request: std.json.Value) -> ValidationReport f
             add_result(mut report, missing_result(path), entry.missing_key, true)
             continue
         }
+        let verified = s.validation.registered.contains(path) && matching_candidate(s, path)
         if s.is_visible(path) {
-            add_result(mut report, combined_validation(s, path), owning_row_key(s.layout.rows, path), true)
+            if !verified && s.validation.registered.contains(path) { report.verified = false }
+            add_result(mut report, combined_validation(s, path, verified), owning_row_key(s.layout.rows, path), true)
         }
         add_evaluation(mut report, s, path)
-        if s.is_visible(path) && s.pending(path) { add_pending(mut report, s, path) }
+        if verified && s.is_visible(path) && s.pending(path) { add_pending(mut report, s, path) }
     }
     report
 }
@@ -52,7 +54,7 @@ priv fn path_report(s: Session, request: std.json.Value) -> ValidationReport fai
         for name in json_strings(request, "paths")? { let _ = paths.insert(name.clone()) }
     }
     for path in paths.items_view() {
-        let result = if s.layout.fields.contains(path) { combined_validation(s, path) } else { missing_result(path) }
+        let result = if s.layout.fields.contains(path) { combined_validation(s, path, true) } else { missing_result(path) }
         add_result(mut report, result, owning_row_key(s.layout.rows, path), false)
     }
     if all {

@@ -107,6 +107,7 @@ priv fn publish_candidate(mut live: LiveSession, move candidate: Session, previe
     let reply = render_changes(candidate, changes, move status)?
     if publish {
         let previous = current_draft(live.engine)
+        transfer_validation(live.engine, mut candidate, false)
         live.engine = move candidate
         record_history(mut live, HistoryEntry.Structure { restore: move previous })
     }
