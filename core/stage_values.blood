@@ -1,0 +1,79 @@
+namespace welltaut
+
+// A synchronous batch must reject each bad write immediately. Keep validated
+// inputs in order until the callback needs a full draft. Most callbacks only
+// write and commit, so they never copy the schema, graph or untouched cells.
+priv fn materialize_stage(mut live: LiveSession, index: u64) {
+    if !live.stages[index].buffering { return }
+    let candidate = live.engine.clone()
+    candidate.host = HostFunctions {}
+    candidate.begin()
+    for edit in live.stages[index].writes {
+        stage_input(mut candidate, edit.path, edit.value.clone())
+        include_parents(mut candidate.layout.present, edit.path)
+    }
+    live.stages[index].state = move candidate
+    live.stages[index].writes.clear()
+    live.stages[index].buffering = false
+}
+
+// The structural publisher enumerates changes in declaration order. Retain
+// that ordering without walking all the unmodified declarations.
+priv fn render_value_stage(s: Session, change: Delta, move status: str) -> str fails { SessionIssue } {
+    let names = Set.new<str>()
+    for path in change.after.keys_view() { let _ = names.insert(path.clone()) }
+    let paths = declaration_order(s.layout, names)
+    let changes = StructuralChanges { presence: change.added_containers.clone() }
+    visibility_changes(s, change.visibility_before, change.visibility_after, mut changes)
+    render_updates(s, change.after, paths, changes, move status)?
+}
+
+priv fn seal_values(mut live: LiveSession, index: u64) -> str fails { SessionIssue } {
+    live.engine.begin()
+    try {
+        for edit in live.stages[index].writes {
+            stage_input(mut live.engine, edit.path, edit.value.clone())
+        }
+        flush_dirty(mut live.engine)?
+        reset_visibility(mut live.engine, true)?
+        let change = delta(mut live.engine)?
+        let reply = render_value_stage(live.engine, change, live_status(live))?
+        // Readers of the owner continue to see the committed revision. A
+        // failed callback can resubmit the same seal after supplying answers.
+        live.stages[index].state.patterns = live.engine.patterns.clone()
+        live.engine.rollback()?
+        live.stages[index].writes.clear()
+        live.stages[index].buffering = false
+        live.stages[index].prepared = .Some(move change)
+        live.stages[index].sealed = true
+        reply
+    } catch {
+        error => {
+            live.engine.rollback()?
+            fail error
+        },
+    }
+}
+
+priv fn read_prepared_values(mut live: LiveSession, index: u64, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Object { keys, values } = request else { fail bad_request("read") }
+    if keys.len() != 1 { fail bad_request("read") }
+    let .Some(change) = live.stages[index].prepared else { fail bad_request("read") }
+    install_delta(mut live.engine, change, true)
+    defer install_delta(mut live.engine, change, false)
+    std.mem.swap(mut live.engine.patterns, mut live.stages[index].state.patterns)
+    defer std.mem.swap(mut live.engine.patterns, mut live.stages[index].state.patterns)
+    stage_query(live, keys.get(0), values.get(0))?
+}
+
+priv fn commit_values(mut live: LiveSession, move change: Delta, move patterns: PatternCache) -> str fails { SessionIssue } {
+    if change.after.is_empty() && change.visibility_after.is_empty() {
+        return render_value_stage(live.engine, change, live_status(live))?
+    }
+    let reply = render_value_stage(live.engine, change, committed_status(live))?
+    restore_delta(mut live.engine, change, true)
+    live.engine.patterns = move patterns
+    reserve_pattern_slot(mut live.engine.patterns)
+    record_history(mut live, HistoryEntry.Values { change: move change })
+    reply
+}

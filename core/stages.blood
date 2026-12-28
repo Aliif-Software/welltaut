@@ -22,6 +22,9 @@ priv fn trace_fields(trace: EvaluationTrace) -> str {
 
 priv struct Stage {
     state: Session
+    buffering: bool = false
+    writes: Vec<Edit> = []
+    prepared: Option<Delta> = .None
     pending_rows: Option<Draft> = .None
     append_only: bool = true
     binding_failure: Option<SessionIssue> = .None
@@ -39,7 +42,15 @@ priv fn staged_ok(live: LiveSession) -> str {
 priv fn open_stage(mut live: LiveSession, trace: bool) -> str fails { SessionIssue } {
     let size = live.stages.len()
     if size > 0 && live.stages[size - 1].sealed { fail bad_request("stage") }
-    if size > 0 { bind_pending_rows(mut live.stages[size - 1])? }
+    if size == 0 && !trace {
+        let state = empty_session(Set.new(), .None)
+        live.stages.push(Stage { state: move state, buffering: true })
+        return staged_ok(live)
+    }
+    if size > 0 {
+        materialize_stage(mut live, size - 1)
+        bind_pending_rows(mut live.stages[size - 1])?
+    }
     let candidate = if size == 0 { live.engine.clone() } else { live.stages[size - 1].state.clone() }
     candidate.host = HostFunctions {}
     if size == 0 {
@@ -177,6 +188,12 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
         for stage in live.stages {
             if stage.plan is .Some(plan) { check_derived_edit(plan, operation)? }
         }
+        if live.stages[index].buffering && operation is Mutation.Write { edit } {
+            let value = prepare_write(live.engine, edit.path, edit.value.clone())?
+            live.stages[index].writes.push(Edit { path: edit.path.clone(), value: move value })
+            return staged_ok(live)
+        }
+        materialize_stage(mut live, index)
         // Host function definitions live only for the duration of this
         // command. Bind such rows before that registration scope expires.
         if live.engine.host.definitions.is_empty() && may_group_mutation(mut live.stages[index], operation) {
@@ -189,6 +206,10 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
         stage_mutation(mut live.engine, operation)?
         return staged_ok(live)
     }
+    if live.stages[index].prepared.is_some() {
+        return read_prepared_values(mut live, index, query)?
+    }
+    materialize_stage(mut live, index)
     if kind == "structuredNext" { return advance_record_plan(mut live, index, query)? }
     if kind == "read" && live.engine.host.definitions.is_empty() {
         if read_pending_row(mut live, index, query)? is .Some(reply) { return move reply }
@@ -229,6 +250,7 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
 
 priv fn seal_stage(mut live: LiveSession, index: u64) -> str fails { SessionIssue } {
     if index != 0 || live.stages[index].sealed { fail bad_request("seal") }
+    if live.stages[index].buffering { return seal_values(mut live, index)? }
     bind_pending_rows(mut live.stages[index])?
     std.mem.swap(mut live.stages[index].state.host, mut live.engine.host)
     defer std.mem.swap(mut live.stages[index].state.host, mut live.engine.host)
@@ -250,6 +272,9 @@ priv fn commit_stage(mut live: LiveSession, index: u64) -> str fails { SessionIs
     if index > 0 {
         live.stages[index - 1] = move child
         return staged_ok(live)
+    }
+    if child.prepared is .Some(change) {
+        return commit_values(mut live, move change, move child.state.patterns)?
     }
     child.state.trace = EvaluationTrace {}
     child.state.frames.clear()
