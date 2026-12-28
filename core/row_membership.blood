@@ -64,7 +64,7 @@ priv fn render_membership(s: Session, path: str, move status: str) -> str fails 
 
 priv fn change_membership(mut live: LiveSession, operation: Mutation) -> Option<str> fails { SessionIssue } {
     let .Some(row) = membership_edit(live.engine, operation)? else { return .None }
-    let status = live_metadata(live.revision + 1, live.past.len() + 1, 0)
+    let status = committed_status(live)
     let reply = render_membership(live.engine, row.path, move status)?
     apply_membership(mut live.engine.layout.rows, row, true)?
     if row.append { live.engine.layout.rows.sequence += 1 }

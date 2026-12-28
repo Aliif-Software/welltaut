@@ -9,6 +9,7 @@ pub struct Session {
     priv exact: Set<str>
     priv patterns: PatternCache = PatternCache {}
     priv deletions: Set<str> = Set.new()
+    priv independent_tables: Map<str, bool> = Map.new()
     priv template_inputs: Map<str, Vec<str>> = Map.new()
     priv template_decimal: Set<str> = Set.new()
     priv trace: EvaluationTrace = EvaluationTrace {}

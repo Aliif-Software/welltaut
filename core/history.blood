@@ -9,8 +9,13 @@ priv enum HistoryEntry {
     Structure { restore: Draft }
 }
 
+priv fn committed_status(live: LiveSession) -> str {
+    live_metadata(live.revision + 1, if live.engine.layout.retain_history { 1 } else { 0 }, 0)
+}
+
 priv fn record_history(mut live: LiveSession, move entry: HistoryEntry) {
     live.revision += 1
+    if !live.engine.layout.retain_history { return }
     live.future.clear()
     if live.past.len() == 50 { live.past.drop_front(1) }
     live.past.push(move entry)

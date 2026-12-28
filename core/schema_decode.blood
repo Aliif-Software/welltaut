@@ -153,6 +153,7 @@ priv fn decode_options(mut layout: Layout, v: std.json.Value) fails { SessionIss
         }
         let .Some(flag) = value.as_bool() else { fail invalid_field(name) }
         if name == "positionBindings" { layout.positions = flag }
+        else if name == "retainHistory" { layout.retain_history = flag }
         else if name == "allowUnresolvedDependencies" { layout.unresolved = flag }
         else { fail bad_request(name) }
     }

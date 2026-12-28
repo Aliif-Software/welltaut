@@ -10,6 +10,7 @@ priv fn scoped_candidate(draft: Draft, source: Session, root: str, slot: u64, pr
     let layout = empty_layout()
     layout.decimal = draft.layout.decimal
     layout.default_decimal = draft.layout.default_decimal
+    layout.retain_history = draft.layout.retain_history
     layout.reply_limit = draft.layout.reply_limit
     layout.templates = draft.layout.templates.clone()
     let inputs = Map.new<str, Value>()

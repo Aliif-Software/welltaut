@@ -214,15 +214,19 @@ priv fn publish_candidate(mut live: LiveSession, move candidate: Session, previe
     let changes = structural_changes(live.engine, candidate)
     let effective = changed_structure(changes) || candidate.layout.rows.sequence != live.engine.layout.rows.sequence
     let publish = effective && !preview
-    let status = if publish { live_metadata(live.revision + 1, live.past.len() + 1, 0) } else { live_status(live) }
+    let status = if publish { committed_status(live) } else { live_status(live) }
     let reply = render_changes(candidate, changes, move status)?
     if publish {
         candidate.deletions.clear()
         reserve_pattern_slot(mut candidate.patterns)
-        let previous = current_draft(live.engine)
+        // A host may provide checkpoints of its own. Avoid copying a second
+        // complete declaration table for every structural edit in that case.
+        if live.engine.layout.retain_history {
+            let previous = current_draft(live.engine)
+            record_history(mut live, HistoryEntry.Structure { restore: move previous })
+        } else { live.revision += 1 }
         transfer_validation(live.engine, mut candidate, false)
         live.engine = move candidate
-        record_history(mut live, HistoryEntry.Structure { restore: move previous })
     }
     reply
 }
@@ -242,6 +246,7 @@ priv fn apply_commands(mut live: LiveSession, v: std.json.Value, mode: EditMode)
         if mode is EditMode.Project { fail bad_request("project") }
         if items.len() == 1 && mode is EditMode.Commit {
             if change_membership(mut live, operation)? is .Some(reply) { return move reply }
+            if edit_table(mut live, operation)? is .Some(reply) { return move reply }
         }
         let draft = current_draft(live.engine)
         for edit in edits { set_draft_input(mut draft, edit.path, edit.value)? }

@@ -54,6 +54,8 @@ export type Calculation = {
     maxCollectionIndex?: number;
     maxHiddenResetPasses?: number;
     maxReplyBytes?: number;
+    /** Keep the last 50 commits available to undo. Defaults to true for raw sessions. */
+    retainHistory?: boolean;
   };
   today?: string | null;
   edits?: readonly Edit[];

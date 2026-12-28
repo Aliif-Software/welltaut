@@ -49,6 +49,7 @@
     "@lezer/highlight": "^1.2.5",
     "@tailwindcss/postcss": "^4.3.5",
     "autoprefixer": "^10.7.0",
+    "binaryen": "123.0.0",
     "daisyui": "^5.8.3",
     "esbuild": "0.28.2",
     "oxfmt": "0.80.0",

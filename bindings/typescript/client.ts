@@ -81,6 +81,9 @@ export function createEngineClass(runtime: Pick<Runtime, 'createSession'>) {
       install?: () => void,
     ) {
       const { schemaRegistry, ...engineOptions } = options;
+      // The public WtEngine adapter delegates checkpoints to EngineHistory.
+      // Raw Engine and session consumers keep ABI undo and redo by default.
+      engineOptions.retainHistory = false;
       if (isAuthoringSchema(input as WtSchema | AuthoringSchema)) {
         const { coreSchema, schemaVersion } = new SchemaTransform({ schemaRegistry }).transform(
           input as AuthoringSchema,

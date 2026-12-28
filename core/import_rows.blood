@@ -221,6 +221,7 @@ priv fn import_layout(prior: Layout, state: Snapshot, plan: ImportedRows) -> Dra
     layout.decimal = prior.decimal
     layout.default_decimal = prior.default_decimal
     layout.positions = prior.positions
+    layout.retain_history = prior.retain_history
     layout.reply_limit = prior.reply_limit
     layout.reset_limit = prior.reset_limit
     layout.unresolved = prior.unresolved

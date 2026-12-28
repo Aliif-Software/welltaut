@@ -91,7 +91,9 @@ priv fn install_row(mut draft: Draft, prefix: str, template: u64, defaults: bool
                 include_parents(mut draft.layout.present, key)
             }
         }
-        draft.layout.fields.insert(move key, field.clone())
+        let member = field.clone()
+        member.from_template = true
+        draft.layout.fields.insert(move key, move member)
     }
 }
 

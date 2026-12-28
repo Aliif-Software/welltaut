@@ -27,6 +27,8 @@ priv struct Declaration {
     checks: Vec<CheckRule> = []
     has_checks: bool = false
     runtime: bool = false
+    // Explicitly flattened declarations can override an item template.
+    from_template: bool = false
 }
 
 priv struct Layout {
@@ -34,6 +36,7 @@ priv struct Layout {
     templates: Vec<Map<str, Declaration>>
     rows: Rows
     present: Set<str>
+    retain_history: bool = true
     reply_limit: u64 = 4194304
     reset_limit: u64 = 10
     default_decimal: bool = false

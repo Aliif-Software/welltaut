@@ -1,0 +1,85 @@
+namespace welltaut
+
+priv fn sample_table(retain: bool) -> LiveSession fails { SessionIssue } {
+    let live = new_live_session()
+    let schema = "{\"items\":{\"collection\":{\"itemSchema\":{\"qty\":{\"value\":2},\"price\":{\"value\":\"1.25\",\"precision\":\"DECIMAL\"},\"amount\":{\"rule\":\"qty * price\"},\"memo\":{}}}},\"total\":{\"rule\":\"SUM(items[*].amount)\"},\"twice\":{\"rule\":\"total*2\"}}"
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":$schema,\"options\":{\"retainHistory\":$retain}}}")?
+    live
+}
+
+priv fn add_quantity(mut live: LiveSession, n: u64) -> str fails { SessionIssue } {
+    execute_command(mut live, "{\"batch\":[{\"type\":\"APPEND_ITEM\",\"path\":\"items\",\"payload\":{\"qty\":$n}}]}")?
+}
+
+test "standalone independent rows maintain numeric columns, shape, inferred precision and exact changes" {
+    let live = sample_table(false)?
+    let _ = add_quantity(mut live, 4)?
+    let _ = add_quantity(mut live, 8)?
+    let result = add_quantity(mut live, 2)?
+    assert live.engine.independent_tables.lookup("items") ?? false
+    assert result.contains("\"total\":\"17.5\"") && result.contains("\"twice\":\"35\"")
+    assert result.contains("\"items[2].amount\":\"2.5\"")
+    assert !result.contains("\"items[0].qty\"")
+    assert live.engine.shape.children.contains("items[2]")
+    assert live.engine.exact.contains("items[2].amount")
+    let removed = execute_command(mut live, "{\"batch\":[{\"type\":\"REMOVE_ITEM\",\"path\":\"items\",\"index\":1}]}")?
+    assert removed.contains("\"twice\":\"15\"")
+    assert !live.engine.shape.children.contains("items[1]") && !live.engine.exact.contains("items[1].amount")
+    assert live.engine.graph.dependencies("total") == ["items[*].amount","items[0].amount","items[2].amount"]
+    let changed = execute_command(mut live, "{\"batch\":[{\"path\":\"items[2].qty\",\"value\":1}]}")?
+    assert changed.contains("\"total\":\"6.25\"")
+    assert add_quantity(mut live, 2)?.contains("\"items[3].amount\":\"2.5\"")
+    assert live.past.is_empty() && live.future.is_empty() && live.revision == 7
+    assert execute_command(mut live, "{\"undo\":null}")?.contains("\"canUndo\":false")
+    assert live.revision == 7
+}
+
+test "a rejected table edit restores graph, state, shape, key generation and prior history" {
+    let live = sample_table(true)?
+    let _ = add_quantity(mut live, 1)?
+    let _ = add_quantity(mut live, 2)?
+    let before = execute_command(mut live, "{\"export\":null}")?
+    let inputs = live.engine.graph.dependencies("total")
+    let limit = live.engine.layout.reply_limit
+    live.engine.layout.reply_limit = 8
+    assert issue_code(mut live, "{\"batch\":[{\"type\":\"APPEND_ITEM\",\"path\":\"items\"}]}") == "WT_RESPONSE_TOO_LARGE"
+    assert issue_code(mut live, "{\"batch\":[{\"type\":\"REMOVE_ITEM\",\"path\":\"items\",\"index\":0}]}") == "WT_RESPONSE_TOO_LARGE"
+    live.engine.layout.reply_limit = limit
+    assert !live.engine.shape.children.contains("items[2]")
+    assert live.engine.graph.dependencies("total") == inputs
+    assert execute_command(mut live, "{\"export\":null}")? == before
+    assert live.past.len() == 2 && live.revision == 3
+    let _ = add_quantity(mut live, 3)?
+    assert slot_for_key(live.engine.layout.rows, "items", "items#3") == .Some(2)
+    assert execute_command(mut live, "{\"undo\":null}")?.contains("\"total\":\"3.75\"")
+    assert execute_command(mut live, "{\"redo\":null}")?.contains("\"total\":\"7.5\"")
+}
+
+test "simple table edits agree with full replacement through deletions and sparsity" {
+    let live = sample_table(false)?
+    let reference = sample_table(false)?
+    for i in 0..96 {
+        let operation = if i % 4 == 3 {
+            "{\"type\":\"REMOVE_ITEM\",\"path\":\"items\",\"index\":${i / 2}}"
+        } else {
+            "{\"type\":\"APPEND_ITEM\",\"path\":\"items\",\"payload\":{\"qty\":$i}}"
+        }
+        let request = "{\"batch\":[$operation]}"
+        let actual = execute_command(mut live, request)?
+        // Exercise the ordinary compiler even when the schema is eligible.
+        reference.engine.independent_tables.insert("items", false)
+        let expected = execute_command(mut reference, request)?
+        assert actual == expected
+        assert execute_command(mut live, "{\"export\":null}")? == execute_command(mut reference, "{\"export\":null}")?
+    }
+}
+
+test "a concrete index reader excludes incremental membership even with a local item rule" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"items\":{\"collection\":{\"itemSchema\":{\"qty\":{\"value\":0}}}},\"first\":{\"rule\":\"items[0].qty\"}}}}")?
+    let _ = add_quantity(mut live, 3)?
+    let _ = add_quantity(mut live, 4)?
+    assert table_template(mut live.engine, "items").is_none()
+    let result = execute_command(mut live, "{\"read\":[\"first\"]}")?
+    assert result.contains("\"first\":3")
+}

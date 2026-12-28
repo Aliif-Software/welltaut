@@ -1,0 +1,202 @@
+namespace welltaut
+
+// A flat collection of identical, independent rows can change membership
+// without rebinding surviving fields. A full compilation invalidates this
+// proof, including when a metadata patch introduces a direct index reader.
+priv fn independent_table(s: Session, path: str, template: u64) -> bool {
+    if s.layout.positions || s.layout.unresolved || path.contains("[") || path.contains(".") { return false }
+    if !s.visibility.rules.is_empty() || !s.validation.checks.is_empty() { return false }
+    if s.cells.contains("${path}[*]") { return false }
+    let fields = s.layout.templates[template]
+    if fields.is_empty() { return false }
+    for i in 0..fields.len() {
+        let field = fields.values_view()[i]
+        if fields.keys_view()[i].contains(".") || field.template.is_some() || field.group || field.has_checks || field.visibility.is_some() { return false }
+        if field.rule is .Some(source) {
+            let expr = try { parse_expression(source)? } catch { ParseIssue { .. } => return false }
+            for name in expr.dependencies() { if !fields.contains(name) { return false } }
+        }
+    }
+    let prefix = "${path}["
+    for i in 0..s.layout.fields.len() {
+        let key = s.layout.fields.keys_view()[i]
+        if !key.starts_with(prefix) { continue }
+        let field = s.layout.fields.values_view()[i]
+        if !field.from_template || field.runtime { return false }
+    }
+    references_local_rows(s)
+}
+
+priv fn table_template(mut s: Session, path: str) -> Option<u64> {
+    let .Some(field) = s.layout.fields.get_view(path) else { return .None }
+    let .Some(id) = field.template else { return .None }
+    if !s.layout.present.contains(path) { return .None }
+    if !s.independent_tables.contains(path) {
+        let independent = independent_table(s, path, id)
+        s.independent_tables.insert(path.clone(), independent)
+    }
+    if s.independent_tables.lookup(path) ?? false { .Some(id) } else { .None }
+}
+
+// Compile one instance with the normal binder, precision propagation and
+// normalization. Staging defers all evaluation until live edges are wired.
+priv fn compile_table_row(s: Session, path: str, slot: u64, key: str, template: u64, overrides: Map<str, Value>) -> Session fails { SessionIssue } {
+    let fields = s.layout.templates[template]
+    if s.layout.fields.len() + fields.len() > 100000 { fail invalid_field("") }
+    let draft = Draft { layout: empty_layout(), inputs: Map.new() }
+    draft.layout.default_decimal = s.layout.default_decimal
+    draft.layout.decimal = s.layout.decimal
+    draft.layout.rows.limits = s.layout.rows.limits
+    draft.layout.templates.push(fields.clone())
+    register_row(mut draft.layout.rows, path, slot, key)?
+    let prefix = "${path}[${slot}]."
+    let values = prepare_row(draft, prefix, 0, overrides)?
+    install_row(mut draft, prefix, 0, true, values)
+    compile_candidate(move draft.layout, s.today.clone(), .Some(move draft.inputs), s.host, true)?
+}
+
+priv fn update_table_column(mut s: Session, path: str, append: bool) {
+    let column = wildcard_column(path)
+    let .Some(i) = s.cells.index_of_opt(column) else { return }
+    if !(s.cells.values_view()[i] is Cell.Column) { return }
+    s.graph.update_row(column, path, append)
+    s.cells.with_value_mut(i) { mut cell =>
+        let Cell.Column { paths } = std.mem.replace(mut cell, Cell.Missing) else { return }
+        if append {
+            paths.push(path.clone())
+        } else {
+            let j = paths.len()
+            while j > 0 && paths[j - 1] != path { j -= 1 }
+            if j > 0 {
+                while j < paths.len() {
+                    paths[j - 1] = std.mem.replace(mut paths[j], "")
+                    j += 1
+                }
+                let _ = paths.try_pop()
+            }
+        }
+        cell = Cell.Column { paths: move paths }
+    }
+}
+
+priv fn attach_table_row(mut s: Session, row: Session, prefix: str) {
+    for i in 0..row.layout.fields.len() {
+        let name = row.layout.fields.keys_view()[i]
+        s.layout.fields.insert(name.clone(), row.layout.fields.values_view()[i].clone())
+        s.graph.register(name, row.graph.declarations.lookup(name) ?? [])
+        if row.rules.lookup(name) is .Some(rule) { s.rules.insert(name.clone(), move rule) }
+        if row.exact.contains(name) { let _ = s.exact.insert(name.clone()) }
+        s.cells.insert(name.clone(), row.cells.lookup(name) ?? Cell.Missing)
+        update_table_column(mut s, name, true)
+    }
+    if row.shape.children.lookup(prefix) is .Some(children) { s.shape.children.insert(prefix.clone(), move children) }
+}
+
+priv fn detach_table_row(mut s: Session, root: str, slot: u64, members: [str]) {
+    let i = members.len()
+    while i > 0 {
+        i -= 1
+        let name = members[i]
+        update_table_column(mut s, name, false)
+        s.graph.unregister(name)
+        let _ = s.layout.fields.shift_remove(name)
+        let _ = s.rules.remove(name)
+        let _ = s.cells.remove(name)
+        let _ = s.exact.remove(name)
+    }
+    let _ = s.shape.children.remove("${root}[${slot}]")
+    let _ = remove_row(mut s.layout.rows, root, slot)
+}
+
+priv fn table_changes(s: Session, path: str, members: [str], append: bool, change: Delta) -> StructuralChanges {
+    let result = StructuralChanges { order: [path.clone()], membership: [path.clone()] }
+    let prefix = "${path}["
+    for name in change.after.keys_view() {
+        if !name.starts_with(prefix) { result.fields.push(name.clone()) }
+    }
+    result.fields.sort_by { left, right =>
+        (s.layout.fields.index_of_opt(left) ?? 0).cmp(s.layout.fields.index_of_opt(right) ?? 0)
+    }
+    if append {
+        result.metadata = members.to_vec()
+        result.declarations_added = true
+        for name in members { result.fields.push(name.clone()) }
+    } else {
+        result.deleted = members.to_vec()
+        result.removed_fields = members.to_vec()
+    }
+    result
+}
+
+priv fn apply_table_edit(mut live: LiveSession, path: str, slot: u64, move row: Option<Session>, members: [str]) -> str fails { SessionIssue } {
+    let previous: Option<Draft> = if live.engine.layout.retain_history { .Some(current_draft(live.engine)) } else { .None }
+    let append = row.is_some()
+    if row is .Some(candidate) {
+        allocate_row(mut live.engine.layout.rows, path, slot)?
+        attach_table_row(mut live.engine, candidate, "${path}[${slot}]")
+    }
+    live.engine.begin()
+    try {
+        for name in members {
+            if append {
+                if live.engine.rules.contains(name) { let _ = live.engine.dirty.insert(name.clone()) }
+                dirty_dependents(mut live.engine, name)
+            } else {
+                // Every column skips missing cells. Keep the declarations
+                // intact until callbacks and the response size check succeed.
+                write_cell(mut live.engine, name, Cell.Missing)
+                dirty_dependents(mut live.engine, wildcard_column(name))
+            }
+        }
+        let change = delta(mut live.engine)?
+        let changes = table_changes(live.engine, path, members, append, change)
+        let reply = render_changes(live.engine, changes, committed_status(live))?
+        finish_commit(mut live.engine, change)
+        invalidate_validation(mut live.engine, members)
+        if !append { detach_table_row(mut live.engine, path, slot, members) }
+        if previous is .Some(restore) { record_history(mut live, HistoryEntry.Structure { restore: move restore }) }
+        else { live.revision += 1 }
+        reply
+    } catch {
+        error => {
+            live.engine.rollback()?
+            if append {
+                detach_table_row(mut live.engine, path, slot, members)
+                live.engine.layout.rows.sequence -= 1
+            }
+            fail error
+        },
+    }
+}
+
+priv fn delete_table_row(mut live: LiveSession, path: str, slot: u64) -> Option<str> fails { SessionIssue } {
+    let .Some(template) = table_template(mut live.engine, path) else { return .None }
+    if row_position(live.engine.layout.rows, path, slot).is_none() { return .None }
+    let members = Vec.new<str>()
+    for field in live.engine.layout.templates[template].keys_view() {
+        let name = "${path}[${slot}].${field}"
+        if !live.engine.layout.fields.contains(name) { return .None }
+        members.push(move name)
+    }
+    .Some(apply_table_edit(mut live, path, slot, .None, members)?)
+}
+
+priv fn edit_table(mut live: LiveSession, operation: Mutation) -> Option<str> fails { SessionIssue } {
+    match operation {
+        Mutation.Append { path, overrides } => {
+            let .Some(template) = table_template(mut live.engine, path) else { return .None }
+            let .Some(group) = live.engine.layout.rows.roots.get_view(path) else { return .None }
+            let slot = group.next
+            let key = next_row_key(live.engine.layout.rows, path)?
+            let row = compile_table_row(live.engine, path, slot, key, template, overrides)?
+            let members = row.layout.fields.keys()
+            .Some(apply_table_edit(mut live, path, slot, .Some(move row), members)?)
+        },
+        Mutation.Remove { path, index } => delete_table_row(mut live, path, index)?,
+        Mutation.RemoveKey { path, key } => {
+            let .Some(slot) = slot_for_key(live.engine.layout.rows, path, key) else { return .None }
+            delete_table_row(mut live, path, slot)?
+        },
+        _ => .None,
+    }
+}

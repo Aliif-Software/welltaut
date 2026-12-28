@@ -47,6 +47,9 @@ importers:
       autoprefixer:
         specifier: ^10.7.0
         version: 10.7.0(postcss@8.5.34)
+      binaryen:
+        specifier: 123.0.0
+        version: 123.0.0
       daisyui:
         specifier: ^5.8.3
         version: 5.8.3
@@ -2513,6 +2516,10 @@ packages:
   beasties@0.5.5:
     resolution: {integrity: sha512-4mUqdlIqPmHlX5qwkGmunWnhi406XcT5AfmwltoiDCToyGP2pSxS9ClfURL14IRwPYHq/JAIrtjNptbpSvUTPA==}
     engines: {node: '>=20.19.0'}
+
+  binaryen@123.0.0:
+    resolution: {integrity: sha512-/hls/a309aZCc0itqP6uhoR+5DsKSlJVfB8Opd2BY9Ndghs84IScTunlyidyF4r2Xe3lQttnfBNIDjaNpj6mTw==}
+    hasBin: true
 
   blob-util@2.0.2:
     resolution: {integrity: sha512-T7JQa+zsXXEa6/8ZhHcQEW1UFfVM49Ts65uBkFL6fz2QmrElqmbajIDJvuA0tEhRe5eIjpV9ZF+0RfZR9voJFQ==}
@@ -5965,6 +5972,8 @@ snapshots:
       postcss: 8.5.33
       postcss-media-query-parser: 0.2.3
       postcss-safe-parser: 7.1.0(postcss@8.5.33)
+
+  binaryen@123.0.0: {}
 
   blob-util@2.0.2: {}
 

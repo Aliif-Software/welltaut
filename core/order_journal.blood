@@ -86,7 +86,7 @@ priv fn move_commands(mut live: LiveSession, v: std.json.Value, preview: bool) -
         }
         let paths = changed_orders(live.engine.layout.rows, log)
         let commit = !preview && !paths.is_empty()
-        let status = if commit { live_metadata(live.revision + 1, live.past.len() + 1, 0) } else { live_status(live) }
+        let status = if commit { committed_status(live) } else { live_status(live) }
         let effects = update_positions(mut live.engine, log.steps)
         let shifted = declaration_order(live.engine.layout, effects.calculations)
         schedule_positions(mut live.engine, shifted)?

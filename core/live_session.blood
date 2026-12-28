@@ -79,7 +79,7 @@ priv fn edit_session(mut live: LiveSession, edits: [Edit], mode: EditMode) -> st
         for edit in edits { live.engine.stage(edit.path, edit.value.clone())? }
         let changes = delta(mut live.engine)?
         let publish = mode is EditMode.Commit && (!changes.after.is_empty() || !changes.visibility_after.is_empty())
-        let status = if publish { live_metadata(live.revision + 1, live.past.len() + 1, 0) } else { live_status(live) }
+        let status = if publish { committed_status(live) } else { live_status(live) }
         // Size checks happen while rollback is still possible.
         let reply = render_delta(live.engine, changes, true, move status)?
         if publish {

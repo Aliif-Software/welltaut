@@ -33,6 +33,7 @@ priv fn checkpoint_layout(current: Layout, request: std.json.Value, state: Snaps
     layout.version = current.version.clone()
     layout.default_decimal = current.default_decimal
     layout.decimal = current.decimal
+    layout.retain_history = current.retain_history
     layout.reply_limit = current.reply_limit
     layout.positions = current.positions
     layout.reset_limit = current.reset_limit
