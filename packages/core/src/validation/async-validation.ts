@@ -107,10 +107,8 @@ export class AsyncValidationService {
     for (const path of Object.keys(changeSet.errors)) {
       this.cancelPendingValidation(path);
     }
-    for (const [path, visible] of Object.entries(changeSet.visibilityChanges)) {
-      if (!visible) {
-        this.cancelPendingValidation(path);
-      }
+    for (const path of Object.keys(changeSet.visibilityChanges)) {
+      this.cancelPendingValidation(path);
     }
   }
 
@@ -160,6 +158,10 @@ export class AsyncValidationService {
 
   private async startValidation(path: string, value: EngineValue): Promise<ValidationResult> {
     if (this.destroyed) {
+      return this.createNeutralResult(path);
+    }
+    if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) {
+      this.discardValidation(path, true);
       return this.createNeutralResult(path);
     }
 

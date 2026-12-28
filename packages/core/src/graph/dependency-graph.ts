@@ -111,14 +111,31 @@ export class DependencyGraph implements IDependencyGraph {
   }
 
   clearDynamicEdgesForPrefix(prefix: string): void {
+    if (prefix === '') return;
+    const isDelimited = prefix.endsWith('[') || prefix.endsWith('.');
+    const matchesPrefix = (path: string): boolean => {
+      if (isDelimited) return path.startsWith(prefix);
+      if (path === prefix) return true;
+      if (!path.startsWith(prefix)) return false;
+      const next = path[prefix.length];
+      return next === '.' || next === '[';
+    };
     for (const [target, buckets] of this.dynamicEdges) {
       for (const [wildcardPath, concretePaths] of buckets) {
-        if (wildcardPath.startsWith(prefix) || normalizeToWildcard(wildcardPath).startsWith(prefix)) {
+        if (matchesPrefix(wildcardPath) || matchesPrefix(normalizeToWildcard(wildcardPath))) {
           for (const concretePath of concretePaths) {
             this.removeDynamicReverseEdge(concretePath, target);
           }
           buckets.delete(wildcardPath);
+          continue;
         }
+        for (const concretePath of Array.from(concretePaths)) {
+          if (matchesPrefix(concretePath)) {
+            this.removeDynamicReverseEdge(concretePath, target);
+            concretePaths.delete(concretePath);
+          }
+        }
+        if (concretePaths.size === 0) buckets.delete(wildcardPath);
       }
       if (buckets.size === 0) {
         this.dynamicEdges.delete(target);

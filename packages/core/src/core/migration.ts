@@ -7,7 +7,7 @@ import { resolveCollection } from './engine-state-io';
 import { WtProtocolError } from './errors';
 import { isPlainRecord } from './field-guards';
 import { type PrecisionMode, type WtSchema, type EngineValue, type ExportedEngineState } from './model';
-import { hasForbiddenProtoSegment, isDescendantPath, isValidDeclarationPath } from './path';
+import { hasForbiddenProtoSegment, isDescendantPath, isValidDeclarationPath, rowSegments } from './path';
 import { cloneSchema } from './schema-validator';
 import { snapshotRowSegments } from './state-io';
 import { StateVersion } from './state-version';
@@ -181,9 +181,13 @@ export function renamePath(state: ExportedEngineState, fromPath: string, toPath:
   }
   const rename = (path: string): string =>
     path === fromPath || isDescendantPath(path, fromPath) ? toPath + path.slice(fromPath.length) : path;
+  const v1Shapes = state.version === StateVersion.Legacy ? collectLegacyShapes(state, fromPath) : undefined;
   const destination = (path: string): string => {
     const target = rename(path);
-    if (target !== path) assertUnused(state, target);
+    if (target !== path) {
+      assertUnused(state, target);
+      if (v1Shapes) assertLegacyTargetCompatible(v1Shapes, target);
+    }
     return target;
   };
   renameEntries(next.values, destination);
@@ -263,12 +267,54 @@ function renameEntries<T>(record: Record<string, T>, rename: (path: string) => s
   }
 }
 
+interface LegacyShapes {
+  readonly leaves: Set<string>;
+  readonly objects: Set<string>;
+  readonly collections: Set<string>;
+}
+
+// V1 snapshots omit presentContainers, so infer leaf, object, and collection roles
+// from surviving paths before accepting a rename or default.
+function collectLegacyShapes(state: ExportedEngineState, excludeRoot?: string): LegacyShapes {
+  const leaves = new Set<string>();
+  const objects = new Set<string>();
+  const collections = new Set<string>();
+  const keep = (path: string) =>
+    excludeRoot === undefined || (path !== excludeRoot && !isDescendantPath(path, excludeRoot));
+  const recordPath = (path: string, isRowKey: boolean) => {
+    if (!keep(path)) return;
+    if (isRowKey) collections.add(path);
+    else leaves.add(path);
+    eachParent(path, (parent) => objects.add(parent));
+    for (const row of rowSegments(path)) collections.add(row.collectionPath);
+  };
+  for (const path of Object.keys(state.values)) recordPath(path, false);
+  for (const path of Object.keys(state.errors)) recordPath(path, false);
+  if (state.rowKeys) {
+    for (const path of Object.keys(state.rowKeys)) recordPath(path, true);
+  }
+  return { leaves, objects, collections };
+}
+
+function assertLegacyTargetCompatible(shapes: LegacyShapes, target: string): void {
+  if (shapes.leaves.has(target) || shapes.objects.has(target) || shapes.collections.has(target)) conflict(target);
+  eachParent(target, (parent) => {
+    if (shapes.leaves.has(parent) || shapes.collections.has(parent)) conflict(parent);
+  });
+  for (const row of rowSegments(target)) {
+    if (shapes.leaves.has(row.collectionPath) || shapes.objects.has(row.collectionPath)) conflict(row.collectionPath);
+  }
+}
+
 /** Inject a default when a path is missing. */
 export function ensureDefault(state: ExportedEngineState, path: string, value: EngineValue): ExportedEngineState {
   const next = cloneState(state);
   if (!Object.hasOwn(next.values, path)) {
     assertTarget(path);
     assertUnused(state, path);
+    if (state.version === StateVersion.Legacy) {
+      assertLegacyTargetCompatible(collectLegacyShapes(state), path);
+    }
     setOwnProperty(next.values, path, cloneValue(value));
     if (next.version === StateVersion.Ordered && state.version === StateVersion.Ordered) {
       const present = new Set(next.presentContainers);
