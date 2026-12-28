@@ -1,8 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
-import { createRuntime, createTransportSession } from '../bindings/typescript/calculate.mts';
-import { createEngineClass } from '../bindings/typescript/client.ts';
+import {
+  createRuntime,
+  createTransportSession,
+  createEngineClass,
+  createMigrations,
+} from '../bindings/typescript/client.ts';
+export { applyMigrations, migrateLegacyDecimalState } from '../packages/core/src/core/migration.ts';
 export {
   WtValidation,
   AsyncValidationService,
@@ -30,3 +35,4 @@ const runtime =
     : createRuntime(new WebAssembly.Module(readFileSync(process.env.WT_APPLICATION)));
 
 export const WtEngine = createEngineClass(runtime);
+export const { renamePath, ensureDefault } = createMigrations(runtime);

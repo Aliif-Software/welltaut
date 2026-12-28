@@ -88,7 +88,7 @@ priv fn restore_inputs(mut draft: Draft, state: Snapshot, defaults: bool) fails 
     }
 }
 
-priv fn import_state(mut live: LiveSession, request: std.json.Value, checkpoint: bool) -> str fails { SessionIssue } {
+priv fn prepare_import(current: Layout, request: std.json.Value, checkpoint: bool) -> Draft fails { SessionIssue } {
     let .Some(raw) = request.get_view("state") else { fail bad_request("state") }
     let state = decode_snapshot(raw)?
     let defaults = state.version == 1
@@ -103,15 +103,19 @@ priv fn import_state(mut live: LiveSession, request: std.json.Value, checkpoint:
             else { fail bad_request(name) }
         }
     }
-    if !mismatch_allowed && state.schema_version.is_some() && live.engine.layout.version.is_some() {
-        if state.schema_version != live.engine.layout.version {
+    if !mismatch_allowed && state.schema_version.is_some() && current.version.is_some() {
+        if state.schema_version != current.version {
             fail SessionIssue { code: "WT_SCHEMA_VERSION_MISMATCH", path: "schemaVersion" }
         }
     }
-    let draft = if checkpoint && request.get_view("schema").is_some() {
-        let layout = checkpoint_layout(live.engine.layout, request, state)?
+    if checkpoint && request.get_view("schema").is_some() {
+        let layout = checkpoint_layout(current, request, state)?
         restored_draft(layout, state, defaults)?
-    } else { restored_draft(live.engine.layout, state, defaults)? }
+    } else { restored_draft(current, state, defaults)? }
+}
+
+priv fn import_state(mut live: LiveSession, request: std.json.Value, checkpoint: bool) -> str fails { SessionIssue } {
+    let draft = prepare_import(live.engine.layout, request, checkpoint)?
     let candidate = compile_draft(move draft, live.engine)?
     let reply = publish_candidate(mut live, move candidate, false)?
     // Import starts a new validation generation even for a value-identical snapshot.

@@ -3,6 +3,7 @@ namespace welltaut
 priv struct StructuralChanges {
     fields: Vec<str> = []
     deleted: Vec<str> = []
+    removed_fields: Vec<str> = []
     order: Vec<str> = []
     presence: Vec<str> = []
     metadata: Vec<str> = []
@@ -29,6 +30,7 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
     visibility_changes(after, before.visibility.current, after.visibility.current, mut changes)
     for path in before.layout.fields.keys_view() {
         let .Some(next) = after.cells.get_view(path) else {
+            changes.removed_fields.push(path.clone())
             changes.deleted.push(path.clone())
             continue
         }
@@ -40,7 +42,10 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
         let .Some(next) = after.cells.get_view(path) else { continue }
         if next is Cell.Missing { continue }
         if before.cells.get_view(path) is .Some(previous) {
-            if same_cell(previous, next) { continue }
+            if same_cell(previous, next) {
+                // Diagnostics carry the row key, even for a constant expression.
+                if !(next is Cell.Failed) || same_row_owners(before.layout.rows, after.layout.rows, path) { continue }
+            }
         }
         changes.fields.push(path.clone())
     }
@@ -85,6 +90,7 @@ priv fn render_updates(next: Session, cells: Map<str, Cell>, paths: [str], chang
     if !changes.metadata.is_empty() { status.push(",\"metadataChangedPaths\":${std.json.encode(changes.metadata)}") }
     if !changes.visibility.is_empty() { status.push(",\"visibilityChanges\":${std.json.encode(changes.visibility)}") }
     if !changes.visibility_errors.is_empty() { status.push(",\"visibilityErrorChanges\":${std.json.encode(changes.visibility_errors)}") }
+    if !changes.removed_fields.is_empty() { status.push(",\"removedFields\":${std.json.encode(changes.removed_fields)}") }
     if !changes.deleted.is_empty() { status.push(",\"deletedPaths\":${std.json.encode(changes.deleted)}") }
     if !changes.order.is_empty() { status.push(",\"orderChangedPaths\":${std.json.encode(changes.order)}") }
     if !changes.presence.is_empty() { status.push(",\"presenceChangedPaths\":${std.json.encode(changes.presence)}") }

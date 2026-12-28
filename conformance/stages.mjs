@@ -71,6 +71,12 @@ export async function checkStages({ runtime, nativeFile, example, directory }) {
     assert.equal(run({ explain: 'amount' }).explanation.value, 9);
     run({ restore: { state, schema } });
     assert.deepEqual(run({ export: null }).state, state);
+    stage({ begin: null });
+    stage({ import: { state: { ...state, values: { ...state.values, n: 8 } } } });
+    assert.equal(read('amount').value, 16);
+    assert.deepEqual(run({ export: null }).state, state);
+    stage({ discard: null });
+    assert.deepEqual(run({ export: null }).state, state);
     assert.deepEqual(await runNativeCommands(sequence, example, nativeFile, directory, 'stages'), replies);
     console.log(
       sequence.length +

@@ -21,6 +21,7 @@ priv fn trace_fields(trace: EvaluationTrace) -> str {
 priv struct Stage {
     state: Session
     sealed: bool = false
+    imported: bool = false
 }
 
 priv fn staged_ok(live: LiveSession) -> str {
@@ -36,7 +37,8 @@ priv fn open_stage(mut live: LiveSession, trace: bool) -> str fails { SessionIss
         candidate.trace.enabled = trace
         candidate.begin()
     }
-    live.stages.push(Stage { state: move candidate })
+    let imported = size > 0 && live.stages[size - 1].imported
+    live.stages.push(Stage { state: move candidate, imported })
     staged_ok(live)
 }
 
@@ -120,6 +122,15 @@ priv fn exchange_stage(mut live: LiveSession, index: u64) {
 priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query: std.json.Value) -> str fails { SessionIssue } {
     exchange_stage(mut live, index)
     defer exchange_stage(mut live, index)
+    if kind == "import" {
+        if index != 0 || live.stages[index].sealed { fail bad_request(kind) }
+        let draft = prepare_import(live.engine.layout, query, false)?
+        let next = compile_candidate(move draft.layout, live.engine.today.clone(), .Some(move draft.inputs), live.engine.host, true)?
+        next.trace = std.mem.replace(mut live.engine.trace, EvaluationTrace {})
+        live.engine = move next
+        live.stages[index].imported = true
+        return staged_ok(live)
+    }
     if kind == "apply" {
         if live.stages[index].sealed { fail bad_request(kind) }
         stage_mutation(mut live.engine, decode_mutation(query)?)?
@@ -138,7 +149,7 @@ priv fn seal_stage(mut live: LiveSession, index: u64) -> str fails { SessionIssu
     meta.push(trace_fields(live.stages[index].state.trace))
     let reply = render_changes(live.stages[index].state, changes, move meta)?
     clear_evidence(mut live.stages[index].state)
-    transfer_validation(live.engine, mut live.stages[index].state, false)
+    if !live.stages[index].imported { transfer_validation(live.engine, mut live.stages[index].state, false) }
     live.stages[index].sealed = true
     reply
 }
@@ -153,14 +164,16 @@ priv fn commit_stage(mut live: LiveSession, index: u64) -> str fails { SessionIs
     child.state.trace = EvaluationTrace {}
     child.state.frames.clear()
     clear_evidence(mut child.state)
-    publish_candidate(mut live, move child.state, false)?
+    let reply = publish_candidate(mut live, move child.state, false)?
+    if child.imported { clear_evidence(mut live.engine) }
+    reply
 }
 
 priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
     let .Object { keys, values } = request else { fail bad_request("stage") }
     if keys.len() != 1 { fail bad_request("stage") }
     let kind = keys.get(0)
-    if kind == "apply" || kind == "read" {
+    if kind == "apply" || kind == "read" || kind == "import" {
         if live.stages.is_empty() { fail no_transaction() }
         let index = live.stages.len() - 1
         return read_or_write_stage(mut live, index, kind, values.get(0))?

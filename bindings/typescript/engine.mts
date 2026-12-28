@@ -133,6 +133,16 @@ class Board {
 export type Action = Mutation & { origin?: string; silent?: boolean };
 type Observer = (change: ChangeSet) => void;
 
+function normalizeSchema(schema: Schema): Schema {
+  if (!plainRecord(schema)) throw new WtProtocolError('COMPILE_INVALID_METADATA');
+  const fields = Object.entries(schema).map(([path, field]) => {
+    if (!plainRecord(field)) throw new WtProtocolError('COMPILE_INVALID_METADATA', path);
+    const normalized = Object.fromEntries(Object.entries(field).filter(([, value]) => value !== undefined));
+    return [path, normalized];
+  });
+  return Object.fromEntries(fields);
+}
+
 function encodeAction(command: Action): Mutation {
   if (!('type' in command) || command.type !== 'PATCH_METADATA') return command;
   const entries = Object.entries(command.payload);
@@ -166,6 +176,7 @@ export class Engine {
   readonly #limits: Limits;
   readonly #clock: () => number;
   readonly #logger: EngineOptions['logger'];
+  readonly #rows = new Map<string, { numeric: Row[]; presentation: Row[] }>();
   readonly #board = new Board(this);
   readonly #observers = new Set<Observer>();
   readonly #updates = new Set<(fields: Updates | null) => void>();
@@ -221,7 +232,7 @@ export class Engine {
           : undefined,
       getRawBlackboardNode: (path) => this.#board.get(path),
       isInPreview: () => this.inPreview(),
-      getReadonlySchema: schema,
+      getReadonlySchema: () => (this.isInTransaction() ? schema() : this.getSchema()),
       captureRuntimeSchema: schema,
       restoreHistoryCheckpoint: (state, schema, options, sourceRows) => {
         this.assertWritable();
@@ -269,12 +280,13 @@ export class Engine {
     const today = this.today();
     request(this.session, {
       compile: {
-        schema,
+        schema: normalizeSchema(schema),
         options: { ...options, ...this.getCollectionLimits(), maxHiddenResetPasses: this.#limits.maxHiddenResetPasses },
         today,
       },
     });
     this.#functions.freeze();
+    this.#rows.clear();
     this.#compiled = true;
     this.#revision++;
     this.#schemaRevision++;
@@ -361,13 +373,45 @@ export class Engine {
   ): ChangeSet {
     this.assertWritable();
     if (this.#frame) throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
+    if (this.#plugins.derives || this.#trace) {
+      return this.batch((send) => {
+        request(this.session, { stage: { import: { state, options } } });
+        this.#frame!.imported = true;
+        const schema = this.getSchema();
+        const input = (path: string) => {
+          const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
+          return field && !field.rule && !field.group && !field.collection;
+        };
+        for (const [path, payload] of Object.entries(state.values)) {
+          if (input(path)) send({ type: 'SET_VALUE', path, payload, origin: 'SYSTEM' });
+        }
+        const defaults = options.applyDefaults ?? state.version === 1;
+        for (const [path, field] of Object.entries(schema)) {
+          if (!input(path) || Object.hasOwn(state.values, path)) continue;
+          if (defaults && field.value !== undefined)
+            send({ type: 'SET_VALUE', path, payload: field.value, origin: 'SYSTEM' });
+          else if (this.#board.has(path)) send({ type: 'DELETE', path, origin: 'SYSTEM' });
+        }
+      });
+    }
     return this.#publish(request(this.session, { import: { state, options } }), false, false, undefined, true);
   }
+  #readRows(path: string) {
+    const cached = !this.#frame && this.#rows.get(path);
+    if (cached) return cached;
+    const reply = this.readSession.execute({ rows: path });
+    if (!reply.ok && reply.code !== 'WT_INVALID_COMMAND' && reply.code !== 'WT_ENGINE_NOT_COMPILED')
+      throw new WtProtocolError(reply.code, reply.path);
+    const rows = immutable(reply.ok ? reply.rows! : { numeric: [], presentation: [] });
+    if (!this.#frame && reply.ok) this.#rows.set(path, rows);
+    return rows;
+  }
   getCollectionRows(path: string): Row[] {
-    return immutable(request(this.readSession, { rows: path }).rows!.numeric);
+    return this.#readRows(path).numeric;
   }
   getPresentationRows(path: string): Row[] {
-    return immutable(request(this.readSession, { rows: path }).rows!.presentation);
+    if (!this.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED');
+    return this.#readRows(path).presentation;
   }
   exportCollectionRows() {
     return this.exportState().rowKeys;
@@ -390,7 +434,7 @@ export class Engine {
     return this.dispatch({ type: 'REMOVE_ITEM', path, rowKey });
   }
   moveItemByKey(path: string, rowKey: string, toPosition: number) {
-    return this.dispatch({ type: 'MOVE_ITEM', path, rowKey, toPosition });
+    return this.execute([{ type: 'MOVE_ITEM', path, rowKey, toPosition }]);
   }
   today() {
     return new Date(this.#clock()).toISOString().slice(0, 10);
@@ -450,7 +494,12 @@ export class Engine {
     immutable(change);
     if (preview) return change;
     const effective = changed(change);
-    const schemaChanged = !!(result.orderChangedPaths?.length || result.metadataChangedPaths?.length);
+    for (const path of result.orderChangedPaths ?? []) this.#rows.delete(path);
+    const schemaChanged = !!(
+      result.metadataChangedPaths?.length ||
+      result.removedFields?.length ||
+      (result.orderChangedPaths?.length && !frame?.moveDelta)
+    );
     if (schemaChanged) this.#schemaRevision++;
     this.#emit(() => {
       this.#lifecycle.prepare(
@@ -459,6 +508,7 @@ export class Engine {
         false,
         () => {
           if (effective || schemaChanged || imported) {
+            for (const path of result.removedFields ?? []) this.#lifecycle.notify((o) => o.onFieldRemoved?.(path));
             if (imported) this.#lifecycle.notify((o) => o.onAfterImportCommit?.());
             if (effective && !silent)
               this.#lifecycle.notify((o) =>
@@ -467,6 +517,7 @@ export class Engine {
                   undefined,
                   undefined,
                   !schemaChanged && !result.presenceChangedPaths?.length && !imported,
+                  { moveDelta: frame?.moveDelta },
                 ),
               );
             else this.#lifecycle.notify((o) => o.onAfterSilentCommit?.(change, undefined, undefined, schemaChanged));
@@ -476,7 +527,7 @@ export class Engine {
         },
         result.metadataChangedPaths,
       );
-      if (this.#trace && frame) this.#emitTrace(change, result, frame);
+      if (this.#trace && (frame || imported)) this.#emitTrace(change, result, frame ?? new Frame());
       if (effective && !silent) {
         this.#plugins.committed(change);
         for (const observer of [...this.#observers]) this.#deliver(() => observer(change));
@@ -571,6 +622,11 @@ export class Engine {
         for (const action of commands) {
           if (!plainRecord(action)) throw new WtProtocolError('WT_INVALID_COMMAND');
           const isolated = structuredClone(action);
+          if ('type' in isolated && isolated.type === 'MOVE_ITEM' && this.#lifecycle.recordMoves) {
+            const { path, rowKey, toPosition } = isolated;
+            const from = this.getPresentationRows(path).findIndex((row) => row.key === rowKey);
+            if (from !== toPosition) frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
+          }
           request(this.session, { stage: { apply: encodeAction(isolated) } });
           frame.commands.push(isolated);
           if (this.#plugins.derives) {
@@ -611,7 +667,11 @@ export class Engine {
       for (const command of commands) this.#apply(this.#frame, command);
       return emptyChange();
     }
-    if (this.#plugins.derives || this.#trace)
+    if (
+      this.#plugins.derives ||
+      this.#trace ||
+      (this.#lifecycle.recordMoves && commands.some((cmd) => 'type' in cmd && cmd.type === 'MOVE_ITEM'))
+    )
       return this.batch((send) => {
         for (const command of commands) send(command);
       });
@@ -653,6 +713,31 @@ export class Engine {
     }
   }
 
+  // Before a move is published, retain only the old values of affected
+  // inputs. Rules are evaluated against the restored positions on replay.
+  #recordMoves(frame: Frame, delta: Updates) {
+    if (
+      !frame.moves.length ||
+      !delta.orderChangedPaths?.length ||
+      delta.metadataChangedPaths?.length ||
+      delta.presenceChangedPaths?.length ||
+      delta.removedFields?.length ||
+      frame.commands.some(
+        (cmd) =>
+          'type' in cmd && (cmd.type === 'REMOVE_ITEM' || cmd.type === 'APPEND_ITEM' || cmd.type === 'PATCH_METADATA'),
+      )
+    )
+      return;
+    const paths = [...Object.keys(delta.values), ...(delta.deletedPaths ?? [])];
+    const before = new Map<string, ValueNode | undefined>();
+    if (paths.length) {
+      const schema = request(this.session, { schema: paths }).schema;
+      const fields = request(this.session, { read: paths });
+      for (const path of paths) if (!schema[path]?.rule) before.set(path, node(fields, path));
+    }
+    frame.moveDelta = { moves: frame.moves, before };
+  }
+
   #begin() {
     const frame = new Frame();
     frame.derived = this.#frame?.derived ?? 0;
@@ -687,6 +772,7 @@ export class Engine {
         return emptyChange();
       }
       const prepared = request(this.session, { stage: { seal: null } });
+      this.#recordMoves(frame, prepared);
       const result = request(this.session, { stage: { commit: null } });
       this.#frame = undefined;
       committed = {
@@ -704,8 +790,9 @@ export class Engine {
     return this.#publish(
       committed,
       false,
-      frame.commands.every((command) => command.silent),
+      !frame.imported && frame.commands.every((command) => command.silent),
       frame,
+      frame.imported,
     );
   }
 
@@ -714,6 +801,7 @@ export class Engine {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#lifecycle.destroy();
+    this.#rows.clear();
     this.#compiled = false;
     const frame = this.#frame;
     this.#frame = undefined;

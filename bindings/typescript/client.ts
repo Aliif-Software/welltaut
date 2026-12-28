@@ -1,8 +1,17 @@
 import { AdapterPublisher } from '../../packages/core/src/core/adapter-publication';
-import type { Runtime } from './calculate.mts';
+import type { WtSchema } from '../../packages/core/src/core/model';
+import {
+  SchemaTransform,
+  isAuthoringSchema,
+  type AuthoringSchema,
+  type SchemaTransformOptions,
+} from '../../packages/core/src/schema/schema-transform';
+import type { Runtime, Schema, Calculation } from './calculate.mts';
 import { Engine, type EngineOptions } from './engine.mts';
 import type { Publisher } from './lifecycle.mts';
 
+export { createMigrations } from './migration.mts';
+export { createRuntime, createTransportSession } from './calculate.mts';
 export { EngineHistory } from '../../packages/core/src/core/history';
 export { WtValidation } from './validation.mts';
 export { AsyncValidationService } from './async-validation.mts';
@@ -14,6 +23,19 @@ export function createEngineClass(runtime: Pick<Runtime, 'createSession'>) {
   return class WtEngine extends Engine {
     constructor(options?: EngineOptions) {
       super(runtime, options, (...args) => new AdapterPublisher(...args) as unknown as Publisher);
+    }
+    override compile(
+      input: Schema | AuthoringSchema,
+      options: NonNullable<Calculation['options']> & SchemaTransformOptions = {},
+    ) {
+      const { schemaRegistry, ...engineOptions } = options;
+      if (isAuthoringSchema(input as WtSchema | AuthoringSchema)) {
+        const { coreSchema, schemaVersion } = new SchemaTransform({ schemaRegistry }).transform(
+          input as AuthoringSchema,
+        );
+        return super.compile(coreSchema, { ...engineOptions, schemaVersion: options.schemaVersion ?? schemaVersion });
+      }
+      return super.compile(input as Schema, engineOptions);
     }
   };
 }

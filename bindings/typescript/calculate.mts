@@ -247,6 +247,7 @@ export type ReadCommand = Extract<
   | { validationView: unknown }
 >;
 export type StageRequest =
+  | Extract<Operation, { import: unknown }>
   | { begin: null | boolean }
   | { apply: Mutation }
   | { read: ReadCommand }
@@ -261,6 +262,7 @@ export interface Updates extends Fields {
   skippedNoOpCount?: number;
   rows?: { numeric: Row[]; presentation: Row[] };
   deletedPaths?: string[];
+  removedFields?: string[];
   orderChangedPaths?: string[];
   presenceChangedPaths?: string[];
   visibilityChanges?: Record<string, boolean>;
@@ -270,7 +272,7 @@ export interface Updates extends Fields {
 
 type Reply<C> = C extends { stage: { read: infer Q } }
   ? Reply<Q>
-  : C extends { stage: { begin: null | boolean } | { apply: Mutation } | { discard: null } }
+  : C extends { stage: { begin: null | boolean } | { import: unknown } | { apply: Mutation } | { discard: null } }
     ? { ok: true }
     : C extends { validationPaths: unknown }
       ? { ok: true; paths: string[] }

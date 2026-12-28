@@ -4,13 +4,27 @@ import type { FieldDraftChange } from './validation.mjs';
 
 export const internalHost = Symbol.for('welltaut.internalHost.v1');
 
+export interface RowMove {
+  collectionPath: string;
+  rowKey: string;
+  from: number;
+  to: number;
+}
+export interface MoveDelta {
+  moves: readonly RowMove[];
+  before: ReadonlyMap<string, ValueNode | undefined>;
+}
+
 interface LifecycleObserver {
+  readonly recordMoves?: boolean;
+  onFieldRemoved?(path: string): void;
   onCompile?(schema: Schema): void;
   onBeforeEmit?(
     change: ChangeSet,
     resets?: ReadonlySet<string>,
     unchanged?: ReadonlySet<string>,
     valuesOnly?: boolean,
+    details?: { moveDelta?: MoveDelta },
   ): void;
   onAfterSilentCommit?(
     change: ChangeSet,
@@ -86,6 +100,11 @@ export class Lifecycle {
     this.#observers.add(observer);
     return () => this.#observers.delete(observer);
   };
+
+  get recordMoves() {
+    for (const observer of this.#observers) if (observer.recordMoves) return true;
+    return false;
+  }
 
   notify(run: (observer: LifecycleObserver) => void) {
     for (const observer of [...this.#observers]) this.#deliver(() => run(observer));

@@ -24,22 +24,16 @@ node conformance/hosts.mjs "$out/welltaut.wasm" "$out/welltaut.native" "$out/dot
 sh conformance/build-node.sh "$out"
 (
     cd packages/core
+    set --
+    while IFS= read -r suite; do
+        set -- "$@" "tests/$suite.spec.ts"
+    done < ../../conformance/client-suites.txt
     export WT_NODE="$out/session.node" WT_APPLICATION="$out/welltaut.wasm"
     for target in wasm native; do
         echo "Running public client tests against $target"
         WT_TARGET="$target" node_modules/.bin/vitest run --configLoader native \
             --config ../../conformance/client.config.mjs \
-            tests/engine-commands.spec.ts tests/validation-async.spec.ts \
-            tests/validation-rules.spec.ts tests/validation-visibility.spec.ts \
-            tests/visibility-runtime.spec.ts tests/structural-edits.spec.ts \
-            tests/validation-dependencies.spec.ts tests/validation-requests.spec.ts \
-            tests/validation-async-recovery.spec.ts tests/wildcard-dependencies.spec.ts \
-            tests/engine-plugins.spec.ts tests/queued-dispatch.spec.ts tests/protocol-errors-limits.spec.ts \
-            tests/boolean-rules.spec.ts tests/async-validation-failures.spec.ts \
-            tests/transaction-evaluation.spec.ts tests/transaction-preview.spec.ts \
-            tests/batch-contract.spec.ts tests/history-committed-state.spec.ts \
-            tests/history-failures.spec.ts tests/change-set.spec.ts \
-            tests/validation-async-batch.spec.ts tests/adapter-lookup.spec.ts
+            "$@"
     done
 )
 

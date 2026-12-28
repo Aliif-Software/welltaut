@@ -26,8 +26,7 @@ priv fn inferred_slots(mut plan: ImportedRows, layout: Layout, paths: [str]) {
         for i in 0..scope.starts.len() {
             let root = path[..scope.starts[i]]
             if !registered {
-                let .Some(field) = layout.fields.get_view(root) else { continue }
-                if field.template.is_none() { continue }
+                if !layout.rows.roots.contains(root) { continue }
                 registered = true
             }
             let j = plan.slots.ensure(root.clone(), Map.new())

@@ -2,6 +2,7 @@ import type { Command, FunctionCommand, ReadCommand, Session, SessionResult } fr
 import type { Action, ChangeSet } from './engine.mjs';
 import { WtProtocolError } from './errors.mts';
 import { immutable } from './immutable.mts';
+import type { RowMove, MoveDelta } from './lifecycle.mjs';
 
 export type SyncResult<T> = T & (Extract<T, PromiseLike<unknown>> extends never ? unknown : never);
 
@@ -45,12 +46,16 @@ export class Frame {
   readonly started = performance.now();
   readonly effects: Effect[] = [];
   readonly commands: Action[] = [];
+  readonly moves: RowMove[] = [];
+  moveDelta?: MoveDelta;
   active = true;
+  imported = false;
   derived = 0;
   failed?: { error: unknown };
   merge(child: Frame) {
     for (const effect of child.effects) this.effects.push(effect);
     for (const command of child.commands) this.commands.push(command);
+    for (const move of child.moves) this.moves.push(move);
     this.derived = child.derived;
   }
   check() {
