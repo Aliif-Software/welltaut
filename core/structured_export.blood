@@ -1,0 +1,85 @@
+namespace welltaut
+
+@derive(Copy)
+priv struct Projection {
+    computed: bool = true
+    // A host-supplied blackboard owns its leaf values. Its projection uses
+    // concrete paths as handles and enforces the budget when copying them.
+    leaf_paths: bool = false
+}
+
+priv fn projection_failure(s: Session, at: Location, issue: EvalIssue, phase: str) -> SessionIssue {
+    let extra = std.json.object()
+    extra.push("error", issue_record(s, at.path, issue, phase))
+    structured_issue("toStructuredData", at, "evaluation", issue.code, extra.finish())
+}
+
+priv fn project_record(s: Session, at: Location, options: Projection, mut budget: JsonBudget) -> std.json.Value fails { SessionIssue } {
+    let object = std.json.object()
+    let .Some(children) = s.shape.children.get_view(at.path) else { return object.finish() }
+    let offset = if at.path.is_empty() { 0 } else { at.path.len() + 1 }
+    for path in children {
+        let name = path[offset..].clone()
+        let field = s.layout.fields.get_view(path)
+        let container = true
+        if field is .Some(decl) {
+            if !options.computed && decl.rule.is_some() { continue }
+            container = decl.group || decl.template.is_some()
+        }
+        if container && !s.layout.present.contains(path) { continue }
+        let next = property_at(at, name)
+        if s.visibility_issue(path) is .Some(issue) { fail projection_failure(s, next, issue, "visibility") }
+        if s.visibility.omitted.contains(path) { continue }
+        if container {
+            enter_document(mut budget, next, .Some(name.clone()))?
+            if s.layout.rows.roots.get_view(path) is .Some(rows) {
+                check_capacity(budget, next, rows.order.len())?
+                let items = std.buf.new<std.json.Value>()
+                for i in 0..rows.order.len() {
+                    let row = element_at(next, i, .Some(rows.order[i]))
+                    enter_document(mut budget, row, .None)?
+                    items.push(project_record(s, row, options, mut budget)?)
+                }
+                object.push(name, std.json.Value.List { items: move items })
+            } else {
+                object.push(name, project_record(s, next, options, mut budget)?)
+            }
+            continue
+        }
+        if options.leaf_paths {
+            object.push(name, std.json.Value.Str { value: path.clone() })
+            continue
+        }
+        let .Some(cell) = s.cells.get_view(path) else { continue }
+        if cell is Cell.Failed { issue } { fail projection_failure(s, next, issue, "evaluate") }
+        let Cell.Ready { value } = cell else { continue }
+        enter_document(mut budget, next, .Some(name.clone()))?
+        let data = try { encode_result(value)? } catch {
+            issue => fail projection_failure(s, next, issue, "evaluate"),
+        }
+        check_leaf(mut budget, next, data)?
+        object.push(name, data)
+    }
+    object.finish()
+}
+
+priv fn structured_export(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
+    let operation = "toStructuredData"
+    if !live.stages.is_empty() { fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: "" } }
+    let .Object { keys, values } = v else { fail document_error(operation, Location {}, "options") }
+    let options = Projection {}
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let .Some(flag) = values.get(i).as_bool() else { fail document_error(operation, property_at(Location {}, key), "options") }
+        match key {
+            "includeComputed" => { options.computed = flag },
+            "leafPaths" => { options.leaf_paths = flag },
+            _ => fail document_error(operation, property_at(Location {}, key), "options"),
+        }
+    }
+    let _ = check_record_shape(live.engine.layout, operation)?
+    let budget = JsonBudget { operation: operation.clone() }
+    enter_document(mut budget, Location {}, .None)?
+    let data = project_record(live.engine, Location {}, options, mut budget)?
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"data\":${data.encode()}${live_status(live)}}")?
+}

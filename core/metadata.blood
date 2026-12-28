@@ -12,7 +12,7 @@ priv fn reset_fields(mut draft: Draft, path: str, subtree: bool, erase: bool) fa
         if field.group || field.template.is_some() || field.rule.is_some() { continue }
         if !erase {
             if field.initial is .Some(initial) {
-                let value = normalize_input(name, initial.clone(), decimal_input(draft.layout, field), "WT_INVALID_COMMAND")?
+                let value = normalize_input(name, initial.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "WT_INVALID_COMMAND")?
                 draft.inputs.insert(name.clone(), move value)
                 include_parents(mut draft.layout.present, name)
                 continue
@@ -70,9 +70,10 @@ priv fn set_metadata(mut field: Declaration, key: str, raw: std.json.Value, path
 // A patch on a declared template field can introduce a sparse row. Unknown
 // runtime extensions use an identity without filling unrelated defaults.
 priv fn materialize_patch(mut draft: Draft, path: str) fails { SessionIssue } {
-    if !path.contains("[") || draft.layout.fields.contains(path) { return }
+    if !path.contains("[") { return }
+    let existing = draft.layout.fields.contains(path)
     let names = collect_symbols(draft.layout)?
-    let templated = names.templates.contains(wildcard_column(path))
+    let templated = !existing && names.templates.contains(wildcard_column(path))
     let scope = row_scope(path)
     for level in 0..scope.starts.len() {
         let root = path[..scope.starts[level]].clone()
@@ -117,6 +118,9 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
         set_metadata(mut field, updates.keys_view()[i], updates.values_view()[i], path)?
     }
     if (field.group || field.template.is_some()) && (field.rule.is_some() || field.initial.is_some()) { fail bad_request(path) }
+    // An explicit rule patch requests evaluation, even if the text did
+    // not change. An absent ancestor may have appeared since its last run.
+    if updates.contains("rule") { let _ = draft.recheck.insert(path.clone()) }
     field.runtime = true
     if field.rule.is_none() && !field.group && field.template.is_none() {
         let value = draft.inputs.lookup(path)
@@ -130,7 +134,7 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
             }
         }
         if value is .Some(input) {
-            let normalized = normalize_input(path, input_from_cell(input, path)?, decimal_input(draft.layout, field), "WT_INVALID_COMMAND")?
+            let normalized = normalize_input(path, input_from_cell(input, path)?, decimal_input(draft.layout, field), draft.layout.decimal, "WT_INVALID_COMMAND")?
             draft.inputs.insert(path.clone(), move normalized)
             include_parents(mut draft.layout.present, path)
         }

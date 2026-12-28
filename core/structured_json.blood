@@ -1,0 +1,131 @@
+namespace welltaut
+
+// Pointers identify presentation offsets in a document. Paths identify
+// concrete slots in the engine. They can differ even on an unchanged row.
+priv struct Location {
+    path: str = ""
+    pointer: str = ""
+    depth: u64 = 0
+}
+
+priv struct JsonBudget {
+    operation: str
+    nodes: u64 = 0
+    units: u64 = 0
+}
+
+priv fn property_at(parent: Location, name: str) -> Location {
+    let pointer = "${parent.pointer}/"
+    let start: u64 = 0
+    for i in 0..name.len() {
+        let ch = name.byte(i)
+        if ch != '~' && ch != '/' { continue }
+        pointer.push(name[start..i])
+        pointer.push(if ch == '~' { "~0" } else { "~1" })
+        start = i + 1
+    }
+    pointer.push(name[start..])
+    let path = if parent.path.is_empty() { name.clone() } else { "${parent.path}.${name}" }
+    Location { path: move path, pointer: move pointer, depth: parent.depth + 1 }
+}
+
+priv fn element_at(parent: Location, offset: u64, slot: Option<u64>) -> Location {
+    let path = if slot is .Some(index) { "${parent.path}[${index}]" } else { parent.path.clone() }
+    Location { path: move path, pointer: "${parent.pointer}/${offset}", depth: parent.depth + 1 }
+}
+
+priv fn structured_issue(operation: str, at: Location, reason: str, code: str, extra: std.json.Value) -> SessionIssue {
+    let details = std.json.object()
+    details.push("operation", std.json.Value.Str { value: operation.clone() })
+    details.push("reason", std.json.Value.Str { value: reason.clone() })
+    details.push("path", std.json.Value.Str { value: at.path.clone() })
+    details.push("pointer", std.json.Value.Str { value: at.pointer.clone() })
+    if extra is std.json.Value.Object { keys, values } {
+        for i in 0..keys.len() { details.push(keys.get(i), values.get(i).clone()) }
+    }
+    SessionIssue {
+        code: code.clone(), path: at.path.clone(), reason: reason.clone()
+        message: "${operation} failed (${reason}).", details: details.finish()
+    }
+}
+
+priv fn document_error(operation: str, at: Location, reason: str) -> SessionIssue {
+    structured_issue(operation, at, reason, "WT_INVALID_COMMAND", std.json.Value.Null)
+}
+
+priv fn document_limit(operation: str, at: Location, actual: u64, limit: u64, units: str, code: str) fails { SessionIssue } {
+    if actual <= limit { return }
+    let extra = std.json.object()
+    extra.push("actual", std.json.Value.from_f64(actual.to_f64()))
+    extra.push("limit", std.json.Value.from_f64(limit.to_f64()))
+    extra.push("units", std.json.Value.Str { value: units.clone() })
+    fail structured_issue(operation, at, "resource", code, extra.finish())
+}
+
+priv fn document_units(text: str) -> u64 {
+    let units: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let size = std.text.scalar_len(text.byte(i))
+        units += if size == 4 { 2 } else { 1 }
+        i += size
+    }
+    units
+}
+
+priv fn charge_text(mut budget: JsonBudget, at: Location, units: u64) fails { SessionIssue } {
+    budget.units += units
+    document_limit(budget.operation, at, budget.units, 16777216, "UTF-16 units", "WT_INVALID_COMMAND")?
+}
+
+priv fn check_capacity(budget: JsonBudget, at: Location, children: u64) fails { SessionIssue } {
+    document_limit(budget.operation, at, budget.nodes + children, 1000000, "nodes", "WT_INVALID_COMMAND")?
+}
+
+priv fn document_path(operation: str, at: Location) fails { SessionIssue } {
+    if at.path.len() > 4096 {
+        document_limit(operation, at, document_units(at.path), 4096, "path UTF-16 units", "WT_INVALID_COMMAND")?
+    }
+}
+
+priv fn valid_record_key(name: str) -> bool {
+    name != "constructor" && name != "prototype" && name != "__proto__" &&
+        !name.trim().is_empty() && !name.contains(".") && !name.contains("[") && !name.contains("]")
+}
+
+priv fn enter_document(mut budget: JsonBudget, at: Location, key: Option<str>) fails { SessionIssue } {
+    document_limit(budget.operation, at, at.depth, 64, "depth", "WT_INVALID_COMMAND")?
+    check_capacity(budget, at, 1)?
+    budget.nodes += 1
+    if key is .Some(name) {
+        let units = document_units(name)
+        document_limit(budget.operation, at, units, 256, "key UTF-16 units", "WT_INVALID_COMMAND")?
+        if !valid_record_key(name) { fail document_error(budget.operation, at, "key") }
+        charge_text(mut budget, at, units)?
+    }
+    document_path(budget.operation, at)?
+}
+
+// Engine values may contain nested arrays, but objects only occur at schema
+// boundaries. Charge every occurrence, even when a default is reused.
+priv fn check_leaf(mut budget: JsonBudget, at: Location, value: std.json.Value) fails { SessionIssue } {
+    match value {
+        .Str { value: text } => charge_text(mut budget, at, document_units(text))?,
+        .Number { .. } => {
+            let .Some(n) = value.as_f64() else { fail document_error(budget.operation, at, "number") }
+            if n > 9007199254740991.0 || n < -9007199254740991.0 {
+                fail document_error(budget.operation, at, "number")
+            }
+        },
+        .List { items } => {
+            check_capacity(budget, at, items.len())?
+            for i in 0..items.len() {
+                let child = element_at(at, i, .None)
+                enter_document(mut budget, child, .None)?
+                check_leaf(mut budget, child, items.get(i))?
+            }
+        },
+        .Object { .. } => fail document_error(budget.operation, at, "shape"),
+        _ => {},
+    }
+}

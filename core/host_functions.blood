@@ -5,6 +5,7 @@ namespace welltaut
 priv struct HostFunctions {
     definitions: Map<str, HostArity> = Map.new()
     answers: Map<str, Vec<HostAnswer>> = Map.new()
+    today: Option<str> = .None
     round: u64 = 0
     inspecting: bool = false
     functions: Set<str> = Set.new()
@@ -19,6 +20,7 @@ priv fn inspect_calls(mut host: HostFunctions, expr: Expression) {
 
 @derive(Copy)
 priv struct HostArity {
+    lazy: bool = false
     minimum: u64
     maximum: u64
 }
@@ -29,6 +31,7 @@ priv enum HostAnswer {
 }
 
 priv struct CallFrame {
+    owner: str = ""
     scope: str = ""
     definitions: Map<str, HostArity> = Map.new()
     answers: Vec<HostAnswer> = []
@@ -39,18 +42,23 @@ priv fn function_frame(host: HostFunctions, path: str, phase: str) -> CallFrame 
     if host.definitions.is_empty() { return CallFrame {} }
     let scope = "${host.round}:$phase:$path"
     let answers = host.answers.lookup(scope) ?? []
-    CallFrame { scope: move scope, definitions: host.definitions.clone(), answers: move answers }
+    CallFrame { owner: path.clone(), scope: move scope, definitions: host.definitions.clone(), answers: move answers }
 }
 
-priv fn host_call(mut frame: CallFrame, name: str, args: [Value]) -> Value fails { EvalIssue } {
+priv fn next_answer(mut frame: CallFrame) -> Option<Value> fails { EvalIssue } {
     let index = frame.position
     frame.position += 1
     if index < frame.answers.len() {
         match frame.answers[index] {
-            HostAnswer.Value { value } => return value.clone(),
+            HostAnswer.Value { value } => return .Some(value.clone()),
             HostAnswer.Error { code, message } => fail EvalIssue { code: code.clone(), message: message.clone() },
         }
     }
+    .None
+}
+
+priv fn host_call(mut frame: CallFrame, name: str, args: [Value]) -> Value fails { EvalIssue } {
+    if next_answer(mut frame)? is .Some(value) { return value }
     let arguments = std.buf.new<std.json.Value>()
     for arg in args { arguments.push(encode_result(arg)?) }
     let call = std.json.object()
@@ -91,12 +99,18 @@ priv fn function_answer(v: std.json.Value) -> HostAnswer fails { SessionIssue } 
 
 priv fn host_functions(v: std.json.Value) -> HostFunctions fails { SessionIssue } {
     let host = HostFunctions {}
+    if v.get_view("today") is .Some(day) { host.today = .Some(calendar_day(day)?) }
     let .Some(functions) = v.get_view("functions") else { fail bad_request("functions") }
     let .Object { keys: names, values: definitions } = functions else { fail bad_request("functions") }
     for i in 0..names.len() {
         let name = names.get(i).clone()
         if host.definitions.contains(name) || name.is_empty() { fail bad_request(name) }
-        host.definitions.insert(move name, function_arity(definitions.get(i))?)
+        let arity = function_arity(definitions.get(i))?
+        if definitions.get(i).get_view("lazy") is .Some(raw) {
+            let .Some(flag) = raw.as_bool() else { fail bad_request(name) }
+            arity.lazy = flag
+        }
+        host.definitions.insert(move name, arity)
     }
     let .Some(answers) = v.get_view("answers") else { return host }
     let .Object { keys, values } = answers else { fail bad_request("answers") }
@@ -124,9 +138,9 @@ priv fn execute_host_command(mut live: LiveSession, request: std.json.Value) -> 
     try {
         dispatch_command(mut live, command, false)?
     } catch {
-        SessionIssue { code, path, calls, reason, message } => {
-            if calls.is_empty() { fail SessionIssue { code: code.clone(), path: path.clone(), reason: reason.clone(), message: message.clone() } }
-            check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"calls\":${std.json.encode(calls)}${live_status(live)}}")?
+        issue => {
+            if issue.calls.is_empty() { fail issue.clone() }
+            check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"calls\":${std.json.encode(issue.calls)}${live_status(live)}}")?
         },
     }
 }

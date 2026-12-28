@@ -63,7 +63,7 @@ node conformance/session.mjs "$out/engine.wasm" "$out/engine.native"
         echo "Running reference suites against $target"
         WT_TARGET="$target" node_modules/.bin/vitest run --configLoader native \
             --config ../../conformance/vitest.config.mjs \
-            tests/dependency-graph.spec.ts tests/parser.spec.ts tests/parser-expressions.spec.ts tests/evaluator-functions.spec.ts tests/evaluator-strict.spec.ts tests/pattern.spec.ts
+            tests/dependency-graph.spec.ts tests/pattern.spec.ts
     done
     WT_TARGET=wasm WT_PATTERN_REPLAY="$out/pattern.jsonl" node_modules/.bin/vitest run \
         --configLoader native --config ../../conformance/vitest.config.mjs \

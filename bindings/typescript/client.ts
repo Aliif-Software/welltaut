@@ -1,5 +1,7 @@
 import { AdapterPublisher } from '../../packages/core/src/core/adapter-publication';
 import type { WtSchema } from '../../packages/core/src/core/model';
+import { createDateFormatter } from '../../packages/core/src/core/runtime-clock';
+import { validateDecimalOptions } from '../../packages/core/src/precision/decimal-lexeme';
 import {
   SchemaTransform,
   isAuthoringSchema,
@@ -10,6 +12,11 @@ import type { Runtime, Schema, Calculation } from './calculate.mts';
 import { Engine, type EngineOptions } from './engine.mts';
 import type { Publisher } from './lifecycle.mts';
 
+export { toStructuredData, importStructuredData } from './structured';
+export type { StructuredData, StructuredValue } from './protocol.mts';
+export type { StructuredImportOptions, StructuredExportOptions } from '../../packages/core/src/core/model';
+export { createExpressionTools } from './expressions.mts';
+export { PrecisionPolicy } from '../../packages/core/src/precision/precision-policy';
 export { createLinter } from './lint.mts';
 export type { SchemaLintIssue, SchemaLintResult } from './calculate.mts';
 export { createMigrations } from './migration.mts';
@@ -23,9 +30,16 @@ export { createUniqueValidator, createRemoteValidator } from '../../packages/cor
 // Its static types name the original classes, whose private fields are nominal.
 export function createEngineClass(runtime: Pick<Runtime, 'createSession'>) {
   return class WtEngine extends Engine {
-    constructor(options?: EngineOptions) {
+    constructor(options?: EngineOptions & { timeZone?: string }) {
       if (arguments.length > 1) throw new TypeError('WtEngine accepts a single options object: new WtEngine(options?)');
-      super(runtime, options, (...args) => new AdapterPublisher(...args) as unknown as Publisher);
+      if (options?.decimal !== undefined) validateDecimalOptions(options.decimal);
+      super(
+        runtime,
+        options,
+        (...args) => new AdapterPublisher(...args) as unknown as Publisher,
+        createDateFormatter(options?.timeZone ?? 'UTC'),
+        options?.timeZone,
+      );
     }
     override compile(
       input: Schema | AuthoringSchema,

@@ -68,7 +68,7 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
         if before.cells.get_view(path) is .Some(previous) {
             if same_cell(previous, next) {
                 // Diagnostics carry the row key, even for a constant expression.
-                if !(next is Cell.Failed) || same_row_owners(before.layout.rows, after.layout.rows, path) { continue }
+                if !(next is Cell.Failed) || owning_row_key(before.layout.rows, path) == owning_row_key(after.layout.rows, path) { continue }
             }
         }
         changes.fields.push(path.clone())

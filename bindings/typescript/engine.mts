@@ -1,8 +1,10 @@
 import { maxSessionBytes } from './calculate.mts';
 import { DispatchQueue, plainRecord } from './delivery.mts';
+import { invokeLazy, utcDay } from './expressions.mts';
 import { Lifecycle, internalHost, type LifecycleQueries, type PublisherFactory } from './lifecycle.mts';
 import { Plugins, type Plugin, type PluginInput, type PreviewView } from './plugins.mts';
 import { RowListings } from './rows.mts';
+import { checkSchemaDepth, usesCalendar } from './schema-input.mts';
 import { snapshotData } from './snapshot.mts';
 import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
 export type { PreviewView, ReadonlyEngineView, Plugin } from './plugins.mts';
@@ -20,6 +22,7 @@ import type {
   Calculation,
   Command,
   Diagnostic,
+  DecimalOptions,
   Fields,
   Input,
   Mutation,
@@ -30,6 +33,7 @@ import type {
   Session,
   SessionResult,
   Snapshot,
+  StructuredImport,
   Updates,
 } from './calculate.mjs';
 
@@ -66,12 +70,15 @@ export type CompileExtensions = NonNullable<Calculation['options']> & {
   plugins?: readonly PluginInput[];
 };
 
+export const structuredContext = Symbol('structuredContext');
+export const importDocument = Symbol('importDocument');
 export const compileExtensions = Symbol.for('welltaut.adapter.compile.v1');
 const attachPlugins = Symbol.for('welltaut.adapter.attachPlugins.v1');
 const restoreOwned = Symbol.for('welltaut.adapter.restore.v1');
 const registryRollback = Symbol.for('welltaut.adapter.registryRollback.v1');
 
 export interface EngineOptions extends Partial<Limits> {
+  decimal?: DecimalOptions;
   blackboard?: BlackboardSink;
   registry?: Registry;
   defaultPrecision?: 'STANDARD' | 'DECIMAL';
@@ -109,6 +116,7 @@ export type ValueNode = { kind: 'value'; value: Input; decimal?: true } | { kind
 export function request<C extends Command>(session: Session, command: C): Extract<SessionResult<C>, { ok: true }> {
   const result = session.execute(command);
   if (!result.ok) {
+    if (result.details) throw new WtProtocolError(result.code, '', result.message ?? result.code, result.details);
     if (result.message) {
       const { code, path, reason, message } = result;
       const operation =
@@ -181,6 +189,7 @@ type Observer = (change: ChangeSet) => void;
 
 function normalizeSchema(schema: Schema): Schema {
   if (!plainRecord(schema)) throw new WtProtocolError('COMPILE_INVALID_METADATA');
+  checkSchemaDepth(schema);
   const fields = Object.entries(schema).map(([path, field]) => {
     if (!plainRecord(field)) throw new WtProtocolError('COMPILE_INVALID_METADATA', path);
     const normalized = Object.fromEntries(Object.entries(field).filter(([, value]) => value !== undefined));
@@ -228,8 +237,11 @@ export class Engine {
   readonly #limits: Limits;
   readonly #registry?: Registry;
   readonly #sink?: BlackboardSink;
+  readonly #decimal?: DecimalOptions;
   readonly #defaultPrecision?: EngineOptions['defaultPrecision'];
   #clock: () => number;
+  readonly #timeZone: string;
+  readonly #formatDate: (epoch: number) => string;
   #logger: EngineOptions['logger'];
   readonly #rows = new RowListings();
   readonly #board = new Board(this);
@@ -253,12 +265,22 @@ export class Engine {
   #projecting = false;
   #projectingValidation = false;
   #deriving = false;
+  #precision?: EngineOptions['defaultPrecision'];
 
-  constructor(runtime: Pick<Runtime, 'createSession'>, options: EngineOptions = {}, makePublisher?: PublisherFactory) {
+  constructor(
+    runtime: Pick<Runtime, 'createSession'>,
+    options: EngineOptions = {},
+    makePublisher?: PublisherFactory,
+    formatDate: (epoch: number) => string = utcDay,
+    timeZone = 'UTC',
+  ) {
+    this.#timeZone = timeZone;
+    this.#formatDate = formatDate;
     this.#runtime = runtime;
     this.#limits = readLimits(options);
     this.#registry = options.registry;
     this.#sink = options.blackboard;
+    this.#decimal = options.decimal && { ...options.decimal };
     this.#defaultPrecision = options.defaultPrecision;
     this.#functions = this.#open();
     this.#staged = stageReader(this.session);
@@ -321,6 +343,12 @@ export class Engine {
       this.#runtime.createSession(),
       (error) => this.logError('Validation function failed', error),
       this.#registry,
+      (evaluate, args) =>
+        invokeLazy(this.#runtime, this.getFunctionRegistry(), evaluate, args, {
+          clock: () => this.#clock(),
+          formatDate: this.#formatDate,
+          timeZone: this.#timeZone,
+        }),
     );
   }
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback, options?: { pure?: boolean }) {
@@ -375,6 +403,7 @@ export class Engine {
       schema: normalizeSchema(schema),
       options: {
         maxReplyBytes: maxSessionBytes,
+        ...(this.#decimal && { decimal: this.#decimal }),
         ...(this.#defaultPrecision && { defaultPrecision: this.#defaultPrecision }),
         ...options,
         ...this.getCollectionLimits(),
@@ -411,7 +440,9 @@ export class Engine {
     this.#compiled = true;
     this.#revision++;
     this.#schemaRevision++;
+    this.#functions.dateForEvaluation = usesCalendar(compile.schema) ? () => this.today() : undefined;
     this.#version = options.schemaVersion;
+    this.#precision = compile.options.defaultPrecision;
     install?.();
     this.#emit(() => {
       this.#lifecycle.prepare(undefined, true, true, () => {
@@ -419,7 +450,8 @@ export class Engine {
         for (const listener of [...this.#updates]) this.#deliver(() => listener({ fields: null }));
       });
       this.#plugins.compiled(schema);
-      for (const listener of [...this.#compiles]) this.#deliver(listener, 'Compile listener error:');
+      for (const listener of [...this.#compiles])
+        if (!this.#disposed) this.#deliver(listener, 'Compile listener error:');
     });
   }
   #syncBlackboard(fields: Fields & { deletedPaths?: string[] }, replace: boolean) {
@@ -515,6 +547,33 @@ export class Engine {
   getVisibilityError(path: string) {
     return request(this.readSession, { visibility: [path] }).visibilityErrors[path];
   }
+  [structuredContext]() {
+    if (!this.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED');
+    return { board: this.#sink, precision: this.#precision, decimal: this.#decimal };
+  }
+  [importDocument](document: StructuredImport, writtenPaths: string[]): ChangeSet {
+    this.assertWritable();
+    if (this.#emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    if (!this.#frame && !this.#plugins.derives && !this.#trace)
+      return this.#publish({ ...request(this.session, { structuredImport: document }), writtenPaths }, false);
+    return this.batch(() => {
+      const frame = this.#frame!;
+      frame.structured = true;
+      if (!this.#plugins.derives) {
+        request(this.session, { stage: { structuredImport: document } });
+        for (const path of writtenPaths) frame.written.push(path);
+        frame.rows.clear();
+        return;
+      }
+      request(this.session, { stage: { structuredBegin: document } });
+      for (;;) {
+        const { action } = request(this.session, { stage: { structuredNext: null } });
+        if (!action) break;
+        this.#apply(frame, { ...action, origin: 'SYSTEM' }, true);
+      }
+    });
+  }
+
   exportState(): OrderedSnapshot {
     return request(this.session, { export: null }).state;
   }
@@ -556,6 +615,7 @@ export class Engine {
     return this.#publish(request(this.session, { import: { state, options } }), false, false, undefined, true);
   }
   getCollectionRows(path: string): Row[] {
+    if (this.#disposed) return [];
     return (this.#frame?.rows ?? this.#rows).read(this.readSession, path, 'numeric');
   }
   getPresentationRows(path: string): Row[] {
@@ -588,7 +648,12 @@ export class Engine {
     return this.execute([{ type: 'MOVE_ITEM', path, rowKey, toPosition }]);
   }
   today() {
-    return new Date(this.#clock()).toISOString().slice(0, 10);
+    try {
+      const value = this.#formatDate(this.#clock());
+      return value.length === 10 ? value : null;
+    } catch {
+      return null;
+    }
   }
   observeRollback(listener: () => void) {
     this.#rollback.add(listener);
@@ -691,7 +756,7 @@ export class Engine {
               );
             else this.#lifecycle.notify((o) => o.onAfterSilentCommit?.(change, undefined, undefined, schemaChanged));
           }
-          if (effective || schemaChanged || imported || actions.length) {
+          if (effective || schemaChanged || imported || actions.length || result.writtenPaths?.length) {
             const event = { fields: result, imported, schemaChanged, effective: !!effective && !silent, actions };
             for (const listener of [...this.#updates]) this.#deliver(() => listener(event));
           }
@@ -702,7 +767,8 @@ export class Engine {
       if (this.#trace && (frame || imported)) this.#emitTrace(change, result, frame ?? new Frame());
       if (effective && !silent) {
         this.#plugins.committed(change);
-        for (const observer of [...this.#observers]) this.#deliver(() => observer(change), 'ChangeSet listener error:');
+        for (const observer of [...this.#observers])
+          if (!this.#disposed) this.#deliver(() => observer(change), 'ChangeSet listener error:');
       }
     });
     return change;
@@ -792,7 +858,7 @@ export class Engine {
     this.#plugins.register(plugin);
   }
 
-  #apply(frame: Frame, command: Action) {
+  #apply(frame: Frame, command: Action, alreadyApplied = false) {
     if (frame !== this.#frame) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
     frame.check();
     try {
@@ -803,17 +869,20 @@ export class Engine {
         for (const action of commands) {
           if (!plainRecord(action)) throw new WtProtocolError('WT_INVALID_COMMAND');
           const isolated = structuredClone(action);
+          this.#trackDate(isolated);
           if ('type' in isolated && isolated.type === 'MOVE_ITEM' && this.#lifecycle.recordMoves) {
             const { path, rowKey, toPosition } = isolated;
             const from = this.getPresentationRows(path).findIndex((row) => row.key === rowKey);
             if (from !== toPosition) frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
           }
-          request(this.session, { stage: { apply: encodeAction(isolated) } });
+          if (alreadyApplied) alreadyApplied = false;
+          else request(this.session, { stage: { apply: encodeAction(isolated) } });
           frame.rows.stage(isolated);
           if ('type' in isolated && ['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type))
             frame.schemaEdits++;
           frame.commands.push(isolated);
           if (this.#plugins.derives) {
+            const prior = this.#deriving;
             this.#deriving = true;
             try {
               this.#plugins.derive(isolated, (derived) => {
@@ -822,7 +891,7 @@ export class Engine {
                 next.push(derived);
               });
             } finally {
-              this.#deriving = false;
+              this.#deriving = prior;
             }
           }
         }
@@ -834,6 +903,11 @@ export class Engine {
       frame.failed ??= { error };
       throw error;
     }
+  }
+
+  #trackDate(command: Action) {
+    if ('type' in command && command.type === 'PATCH_METADATA' && usesCalendar({ [command.path]: command.payload }))
+      this.#functions.dateForEvaluation = () => this.today();
   }
 
   dispatch(command: Action): ChangeSet {
@@ -862,6 +936,7 @@ export class Engine {
       return this.batch((send) => {
         for (const command of commands) send(command);
       });
+    for (const command of commands) this.#trackDate(command);
     return this.#publish(
       request(this.session, { batch: commands.map(encodeAction) }),
       false,
@@ -947,7 +1022,8 @@ export class Engine {
   }
   batch<T>(callback: (send: (action: Action) => void) => SyncResult<T>): ChangeSet {
     this.assertWritable();
-    if (this.#emitting || this.#deriving) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    if (this.#emitting || (this.#deriving && !this.#frame?.structured))
+      throw new WtProtocolError('REENTRANT_TRANSACTION');
     const outer = this.#frame;
     const frame = this.#begin();
     let committed: Updates;
@@ -969,6 +1045,7 @@ export class Engine {
       this.#frame = undefined;
       committed = {
         ...result,
+        ...(frame.written.length && { writtenPaths: frame.written }),
         evaluatedPaths: prepared.evaluatedPaths,
         traceVisibilityErrors: prepared.traceVisibilityErrors,
         skippedNoOpCount: prepared.skippedNoOpCount,
@@ -986,7 +1063,7 @@ export class Engine {
     return this.#publish(
       committed,
       false,
-      !frame.imported && frame.commands.every((command) => command.silent),
+      !frame.structured && !frame.imported && frame.commands.every((command) => command.silent),
       frame,
       frame.imported,
     );

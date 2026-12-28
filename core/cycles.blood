@@ -74,3 +74,29 @@ pub fn Graph.cycles(g: Graph) -> Vec<Vec<str>> {
     }
     t.cycles
 }
+
+// Tarjan produces a component, not necessarily a walk. Follow real edges
+// inside it to report a closed chain even for branching wildcard cycles.
+priv fn graph_cycle(graph: Graph) -> SessionIssue {
+    let groups = graph.cycles()
+    if groups.is_empty() { return cycle_issue() }
+    let component = Set.new<str>()
+    for name in groups[0] { let _ = component.insert(name.clone()) }
+    let seen = Map.new<str, u64>()
+    let path = groups[0][0].clone()
+    while !seen.contains(path) {
+        seen.insert(path.clone(), seen.len())
+        let next = for dep in graph.dependencies(path) {
+            if component.contains(dep) { break dep.clone() }
+        } else { return cycle_issue() }
+        path = move next
+    }
+    let start = seen.lookup(path) ?? 0
+    let message = "COMPILE_CYCLE_DETECTED: "
+    for name in seen.keys_view()[start..] {
+        if message.len() > 4096 { return cycle_issue() }
+        message.push("${name} -> ")
+    }
+    message.push(path)
+    SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "", message: move message }
+}

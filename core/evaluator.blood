@@ -64,6 +64,9 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
             }
             read_operand(cells, omitted, path, runtime)?
         },
+        Node.MissingPosition { alias } => fail EvalIssue {
+            code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"${alias}\" is not defined", dependency: alias.clone()
+        },
         Node.RowIndex { value, item_alias } => {
             if item_alias && !binding.is_empty() { fail null_access("index", binding[0]) }
             numeric(value.to_f64())?
@@ -145,6 +148,9 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
                 message: "Function $name received ${args.len()} arguments, which does not match its arity"
                 dependency: name.clone()
             }
+        }
+        if arity.lazy {
+            return lazy_call(mut frame, expr, cells, omitted, runtime, binding, name, args)?
         }
         let arguments = Vec.new<Value>()
         for id in args { arguments.push(evaluate_node(expr, cells, omitted, runtime, mut frame, binding, id)?) }

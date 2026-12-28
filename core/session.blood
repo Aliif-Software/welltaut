@@ -23,6 +23,7 @@ pub struct SessionIssue {
     code: str
     path: str
     calls: Vec<std.json.Value> = []
+    details: std.json.Value = std.json.Value.Null
     reason: str = ""
     message: str = ""
 }
@@ -58,7 +59,7 @@ priv fn compile_for_date(inputs: Map<str, Value>, rules: Map<str, str>, precisio
 }
 
 priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>, phase: str) -> Cell {
-    let runtime = Runtime { decimal, today: s.today.clone() }
+    let runtime = Runtime { decimal, today: evaluation_day(s) }
     let frame = function_frame(s.host, path, phase)
     let value = try { materialize(evaluate_node(expr, s.cells, omitted, runtime, mut frame, [], expr.root)?)? } catch {
         EvalIssue { code, message, chain, dependency, pattern, invocation } => {

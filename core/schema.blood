@@ -37,6 +37,7 @@ priv struct Layout {
     reply_limit: u64 = 4194304
     reset_limit: u64 = 10
     default_decimal: bool = false
+    decimal: DecimalPolicy = DecimalPolicy {}
     positions: bool = false
     position_fields: Vec<str> = []
     unresolved: bool = false

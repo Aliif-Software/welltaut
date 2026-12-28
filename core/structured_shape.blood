@@ -1,0 +1,84 @@
+namespace welltaut
+
+// A flat schema can express declarations which have no unambiguous JSON
+// projection. Reject them only when a caller requests structured I/O.
+@derive(Copy, std.Eq)
+priv enum RecordKind { Object, Collection, Leaf }
+
+priv fn record_kind(field: Declaration) -> RecordKind {
+    if field.template.is_some() { return .Collection }
+    if field.group { return .Object }
+    .Leaf
+}
+
+priv fn shape_error(operation: str, at: Location) -> SessionIssue {
+    document_error(operation, at, "shape")
+}
+
+priv fn check_record_path(
+    layout: Layout, fields: Map<str, Declaration>, prefix: Location, path: str,
+    templates: [Shape], operation: str, mut checked: Set<u64>
+) fails { SessionIssue } {
+    let .Some(parts) = parse_path(path, false) else { fail shape_error(operation, prefix) }
+    let at = prefix.clone()
+    let expected = Option.None<u64>
+    let start: u64 = 0
+    let relative = if prefix.path.is_empty() { 0 } else { prefix.path.len() + 1 }
+    let child = Option.None<u64>
+    for i in 0..parts.len() {
+        if parts[i] is Segment.Index { value } {
+            let .Some(slot) = row_position(layout.rows, at.path, value) else { fail shape_error(operation, at) }
+            at = element_at(at, slot, .Some(value))
+            expected = child
+            start = at.path.len() + 1
+            continue
+        }
+        let Segment.Field { name } = parts[i] else { fail shape_error(operation, at) }
+        at = property_at(at, name)
+        if !valid_record_key(name) { fail shape_error(operation, at) }
+        let indexed = i + 1 < parts.len() && parts[i + 1] is Segment.Index { .. }
+        let key = at.path[relative..]
+        let actual = fields.get_view(key)
+        let kind = RecordKind.Object
+        child = .None
+        if actual is .Some(field) {
+            kind = record_kind(field)
+            child = field.template
+        }
+        if expected is .Some(id) {
+            let suffix = at.path[start..]
+            if layout.templates[id].get_view(suffix) is .Some(target) {
+                if actual.is_none() && indexed {
+                    child = target.template
+                    if child.is_some() { kind = .Collection }
+                }
+                if kind != record_kind(target) { fail shape_error(operation, at) }
+            } else if templates[id].children.contains(suffix) && !(kind is RecordKind.Object) {
+                fail shape_error(operation, at)
+            }
+        }
+        if indexed {
+            if child.is_none() { fail shape_error(operation, at) }
+        } else if i + 1 < parts.len() && !(kind is RecordKind.Object) {
+            fail shape_error(operation, at)
+        }
+        if child is .Some(id) {
+            if checked.insert(id) {
+                let item = Location { path: "${at.path}[*]", pointer: at.pointer.clone(), depth: at.depth + 1 }
+                for key in layout.templates[id].keys_view() {
+                    check_record_path(layout, layout.templates[id], item, key, templates, operation, mut checked)?
+                }
+            }
+        }
+    }
+}
+
+priv fn check_record_shape(layout: Layout, operation: str) -> Vec<Shape> fails { SessionIssue } {
+    let templates = Vec.new<Shape>()
+    for fields in layout.templates { templates.push(index_fields(fields, layout.rows)) }
+    let checked = Set.new<u64>()
+    for path in layout.fields.keys_view() {
+        check_record_path(layout, layout.fields, Location {}, path, templates[..], operation, mut checked)?
+    }
+    templates
+}

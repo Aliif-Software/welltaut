@@ -38,7 +38,7 @@ export class Plugins {
     try {
       plugin.init(this.#view);
     } catch (error) {
-      this.remove(plugin);
+      this.#entries.delete(plugin);
       throw error;
     }
     return true;
@@ -57,11 +57,11 @@ export class Plugins {
     }
   }
   remove(plugin: Plugin) {
-    if (this.#entries.delete(plugin)) this.#deliver(() => plugin.onDestroy());
+    if (this.#entries.delete(plugin)) this.#deliver(() => plugin.onDestroy(), 'Plugin onDestroy error:');
   }
   compiled(schema: Schema, entries: Iterable<Plugin> = this.#entries) {
     for (const plugin of [...entries])
-      if (plugin.onCompile)
+      if (this.#entries.has(plugin) && plugin.onCompile)
         this.#deliver(() => plugin.onCompile!(structuredClone(schema), this.#view), 'Plugin onCompile error:');
   }
   get derives() {
@@ -78,7 +78,7 @@ export class Plugins {
   }
   committed(change: ChangeSet) {
     for (const entry of [...this.#entries])
-      if (entry.afterTransaction)
+      if (this.#entries.has(entry) && entry.afterTransaction)
         this.#deliver(() => entry.afterTransaction!(change, this.#view), 'Plugin afterTransaction error:');
   }
   destroy() {

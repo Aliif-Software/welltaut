@@ -17,10 +17,10 @@ priv fn uses_decimal(paths: [str], exact: Set<str>) -> bool {
     false
 }
 
-priv fn normalize_input(path: str, move value: Value, decimal: bool, code: str) -> Value fails { SessionIssue } {
+priv fn normalize_input(path: str, move value: Value, decimal: bool, policy: DecimalPolicy, code: str) -> Value fails { SessionIssue } {
     if !decimal || value is Value.Null { return value }
     let Value.Text { value: text } = value else { fail SessionIssue { code: code.clone(), path: path.clone() } }
-    let x = try { parse_decimal(text)? } catch {
+    let x = try { parse_input_decimal(text, policy)? } catch {
         EvalIssue { .. } => fail SessionIssue { code: code.clone(), path: path.clone() },
     }
     Value.Exact { value: move x }

@@ -204,6 +204,7 @@ priv fn import_layout(prior: Layout, state: Snapshot, plan: ImportedRows) -> Dra
     let layout = empty_layout()
     layout.templates = prior.templates.clone()
     layout.version = prior.version.clone()
+    layout.decimal = prior.decimal
     layout.default_decimal = prior.default_decimal
     layout.positions = prior.positions
     layout.reply_limit = prior.reply_limit

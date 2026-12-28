@@ -56,6 +56,8 @@ export class Frame {
   moveDelta?: MoveDelta;
   active = true;
   imported = false;
+  structured = false;
+  readonly written: string[] = [];
   derived = 0;
   failed?: { error: unknown };
   merge(child: Frame) {
@@ -65,6 +67,8 @@ export class Frame {
     this.rows = child.rows;
     this.schemaEdits = child.schemaEdits;
     this.imported ||= child.imported;
+    this.structured ||= child.structured;
+    for (const path of child.written) this.written.push(path);
     this.derived = child.derived;
   }
   check() {

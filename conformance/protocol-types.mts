@@ -7,7 +7,7 @@ declare const choose: boolean;
 const snapshot = session.execute({ export: null });
 if (snapshot.ok) {
   snapshot.state satisfies OrderedSnapshot;
-  // @ts-expect-error Exports carry a snapshot, not a change set.
+  // @ts-expect-error A snapshot has no deletedPaths property.
   snapshot.deletedPaths;
 } else {
   snapshot.code satisfies string;

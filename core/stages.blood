@@ -5,6 +5,7 @@ namespace welltaut
 priv struct EvaluationTrace {
     enabled: bool = false
     evaluated: Vec<str> = []
+    dependency_reads: Vec<str> = []
     visibility_errors: Vec<std.json.Value> = []
     skipped: u64 = 0
 }
@@ -12,6 +13,7 @@ priv struct EvaluationTrace {
 priv fn trace_fields(trace: EvaluationTrace) -> str {
     if !trace.enabled { return "" }
     let result = ",\"evaluatedPaths\":${std.json.encode(trace.evaluated)},\"skippedNoOpCount\":${trace.skipped}"
+    if !trace.dependency_reads.is_empty() { result.push(",\"dependencyReads\":${std.json.encode(trace.dependency_reads)}") }
     if !trace.visibility_errors.is_empty() {
         result.push(",\"traceVisibilityErrors\":${std.json.encode(trace.visibility_errors)}")
     }
@@ -20,6 +22,8 @@ priv fn trace_fields(trace: EvaluationTrace) -> str {
 
 priv struct Stage {
     state: Session
+    plan: Option<RecordPlan> = .None
+    cursor: u64 = 0
     sealed: bool = false
     imported: bool = false
 }
@@ -54,9 +58,20 @@ priv fn stage_mutation(mut s: Session, operation: Mutation) fails { SessionIssue
         include_parents(mut s.layout.present, edit.path)
         return
     }
+    if s.trace.enabled {
+        if operation is Mutation.Remove { path, index } {
+            if row_position(s.layout.rows, path, index).is_none() { s.trace.skipped += 1 }
+        }
+        if operation is Mutation.RemoveKey { path, key } {
+            if slot_for_key(s.layout.rows, path, key).is_none() { s.trace.skipped += 1 }
+        }
+    }
     let draft = current_draft(s)
     apply_mutation(mut draft, operation, s)?
-    let candidate = compile_replacement(move draft, s, true)?
+    replace_stage(mut s, compile_replacement(move draft, s, true)?)
+}
+
+priv fn replace_stage(mut s: Session, move candidate: Session) {
     candidate.trace = std.mem.replace(mut s.trace, EvaluationTrace {})
     transfer_validation(s, mut candidate, false)
     s = move candidate
@@ -124,12 +139,36 @@ priv fn exchange_stage(mut live: LiveSession, index: u64) {
 priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query: std.json.Value) -> str fails { SessionIssue } {
     exchange_stage(mut live, index)
     defer exchange_stage(mut live, index)
+    if kind == "read" { return stage_read(mut live, query)? }
+    if live.stages[index].sealed { fail bad_request(kind) }
+    if kind == "structuredNext" { return advance_record_plan(mut live, index, query)? }
+    if kind == "apply" {
+        let operation = decode_mutation(query)?
+        for stage in live.stages {
+            if stage.plan is .Some(plan) { check_derived_edit(plan, operation)? }
+        }
+        stage_mutation(mut live.engine, operation)?
+        return staged_ok(live)
+    }
+    for stage in live.stages {
+        if stage.plan.is_some() { fail record_conflict("") }
+    }
+    if kind == "structuredImport" || kind == "structuredBegin" {
+        let plan = plan_structured_import(live.engine, query)?
+        if kind == "structuredBegin" {
+            live.stages[index].cursor = 0
+            live.stages[index].plan = .Some(move plan)
+        }
+        else {
+            let next = apply_record_plan(live.engine, plan, true)?
+            replace_stage(mut live.engine, move next)
+        }
+        return staged_ok(live)
+    }
     if kind == "planImport" {
-        if live.stages[index].sealed { fail bad_request(kind) }
         return import_removals(live, query)?
     }
     if kind == "import" {
-        if live.stages[index].sealed { fail bad_request(kind) }
         let draft = prepare_import(live.engine.layout, query, false)?
         let next = compile_candidate(move draft.layout, live.engine.today.clone(), .Some(move draft.inputs), live.engine.host, true)?
         next.trace = std.mem.replace(mut live.engine.trace, EvaluationTrace {})
@@ -137,12 +176,7 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
         live.stages[index].imported = true
         return staged_ok(live)
     }
-    if kind == "apply" {
-        if live.stages[index].sealed { fail bad_request(kind) }
-        stage_mutation(mut live.engine, decode_mutation(query)?)?
-        return staged_ok(live)
-    }
-    stage_read(mut live, query)?
+    fail bad_request(kind)
 }
 
 priv fn seal_stage(mut live: LiveSession, index: u64) -> str fails { SessionIssue } {
@@ -179,7 +213,8 @@ priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fai
     let .Object { keys, values } = request else { fail bad_request("stage") }
     if keys.len() != 1 { fail bad_request("stage") }
     let kind = keys.get(0)
-    if kind == "apply" || kind == "read" || kind == "import" || kind == "planImport" {
+    if kind == "apply" || kind == "read" || kind == "import" || kind == "planImport" ||
+        kind == "structuredBegin" || kind == "structuredNext" || kind == "structuredImport" {
         if live.stages.is_empty() { fail no_transaction() }
         let index = live.stages.len() - 1
         return read_or_write_stage(mut live, index, kind, values.get(0))?
@@ -192,6 +227,7 @@ priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fai
     if !(values.get(0) is std.json.Value.Null) { fail bad_request(kind) }
     if live.stages.is_empty() { fail no_transaction() }
     let index = live.stages.len() - 1
+    if kind != "discard" && live.stages[index].plan.is_some() { fail record_conflict("") }
     match kind {
         "seal" => seal_stage(mut live, index)?,
         "commit" => commit_stage(mut live, index)?,

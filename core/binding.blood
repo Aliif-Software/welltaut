@@ -122,7 +122,10 @@ priv fn position_binding(owner: str, scope: RowScope, name: str, fields: Set<str
         }
     }
     let path = owner[..scope.starts[row]]
-    let rank = row_position(layout.rows, path, scope.indices[row]) ?? 0
+    let .Some(rank) = row_position(layout.rows, path, scope.indices[row]) else {
+        let alias = if level == 0 { name.clone() } else { name[..name.len() - 9].clone() }
+        return .Some(Node.MissingPosition { alias: move alias })
+    }
     .Some(Node.RowIndex { value: rank, item_alias: false })
 }
 
@@ -164,6 +167,22 @@ priv fn bind_expression(owner: str, mut rule: Expression, fields: Set<str>, layo
         } else { relative_reference(owner, scope, name, fields)? }
         if node is Node.Identifier { name: path } {
             if !named && !layout.unresolved && !resolves(fields, path) { fail undefined_reference(path) }
+            if layout.unresolved && !resolves(fields, path) && !path.contains("[*]") {
+                // A late declaration can bind an implicit row sibling or
+                // fall back to a root name. Watch the owner until it binds.
+                let pending = if path == name && !scope.ends.is_empty() && !name.contains("[") && !name.starts_with("$$") {
+                    "${owner[..scope.ends[scope.ends.len() - 1]]}.${name}"
+                } else { path.clone() }
+                dependencies.push(pending.clone())
+                for i in 0..pending.len() {
+                    if pending.byte(i) == '[' {
+                        dependencies.push(pending[..i].clone())
+                        break
+                    }
+                }
+                rule.nodes[id] = Node.Bound { path: move pending, name: move name }
+                continue
+            }
             if root != id && !path.contains("[*]") {
                 let .Some(full) = reference_path(rule, root) else { fail undefined_reference(name) }
                 dependencies.push("${path}${full[name.len()..]}")

@@ -11,6 +11,20 @@ priv fn month_length(year: u64, month: u64) -> u64 {
     31
 }
 
+// Null means the host could not produce a calendar day. It becomes a
+// field error only if an evaluated expression actually calls TODAY.
+priv fn calendar_day(value: std.json.Value) -> str fails { SessionIssue } {
+    if value is std.json.Value.Null { return "" }
+    let .Some(date) = value.as_str() else { fail bad_request("today") }
+    try { let _ = day_number(date)? } catch { EvalIssue { .. } => fail bad_request("today") }
+    date
+}
+
+priv fn evaluation_day(s: Session) -> Option<str> {
+    if s.host.today.is_some() { return s.host.today.clone() }
+    s.today.clone()
+}
+
 priv fn invalid_argument() -> EvalIssue { EvalIssue { code: "EVAL_INVALID_ARGUMENT" } }
 
 priv fn date_digits(text: str, start: u64, end: u64) -> u64 fails { EvalIssue } {

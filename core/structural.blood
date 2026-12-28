@@ -5,6 +5,7 @@ namespace welltaut
 priv struct Draft {
     layout: Layout
     inputs: Map<str, Value>
+    recheck: Set<str> = Set.new()
 }
 
 priv fn current_draft(s: Session) -> Draft {
@@ -19,9 +20,13 @@ priv fn current_draft(s: Session) -> Draft {
 }
 
 priv fn collection_template(layout: Layout, path: str) -> u64 fails { SessionIssue } {
-    let .Some(field) = layout.fields.get_view(path) else { fail invalid_field(path) }
-    let .Some(index) = field.template else { fail invalid_field(path) }
-    index
+    if layout.fields.get_view(path) is .Some(field) {
+        if field.template is .Some(index) { return index }
+    }
+    fail SessionIssue {
+        code: "COMPILE_INVALID_METADATA", path: path.clone()
+        message: "COMPILE_INVALID_METADATA: No collection schema defined at \"${path}\""
+    }
 }
 
 priv fn ensure_writable(field: Declaration, path: str) fails { SessionIssue } {
@@ -32,7 +37,7 @@ priv fn ensure_writable(field: Declaration, path: str) fails { SessionIssue } {
 priv fn set_draft_input(mut draft: Draft, path: str, input: Value) fails { SessionIssue } {
     let .Some(field) = draft.layout.fields.get_view(path) else { fail bad_request(path) }
     ensure_writable(field, path)?
-    let value = normalize_input(path, input.clone(), decimal_input(draft.layout, field), "WT_INVALID_COMMAND")?
+    let value = normalize_input(path, input.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "WT_INVALID_COMMAND")?
     draft.inputs.insert(path.clone(), move value)
     include_parents(mut draft.layout.present, path)
 }
@@ -52,7 +57,7 @@ priv fn materialize_fields(mut draft: Draft, path: str, slot: u64, template: u64
             }
         } else if defaults && field.rule.is_none() {
             if field.initial is .Some(initial) {
-                let value = normalize_input(key, initial.clone(), decimal_input(draft.layout, field), "COMPILE_INVALID_METADATA")?
+                let value = normalize_input(key, initial.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "COMPILE_INVALID_METADATA")?
                 draft.inputs.insert(key.clone(), move value)
                 include_parents(mut draft.layout.present, key)
             }
@@ -61,14 +66,20 @@ priv fn materialize_fields(mut draft: Draft, path: str, slot: u64, template: u64
     }
 }
 
-priv fn append_item(mut draft: Draft, path: str, overrides: Map<str, Value>) fails { SessionIssue } {
+priv fn append_row(mut draft: Draft, path: str, defaults: bool) -> u64 fails { SessionIssue } {
     let template = collection_template(draft.layout, path)?
     let i = ensure_collection(mut draft.layout.rows, path)
     let slot = draft.layout.rows.roots.values_view()[i].next
     allocate_row(mut draft.layout.rows, path, slot)?
     let _ = draft.layout.present.insert(path.clone())
     include_parents(mut draft.layout.present, path)
-    materialize_fields(mut draft, path, slot, template, true)?
+    materialize_fields(mut draft, path, slot, template, defaults)?
+    slot
+}
+
+priv fn append_item(mut draft: Draft, path: str, overrides: Map<str, Value>) fails { SessionIssue } {
+    let slot = append_row(mut draft, path, true)?
+    let template = collection_template(draft.layout, path)?
     for j in 0..overrides.len() {
         let name = overrides.keys_view()[j]
         let .Some(field) = draft.layout.templates[template].get_view(name) else { continue }

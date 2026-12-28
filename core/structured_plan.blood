@@ -1,0 +1,233 @@
+namespace welltaut
+
+priv enum RecordStep {
+    Presence { path: str, present: bool }
+    Write { path: str, value: Value }
+    Delete { path: str }
+    Append { path: str }
+    Retire { path: str, index: u64 }
+}
+
+priv struct Region {
+    location: Location
+    count: u64
+}
+
+// The complete plan exists before any plugin runs. All old rows are retired
+// first, so the total row budget is independent of property order.
+priv struct RecordPlan {
+    replace: bool
+    retirements: Vec<RecordStep> = []
+    steps: Vec<RecordStep> = []
+    regions: Map<str, Region> = Map.new()
+    targets: Set<str> = Set.new()
+    supplied: Set<str> = Set.new()
+    absent: Set<str> = Set.new()
+}
+
+priv struct RecordPlanner {
+    plan: RecordPlan
+    defaults: bool
+    templates: Vec<Shape>
+    budget: JsonBudget = JsonBudget { operation: "importStructuredData" }
+}
+
+// Each fresh row is described by a relative item template. Existing concrete
+// declarations never leak from a retired slot into its replacement.
+@derive(Copy)
+priv struct RecordScope {
+    template: Option<u64> = .None
+    base: u64 = 0
+}
+
+priv fn record_quota(at: Location, actual: u64, limit: u64, units: str) fails { SessionIssue } {
+    document_limit("importStructuredData", at, actual, limit, units, "WT_COLLECTION_LIMIT_EXCEEDED")?
+}
+
+priv fn in_replacement(plan: RecordPlan, path: str) -> bool {
+    for i in 0..path.len() {
+        if path.byte(i) == '[' { return plan.regions.contains(path[..i]) }
+    }
+    false
+}
+
+priv fn check_plan_limits(plan: RecordPlan, rows: Rows) fails { SessionIssue } {
+    let total: u64 = 0
+    for i in 0..rows.roots.len() {
+        let path = rows.roots.keys_view()[i]
+        if !plan.regions.contains(path) && !in_replacement(plan, path) {
+            total += rows.roots.values_view()[i].order.len()
+        }
+    }
+    let sequence = rows.sequence
+    for entry in plan.regions.values_view() {
+        total += entry.count
+        sequence += entry.count
+        record_quota(entry.location, total, rows.limits.total, "total rows")?
+        record_quota(entry.location, sequence, 9007199254740991, "row key sequence")?
+    }
+}
+
+priv fn plan_collection(
+    s: Session, mut planner: RecordPlanner, at: Location, template: u64, data: std.json.Value, fresh: bool
+) fails { SessionIssue } {
+    let count: u64 = 0
+    if data is std.json.Value.List { items } { count = items.len() }
+    let limits = s.layout.rows.limits
+    record_quota(at, count, limits.per_collection, "rows")?
+    if count > 0 { record_quota(at, count - 1, limits.max_index, "slot index")? }
+    check_capacity(planner.budget, at, count)?
+    planner.plan.regions.insert(at.path.clone(), Region { location: at.clone(), count })
+    if !fresh {
+        if s.layout.rows.roots.get_view(at.path) is .Some(existing) {
+            let i = existing.order.len()
+            while i > 0 {
+                i -= 1
+                planner.plan.retirements.push(RecordStep.Retire { path: at.path.clone(), index: existing.order[i] })
+            }
+        }
+    }
+    if data is std.json.Value.List { items } {
+        for i in 0..items.len() {
+            let row = element_at(at, i, .Some(i))
+            if !items.get(i).is_object() { fail shape_error(planner.budget.operation, row) }
+            enter_document(mut planner.budget, row, .None)?
+            planner.plan.steps.push(RecordStep.Append { path: at.path.clone() })
+            let scope = RecordScope { template: .Some(template), base: row.path.len() }
+            plan_object(s, mut planner, row, scope, items.get(i))?
+        }
+    }
+}
+
+priv fn plan_value(s: Session, mut planner: RecordPlanner, at: Location, field: Declaration, data: std.json.Value) fails { SessionIssue } {
+    let decimal = decimal_input(s.layout, field)
+    if decimal && !data.is_str() && !(data is std.json.Value.Null) {
+        fail document_error(planner.budget.operation, at, "decimal")
+    }
+    check_leaf(mut planner.budget, at, data)?
+    let input = decode_input(data, at.path)?
+    let normalized = try {
+        normalize_input(at.path, move input, decimal, s.layout.decimal, "WT_INVALID_COMMAND")?
+    } catch {
+        SessionIssue { .. } => fail document_error(planner.budget.operation, at, "decimal"),
+    }
+    planner.plan.steps.push(RecordStep.Write { path: at.path.clone(), value: move normalized })
+}
+
+priv fn plan_property(
+    s: Session, mut planner: RecordPlanner, at: Location, scope: RecordScope, field: Declaration,
+    supplied: bool, data: std.json.Value, parent_present: bool
+) fails { SessionIssue } {
+    let _ = planner.plan.targets.insert(at.path.clone())
+    let fresh = scope.template.is_some()
+    if field.template.is_some() || field.group {
+        planner.plan.steps.push(RecordStep.Presence { path: at.path.clone(), present: supplied })
+        if field.template is .Some(id) {
+            if supplied && !(data is std.json.Value.List { .. }) { fail shape_error(planner.budget.operation, at) }
+            plan_collection(s, mut planner, at, id, data, fresh)?
+        } else {
+            if supplied && !data.is_object() { fail shape_error(planner.budget.operation, at) }
+            plan_object(s, mut planner, at, scope, data)?
+        }
+        return
+    }
+    if field.rule.is_some() {
+        if supplied {
+            fail structured_issue(planner.budget.operation, at, "computed", "WT_READONLY_COMPUTED_FIELD", std.json.Value.Null)
+        }
+        return
+    }
+    if supplied {
+        let _ = planner.plan.supplied.insert(at.path.clone())
+        plan_value(s, mut planner, at, field, data)?
+        return
+    }
+    if parent_present && planner.defaults {
+        if field.initial is .Some(initial) {
+            let value = try { encode_result(initial)? } catch {
+                EvalIssue { .. } => fail document_error(planner.budget.operation, at, "decimal"),
+            }
+            enter_document(mut planner.budget, at, .None)?
+            plan_value(s, mut planner, at, field, value)?
+            return
+        }
+    }
+    if !parent_present { let _ = planner.plan.absent.insert(at.path.clone()) }
+    if !fresh && !absent(s.cells, at.path) {
+        planner.plan.steps.push(RecordStep.Delete { path: at.path.clone() })
+    }
+}
+
+priv fn plan_object(s: Session, mut planner: RecordPlanner, at: Location, scope: RecordScope, data: std.json.Value) fails { SessionIssue } {
+    let names = Set.new<str>()
+    if data is std.json.Value.Object { keys, .. } {
+        check_capacity(planner.budget, at, keys.len())?
+        for i in 0..keys.len() {
+            if !names.insert(keys.get(i).clone()) { fail document_error(planner.budget.operation, at, "json") }
+        }
+    }
+    let parent = if scope.template.is_none() { at.path.clone() }
+        else if scope.base == at.path.len() { "" }
+        else { at.path[scope.base + 1..].clone() }
+    if scope.template.is_some() || planner.plan.replace {
+        let shape = if scope.template is .Some(id) { planner.templates[id] } else { s.shape }
+        if shape.children.get_view(parent) is .Some(children) {
+            let start = if parent.is_empty() { 0 } else { parent.len() + 1 }
+            for child in children { let _ = names.insert(child[start..].clone()) }
+        }
+    }
+    let ordered = names.items_view().to_vec()
+    ordered.sort_by { a, b => compare_names(a, b) }
+    for name in ordered {
+        let next = property_at(at, name)
+        let supplied = data.get_view(name).is_some()
+        if supplied { enter_document(mut planner.budget, next, .Some(name.clone()))? }
+        else { document_path(planner.budget.operation, next)? }
+        let key = if parent.is_empty() { name.clone() } else { "${parent}.${name}" }
+        let field = Declaration { group: true }
+        if scope.template is .Some(id) {
+            if s.layout.templates[id].get_view(key) is .Some(decl) { field = decl.to_owned() }
+            else if !planner.templates[id].children.contains(key) { fail document_error(planner.budget.operation, next, "unknownKey") }
+        } else {
+            if s.layout.fields.get_view(key) is .Some(decl) { field = decl.to_owned() }
+            else if !s.shape.children.contains(key) { fail document_error(planner.budget.operation, next, "unknownKey") }
+        }
+        if data.get_view(name) is .Some(entry) {
+            plan_property(s, mut planner, next, scope, field, true, entry, true)?
+        } else {
+            plan_property(s, mut planner, next, scope, field, false, std.json.Value.Null, data.is_object())?
+        }
+    }
+}
+
+priv fn plan_structured_import(s: Session, v: std.json.Value) -> RecordPlan fails { SessionIssue } {
+    let operation = "importStructuredData"
+    let root = Location {}
+    let .Object { keys, .. } = v else { fail document_error(operation, root, "options") }
+    let defaults = false
+    let mode = ""
+    for i in 0..keys.len() {
+        let name = keys.get(i)
+        if name == "data" { continue }
+        let .Some(raw) = v.get_view(name) else { fail bad_request(name) }
+        if name == "mode" {
+            let .Some(text) = raw.as_str() else { fail document_error(operation, property_at(root, name), "mode") }
+            if text != "replace" && text != "patch" { fail document_error(operation, property_at(root, name), "mode") }
+            mode = move text
+        } else if name == "applyDefaults" {
+            let .Some(flag) = raw.as_bool() else { fail document_error(operation, property_at(root, name), "options") }
+            defaults = flag
+        } else { fail document_error(operation, property_at(root, name), "options") }
+    }
+    if mode.is_empty() { fail document_error(operation, root, "mode") }
+    let .Some(data) = v.get_view("data") else { fail document_error(operation, root, "json") }
+    if !data.is_object() { fail document_error(operation, root, "json") }
+    let planner = RecordPlanner {
+        plan: RecordPlan { replace: mode == "replace" }, defaults,
+        templates: check_record_shape(s.layout, operation)?
+    }
+    enter_document(mut planner.budget, root, .None)?
+    plan_object(s, mut planner, root, RecordScope {}, data)?
+    check_plan_limits(planner.plan, s.layout.rows)?
+    move planner.plan
+}

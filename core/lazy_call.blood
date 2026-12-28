@@ -1,0 +1,47 @@
+namespace welltaut
+
+// Lazy callbacks receive syntax and a snapshot of the visible scope. Nothing
+// in a skipped argument, including a custom function, is evaluated eagerly.
+priv fn lazy_call(
+    mut frame: CallFrame, expr: Expression, cells: Map<str, Cell>, omitted: Set<str>,
+    runtime: Runtime, binding: [Value], name: str, args: [u64]
+) -> Value fails { EvalIssue } {
+    if next_answer(mut frame)? is .Some(value) { return value }
+    let scope = std.json.object()
+    let errors = std.json.object()
+    let aliases = row_scope(frame.owner)
+    for i in 0..cells.len() {
+        let path = cells.keys_view()[i]
+        if path.contains("[*]") || path == "$$index" && !aliases.indices.is_empty() { continue }
+        let cell = cells.values_view()[i]
+        if cell is Cell.Missing || cell is Cell.Column { .. } { continue }
+        let value = try { read_operand(cells, omitted, path, runtime)? } catch {
+            issue => {
+                let error = std.json.object()
+                error.push("code", string_value(issue.code))
+                error.push("message", string_value(issue.message))
+                errors.push(path, error.finish())
+                continue
+            },
+        }
+        scope.push(path, encode_result(value)?)
+    }
+    if !aliases.indices.is_empty() {
+        let slot = aliases.indices[aliases.indices.len() - 1]
+        scope.push("$$index", integer_value(slot))
+    }
+    if !binding.is_empty() { scope.push("$$item", encode_result(binding[0])?) }
+    let ids = std.buf.new<std.json.Value>()
+    for id in args { ids.push(integer_value(id)) }
+    let lazy = std.json.object()
+    lazy.push("nodes", syntax_nodes(expr))
+    lazy.push("roots", std.json.Value.List { items: move ids })
+    lazy.push("values", scope.finish())
+    lazy.push("errors", errors.finish())
+    let call = std.json.object()
+    call.push("scope", string_value(frame.scope))
+    call.push("name", string_value(name))
+    call.push("args", std.json.Value.List { items: std.buf.new() })
+    call.push("lazy", lazy.finish())
+    fail EvalIssue { code: "WT_CALL_REQUIRED", invocation: .Some(call.finish()) }
+}

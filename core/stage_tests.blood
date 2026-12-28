@@ -78,3 +78,30 @@ test "preview predicates own no committed dirty paths, precision or pattern stat
         assert execute_command(mut live, "{\"validationStatus\":{}}")?.contains("\"ready\":true")
     }
 }
+
+test "structured replacements retire complete rows and roll back a late computed write" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"lines\":{\"collection\":{\"itemSchema\":{\"qty\":{\"value\":3},\"double\":{\"rule\":\"qty * 2\"}}}}}}}")?
+    let _ = execute_command(mut live, "{\"structuredImport\":{\"mode\":\"patch\",\"data\":{\"lines\":[{\"qty\":7}]}}}")?
+    let before = execute_command(mut live, "{\"export\":null}")?
+    let rev = live.revision
+    assert issue_code(mut live, "{\"structuredImport\":{\"mode\":\"patch\",\"data\":{\"lines\":[{\"qty\":9},{\"double\":20}]}}}") == "WT_READONLY_COMPUTED_FIELD"
+    assert live.revision == rev
+    assert execute_command(mut live, "{\"export\":null}")? == before
+    let _ = execute_command(mut live, "{\"structuredImport\":{\"mode\":\"patch\",\"data\":{\"lines\":[]}}}")?
+    assert execute_command(mut live, "{\"structuredExport\":{}}")?.contains("\"lines\":[]")
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    assert execute_command(mut live, "{\"structuredExport\":{}}")?.contains("\"qty\":7")
+    assert live.revision == rev + 2
+}
+
+test "standalone expressions keep literal text and isolate inputs from compiled cells" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"x\":{\"value\":42}}}}")?
+    let parsed = execute_command(mut live, "{\"parse\":{\"source\":\"x + 1.2300\"}}")?
+    assert parsed.contains("\"raw\":\"1.2300\"") && parsed.contains("\"dependencies\":[\"x\"]")
+    let value = execute_command(mut live, "{\"evaluate\":{\"source\":\"x + 1.2300\",\"values\":{\"x\":0.1},\"decimal\":{}}}")?
+    assert value.contains("\"value\":\"1.33\"")
+    assert as_number(live.engine.read("x")?)? == 42.0
+    assert live.revision == 1 && live.past.is_empty()
+}

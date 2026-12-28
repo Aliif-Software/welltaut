@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createRuntime } from '../bindings/typescript/calculate.mts';
 import { checkAsync } from './async-validation.mjs';
 import { checkCollections } from './collections.mjs';
+import { checkDocuments } from './documents.mjs';
 import { checkFunctions } from './functions.mjs';
 import { checkHandles, checkLimits } from './lifetime.mjs';
 import { checkLint } from './lint.mjs';
@@ -153,6 +154,7 @@ try {
   await checkAsync({ runtime, example, nativeFile, directory, compile });
   await checkLint({ runtime, nativeFile, example, directory });
   await checkStages({ runtime, nativeFile, example, directory });
+  await checkDocuments({ runtime, nativeFile, example, directory });
   checkFunctions({ runtime, example, nativeFile });
   checkHandles(module);
   await checkLimits(runtime, example, nativeFile, directory);

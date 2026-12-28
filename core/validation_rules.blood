@@ -98,7 +98,7 @@ priv fn test_builtin(check: CompiledCheck, value: Value) -> bool {
 
 priv fn test_check(s: Session, path: str, check: CompiledCheck, candidate: Option<Value>, context: ValidationContext, index: u64) -> bool fails { EvalIssue } {
     if check is CompiledCheck.Test { rule } {
-        let today = if context.today.is_some() { context.today.clone() } else { s.today.clone() }
+        let today = if context.today.is_some() { context.today.clone() } else { evaluation_day(s) }
         let runtime = Runtime { decimal: predicate_decimal(s, path, rule), today: move today }
         if candidate.is_some() {
             runtime.candidate_path = path.clone()

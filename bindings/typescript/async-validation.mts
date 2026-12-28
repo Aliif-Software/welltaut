@@ -52,6 +52,7 @@ export class AsyncValidationService {
   readonly coreEvidence = true;
   readonly #owner?: WtValidation;
   readonly #session: Session;
+  readonly #resolved = new Set<string>();
   readonly #epochs = new Map<string, number>();
   readonly #detach: () => void;
   readonly #validators = new Map<string, AsyncValidator[]>();
@@ -69,7 +70,7 @@ export class AsyncValidationService {
     if ('session' in host) this.#owner = host;
     this.#detach = session.onRevision((revision) => {
       if (revision === null) this.#close(false);
-      else this.reconcile();
+      else if (!this.#owner) this.reconcile();
     });
     if (this.#owner)
       this.#owner.engine.stageEffect(
@@ -81,17 +82,29 @@ export class AsyncValidationService {
   }
 
   reconcile() {
-    if (this.#destroyed || !this.pendingValidations.size) return;
-    const { pending } = send(this.#session, { type: 'inspect' });
-    for (const [path, job] of [...this.pendingValidations]) {
-      if (pending[path] !== job.ticket) this.#abandon(path, job);
+    if (this.#destroyed || (!this.pendingValidations.size && !this.#resolved.size)) return false;
+    const { pending, resolved } = send(this.#session, { type: 'inspect' });
+    const current = new Set(resolved.map((result) => result.path));
+    let changed = false;
+    for (const path of this.#resolved) {
+      if (current.has(path)) continue;
+      this.#advance(path);
+      changed = true;
     }
+    for (const [path, job] of [...this.pendingValidations]) {
+      if (pending[path] === job.ticket) continue;
+      this.#advance(path);
+      this.#abandon(path, job);
+      changed = true;
+    }
+    return changed;
   }
 
   getPathEpoch(path: string) {
     return this.#epochs.get(path) ?? 0;
   }
   #advance(path: string) {
+    this.#resolved.delete(path);
     this.#epochs.set(path, this.getPathEpoch(path) + 1);
   }
   #assertWritable() {
@@ -203,7 +216,10 @@ export class AsyncValidationService {
         ...(context ? { context } : {}),
       });
       job.resolve(response.accepted ? immutable(response.result) : neutral(path));
-      if (response.accepted) this.#notify(path, true);
+      if (response.accepted) {
+        this.#resolved.add(path);
+        this.#notify(path, true);
+      }
     } catch (error) {
       try {
         send(this.#session, { type: 'cancel', path, ticket: job.ticket });
@@ -289,6 +305,7 @@ export class AsyncValidationService {
     } finally {
       for (const [path, job] of [...this.pendingValidations]) this.#abandon(path, job);
       this.#validators.clear();
+      this.#resolved.clear();
       this.#epochs.clear();
       this.#owner?.clearAsyncValidationSource(this);
     }

@@ -29,7 +29,9 @@ priv fn same_positions(before: Session, after: Session, path: str) -> bool {
 priv fn replacement_changed(before: Session, after: Session, path: str) -> bool {
     let .Some(previous) = before.cells.get_view(path) else { return true }
     if before.dirty.contains(path) && !before.conditional.contains(path) || before.exact.contains(path) != after.exact.contains(path) { return true }
-    if !same_row_owners(before.layout.rows, after.layout.rows, path) { return true }
+    // Materializing a previously absent ancestor is not a move of an
+    // existing row. Only a replacement of the owning row invalidates it.
+    if owning_row_key(before.layout.rows, path) != owning_row_key(after.layout.rows, path) { return true }
     if metadata_changed(before.layout, after.layout, path) || before.graph.dependencies(path) != after.graph.dependencies(path) { return true }
     if after.rules.contains(path) { return !before.rules.contains(path) }
     let .Some(next) = after.cells.get_view(path) else { return true }
@@ -46,7 +48,7 @@ priv fn compile_replacement(move draft: Draft, source: Session, staged: bool) ->
     let shifted = Vec.new<str>()
     for path in s.layout.fields.keys_view() {
         if replacement_changed(source, s, path) { changed.push(path.clone()) }
-        else if !same_positions(source, s, path) { shifted.push(path.clone()) }
+        else if draft.recheck.contains(path) || !same_positions(source, s, path) { shifted.push(path.clone()) }
         if s.rules.contains(path) && source.rules.contains(path) {
             if source.cells.lookup(path) is .Some(cell) { s.cells.insert(path.clone(), move cell) }
         }

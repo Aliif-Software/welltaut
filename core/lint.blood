@@ -91,7 +91,7 @@ priv fn lint_fields(mut report: LintReport, layout: Layout, symbols: Symbols, fi
         if field_decimal(layout, field) {
             let _ = report.exact.insert(path.clone())
             if field.initial is .Some(initial) {
-                try { let _ = normalize_input(path, initial.clone(), decimal_input(layout, field), "COMPILE_INVALID_METADATA")? } catch {
+                try { let _ = normalize_input(path, initial.clone(), decimal_input(layout, field), layout.decimal, "COMPILE_INVALID_METADATA")? } catch {
                     SessionIssue { .. } => lint_error(mut report, path, "INVALID_DEFAULT_VALUE", "Invalid decimal default at \"$path\""),
                 }
             }

@@ -68,7 +68,7 @@ pub fn Session.stage(mut s: Session, path: str, move value: Value) fails { Sessi
         if field.group || field.template.is_some() { fail bad_request(path) }
     }
     if s.rules.contains(path) { fail SessionIssue { code: "WT_READONLY_COMPUTED_FIELD", path: path.clone() } }
-    let normalized = normalize_input(path, move value, decimal_input_path(s.layout, path), "WT_INVALID_COMMAND")?
+    let normalized = normalize_input(path, move value, decimal_input_path(s.layout, path), s.layout.decimal, "WT_INVALID_COMMAND")?
     let next = Cell.Ready { value: move normalized }
     if s.cells.get_view(path) is .Some(old) {
         if same_cell(old, next) {
@@ -82,9 +82,11 @@ pub fn Session.stage(mut s: Session, path: str, move value: Value) fails { Sessi
 }
 
 priv fn dirty_dependents(mut s: Session, path: str) {
+    if s.trace.enabled { s.trace.dependency_reads.push(path.clone()) }
     let stack = s.graph.consumers(path)
     while stack.try_pop() is .Some(dep) {
         if s.dirty.insert(dep.clone()) || s.conditional.remove(dep) {
+            if s.trace.enabled { s.trace.dependency_reads.push(dep.clone()) }
             for child in s.graph.consumers(dep) { stack.push(child.clone()) }
         }
     }

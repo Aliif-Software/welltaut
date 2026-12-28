@@ -8,6 +8,7 @@ priv fn record(node: Node) -> str {
         Node.Boolean { value } => "bool:$value",
         Node.Null => "null",
         Node.Bound { path, .. } => "bound:$path",
+        Node.MissingPosition { alias } => "unresolved:${alias}",
         Node.RowIndex { value, .. } => "row:$value",
         Node.Identifier { name } => "id:$name",
         Node.Unary { op, .. } => "unary:$op",

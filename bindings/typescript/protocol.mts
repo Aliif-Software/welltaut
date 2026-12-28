@@ -1,3 +1,17 @@
+import type { SyntaxRequest, ParseReply, EvaluationRequest, EvaluationResult, LazyArguments } from './syntax.mjs';
+export type * from './syntax.mjs';
+
+export type StructuredValue = string | number | boolean | null | StructuredData | readonly StructuredValue[];
+export interface StructuredData {
+  readonly [key: string]: StructuredValue;
+}
+export interface StructuredImport {
+  mode: 'patch' | 'replace';
+  applyDefaults?: boolean;
+  data: StructuredData;
+}
+type StructuredAction = Extract<Mutation, { type: 'SET_VALUE' | 'DELETE' | 'APPEND_ITEM' | 'REMOVE_ITEM' }>;
+
 export type Input = string | number | boolean | null | readonly Input[];
 export interface Edit {
   path: string;
@@ -19,8 +33,18 @@ export interface Declaration {
 
 export type Schema = Record<string, Declaration>;
 
+export interface DecimalOptions {
+  maxInputDigits?: number;
+  maxScale?: number;
+  maxIntermediateDigits?: number;
+  maxExponent?: number;
+  divisionScale?: number;
+  roundingMode?: 'half-up' | 'half-even' | 'floor' | 'ceil';
+}
+
 export type Calculation = {
   options?: {
+    decimal?: DecimalOptions;
     positionBindings?: boolean;
     defaultPrecision?: Precision;
     schemaVersion?: string;
@@ -31,7 +55,7 @@ export type Calculation = {
     maxHiddenResetPasses?: number;
     maxReplyBytes?: number;
   };
-  today?: string;
+  today?: string | null;
   edits?: readonly Edit[];
 } & (
   | { schema: Schema }
@@ -48,6 +72,7 @@ export interface Fields {
 
 interface Failure {
   ok: false;
+  details?: Record<string, unknown>;
   reason?: string;
   message?: string;
   code: string;
@@ -105,7 +130,7 @@ export type ValidationScope =
   | { kind: 'row'; path: string; rowKey: string };
 
 export interface ValidationContext {
-  today?: string;
+  today?: string | null;
   validators?: Record<string, Record<string, boolean | null>>;
   supplemental?: readonly ValidationResult[];
   pending?: readonly string[];
@@ -185,12 +210,14 @@ export interface Invocation {
   scope: string;
   name: string;
   args: Input[];
+  lazy?: LazyArguments;
 }
 export interface FunctionCommand {
   withFunctions: {
     command: Command;
     revision?: number;
-    functions: Record<string, FunctionArity>;
+    today?: string | null;
+    functions: Record<string, FunctionArity & { lazy?: boolean }>;
     answers: Record<string, FunctionAnswer[]>;
   };
 }
@@ -209,8 +236,10 @@ export interface SchemaLintResult {
 
 export interface Updates extends Fields {
   evaluatedPaths?: string[];
+  dependencyReads?: string[];
   traceVisibilityErrors?: Diagnostic[];
   skippedNoOpCount?: number;
+  writtenPaths?: string[];
   deletedPaths?: string[];
   removedFields?: string[];
   replacedFields?: string[];
@@ -268,10 +297,14 @@ type Queries = {
 };
 
 type Operations = Queries & {
+  parse: Method<SyntaxRequest, ParseReply>;
+  evaluate: Method<EvaluationRequest, { ok: true; result: EvaluationResult }>;
   preflight: Method<Calculation, { ok: true; functionNames: string[] }>;
   lint: Method<LintRequest, { ok: true; lint: SchemaLintResult; functionNames: string[] }>;
   compile: Method<Calculation, Fields>;
   validationStatus: Method<ValidationQuery, StatusReply>;
+  structuredExport: Method<{ includeComputed?: boolean; leafPaths?: boolean }, { ok: true; data: StructuredData }>;
+  structuredImport: Method<StructuredImport, Updates>;
   export: Method<null, { ok: true; state: OrderedSnapshot }>;
   migrate: Method<{ state: Snapshot; steps: readonly Migration[] }, { ok: true; state: Snapshot }>;
   import: Method<ImportRequest, Updates>;
@@ -285,6 +318,9 @@ type Operations = Queries & {
 type StageOperations = {
   begin: Method<null | boolean>;
   apply: Method<Mutation>;
+  structuredImport: Method<StructuredImport>;
+  structuredBegin: Method<StructuredImport>;
+  structuredNext: Method<null, { ok: true; action: StructuredAction | null }>;
   planImport: Method<ImportRequest, { ok: true; removals: Record<string, number[]> }>;
   import: Method<ImportRequest>;
   seal: Method<null, Updates>;

@@ -19,9 +19,7 @@ priv fn validation_context(request: std.json.Value) -> ValidationContext fails {
         let name = keys.get(i).clone()
         let value = values.get(i)
         if name == "today" {
-            let .Some(date) = value.as_str() else { fail bad_request(name) }
-            try { let _ = day_number(date)? } catch { EvalIssue { .. } => fail bad_request(name) }
-            context.today = .Some(move date)
+            context.today = .Some(calendar_day(value)?)
         } else if name == "supplemental" {
             let .List { items } = value else { fail bad_request(name) }
             for j in 0..items.len() {

@@ -6,6 +6,7 @@ export default {
   resolve: {
     alias: [
       { find: /^\.\.\/src$/, replacement: root },
+      { find: /^\.\.\/src\/(?:parser\/(?:parser|evaluator)|core\/registry)$/, replacement: client },
       { find: /^\.\.\/src\/core\/(engine|migration)$/, replacement: client },
       { find: /^\.\.\/src\/validation\/(wt-validation|async-validation|schema-linter)$/, replacement: client },
     ],

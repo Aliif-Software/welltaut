@@ -1,4 +1,7 @@
 import type {
+  ASTNode,
+  EvaluationResult,
+  LazyArguments,
   Command,
   Diagnostic,
   FunctionAnswer,
@@ -28,15 +31,34 @@ export interface Registry {
   freeze(): void;
 }
 
-interface Definition {
-  readonly name: string;
-  readonly arity: FunctionArity;
-  readonly mode: 'lazy' | 'eager';
-  readonly pure?: boolean;
-  readonly evaluate?: FunctionCallback;
+export interface EvaluationScope {
+  readonly [path: string]: { kind: 'value'; value: Input } | { kind: 'error'; error: Diagnostic };
 }
 
-function builtinDefinitions() {
+export interface EvaluationClock {
+  clock(): number;
+  formatDate(epoch: number): string;
+  timeZone: string;
+}
+export interface LazyContext {
+  readonly scope: EvaluationScope;
+  readonly runtime: EvaluationClock;
+  evaluate(node: ASTNode): EvaluationResult;
+  evaluateIn(node: ASTNode, scope: EvaluationScope): EvaluationResult;
+}
+export type LazyCallback = (args: readonly ASTNode[], context: LazyContext) => EvaluationResult;
+type LazyHandler = (evaluate: LazyCallback, args: LazyArguments) => EvaluationResult;
+export type RegistryView = Pick<Registry, 'get'>;
+export type Definition = {
+  readonly name: string;
+  readonly arity: FunctionArity;
+  readonly pure?: boolean;
+} & (
+  | { readonly mode: 'eager'; readonly evaluate?: FunctionCallback }
+  | { readonly mode: 'lazy'; readonly evaluate?: LazyCallback }
+);
+
+export function builtinDefinitions() {
   const entries = new Map<string, Definition>();
   const lazy = new Set(['IF', 'COALESCE', 'ALL', 'ANY', 'COUNT_IF', 'SUM_IF']);
   function add(names: string, arity: FunctionArity) {
@@ -90,11 +112,13 @@ function normalize(output: ReturnType<FunctionCallback>): FunctionAnswer {
 function evaluates(command: Command) {
   return (
     ('stage' in command && ('apply' in command.stage || 'read' in command.stage || 'seal' in command.stage)) ||
+    'evaluate' in command ||
     'compile' in command ||
     'batch' in command ||
     'preview' in command ||
     'restore' in command ||
     'import' in command ||
+    'structuredImport' in command ||
     'undo' in command ||
     'redo' in command ||
     'validate' in command ||
@@ -119,8 +143,11 @@ export class FunctionHost implements Session {
     isFrozen: () => this.#frozen || !!this.#registry?.isFrozen(),
   });
 
+  dateForEvaluation?: () => string | null;
+  readonly #lazy?: LazyHandler;
   readonly #onError: (error: unknown) => void;
-  constructor(base: Session, onError: (error: unknown) => void, registry?: Registry) {
+  constructor(base: Session, onError: (error: unknown) => void, registry?: Registry, lazy?: LazyHandler) {
+    this.#lazy = lazy;
     this.#registry = registry;
     this.#onError = onError;
     this.#base = base;
@@ -137,10 +164,10 @@ export class FunctionHost implements Session {
     };
   }
 
-  resolve(names: readonly string[]) {
-    if (!this.#registry) return;
+  resolve(names: readonly string[], registry: RegistryView | undefined = this.#registry) {
+    if (!registry) return;
     for (const name of names) {
-      const definition = this.#registry.get(name);
+      const definition = registry.get(name);
       if (!definition?.evaluate) continue;
       const builtin = Symbol.for('welltaut.builtin.v1');
       if (Object.getOwnPropertyDescriptor(definition.evaluate, builtin)?.value === name) continue;
@@ -178,12 +205,21 @@ export class FunctionHost implements Session {
   }
 
   execute<C extends Command | FunctionCommand>(command: C): SessionResult<C> {
-    if ('withFunctions' in command || !this.#extensions.size || !evaluates(command)) return this.#base.execute(command);
+    if ('withFunctions' in command || !evaluates(command)) return this.#base.execute(command);
+    const today = 'compile' in command ? undefined : this.dateForEvaluation?.();
+    if (!this.#extensions.size && today === undefined) return this.#base.execute(command);
     if (this.#calling)
       throw new WtProtocolError('WT_INVALID_COMMAND', '', 'Cannot evaluate recursively from a host function');
-    const functions = Object.fromEntries([...this.#extensions].map(([name, entry]) => [name, entry.arity]));
+    const functions = Object.fromEntries(
+      [...this.#extensions].map(([name, entry]) => [
+        name,
+        entry.mode === 'lazy' ? { ...entry.arity, lazy: true } : entry.arity,
+      ]),
+    );
     const answers: Record<string, FunctionAnswer[]> = Object.create(null);
-    const request: FunctionCommand = { withFunctions: { command, functions, answers } };
+    const request: FunctionCommand = {
+      withFunctions: { command, functions, answers, ...(today !== undefined && { today }) },
+    };
     for (;;) {
       const reply = this.#base.execute(request);
       if (!reply.ok || !('calls' in reply)) return reply as SessionResult<C>;
@@ -191,12 +227,15 @@ export class FunctionHost implements Session {
       request.withFunctions.revision = reply.revision;
       this.#calling = true;
       try {
-        for (const { name, scope, args } of reply.calls) {
-          const evaluate = this.#extensions.get(name)?.evaluate;
-          if (!evaluate) throw new WtProtocolError('WT_INVALID_COMMAND', name);
+        for (const { name, scope, args, lazy } of reply.calls) {
+          const definition = this.#extensions.get(name);
+          if (!definition?.evaluate) throw new WtProtocolError('WT_INVALID_COMMAND', name);
           const entries = (answers[scope] ??= []);
           try {
-            entries.push(normalize(evaluate(args)));
+            if (definition.mode === 'lazy') {
+              if (!lazy || !this.#lazy) throw new WtProtocolError('WT_INVALID_COMMAND', name);
+              entries.push(normalize(this.#lazy(definition.evaluate, lazy)));
+            } else entries.push(normalize(definition.evaluate(args)));
           } catch (error) {
             if (error instanceof WtProtocolError && error.details.reason === 'previewMutation') throw error;
             if (

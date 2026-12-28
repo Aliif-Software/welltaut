@@ -86,7 +86,7 @@ priv fn restore_inputs(mut draft: Draft, state: Snapshot, defaults: bool) fails 
             let .Some(initial) = field.initial else { continue }
             initial.clone()
         } else { continue }
-        let value = normalize_input(path, move input, decimal_input(draft.layout, field), "WT_INVALID_COMMAND")?
+        let value = normalize_input(path, move input, decimal_input(draft.layout, field), draft.layout.decimal, "WT_INVALID_COMMAND")?
         draft.inputs.insert(path.clone(), move value)
         include_parents(mut draft.layout.present, path)
     }

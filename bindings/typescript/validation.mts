@@ -16,7 +16,7 @@ export interface AsyncValidationSource {
   getPendingPaths?(): readonly string[];
   destroy?(): void;
   cancelAllPending?(): void;
-  reconcile?(): void;
+  reconcile?(): boolean | void;
 }
 export interface FieldDraft {
   readonly text: string;
@@ -91,7 +91,7 @@ export class WtValidation {
   }
 
   #committed({ fields, imported, effective, schemaChanged, actions }: Commit) {
-    this.#source?.reconcile?.();
+    const invalidated = this.#source?.reconcile?.();
     const all = imported || !fields;
     const reset = new Set<string>();
     if (fields && !all) {
@@ -108,6 +108,7 @@ export class WtValidation {
         ...Object.keys(fields.errors),
         ...(fields.deletedPaths ?? []),
         ...(fields.replacedFields ?? []),
+        ...(fields.writtenPaths ?? []),
         ...(fields.metadataChangedPaths ?? []),
       ])
         reset.add(path);
@@ -129,8 +130,7 @@ export class WtValidation {
             ...(schemaChanged && !effective && { schemaOnly: true }),
           }
         : undefined;
-    const status =
-      !fields || !!effective || removed || !!affected?.size || !!schemaChanged || !!(imported && this.#source);
+    const status = !fields || !!effective || removed || !!affected?.size || !!schemaChanged || !!invalidated;
     this.#delivery.publish(status, !!fields && status, affected, draft);
   }
 

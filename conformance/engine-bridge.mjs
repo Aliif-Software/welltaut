@@ -3,11 +3,13 @@ import { createRequire } from 'node:module';
 
 import {
   createRuntime,
+  createExpressionTools,
   createTransportSession,
   createEngineClass,
   createMigrations,
   createLinter,
 } from '../bindings/typescript/client.ts';
+import { structuredShape } from '../bindings/typescript/structured.ts';
 export { applyMigrations, migrateLegacyDecimalState } from '../packages/core/src/core/migration.ts';
 export {
   WtValidation,
@@ -15,6 +17,9 @@ export {
   createRemoteValidator,
   createUniqueValidator,
   EngineHistory,
+  PrecisionPolicy,
+  toStructuredData,
+  importStructuredData,
 } from '../bindings/typescript/client.ts';
 
 function nativeRuntime(path) {
@@ -35,6 +40,12 @@ const runtime =
     ? nativeRuntime(process.env.WT_NODE)
     : createRuntime(new WebAssembly.Module(readFileSync(process.env.WT_APPLICATION)));
 
+export const { Parser, Evaluator, FunctionRegistry, extractDependencies } = createExpressionTools(runtime);
 export const lintSchema = createLinter(runtime);
-export const WtEngine = createEngineClass(runtime);
+// The generated structured tests also inspect the private descriptor index.
+export class WtEngine extends createEngineClass(runtime) {
+  get model() {
+    return { shape: structuredShape(this) };
+  }
+}
 export const { renamePath, ensureDefault } = createMigrations(runtime);

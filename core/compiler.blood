@@ -130,7 +130,7 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
     if !field.checks.is_empty() { compile_checks(mut s, path, field, names, symbolic)? }
     if decimal { let _ = s.exact.insert(path.clone()) }
     if field.initial is .Some(initial) {
-        let value = normalize_input(path, initial.clone(), decimal_input(s.layout, field), "COMPILE_INVALID_METADATA")?
+        let value = normalize_input(path, initial.clone(), decimal_input(s.layout, field), s.layout.decimal, "COMPILE_INVALID_METADATA")?
         if !symbolic { s.cells.insert(path.clone(), Cell.Ready { value: move value }) }
     } else if !symbolic {
         s.cells.insert(path.clone(), Cell.Missing)
@@ -194,19 +194,21 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
         for i in 0..symbols.templates.len() {
             compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true, mut values)?
         }
-        let .Some(plan) = s.graph.plan(s.graph.declarations.keys_view()) else { fail cycle_issue() }
+        let .Some(plan) = s.graph.plan(s.graph.declarations.keys_view()) else { fail graph_cycle(s.graph) }
         for path in plan {
             if symbols.templates.get_view(path) is .Some(field) {
                 if field.rule.is_some() && field.precision is NumericMode.Infer { inherit_precision(mut s, path, values) }
             }
         }
-        check_template_cycles(s.layout, symbols, s.graph)?
+        // The initial compile checks hypothetical rows. A live declaration
+        // edit must check concrete edges as each row actually appears.
+        if inputs.is_none() { check_template_cycles(s.layout, symbols, s.graph)? }
         // Symbolic nodes validate dormant rules. They are never evaluated as
         // concrete fields and cannot own live reverse edges.
         for path in symbols.templates.keys_view() { s.graph.unregister(path) }
     }
     bind_columns(mut s, collect_columns(s.layout.fields))
-    let .Some(plan) = s.graph.plan(s.graph.declarations.keys_view()) else { fail cycle_issue() }
+    let .Some(plan) = s.graph.plan(s.graph.declarations.keys_view()) else { fail graph_cycle(s.graph) }
     for path in plan {
         let .Some(field) = s.layout.fields.get_view(path) else { continue }
         if field.rule.is_some() && field.precision is NumericMode.Infer { inherit_precision(mut s, path, values) }

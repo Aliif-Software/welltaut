@@ -1,5 +1,7 @@
 import type { Calculation, Runtime, Schema, SchemaLintResult } from './calculate.mts';
 import { request } from './engine.mts';
+import { WtProtocolError } from './errors.mts';
+import { checkSchemaDepth } from './schema-input.mts';
 
 interface RegistryView {
   get(name: string): { pure?: boolean; evaluate: unknown } | undefined;
@@ -13,6 +15,17 @@ const builtinName = Symbol.for('welltaut.builtin.v1');
 // (including in dormant templates), then send only the relevant metadata.
 export function createLinter(runtime: Pick<Runtime, 'createSession'>) {
   return function lintSchema(schema: Schema, { registry, ...options }: LintOptions = {}): SchemaLintResult {
+    try {
+      checkSchemaDepth(schema);
+    } catch (error) {
+      if (!(error instanceof WtProtocolError)) throw error;
+      return {
+        ok: false,
+        issues: [
+          { code: error.code, severity: 'error', path: String(error.details.path ?? ''), message: error.message },
+        ],
+      };
+    }
     const session = runtime.createSession();
     try {
       const result = request(session, { lint: { schema, options } });

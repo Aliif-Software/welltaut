@@ -21,9 +21,13 @@ priv fn compare_names(a: str, b: str) -> std.Ordering {
 }
 
 priv fn index_shape(layout: Layout) -> Shape {
+    index_fields(layout.fields, layout.rows)
+}
+
+priv fn index_fields(fields: Map<str, Declaration>, rows: Rows) -> Shape {
     let shape = Shape {}
     let seen = Set.new<str>()
-    for path in layout.fields.keys_view() {
+    for path in fields.keys_view() {
         let start: u64 = 0
         for i in 0..path.len() + 1 {
             if i < path.len() && path.byte(i) != '.' && path.byte(i) != '[' { continue }
@@ -31,7 +35,7 @@ priv fn index_shape(layout: Layout) -> Shape {
             if seen.insert(prefix.clone()) {
                 if i > 0 && path.byte(i - 1) == ']' {
                     let root = path[..start]
-                    if !layout.rows.roots.contains(root) {
+                    if !rows.roots.contains(root) {
                         let j = shape.unregistered_rows.ensure(root.clone(), [])
                         shape.unregistered_rows.with_value_mut(j) { mut paths => paths.push(prefix.clone()) }
                     }

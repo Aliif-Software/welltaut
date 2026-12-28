@@ -89,9 +89,11 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         if !extensions { fail bad_request(op) }
         return execute_host_command(mut live, values.get(0))?
     }
-    if !live.stages.is_empty() && (op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "restore" || op == "import") {
+    if !live.stages.is_empty() && (op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "restore" || op == "import" || op == "structuredImport") {
         fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: op.clone() }
     }
+    if op == "parse" { return parse_request(live, values.get(0))? }
+    if op == "evaluate" { return evaluate_request_json(live, values.get(0))? }
     if op == "compile" { return replace_session(mut live, values.get(0))? }
     if op == "preflight" {
         let prepared = compile_host_request(values.get(0), HostFunctions { inspecting: true })?
@@ -103,6 +105,12 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
     if op == "asyncValidation" { return async_command(mut live, values.get(0))? }
     if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
     match op {
+        "structuredImport" => {
+            let plan = plan_structured_import(live.engine, values.get(0))?
+            let candidate = apply_record_plan(live.engine, plan, false)?
+            publish_candidate(mut live, move candidate, false)?
+        },
+        "structuredExport" => structured_export(live, values.get(0))?,
         "stage" => stage_command(mut live, values.get(0))?,
         "import" | "restore" => import_state(mut live, values.get(0), op == "restore")?,
         "export" => {

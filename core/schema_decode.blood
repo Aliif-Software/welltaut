@@ -139,6 +139,10 @@ priv fn decode_options(mut layout: Layout, v: std.json.Value) fails { SessionIss
             layout.reply_limit = bytes
             continue
         }
+        if name == "decimal" {
+            layout.decimal = decimal_options(value)?
+            continue
+        }
         if name == "defaultPrecision" {
             layout.default_decimal = decode_numeric_mode(value, name)? is NumericMode.Decimal
             continue

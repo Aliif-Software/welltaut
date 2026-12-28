@@ -127,9 +127,7 @@ priv fn compile_host_request(request: std.json.Value, host: HostFunctions) -> Se
         let section = fields.keys_view()[i].clone()
         if section == "schema" || section == "options" { continue }
         if section == "today" {
-            let .Some(date) = fields.values_view()[i].as_str() else { fail bad_request(section) }
-            try { let _ = day_number(date)? } catch { EvalIssue { .. } => fail bad_request(section) }
-            today = .Some(move date)
+            today = .Some(calendar_day(fields.values_view()[i])?)
             continue
         }
         if section == "edits" {
@@ -180,6 +178,7 @@ pub fn calculate_json(input: [u8]) -> str fails { SessionIssue } {
 priv fn render_failure(issue: SessionIssue) -> str {
     let SessionIssue { code, path, reason, message } = issue
     let result = "{\"ok\":false,\"code\":${std.json.encode(code)},\"path\":${std.json.encode(path)}"
+    if !(issue.details is std.json.Value.Null) { result.push(",\"details\":${issue.details.encode()}") }
     if !reason.is_empty() { result.push(",\"reason\":${std.json.encode(reason)}") }
     if !message.is_empty() { result.push(",\"message\":${std.json.encode(message)}") }
     result.push("}")
