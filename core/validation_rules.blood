@@ -87,9 +87,10 @@ priv fn test_builtin(check: CompiledCheck, value: Value) -> bool {
     }
 }
 
-priv fn test_check(s: Session, path: str, check: CompiledCheck, candidate: Option<Value>) -> bool fails { EvalIssue } {
+priv fn test_check(s: Session, path: str, check: CompiledCheck, candidate: Option<Value>, context: ValidationContext) -> bool fails { EvalIssue } {
     if check is CompiledCheck.Test { rule } {
-        let runtime = Runtime { decimal: predicate_decimal(s, path, rule), today: s.today.clone() }
+        let today = if context.today.is_some() { context.today.clone() } else { s.today.clone() }
+        let runtime = Runtime { decimal: predicate_decimal(s, path, rule), today: move today }
         if candidate.is_some() {
             runtime.candidate_path = path.clone()
             runtime.candidate = candidate.clone()
@@ -106,6 +107,10 @@ priv fn test_check(s: Session, path: str, check: CompiledCheck, candidate: Optio
 }
 
 pub fn Session.validate_field(s: Session, path: str, candidate: Option<Value>) -> ValidationResult {
+    evaluate_checks(s, path, candidate, ValidationContext {})
+}
+
+priv fn evaluate_checks(s: Session, path: str, candidate: Option<Value>, context: ValidationContext) -> ValidationResult {
     let result = ValidationResult { path: path.clone() }
     if candidate.is_none() && !s.is_visible(path) { return result }
     let .Some(checks) = s.validation.checks.get_view(path) else { return result }
@@ -113,16 +118,26 @@ pub fn Session.validate_field(s: Session, path: str, candidate: Option<Value>) -
     for i in 0..checks.len() {
         let check = field.checks[i]
         let problem = ValidationMessage { message: check.message.clone(), rule: check.source.clone() }
-        let passed = try { test_check(s, path, checks[i], candidate)? } catch {
-            EvalIssue { code, message, pattern } => {
-                if !pattern.is_empty() {
-                    problem.code = code.clone()
-                    problem.message = message.clone()
-                }
-                false
-            },
+        let supplied = supplied_check(context, path, check.source)
+        if supplied is .Some(raw) {
+            let .Some(passed) = raw.as_bool() else {
+                problem.message = "Validation rule \"${check.source}\" threw an unexpected error"
+                result.errors.push(move problem)
+                continue
+            }
+            if passed { continue }
+        } else {
+            let passed = try { test_check(s, path, checks[i], candidate, context)? } catch {
+                EvalIssue { code, message, pattern } => {
+                    if !pattern.is_empty() {
+                        problem.code = code.clone()
+                        problem.message = message.clone()
+                    }
+                    false
+                },
+            }
+            if passed { continue }
         }
-        if passed { continue }
         if check.severity == "warning" && problem.code.is_empty() { result.warnings.push(move problem) }
         else { result.errors.push(move problem) }
     }

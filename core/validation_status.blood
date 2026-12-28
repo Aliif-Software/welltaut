@@ -5,8 +5,8 @@ priv fn missing_result(path: str) -> ValidationResult {
     ValidationResult { path: path.clone(), errors: [move problem] }
 }
 
-priv fn combined_validation(s: Session, path: str, include_remote: bool) -> ValidationResult {
-    let result = s.validate_field(path, .None)
+priv fn combined_validation(s: Session, path: str, include_remote: bool, context: ValidationContext) -> ValidationResult {
+    let result = evaluate_checks(s, path, .None, context)
     if include_remote && s.is_visible(path) {
         if s.validation.resolved.get_view(path) is .Some(verdict) {
             for error in verdict.errors { result.errors.push(error.clone()) }
@@ -22,7 +22,7 @@ priv fn add_pending(mut report: ValidationReport, s: Session, path: str) {
 
 // Scope traversal emits each field's rule, evaluation and pending issues
 // together, including unavailable rows whose slots have since been reused.
-priv fn scoped_report(s: Session, request: std.json.Value) -> ValidationReport fails { SessionIssue } {
+priv fn scoped_report(s: Session, request: std.json.Value, context: ValidationContext) -> ValidationReport fails { SessionIssue } {
     let report = ValidationReport {}
     for entry in scope_query(s, request)? {
         let path = entry.path
@@ -33,7 +33,7 @@ priv fn scoped_report(s: Session, request: std.json.Value) -> ValidationReport f
         let verified = s.validation.registered.contains(path) && matching_candidate(s, path)
         if s.is_visible(path) {
             if !verified && s.validation.registered.contains(path) { report.verified = false }
-            add_result(mut report, combined_validation(s, path, verified), owning_row_key(s.layout.rows, path), true)
+            add_result(mut report, combined_validation(s, path, verified, context), owning_row_key(s.layout.rows, path), true)
         }
         add_evaluation(mut report, s, path)
         if verified && s.is_visible(path) && s.pending(path) { add_pending(mut report, s, path) }
@@ -43,7 +43,7 @@ priv fn scoped_report(s: Session, request: std.json.Value) -> ValidationReport f
 
 // Exact paths keep caller order and retain valid entries for hidden fields.
 // An omitted selection returns registered results in rule insertion order.
-priv fn path_report(s: Session, request: std.json.Value) -> ValidationReport fails { SessionIssue } {
+priv fn path_report(s: Session, request: std.json.Value, context: ValidationContext) -> ValidationReport fails { SessionIssue } {
     let report = ValidationReport {}
     let paths = Set.new<str>()
     let all = request is std.json.Value.Null
@@ -54,7 +54,7 @@ priv fn path_report(s: Session, request: std.json.Value) -> ValidationReport fai
         for name in json_strings(request, "paths")? { let _ = paths.insert(name.clone()) }
     }
     for path in paths.items_view() {
-        let result = if s.layout.fields.contains(path) { combined_validation(s, path, true) } else { missing_result(path) }
+        let result = if s.layout.fields.contains(path) { combined_validation(s, path, true, context) } else { missing_result(path) }
         add_result(mut report, result, owning_row_key(s.layout.rows, path), false)
     }
     if all {
@@ -73,9 +73,9 @@ priv fn path_report(s: Session, request: std.json.Value) -> ValidationReport fai
     report
 }
 
-priv fn validation_status(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+priv fn validation_status(live: LiveSession, request: std.json.Value, context: ValidationContext) -> str fails { SessionIssue } {
     let report = if request is std.json.Value.Object { .. } {
-        scoped_report(live.engine, request)?
-    } else { path_report(live.engine, request)? }
+        scoped_report(live.engine, request, context)?
+    } else { path_report(live.engine, request, context)? }
     check_reply("{\"ok\":true,\"status\":${report_json(report)}${live_status(live)}}")?
 }

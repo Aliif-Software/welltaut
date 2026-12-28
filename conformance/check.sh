@@ -26,7 +26,8 @@ sh conformance/build-node.sh "$out"
         echo "Running public client tests against $target"
         WT_TARGET="$target" node_modules/.bin/vitest run --configLoader native \
             --config ../../conformance/client.config.mjs \
-            tests/engine-commands.spec.ts tests/validation-async.spec.ts
+            tests/engine-commands.spec.ts tests/validation-async.spec.ts \
+            tests/validation-rules.spec.ts tests/validation-visibility.spec.ts
     done
 )
 

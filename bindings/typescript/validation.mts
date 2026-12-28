@@ -1,10 +1,12 @@
 import type { AsyncValidationService } from './async-validation.mjs';
 import type { Input, ValidationQuery, ValidationResult, ValidationStatus } from './calculate.mjs';
 import { Engine, request } from './engine.mts';
+import { Validators, type CustomValidator } from './validators.mts';
 
 export class WtValidation {
   readonly engine: Engine;
   readonly #detach: () => void;
+  readonly #validators: Validators;
   readonly #results = new Set<(results: readonly ValidationResult[]) => void>();
   readonly #statuses = new Set<() => void>();
   #source?: AsyncValidationService;
@@ -12,8 +14,10 @@ export class WtValidation {
 
   constructor(engine: Engine) {
     this.engine = engine;
-    this.#detach = engine.session.onRevision((revision) => {
-      if (revision !== null && engine.isCompiled()) this.#notify();
+    this.#validators = new Validators(engine);
+    this.#detach = engine.observeUpdates((change) => {
+      this.#validators.refresh(change);
+      this.#notify();
     });
   }
 
@@ -22,6 +26,16 @@ export class WtValidation {
   }
   setAsyncValidationSource(source: AsyncValidationService) {
     this.#source = source;
+  }
+  registerValidator(name: string, validator: CustomValidator) {
+    this.registerValidators([[name, validator]]);
+  }
+  registerValidators(entries: readonly (readonly [string, CustomValidator])[]) {
+    this.#validators.register(entries);
+    if (this.engine.isCompiled()) this.#notify();
+  }
+  hasValidator(name: string) {
+    return this.#validators.has(name);
   }
   getValidationStatusRevision() {
     return this.#revision;
@@ -37,7 +51,8 @@ export class WtValidation {
         evaluationErrors: {},
         errorsByPath: {},
       };
-    return request(this.session, { validationStatus: query }).status;
+    const context = this.#validators.context(Array.isArray(query) && query.length === 1 ? query[0] : undefined);
+    return request(this.session, { validationView: { query, context } }).status;
   }
   getValidationResults() {
     return this.getValidationStatus().results;
@@ -60,10 +75,10 @@ export class WtValidation {
     };
   }
   validateField(path: string) {
-    return request(this.session, { validate: { path } }).result;
+    return request(this.session, { validate: { path, context: this.#validators.context(path) } }).result;
   }
   validateFieldValue(path: string, value: Input) {
-    return request(this.session, { validate: { path, value } }).result;
+    return request(this.session, { validate: { path, value, context: this.#validators.context(path, value) } }).result;
   }
   validateAll() {
     return this.getValidationResults().map((result) => this.validateField(result.path));

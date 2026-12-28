@@ -26,7 +26,7 @@ priv fn candidate_error(path: str, message: str) -> ValidationResult {
     ValidationResult { path: path.clone(), errors: [move problem] }
 }
 
-priv fn validate_candidate(s: Session, path: str, move value: Value) -> ValidationResult {
+priv fn validate_candidate(s: Session, path: str, move value: Value, context: ValidationContext) -> ValidationResult {
     if !s.rules.contains(path) && s.exact.contains(path) && !(value is Value.Null) {
         let Value.Text { value: text } = value else {
             return candidate_error(path, "Decimal inputs require a decimal string or null")
@@ -37,16 +37,17 @@ priv fn validate_candidate(s: Session, path: str, move value: Value) -> Validati
                 return candidate_error(path, "Expected a decimal string")
             },
         }
-        return s.validate_field(path, .Some(Value.Exact { value: move decimal }))
+        return evaluate_checks(s, path, .Some(Value.Exact { value: move decimal }), context)
     }
-    s.validate_field(path, .Some(move value))
+    evaluate_checks(s, path, .Some(move value), context)
 }
 
 priv fn validate_request(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
     let path = scope_text(request, "path")?
+    let context = validation_context(request)?
     let result = if request.get_view("value") is .Some(raw) {
-        validate_candidate(live.engine, path, decode_input(raw, path)?)
-    } else { live.engine.validate_field(path, .None) }
+        validate_candidate(live.engine, path, decode_input(raw, path)?, context)
+    } else { evaluate_checks(live.engine, path, .None, context) }
     let record = result_record(result).encode()
     check_reply("{\"ok\":true,\"result\":${record}${live_status(live)}}")?
 }

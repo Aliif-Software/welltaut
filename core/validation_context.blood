@@ -1,0 +1,39 @@
+namespace welltaut
+
+// Per-read host values. A caller can validate against a fresh day or custom
+// predicate outcomes without writing any of them to history or snapshots.
+priv struct ValidationContext {
+    today: Option<str> = .None
+    validators: Map<str, std.json.Value> = Map.new()
+}
+
+priv fn validation_context(request: std.json.Value) -> ValidationContext fails { SessionIssue } {
+    let context = ValidationContext {}
+    let .Some(data) = request.get_view("context") else { return context }
+    let .Object { keys, values } = data else { fail bad_request("context") }
+    for i in 0..keys.len() {
+        let name = keys.get(i).clone()
+        let value = values.get(i)
+        if name == "today" {
+            let .Some(date) = value.as_str() else { fail bad_request(name) }
+            try { let _ = day_number(date)? } catch { EvalIssue { .. } => fail bad_request(name) }
+            context.today = .Some(move date)
+        } else if name == "validators" {
+            context.validators = object_fields(value)?
+            for results in context.validators.values_view() {
+                let .Object { values: outcomes, .. } = results else { fail bad_request(name) }
+                for j in 0..outcomes.len() {
+                    let outcome = outcomes.get(j)
+                    if !(outcome is std.json.Value.Null) && outcome.as_bool().is_none() { fail bad_request(name) }
+                }
+            }
+        } else { fail bad_request(name) }
+    }
+    context
+}
+
+priv fn supplied_check(context: ValidationContext, path: str, source: str) -> Option<std.json.Value> {
+    let .Some(results) = context.validators.get_view(path) else { return .None }
+    let .Some(reply) = results.get_view(source.trim()) else { return .None }
+    .Some(reply.to_owned())
+}

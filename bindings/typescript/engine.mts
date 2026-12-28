@@ -131,6 +131,7 @@ export class Engine {
   readonly #logger: EngineOptions['logger'];
   readonly #board = new Board(this);
   readonly #observers = new Set<Observer>();
+  readonly #updates = new Set<(fields: Updates | null) => void>();
   readonly #compiles = new Set<() => void>();
   #revision = 0;
   #schemaRevision = 0;
@@ -147,11 +148,12 @@ export class Engine {
   }
   compile(schema: Schema, options: Calculation['options'] = {}): void {
     if (this.isInTransaction()) throw new WtProtocolError('WT_RECOMPILE_INSIDE_BATCH');
-    const today = new Date(this.#clock()).toISOString().slice(0, 10);
+    const today = this.today();
     request(this.session, { compile: { schema, options, today } });
     this.#revision++;
     this.#schemaRevision++;
     this.#version = options.schemaVersion;
+    for (const listener of [...this.#updates]) this.#deliver(() => listener(null));
     for (const listener of [...this.#compiles]) this.#deliver(listener);
   }
   isCompiled() {
@@ -237,6 +239,15 @@ export class Engine {
   moveItemByKey(path: string, rowKey: string, toPosition: number) {
     return this.dispatch({ type: 'MOVE_ITEM', path, rowKey, toPosition });
   }
+  today() {
+    return new Date(this.#clock()).toISOString().slice(0, 10);
+  }
+  observeUpdates(listener: (fields: Updates | null) => void) {
+    this.#updates.add(listener);
+    return () => {
+      this.#updates.delete(listener);
+    };
+  }
   subscribe(listener: Observer) {
     this.#observers.add(listener);
     return () => {
@@ -269,6 +280,9 @@ export class Engine {
       ...(result.presenceChangedPaths ? { presenceChangedPaths: result.presenceChangedPaths } : {}),
     };
     if (!preview && (result.orderChangedPaths?.length || result.metadataChangedPaths?.length)) this.#schemaRevision++;
+    if (!preview && (changed(change) || result.metadataChangedPaths?.length)) {
+      for (const listener of [...this.#updates]) this.#deliver(() => listener(result));
+    }
     if (!preview && !silent && changed(change)) {
       this.#emitting = true;
       try {
@@ -325,6 +339,7 @@ export class Engine {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#observers.clear();
+    this.#updates.clear();
     this.#compiles.clear();
     this.session.dispose();
   }

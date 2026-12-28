@@ -92,6 +92,11 @@ export type ValidationScope =
   | { kind: 'field' | 'object' | 'collection'; path: string }
   | { kind: 'row'; path: string; rowKey: string };
 
+export interface ValidationContext {
+  today?: string;
+  validators?: Record<string, Record<string, boolean | null>>;
+}
+
 export type ValidationQuery = { scopes?: readonly ValidationScope[] } | readonly string[] | null;
 
 export type ValidationIssue = { path: string; rowKey?: string } & (
@@ -170,8 +175,9 @@ export type Command =
   | { import: { state: Snapshot; options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean } } }
   | { read: readonly string[] | null }
   | { visibility: readonly string[] | null }
-  | { validate: { path: string; value?: Input } }
+  | { validate: { path: string; value?: Input; context?: ValidationContext } }
   | { validationStatus: ValidationQuery }
+  | { validationView: { query: ValidationQuery; context: ValidationContext } }
   | { rows: string }
   | { batch: readonly Mutation[] }
   | { preview: readonly Mutation[] }
@@ -196,7 +202,7 @@ type Reply<C> = C extends { schema: unknown }
       ? AsyncResponse<Request>
       : C extends { validate: unknown }
         ? { ok: true; result: ValidationResult }
-        : C extends { validationStatus: unknown }
+        : C extends { validationStatus: unknown } | { validationView: unknown }
           ? { ok: true; status: ValidationStatus }
           : C extends { visibility: unknown }
             ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
