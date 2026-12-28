@@ -71,7 +71,9 @@ async function emit(name, format) {
   const bundle = await rolldown({
     cwd: root,
     input: { [name]: entry },
-    treeshake: true,
+    // Match the published sideEffects flag. Otherwise a re-export in the
+    // client barrel produces a spurious bare import of the validation chunk.
+    treeshake: { moduleSideEffects: false },
     platform: 'neutral',
     plugins: worker ? [workerModule] : [],
     transform: {

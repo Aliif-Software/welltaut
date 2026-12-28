@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-set -- bindings/typescript bindings/dotnet/README.md bindings/SDK.md docs/BLOOD-ABI.md conformance examples/blood packages/core/blood-benchmarks \
+set -- bindings/typescript bindings/dotnet/README.md bindings/SDK.md docs/BLOOD.md docs/BLOOD-ABI.md conformance examples/blood packages/core/blood-benchmarks \
     packages/core/blood-tests packages/json-schema/blood-benchmarks scripts/*blood*.mjs
 packages/core/node_modules/.bin/oxlint --deny-warnings --import-plugin --node-plugin "$@"
 node_modules/.bin/oxfmt --check "$@"

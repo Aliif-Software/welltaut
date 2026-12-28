@@ -14,6 +14,9 @@ packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es
         --module esnext --moduleResolution bundler --skipLibCheck --allowImportingTsExtensions \
         blood-tests/*.ts blood-benchmarks/*.ts
 )
+# The JSON Schema work harness imports Core through the public package.
+# Generate its declaration entry points even in a source-only checkout.
+pnpm --filter @welltaut/core run build:types
 (
     cd packages/json-schema
     node_modules/.bin/tsc --ignoreConfig --strict --noEmit --types node --target es2022 \

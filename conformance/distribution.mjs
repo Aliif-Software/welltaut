@@ -25,18 +25,49 @@ async function baseline(entry) {
   return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'));
 }
 
-for (const entry of ['index', 'adapter']) {
+const binary = await readFile(target('welltaut.wasm'));
+
+async function checkEntry(entry) {
   const reference = await baseline(entry);
-  const esm = await import(target(entry + '.mjs'));
-  const cjs = require(fileURLToPath(target(entry + '.js')));
-  for (const api of [esm, cjs]) {
-    assert.deepEqual(Object.keys(api).sort(), Object.keys(reference).sort(), entry + ' runtime exports');
-    for (const name of Object.keys(reference)) assert.equal(typeof api[name], typeof reference[name], name);
+  const Module = WebAssembly.Module;
+  let compilations = 0;
+  WebAssembly.Module = new Proxy(Module, {
+    construct(target, args) {
+      compilations++;
+      assert.ok(binary.equals(args[0]), 'Embedded bytes differ from the standalone module');
+      return Reflect.construct(target, args);
+    },
+  });
+  try {
+    const esm = await import(target(entry + '.mjs'));
+    const cjs = require(fileURLToPath(target(entry + '.js')));
+    assert.equal(compilations, 0, 'Imports must leave the engine unloaded');
+    for (const api of [esm, cjs]) {
+      assert.deepEqual(Object.keys(api).sort(), Object.keys(reference).sort(), entry + ' runtime exports');
+      for (const name of Object.keys(reference)) assert.equal(typeof api[name], typeof reference[name], name);
+      if (entry !== 'index') continue;
+      const before = compilations;
+      for (const x of [2, 5]) {
+        const engine = new api.WtEngine();
+        try {
+          engine.compile({ x: { value: x }, square: { rule: 'x * x' } });
+          assert.equal(engine.exportState().values.square, x * x);
+        } finally {
+          engine.destroy();
+        }
+      }
+      assert.equal(compilations, before + 1, 'Each entry must compile exactly once across sessions');
+    }
+  } finally {
+    WebAssembly.Module = Module;
   }
-  console.log(entry, Object.keys(esm).length, 'ESM and CommonJS exports match the reference.');
+  console.log(entry, Object.keys(reference).length, 'ESM and CommonJS exports match the reference.');
 }
 
-const wasm = await WebAssembly.compile(await readFile(target('welltaut.wasm')));
+await checkEntry('index');
+await checkEntry('adapter');
+
+const wasm = await WebAssembly.compile(binary);
 assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 const source = await readFile(target('worker.mjs'), 'utf8');
 assert.match(source, /from ["']\.\/welltaut\.wasm["']/);

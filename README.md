@@ -1,5 +1,9 @@
 # WellTaut
 
+> **Blood 0.0.1** on this branch builds a native library and a WebAssembly engine.
+> The [Blood guide](./docs/BLOOD.md) covers local packages, the SDK and verification.
+> The documentation below describes the shared 0.3.0 API.
+
 WellTaut is a deterministic calculation and rules engine for forms and APIs.
 Define calculations, validation and visibility once and run them in a browser,
 a Node.js service or an edge worker.
