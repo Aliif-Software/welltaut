@@ -8,10 +8,12 @@ priv struct HostFunctions {
     today: Option<str> = .None
     round: u64 = 0
     inspecting: bool = false
+    discover: bool = false
     functions: Set<str> = Set.new()
 }
 
-priv fn inspect_calls(mut host: HostFunctions, expr: Expression) {
+priv fn inspect_calls(mut host: HostFunctions, expr: Expression, owner: str) fails { SessionIssue } {
+    if !host.discover { check_patterns(expr, owner, host.definitions)? }
     if !host.inspecting { return }
     for node in expr.nodes {
         if node is Node.Call { name, .. } { let _ = host.functions.insert(name.clone()) }
@@ -20,6 +22,7 @@ priv fn inspect_calls(mut host: HostFunctions, expr: Expression) {
 
 @derive(Copy)
 priv struct HostArity {
+    matcher: bool = false
     lazy: bool = false
     minimum: u64
     maximum: u64
@@ -31,6 +34,7 @@ priv enum HostAnswer {
 }
 
 priv struct CallFrame {
+    patterns: PatternCache = PatternCache {}
     owner: str = ""
     scope: str = ""
     definitions: Map<str, HostArity> = Map.new()
@@ -109,6 +113,10 @@ priv fn host_functions(v: std.json.Value) -> HostFunctions fails { SessionIssue 
         if definitions.get(i).get_view("lazy") is .Some(raw) {
             let .Some(flag) = raw.as_bool() else { fail bad_request(name) }
             arity.lazy = flag
+        }
+        if definitions.get(i).get_view("builtin") is .Some(raw) {
+            if raw.as_str() != .Some("MATCH") || arity.lazy { fail bad_request(name) }
+            arity.matcher = true
         }
         host.definitions.insert(move name, arity)
     }

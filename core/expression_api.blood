@@ -204,6 +204,7 @@ priv fn evaluate_field_request(live: LiveSession, request: std.json.Value) -> st
     let s = live.engine
     let .Some(field) = s.layout.fields.get_view(path) else { fail bad_request(path) }
     let expr = declared_rule(path, source)?
+    check_patterns(expr, path, s.host.definitions)?
     let names = collect_symbols(s.layout)?
     let inputs = bind_expression(path, mut expr, names.names, s.layout, true)?
     let exact = !(field.precision is NumericMode.Standard) &&

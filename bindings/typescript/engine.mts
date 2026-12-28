@@ -456,20 +456,15 @@ export class Engine {
       this.#syncBlackboard(result, true);
     };
     if (functions.length || plugins.length || this.#registry) {
-      const { functionNames } = request(this.session, { preflight: compile });
+      // Discovery must not assign builtin semantics before the registry resolves aliases.
+      const { functionNames } = request(this.session, { discover: compile });
       const rollback = this.#functions.checkpoint();
       try {
-        this.#plugins.install(plugins, () => {
-          for (const fn of functions)
-            this.registerFunction(
-              fn.name,
-              fn.arity,
-              fn.evaluate,
-              fn.pure === undefined ? undefined : { pure: fn.pure },
-            );
-          this.#functions.resolve(functionNames);
-          publish();
-        });
+        for (const fn of functions)
+          this.registerFunction(fn.name, fn.arity, fn.evaluate, fn.pure === undefined ? undefined : { pure: fn.pure });
+        this.#functions.resolve(functionNames);
+        request(this.session, { preflight: compile });
+        this.#plugins.install(plugins, publish);
       } catch (error) {
         rollback();
         throw error;

@@ -1,0 +1,124 @@
+namespace welltaut
+
+// Bound compiled programs and syntax failures per engine. A transaction
+// appends entries only. Its rollback truncates its own suffix, and only an
+// outer commit may evict programs that belonged to the previous snapshot.
+priv enum CheckedPattern {
+    Program { value: Pattern }
+    Failure { issue: PatternIssue }
+}
+
+priv struct PatternEntry {
+    size: u64
+    result: CheckedPattern
+}
+
+@derive(Copy, std.Json)
+priv struct PatternStats {
+    entries: u64 = 0
+    failures: u64 = 0
+    bytes: u64 = 0
+    hits: u64 = 0
+    misses: u64 = 0
+    evictions: u64 = 0
+}
+
+priv struct PatternCache {
+    entries: Map<str, PatternEntry> = Map.new()
+    stats: PatternStats = PatternStats {}
+}
+
+priv fn pattern_size(source: str, entry: CheckedPattern) -> u64 {
+    // Account for UTF-8 key storage and each native instruction, character
+    // interval and class header conservatively, including on wasm32.
+    let size = 128 + source.len()
+    if entry is CheckedPattern.Program { value } {
+        size += value.code.len() * 32
+        for group in value.classes { size += 32 + group.len() * 8 }
+    }
+    size
+}
+
+priv fn save_pattern(mut cache: PatternCache, source: str, move entry: CheckedPattern) {
+    let size = pattern_size(source, entry)
+    if cache.entries.len() >= 128 || size + cache.stats.bytes > 524288 { return }
+    if entry is CheckedPattern.Failure { .. } { cache.stats.failures += 1 }
+    cache.stats.entries += 1
+    cache.stats.bytes += size
+    cache.entries.insert(source.clone(), PatternEntry { size, result: move entry })
+}
+
+priv fn restore_patterns(mut cache: PatternCache, mark: PatternStats) {
+    while cache.entries.len() > mark.entries {
+        let key = cache.entries.keys_view()[cache.entries.len() - 1].clone()
+        let _ = cache.entries.remove(key)
+    }
+    cache.stats = mark
+}
+
+priv fn reserve_pattern_slot(mut cache: PatternCache) {
+    // Leave room for a maximum-sized program before a new savepoint.
+    while cache.entries.len() >= 128 || cache.stats.bytes + 33792 > 524288 {
+        let key = cache.entries.keys_view()[0].clone()
+        let .Some(old) = cache.entries.shift_remove(key) else { break }
+        if old.result is CheckedPattern.Failure { .. } { cache.stats.failures -= 1 }
+        cache.stats.bytes -= old.size
+        cache.stats.entries -= 1
+        cache.stats.evictions += 1
+    }
+}
+
+priv fn cached_match(mut cache: PatternCache, text: str, source: str) -> bool fails { PatternIssue } {
+    // Validate both lengths before touching the cache. Never cache a step
+    // limit error, which depends on the subject and not just the program.
+    let characters = utf16_units(source, 200, "length")?
+    let input = utf16_units(text, 16384, "input")?
+    if cache.entries.get_view(source) is .Some(entry) {
+        cache.stats.hits += 1
+        return match entry.result {
+            .Program { value } => value.search_units(input)?,
+            .Failure { issue } => fail issue.clone(),
+        }
+    }
+    cache.stats.misses += 1
+    let program = try { compile_units(move characters)? } catch {
+        problem => {
+            save_pattern(mut cache, source, CheckedPattern.Failure { issue: problem.clone() })
+            fail problem
+        },
+    }
+    let result = program.search_units(input)?
+    save_pattern(mut cache, source, CheckedPattern.Program { value: move program })
+    result
+}
+
+priv fn match_result(mut cache: PatternCache, args: [Value]) -> Value fails { EvalIssue } {
+    if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+    let wrong_type = EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "MATCH expected two strings" }
+    let Value.Text { value: text } = args[0] else { fail wrong_type }
+    let Value.Text { value: pattern } = args[1] else { fail wrong_type }
+    let matched = try { cached_match(mut cache, text, pattern)? } catch {
+        PatternIssue { reason, .. } => fail EvalIssue { code: "EVAL_INVALID_ARGUMENT", message: "MATCH failed ($reason).", pattern: reason.clone() },
+    }
+    Value.Boolean { value: matched }
+}
+
+priv fn pattern_stats(live: LiveSession, query: std.json.Value) -> str fails { SessionIssue } {
+    if !(query is std.json.Value.Null) { fail bad_request("patternStats") }
+    let stats = std.json.encode(live.engine.patterns.stats)
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"stats\":${stats}${live_status(live)}}")?
+}
+
+test "pattern transactions truncate speculative writes and keep the first failure" {
+    let cache = PatternCache {}
+    assert cached_match(mut cache, "a", "^a")?
+    let mark = cache.stats
+    try { let _ = cached_match(mut cache, "", "[")? } catch {
+        PatternIssue { reason, .. } => { assert reason == "syntax" },
+    }
+    assert cache.stats.failures == 1
+    restore_patterns(mut cache, mark)
+    assert cache.stats.entries == 1 && cache.stats.failures == 0
+    assert !cached_match(mut cache, "b", "^a")?
+    assert cache.stats.hits == 1
+}

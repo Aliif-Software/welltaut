@@ -30,6 +30,10 @@ priv fn replace_session(mut live: LiveSession, request: std.json.Value) -> str f
     let candidate = compile_host_request(request, live.engine.host)?
     let meta = live_metadata(live.revision + 1, 0, 0)
     let reply = check_reply(candidate.layout.reply_limit, render_fields(candidate, candidate.cells, candidate.graph.declarations.keys_view(), meta))?
+    // A replacement must not evict the programs owned by the live schema.
+    // The first successful compile owns its entries. Later candidates drop
+    // their speculative programs along with the old schema.
+    if live.revision > 0 { std.mem.swap(mut candidate.patterns, mut live.engine.patterns) }
     transfer_validation(live.engine, mut candidate, true)
     live.engine = move candidate
     live.revision += 1
@@ -95,8 +99,11 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
     if op == "parse" { return parse_request(live, values.get(0))? }
     if op == "evaluate" { return evaluate_request_json(live, values.get(0))? }
     if op == "compile" { return replace_session(mut live, values.get(0))? }
-    if op == "preflight" {
-        let prepared = compile_host_request(values.get(0), HostFunctions { inspecting: true })?
+    if op == "preflight" || op == "discover" {
+        let host = live.engine.host.clone()
+        host.inspecting = true
+        host.discover = op == "discover"
+        let prepared = compile_host_request(values.get(0), host)?
         let names = prepared.host.functions.items_view().to_vec()
         return check_reply(prepared.layout.reply_limit, "{\"ok\":true,\"functionNames\":${std.json.encode(names)}${live_status(live)}}")?
     }
@@ -128,6 +135,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         "visibility" => render_visibility(live, values.get(0))?,
         "dependencies" => render_dependencies(live, values.get(0))?,
         "precision" => render_precision(live, values.get(0))?,
+        "patternStats" => pattern_stats(live, values.get(0))?,
         "fieldExpression" => evaluate_field_request(live, values.get(0))?,
         "schema" => render_schema(live, values.get(0))?,
         "lookup" => render_lookup(live, values.get(0))?,

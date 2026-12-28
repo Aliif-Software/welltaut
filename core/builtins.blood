@@ -9,15 +9,6 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
         if canonical.canonical()? != text { fail mismatch() }
         return parse_numeric(text)?
     }
-    if name == "MATCH" {
-        if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
-        let Value.Text { value: text } = args[0] else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "MATCH expected two strings" } }
-        let Value.Text { value: pattern } = args[1] else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "MATCH expected two strings" } }
-        let matched = try { compile_pattern(pattern)?.search(text)? } catch {
-            PatternIssue { reason, .. } => fail EvalIssue { code: "EVAL_INVALID_ARGUMENT", message: "MATCH failed ($reason).", pattern: reason.clone() },
-        }
-        return Value.Boolean { value: matched }
-    }
     if name == "DATE_ADD" || name == "DATE_DIFF" { return date_operation(name, args)? }
     if args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
     if name == "SUM" || name == "AVG" || name == "MIN" || name == "MAX" || name == "COUNT" {

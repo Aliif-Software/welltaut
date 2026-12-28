@@ -74,13 +74,23 @@ priv fn relative_reference(owner: str, scope: RowScope, name: str, fields: Set<s
     Node.Identifier { name: name.clone() }
 }
 
-priv fn check_patterns(rule: Expression, owner: str) fails { SessionIssue } {
+priv fn check_patterns(rule: Expression, owner: str, definitions: Map<str, HostArity>) fails { SessionIssue } {
     for node in rule.nodes {
         let Node.Call { name, args } = node else { continue }
-        if name != "MATCH" || args.len() < 2 { continue }
+        let matcher = if definitions.get_view(name) is .Some(registered) { registered.matcher } else { name == "MATCH" }
+        if !matcher || args.len() < 2 { continue }
         let Node.Text { value } = rule.nodes[args[1]] else { continue }
         try { let _ = compile_pattern(value)? } catch {
-            PatternIssue { .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: owner.clone() },
+            PatternIssue { reason, offset } => {
+                let details = std.json.object()
+                details.push("path", string_value(owner))
+                details.push("reason", string_value(reason))
+                details.push("offset", integer_value(offset))
+                fail SessionIssue {
+                    code: "COMPILE_INVALID_SYNTAX", path: owner.clone(), reason: reason.clone()
+                    message: "Invalid MATCH pattern ($reason) at $owner", details: details.finish()
+                }
+            },
         }
     }
 }
@@ -142,7 +152,6 @@ priv fn binds_value(owner: str, scope: RowScope, fields: Set<str>) -> bool {
 }
 
 priv fn bind_expression(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout, validation: bool) -> Vec<str> fails { SessionIssue } {
-    check_patterns(rule, owner)?
     let scope = row_scope(owner)
     let named = validation && rule.nodes[rule.root] is Node.Identifier { .. }
     let dependencies = Vec.new<str>()

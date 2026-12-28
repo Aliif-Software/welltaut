@@ -62,9 +62,9 @@ priv fn predicate_decimal(s: Session, path: str, rule: Predicate) -> bool {
 
 // Visibility reads stored values. Only calculations and validations see
 // the effective null of a hidden omit field.
-priv fn evaluate_visibility(s: Session, path: str, rule: Predicate) -> Visibility {
+priv fn evaluate_visibility(s: Session, path: str, rule: Predicate, mut cache: PatternCache) -> Visibility {
     let decimal = predicate_decimal(s, path, rule)
-    let result = calculate(path, rule.expr, s, decimal, Set.new(), "visibility")
+    let result = calculate(path, rule.expr, s, decimal, Set.new(), "visibility", mut cache)
     if result is Cell.Failed { issue } {
         return Visibility { visible: false, issue: .Some(issue.clone()) }
     }
@@ -104,8 +104,10 @@ priv fn journal_visibility(mut s: Session, path: str) {
 }
 
 priv fn refresh_node(mut s: Session, path: str, mut calls: Vec<std.json.Value>) {
+    let cache = std.mem.replace(mut s.patterns, PatternCache {})
+    defer std.mem.swap(mut s.patterns, mut cache)
     if s.visibility.rules.get_view(path) is .Some(rule) {
-        let result = evaluate_visibility(s, path, rule)
+        let result = evaluate_visibility(s, path, rule, mut cache)
         if result.issue is .Some(problem) {
             if problem.invocation is .Some(call) { calls.push(call.clone()); return }
             if s.trace.enabled {
@@ -117,7 +119,7 @@ priv fn refresh_node(mut s: Session, path: str, mut calls: Vec<std.json.Value>) 
         install_visibility(mut s.visibility, path, move result)
     }
     if s.rules.get_view(path) is .Some(expr) {
-        let result = calculate(path, expr, s, s.exact.contains(path), s.visibility.omitted, "value")
+        let result = calculate(path, expr, s, s.exact.contains(path), s.visibility.omitted, "value", mut cache)
         if result is Cell.Failed { issue } {
             if issue.invocation is .Some(call) { calls.push(call.clone()); return }
         }

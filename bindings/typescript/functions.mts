@@ -112,11 +112,25 @@ function normalize(output: ReturnType<FunctionCallback>): FunctionAnswer {
   return { value: structuredClone(value) as Input };
 }
 
+export function builtinIdentity(definition: { evaluate?: unknown }) {
+  if (typeof definition.evaluate === 'function') {
+    return Object.getOwnPropertyDescriptor(definition.evaluate, Symbol.for('welltaut.builtin.v1'))?.value as
+      | string
+      | undefined;
+  }
+}
+function describeFunction(definition: Definition) {
+  if (definition.mode === 'lazy') return { ...definition.arity, lazy: true };
+  if (builtinIdentity(definition) === 'MATCH') return { ...definition.arity, builtin: 'MATCH' as const };
+  return definition.arity;
+}
+
 function evaluates(command: Command) {
   return (
     ('stage' in command && ('apply' in command.stage || 'read' in command.stage || 'seal' in command.stage)) ||
     'evaluate' in command ||
     'fieldExpression' in command ||
+    'preflight' in command ||
     'compile' in command ||
     'batch' in command ||
     'preview' in command ||
@@ -173,8 +187,7 @@ export class FunctionHost implements Session {
     for (const name of names) {
       const definition = registry.get(name);
       if (!definition?.evaluate) continue;
-      const builtin = Symbol.for('welltaut.builtin.v1');
-      if (Object.getOwnPropertyDescriptor(definition.evaluate, builtin)?.value === name) continue;
+      if (builtinIdentity(definition) === name) continue;
       this.#extensions.set(name, definition);
     }
   }
@@ -214,12 +227,7 @@ export class FunctionHost implements Session {
     if (!this.#extensions.size && today === undefined) return this.#base.execute(command);
     if (this.#calling)
       throw new WtProtocolError('WT_INVALID_COMMAND', '', 'Cannot evaluate recursively from a host function');
-    const functions = Object.fromEntries(
-      [...this.#extensions].map(([name, entry]) => [
-        name,
-        entry.mode === 'lazy' ? { ...entry.arity, lazy: true } : entry.arity,
-      ]),
-    );
+    const functions = Object.fromEntries([...this.#extensions].map(([name, entry]) => [name, describeFunction(entry)]));
     const answers: Record<string, FunctionAnswer[]> = Object.create(null);
     const request: FunctionCommand = {
       withFunctions: { command, functions, answers, ...(today !== undefined && { today }) },

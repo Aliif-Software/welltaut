@@ -53,6 +53,7 @@ order-model.fast-check
 ordered-state
 parser
 parser-expressions
+pattern-integration
 plugin-lifecycle
 position-bindings
 position-validation

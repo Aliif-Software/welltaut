@@ -78,7 +78,7 @@ priv fn replace_stage(mut s: Session, move candidate: Session) {
 }
 
 priv fn prepare_read(mut s: Session, kind: str, query: std.json.Value) fails { SessionIssue } {
-    if kind == "schema" || kind == "precision" || kind == "dependencies" || kind == "rows" || kind == "validationFunctions" || kind == "validationPaths" { return }
+    if kind == "schema" || kind == "patternStats" || kind == "precision" || kind == "dependencies" || kind == "rows" || kind == "validationFunctions" || kind == "validationPaths" { return }
     if kind == "explain" || kind == "lookup" {
         let .Some(path) = query.as_str() else { fail bad_request(kind) }
         flush_path(mut s, path)?
@@ -117,6 +117,7 @@ priv fn stage_read(mut live: LiveSession, request: std.json.Value) -> str fails 
         "rows" => render_rows(live, values.get(0))?,
         "dependencies" => render_dependencies(live, values.get(0))?,
         "precision" => render_precision(live, values.get(0))?,
+        "patternStats" => pattern_stats(live, values.get(0))?,
         "fieldExpression" => evaluate_field_request(live, values.get(0))?,
         "schema" => render_schema(live, values.get(0))?,
         "lookup" => render_lookup(live, values.get(0))?,
@@ -174,6 +175,7 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
         let draft = prepare_import(live.engine.layout, query, false)?
         let next = compile_candidate(move draft.layout, live.engine.today.clone(), .Some(move draft.inputs), live.engine.host, true)?
         next.trace = std.mem.replace(mut live.engine.trace, EvaluationTrace {})
+        std.mem.swap(mut next.patterns, mut live.engine.patterns)
         live.engine = move next
         live.stages[index].imported = true
         return staged_ok(live)

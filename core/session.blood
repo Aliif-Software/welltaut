@@ -6,6 +6,7 @@ pub struct Session {
     priv today: Option<str>
     priv host: HostFunctions = HostFunctions {}
     priv exact: Set<str>
+    priv patterns: PatternCache = PatternCache {}
     priv deletions: Set<str> = Set.new()
     priv template_inputs: Map<str, Vec<str>> = Map.new()
     priv template_decimal: Set<str> = Set.new()
@@ -61,9 +62,11 @@ priv fn compile_for_date(inputs: Map<str, Value>, rules: Map<str, str>, precisio
     compile_layout(move layout, move today)?
 }
 
-priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>, phase: str) -> Cell {
+priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>, phase: str, mut cache: PatternCache) -> Cell {
     let runtime = Runtime { decimal, policy: s.layout.decimal, today: evaluation_day(s) }
     let frame = function_frame(s.host, path, phase)
+    std.mem.swap(mut frame.patterns, mut cache)
+    defer std.mem.swap(mut frame.patterns, mut cache)
     let value = try { materialize(evaluate_node(expr, s.cells, omitted, runtime, mut frame, [], expr.root)?, runtime.policy)? } catch {
         EvalIssue { code, message, chain, dependency, pattern, invocation, operands } => {
             let cause = chain.clone()

@@ -3,6 +3,7 @@ namespace welltaut
 // Save the first overwritten cell in each frame. Nested commits merge the
 // journal upward without publishing provisional validation or notifications.
 priv struct Savepoint {
+    patterns: PatternStats
     before: Map<str, Cell>
     visibility_before: Map<str, Visibility>
     dirty_before: Set<str>
@@ -27,7 +28,7 @@ priv fn empty_delta() -> Delta {
 }
 
 pub fn Session.begin(mut s: Session) {
-    s.frames.push(Savepoint { before: Map.new(), visibility_before: Map.new(), dirty_before: s.dirty.clone(), conditional_before: s.conditional.clone() })
+    s.frames.push(Savepoint { patterns: s.patterns.stats, before: Map.new(), visibility_before: Map.new(), dirty_before: s.dirty.clone(), conditional_before: s.conditional.clone() })
 }
 
 priv fn no_transaction() -> SessionIssue {
@@ -112,6 +113,7 @@ pub fn Session.rollback(mut s: Session) fails { SessionIssue } {
     for i in 0..frame.before.len() {
         s.cells.insert(frame.before.keys_view()[i].clone(), frame.before.values_view()[i].clone())
     }
+    restore_patterns(mut s.patterns, frame.patterns)
     restore_visibility(mut s.visibility, frame.visibility_before)
     s.dirty = move frame.dirty_before
     s.conditional = move frame.conditional_before
@@ -181,6 +183,7 @@ pub fn Session.commit(mut s: Session) -> Delta fails { SessionIssue } {
 
 priv fn finish_commit(mut s: Session, changes: Delta) {
     let _ = s.frames.try_pop()
+    reserve_pattern_slot(mut s.patterns)
     for path in changes.added_containers { let _ = s.layout.present.insert(path.clone()) }
     invalidate_validation(mut s, changes.after.keys_view())
     invalidate_validation(mut s, changes.visibility_after.keys_view())

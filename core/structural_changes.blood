@@ -180,6 +180,7 @@ priv fn publish_candidate(mut live: LiveSession, move candidate: Session, previe
     let reply = render_changes(candidate, changes, move status)?
     if publish {
         candidate.deletions.clear()
+        reserve_pattern_slot(mut candidate.patterns)
         let previous = current_draft(live.engine)
         transfer_validation(live.engine, mut candidate, false)
         live.engine = move candidate

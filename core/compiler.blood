@@ -107,7 +107,7 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
     let decimal = field_decimal(s.layout, field)
     if field.rule is .Some(source) {
         let expr = declared_rule(path, source)?
-        inspect_calls(mut s.host, expr)
+        inspect_calls(mut s.host, expr, path)?
         if field.precision is NumericMode.Infer && calls_decimal(expr) { decimal = true }
         dependencies = bind_rule(path, mut expr, names, s.layout)?
         if field.precision is NumericMode.Infer { values.insert(path.clone(), dependencies.clone()) }
@@ -116,7 +116,7 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
     if field.visibility is .Some(visibility) {
         // The graph also orders visibility. Precision follows only value edges.
         let expr = declared_rule(path, visibility.source)?
-        inspect_calls(mut s.host, expr)
+        inspect_calls(mut s.host, expr, path)?
         let inputs = bind_rule(path, mut expr, names, s.layout)?
         for name in inputs { dependencies.push(name.clone()) }
         if !symbolic {
@@ -208,5 +208,6 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
     }
     recompute(mut s, plan, false)?
     reset_hidden(mut s)?
+    reserve_pattern_slot(mut s.patterns)
     s
 }

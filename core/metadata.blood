@@ -37,29 +37,29 @@ priv fn clear_metadata(mut field: Declaration, key: str, path: str) fails { Sess
     }
 }
 
-priv fn checked_patch_rule(source: str, path: str) fails { SessionIssue } {
+priv fn checked_patch_rule(source: str, path: str, host: HostFunctions) fails { SessionIssue } {
     let expr = try { declared_rule(path, source)? } catch { SessionIssue { .. } => fail invalid_field(path) }
-    check_patterns(expr, path)?
+    check_patterns(expr, path, host.definitions)?
 }
 
-priv fn set_metadata(mut field: Declaration, key: str, raw: std.json.Value, path: str) fails { SessionIssue } {
+priv fn set_metadata(mut field: Declaration, key: str, raw: std.json.Value, path: str, host: HostFunctions) fails { SessionIssue } {
     if !patchable(key) { fail bad_request(path) }
     match key {
         "value" => { field.initial = .Some(decode_input(raw, path)?) },
         "rule" => {
             let rule = field_text(raw, path)?
-            checked_patch_rule(rule, path)?
+            checked_patch_rule(rule, path, host)?
             field.rule = .Some(move rule)
         },
         "precision" => { field.precision = decode_numeric_mode(raw, path)? },
         "visibility" => {
             let rule = decode_visibility(raw, path)?
-            checked_patch_rule(rule.source, path)?
+            checked_patch_rule(rule.source, path, host)?
             field.visibility = .Some(move rule)
         },
         "validations" => {
             let checks = decode_checks(raw, path)?
-            for check in checks { checked_patch_rule(check.source, path)? }
+            for check in checks { checked_patch_rule(check.source, path, host)? }
             field.checks = move checks
             field.has_checks = true
         },
@@ -115,7 +115,7 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
         clear_metadata(mut field, name, path)?
     }
     for i in 0..updates.len() {
-        set_metadata(mut field, updates.keys_view()[i], updates.values_view()[i], path)?
+        set_metadata(mut field, updates.keys_view()[i], updates.values_view()[i], path, source.host)?
     }
     if (field.group || field.template.is_some()) && (field.rule.is_some() || field.initial.is_some()) { fail bad_request(path) }
     // An explicit rule patch requests evaluation, even if the text did

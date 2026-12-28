@@ -46,6 +46,7 @@ priv fn replacement_changed(before: Session, after: Session, path: str) -> bool 
 // user callbacks. This applies equally to immediate, staged and preview edits.
 priv fn compile_replacement(move draft: Draft, source: Session, staged: bool) -> Session fails { SessionIssue } {
     let s = compile_candidate(move draft.layout, source.today.clone(), .Some(move draft.inputs), source.host, true)?
+    s.patterns = source.patterns.clone()
     s.deletions = move draft.deletions
     s.dirty.clear()
     let changed = Vec.new<str>()

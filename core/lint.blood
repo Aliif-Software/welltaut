@@ -31,6 +31,7 @@ priv struct LintReport {
     standard: Set<str> = Set.new()
     impure: Set<str> = Set.new()
     custom: Set<str> = Set.new()
+    definitions: Map<str, HostArity> = Map.new()
     calls: Set<str> = Set.new()
 }
 
@@ -64,12 +65,16 @@ priv fn lint_expression(mut report: LintReport, layout: Layout, symbols: Symbols
             }
         }
     }
-    let deps = try { bind_expression(path, mut expr, symbols.names, layout, site.validation)? } catch {
-        SessionIssue { code, path: dep, message, .. } => {
+    let deps = try {
+        check_patterns(expr, path, report.definitions)?
+        bind_expression(path, mut expr, symbols.names, layout, site.validation)?
+    } catch {
+        SessionIssue { code, path: dep, message, reason, .. } => {
             if code == "COMPILE_UNDEFINED_IDENTIFIER" {
                 lint_error(mut report, path, "UNDEFINED_DEPENDENCY", "${site.label} at \"$path\" references undefined field \"$dep\"")
             } else if code == "COMPILE_INVALID_SYNTAX" {
-                lint_error(mut report, path, "PATTERN_INVALID", "Invalid pattern at \"$path\"")
+                let problem = if reason == "unsupported" || reason == "syntax" { "PATTERN_INVALID" } else { "PATTERN_LIMIT" }
+                lint_error(mut report, path, problem, message)
             } else { lint_error(mut report, path, "INVALID_FIELD_METADATA", message) }
             return
         },
@@ -125,7 +130,15 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
     let .Some(raw) = request.get_view("schema") else { fail invalid_field("") }
     if request.get_view("options") is .Some(options) { decode_options(mut layout, options)? }
     if request.get_view("custom") is .Some(names) {
-        for name in json_strings(names, "custom")? { let _ = report.custom.insert(name.clone()) }
+        for name in json_strings(names, "custom")? {
+            let _ = report.custom.insert(name.clone())
+            report.definitions.insert(name.clone(), HostArity { minimum: 0, maximum: 0 })
+        }
+    }
+    if request.get_view("matchers") is .Some(names) {
+        for name in json_strings(names, "matchers")? {
+            report.definitions.insert(name.clone(), HostArity { minimum: 2, maximum: 2, matcher: true })
+        }
     }
     if request.get_view("impure") is .Some(names) {
         for name in json_strings(names, "impure")? { let _ = report.impure.insert(name.clone()) }
@@ -148,7 +161,7 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
     // Still look for independent feedback when a rule references a missing
     // field. A staged compile builds bindings without executing any formula.
     layout.unresolved = true
-    try { let _ = compile_candidate(move layout, .None, .None, HostFunctions {}, true)? } catch {
+    try { let _ = compile_candidate(move layout, .None, .None, HostFunctions { definitions: report.definitions.clone() }, true)? } catch {
         SessionIssue { code, path, .. } => {
             if code == "COMPILE_CYCLE_DETECTED" { lint_error(mut report, path, "CYCLE_DETECTED", "Dependency cycle detected") }
         },

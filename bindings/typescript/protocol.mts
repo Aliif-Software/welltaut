@@ -217,7 +217,7 @@ export interface FunctionCommand {
     command: Command;
     revision?: number;
     today?: string | null;
-    functions: Record<string, FunctionArity & { lazy?: boolean }>;
+    functions: Record<string, FunctionArity & { lazy?: boolean; builtin?: 'MATCH' }>;
     answers: Record<string, FunctionAnswer[]>;
   };
 }
@@ -271,7 +271,13 @@ type ImportRequest = {
   options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean };
 };
 type RestoreRequest = ImportRequest & { schema?: Schema; sourceRows?: Record<string, Row[]> };
-type LintRequest = { schema: Schema; options?: Calculation['options']; custom?: string[]; impure?: string[] };
+type LintRequest = {
+  schema: Schema;
+  options?: Calculation['options'];
+  custom?: string[];
+  matchers?: string[];
+  impure?: string[];
+};
 type VisibilityReply = {
   ok: true;
   visibility: Record<string, boolean>;
@@ -280,6 +286,13 @@ type VisibilityReply = {
 
 // Queries are available against both the committed session and a savepoint.
 type Queries = {
+  patternStats: Method<
+    null,
+    {
+      ok: true;
+      stats: { entries: number; failures: number; bytes: number; hits: number; misses: number; evictions: number };
+    }
+  >;
   read: Method<Selection, Fields>;
   schema: Method<Selection, { ok: true; schema: Schema; exact: string[] }>;
   rows: Method<string, Fields & { rows: { numeric: Row[]; presentation: Row[] } }>;
@@ -301,6 +314,7 @@ type Queries = {
 type Operations = Queries & {
   parse: Method<SyntaxRequest, ParseReply>;
   evaluate: Method<EvaluationRequest, { ok: true; result: EvaluationResult }>;
+  discover: Method<Calculation, { ok: true; functionNames: string[] }>;
   preflight: Method<Calculation, { ok: true; functionNames: string[] }>;
   lint: Method<LintRequest, { ok: true; lint: SchemaLintResult; functionNames: string[] }>;
   compile: Method<Calculation, Fields>;

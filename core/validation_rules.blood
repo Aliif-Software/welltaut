@@ -37,7 +37,7 @@ priv fn compile_checks(mut s: Session, path: str, field: Declaration, names: Set
             .Some(builtin) => checks.push(move builtin),
             .None => {
                 let expr = declared_rule(path, check.source)?
-                inspect_calls(mut s.host, expr)
+                inspect_calls(mut s.host, expr, path)?
                 let inputs = bind_expression(path, mut expr, names, s.layout, true)?
                 for name in inputs { dependencies.push(name.clone()) }
                 let explicit_decimal = field.precision is NumericMode.Infer && calls_decimal(expr)
