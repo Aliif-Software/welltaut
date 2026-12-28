@@ -136,7 +136,7 @@ priv fn position_binding(owner: str, scope: RowScope, name: str, fields: Set<str
         let alias = if level == 0 { name.clone() } else { name[..name.len() - 9].clone() }
         return .Some(Node.MissingPosition { alias: move alias })
     }
-    .Some(Node.RowIndex { value: rank, item_alias: false })
+    .Some(Node.Position { row: parent.clone(), value: rank })
 }
 
 priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout) -> Vec<str> fails { SessionIssue } {

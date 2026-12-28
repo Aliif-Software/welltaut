@@ -103,8 +103,7 @@ priv fn apply_move(mut rows: Rows, step: OrderStep, forward: bool) {
     let from = if forward { step.from } else { step.to }
     let to = if forward { step.to } else { step.from }
     rows.roots.with_value_mut(i) { mut group =>
-        remove_slot(mut group.order, step.slot, from)
-        insert_slot(mut group.order, step.slot, to)
+        relocate_slot(mut group.order, step.slot, from, to)
     }
 }
 

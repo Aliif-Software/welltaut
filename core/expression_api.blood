@@ -33,7 +33,7 @@ priv fn syntax_node(node: Node) -> std.json.Value {
             record.push("name", string_value(name))
             "Identifier"
         },
-        Node.RowIndex { value, .. } => {
+        Node.RowIndex { value, .. } | Node.Position { value, .. } => {
             record.push("raw", string_value("$value"))
             "Number"
         },

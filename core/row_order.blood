@@ -11,6 +11,8 @@ priv struct OrderNode {
     size: u64 = 0
     height: u64 = 0
     maximum: u64 = 0
+    tracked: bool = false
+    has_tracked: bool = false
 }
 
 priv struct RowOrder {
@@ -37,6 +39,7 @@ priv fn join_order(mut order: RowOrder, id: u64, left: u64, right: u64) -> u64 {
     node.left = left
     node.right = right
     node.size = 1 + a.size + b.size
+    node.has_tracked = node.tracked || a.has_tracked || b.has_tracked
     node.height = 1 + (if a.height > b.height { a.height } else { b.height })
     node.maximum = if a.maximum > b.maximum { a.maximum } else { b.maximum }
     if id > node.maximum { node.maximum = id }
@@ -109,6 +112,13 @@ priv fn insert_slot(mut order: RowOrder, slot: u64, rank: u64) {
     let root = order.root
     order.root = insert_rank(mut order, root, slot + 1, rank)
     link_parent(mut order, order.root, 0)
+}
+
+priv fn relocate_slot(mut order: RowOrder, slot: u64, from: u64, to: u64) {
+    // Keep the node and its position subscriptions while detached.
+    let root = order.root
+    order.root = detach_rank(mut order, root, from)
+    insert_slot(mut order, slot, to)
 }
 
 priv fn remove_slot(mut order: RowOrder, slot: u64, rank: u64) {

@@ -10,6 +10,7 @@ priv fn record(node: Node) -> str {
         Node.Bound { path, .. } => "bound:$path",
         Node.MissingPosition { alias } => "unresolved:${alias}",
         Node.RowIndex { value, .. } => "row:$value",
+        Node.Position { row, value } => "position:$row:$value",
         Node.Identifier { name } => "id:$name",
         Node.Unary { op, .. } => "unary:$op",
         Node.Binary { op, .. } => "binary:$op",

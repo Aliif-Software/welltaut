@@ -72,6 +72,7 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
         Node.MissingPosition { alias } => fail EvalIssue {
             code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"${alias}\" is not defined", dependency: alias.clone()
         },
+        Node.Position { value, .. } => numeric(value.to_f64())?,
         Node.RowIndex { value, item_alias } => {
             if item_alias && !binding.is_empty() { fail null_access("index", binding[0]) }
             numeric(value.to_f64())?

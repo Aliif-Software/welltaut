@@ -115,6 +115,24 @@ describe.each([256, 1024, 4096])('sparse order at %i rows', (n) => {
     }
   }, 30000);
 
+  it('exports exactly the retained rows for front removal with history attached', () => {
+    const engine = sparse(n, false);
+    const history = new EngineHistory(engine, { maxDepth: 8 });
+    history.attach();
+    try {
+      const { counts } = observeTraffic(engine, () => {
+        for (let i = 0; i < n; i++) engine.removeItemByKey('items', String(i));
+      });
+      expect(counts.exports).toBe(n);
+      expect(counts.rowsOut).toBe((n * (n - 1)) / 2);
+      expect(counts.rows).toBe(0);
+      expect(history.depth().undo).toBe(8);
+    } finally {
+      history.detach();
+      engine.destroy();
+    }
+  }, 60000);
+
   it('restores a mixed edit as a single structural checkpoint', () => {
     const engine = sparse(n, false);
     const initial = engine.exportState();

@@ -173,6 +173,7 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
         compile_field(mut s, fields.keys_view()[i], fields.values_view()[i], symbols.names, false, mut values)?
     }
     s.layout.fields = move fields
+    if s.layout.positions { index_positions(mut s) }
     if !symbols.templates.is_empty() {
         for i in 0..symbols.templates.len() {
             compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true, mut values)?

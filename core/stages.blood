@@ -72,6 +72,16 @@ priv fn stage_mutation(mut s: Session, operation: Mutation) fails { SessionIssue
         include_parents(mut s.layout.present, edit.path)
         return
     }
+    if operation is Mutation.Move { path, key, position } {
+        require_collection(s.layout, path)?
+        let step = plan_move(s.layout.rows, path, key, position)?
+        if step.from == step.to { return }
+        apply_move(mut s.layout.rows, step, true)
+        let effects = update_positions(mut s, [move step])
+        let shifted = declaration_order(s.layout, effects.calculations)
+        schedule_positions(mut s, shifted)?
+        return
+    }
     if s.trace.enabled { trace_removal(mut s.trace, s.layout.rows, operation) }
     let draft = current_draft(s)
     apply_mutation(mut draft, operation, s)?

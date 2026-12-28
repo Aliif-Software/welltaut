@@ -64,9 +64,16 @@ priv fn only_moves(v: std.json.Value) -> bool {
     items.len() > 0
 }
 
+priv fn revert_moves(mut engine: Session, steps: [OrderStep]) fails { SessionIssue } {
+    replay_moves(mut engine.layout.rows, steps, false)
+    let _ = update_positions(mut engine, steps)
+    engine.rollback()?
+}
+
 priv fn move_commands(mut live: LiveSession, v: std.json.Value, preview: bool) -> str fails { SessionIssue } {
     let .List { items } = v else { fail bad_request("batch") }
     let log = OrderJournal {}
+    live.engine.begin()
     try {
         for i in 0..items.len() {
             let Mutation.Move { path, key, position } = decode_mutation(items.get(i))? else { fail bad_request("move") }
@@ -80,13 +87,25 @@ priv fn move_commands(mut live: LiveSession, v: std.json.Value, preview: bool) -
         let paths = changed_orders(live.engine.layout.rows, log)
         let commit = !preview && !paths.is_empty()
         let status = if commit { live_metadata(live.revision + 1, live.past.len() + 1, 0) } else { live_status(live) }
-        let reply = render_changes(live.engine, StructuralChanges { order: paths.clone() }, move status)?
-        if preview { replay_moves(mut live.engine.layout.rows, log.steps, false) }
-        if commit { record_history(mut live, HistoryEntry.Moves { steps: move log.steps, paths: move paths }) }
+        let effects = update_positions(mut live.engine, log.steps)
+        let shifted = declaration_order(live.engine.layout, effects.calculations)
+        schedule_positions(mut live.engine, shifted)?
+        let change = delta(mut live.engine)?
+        let predicates = declaration_order(live.engine.layout, effects.predicates)
+        let changes = StructuralChanges { order: paths.clone(), predicates: predicates.clone() }
+        let reply = render_edit(live.engine, change, true, move changes, move status)?
+        if commit {
+            finish_commit(mut live.engine, change)
+            record_history(mut live, HistoryEntry.Moves {
+                steps: move log.steps, paths: move paths, predicates: move predicates, change: move change
+            })
+        } else {
+            revert_moves(mut live.engine, log.steps)?
+        }
         reply
     } catch {
         error => {
-            replay_moves(mut live.engine.layout.rows, log.steps, false)
+            revert_moves(mut live.engine, log.steps)?
             fail error
         },
     }

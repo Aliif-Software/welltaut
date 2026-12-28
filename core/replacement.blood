@@ -2,9 +2,15 @@ namespace welltaut
 
 // Positions are bound into the expression as row constants. A presentation
 // move can change these without adding or removing a single dependency.
+// Compare ranks already bound in the old expression. Materializing a missing
+// ancestor is not a move. An explicit rule patch schedules its own recheck.
 priv fn same_indices(left: Expression, right: Expression) -> bool {
     if left.nodes.len() != right.nodes.len() { return false }
     for i in 0..left.nodes.len() {
+        if left.nodes[i] is Node.Position { value, row } {
+            let Node.Position { value: next, row: owner } = right.nodes[i] else { return false }
+            if value != next || row != owner { return false }
+        }
         if left.nodes[i] is Node.RowIndex { value, .. } {
             let Node.RowIndex { value: next, .. } = right.nodes[i] else { return false }
             if value != next { return false }
@@ -81,13 +87,7 @@ priv fn compile_replacement(move draft: Draft, source: Session, staged: bool) ->
     }
     // Keep the whole affected region schedulable for targeted reads. A
     // conditional node becomes active only if its parent changes at flush.
-    if !shifted.is_empty() {
-        for path in shifted { let _ = s.dirty.insert(path.clone()) }
-        let .Some(affected) = s.graph.plan(shifted) else { fail cycle_issue() }
-        for path in affected {
-            if s.dirty.insert(path.clone()) { let _ = s.conditional.insert(path.clone()) }
-        }
-    }
+    schedule_positions(mut s, shifted)?
     if !staged {
         s.frames.clear()
         flush_dirty(mut s)?

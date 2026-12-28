@@ -5,7 +5,7 @@ namespace welltaut
 priv enum HistoryEntry {
     Values { change: Delta }
     Membership { entry: RowMembership }
-    Moves { steps: Vec<OrderStep>, paths: Vec<str> }
+    Moves { steps: Vec<OrderStep>, paths: Vec<str>, predicates: Vec<str>, change: Delta }
     Structure { restore: Draft }
 }
 
@@ -38,6 +38,12 @@ priv fn install_delta(mut engine: Session, change: Delta, forward: bool) {
     }
 }
 
+priv fn restore_delta(mut engine: Session, change: Delta, redo: bool) {
+    install_delta(mut engine, change, redo)
+    invalidate_validation(mut engine, change.after.keys_view())
+    invalidate_validation(mut engine, change.visibility_after.keys_view())
+}
+
 // Validate the replacement and its response before consuming a history entry.
 priv fn replay(mut engine: Session, mut source: Vec<HistoryEntry>, mut destination: Vec<HistoryEntry>, redo: bool, move status: str) -> str fails { SessionIssue } {
     let entry = source[source.len() - 1]
@@ -47,9 +53,12 @@ priv fn replay(mut engine: Session, mut source: Vec<HistoryEntry>, mut destinati
         if source.try_pop() is .Some(previous) { destination.push(move previous) }
         return reply
     }
-    if entry is HistoryEntry.Moves { steps, paths } {
-        let reply = render_changes(engine, StructuralChanges { order: paths.clone() }, move status)?
+    if entry is HistoryEntry.Moves { steps, paths, predicates, change } {
+        let changes = StructuralChanges { order: paths.clone(), predicates: predicates.clone() }
+        let reply = render_edit(engine, change, redo, move changes, move status)?
         replay_moves(mut engine.layout.rows, steps, redo)
+        let _ = update_positions(mut engine, steps)
+        restore_delta(mut engine, change, redo)
         if source.try_pop() is .Some(previous) { destination.push(move previous) }
         return reply
     }
@@ -69,9 +78,7 @@ priv fn replay(mut engine: Session, mut source: Vec<HistoryEntry>, mut destinati
     }
     let HistoryEntry.Values { change } = entry else { fail bad_request("history") }
     let reply = render_delta(engine, change, redo, move status)?
-    install_delta(mut engine, change, redo)
-    invalidate_validation(mut engine, change.after.keys_view())
-    invalidate_validation(mut engine, change.visibility_after.keys_view())
+    restore_delta(mut engine, change, redo)
     if source.try_pop() is .Some(previous) { destination.push(move previous) }
     reply
 }

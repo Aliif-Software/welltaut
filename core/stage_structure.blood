@@ -72,8 +72,45 @@ priv fn references_local_rows(s: Session) -> bool {
     true
 }
 
-priv fn can_defer_patch(layout: Layout, path: str) -> bool {
-    if layout.positions && (path == "$$position" || path.ends_with(".position")) { return false }
+// Literal expressions and row rank reads introduce no value edges. Keep
+// declarations with other inputs on the immediate cycle-checking path.
+priv fn local_rank_rule(source: str) -> bool {
+    let expr = try { parse_expression(source)? } catch { ParseIssue { .. } => return false }
+    if !expr.called_functions().is_empty() { return false }
+    for name in expr.dependencies() { if name != "$$position" { return false } }
+    true
+}
+
+priv fn local_rank_patch(path: str, key: str, value: std.json.Value) -> bool {
+    try {
+        match key {
+            "rule" => local_rank_rule(field_text(value, path)?),
+            "visibility" => local_rank_rule(decode_visibility(value, path)?.source),
+            "validations" => {
+                for check in decode_checks(value, path)? {
+                    if !local_rank_rule(check.source) { return false }
+                }
+                true
+            },
+            _ => false,
+        }
+    } catch { SessionIssue { .. } => false }
+}
+
+priv fn can_defer_patch(layout: Layout, path: str, updates: Map<str, std.json.Value>) -> bool {
+    if layout.positions && path == "$$position" { return false }
+    if layout.positions && path.ends_with(".position") {
+        let owner = path[..path.len()-9]
+        // A literal position declaration may shadow a descendant's parent
+        // binding, including a not-yet-materialized template.
+        if !layout.templates.is_empty() || layout.rows.descendants.members.contains(owner) { return false }
+    }
+    for i in 0..updates.len() {
+        let key = updates.keys_view()[i]
+        if key == "value" || key == "precision" { continue }
+        if !layout.positions || !path.contains("[") || !layout.fields.contains(path) { return false }
+        if !local_rank_patch(path, key, updates.values_view()[i]) { return false }
+    }
     if !patch_is_local(layout, path) { return false }
     if layout.fields.get_view(path) is .Some(field) {
         return field.rule.is_none() && field.template.is_none() && !field.group
@@ -88,9 +125,8 @@ priv fn may_group_mutation(mut stage: Stage, operation: Mutation) -> bool {
     }
     if operation is Mutation.Patch { path, updates, unset } {
         if !unset.is_empty() { return false }
-        for key in updates.keys_view() { if key != "value" && key != "precision" { return false } }
-        if stage.pending_rows is .Some(draft) { return can_defer_patch(draft.layout, path) }
-        return can_defer_patch(stage.state.layout, path)
+        if stage.pending_rows is .Some(draft) { return can_defer_patch(draft.layout, path, updates) }
+        return can_defer_patch(stage.state.layout, path, updates)
     }
     if !(operation is Mutation.Remove { .. }) && !(operation is Mutation.RemoveKey { .. }) { return false }
     if stage.local_reads is .Some(local) { return local }

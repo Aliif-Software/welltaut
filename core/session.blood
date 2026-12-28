@@ -19,6 +19,7 @@ pub struct Session {
     priv graph: Graph
     priv visibility: VisibilityState
     priv validation: ValidationState
+    priv rank_readers: Map<str, RankReaders> = Map.new()
     priv rules: Map<str, Expression>
     priv cells: Map<str, Cell>
 }

@@ -72,6 +72,11 @@ priv fn set_metadata(mut field: Declaration, key: str, raw: std.json.Value, path
 priv fn patch_is_local(layout: Layout, path: str) -> bool {
     let scope = row_scope(path)
     if scope.starts.is_empty() { return true }
+    if scope.starts.len() == 1 {
+        // A flat, implicit row has no item schema to materialize.
+        let root = path[..scope.starts[0]]
+        if !layout.fields.contains(root) && row_position(layout.rows, root, scope.indices[0]).is_some() { return true }
+    }
     for level in 0..scope.starts.len() {
         let root = path[..scope.starts[level]]
         // An explicit leaf can reserve a slot before its collection is

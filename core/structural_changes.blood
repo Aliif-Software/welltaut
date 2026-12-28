@@ -135,7 +135,11 @@ priv fn changed_structure(changes: StructuralChanges) -> bool {
 }
 
 priv fn render_delta(s: Session, change: Delta, forward: bool, move status: str) -> str fails { SessionIssue } {
-    let changes = StructuralChanges { presence: change.added_containers.clone() }
+    render_edit(s, change, forward, StructuralChanges {}, move status)?
+}
+
+priv fn render_edit(s: Session, change: Delta, forward: bool, move changes: StructuralChanges, move status: str) -> str fails { SessionIssue } {
+    changes.presence = change.added_containers.clone()
     if forward {
         visibility_changes(s, change.visibility_before, change.visibility_after, mut changes)
         return render_updates(s, change.after, change.after.keys_view(), changes, move status)?
@@ -225,7 +229,7 @@ priv fn publish_candidate(mut live: LiveSession, move candidate: Session, previe
 
 priv fn apply_commands(mut live: LiveSession, v: std.json.Value, mode: EditMode) -> str fails { SessionIssue } {
     let .List { items } = v else { fail bad_request("batch") }
-    if !(mode is EditMode.Project) && !live.engine.layout.positions && only_moves(v) {
+    if !(mode is EditMode.Project) && only_moves(v) {
         return move_commands(mut live, v, mode is EditMode.Preview)?
     }
     let edits = Vec.new<Edit>()

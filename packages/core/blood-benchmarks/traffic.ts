@@ -7,7 +7,19 @@ import type { Session } from '../../../bindings/typescript/calculate.mts';
 export function observeTraffic<T>(engine: object, run: () => T) {
   const session = Reflect.get(engine, 'session') as Session;
   const execute = session.execute;
-  const counts = { calls: 0, requestBytes: 0, replyBytes: 0, projects: 0, snapshots: 0, siblingReads: 0 };
+  const counts = {
+    calls: 0,
+    requestBytes: 0,
+    replyBytes: 0,
+    projects: 0,
+    snapshots: 0,
+    siblingReads: 0,
+    values: 0,
+    invalidations: 0,
+    rows: 0,
+    exports: 0,
+    rowsOut: 0,
+  };
   const own = Object.hasOwn(session, 'execute');
   session.execute = function (command) {
     const reply = execute.call(session, command);
@@ -15,6 +27,14 @@ export function observeTraffic<T>(engine: object, run: () => T) {
     const request = JSON.stringify(operation);
     const response = JSON.stringify(reply);
     counts.calls++;
+    if ('export' in operation && reply.ok && 'state' in reply) {
+      counts.exports++;
+      for (const group of Object.values(reply.state.rowKeys ?? {})) counts.rowsOut += group.length;
+    }
+    if (reply.ok && 'values' in reply) counts.values += Object.keys(reply.values).length;
+    if (reply.ok && 'validationChangedPaths' in reply)
+      counts.invalidations += reply.validationChangedPaths?.length ?? 0;
+    if (reply.ok && 'rows' in reply) counts.rows += reply.rows.presentation.length;
     counts.requestBytes += Buffer.byteLength(request);
     counts.replyBytes += Buffer.byteLength(response);
     if ('project' in operation) counts.projects++;
