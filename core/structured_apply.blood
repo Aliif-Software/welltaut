@@ -7,8 +7,10 @@ priv fn retire_regions(mut draft: Draft, plan: RecordPlan) {
     let fields = std.mem.replace(mut draft.layout.fields, Map.new())
     for i in 0..fields.len() {
         let path = fields.keys_view()[i]
-        if in_replacement(plan, path) { let _ = draft.inputs.remove(path) }
-        else { draft.layout.fields.insert(path.clone(), fields.values_view()[i].clone()) }
+        if in_replacement(plan, path) {
+            let _ = draft.inputs.remove(path)
+            let _ = draft.retired_fields.insert(path.clone())
+        } else { draft.layout.fields.insert(path.clone(), fields.values_view()[i].clone()) }
     }
     for path in draft.layout.present.items_view().to_vec() {
         if in_replacement(plan, path) { let _ = draft.layout.present.remove(path) }

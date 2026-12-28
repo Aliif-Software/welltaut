@@ -28,7 +28,7 @@ node_modules/.bin/vitest run --configLoader native --config ../../conformance/cl
     tests/indexed-precision.spec.ts tests/decimal-precision-collections.spec.ts blood-tests/precision.spec.ts \
     tests/compiled-dependencies.spec.ts blood-tests/compiled-dependencies.spec.ts \
     tests/validation-preview-isolation.spec.ts blood-tests/preview-isolation.spec.ts \
-    tests/shared-array-work.spec.ts blood-tests/arrays.spec.ts \
+    tests/shared-array-work.spec.ts blood-tests/arrays.spec.ts blood-tests/row-replacement.spec.ts \
     tests/memory-leak.spec.ts blood-tests/lifetime.spec.ts \
     tests/pattern-cache.spec.ts tests/match-patterns.spec.ts blood-tests/pattern-cache.spec.ts \
     -t "^(?!.*($filter))"

@@ -167,3 +167,24 @@ test "rank subscribers skip untouched subtrees and restore induced resets on und
     assert live.engine.read("rows[2].note")? is Value.Null
     assert as_number(live.engine.read("twice")?)? == 4.0
 }
+
+test "noncontiguous draft removals preserve field and root order across slot reuse" {
+    let live = new_live_session()
+    let child = "{\"collection\":{\"itemSchema\":{\"n\":{\"value\":1}}}}"
+    let parent = "{\"tag\":{},\"items\":$child}"
+    let schema = "{\"orders\":{\"collection\":{\"itemSchema\":$parent}},\"extra\":$child}"
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":$schema}}")?
+    let draft = current_draft(live.engine)
+    for i in 0..5 { let _ = append_row(mut draft, "orders", true, Map.new())? }
+    for i in 0..5 { let _ = append_row(mut draft, "orders[$i].items", true, Map.new())? }
+    remove_item(mut draft, "orders", 1)?
+    remove_item(mut draft, "orders", 0)?
+    remove_item(mut draft, "orders", 4)?
+    assert !draft.removals.fields.is_empty() && !draft.removals.roots.is_empty()
+    assert append_row(mut draft, "orders", true, Map.new())? == 4
+    assert draft.removals.fields.is_empty() && draft.removals.roots.is_empty()
+    let fields = std.text.join(draft.layout.fields.keys(), ",")
+    assert fields == "orders,extra,orders[2].tag,orders[2].items,orders[3].tag,orders[3].items,orders[2].items[0].n,orders[3].items[0].n,orders[4].tag,orders[4].items"
+    assert std.text.join(draft.layout.rows.roots.keys(), ",") == "orders,extra,orders[2].items,orders[3].items,orders[4].items"
+    assert draft.layout.rows.count == 5
+}

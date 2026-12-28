@@ -115,6 +115,13 @@ priv fn move_row(mut rows: Rows, path: str, key: str, to: u64) -> bool fails { S
 }
 
 priv fn remove_row(mut rows: Rows, path: str, index: u64) -> bool {
+    let order = Vec.new<str>()
+    let removed = detach_row(mut rows, path, index, mut order)
+    restore_entries(mut rows.roots, mut order)
+    removed
+}
+
+priv fn detach_row(mut rows: Rows, path: str, index: u64, mut order: Vec<str>) -> bool {
     let .Some(position) = row_position(rows, path, index) else { return false }
     let .Some(i) = rows.roots.index_of_opt(path) else { return false }
     rows.roots.with_value_mut(i) { mut group =>
@@ -125,7 +132,7 @@ priv fn remove_row(mut rows: Rows, path: str, index: u64) -> bool {
     rows.count -= 1
     if rows.descendants.members.remove("${path}[${index}]") is .Some(nested) {
         for root in nested.items_view() {
-            if rows.roots.shift_remove(root) is .Some(subtree) {
+            if detach_entry(mut rows.roots, mut order, root) is .Some(subtree) {
                 rows.count -= subtree.keys.len()
                 for child in subtree.keys.keys_view() {
                     let _ = rows.descendants.members.remove("${root}[${child}]")

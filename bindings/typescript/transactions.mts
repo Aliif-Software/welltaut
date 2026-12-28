@@ -352,7 +352,13 @@ export class Transactions {
     if (paths.length) {
       const schema = request(this.#owner.session, { schema: paths }).schema;
       const fields = request(this.#owner.session, { read: paths });
-      for (const path of paths) if (!schema[path]?.rule) before.set(path, fieldNode(fields, path));
+      for (const path of paths) {
+        if (schema[path]?.rule) continue;
+        const original = fieldNode(fields, path);
+        // DELETE is observable, but replaying it on an already absent field
+        // would clear an unrelated draft written after the move.
+        if (original !== undefined || Object.hasOwn(delta.values, path)) before.set(path, original);
+      }
     }
     frame.moveDelta = { moves: frame.moves, before };
   }

@@ -35,3 +35,22 @@ test "a bad literal pattern on a dead branch is a compilation error" {
     }
     assert failed
 }
+
+test "retiring nested templates keeps concrete readers in declaration order" {
+    let live = new_live_session()
+    let item = "{\"quantity\":{},\"cost\":{\"rule\":\"quantity * rate\"}}"
+    let parent = "{\"items\":{\"collection\":{\"itemSchema\":$item}}}"
+    let schema = "{\"rate\":{\"value\":3},\"base\":{\"rule\":\"rate + 1\"},\"orders\":{\"collection\":{\"itemSchema\":$parent}},\"sum\":{\"rule\":\"SUM(orders[*].items[*].cost)\"}}"
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":$schema}}")?
+    let values = "{\"rate\":3,\"orders[0].items[0].quantity\":2,\"orders[1].items[0].quantity\":5}"
+    let _ = execute_command(mut live, "{\"import\":{\"state\":{\"version\":1,\"values\":$values,\"errors\":{}}}}")?
+    let readers = live.engine.graph.consumers("rate")
+    assert readers.len() == 3
+    assert readers[0] == "base"
+    assert readers[1] == "orders[0].items[0].cost"
+    assert readers[2] == "orders[1].items[0].cost"
+    assert !live.engine.graph.has_path("orders[0].items[*].cost")
+    assert !live.engine.graph.has_path("orders[*].items[*].cost")
+    let _ = execute_command(mut live, "{\"batch\":[{\"path\":\"rate\",\"value\":4}]}")?
+    assert as_number(live.engine.read("sum")?)? == 28.0
+}

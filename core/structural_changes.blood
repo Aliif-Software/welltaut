@@ -65,12 +65,22 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
             }
         }
     }
+    // An explicit removal ends the lifetime of each declaration. A new
+    // owner of the same slot publishes every value, even an equal one.
+    // Loading a snapshot with different row keys is a separate operation.
+    for path in after.retired_fields.items_view() {
+        if after.cells.get_view(path) is .Some(cell) {
+            if !(cell is Cell.Missing) { continue }
+        }
+        changes.deleted.push(path.clone())
+    }
     for path in before.layout.fields.keys_view() {
         let .Some(next) = after.cells.get_view(path) else {
             changes.removed_fields.push(path.clone())
-            changes.deleted.push(path.clone())
+            if !after.retired_fields.contains(path) { changes.deleted.push(path.clone()) }
             continue
         }
+        if after.retired_fields.contains(path) { continue }
         let .Some(previous) = before.cells.get_view(path) else { continue }
         if next is Cell.Missing && (!(previous is Cell.Missing) || after.deletions.contains(path)) { changes.deleted.push(path.clone()) }
     }
@@ -81,7 +91,16 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
             if !before.layout.fields.contains(path) { changes.declarations_added = true }
         }
         let .Some(next) = after.cells.get_view(path) else { continue }
-        if next is Cell.Missing { continue }
+        if next is Cell.Missing {
+            if !before.cells.contains(path) && !after.retired_fields.contains(path) && after.deletions.contains(path) {
+                changes.deleted.push(path.clone())
+            }
+            continue
+        }
+        if after.retired_fields.contains(path) {
+            changes.fields.push(path.clone())
+            continue
+        }
         if before.cells.get_view(path) is .Some(previous) {
             if !after.rules.contains(path) && (same_input_text(previous, next) || same_input_text(next, previous)) { continue }
             if same_cell(previous, next) {
@@ -218,6 +237,7 @@ priv fn publish_candidate(mut live: LiveSession, move candidate: Session, previe
     let reply = render_changes(candidate, changes, move status)?
     if publish {
         candidate.deletions.clear()
+        candidate.retired_fields.clear()
         reserve_pattern_slot(mut candidate.patterns)
         // A host may provide checkpoints of its own. Avoid copying a second
         // complete declaration table for every structural edit in that case.

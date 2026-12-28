@@ -7,8 +7,10 @@ priv struct Draft {
     inputs: Map<str, Value>
     recheck: Set<str> = Set.new()
     deletions: Set<str> = Set.new()
+    retired_fields: Set<str> = Set.new()
     contents: RowContents = RowContents {}
     contents_indexed: bool = false
+    removals: RemovalOrder = RemovalOrder {}
 }
 
 priv fn current_draft(s: Session) -> Draft {
@@ -19,7 +21,10 @@ priv fn current_draft(s: Session) -> Draft {
             if cell is Cell.Ready { value } { inputs.insert(path.clone(), value.clone()) }
         }
     }
-    Draft { layout: s.layout.clone(), inputs: move inputs, deletions: s.deletions.clone() }
+    Draft {
+        layout: s.layout.clone(), inputs: move inputs, deletions: s.deletions.clone()
+        retired_fields: s.retired_fields.clone()
+    }
 }
 
 priv fn collection_template(layout: Layout, path: str) -> u64 fails { SessionIssue } {
@@ -104,6 +109,7 @@ priv fn materialize_fields(mut draft: Draft, path: str, slot: u64, template: u64
 }
 
 priv fn append_row(mut draft: Draft, path: str, defaults: bool, overrides: Map<str, Value>) -> u64 fails { SessionIssue } {
+    restore_declaration_order(mut draft)
     let template = collection_template(draft.layout, path)?
     let i = ensure_collection(mut draft.layout.rows, path)
     let slot = draft.layout.rows.roots.values_view()[i].next
@@ -133,9 +139,8 @@ priv fn apply_mutation(mut draft: Draft, command: Mutation, source: Session) fai
         Mutation.Delete { path } => {
             let .Some(field) = draft.layout.fields.get_view(path) else { fail bad_request(path) }
             ensure_writable(field, path)?
-            // A repeated delete is observable. A write followed by a delete
-            // of a previously absent field still cancels within one batch.
-            if !draft.inputs.contains(path) { let _ = draft.deletions.insert(path.clone()) }
+            // An explicit DELETE is observable even if the net value is absent.
+            let _ = draft.deletions.insert(path.clone())
             let _ = draft.inputs.remove(path)
         },
         Mutation.Reset { path, subtree, erase } => reset_fields(mut draft, path, subtree, erase)?,

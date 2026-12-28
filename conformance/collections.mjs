@@ -91,6 +91,15 @@ function operations() {
     { undo: null },
     { redo: null },
     { redo: null },
+    // Noncontiguous descendants and shared readers must retain their
+    // declaration order across a deletion run, slot reuse and replay.
+    batch(append('orders'), append('orders'), append('orders')),
+    batch(append('orders[3].lines'), append('orders[4].lines')),
+    { preview: [remove('orders', 1), remove('orders', 3), remove('orders', 5)] },
+    batch(remove('orders', 1), remove('orders', 3), write('total', 0)),
+    batch(remove('orders', 1), remove('orders', 3), remove('orders', 5), append('orders', { factor: 7 })),
+    { undo: null },
+    { redo: null },
   ];
   return mutations.flatMap((operation) => [
     operation,

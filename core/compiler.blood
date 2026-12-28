@@ -182,9 +182,13 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
         // The initial compile checks hypothetical rows. A live declaration
         // edit must check concrete edges as each row actually appears.
         if inputs.is_none() { check_template_cycles(s.layout, symbols, s.graph)? }
-        // Symbolic nodes validate dormant rules. They are never evaluated as
-        // concrete fields and cannot own live reverse edges.
-        for path in symbols.templates.keys_view() { s.graph.unregister(path) }
+        // Templates were registered last. Remove them in reverse order so
+        // ordered deletion never shifts the remaining declarations or readers.
+        let remaining = symbols.templates.len()
+        while remaining > 0 {
+            remaining -= 1
+            s.graph.unregister(symbols.templates.keys_view()[remaining])
+        }
     }
     let columns = collect_columns(s.layout.fields)
     bind_columns(mut s, columns)

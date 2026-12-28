@@ -1,6 +1,7 @@
 namespace welltaut
 
 priv fn reset_fields(mut draft: Draft, path: str, subtree: bool, erase: bool) fails { SessionIssue } {
+    restore_declaration_order(mut draft)
     if !subtree {
         let .Some(field) = draft.layout.fields.get_view(path) else { fail bad_request(path) }
         ensure_writable(field, path)?
@@ -18,7 +19,7 @@ priv fn reset_fields(mut draft: Draft, path: str, subtree: bool, erase: bool) fa
                 continue
             }
         }
-        let _ = draft.inputs.remove(name)
+        if draft.inputs.remove(name).is_some() { let _ = draft.deletions.insert(name.clone()) }
     }
 }
 
@@ -129,6 +130,7 @@ priv fn input_from_cell(value: Value, path: str) -> Value fails { SessionIssue }
 }
 
 priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.Value>, unset: [str], source: Session) fails { SessionIssue } {
+    restore_declaration_order(mut draft)
     materialize_patch(mut draft, path)?
     let field = draft.layout.fields.lookup(path) ?? Declaration {}
     let calculated = field.rule.is_some()
