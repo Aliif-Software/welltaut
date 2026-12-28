@@ -12,6 +12,7 @@ pub fn Precision.new() -> Precision {
 priv fn uses_decimal(paths: [str], exact: Set<str>) -> bool {
     for path in paths {
         if exact.contains(path) { return true }
+        if path.contains("[") && exact.contains(wildcard_column(path)) { return true }
     }
     false
 }

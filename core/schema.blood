@@ -1,0 +1,110 @@
+namespace welltaut
+
+@derive(Copy)
+priv enum NumericMode { Infer, Standard, Decimal }
+
+priv struct VisibilityRule {
+    source: str
+    on_hide: str
+}
+
+priv struct CheckRule {
+    source: str
+    message: str
+    warning: bool
+}
+
+// Each collection points to one immutable item template. Concrete fields
+// reference the same template arena, including materialized child collections.
+priv struct Declaration {
+    initial: Option<Value> = .None
+    rule: Option<str> = .None
+    template: Option<u64> = .None
+    group: bool = false
+    precision: NumericMode = .Infer
+    numeric: bool = false
+    visibility: Option<VisibilityRule> = .None
+    checks: Vec<CheckRule> = []
+}
+
+priv struct Layout {
+    fields: Map<str, Declaration>
+    templates: Vec<Map<str, Declaration>>
+    rows: Rows
+    present: Set<str>
+    positions: bool = false
+    unresolved: bool = false
+    version: Option<str> = .None
+}
+
+priv fn empty_layout() -> Layout {
+    Layout { fields: Map.new(), templates: [], rows: new_rows(), present: Set.new() }
+}
+
+priv fn invalid_field(path: str) -> SessionIssue {
+    SessionIssue { code: "COMPILE_INVALID_METADATA", path: path.clone() }
+}
+
+priv fn input_mode(precision: Precision, path: str) -> NumericMode {
+    if precision.decimal.contains(path) { return .Decimal }
+    if precision.standard.contains(path) { return .Standard }
+    .Infer
+}
+
+priv fn scalar_layout(inputs: Map<str, Value>, rules: Map<str, str>, precision: Precision) -> Layout fails { SessionIssue } {
+    let layout = empty_layout()
+    for i in 0..inputs.len() {
+        let path = inputs.keys_view()[i].clone()
+        let declaration = Declaration { initial: .Some(inputs.values_view()[i].clone()), precision: input_mode(precision, path) }
+        layout.fields.insert(move path, move declaration)
+    }
+    for i in 0..rules.len() {
+        let path = rules.keys_view()[i].clone()
+        if inputs.contains(path) { fail invalid_field(path) }
+        let declaration = Declaration { rule: .Some(rules.values_view()[i].clone()), precision: input_mode(precision, path) }
+        layout.fields.insert(move path, move declaration)
+    }
+    for path in precision.decimal.items_view() {
+        if !layout.fields.contains(path) || precision.standard.contains(path) { fail invalid_field(path) }
+    }
+    for path in precision.standard.items_view() {
+        if !layout.fields.contains(path) { fail invalid_field(path) }
+    }
+    layout
+}
+
+priv fn include_parents(mut present: Set<str>, path: str) {
+    for i in 1..path.len() {
+        if path.byte(i) == '.' && path.byte(i - 1) != ']' { let _ = present.insert(path[..i].clone()) }
+    }
+}
+
+// A flattened declaration registers its nearest row owner. An explicitly
+// declared ancestor collection also owns slots named by deeper descendants.
+priv fn initialize_rows(mut layout: Layout) fails { SessionIssue } {
+    let slots = Map.new<str, Set<u64>>()
+    for i in 0..layout.fields.len() {
+        let path = layout.fields.keys_view()[i].clone()
+        let field = layout.fields.values_view()[i]
+        if parse_path(path, false).is_none() { fail invalid_field(path) }
+        if field.template.is_some() { let _ = ensure_collection(mut layout.rows, path) }
+        if field.initial.is_some() && field.rule.is_none() { include_parents(mut layout.present, path) }
+        if !path.contains("[") { continue }
+        let scope = row_scope(path)
+        for level in 0..scope.indices.len() {
+            let collection = path[..scope.starts[level]].clone()
+            let k = slots.ensure(collection.clone(), Set.new())
+            let slot = scope.indices[level]
+            slots.with_value_mut(k) { mut indices => let _ = indices.insert(slot) }
+            if level + 1 == scope.indices.len() { let _ = ensure_collection(mut layout.rows, collection) }
+        }
+    }
+    for path in layout.rows.roots.keys() {
+        let _ = layout.present.insert(path.clone())
+        include_parents(mut layout.present, path)
+        let .Some(indices) = slots.get_view(path) else { continue }
+        let ordered = indices.items_view().to_vec()
+        ordered.sort()
+        for index in ordered { allocate_row(mut layout.rows, path, index)? }
+    }
+}

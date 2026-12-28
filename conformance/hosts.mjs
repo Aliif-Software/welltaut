@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createRuntime } from '../bindings/typescript/calculate.mts';
+import { checkCollections } from './collections.mjs';
 import { checkHandles, checkLimits } from './lifetime.mjs';
 import { checkSessions } from './live.mjs';
 import { WtEngine, EngineHistory } from './reference.mjs';
 import { scenarios } from './scenarios.mjs';
+import { schemas } from './schemas.mjs';
 
 const [wasmFile, nativeFile, example] = process.argv.slice(2);
 const module = await WebAssembly.compile(await readFile(wasmFile));
@@ -25,6 +27,7 @@ const { calculate } = runtime;
 const invoice = JSON.parse(await readFile(new URL('../examples/blood/invoice.json', import.meta.url), 'utf8'));
 const requests = [
   invoice,
+  ...schemas,
   {
     today: '2024-02-29',
     inputs: {},
@@ -45,13 +48,15 @@ const requests = [
 ];
 function compile(request) {
   const engine = new WtEngine(request.today ? { clock: () => Date.parse(request.today + 'T00:00:00Z') } : {});
-  const schema = Object.fromEntries([
-    ...Object.entries(request.inputs ?? {}).map(([path, value]) => [path, { value }]),
-    ...Object.entries(request.rules).map(([path, rule]) => [path, { rule }]),
-  ]);
+  const schema =
+    request.schema ??
+    Object.fromEntries([
+      ...Object.entries(request.inputs ?? {}).map(([path, value]) => [path, { value }]),
+      ...Object.entries(request.rules).map(([path, rule]) => [path, { rule }]),
+    ]);
   try {
     for (const [path, precision] of Object.entries(request.precision ?? {})) schema[path].precision = precision;
-    engine.compile(schema);
+    engine.compile(schema, request.options);
     engine.batch((dispatch) => {
       for (const { path, value } of request.edits ?? []) dispatch({ type: 'SET_VALUE', path, payload: value });
     });
@@ -68,6 +73,7 @@ function snapshot(engine, paths) {
     decimals = [];
   for (const path of paths) {
     const cell = engine.getBlackboard().get(path);
+    if (!cell) continue;
     if (cell.kind === 'error') errors[path] = cell.error.code;
     else {
       values[path] = cell.value;
@@ -131,6 +137,7 @@ try {
   }
   assert.equal(results[0].values.total, '89.96');
   await checkSessions({ runtime, nativeFile, example, directory, compile, snapshot, EngineHistory, invoice });
+  await checkCollections({ runtime, example, nativeFile, directory, compile, snapshot });
   checkHandles(module);
   await checkLimits(runtime, example, nativeFile, directory);
   for (let i = 0; i < 200; i++) assert.deepEqual(calculate(invoice), results[0]);

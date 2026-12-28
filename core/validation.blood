@@ -78,7 +78,7 @@ pub fn Session.preserve_visibility(mut s: Session, path: str, source: str) fails
     }
     let fields = Set.new<str>()
     for name in s.graph.declarations.keys_view() { let _ = fields.insert(name.clone()) }
-    let dependencies = bind_rule(path, mut expr, fields)?
+    let dependencies = bind_rule(path, mut expr, fields, s.layout)?
     s.validation.watchers.register(path, dependencies)
     s.validation.visibility.insert(path.clone(), move expr)
     refresh_visibility(mut s, path)
@@ -90,6 +90,7 @@ priv fn refresh_visibility(mut s: Session, path: str) {
     let result = calculate(expr, s, decimal)
     let _ = s.validation.failures.remove(path)
     let visible = match result {
+        Cell.Missing | Cell.Column { .. } => false,
         Cell.Failed { issue } => {
             s.validation.failures.insert(path.clone(), issue.clone())
             false

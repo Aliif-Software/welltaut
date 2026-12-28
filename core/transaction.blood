@@ -29,6 +29,8 @@ priv fn no_transaction() -> SessionIssue {
 
 priv fn same_cell(a: Cell, b: Cell) -> bool {
     match a {
+        Cell.Missing => b is Cell.Missing,
+        Cell.Column { .. } => false,
         Cell.Failed { issue } => {
             let Cell.Failed { issue: other } = b else { return false }
             issue.code == other.code && issue.message == other.message
@@ -55,6 +57,9 @@ priv fn write_cell(mut s: Session, path: str, move next: Cell) {
 pub fn Session.stage(mut s: Session, path: str, move value: Value) fails { SessionIssue } {
     if s.frames.is_empty() { fail no_transaction() }
     if !s.graph.has_path(path) { fail SessionIssue { code: "WT_INVALID_COMMAND", path: path.clone() } }
+    if s.layout.fields.get_view(path) is .Some(field) {
+        if field.group || field.template.is_some() { fail bad_request(path) }
+    }
     if s.rules.contains(path) { fail SessionIssue { code: "WT_READONLY_COMPUTED_FIELD", path: path.clone() } }
     let normalized = normalize_input(path, move value, s.exact.contains(path), "WT_INVALID_COMMAND")?
     let next = Cell.Ready { value: move normalized }

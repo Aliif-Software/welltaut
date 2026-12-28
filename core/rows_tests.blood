@@ -1,0 +1,50 @@
+namespace welltaut
+
+test "moving rows changes presentation but leaves numeric ordering and keys alone" {
+    let rows = new_rows()
+    allocate_row(mut rows, "items", 7)?
+    allocate_row(mut rows, "items", 900000)?
+    allocate_row(mut rows, "items", 42)?
+    assert move_row(mut rows, "items", "items#3", 0)?
+    assert !move_row(mut rows, "items", "items#3", 0)?
+    assert list_rows(rows, "items", true)[0].index == 42
+    assert list_rows(rows, "items", false)[0].index == 7
+    assert row_position(rows, "items", 7) == .Some(1)
+    assert row_position(rows, "items", 900000) == .Some(2)
+    assert move_row(mut rows, "items", "items#3", 2)?
+    assert row_position(rows, "items", 42) == .Some(2)
+    assert remove_row(mut rows, "items", 900000)
+    assert rows.roots.values_view()[0].next == 43
+    assert row_position(rows, "items", 42) == .Some(1)
+}
+
+test "removal clears nested row registries and preserves neighbours with shared prefixes" {
+    let rows = new_rows()
+    allocate_row(mut rows, "orders", 1)?
+    allocate_row(mut rows, "orders", 10)?
+    allocate_row(mut rows, "orders[1].lines", 40)?
+    allocate_row(mut rows, "orders[1].lines[40].parts", 4)?
+    allocate_row(mut rows, "orders[10].lines", 0)?
+    let Value.Array { items } = wildcard_keys(rows, "orders[*].lines") else { assert false; return }
+    assert items.len() == 2
+    assert same_value(items[0], Value.Text { value: "orders[1].lines#3" })
+    assert remove_row(mut rows, "orders", 1)
+    assert !remove_row(mut rows, "orders", 1)
+    assert rows.count == 2
+    assert rows.roots.len() == 2
+    assert slot_for_key(rows, "orders[10].lines", "orders[10].lines#5") == .Some(0)
+}
+
+test "row limit failure does not allocate another identity" {
+    let rows = new_rows()
+    rows.limits.total = 1
+    allocate_row(mut rows, "items", 0)?
+    let failed = try { allocate_row(mut rows, "items", 1)?; false } catch {
+        SessionIssue { code } => code == "WT_COLLECTION_LIMIT_EXCEEDED",
+    }
+    assert failed
+    assert rows.sequence == 1 && rows.count == 1
+    assert remove_row(mut rows, "items", 0)
+    allocate_row(mut rows, "items", 0)?
+    assert slot_for_key(rows, "items", "items#2") == .Some(0)
+}

@@ -4,13 +4,27 @@ export interface Edit {
   value: Input;
 }
 
-export interface Calculation {
-  inputs?: Record<string, Input>;
-  rules: Record<string, string>;
-  precision?: Record<string, 'STANDARD' | 'DECIMAL'>;
+export type Precision = 'STANDARD' | 'DECIMAL';
+
+export interface Declaration {
+  value?: Input;
+  rule?: string;
+  group?: boolean;
+  precision?: Precision;
+  numericInput?: true;
+  collection?: { itemSchema: Schema };
+}
+
+export type Schema = Record<string, Declaration>;
+
+export type Calculation = {
+  options?: { positionBindings?: boolean; schemaVersion?: string; allowUnresolvedDependencies?: boolean };
   today?: string;
   edits?: readonly Edit[];
-}
+} & (
+  | { schema: Schema }
+  | { inputs?: Record<string, Input>; rules: Record<string, string>; precision?: Record<string, Precision> }
+);
 
 interface Fields {
   ok: true;
@@ -26,15 +40,40 @@ interface Failure {
 }
 
 export type Result = Fields | Failure;
+export type Mutation =
+  | Edit
+  | { type: 'SET_VALUE'; path: string; payload: Input }
+  | { type: 'DELETE'; path: string }
+  | { type: 'APPEND_ITEM'; path: string; payload?: Record<string, Input> }
+  | { type: 'REMOVE_ITEM'; path: string; index: number }
+  | { type: 'REMOVE_ITEM'; path: string; rowKey: string }
+  | { type: 'MOVE_ITEM'; path: string; rowKey: string; toPosition: number };
+
+export interface Row {
+  key: string;
+  index: number;
+}
+
 export type Command =
   | { compile: Calculation }
   | { read: readonly string[] | null }
-  | { batch: readonly Edit[] }
-  | { preview: readonly Edit[] }
+  | { rows: string }
+  | { batch: readonly Mutation[] }
+  | { preview: readonly Mutation[] }
   | { undo: null }
   | { redo: null };
 
-export type SessionResult = Failure | (Fields & { revision: number; canUndo: boolean; canRedo: boolean });
+export type SessionResult =
+  | Failure
+  | (Fields & {
+      revision: number;
+      canUndo: boolean;
+      canRedo: boolean;
+      rows?: { numeric: Row[]; presentation: Row[] };
+      deletedPaths?: string[];
+      orderChangedPaths?: string[];
+      presenceChangedPaths?: string[];
+    });
 
 export interface Session {
   execute(command: Command): SessionResult;

@@ -1,0 +1,171 @@
+namespace welltaut
+
+priv struct Symbols {
+    names: Set<str>
+    templates: Map<str, Declaration>
+}
+
+priv fn index_template(layout: Layout, owner: str, id: u64, mut symbols: Symbols) fails { SessionIssue } {
+    let rows = "${owner}[*]"
+    let _ = symbols.names.insert(rows.clone())
+    let fields = layout.templates[id]
+    for i in 0..fields.len() {
+        let path = "${rows}.${fields.keys_view()[i]}"
+        let field = fields.values_view()[i]
+        if symbols.templates.len() >= 100000 { fail invalid_field(path) }
+        let _ = symbols.names.insert(path.clone())
+        if field.template is .Some(child) { index_template(layout, path, child, mut symbols)? }
+        symbols.templates.insert(move path, field.clone())
+    }
+}
+
+priv fn collect_symbols(layout: Layout) -> Symbols fails { SessionIssue } {
+    let symbols = Symbols { names: Set.new(), templates: Map.new() }
+    if layout.fields.len() > 100000 { fail invalid_field("") }
+    for i in 0..layout.fields.len() {
+        let path = layout.fields.keys_view()[i]
+        let _ = symbols.names.insert(path.clone())
+        if layout.fields.values_view()[i].template is .Some(id) {
+            index_template(layout, path, id, mut symbols)?
+        }
+    }
+    symbols
+}
+
+priv fn declared_rule(path: str, source: str) -> Expression fails { SessionIssue } {
+    try { parse_expression(source)? } catch {
+        ParseIssue { .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: path.clone() },
+    }
+}
+
+priv fn calls_decimal(rule: Expression) -> bool {
+    for node in rule.nodes {
+        if node is Node.Call { name, .. } {
+            if name == "DECIMAL" { return true }
+        }
+    }
+    false
+}
+
+priv fn collect_columns(fields: Map<str, Declaration>) -> Map<str, Vec<str>> {
+    let columns = Map.new<str, Vec<str>>()
+    for path in fields.keys_view() {
+        if !path.contains("[") { continue }
+        let key = wildcard_column(path)
+        let i = columns.ensure(move key, [])
+        columns.with_value_mut(i) { mut column => column.push(path.clone()) }
+    }
+    for i in 0..columns.len() {
+        columns.with_value_mut(i) { mut column =>
+            column.sort_by { a, b => compare_rows(a, b) }
+        }
+    }
+    columns
+}
+
+// Each unique column is resolved once. Access during evaluation only walks
+// the selected members, including absent fields that may be written later.
+priv fn bind_columns(mut s: Session, columns: Map<str, Vec<str>>) {
+    let patterns = Set.new<str>()
+    for dependencies in s.graph.declarations.values_view() {
+        for key in dependencies {
+            if key.contains("[*]") { let _ = patterns.insert(key.clone()) }
+        }
+    }
+    for key in patterns.items_view() {
+        if key.ends_with("[*]") {
+            let keys = wildcard_keys(s.layout.rows, key[..key.len() - 3])
+            s.cells.insert(key.clone(), Cell.Ready { value: move keys })
+            continue
+        }
+        let column = wildcard_column(key)
+        let selected = Vec.new<str>()
+        if columns.get_view(column) is .Some(paths) {
+            for path in paths {
+                if key == column || matches_wildcard(key, path) { selected.push(path.clone()) }
+            }
+        }
+        s.cells.insert(key.clone(), Cell.Column { paths: move selected })
+    }
+    for i in 0..columns.len() {
+        s.graph.replace_column(columns.keys_view()[i], columns.values_view()[i])
+    }
+}
+
+priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool) fails { SessionIssue } {
+    let dependencies = Vec.new<str>()
+    let decimal = field.precision is NumericMode.Decimal
+    if field.rule is .Some(source) {
+        let expr = declared_rule(path, source)?
+        if field.precision is NumericMode.Infer && calls_decimal(expr) { decimal = true }
+        dependencies = bind_rule(path, mut expr, names, s.layout)?
+        if !symbolic { s.rules.insert(path.clone(), move expr) }
+    }
+    if decimal { let _ = s.exact.insert(path.clone()) }
+    if field.initial is .Some(initial) {
+        let value = normalize_input(path, initial.clone(), decimal, "COMPILE_INVALID_METADATA")?
+        if !symbolic { s.cells.insert(path.clone(), Cell.Ready { value: move value }) }
+    } else if !symbolic {
+        s.cells.insert(path.clone(), Cell.Missing)
+    }
+    s.graph.register(path, dependencies)
+}
+
+priv fn cycle_issue() -> SessionIssue {
+    SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "" }
+}
+
+priv fn compile_layout(move layout: Layout, move today: Option<str>) -> Session fails { SessionIssue } {
+    compile_candidate(move layout, move today, .None)?
+}
+
+priv fn compile_draft(move draft: Draft, today: Option<str>) -> Session fails { SessionIssue } {
+    compile_candidate(move draft.layout, today.clone(), .Some(move draft.inputs))?
+}
+
+priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inputs: Option<Map<str, Value>>) -> Session fails { SessionIssue } {
+    let symbols = collect_symbols(layout)?
+    let s = empty_session(Set.new(), move today)
+    s.layout = move layout
+    // Take the declaration table out while compiling it. Bindings consult the
+    // complete symbol index and the row registry, independent of source order.
+    let fields = std.mem.replace(mut s.layout.fields, Map.new())
+    for i in 0..fields.len() {
+        compile_field(mut s, fields.keys_view()[i], fields.values_view()[i], symbols.names, false)?
+    }
+    s.layout.fields = move fields
+    if !symbols.templates.is_empty() {
+        for i in 0..symbols.templates.len() {
+            compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true)?
+        }
+        let .Some(plan) = s.graph.plan(s.graph.declarations.keys_view()) else { fail cycle_issue() }
+        for path in plan {
+            if symbols.templates.get_view(path) is .Some(field) {
+                if field.precision is NumericMode.Infer && uses_decimal(s.graph.dependencies(path), s.exact) {
+                    let _ = s.exact.insert(path.clone())
+                }
+            }
+        }
+        // Symbolic nodes validate dormant rules. They are never evaluated as
+        // concrete fields and cannot own live reverse edges.
+        for path in symbols.templates.keys_view() { s.graph.unregister(path) }
+    }
+    bind_columns(mut s, collect_columns(s.layout.fields))
+    let .Some(plan) = s.graph.plan(s.rules.keys_view()) else { fail cycle_issue() }
+    for path in plan {
+        let .Some(field) = s.layout.fields.get_view(path) else { continue }
+        if field.precision is NumericMode.Infer && uses_decimal(s.graph.dependencies(path), s.exact) {
+            let _ = s.exact.insert(path.clone())
+        }
+    }
+    if inputs is .Some(ready) {
+        for path in s.layout.fields.keys_view() {
+            if s.rules.contains(path) { continue }
+            if ready.lookup(path) is .Some(value) {
+                s.cells.insert(path.clone(), Cell.Ready { value: move value })
+            } else { s.cells.insert(path.clone(), Cell.Missing) }
+        }
+    }
+    recompute(mut s, plan)
+    s
+}

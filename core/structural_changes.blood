@@ -1,0 +1,110 @@
+namespace welltaut
+
+priv struct StructuralChanges {
+    fields: Vec<str> = []
+    deleted: Vec<str> = []
+    order: Vec<str> = []
+    presence: Vec<str> = []
+}
+
+priv fn same_order(before: Rows, after: Rows, path: str) -> bool {
+    let .Some(a) = before.roots.get_view(path) else {
+        let .Some(b) = after.roots.get_view(path) else { return true }
+        return b.order.is_empty()
+    }
+    let .Some(b) = after.roots.get_view(path) else { return a.order.is_empty() }
+    if a.order.len() != b.order.len() { return false }
+    for i in 0..a.order.len() {
+        let slot = a.order[i]
+        if slot != b.order[i] || a.keys.lookup(slot) != b.keys.lookup(slot) { return false }
+    }
+    true
+}
+
+priv fn structural_changes(before: Session, after: Session) -> StructuralChanges {
+    let changes = StructuralChanges {}
+    for path in before.layout.fields.keys_view() {
+        let .Some(next) = after.cells.get_view(path) else {
+            changes.deleted.push(path.clone())
+            continue
+        }
+        let .Some(previous) = before.cells.get_view(path) else { continue }
+        if next is Cell.Missing && !(previous is Cell.Missing) { changes.deleted.push(path.clone()) }
+    }
+    for path in after.layout.fields.keys_view() {
+        let .Some(next) = after.cells.get_view(path) else { continue }
+        if next is Cell.Missing { continue }
+        if before.cells.get_view(path) is .Some(previous) {
+            if same_cell(previous, next) { continue }
+        }
+        changes.fields.push(path.clone())
+    }
+    let roots = Set.new<str>()
+    for name in before.layout.rows.roots.keys_view() { let _ = roots.insert(name.clone()) }
+    for name in after.layout.rows.roots.keys_view() { let _ = roots.insert(name.clone()) }
+    for name in roots.items_view() {
+        if !same_order(before.layout.rows, after.layout.rows, name) { changes.order.push(name.clone()) }
+    }
+    for name in before.layout.present.items_view() {
+        if !after.layout.present.contains(name) { changes.presence.push(name.clone()) }
+    }
+    for name in after.layout.present.items_view() {
+        if !before.layout.present.contains(name) { changes.presence.push(name.clone()) }
+    }
+    changes
+}
+
+priv fn changed_structure(changes: StructuralChanges) -> bool {
+    !changes.fields.is_empty() || !changes.deleted.is_empty() || !changes.order.is_empty() || !changes.presence.is_empty()
+}
+
+priv fn render_changes(next: Session, changes: StructuralChanges, move status: str) -> str fails { SessionIssue } {
+    if !changes.deleted.is_empty() { status.push(",\"deletedPaths\":${std.json.encode(changes.deleted)}") }
+    if !changes.order.is_empty() { status.push(",\"orderChangedPaths\":${std.json.encode(changes.order)}") }
+    if !changes.presence.is_empty() { status.push(",\"presenceChangedPaths\":${std.json.encode(changes.presence)}") }
+    check_reply(render_fields(next, next.cells, changes.fields, status))?
+}
+
+priv fn render_rows(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(path) = v.as_str() else { fail bad_request("rows") }
+    let .Some(field) = live.engine.layout.fields.get_view(path) else { fail bad_request(path) }
+    if field.template.is_none() { fail bad_request(path) }
+    let numeric = std.json.encode(list_rows(live.engine.layout.rows, path, false))
+    let presentation = std.json.encode(list_rows(live.engine.layout.rows, path, true))
+    let status = live_status(live)
+    status.push(",\"rows\":{\"numeric\":${numeric},\"presentation\":${presentation}}")
+    check_reply(render_fields(live.engine, live.engine.cells, [], status))?
+}
+
+priv fn publish_candidate(mut live: LiveSession, move candidate: Session, preview: bool) -> str fails { SessionIssue } {
+    let changes = structural_changes(live.engine, candidate)
+    let effective = changed_structure(changes) || candidate.layout.rows.sequence != live.engine.layout.rows.sequence
+    let publish = effective && !preview
+    let status = if publish { live_metadata(live.revision + 1, live.past.len() + 1, 0) } else { live_status(live) }
+    let reply = render_changes(candidate, changes, move status)?
+    if publish {
+        let previous = current_draft(live.engine)
+        live.engine = move candidate
+        record_history(mut live, HistoryEntry.Structure { restore: move previous })
+    }
+    reply
+}
+
+priv fn apply_commands(mut live: LiveSession, v: std.json.Value, preview: bool) -> str fails { SessionIssue } {
+    let .List { items } = v else { fail bad_request("batch") }
+    let edits = Vec.new<Edit>()
+    for i in 0..items.len() {
+        let operation = decode_mutation(items.get(i))?
+        if operation is Mutation.Write { edit } {
+            edits.push(edit.clone())
+            continue
+        }
+        let draft = current_draft(live.engine)
+        for edit in edits { set_draft_input(mut draft, edit.path, edit.value)? }
+        apply_mutation(mut draft, operation)?
+        for j in i + 1..items.len() { apply_mutation(mut draft, decode_mutation(items.get(j))?)? }
+        let candidate = compile_draft(move draft, live.engine.today)?
+        return publish_candidate(mut live, move candidate, preview)?
+    }
+    edit_session(mut live, edits, preview)?
+}

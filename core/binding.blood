@@ -3,17 +3,26 @@ namespace welltaut
 // A reference is resolved once, in the scope of its owning declaration.
 // A trailing subscript reads a value array. Embedded indices still name rows.
 priv struct RowScope {
+    starts: Vec<u64>
     ends: Vec<u64>
     indices: Vec<u64>
 }
 
 priv fn row_scope(owner: str) -> RowScope {
-    let scope = RowScope { ends: [], indices: [] }
+    let scope = RowScope { starts: [], ends: [], indices: [] }
     let pos: u64 = 0
     while pos < owner.len() {
+        if owner.byte(pos) == '[' && pos + 2 < owner.len() && owner.byte(pos + 1) == '*' && owner.byte(pos + 2) == ']' {
+            scope.starts.push(pos)
+            scope.indices.push(0)
+            scope.ends.push(pos + 3)
+            pos += 3
+            continue
+        }
         let end = row_end(owner, pos)
         if end == pos { pos += 1; continue }
         if parse_row_index(owner[pos + 1..end - 1]) is .Some(index) {
+            scope.starts.push(pos)
             scope.indices.push(index)
             scope.ends.push(end)
         }
@@ -76,7 +85,34 @@ priv fn check_patterns(rule: Expression, owner: str) fails { SessionIssue } {
     }
 }
 
-priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>) -> Vec<str> fails { SessionIssue } {
+priv fn resolves(fields: Set<str>, path: str) -> bool {
+    fields.contains(path) || path.contains("[") && fields.contains(wildcard_column(path))
+}
+
+priv fn position_binding(owner: str, scope: RowScope, name: str, fields: Set<str>, rows: Rows) -> Option<Node> fails { SessionIssue } {
+    let level: u64 = 0
+    if name == "$$item.position" { fail invalid_field(owner) }
+    if name != "$$position" {
+        if !name.starts_with("$$parent") || !name.ends_with(".position") { return .None }
+        let suffix = name[7..name.len() - 9]
+        level = 1
+        if !suffix.is_empty() {
+            let .Some(n) = parse_row_index(suffix) else { fail invalid_field(owner) }
+            if n < 2 { fail invalid_field(owner) }
+            level = n
+        }
+    }
+    if level >= scope.ends.len() { fail invalid_field(owner) }
+    let row = scope.ends.len() - 1 - level
+    let parent = owner[..scope.ends[row]]
+    let shadow = if level == 0 { "$$position" } else { "${parent}.position" }
+    if resolves(fields, shadow) { fail invalid_field(owner) }
+    let path = owner[..scope.starts[row]]
+    let rank = row_position(rows, path, scope.indices[row]) ?? 0
+    .Some(Node.RowIndex { value: rank, item_alias: false })
+}
+
+priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout) -> Vec<str> fails { SessionIssue } {
     check_patterns(rule, owner)?
     let scope = row_scope(owner)
     let dependencies = Vec.new<str>()
@@ -84,6 +120,12 @@ priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>) -> Vec<str
         let id = root
         while rule.nodes[id] is Node.Index { base, .. } { id = base }
         let .Some(name) = reference_path(rule, id) else { continue }
+        if layout.positions {
+            if position_binding(owner, scope, name, fields, layout.rows)? is .Some(value) {
+                rule.nodes[id] = move value
+                continue
+            }
+        }
         // Iterator bodies get a fresh item scope. A numeric access on $item
         // is an indexed dependency, unlike a member of that scope.
         if name == "$$item" || name.starts_with("$$item.") && name != "$$item.index" {
@@ -92,8 +134,8 @@ priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>) -> Vec<str
         }
         let node = relative_reference(owner, scope, name, fields)?
         if node is Node.Identifier { name: path } {
-            if !fields.contains(path) { fail undefined_reference(path) }
-            if root != id {
+            if !layout.unresolved && !resolves(fields, path) { fail undefined_reference(path) }
+            if root != id && !path.contains("[*]") {
                 let .Some(full) = reference_path(rule, root) else { fail undefined_reference(name) }
                 dependencies.push("${path}${full[name.len()..]}")
             }

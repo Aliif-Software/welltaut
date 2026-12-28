@@ -1,6 +1,7 @@
 namespace welltaut
 
 pub struct Session {
+    priv layout: Layout
     priv today: Option<str>
     priv exact: Set<str>
     priv frames: Vec<Savepoint>
@@ -26,6 +27,7 @@ pub fn compile_with_precision(inputs: Map<str, Value>, rules: Map<str, str>, pre
 
 priv fn empty_session(move exact: Set<str>, move today: Option<str>) -> Session {
     Session {
+        layout: empty_layout()
         today: move today
         frames: []
         dirty: Set.new()
@@ -38,50 +40,9 @@ priv fn empty_session(move exact: Set<str>, move today: Option<str>) -> Session 
 }
 
 priv fn compile_for_date(inputs: Map<str, Value>, rules: Map<str, str>, precision: Precision, move today: Option<str>) -> Session fails { SessionIssue } {
-    if inputs.len() + rules.len() > 100000 { fail SessionIssue { code: "COMPILE_INVALID_METADATA", path: "" } }
-    let fields = Set.new<str>()
-    for name in inputs.keys_view() { let _ = fields.insert(name.clone()) }
-    for name in rules.keys_view() { let _ = fields.insert(name.clone()) }
-    for name in fields.items_view() {
-        if parse_path(name, false).is_none() { fail SessionIssue { code: "COMPILE_INVALID_METADATA", path: name.clone() } }
-    }
-    for name in precision.decimal.items_view() {
-        if !fields.contains(name) || precision.standard.contains(name) {
-            fail SessionIssue { code: "COMPILE_INVALID_METADATA", path: name.clone() }
-        }
-    }
-    for name in precision.standard.items_view() {
-        if !fields.contains(name) { fail SessionIssue { code: "COMPILE_INVALID_METADATA", path: name.clone() } }
-    }
-    let session = empty_session(precision.decimal.clone(), move today)
-    for i in 0..inputs.len() {
-        let path = inputs.keys_view()[i].clone()
-        session.graph.register(path, [])
-        let value = normalize_input(path, inputs.values_view()[i].clone(), session.exact.contains(path), "COMPILE_INVALID_METADATA")?
-        session.cells.insert(move path, Cell.Ready { value: move value })
-    }
-    for i in 0..rules.len() {
-        let path = rules.keys_view()[i].clone()
-        if inputs.contains(path) {
-            fail SessionIssue { code: "COMPILE_INVALID_METADATA", path: path.clone() }
-        }
-        let rule = try { parse_expression(rules.values_view()[i])? } catch {
-            ParseIssue { .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: path.clone() },
-        }
-        let dependencies = bind_rule(path, mut rule, fields)?
-        session.graph.register(path, dependencies)
-        session.rules.insert(move path, move rule)
-    }
-    let .Some(plan) = session.graph.plan(rules.keys_view()) else {
-        fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "" }
-    }
-    for path in plan {
-        if !precision.standard.contains(path) && uses_decimal(session.graph.dependencies(path), session.exact) {
-            let _ = session.exact.insert(path.clone())
-        }
-    }
-    session.recompute(plan)
-    session
+    let layout = scalar_layout(inputs, rules, precision)?
+    initialize_rows(mut layout)?
+    compile_layout(move layout, move today)?
 }
 
 priv fn calculate(expr: Expression, s: Session, decimal: bool) -> Cell {
@@ -91,7 +52,7 @@ priv fn calculate(expr: Expression, s: Session, decimal: bool) -> Cell {
     Cell.Ready { value: move value }
 }
 
-priv fn Session.recompute(mut session: Session, plan: [str]) {
+priv fn recompute(mut session: Session, plan: [str]) {
     for path in plan {
         let .Some(expr) = session.rules.get_view(path) else { continue }
         let cell = calculate(expr, session, session.exact.contains(path))

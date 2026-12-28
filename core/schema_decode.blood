@@ -1,0 +1,125 @@
+namespace welltaut
+
+priv fn field_text(v: std.json.Value, path: str) -> str fails { SessionIssue } {
+    let .Some(text) = v.as_str() else { fail invalid_field(path) }
+    text
+}
+
+priv fn checked_property(v: std.json.Value, key: str, path: str) -> str fails { SessionIssue } {
+    let .Some(property) = v.get_view(key) else { fail invalid_field(path) }
+    field_text(property, path)?
+}
+
+priv fn decode_visibility(v: std.json.Value, path: str) -> VisibilityRule fails { SessionIssue } {
+    let source = checked_property(v, "rule", path)?
+    let on_hide = checked_property(v, "onHide", path)?
+    if on_hide != "preserve" && on_hide != "omit" && on_hide != "reset" { fail invalid_field(path) }
+    VisibilityRule { source: move source, on_hide: move on_hide }
+}
+
+priv fn decode_checks(v: std.json.Value, path: str) -> Vec<CheckRule> fails { SessionIssue } {
+    let .List { items } = v else { fail invalid_field(path) }
+    let checks = Vec.new<CheckRule>()
+    for i in 0..items.len() {
+        let source = checked_property(items.get(i), "rule", path)?
+        let message = checked_property(items.get(i), "message", path)?
+        let warning = false
+        if items.get(i).get_view("severity") is .Some(kind) {
+            let severity = field_text(kind, path)?
+            if severity != "warning" && severity != "error" { fail invalid_field(path) }
+            warning = severity == "warning"
+        }
+        checks.push(CheckRule { source: move source, message: move message, warning })
+    }
+    checks
+}
+
+priv fn decode_numeric_mode(v: std.json.Value, path: str) -> NumericMode fails { SessionIssue } {
+    match field_text(v, path)? {
+        "DECIMAL" => .Decimal,
+        "STANDARD" => .Standard,
+        _ => fail invalid_field(path),
+    }
+}
+
+priv fn decode_field(v: std.json.Value, path: str, mut layout: Layout, depth: u64) -> Declaration fails { SessionIssue } {
+    let .Object { keys, values } = v else { fail invalid_field(path) }
+    let field = Declaration {}
+    let seen = Set.new<str>()
+    for i in 0..keys.len() {
+        let key = keys.get(i).clone()
+        if !seen.insert(key.clone()) { fail invalid_field(path) }
+        match key {
+            "value" => {
+                let initial = try { decode_input(values.get(i), path)? } catch {
+                    SessionIssue { .. } => fail invalid_field(path),
+                }
+                field.initial = .Some(move initial)
+            },
+            "rule" => { field.rule = .Some(field_text(values.get(i), path)?) },
+            "group" => {
+                let .Some(flag) = values.get(i).as_bool() else { fail invalid_field(path) }
+                field.group = flag
+            },
+            "precision" => { field.precision = decode_numeric_mode(values.get(i), path)? },
+            "numericInput" => {
+                let .Some(flag) = values.get(i).as_bool() else { fail invalid_field(path) }
+                field.numeric = flag
+            },
+            "collection" => {
+                let .Some(child) = values.get(i).get_view("itemSchema") else { fail invalid_field(path) }
+                let template = decode_fields(child, "${path}[*].", mut layout, depth + 1)?
+                field.template = .Some(layout.templates.len())
+                layout.templates.push(move template)
+            },
+            "visibility" => { field.visibility = .Some(decode_visibility(values.get(i), path)?) },
+            "validations" => { field.checks = decode_checks(values.get(i), path)? },
+            _ => fail invalid_field(path),
+        }
+    }
+    if (field.group || field.template.is_some()) && (field.initial.is_some() || field.rule.is_some()) {
+        fail invalid_field(path)
+    }
+    field
+}
+
+priv fn decode_fields(v: std.json.Value, prefix: str, mut layout: Layout, depth: u64) -> Map<str, Declaration> fails { SessionIssue } {
+    let .Object { keys, values } = v else { fail invalid_field(prefix) }
+    if depth > 256 || keys.len() > 100000 { fail invalid_field(prefix) }
+    let fields = Map.new<str, Declaration>()
+    for i in 0..keys.len() {
+        let key = keys.get(i).clone()
+        let path = "${prefix}${key}"
+        if fields.contains(key) || !valid_declaration(key, depth != 0) { fail invalid_field(path) }
+        let field = decode_field(values.get(i), path, mut layout, depth)?
+        fields.insert(move key, move field)
+    }
+    fields
+}
+
+priv fn valid_declaration(path: str, nested: bool) -> bool {
+    if nested && path.contains("[") { return false }
+    if parse_path(path, false).is_none() { return false }
+    if path.contains("__proto__") {
+        for part in path.split(".") {
+            if part == "__proto__" || part.starts_with("__proto__[") { return false }
+        }
+    }
+    true
+}
+
+priv fn decode_options(mut layout: Layout, v: std.json.Value) fails { SessionIssue } {
+    let entries = object_fields(v)?
+    for i in 0..entries.len() {
+        let name = entries.keys_view()[i]
+        let value = entries.values_view()[i]
+        if name == "schemaVersion" {
+            layout.version = .Some(field_text(value, name)?)
+            continue
+        }
+        let .Some(flag) = value.as_bool() else { fail invalid_field(name) }
+        if name == "positionBindings" { layout.positions = flag }
+        else if name == "allowUnresolvedDependencies" { layout.unresolved = flag }
+        else { fail bad_request(name) }
+    }
+}

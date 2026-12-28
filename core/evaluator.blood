@@ -18,6 +18,9 @@ priv fn read_cell(cells: Map<str, Cell>, path: str) -> Value fails { EvalIssue }
         fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"$path\" is not defined" }
     }
     match cell {
+        Cell.Missing | Cell.Column { .. } => fail EvalIssue {
+            code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"$path\" is not defined"
+        },
         Cell.Ready { value } => value.clone(),
         Cell.Failed { issue } => fail issue.clone(),
     }
@@ -45,6 +48,7 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
         },
         Node.Identifier { name } => {
             if name == "$$item" && !binding.is_empty() { return binding[0].clone() }
+            if name.contains("[*]") { return read_column(cells, name, runtime)? }
             read_operand(cells, name, runtime)?
         },
         Node.Unary { op, argument } => {
@@ -88,13 +92,13 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
             items[index].clone()
         },
         Node.Wildcard { base } => {
-            if reference_path(expr, id) is .Some(path) { return read_column(cells, path)? }
+            if reference_path(expr, id) is .Some(path) { return read_column(cells, path, runtime)? }
             let _ = evaluate_node(expr, cells, runtime, binding, base)?
             fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Wildcard [*] requires a collection path" }
         },
         Node.Member { base, name } => {
             if reference_path(expr, id) is .Some(path) {
-                if path.contains("[*]") { return read_column(cells, path)? }
+                if path.contains("[*]") { return read_column(cells, path, runtime)? }
                 if (binding.is_empty() || !path.starts_with("$$item.")) && cells.contains(path) {
                     return read_operand(cells, path, runtime)?
                 }

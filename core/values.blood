@@ -15,6 +15,8 @@ pub struct EvalIssue {
 }
 
 pub enum Cell {
+    Missing
+    Column { paths: Vec<str> }
     Ready { value: Value }
     Failed { issue: EvalIssue }
 }

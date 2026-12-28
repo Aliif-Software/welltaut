@@ -44,10 +44,7 @@ priv fn object_fields(obj: std.json.Value) -> Map<str, std.json.Value> fails { S
     let fields = Map.new<str, std.json.Value>()
     for i in 0..keys.len() {
         let path = keys.get(i).clone()
-        if fields.contains(path) || parse_path(path, false).is_none() { fail bad_request(path) }
-        for part in path.split(".") {
-            if part == "__proto__" || part.starts_with("__proto__[") { fail bad_request(path) }
-        }
+        if fields.contains(path) || !valid_declaration(path, false) { fail bad_request(path) }
         fields.insert(move path, values.get(i).clone())
     }
     fields
@@ -77,6 +74,9 @@ priv fn render_fields(s: Session, cells: Map<str, Cell>, paths: [str], metadata:
     let errors = std.json.object()
     let decimals = Vec.new<str>()
     for path in paths {
+        if cells.get_view(path) is .Some(cell) {
+            if cell is Cell.Missing || cell is Cell.Column { .. } { continue }
+        }
         let result = try { read_result(s, cells, path)? } catch {
             EvalIssue { code, .. } => {
                 errors.push(path, std.json.Value.Str { value: code.clone() })
@@ -114,6 +114,7 @@ priv fn compile_request(request: std.json.Value) -> Session fails { SessionIssue
     let edits = Vec.new<Edit>()
     for i in 0..fields.len() {
         let section = fields.keys_view()[i].clone()
+        if section == "schema" || section == "options" { continue }
         if section == "today" {
             let .Some(date) = fields.values_view()[i].as_str() else { fail bad_request(section) }
             try { let _ = day_number(date)? } catch { EvalIssue { .. } => fail bad_request(section) }
@@ -140,8 +141,18 @@ priv fn compile_request(request: std.json.Value) -> Session fails { SessionIssue
             }
         }
     }
-    if !fields.contains("rules") { fail bad_request("rules") }
-    let s = compile_for_date(inputs, rules, precision, move today)?
+    let layout = empty_layout()
+    if fields.get_view("schema") is .Some(schema) {
+        if fields.contains("rules") || fields.contains("inputs") || fields.contains("precision") { fail bad_request("schema") }
+        let declared = decode_fields(schema, "", mut layout, 0)?
+        layout.fields = move declared
+    } else {
+        if !fields.contains("rules") { fail bad_request("rules") }
+        layout = scalar_layout(inputs, rules, precision)?
+    }
+    if fields.get_view("options") is .Some(options) { decode_options(mut layout, options)? }
+    initialize_rows(mut layout)?
+    let s = compile_layout(move layout, move today)?
     let _ = s.batch(edits, false)?
     s
 }

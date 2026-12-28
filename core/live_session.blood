@@ -1,12 +1,11 @@
 namespace welltaut
 
 // Revisions count successful replacements and effective committed changes.
-// Each history entry carries the old and new cells of one outer transaction.
 priv struct LiveSession {
     engine: Session
     revision: u64
-    past: Vec<Delta>
-    future: Vec<Delta>
+    past: Vec<HistoryEntry>
+    future: Vec<HistoryEntry>
 }
 
 priv fn new_live_session() -> LiveSession {
@@ -63,10 +62,7 @@ priv fn edit_session(mut live: LiveSession, edits: [Edit], preview: bool) -> str
         let reply = check_reply(render_fields(live.engine, changes.after, changes.after.keys_view(), status))?
         if publish {
             finish_commit(mut live.engine, changes)
-            live.revision += 1
-            live.future.clear()
-            if live.past.len() == 50 { live.past.drop_front(1) }
-            live.past.push(move changes)
+            record_history(mut live, HistoryEntry.Values { change: move changes })
         } else {
             live.engine.rollback()?
         }
@@ -79,41 +75,6 @@ priv fn edit_session(mut live: LiveSession, edits: [Edit], preview: bool) -> str
     }
 }
 
-priv fn restore_cells(mut s: Session, cells: Map<str, Cell>) {
-    for i in 0..cells.len() {
-        s.cells.insert(cells.keys_view()[i].clone(), cells.values_view()[i].clone())
-    }
-    invalidate_validation(mut s, cells.keys_view())
-}
-
-priv fn traverse_history(mut live: LiveSession, redo: bool) -> str fails { SessionIssue } {
-    let past = live.past.len()
-    let future = live.future.len()
-    if (redo && future == 0) || (!redo && past == 0) {
-        return render_fields(live.engine, live.engine.cells, [], live_status(live))
-    }
-    let reply = if redo {
-        let cells = live.future[future - 1].after
-        let status = live_metadata(live.revision + 1, past + 1, future - 1)
-        check_reply(render_fields(live.engine, cells, cells.keys_view(), status))?
-    } else {
-        let cells = live.past[past - 1].before
-        let status = live_metadata(live.revision + 1, past - 1, future + 1)
-        check_reply(render_fields(live.engine, cells, cells.keys_view(), status))?
-    }
-    if redo {
-        let .Some(change) = live.future.try_pop() else { fail bad_request("redo") }
-        restore_cells(mut live.engine, change.after)
-        live.past.push(move change)
-    } else {
-        let .Some(change) = live.past.try_pop() else { fail bad_request("undo") }
-        restore_cells(mut live.engine, change.before)
-        live.future.push(move change)
-    }
-    live.revision += 1
-    reply
-}
-
 priv fn execute_command(mut live: LiveSession, input: [u8]) -> str fails { SessionIssue } {
     let .Object { keys, values } = decode_request(input)? else { fail bad_request("") }
     if keys.len() != 1 { fail bad_request("") }
@@ -122,7 +83,8 @@ priv fn execute_command(mut live: LiveSession, input: [u8]) -> str fails { Sessi
     if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
     match op {
         "read" => select_fields(live, values.get(0))?,
-        "preview" | "batch" => edit_session(mut live, decode_edits(values.get(0))?, op == "preview")?,
+        "rows" => render_rows(live, values.get(0))?,
+        "preview" | "batch" => apply_commands(mut live, values.get(0), op == "preview")?,
         "undo" | "redo" => {
             if !(values.get(0) is std.json.Value.Null) { fail bad_request(op) }
             traverse_history(mut live, op == "redo")?
