@@ -20,14 +20,15 @@ node examples/blood/session.mjs build/blood/welltaut.wasm examples/blood/command
 
 ## Choose a host
 
-| Host                            | Build output under `build/blood/`      | How to use it                                                                                                     |
-| ------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| JavaScript and TypeScript       | `core/`, `packages/*.tgz`              | Use the [WellTaut API](../API.md) from ESM or CommonJS.                                                           |
-| Browser                         | `core/`                                | Bundle the ESM entry. Allow WebAssembly compilation in the page's content security policy.                        |
-| Worker with static WASM imports | `core/dist/worker.mjs`                 | Resolve the `workerd` export condition and let the runtime load `welltaut.wasm` as a compiled module.             |
-| Other WebAssembly hosts         | `welltaut.wasm`                        | Implement the [versioned ABI](BLOOD-ABI.md) or use the SDK's standalone JavaScript transport.                     |
-| C or native FFI                 | `welltaut.h` and `welltaut.native`     | Link the library built for the host OS and CPU. See the [C example](../examples/blood/session.c).                 |
-| .NET 9                          | `sdk/nuget/WellTaut.Blood.0.0.1.nupkg` | Reference the [managed package](../bindings/dotnet/README.md) and supply the path to the matching native library. |
+| Host                            | Build output under `build/blood/`      | How to use it                                                                                                                                     |
+| ------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| JavaScript and TypeScript       | `core/`, `packages/*.tgz`              | Use the [WellTaut API](../API.md) from ESM or CommonJS.                                                                                           |
+| Browser                         | `core/`                                | Bundle the ESM entry. Allow WebAssembly compilation in the page's content security policy.                                                        |
+| Worker with static WASM imports | `core/dist/worker.mjs`                 | Resolve the `workerd` export condition and let the runtime load `welltaut.wasm` as a compiled module.                                             |
+| Python                          | `welltaut.wasm`                        | Run the [Wasmtime example](../examples/blood/wasmtime_host.py) with the pinned runtime in [requirements.txt](../examples/blood/requirements.txt). |
+| Other WebAssembly hosts         | `welltaut.wasm`                        | Implement the [versioned ABI](BLOOD-ABI.md) or use the SDK's standalone JavaScript transport.                                                     |
+| C or native FFI                 | `welltaut.h` and `welltaut.native`     | Link the library built for the host OS and CPU. See the [C example](../examples/blood/session.c).                                                 |
+| .NET 9                          | `sdk/nuget/WellTaut.Blood.0.0.1.nupkg` | Reference the [managed package](../bindings/dotnet/README.md) and supply the path to the matching native library.                                 |
 
 ### Install the JavaScript build
 
@@ -82,5 +83,13 @@ This command checks the sources, runs the native and WASM conformance suites, pa
 | Fresh process import, first invoice, repeat cost and memory | `pnpm run benchmark:blood:startup` |
 | Core and JSON Schema timings                                | `pnpm run benchmark:blood:report`  |
 | TypeScript reference timings                                | `pnpm run benchmark:report`        |
+
+To compare Python and JavaScript with the same extracted module, install the optional Wasmtime dependency in a virtual environment. Supply the absolute path to its Python interpreter when running the SDK check.
+
+```sh
+python3 -m venv build/wasmtime
+build/wasmtime/bin/python -m pip install -r examples/blood/requirements.txt
+WT_WASMTIME_PYTHON="$PWD/build/wasmtime/bin/python" pnpm run sdk:blood
+```
 
 The synchronous entry adds a substantial download and first-use cost. The build checks a separate 384 KiB gzip limit for the standalone module. The engine-loading bundle budgets include an additional 544 KiB for the embedded module. Helper-only bundles retain their existing limits. Compare representative workloads on the deployment hardware. V8 heap measurements alone exclude WASM linear memory.

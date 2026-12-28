@@ -24,6 +24,8 @@ await copy(root, 'bindings/SDK.md', 'README.md');
 await copy(root, 'docs/BLOOD-ABI.md');
 await copy(root, 'examples/blood/commands');
 await copy(root, 'examples/blood/invoice.json');
+await copy(root, 'examples/blood/wasmtime_host.py');
+await copy(root, 'examples/blood/requirements.txt');
 for (const folder of ['bindings/dotnet', 'examples/blood']) {
   for (const name of await readdir(join(root, folder))) {
     if (/\.(?:csproj|cs|c|md)$/.test(name)) await copy(root, folder + '/' + name);

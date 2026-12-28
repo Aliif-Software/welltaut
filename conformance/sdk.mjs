@@ -59,6 +59,19 @@ try {
   );
   assert.equal(session[3].state.version, 2);
   assert.equal(session[7].revision, 4);
+  if (process.env.WT_WASMTIME_PYTHON) {
+    const python = process.env.WT_WASMTIME_PYTHON;
+    const host = 'examples/blood/wasmtime_host.py';
+    // Exercise UTF-8 byte lengths and the short-buffer retry in both hosts.
+    const large = join(dir, 'large.json');
+    const label = 'دقيق İstanbul 𝄞 '.repeat(4000);
+    await writeFile(large, JSON.stringify({ inputs: { label }, rules: { again: 'label' } }));
+    const [largeReply] = replies(process.execPath, ['examples/blood/invoice.mjs', 'welltaut.wasm', large]);
+    assert.equal(largeReply.values.again, label);
+    assert.deepEqual(replies(python, [host, '--calculate', 'welltaut.wasm', sample, large]), [...invoice, largeReply]);
+    assert.deepEqual(replies(python, [host, 'welltaut.wasm', ...commands]), session);
+    console.log('Python and JavaScript agreed on the invoice and all session replies using the same WASM file.');
+  }
 
   const origin = process.platform === 'darwin' ? '@loader_path' : '$ORIGIN';
   run(process.env.CC || 'cc', [

@@ -15,6 +15,19 @@ node examples/blood/session.mjs welltaut.wasm examples/blood/commands/*.json
 
 The low-level ESM client in `bindings/typescript/calculate.mjs` also accepts a precompiled module in browsers. Use `createRuntime(module).createSession()`, then call `execute(command)` and finally `dispose()`. See the [ABI and command reference](docs/BLOOD-ABI.md).
 
+## Python and Wasmtime
+
+Python can run the same module without a JavaScript runtime or a native WellTaut library. The example reads binary UTF-8 input, checks byte counts and releases the session on exit. Install the pinned runtime in a virtual environment.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r examples/blood/requirements.txt
+.venv/bin/python examples/blood/wasmtime_host.py --calculate welltaut.wasm examples/blood/invoice.json
+.venv/bin/python examples/blood/wasmtime_host.py welltaut.wasm examples/blood/commands/*.json
+```
+
+To reuse a compiled module, construct `Runtime(Path("welltaut.wasm"))` once. Use `with runtime.session() as execute` for each independent document. Pass UTF-8 bytes to `execute` and inspect `reply["ok"]` before reading values. A transport exception should end that session because the write may already have committed.
+
 ## .NET
 
 A .NET 9 runtime and a compatible SDK can build the example from the included project. The [managed binding guide](bindings/dotnet/README.md) shows the client API. To reference the prebuilt binding in another project, install the local `WellTaut.Blood` package from the `nuget` folder. Keep the matching native library available to the host.
