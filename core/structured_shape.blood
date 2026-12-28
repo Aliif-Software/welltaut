@@ -73,6 +73,14 @@ priv fn check_record_path(
     }
 }
 
+// A successfully checked shape belongs to this compiled layout. A failed
+// check must be repeated to report the correct operation and document path.
+priv fn validate_record_shape(mut s: Session, operation: str) fails { SessionIssue } {
+    if s.record_shapes.is_none() {
+        s.record_shapes = .Some(check_record_shape(s.layout, operation)?)
+    }
+}
+
 priv fn check_record_shape(layout: Layout, operation: str) -> Vec<Shape> fails { SessionIssue } {
     let templates = Vec.new<Shape>()
     for fields in layout.templates { templates.push(index_fields(fields, layout.rows)) }

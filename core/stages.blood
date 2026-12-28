@@ -189,6 +189,7 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
         stage_mutation(mut live.engine, operation)?
         return staged_ok(live)
     }
+    if kind == "structuredNext" { return advance_record_plan(mut live, index, query)? }
     if kind == "read" && live.engine.host.definitions.is_empty() {
         if read_pending_row(mut live, index, query)? is .Some(reply) { return move reply }
     }
@@ -196,12 +197,11 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
     exchange_stage(mut live, index)
     defer exchange_stage(mut live, index)
     if kind == "read" { return stage_read(mut live, query)? }
-    if kind == "structuredNext" { return advance_record_plan(mut live, index, query)? }
     for stage in live.stages {
         if stage.plan.is_some() { fail record_conflict("") }
     }
     if kind == "structuredImport" || kind == "structuredBegin" {
-        let plan = plan_structured_import(live.engine, query)?
+        let plan = plan_structured_import(mut live.engine, query)?
         if kind == "structuredBegin" {
             live.stages[index].cursor = 0
             live.stages[index].plan = .Some(move plan)

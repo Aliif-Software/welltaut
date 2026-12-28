@@ -133,11 +133,14 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
     if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
     match op {
         "structuredImport" => {
-            let plan = plan_structured_import(live.engine, values.get(0))?
+            let plan = plan_structured_import(mut live.engine, values.get(0))?
+            if record_edits(live.engine, plan)? is .Some(edits) {
+                return edit_session(mut live, edits, EditMode.Commit)?
+            }
             let candidate = apply_record_plan(live.engine, plan, false)?
             publish_candidate(mut live, move candidate, false)?
         },
-        "structuredExport" => structured_export(live, values.get(0))?,
+        "structuredExport" => structured_export(mut live, values.get(0))?,
         "stage" => stage_command(mut live, values.get(0))?,
         "import" | "restore" => import_state(mut live, values.get(0), op == "restore")?,
         "export" => {

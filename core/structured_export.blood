@@ -61,9 +61,9 @@ priv fn project_record(s: Session, at: Location, options: Projection, mut budget
     object.finish()
 }
 
-priv fn structured_export(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
+priv fn structured_export(mut live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
     let operation = "toStructuredData"
-    if !live.stages.is_empty() { fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: "" } }
+    if live.projection.is_some() || !live.stages.is_empty() { fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: "" } }
     let .Object { keys, values } = v else { fail document_error(operation, Location {}, "options") }
     let options = Projection {}
     for i in 0..keys.len() {
@@ -75,7 +75,7 @@ priv fn structured_export(live: LiveSession, v: std.json.Value) -> str fails { S
             _ => fail document_error(operation, property_at(Location {}, key), "options"),
         }
     }
-    let _ = check_record_shape(live.engine.layout, operation)?
+    validate_record_shape(mut live.engine, operation)?
     let budget = JsonBudget { operation: operation.clone() }
     enter_document(mut budget, Location {}, .None)?
     let data = project_record(live.engine, Location {}, options, mut budget)?

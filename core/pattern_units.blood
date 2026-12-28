@@ -153,6 +153,10 @@ priv fn character_class(mut r: PatternReader) -> Unit fails { PatternIssue } {
         }
     }
     if ranges.is_empty() || !consume(mut r, ']') { fail pattern_error("syntax", r.pos) }
+    Unit.Class { ranges: merge_intervals(move ranges, negated, start)? }
+}
+
+priv fn merge_intervals(move ranges: Vec<Interval>, negated: bool, start: u64) -> Vec<Interval> fails { PatternIssue } {
     ranges.sort_by { a, b => a.lo.cmp(b.lo) }
     let merged = Vec.new<Interval>()
     for span in ranges {
@@ -165,5 +169,5 @@ priv fn character_class(mut r: PatternReader) -> Unit fails { PatternIssue } {
     }
     if negated { merged = complement(merged) }
     if merged.len() > 256 { fail pattern_error("storage", start) }
-    Unit.Class { ranges: move merged }
+    merged
 }

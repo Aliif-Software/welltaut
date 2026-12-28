@@ -35,3 +35,29 @@ test "a missing indexed row can close a cycle until a concrete field overrides i
     assert as_number(s.engine.read("total")?)? == 2.0
     assert s.engine.layout.fields.len() == 3
 }
+
+test "flat and nested JSON Schema expansion produces one dependency per computed field" {
+    for nested in [false, true] {
+        let widths: Vec<u64> = [64, 256, 1024]
+        for n in widths {
+            let fields = std.json.object()
+            if !nested { fields.push("qty", std.json.object().finish()) }
+            for i in 0..n {
+                let raw = if nested {
+                    "{\"collection\":{\"itemSchema\":{\"items\":{\"collection\":{\"itemSchema\":{\"qty\":{},\"double\":{\"rule\":\"qty * 2\"}}}}}}}"
+                } else { "{\"rule\":\"qty * 2\"}" }
+                fields.push("p${i}", decode_request(raw)?)
+            }
+            let request = std.json.object()
+            request.push("schema", fields.finish())
+            let report = LintReport {}
+            lint_declarations(mut report, request.finish())?
+            assert report.expressions.len() == n
+            for i in 0..n {
+                let name = if nested { "p${i}[*].items[*].qty" } else { "qty" }
+                let inputs = report.expressions[i].dependencies
+                assert inputs.len() == 1 && inputs[0] == name
+            }
+        }
+    }
+}

@@ -111,10 +111,14 @@ pub fn Pattern.search(pattern: Pattern, text: str) -> bool fails { PatternIssue 
 }
 
 pub fn Pattern.search_units(pattern: Pattern, units: [u32]) -> bool fails { PatternIssue } {
+    let steps: u64 = 1048576
+    search_budget(pattern, units, mut steps)?
+}
+
+priv fn search_budget(pattern: Pattern, units: [u32], mut steps: u64) -> bool fails { PatternIssue } {
     if units.len() > 16384 { fail pattern_error("input", 0) }
     let current = frontier(pattern.code.len())
     let next = frontier(pattern.code.len())
-    let steps: u64 = 1048576
     for pos in 0..=units.len() {
         charge(mut steps)?
         next.queue.clear()

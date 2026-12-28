@@ -99,7 +99,7 @@ function retainedRows(engine: Engine, root: Shape, data: unknown) {
 // be discarded, so only committed shapes can be cached by revision.
 const shapes = new WeakMap<Engine, { revision: number; shape: StructuredShape }>();
 export function structuredShape(engine: Engine) {
-  const revision = engine.getSchemaRevision();
+  const revision = engine[structuredContext]().recordRevision;
   const cached = engine.isInTransaction() ? undefined : shapes.get(engine);
   if (cached?.revision === revision) return cached.shape;
   const schema = engine.getSchema() as WtSchema;

@@ -3,6 +3,7 @@ namespace welltaut
 pub struct Session {
     priv layout: Layout
     priv shape: Shape
+    priv record_shapes: Option<Vec<Shape>> = .None
     priv today: Option<str>
     priv host: HostFunctions = HostFunctions {}
     priv exact: Set<str>

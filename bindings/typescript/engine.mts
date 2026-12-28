@@ -279,6 +279,7 @@ export class Engine {
   readonly #rollback = new Set<() => void>();
   #revision = 0;
   #schemaRevision = 0;
+  #recordRevision = 0;
   #version?: string;
   #positionBindings = false;
   #disposed = false;
@@ -486,6 +487,7 @@ export class Engine {
     this.#compiled = true;
     this.#revision++;
     this.#schemaRevision++;
+    this.#recordRevision++;
     this.#functions.dateForEvaluation = usesCalendar(compile.schema) ? () => this.today() : undefined;
     this.#version = options.schemaVersion;
     this.#positionBindings = options.positionBindings === true;
@@ -610,7 +612,12 @@ export class Engine {
   }
   [structuredContext]() {
     if (!this.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED');
-    return { board: this.#sink, precision: this.#precision, decimal: this.#decimal };
+    return {
+      board: this.#sink,
+      precision: this.#precision,
+      decimal: this.#decimal,
+      recordRevision: this.#recordRevision,
+    };
   }
   [importDocument](input: StructuredImport, writtenPaths: string[]): ChangeSet {
     this.assertWritable();
@@ -795,6 +802,9 @@ export class Engine {
       actions.filter((cmd) => 'type' in cmd && ['APPEND_ITEM', 'REMOVE_ITEM', 'PATCH_METADATA'].includes(cmd.type))
         .length;
     this.#schemaRevision += edits || (schemaChanged ? 1 : 0);
+    // A checked document creates only rows from existing item templates.
+    // Keep the descriptor-copy shape across those writes.
+    if (imported || edits || (schemaChanged && !result.writtenPaths)) this.#recordRevision++;
     const declarations = new Set<string>();
     for (const cmd of actions) if ('type' in cmd && cmd.type === 'PATCH_METADATA') declarations.add(cmd.path);
     for (const path of result.metadataChangedPaths ?? []) declarations.add(path);
