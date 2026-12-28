@@ -1,5 +1,5 @@
 import { DispatchQueue } from './delivery.mts';
-import type { Action, ChangeSet, Commit, EngineOptions, Observer } from './engine-options.mjs';
+import type { Action, ChangeSet, Commit, EngineOptions, Observer, TransactionIdentity } from './engine-options.mjs';
 import { previewView } from './engine-view.mts';
 import type { Engine } from './engine.mjs';
 import { immutable } from './immutable.mts';
@@ -41,7 +41,6 @@ export class EngineEvents {
   #id?: () => string;
   trace?: EngineOptions['onTrace'];
   #onQueuedError?: EngineOptions['onQueuedDispatchError'];
-  #sequence = 0;
   #duringCommit = false;
   #publicationDepth = 0;
   readonly #observers = new Set<Observer>();
@@ -144,10 +143,17 @@ export class EngineEvents {
     const rollbackListeners = [...this.#rollback];
     for (const listener of rollbackListeners) this.deliver(listener);
   }
-  change(result: Updates, preview: boolean): ChangeSet {
+  // These callbacks belong to the start of the outer transaction. Either
+  // can throw, so run them before the session accepts a write.
+  start(preview = false): TransactionIdentity {
+    const transactionId = preview
+      ? 'preview'
+      : (this.#id?.() ?? `txn-${this.clock()}-${Math.random().toString(36).slice(2, 9)}`);
+    return { transactionId, timestamp: this.clock() };
+  }
+  change(identity: TransactionIdentity, result: Updates): ChangeSet {
     const change: ChangeSet = {
-      transactionId: preview ? 'preview' : (this.#id?.() ?? 'txn-' + ++this.#sequence),
-      timestamp: this.clock(),
+      ...identity,
       changes: result.values,
       errors: result.diagnostics ?? {},
       deletedPaths: result.deletedPaths ?? [],
@@ -162,7 +168,7 @@ export class EngineEvents {
   publish({ change, result, frame, actions, imported, schemaChanged, silent }: Publication) {
     const effective = !!changed(change);
     const declarations = new Set<string>();
-    for (const cmd of actions) if ('type' in cmd && cmd.type === 'PATCH_METADATA') declarations.add(cmd.path);
+    for (const cmd of actions) if (cmd.type === 'PATCH_METADATA') declarations.add(cmd.path);
     for (const path of result.metadataChangedPaths ?? []) declarations.add(path);
     this.emit(() => {
       this.lifecycle.prepare(
@@ -197,7 +203,7 @@ export class EngineEvents {
         },
         imported ? 'all' : [...declarations],
       );
-      if (this.trace && (frame || imported)) this.#emitTrace(change, result, frame ?? new Frame());
+      if (this.trace && (frame || imported)) this.#emitTrace(change, result, frame ?? new Frame(change));
       if (effective && !silent) {
         this.plugins.committed(change);
         const currentObservers = [...this.#observers];

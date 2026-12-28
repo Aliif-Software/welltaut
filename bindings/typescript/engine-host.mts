@@ -1,4 +1,4 @@
-import { encodeAction } from './commands.mts';
+import { captureAction, encodeAction } from './commands.mts';
 import type { ChangeSet, EngineOptions } from './engine-options.mjs';
 import type { Engine } from './engine.mjs';
 import { createExpressionTools } from './expressions.mts';
@@ -18,7 +18,7 @@ export function createInternalHost(
   lifecycle: Lifecycle,
   rows: RowIndex,
   logger: () => EngineOptions['logger'],
-  publish: (result: Updates, imported?: boolean) => ChangeSet,
+  publish: (commit: () => Updates, imported?: boolean) => ChangeSet,
 ): InternalHost {
   const schema = () => (engine.isCompiled() ? request(engine.session, { schema: null }).schema : {});
   return {
@@ -50,20 +50,21 @@ export function createInternalHost(
     restoreHistoryCheckpoint: (state, schema, options, sourceRows) => {
       engine.assertWritable();
       return publish(
-        request(engine.session, {
-          restore: {
-            state,
-            ...(schema && { schema }),
-            ...(options && { options }),
-            ...(sourceRows && { sourceRows }),
-          },
-        }),
+        () =>
+          request(engine.session, {
+            restore: {
+              state,
+              ...(schema && { schema }),
+              ...(options && { options }),
+              ...(sourceRows && { sourceRows }),
+            },
+          }),
         true,
       );
     },
     replayHistoryCommands: (commands) => {
       engine.assertWritable();
-      publish(request(engine.session, { batch: commands.map(encodeAction) }));
+      publish(() => request(engine.session, { batch: commands.map(captureAction).map(encodeAction) }));
     },
   };
 }

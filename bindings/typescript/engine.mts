@@ -12,6 +12,7 @@ import {
   type EngineOptions,
   type Limits,
   type Observer,
+  type TransactionIdentity,
 } from './engine-options.mts';
 import { Board, syncBlackboard } from './engine-view.mts';
 import { WtProtocolError } from './errors.mts';
@@ -37,7 +38,7 @@ import { request, structuredContext, importDocument } from './request.mts';
 import { RowIndex, RowListings } from './rows.mts';
 import { normalizeSchema, usesCalendar } from './schema-input.mts';
 import { snapshotData } from './snapshot.mts';
-import type { SyncResult } from './stage.mjs';
+import { emptyChange, type SyncResult } from './stage.mts';
 import { Transactions, type CommitOptions } from './transactions.mts';
 
 export { compileExtensions } from './engine-options.mts';
@@ -120,7 +121,7 @@ export class Engine {
       watchCalendar: () => {
         this.#functions.dateForEvaluation = () => this.today();
       },
-      publish: (result, options) => this.#publish(result, options),
+      publish: (identity, result, options) => this.#publish(identity, result, options),
     });
     this[internalHost] = createInternalHost(
       this,
@@ -128,7 +129,7 @@ export class Engine {
       this.#events.lifecycle,
       this.#rowIndex,
       () => this.#events.logger,
-      (result, imported) => this.#publish(result, { imported }),
+      (commit, imported) => this.#publish(this.#events.start(), commit(), { imported }),
     );
   }
   #open() {
@@ -171,10 +172,11 @@ export class Engine {
   }
   [restoreOwned](state: Snapshot) {
     this.assertWritable();
+    const identity = this.#events.start();
     const result = request(this.session, {
       restore: { state: snapshotData(state), options: { applyDefaults: false }, schema: this.getSchema() },
     });
-    this.#publish(result, { silent: true, imported: true });
+    this.#publish(identity, result, { silent: true, imported: true });
   }
   compile(schema: Schema, options: Calculation['options'] = {}): void {
     this[compileExtensions](schema, options);
@@ -192,8 +194,10 @@ export class Engine {
       this.#transactions.reopen();
       this.#disposed = false;
     }
+    const normalized = normalizeSchema(schema);
+    const calendar = usesCalendar(normalized);
     const compile = {
-      schema: normalizeSchema(schema),
+      schema: normalized,
       options: {
         maxReplyBytes: maxSessionBytes,
         ...(this.#decimal && { decimal: this.#decimal }),
@@ -202,7 +206,7 @@ export class Engine {
         ...this.getCollectionLimits(),
         maxHiddenResetPasses: this.#limits.maxHiddenResetPasses,
       },
-      today: this.today(),
+      ...(calendar && { today: this.today() }),
     };
     const publish = () => {
       const result = request(this.session, { compile });
@@ -230,7 +234,7 @@ export class Engine {
     this.#revision++;
     this.#schemaRevision++;
     this.#recordRevision++;
-    this.#functions.dateForEvaluation = usesCalendar(compile.schema) ? () => this.today() : undefined;
+    this.#functions.dateForEvaluation = calendar ? () => this.today() : undefined;
     this.#version = options.schemaVersion;
     this.#transactions.positionBindings = options.positionBindings === true;
     this.#precision = compile.options.defaultPrecision;
@@ -240,6 +244,9 @@ export class Engine {
   #syncBlackboard(fields: Fields & { deletedPaths?: string[] }, replace: boolean) {
     const sink = this.#sink;
     if (sink) this.#events.deliver(() => syncBlackboard(sink, fields, replace), 'Blackboard synchronization error:');
+  }
+  assertCompiled() {
+    if (!this.#compiled) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED', '', 'Engine not compiled');
   }
   isCompiled() {
     return this.#compiled;
@@ -288,6 +295,7 @@ export class Engine {
     return this.isCompiled() ? request(this.readSession, { schema: null }).schema : {};
   }
   explain(path: string) {
+    this.assertCompiled();
     return request(this.readSession, { explain: path }).explanation;
   }
   isComputedField(path: string) {
@@ -311,19 +319,26 @@ export class Engine {
     return node?.kind === 'value' && node.decimal === true;
   }
   isFieldVisible(path: string) {
-    if (!this.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED', '', 'Engine not compiled');
+    this.assertCompiled();
     const response = this.readSession.execute({ visibility: [path] });
     if (!response.ok && response.code !== 'WT_INVALID_COMMAND') throw new WtProtocolError(response.code, path);
     return response.ok ? (response.visibility[path] ?? true) : true;
   }
   evaluateVisibility() {
+    this.assertCompiled();
     return request(this.readSession, { visibility: null }).visibility;
   }
   getVisibilityError(path: string) {
-    return request(this.readSession, { visibility: [path] }).visibilityErrors[path];
+    if (!this.#compiled) return undefined;
+    const response = this.session.execute({ visibility: [path] });
+    if (!response.ok) {
+      if (response.code === 'WT_INVALID_COMMAND') return undefined;
+      throw new WtProtocolError(response.code, path);
+    }
+    return response.visibilityErrors[path];
   }
   [structuredContext]() {
-    if (!this.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED');
+    this.assertCompiled();
     return {
       board: this.#sink,
       precision: this.#precision,
@@ -336,19 +351,22 @@ export class Engine {
   }
 
   exportState(): OrderedSnapshot {
+    this.assertCompiled();
     return request(this.session, { export: null }).state;
   }
   importState(state: Snapshot, options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean }): ChangeSet {
     return this.#transactions.importState(state, options);
   }
   getCollectionRows(path: string): Row[] {
-    if (this.#disposed) return [];
+    if (!this.#compiled) return [];
     return (this.#transactions.frame?.rows ?? this.#rows).read(this.readSession, path, 'numeric');
   }
   getPresentationRows(path: string): Row[] {
+    this.assertCompiled();
     return (this.#transactions.frame?.rows ?? this.#rows).read(this.readSession, path, 'presentation');
   }
   exportCollectionRows() {
+    if (!this.#compiled) return {};
     const rows = this.exportState().rowKeys;
     return Object.fromEntries(Object.entries(rows).filter(([, entries]) => entries.length));
   }
@@ -365,14 +383,18 @@ export class Engine {
     return index === undefined ? '' : path + '[' + index + '].' + field;
   }
   appendItem(path: string, payload: Record<string, Input> = {}) {
+    if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
     return this.dispatch({ type: 'APPEND_ITEM', path, payload });
   }
   removeItem(path: string, index: number) {
-    return this.dispatch({ type: 'REMOVE_ITEM', path, index });
+    return this.execute([{ type: 'REMOVE_ITEM', path, index }]);
   }
   removeItemByKey(path: string, rowKey: string) {
     if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
-    return this.dispatch({ type: 'REMOVE_ITEM', path, rowKey });
+    this.assertWritable();
+    this.assertCompiled();
+    const index = (this.#transactions.frame?.rowIndex ?? this.#rowIndex).getIndex(path, rowKey);
+    return index === undefined ? emptyChange(this.#events.start()) : this.removeItem(path, index);
   }
   moveItemByKey(path: string, rowKey: string, toPosition: number) {
     return this.execute([{ type: 'MOVE_ITEM', path, rowKey, toPosition }]);
@@ -401,9 +423,9 @@ export class Engine {
     this.#events.logError(message, error);
   }
 
-  #publish(result: Updates, options: CommitOptions = {}): ChangeSet {
+  #publish(identity: TransactionIdentity, result: Updates, options: CommitOptions = {}): ChangeSet {
     const { silent = false, imported = false, frame, actions = frame?.commands ?? [] } = options;
-    const change = this.#events.change(result, false);
+    const change = this.#events.change(identity, result);
     this.#rows.publish(result);
     if (result.membershipChangedPaths?.length || result.removedFields?.length || imported) this.#rowIndex.clear();
     this.#syncBlackboard(result, false);
@@ -414,8 +436,7 @@ export class Engine {
     );
     const edits =
       frame?.schemaEdits ??
-      actions.filter((cmd) => 'type' in cmd && ['APPEND_ITEM', 'REMOVE_ITEM', 'PATCH_METADATA'].includes(cmd.type))
-        .length;
+      actions.filter((cmd) => ['APPEND_ITEM', 'REMOVE_ITEM', 'PATCH_METADATA'].includes(cmd.type)).length;
     this.#schemaRevision += edits || (schemaChanged ? 1 : 0);
     // A checked document creates only rows from existing item templates.
     // Keep the descriptor-copy shape across those writes.

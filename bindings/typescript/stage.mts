@@ -1,5 +1,5 @@
 import type { Command, FunctionCommand, ReadCommand, Session, SessionResult } from './calculate.mjs';
-import type { Action, ChangeSet } from './engine-options.mjs';
+import type { Action, ChangeSet, TransactionIdentity } from './engine-options.mjs';
 import { WtProtocolError } from './errors.mts';
 import { immutable } from './immutable.mts';
 import type { RowMove, MoveDelta } from './lifecycle.mjs';
@@ -47,7 +47,9 @@ export class Frame {
   rows: RowListings;
   schemaEdits = 0;
   rowIndex?: RowIndex;
-  constructor(parent?: RowListings, rowIndex?: RowIndex) {
+  readonly identity: TransactionIdentity;
+  constructor(identity: TransactionIdentity, parent?: RowListings, rowIndex?: RowIndex) {
+    this.identity = identity;
     this.rowIndex = rowIndex;
     this.rows = new RowListings(parent);
   }
@@ -80,10 +82,9 @@ export class Frame {
   }
 }
 
-export function emptyChange(): ChangeSet {
+export function emptyChange(identity: TransactionIdentity): ChangeSet {
   return immutable({
-    transactionId: '',
-    timestamp: 0,
+    ...identity,
     changes: {},
     errors: {},
     deletedPaths: [],

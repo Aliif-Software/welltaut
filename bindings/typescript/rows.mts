@@ -51,7 +51,6 @@ export class RowListings {
     if (cached?.presentation) this.#cache.set(path, { numeric: cached.numeric });
   }
   stage(action: Action) {
-    if (!('type' in action)) return;
     const { path, type } = action;
     if (type === 'MOVE_ITEM') this.#move(path);
     else if (type === 'REMOVE_ITEM' || type === 'APPEND_ITEM' || type === 'PATCH_METADATA') {

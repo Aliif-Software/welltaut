@@ -10,7 +10,10 @@ export interface StructuredImport {
   applyDefaults?: boolean;
   data: StructuredData;
 }
-type StructuredAction = Extract<Mutation, { type: 'SET_VALUE' | 'DELETE' | 'APPEND_ITEM' | 'REMOVE_ITEM' }>;
+type StructuredAction = Extract<
+  Mutation,
+  { type: 'SET_VALUE' | 'DELETE' | 'APPEND_ITEM' } | { type: 'REMOVE_ITEM'; index: number }
+>;
 
 export type Input = string | number | boolean | null | readonly Input[];
 export interface Edit {

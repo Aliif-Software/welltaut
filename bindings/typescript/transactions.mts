@@ -1,11 +1,10 @@
-import { assertAction, encodeAction, isWrite } from './commands.mts';
+import { captureAction, encodeAction, isWrite } from './commands.mts';
 import { plainRecord } from './delivery.mts';
 import type { EngineEvents } from './engine-events.mjs';
-import type { Action, ChangeSet, Limits, ValueNode } from './engine-options.mjs';
+import type { Action, ChangeSet, Limits, TransactionIdentity, ValueNode } from './engine-options.mjs';
 import { fieldNode, previewView } from './engine-view.mts';
 import type { Engine } from './engine.mjs';
 import { WtProtocolError } from './errors.mts';
-import { cloneData } from './immutable.mts';
 import type { PreviewView } from './plugins.mjs';
 import type { Session, Snapshot, StructuredImport, Updates } from './protocol.mjs';
 import { request } from './request.mts';
@@ -26,7 +25,7 @@ interface TransactionContext {
   limits: Limits;
   rows: RowListings;
   watchCalendar: () => void;
-  publish: (result: Updates, options?: CommitOptions) => ChangeSet;
+  publish: (identity: TransactionIdentity, result: Updates, options?: CommitOptions) => ChangeSet;
 }
 
 /** Coordinate callback lifetimes, savepoints, plugin derivation and preview isolation. */
@@ -76,9 +75,9 @@ export class Transactions {
     this.#projectingValidation = true;
     const paths = new Set<string>();
     for (const command of this.#frame.commands) {
-      if ('type' in command && ['REMOVE_ITEM', 'APPEND_ITEM', 'MOVE_ITEM'].includes(command.type)) continue;
+      if (['REMOVE_ITEM', 'APPEND_ITEM', 'MOVE_ITEM'].includes(command.type)) continue;
       paths.add(command.path);
-      if ('type' in command && command.type === 'RESET' && command.payload?.scope === 'SUBTREE') {
+      if (command.type === 'RESET' && command.payload?.scope === 'SUBTREE') {
         for (const path of Object.keys(this.#owner.getSchema()))
           if (path.startsWith(command.path + '.') || path.startsWith(command.path + '[')) paths.add(path);
       }
@@ -98,7 +97,10 @@ export class Transactions {
     this.assertWritable();
     if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
     if (!this.#frame && !this.#events.plugins.derives && !this.#events.trace)
-      return this.#publish({ ...request(this.#owner.session, { structuredImport: input }), writtenPaths });
+      return this.#publish(this.#events.start(), {
+        ...request(this.#owner.session, { structuredImport: input }),
+        writtenPaths,
+      });
     return this.batch(() => {
       const frame = this.#frame!;
       frame.structured = true;
@@ -123,6 +125,7 @@ export class Transactions {
   ): ChangeSet {
     this.assertWritable();
     if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    this.#owner.assertCompiled();
     state = snapshotData(state);
     if (this.#frame || this.#events.plugins.derives || this.#events.trace) {
       return this.batch((send) => {
@@ -153,7 +156,9 @@ export class Transactions {
         }
       });
     }
-    return this.#publish(request(this.#owner.session, { import: { state, options } }), { imported: true });
+    return this.#publish(this.#events.start(), request(this.#owner.session, { import: { state, options } }), {
+      imported: true,
+    });
   }
   #apply(frame: Frame, command: Action, alreadyApplied = false) {
     if (frame !== this.#frame) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
@@ -164,10 +169,9 @@ export class Transactions {
       while (commands.length) {
         const next: Action[] = [];
         for (const action of commands) {
-          assertAction(action);
-          const isolated = cloneData(action);
+          const isolated = captureAction(action);
           this.#trackDate(isolated);
-          if ('type' in isolated && isolated.type === 'MOVE_ITEM' && this.#events.lifecycle.recordMoves) {
+          if (isolated.type === 'MOVE_ITEM' && this.#events.lifecycle.recordMoves) {
             const { path, rowKey, toPosition } = isolated;
             const { position: from } = request(this.readSession, { row: { path, rowKey } });
             if (from !== undefined && from !== toPosition)
@@ -176,7 +180,7 @@ export class Transactions {
           if (alreadyApplied) alreadyApplied = false;
           else request(this.#owner.session, { stage: { apply: encodeAction(isolated) } });
           frame.rows.stage(isolated);
-          if ('type' in isolated && ['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type)) {
+          if (['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type)) {
             frame.rowIndex?.clear();
             frame.schemaEdits++;
           }
@@ -206,15 +210,15 @@ export class Transactions {
   }
 
   #trackDate(command: Action) {
-    if ('type' in command && command.type === 'PATCH_METADATA' && usesCalendar({ [command.path]: command.payload }))
-      this.#watchCalendar();
+    if (command.type === 'PATCH_METADATA' && usesCalendar({ [command.path]: command.payload })) this.#watchCalendar();
   }
 
   dispatch(command: Action): ChangeSet {
     this.assertWritable();
+    this.#owner.assertCompiled();
     if (this.#events.emitting) {
       this.#events.enqueue(command);
-      return emptyChange();
+      return emptyChange(this.#events.start());
     }
     // Blood validates and reserves one append atomically. Without a plugin
     // that can derive more edits, a nested copy of the whole form is redundant.
@@ -230,7 +234,7 @@ export class Transactions {
       frame.check();
       try {
         this.#apply(frame, command);
-        return emptyChange();
+        return emptyChange(frame.identity);
       } catch (error) {
         frame.failed = undefined;
         this.#events.rollback();
@@ -245,45 +249,43 @@ export class Transactions {
   execute(commands: readonly Action[]): ChangeSet {
     this.assertWritable();
     if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
-    if (!this.#owner.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED', '', 'Engine not compiled');
+    this.#owner.assertCompiled();
     if (this.#events.emitting || this.#deriving) throw new WtProtocolError('REENTRANT_TRANSACTION');
-    if (this.#frame) {
-      for (const command of commands) this.#apply(this.#frame, command);
-      return emptyChange();
-    }
     const captureMoves =
       this.#events.lifecycle.recordMoves && commands.some((cmd) => plainRecord(cmd) && cmd.type === 'MOVE_ITEM');
     const singleMove = captureMoves && commands.length === 1 && !this.positionBindings;
-    if (this.#events.plugins.derives || this.#events.trace || (captureMoves && !singleMove))
+    if (this.#frame || this.#events.plugins.derives || this.#events.trace || (captureMoves && !singleMove))
       return this.batch((send) => {
         for (const command of commands) send(command);
       });
-    const batch = commands.map(encodeAction);
-    for (const command of commands) this.#trackDate(command);
+    const identity = this.#events.start();
+    const actions = commands.map(captureAction);
+    const batch = actions.map(encodeAction);
+    for (const command of actions) this.#trackDate(command);
     const move = batch[0];
     let history: Frame | undefined;
     if (singleMove && 'type' in move && move.type === 'MOVE_ITEM') {
       const { path, rowKey, toPosition: to } = move;
       const { position: from } = request(this.#owner.session, { row: { path, rowKey } });
       if (from !== undefined && from !== to) {
-        history = new Frame();
+        history = new Frame(identity);
         history.moveDelta = { moves: [{ collectionPath: path, rowKey, from, to }], before: new Map() };
       }
     }
-    return this.#publish(request(this.#owner.session, { batch }), {
-      silent: commands.every((cmd) => cmd.silent),
-      frame: history,
-      actions: commands,
-    });
+    return this.#publish(identity, request(this.#owner.session, { batch }), { frame: history, actions });
   }
 
   preview(commands: readonly Action[]): ChangeSet {
     if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
     this.#assertCanPreview();
     if (this.#events.plugins.derives) return this.withPreview(commands, (_, change) => change);
-    return this.#events.change(request(this.#owner.session, { preview: commands.map(encodeAction) }), true);
+    return this.#events.change(
+      this.#events.start(true),
+      request(this.#owner.session, { preview: commands.map(captureAction).map(encodeAction) }),
+    );
   }
   #assertCanPreview() {
+    this.#owner.assertCompiled();
     if (this.#projecting || this.#frame) throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
     if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
   }
@@ -292,8 +294,7 @@ export class Transactions {
     if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
     if (!this.#events.plugins.derives && !this.#events.trace && commands.every(isWrite)) {
       const project = commands.map((command) => {
-        assertAction(command);
-        const copy = cloneData(command);
+        const copy = captureAction(command);
         frame.commands.push(copy);
         return copy;
       });
@@ -308,11 +309,11 @@ export class Transactions {
 
   withPreview<T>(commands: readonly Action[], project: (view: PreviewView, change: ChangeSet) => SyncResult<T>): T {
     this.#assertCanPreview();
-    const frame = this.#createFrame();
+    const frame = this.#createFrame(true);
     let active = true;
     try {
       this.#projecting = true;
-      const changes = this.#events.change(this.#preparePreview(frame, commands), true);
+      const changes = this.#events.change(frame.identity, this.#preparePreview(frame, commands));
       const view = previewView(
         this.#owner,
         () => {
@@ -342,8 +343,7 @@ export class Transactions {
       delta.presenceChangedPaths?.length ||
       delta.removedFields?.length ||
       frame.commands.some(
-        (cmd) =>
-          'type' in cmd && (cmd.type === 'REMOVE_ITEM' || cmd.type === 'APPEND_ITEM' || cmd.type === 'PATCH_METADATA'),
+        (cmd) => cmd.type === 'REMOVE_ITEM' || cmd.type === 'APPEND_ITEM' || cmd.type === 'PATCH_METADATA',
       )
     )
       return;
@@ -377,8 +377,9 @@ export class Transactions {
     };
   }
 
-  #createFrame() {
-    return new Frame(this.#frame?.rows ?? this.#rows, new RowIndex(() => this.#staged));
+  #createFrame(preview = false) {
+    const identity = this.#frame?.identity ?? this.#events.start(preview);
+    return new Frame(identity, this.#frame?.rows ?? this.#rows, new RowIndex(() => this.#staged));
   }
   #begin(frame = this.#createFrame()) {
     frame.derived = this.#frame?.derived ?? 0;
@@ -399,20 +400,21 @@ export class Transactions {
     this.assertWritable();
     if (this.#events.emitting || (this.#deriving && !this.#frame?.structured))
       throw new WtProtocolError('REENTRANT_TRANSACTION');
+    this.#owner.assertCompiled();
     const outer = this.#frame;
     const frame = this.#begin();
     let committed: Updates;
     try {
       const value = callback((command) => this.#apply(frame, command));
       frame.active = false;
-      if (this.#frame !== frame) return emptyChange();
+      if (this.#frame !== frame) return emptyChange(this.#events.start());
       if (frame.failed) throw frame.failed.error;
       assertSynchronous(value, 'asyncBatch');
       if (outer) {
         request(this.#owner.session, { stage: { commit: null } });
         this.#frame = outer;
         outer.merge(frame);
-        return emptyChange();
+        return emptyChange(frame.identity);
       }
       committed = this.#finish(frame);
       this.#frame = undefined;
@@ -426,8 +428,7 @@ export class Transactions {
       else this.#events.emit(() => this.#events.lifecycle.prepare(undefined, false, false, rollback));
       throw frame.failed?.error ?? error;
     }
-    return this.#publish(committed, {
-      silent: !frame.structured && !frame.imported && frame.commands.every((command) => command.silent),
+    return this.#publish(frame.identity, committed, {
       frame,
       imported: frame.imported,
     });

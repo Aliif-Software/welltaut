@@ -1,6 +1,6 @@
 import type { FunctionRegistration, Registry } from './functions.mjs';
 import type { PluginInput } from './plugins.mjs';
-import type { Calculation, DecimalOptions, Diagnostic, Input, Mutation, Updates } from './protocol.mjs';
+import type { Calculation, DecimalOptions, Diagnostic, Edit, Input, Mutation, Updates } from './protocol.mjs';
 
 const defaults = {
   maxCollectionRows: 100_000,
@@ -59,9 +59,12 @@ export interface EvaluationTraceEvent {
   visibilityErrors?: readonly Diagnostic[];
 }
 
-export interface ChangeSet {
+export interface TransactionIdentity {
   transactionId: string;
   timestamp: number;
+}
+
+export interface ChangeSet extends TransactionIdentity {
   changes: Record<string, Input>;
   errors: Record<string, Diagnostic>;
   deletedPaths: string[];
@@ -73,7 +76,9 @@ export interface ChangeSet {
 
 export type ValueNode = { kind: 'value'; value: Input; decimal?: true } | { kind: 'error'; error: Diagnostic };
 
-export type Action = Mutation & { origin?: string; silent?: boolean };
+// The low-level protocol also supports short writes and removal by key.
+// Public commands use the 0.3.0 discriminants and concrete row indices.
+export type Action = Exclude<Mutation, Edit | { type: 'REMOVE_ITEM'; rowKey: string }> & { origin?: string };
 export interface Commit {
   fields: Updates | null;
   imported?: boolean;
