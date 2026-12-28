@@ -59,7 +59,7 @@ priv fn predicate_decimal(s: Session, path: str, rule: Predicate) -> bool {
 // the effective null of a hidden omit field.
 priv fn evaluate_visibility(s: Session, path: str, rule: Predicate) -> Visibility {
     let decimal = predicate_decimal(s, path, rule)
-    let result = calculate(path, rule.expr, s, decimal, Set.new())
+    let result = calculate(path, rule.expr, s, decimal, Set.new(), "visibility")
     if result is Cell.Failed { issue } {
         return Visibility { visible: false, issue: .Some(issue.clone()) }
     }
@@ -98,14 +98,20 @@ priv fn journal_visibility(mut s: Session, path: str) {
     }
 }
 
-priv fn refresh_node(mut s: Session, path: str) {
+priv fn refresh_node(mut s: Session, path: str, mut calls: Vec<std.json.Value>) {
     if s.visibility.rules.get_view(path) is .Some(rule) {
         let result = evaluate_visibility(s, path, rule)
+        if result.issue is .Some(problem) {
+            if problem.invocation is .Some(call) { calls.push(call.clone()); return }
+        }
         journal_visibility(mut s, path)
         install_visibility(mut s.visibility, path, move result)
     }
     if s.rules.get_view(path) is .Some(expr) {
-        let result = calculate(path, expr, s, s.exact.contains(path), s.visibility.omitted)
+        let result = calculate(path, expr, s, s.exact.contains(path), s.visibility.omitted, "value")
+        if result is Cell.Failed { issue } {
+            if issue.invocation is .Some(call) { calls.push(call.clone()); return }
+        }
         write_cell(mut s, path, move result)
     }
 }

@@ -29,7 +29,7 @@ priv fn replay(mut engine: Session, mut source: Vec<HistoryEntry>, mut destinati
         if draft.layout.rows.sequence < engine.layout.rows.sequence {
             draft.layout.rows.sequence = engine.layout.rows.sequence
         }
-        let candidate = compile_draft(move draft, engine.today)?
+        let candidate = compile_draft(move draft, engine)?
         let changes = structural_changes(engine, candidate)
         let reply = render_changes(candidate, changes, move status)?
         destination.push(HistoryEntry.Structure { restore: current_draft(engine) })

@@ -112,6 +112,6 @@ priv fn import_state(mut live: LiveSession, request: std.json.Value) -> str fail
     let draft = import_layout(live.engine.layout, state, plan)?
     if state.version == 2 { validate_presence(mut draft, state, plan)? }
     restore_inputs(mut draft, state, defaults)?
-    let candidate = compile_draft(move draft, live.engine.today)?
+    let candidate = compile_draft(move draft, live.engine)?
     publish_candidate(mut live, move candidate, false)?
 }

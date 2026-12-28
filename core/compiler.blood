@@ -157,16 +157,17 @@ priv fn cycle_issue() -> SessionIssue {
 }
 
 priv fn compile_layout(move layout: Layout, move today: Option<str>) -> Session fails { SessionIssue } {
-    compile_candidate(move layout, move today, .None)?
+    compile_candidate(move layout, move today, .None, HostFunctions {})?
 }
 
-priv fn compile_draft(move draft: Draft, today: Option<str>) -> Session fails { SessionIssue } {
-    compile_candidate(move draft.layout, today.clone(), .Some(move draft.inputs))?
+priv fn compile_draft(move draft: Draft, source: Session) -> Session fails { SessionIssue } {
+    compile_candidate(move draft.layout, source.today.clone(), .Some(move draft.inputs), source.host)?
 }
 
-priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inputs: Option<Map<str, Value>>) -> Session fails { SessionIssue } {
+priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inputs: Option<Map<str, Value>>, host: HostFunctions) -> Session fails { SessionIssue } {
     let symbols = collect_symbols(layout)?
     let s = empty_session(Set.new(), move today)
+    s.host = host.clone()
     s.shape = index_shape(layout)
     s.layout = move layout
     // Take the declaration table out while compiling it. Bindings consult the
@@ -205,7 +206,7 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
             } else { s.cells.insert(path.clone(), Cell.Missing) }
         }
     }
-    recompute(mut s, plan)
+    recompute(mut s, plan, false)?
     reset_hidden(mut s)?
     s
 }

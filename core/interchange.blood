@@ -113,6 +113,10 @@ priv fn decode_request(input: [u8]) -> std.json.Value fails { SessionIssue } {
 }
 
 priv fn compile_request(request: std.json.Value) -> Session fails { SessionIssue } {
+    compile_host_request(request, HostFunctions {})?
+}
+
+priv fn compile_host_request(request: std.json.Value, host: HostFunctions) -> Session fails { SessionIssue } {
     let fields = object_fields(request)?
     let today: Option<str> = .None
     let inputs = Map.new<str, Value>()
@@ -159,7 +163,7 @@ priv fn compile_request(request: std.json.Value) -> Session fails { SessionIssue
     }
     if fields.get_view("options") is .Some(options) { decode_options(mut layout, options)? }
     initialize_rows(mut layout)?
-    let s = compile_layout(move layout, move today)?
+    let s = compile_candidate(move layout, move today, .None, host)?
     let _ = s.batch(edits, false)?
     s
 }

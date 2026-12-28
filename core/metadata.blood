@@ -104,7 +104,7 @@ priv fn input_from_cell(value: Value, path: str) -> Value fails { SessionIssue }
     value.clone()
 }
 
-priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.Value>, unset: [str], today: Option<str>) fails { SessionIssue } {
+priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.Value>, unset: [str], source: Session) fails { SessionIssue } {
     materialize_patch(mut draft, path)?
     let field = draft.layout.fields.lookup(path) ?? Declaration {}
     let calculated = field.rule.is_some()
@@ -123,7 +123,7 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
         if updates.contains("value") { value = field.initial.clone() }
         else if calculated {
             // A removed formula leaves its most recent result as an editable input.
-            let previous = compile_draft(draft.clone(), today)?
+            let previous = compile_draft(draft.clone(), source)?
             value = field.initial.clone()
             if previous.cells.get_view(path) is .Some(cell) {
                 if cell is Cell.Ready { value: current } { value = .Some(current.clone()) }

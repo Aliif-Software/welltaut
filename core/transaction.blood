@@ -86,20 +86,13 @@ priv fn dirty_dependents(mut s: Session, path: str) {
     }
 }
 
-priv fn flush(mut s: Session, plan: [str]) {
-    for path in plan {
-        if !s.dirty.remove(path) { continue }
-        refresh_node(mut s, path)
-    }
-}
-
 pub fn Session.read_staged(mut s: Session, path: str) -> Value fails { EvalIssue, SessionIssue } {
     if s.frames.is_empty() { fail no_transaction() }
     if s.dirty.contains(path) {
         let .Some(plan) = s.graph.targeted_plan(path, s.dirty) else {
             fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: path.clone() }
         }
-        flush(mut s, plan)
+        recompute(mut s, plan, true)?
     }
     observed_value(s, s.cells, path)?
 }
@@ -118,7 +111,7 @@ priv fn flush_dirty(mut s: Session) fails { SessionIssue } {
         let .Some(plan) = s.graph.plan(s.dirty.items_view()) else {
             fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "" }
         }
-        flush(mut s, plan)
+        recompute(mut s, plan, true)?
     }
 }
 
@@ -196,9 +189,9 @@ pub fn Session.batch(mut s: Session, edits: [Edit], preview: bool) -> Delta fail
         }
         s.commit()?
     } catch {
-        SessionIssue { code, path } => {
+        SessionIssue { code, path, calls } => {
             s.rollback()?
-            fail SessionIssue { code: code.clone(), path: path.clone() }
+            fail SessionIssue { code: code.clone(), path: path.clone(), calls: calls.clone() }
         },
     }
 }

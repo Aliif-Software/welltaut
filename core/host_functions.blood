@@ -1,0 +1,129 @@
+namespace welltaut
+
+// Host extensions are scoped to a single command. A suspended command has
+// published nothing. Its next submission includes previously returned values.
+priv struct HostFunctions {
+    definitions: Map<str, HostArity> = Map.new()
+    answers: Map<str, Vec<HostAnswer>> = Map.new()
+    round: u64 = 0
+}
+
+@derive(Copy)
+priv struct HostArity {
+    minimum: u64
+    maximum: u64
+}
+
+priv enum HostAnswer {
+    Value { value: Value }
+    Error { code: str, message: str }
+}
+
+priv struct CallFrame {
+    scope: str = ""
+    definitions: Map<str, HostArity> = Map.new()
+    answers: Vec<HostAnswer> = []
+    position: u64 = 0
+}
+
+priv fn function_frame(host: HostFunctions, path: str, phase: str) -> CallFrame {
+    if host.definitions.is_empty() { return CallFrame {} }
+    let scope = "${host.round}:$phase:$path"
+    let answers = host.answers.lookup(scope) ?? []
+    CallFrame { scope: move scope, definitions: host.definitions.clone(), answers: move answers }
+}
+
+priv fn host_call(mut frame: CallFrame, name: str, args: [Value]) -> Value fails { EvalIssue } {
+    let index = frame.position
+    frame.position += 1
+    if index < frame.answers.len() {
+        match frame.answers[index] {
+            HostAnswer.Value { value } => return value.clone(),
+            HostAnswer.Error { code, message } => fail EvalIssue { code: code.clone(), message: message.clone() },
+        }
+    }
+    let arguments = std.buf.new<std.json.Value>()
+    for arg in args { arguments.push(encode_result(arg)?) }
+    let call = std.json.object()
+    call.push("scope", std.json.Value.Str { value: frame.scope.clone() })
+    call.push("name", std.json.Value.Str { value: name.clone() })
+    call.push("args", std.json.Value.List { items: move arguments })
+    fail EvalIssue { code: "WT_CALL_REQUIRED", invocation: .Some(call.finish()) }
+}
+
+priv fn arity_count(v: std.json.Value, name: str) -> u64 fails { SessionIssue } {
+    let .Some(raw) = v.get_view(name) else { fail bad_request(name) }
+    let .Some(count) = raw.as_u64() else { fail bad_request(name) }
+    count
+}
+
+priv fn function_arity(v: std.json.Value) -> HostArity fails { SessionIssue } {
+    let kind = scope_text(v, "kind")?
+    if kind == "exact" {
+        let count = arity_count(v, "count")?
+        return HostArity { minimum: count, maximum: count }
+    }
+    let minimum = arity_count(v, "min")?
+    if kind == "variadic" { return HostArity { minimum, maximum: 9007199254740991 } }
+    if kind != "range" { fail bad_request("kind") }
+    let maximum = arity_count(v, "max")?
+    if maximum < minimum { fail bad_request("max") }
+    HostArity { minimum, maximum }
+}
+
+priv fn function_answer(v: std.json.Value) -> HostAnswer fails { SessionIssue } {
+    if v.get_view("value") is .Some(raw) {
+        if v.get_view("error").is_some() { fail bad_request("value") }
+        return HostAnswer.Value { value: decode_input(raw, "value")? }
+    }
+    let .Some(error) = v.get_view("error") else { fail bad_request("error") }
+    HostAnswer.Error { code: scope_text(error, "code")?, message: scope_text(error, "message")? }
+}
+
+priv fn host_functions(v: std.json.Value) -> HostFunctions fails { SessionIssue } {
+    let host = HostFunctions {}
+    let .Some(functions) = v.get_view("functions") else { fail bad_request("functions") }
+    let .Object { keys: names, values: definitions } = functions else { fail bad_request("functions") }
+    for i in 0..names.len() {
+        let name = names.get(i).clone()
+        if host.definitions.contains(name) || name.is_empty() { fail bad_request(name) }
+        host.definitions.insert(move name, function_arity(definitions.get(i))?)
+    }
+    let .Some(answers) = v.get_view("answers") else { return host }
+    let .Object { keys, values } = answers else { fail bad_request("answers") }
+    for i in 0..keys.len() {
+        let .List { items } = values.get(i) else { fail bad_request("answers") }
+        let replies = Vec.new<HostAnswer>()
+        for j in 0..items.len() { replies.push(function_answer(items.get(j))?) }
+        if host.answers.contains(keys.get(i)) { fail bad_request("answers") }
+        host.answers.insert(keys.get(i).clone(), move replies)
+    }
+    host
+}
+
+priv fn discard_functions(mut live: LiveSession) {
+    live.engine.host = HostFunctions {}
+}
+
+priv fn execute_host_command(mut live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(command) = request.get_view("command") else { fail bad_request("command") }
+    if request.get_view("revision") is .Some(raw) {
+        if raw.as_u64() != .Some(live.revision) { fail bad_request("revision") }
+    }
+    live.engine.host = host_functions(request)?
+    defer discard_functions(mut live)
+    try {
+        dispatch_command(mut live, command, false)?
+    } catch {
+        SessionIssue { code, path, calls } => {
+            if calls.is_empty() { fail SessionIssue { code: code.clone(), path: path.clone() } }
+            check_reply("{\"ok\":true,\"calls\":${std.json.encode(calls)}${live_status(live)}}")?
+        },
+    }
+}
+
+priv fn require_answers(calls: [std.json.Value]) fails { SessionIssue } {
+    if !calls.is_empty() {
+        fail SessionIssue { code: "WT_CALL_REQUIRED", path: "", calls: calls.to_vec() }
+    }
+}

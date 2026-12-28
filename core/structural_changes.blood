@@ -128,9 +128,9 @@ priv fn apply_commands(mut live: LiveSession, v: std.json.Value, preview: bool) 
         }
         let draft = current_draft(live.engine)
         for edit in edits { set_draft_input(mut draft, edit.path, edit.value)? }
-        apply_mutation(mut draft, operation, live.engine.today)?
-        for j in i + 1..items.len() { apply_mutation(mut draft, decode_mutation(items.get(j))?, live.engine.today)? }
-        let candidate = compile_draft(move draft, live.engine.today)?
+        apply_mutation(mut draft, operation, live.engine)?
+        for j in i + 1..items.len() { apply_mutation(mut draft, decode_mutation(items.get(j))?, live.engine)? }
+        let candidate = compile_draft(move draft, live.engine)?
         return publish_candidate(mut live, move candidate, preview)?
     }
     edit_session(mut live, edits, preview)?

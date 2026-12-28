@@ -4,6 +4,7 @@ pub struct Session {
     priv layout: Layout
     priv shape: Shape
     priv today: Option<str>
+    priv host: HostFunctions = HostFunctions {}
     priv exact: Set<str>
     priv frames: Vec<Savepoint>
     priv dirty: Set<str>
@@ -17,6 +18,7 @@ pub struct Session {
 pub struct SessionIssue {
     code: str
     path: str
+    calls: Vec<std.json.Value> = []
 }
 
 pub fn compile_session(inputs: Map<str, Value>, rules: Map<str, str>) -> Session fails { SessionIssue } {
@@ -49,26 +51,40 @@ priv fn compile_for_date(inputs: Map<str, Value>, rules: Map<str, str>, precisio
     compile_layout(move layout, move today)?
 }
 
-priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>) -> Cell {
+priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>, phase: str) -> Cell {
     let runtime = Runtime { decimal, today: s.today.clone() }
-    let value = try { materialize(evaluate_node(expr, s.cells, omitted, runtime, [], expr.root)?)? } catch {
-        EvalIssue { code, message, chain, dependency, pattern } => {
+    let frame = function_frame(s.host, path, phase)
+    let value = try { materialize(evaluate_node(expr, s.cells, omitted, runtime, mut frame, [], expr.root)?)? } catch {
+        EvalIssue { code, message, chain, dependency, pattern, invocation } => {
             let cause = chain.clone()
             if cause.is_empty() && !dependency.is_empty() && dependency != path { cause.push(dependency.clone()) }
             if cause.is_empty() || cause[cause.len() - 1] != path { cause.push(path.clone()) }
             return Cell.Failed { issue: EvalIssue {
                 code: code.clone(), message: message.clone(), pattern: pattern.clone()
-                dependency: dependency.clone(), chain: move cause
+                dependency: dependency.clone(), chain: move cause, invocation: invocation.clone()
             } }
         },
     }
     Cell.Ready { value: move value }
 }
 
-priv fn recompute(mut session: Session, plan: [str]) {
+priv fn recompute(mut session: Session, plan: [str], dirty_only: bool) fails { SessionIssue } {
+    let calls = Vec.new<std.json.Value>()
+    let blocked = Set.new<str>()
     for path in plan {
-        refresh_node(mut session, path)
+        if dirty_only && !session.dirty.remove(path) { continue }
+        if blocked.contains(path) {
+            for child in session.graph.consumers(path) { let _ = blocked.insert(child.clone()) }
+            continue
+        }
+        let count = calls.len()
+        refresh_node(mut session, path, mut calls)
+        if count != calls.len() {
+            for child in session.graph.consumers(path) { let _ = blocked.insert(child.clone()) }
+        }
     }
+    require_answers(calls)?
+    if !session.host.definitions.is_empty() { session.host.round += 1 }
 }
 
 pub fn Session.edit(mut session: Session, path: str, move value: Value) fails { SessionIssue } {

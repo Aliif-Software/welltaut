@@ -26,7 +26,7 @@ priv fn check_reply(move reply: str) -> str fails { SessionIssue } {
 }
 
 priv fn replace_session(mut live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
-    let candidate = compile_request(request)?
+    let candidate = compile_host_request(request, live.engine.host)?
     let meta = live_metadata(live.revision + 1, 0, 0)
     let reply = check_reply(render_fields(candidate, candidate.cells, candidate.graph.declarations.keys_view(), meta))?
     transfer_validation(live.engine, mut candidate, true)
@@ -69,17 +69,25 @@ priv fn edit_session(mut live: LiveSession, edits: [Edit], preview: bool) -> str
         }
         reply
     } catch {
-        SessionIssue { code, path } => {
+        SessionIssue { code, path, calls } => {
             live.engine.rollback()?
-            fail SessionIssue { code: code.clone(), path: path.clone() }
+            fail SessionIssue { code: code.clone(), path: path.clone(), calls: calls.clone() }
         },
     }
 }
 
 priv fn execute_command(mut live: LiveSession, input: [u8]) -> str fails { SessionIssue } {
-    let .Object { keys, values } = decode_request(input)? else { fail bad_request("") }
+    dispatch_command(mut live, decode_request(input)?, true)?
+}
+
+priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensions: bool) -> str fails { SessionIssue } {
+    let .Object { keys, values } = request else { fail bad_request("") }
     if keys.len() != 1 { fail bad_request("") }
     let op = keys.get(0).clone()
+    if op == "withFunctions" {
+        if !extensions { fail bad_request(op) }
+        return execute_host_command(mut live, values.get(0))?
+    }
     if op == "compile" { return replace_session(mut live, values.get(0))? }
     if op == "migrate" { return migrate_request(values.get(0), live_status(live))? }
     if op == "asyncValidation" { return async_command(mut live, values.get(0))? }

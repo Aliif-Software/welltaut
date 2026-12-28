@@ -17,6 +17,7 @@ pub struct ValidationResult {
     path: str
     errors: Vec<ValidationMessage> = []
     warnings: Vec<ValidationMessage> = []
+    priv calls: Vec<std.json.Value> = []
 }
 
 priv fn compile_checks(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool) fails { SessionIssue } {
@@ -87,7 +88,7 @@ priv fn test_builtin(check: CompiledCheck, value: Value) -> bool {
     }
 }
 
-priv fn test_check(s: Session, path: str, check: CompiledCheck, candidate: Option<Value>, context: ValidationContext) -> bool fails { EvalIssue } {
+priv fn test_check(s: Session, path: str, check: CompiledCheck, candidate: Option<Value>, context: ValidationContext, index: u64) -> bool fails { EvalIssue } {
     if check is CompiledCheck.Test { rule } {
         let today = if context.today.is_some() { context.today.clone() } else { s.today.clone() }
         let runtime = Runtime { decimal: predicate_decimal(s, path, rule), today: move today }
@@ -95,7 +96,8 @@ priv fn test_check(s: Session, path: str, check: CompiledCheck, candidate: Optio
             runtime.candidate_path = path.clone()
             runtime.candidate = candidate.clone()
         }
-        let value = evaluate_node(rule.expr, s.cells, s.visibility.omitted, runtime, [], rule.expr.root)?
+        let frame = function_frame(s.host, path, "validate:$index")
+        let value = evaluate_node(rule.expr, s.cells, s.visibility.omitted, runtime, mut frame, [], rule.expr.root)?
         let Value.Boolean { value: passed } = value else { return false }
         return passed
     }
@@ -127,8 +129,9 @@ priv fn evaluate_checks(s: Session, path: str, candidate: Option<Value>, context
             }
             if passed { continue }
         } else {
-            let passed = try { test_check(s, path, checks[i], candidate, context)? } catch {
-                EvalIssue { code, message, pattern } => {
+            let passed = try { test_check(s, path, checks[i], candidate, context, i)? } catch {
+                EvalIssue { code, message, pattern, invocation } => {
+                    if invocation is .Some(call) { result.calls.push(call.clone()) }
                     if !pattern.is_empty() {
                         problem.code = code.clone()
                         problem.message = message.clone()

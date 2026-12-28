@@ -77,5 +77,6 @@ priv fn validation_status(live: LiveSession, request: std.json.Value, context: V
     let report = if request is std.json.Value.Object { .. } {
         scoped_report(live.engine, request, context)?
     } else { path_report(live.engine, request, context)? }
+    require_answers(report.calls)?
     check_reply("{\"ok\":true,\"status\":${report_json(report)}${live_status(live)}}")?
 }

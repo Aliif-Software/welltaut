@@ -1,3 +1,6 @@
+import { WtProtocolError } from './errors.mts';
+import { FunctionHost, type FunctionCallback, type FunctionArity } from './functions.mts';
+export { WtProtocolError } from './errors.mts';
 import type {
   Calculation,
   Command,
@@ -33,17 +36,6 @@ export interface ChangeSet {
 }
 
 export type ValueNode = { kind: 'value'; value: Input; decimal?: true } | { kind: 'error'; error: Diagnostic };
-
-export class WtProtocolError extends Error {
-  readonly code: string;
-  readonly details: { path: string };
-  constructor(code: string, path = '', message = code) {
-    super(path ? message + ' at "' + path + '"' : message);
-    this.name = 'WtProtocolError';
-    this.code = code;
-    this.details = { path };
-  }
-}
 
 export function request<C extends Command>(session: Session, command: C): Extract<SessionResult<C>, { ok: true }> {
   const result = session.execute(command);
@@ -127,6 +119,7 @@ function synchronous(result: unknown) {
 /** One application session. Host state holds listeners and pending callback commands only. */
 export class Engine {
   readonly session: Session;
+  readonly #functions: FunctionHost;
   readonly #clock: () => number;
   readonly #logger: EngineOptions['logger'];
   readonly #board = new Board(this);
@@ -142,14 +135,22 @@ export class Engine {
   #commands?: Action[];
 
   constructor(runtime: Pick<Runtime, 'createSession'>, options: EngineOptions = {}) {
-    this.session = runtime.createSession();
+    this.#functions = new FunctionHost(runtime.createSession());
+    this.session = this.#functions;
     this.#clock = options.clock ?? Date.now;
     this.#logger = options.logger;
+  }
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback, options?: { pure?: boolean }) {
+    this.#functions.register(name, arity, evaluate, options);
+  }
+  getFunctionRegistry() {
+    return this.#functions.view;
   }
   compile(schema: Schema, options: Calculation['options'] = {}): void {
     if (this.isInTransaction()) throw new WtProtocolError('WT_RECOMPILE_INSIDE_BATCH');
     const today = this.today();
     request(this.session, { compile: { schema, options, today } });
+    this.#functions.freeze();
     this.#revision++;
     this.#schemaRevision++;
     this.#version = options.schemaVersion;

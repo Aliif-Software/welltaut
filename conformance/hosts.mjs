@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createRuntime } from '../bindings/typescript/calculate.mts';
 import { checkAsync } from './async-validation.mjs';
 import { checkCollections } from './collections.mjs';
+import { checkFunctions } from './functions.mjs';
 import { checkHandles, checkLimits } from './lifetime.mjs';
 import { checkSessions } from './live.mjs';
 import { checkMigrations } from './migrations.mjs';
@@ -148,6 +149,7 @@ try {
   await checkVisibility({ runtime, example, nativeFile, directory, compile });
   await checkValidations({ runtime, example, nativeFile, directory, compile });
   await checkAsync({ runtime, example, nativeFile, directory, compile });
+  checkFunctions({ runtime, example, nativeFile });
   checkHandles(module);
   await checkLimits(runtime, example, nativeFile, directory);
   for (let i = 0; i < 200; i++) assert.deepEqual(calculate(invoice), results[0]);

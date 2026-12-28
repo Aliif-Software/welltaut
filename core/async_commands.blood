@@ -25,6 +25,7 @@ priv fn finish_validation(mut live: LiveSession, path: str, request: std.json.Va
     }
     let .Some(value) = live.engine.validation.candidates.lookup(path) else { fail bad_request(path) }
     let result = validate_candidate(live.engine, path, move value, validation_context(request)?)
+    require_answers(result.calls)?
     for message in errors {
         result.errors.push(ValidationMessage { rule: "async", message: message.clone() })
     }

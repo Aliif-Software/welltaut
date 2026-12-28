@@ -7,6 +7,11 @@ if (args.Length < 2)
 }
 
 using var engine = new Calculator(args[0]);
+if (args[1] == "--functions")
+{
+    FunctionCheck.Run(engine);
+    return 0;
+}
 if (args[1] == "--async")
 {
     await AsyncCheck.Run(engine);

@@ -166,6 +166,26 @@ export interface Explanation {
   visibilityRule?: string;
 }
 
+export type FunctionArity =
+  | { readonly kind: 'exact'; readonly count: number }
+  | { readonly kind: 'range'; readonly min: number; readonly max: number }
+  | { readonly kind: 'variadic'; readonly min: number };
+
+export type FunctionAnswer = { value: Input } | { error: Pick<Diagnostic, 'code' | 'message'> };
+export interface Invocation {
+  scope: string;
+  name: string;
+  args: Input[];
+}
+export interface FunctionCommand {
+  withFunctions: {
+    command: Command;
+    revision?: number;
+    functions: Record<string, FunctionArity>;
+    answers: Record<string, FunctionAnswer[]>;
+  };
+}
+
 export type Command =
   | { schema: readonly string[] | null }
   | { explain: string }
@@ -212,16 +232,16 @@ type Reply<C> = C extends { schema: unknown }
                 ? { ok: true; state: Snapshot }
                 : Updates;
 
-export type SessionResult<C extends Command = Command> =
+export type SessionResult<C extends Command | FunctionCommand = Command> =
   | Failure
-  | (Reply<C> & {
+  | ((C extends FunctionCommand ? Reply<Command> | { ok: true; calls: Invocation[] } : Reply<C>) & {
       revision: number;
       canUndo: boolean;
       canRedo: boolean;
     });
 
 export interface Session {
-  execute<C extends Command>(command: C): SessionResult<C>;
+  execute<C extends Command | FunctionCommand>(command: C): SessionResult<C>;
   /** Called after a committed revision, or with null when this session closes. */
   onRevision(listener: (revision: number | null) => void): () => void;
   dispose(): void;
@@ -248,7 +268,7 @@ const maxResponse = 4_194_304;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
-function encode(request: Calculation | Command): Uint8Array {
+function encode(request: Calculation | Command | FunctionCommand): Uint8Array {
   const json = JSON.stringify(request, (_key, v) => {
     if (typeof v === 'number' && !Number.isFinite(v)) throw new TypeError('Expected a finite input');
     if (v === undefined || typeof v === 'symbol' || typeof v === 'function')
@@ -365,7 +385,7 @@ export function createTransportSession(exchange: (input: Uint8Array) => string, 
         observers.delete(listener);
       };
     },
-    execute<C extends Command>(command: C): SessionResult<C> {
+    execute<C extends Command | FunctionCommand>(command: C): SessionResult<C> {
       if (disposed) throw new Error('Session is disposed');
       const input = encode(command);
       try {

@@ -48,6 +48,7 @@ priv fn validate_request(live: LiveSession, request: std.json.Value) -> str fail
     let result = if request.get_view("value") is .Some(raw) {
         validate_candidate(live.engine, path, decode_input(raw, path)?, context)
     } else { evaluate_checks(live.engine, path, .None, context) }
+    require_answers(result.calls)?
     let record = result_record(result).encode()
     check_reply("{\"ok\":true,\"result\":${record}${live_status(live)}}")?
 }
@@ -69,6 +70,7 @@ priv fn validation_issue(path: str, row_key: Option<str>, kind: str, messages: [
 }
 
 priv struct ValidationReport {
+    calls: Vec<std.json.Value> = []
     results: Vec<std.json.Value> = []
     errors: Map<str, Vec<str>> = Map.new()
     failures: Map<str, std.json.Value> = Map.new()
@@ -78,6 +80,7 @@ priv struct ValidationReport {
 }
 
 priv fn add_result(mut report: ValidationReport, result: ValidationResult, row_key: Option<str>, ordered: bool) {
+    for call in result.calls { report.calls.push(call.clone()) }
     report.results.push(result_record(result))
     if result.errors.is_empty() { return }
     let i = report.errors.ensure(result.path.clone(), [])
