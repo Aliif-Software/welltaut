@@ -98,5 +98,5 @@ priv fn graph_cycle(graph: Graph) -> SessionIssue {
         message.push("${name} -> ")
     }
     message.push(path)
-    SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "", message: move message }
+    SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "", message: move message, cycle: groups[0].clone() }
 }

@@ -27,6 +27,7 @@ pub struct SessionIssue {
     code: str
     path: str
     calls: Vec<std.json.Value> = []
+    cycle: Vec<str> = []
     details: std.json.Value = std.json.Value.Null
     reason: str = ""
     message: str = ""

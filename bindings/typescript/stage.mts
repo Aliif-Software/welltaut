@@ -3,7 +3,7 @@ import type { Action, ChangeSet } from './engine.mjs';
 import { WtProtocolError } from './errors.mts';
 import { immutable } from './immutable.mts';
 import type { RowMove, MoveDelta } from './lifecycle.mjs';
-import { RowListings } from './rows.mts';
+import { RowListings, type RowIndex } from './rows.mts';
 
 export type SyncResult<T> = T & (Extract<T, PromiseLike<unknown>> extends never ? unknown : never);
 
@@ -46,7 +46,9 @@ export interface Effect {
 export class Frame {
   rows: RowListings;
   schemaEdits = 0;
-  constructor(parent?: RowListings) {
+  rowIndex?: RowIndex;
+  constructor(parent?: RowListings, rowIndex?: RowIndex) {
+    this.rowIndex = rowIndex;
     this.rows = new RowListings(parent);
   }
   readonly started = performance.now();
@@ -65,6 +67,7 @@ export class Frame {
     for (const command of child.commands) this.commands.push(command);
     for (const move of child.moves) this.moves.push(move);
     this.rows = child.rows;
+    this.rowIndex = child.rowIndex;
     this.schemaEdits = child.schemaEdits;
     this.imported ||= child.imported;
     this.structured ||= child.structured;

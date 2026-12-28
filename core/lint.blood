@@ -162,8 +162,11 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
     // field. A staged compile builds bindings without executing any formula.
     layout.unresolved = true
     try { let _ = compile_candidate(move layout, .None, .None, HostFunctions { definitions: report.definitions.clone() }, true)? } catch {
-        SessionIssue { code, path, .. } => {
-            if code == "COMPILE_CYCLE_DETECTED" { lint_error(mut report, path, "CYCLE_DETECTED", "Dependency cycle detected") }
+        SessionIssue { code, path, cycle, .. } => {
+            if code == "COMPILE_CYCLE_DETECTED" {
+                if cycle.is_empty() { lint_error(mut report, path, "CYCLE_DETECTED", "Dependency cycle detected") }
+                else { lint_error(mut report, cycle[0], "CYCLE_DETECTED", "Cycles detected: ${std.text.join(cycle, " -> ")}") }
+            }
         },
     }
 }

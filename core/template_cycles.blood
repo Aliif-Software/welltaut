@@ -81,8 +81,16 @@ priv fn check_template_cycles(layout: Layout, symbols: Symbols, graph: Graph) fa
             fields.insert(move path, field.clone())
         }
     }
+    // Visit referenced rows in dependency discovery order so a cycle's
+    // first reported field is stable when a dormant sibling is projected.
+    let ordered = Set.new<u64>()
+    for i in 0..layout.fields.len() { let _ = ordered.insert(i) }
+    for path in scopes.paths.items_view() {
+        if fields.index_of_opt(path) is .Some(i) { let _ = ordered.insert(i) }
+    }
+    for i in 0..fields.len() { let _ = ordered.insert(i) }
     let analysis = Graph.new()
-    for i in 0..fields.len() {
+    for i in ordered.items_view() {
         let path = fields.keys_view()[i]
         if graph.declarations.get_view(path) is .Some(edges) {
             analysis.register(path, edges[..])

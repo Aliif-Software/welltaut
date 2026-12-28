@@ -144,6 +144,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         "lookup" => render_lookup(live, values.get(0))?,
         "explain" => render_explanation(live, values.get(0))?,
         "read" => select_fields(live, values.get(0))?,
+        "row" => render_row(live, values.get(0))?,
         "rows" => render_rows(live, values.get(0))?,
         "preview" | "batch" => apply_commands(mut live, values.get(0), op == "preview")?,
         "undo" | "redo" => {

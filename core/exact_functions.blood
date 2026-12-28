@@ -8,7 +8,9 @@ priv fn exact_number(value: Value, policy: DecimalPolicy) -> Decimal fails { Eva
     match value {
         Value.Exact { value: x } => x.clone(),
         Value.Number { value: x } => {
-            if x.abs() > 9007199254740991.0 { fail overflow() }
+            if x.abs() > 9007199254740991.0 {
+                fail EvalIssue { code: "EVAL_NUMERIC_OVERFLOW", message: "Cannot promote an unsafe integer" }
+            }
             let text = ""
             std.text.push_f64_shortest(mut text, x)
             parse_input_decimal(text, policy)?

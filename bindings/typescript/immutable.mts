@@ -33,6 +33,12 @@ export function cloneData<T>(value: T): T {
   const result = copy(value);
   while (pending.length) {
     const [source, target] = pending.pop()!;
+    // Arrays carry indexed data only. Ignore host annotations such as toJSON
+    // and retain any non-enumerable entries.
+    if (Array.isArray(source)) {
+      for (let i = 0; i < source.length; i++) if (Object.hasOwn(source, i)) Reflect.set(target, i, copy(source[i]));
+      continue;
+    }
     for (const key of Object.keys(source)) {
       const child = copy(Reflect.get(source, key));
       if (key === '__proto__')

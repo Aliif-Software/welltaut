@@ -43,11 +43,43 @@ priv fn set_draft_input(mut draft: Draft, path: str, input: Value) fails { Sessi
     include_parents(mut draft.layout.present, path)
 }
 
-priv fn materialize_fields(mut draft: Draft, path: str, slot: u64, template: u64, defaults: bool) fails { SessionIssue } {
-    let prefix = "${path}[${slot}]."
+// Validate a row before reserving its slot. A rejected append leaves
+// both previously accepted rows and the next identity untouched.
+priv fn prepare_row(draft: Draft, prefix: str, template: u64, overrides: Map<str, Value>) -> Map<str, Value> fails { SessionIssue } {
+    let values = Map.new<str, Value>()
+    let fields = draft.layout.templates[template]
+    let count = draft.layout.fields.len()
+    for i in 0..fields.len() {
+        let name = fields.keys_view()[i]
+        let key = "${prefix}${name}"
+        let field = fields.values_view()[i]
+        let existing = draft.layout.fields.get_view(key)
+        if existing.is_none() { count += 1 }
+        if field.template.is_some() { continue }
+        if overrides.get_view(name) is .Some(value) {
+            let target = if existing is .Some(prior) { prior.to_owned() } else { field.clone() }
+            ensure_writable(target, key)?
+            let input = normalize_input(key, value.to_owned(), decimal_input(draft.layout, target), draft.layout.decimal, "WT_INVALID_COMMAND")?
+            values.insert(move key, move input)
+        } else if existing.is_none() && field.rule.is_none() {
+            if field.initial is .Some(initial) {
+                let input = normalize_input(key, initial.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "COMPILE_INVALID_METADATA")?
+                values.insert(move key, move input)
+            }
+        }
+    }
+    if count > 100000 { fail invalid_field("") }
+    values
+}
+
+priv fn install_row(mut draft: Draft, prefix: str, template: u64, defaults: bool, inputs: Map<str, Value>) {
     let fields = draft.layout.templates[template]
     for i in 0..fields.len() {
         let key = "${prefix}${fields.keys_view()[i]}"
+        if inputs.get_view(key) is .Some(value) {
+            draft.inputs.insert(key.clone(), value.to_owned())
+            include_parents(mut draft.layout.present, key)
+        }
         if draft.layout.fields.contains(key) { continue }
         let field = fields.values_view()[i]
         if field.template.is_some() {
@@ -56,37 +88,32 @@ priv fn materialize_fields(mut draft: Draft, path: str, slot: u64, template: u64
                 let _ = draft.layout.present.insert(key.clone())
                 include_parents(mut draft.layout.present, key)
             }
-        } else if defaults && field.rule.is_none() {
-            if field.initial is .Some(initial) {
-                let value = normalize_input(key, initial.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "COMPILE_INVALID_METADATA")?
-                draft.inputs.insert(key.clone(), move value)
-                include_parents(mut draft.layout.present, key)
-            }
         }
         draft.layout.fields.insert(move key, field.clone())
     }
 }
 
-priv fn append_row(mut draft: Draft, path: str, defaults: bool) -> u64 fails { SessionIssue } {
+priv fn materialize_fields(mut draft: Draft, path: str, slot: u64, template: u64, defaults: bool) fails { SessionIssue } {
+    let prefix = "${path}[${slot}]."
+    let values = if defaults { prepare_row(draft, prefix, template, Map.new())? } else { Map.new<str, Value>() }
+    install_row(mut draft, prefix, template, defaults, values)
+}
+
+priv fn append_row(mut draft: Draft, path: str, defaults: bool, overrides: Map<str, Value>) -> u64 fails { SessionIssue } {
     let template = collection_template(draft.layout, path)?
     let i = ensure_collection(mut draft.layout.rows, path)
     let slot = draft.layout.rows.roots.values_view()[i].next
+    let prefix = "${path}[${slot}]."
+    let values = if defaults { prepare_row(draft, prefix, template, overrides)? } else { Map.new<str, Value>() }
     allocate_row(mut draft.layout.rows, path, slot)?
     let _ = draft.layout.present.insert(path.clone())
     include_parents(mut draft.layout.present, path)
-    materialize_fields(mut draft, path, slot, template, defaults)?
+    install_row(mut draft, prefix, template, defaults, values)
     slot
 }
 
 priv fn append_item(mut draft: Draft, path: str, overrides: Map<str, Value>) fails { SessionIssue } {
-    let slot = append_row(mut draft, path, true)?
-    let template = collection_template(draft.layout, path)?
-    for j in 0..overrides.len() {
-        let name = overrides.keys_view()[j]
-        let .Some(field) = draft.layout.templates[template].get_view(name) else { continue }
-        if field.template.is_some() { continue }
-        set_draft_input(mut draft, "${path}[${slot}].${name}", overrides.values_view()[j])?
-    }
+    let _ = append_row(mut draft, path, true, overrides)?
 }
 
 priv fn remove_item(mut draft: Draft, path: str, slot: u64) fails { SessionIssue } {

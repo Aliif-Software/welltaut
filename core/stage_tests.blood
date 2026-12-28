@@ -133,3 +133,28 @@ test "failed operands are tied to the selected branch and survive upstream propa
     let result = execute_command(mut live, query)?
     assert !result.contains("\"causePaths\":[\"a\"]") && result.contains("\"causePaths\":[\"b\"]")
 }
+
+test "pending appends validate immediately and bind once before read, nesting and seal" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"items\":{\"collection\":{\"itemSchema\":{\"n\":{\"value\":1},\"folder\":{\"group\":true}}}},\"total\":{\"rule\":\"SUM(items[*].n)\"}}}}")?
+    let start = "{\"stage\":{\"begin\":null}}"
+    let append = "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"items\"}}}"
+    let _ = execute_command(mut live, start)?
+    let _ = execute_command(mut live, append)?
+    assert issue_code(mut live, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"items\",\"payload\":{\"folder\":4}}}}") == "WT_INVALID_COMMAND"
+    let _ = execute_command(mut live, append)?
+    assert live.stages[0].state.layout.rows.count == 0
+    assert live.stages[0].pending_rows.is_some()
+    assert execute_command(mut live, "{\"stage\":{\"read\":{\"row\":{\"path\":\"items\",\"index\":1}}}}")?.contains("items#2")
+    assert live.stages[0].state.layout.rows.count == 2
+    assert execute_command(mut live, "{\"row\":{\"path\":\"items\",\"index\":1}}")?.contains("\"row\":null")
+    let _ = execute_command(mut live, append)?
+    let _ = execute_command(mut live, start)?
+    let _ = execute_command(mut live, append)?
+    let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+    let _ = execute_command(mut live, append)?
+    assert execute_command(mut live, "{\"stage\":{\"seal\":null}}")?.contains("\"total\":4")
+    let _ = execute_command(mut live, "{\"stage\":{\"commit\":null}}")?
+    assert execute_command(mut live, "{\"row\":{\"path\":\"items\",\"rowKey\":\"items#4\"}}")?.contains("\"index\":3")
+    assert live.engine.layout.rows.sequence == 4
+}

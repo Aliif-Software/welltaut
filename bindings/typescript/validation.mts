@@ -133,6 +133,7 @@ export class WtValidation {
     const status =
       !fields ||
       (!!imported && !!schemaChanged) ||
+      !!fields.declarationsAdded ||
       !!effective ||
       removed ||
       !!affected?.size ||
@@ -175,10 +176,9 @@ export class WtValidation {
     }
   }
   [hasRule](path: string, name: string) {
-    return (
-      this.engine.isCompiled() &&
-      !!this.engine.explain(path).validations?.some((rule) => rule.rule.trim() === name.trim())
-    );
+    if (!this.engine.isCompiled()) return false;
+    const response = this.engine.readSession.execute({ schema: [path] });
+    return response.ok && !!response.schema[path]?.validations?.some((rule) => rule.rule.trim() === name.trim());
   }
   [subscribeDrafts](listener: (change: FieldDraftChange) => void) {
     this.engine.assertWritable();
@@ -369,14 +369,15 @@ export class WtValidation {
   private readFieldSlice(path: string) {
     const status = this.getValidationStatus([path]);
     const validation = status.results[0];
-    const explanation =
-      this.engine.isCompiled() && !this.#disposed ? this.engine.explain(path) : { value: undefined, visible: true };
+    const active = this.engine.isCompiled() && !this.#disposed;
+    const response = active ? this.engine.readSession.execute({ read: [path] }) : undefined;
+    const visible = !active || this.engine.isFieldVisible(path);
     const evaluationError = status.evaluationErrors[path];
-    const draft = explanation.visible ? this.#drafts.get(path) : undefined;
+    const draft = visible ? this.#drafts.get(path) : undefined;
     return {
       path,
-      value: explanation.value,
-      visible: explanation.visible,
+      value: response?.ok ? response.values[path] : undefined,
+      visible,
       validation,
       isValid: (validation?.valid ?? true) && !evaluationError,
       error: draft?.message ?? validation?.errors[0]?.message ?? evaluationError?.message,
@@ -467,9 +468,9 @@ export class WtValidation {
     this.engine.assertWritable();
     this.engine[internalHost].adapters?.assertWritable(this);
   }
-  [hasImpure]() {
+  readonly [hasImpure] = () => {
     return this.#validators.impure.size > 0 || this.rules.impureValidationPaths.size > 0;
-  }
+  };
   [stageAsync](commit: () => void, discard?: () => void) {
     if (this.#disposed) discard?.();
     else this.engine.stageEffect(commit, discard);

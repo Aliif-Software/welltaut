@@ -28,7 +28,7 @@ priv struct HostArity {
 
 priv enum HostAnswer {
     Value { value: Value }
-    Error { code: str, message: str }
+    Error { code: str, message: str, pattern: str }
 }
 
 priv struct CallFrame {
@@ -53,7 +53,7 @@ priv fn next_answer(mut frame: CallFrame) -> Option<Value> fails { EvalIssue } {
     if index < frame.answers.len() {
         match frame.answers[index] {
             HostAnswer.Value { value } => return .Some(value.clone()),
-            HostAnswer.Error { code, message } => fail EvalIssue { code: code.clone(), message: message.clone() },
+            HostAnswer.Error { code, message, pattern } => fail EvalIssue { code: code.clone(), message: message.clone(), pattern: pattern.clone() },
         }
     }
     .None
@@ -96,7 +96,8 @@ priv fn function_answer(v: std.json.Value) -> HostAnswer fails { SessionIssue } 
         return HostAnswer.Value { value: decode_input(raw, "value")? }
     }
     let .Some(error) = v.get_view("error") else { fail bad_request("error") }
-    HostAnswer.Error { code: scope_text(error, "code")?, message: scope_text(error, "message")? }
+    let pattern = if error.get_view("patternProblem").is_some() { scope_text(error, "patternProblem")? } else { "" }
+    HostAnswer.Error { code: scope_text(error, "code")?, message: scope_text(error, "message")?, pattern }
 }
 
 priv fn host_functions(v: std.json.Value) -> HostFunctions fails { SessionIssue } {

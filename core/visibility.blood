@@ -52,9 +52,8 @@ priv fn same_visibility(left: Visibility, right: Visibility) -> bool {
 }
 
 priv fn predicate_decimal(s: Session, path: str, rule: Predicate) -> bool {
-    if s.layout.fields.get_view(path) is .Some(field) {
-        if field.precision is NumericMode.Standard { return false }
-    }
+    // An explicit Standard mode controls the field value. Predicates can
+    // still promote through a Decimal dependency of their own.
     if rule.explicit_decimal || s.exact.contains(path) { return true }
     for dep in rule.dependencies { if s.exact.contains(dep) { return true } }
     false

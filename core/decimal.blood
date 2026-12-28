@@ -9,7 +9,7 @@ pub struct Decimal {
     priv scale: i64 = 0
 }
 
-priv fn overflow() -> EvalIssue { EvalIssue { code: "EVAL_NUMERIC_OVERFLOW" } }
+priv fn overflow() -> EvalIssue { EvalIssue { code: "EVAL_NUMERIC_OVERFLOW", message: "Decimal exceeds configured arithmetic limits" } }
 
 priv fn ten_power(n: u64) -> std.bigint.BigInt {
     let product = std.bigint.BigInt.one()

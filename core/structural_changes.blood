@@ -3,6 +3,7 @@ namespace welltaut
 priv struct StructuralChanges {
     fields: Vec<str> = []
     deleted: Vec<str> = []
+    declarations_added: bool = false
     removed_fields: Vec<str> = []
     replaced_fields: Vec<str> = []
     order: Vec<str> = []
@@ -73,7 +74,10 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
     }
     for path in after.layout.fields.keys_view() {
         if before.exact.contains(path) != after.exact.contains(path) { changes.precision.push(path.clone()) }
-        if metadata_changed(before.layout, after.layout, path) { changes.metadata.push(path.clone()) }
+        if metadata_changed(before.layout, after.layout, path) {
+            changes.metadata.push(path.clone())
+            if !before.layout.fields.contains(path) { changes.declarations_added = true }
+        }
         let .Some(next) = after.cells.get_view(path) else { continue }
         if next is Cell.Missing { continue }
         if before.cells.get_view(path) is .Some(previous) {
@@ -150,6 +154,7 @@ priv fn render_updates(next: Session, cells: Map<str, Cell>, paths: [str], chang
         let affected = affected_validations(next, paths, changes)
         if !affected.is_empty() { status.push(",\"validationChangedPaths\":${std.json.encode(affected)}") }
     }
+    if changes.declarations_added { status.push(",\"declarationsAdded\":true") }
     if !changes.metadata.is_empty() { status.push(",\"metadataChangedPaths\":${std.json.encode(changes.metadata)}") }
     if !changes.visibility.is_empty() { status.push(",\"visibilityChanges\":${std.json.encode(changes.visibility)}") }
     if !changes.visibility_errors.is_empty() { status.push(",\"visibilityErrorChanges\":${std.json.encode(changes.visibility_errors)}") }
@@ -160,6 +165,27 @@ priv fn render_updates(next: Session, cells: Map<str, Cell>, paths: [str], chang
     if !changes.membership.is_empty() { status.push(",\"membershipChangedPaths\":${std.json.encode(changes.membership)}") }
     if !changes.presence.is_empty() { status.push(",\"presenceChangedPaths\":${std.json.encode(changes.presence)}") }
     check_reply(next.layout.reply_limit, render_fields(next, cells, paths, status))?
+}
+
+// Resolve either direction without allocating the complete row listing.
+priv fn lookup_row(rows: Rows, v: std.json.Value) -> Option<Row> fails { SessionIssue } {
+    let options = object_fields(v)?
+    if options.len() != 2 { fail bad_request("row") }
+    let path = scope_text(v, "path")?
+    let index = if options.contains("index") { read_slot(options, "index")? }
+                else {
+                    let .Some(slot) = slot_for_key(rows, path, read_key(options)?) else { return .None }
+                    slot
+                }
+    let .Some(group) = rows.roots.get_view(path) else { return .None }
+    let .Some(key) = group.keys.get_view(index) else { return .None }
+    .Some(Row { key: key.to_owned(), index })
+}
+
+priv fn render_row(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
+    let row = lookup_row(live.engine.layout.rows, v)?
+    let data = if row is .Some(value) { std.json.encode(value) } else { "null" }
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"row\":${data}${live_status(live)}}")?
 }
 
 priv fn render_rows(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {

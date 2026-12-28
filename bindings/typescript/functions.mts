@@ -88,7 +88,10 @@ const builtins = builtinDefinitions();
 function normalize(output: ReturnType<FunctionCallback>): FunctionAnswer {
   let value: unknown = output;
   if (typeof output === 'object' && output !== null && !Array.isArray(output) && 'ok' in output) {
-    if (output.ok === false) return { error: { code: output.error.code, message: output.error.message } };
+    if (output.ok === false) {
+      const { code, message, patternProblem } = output.error;
+      return { error: { code, message, ...(patternProblem !== undefined && { patternProblem }) } };
+    }
     value = output.value;
   }
   const invalid = { error: { code: 'EVAL_TYPE_MISMATCH', message: 'Expected an engine value' } };

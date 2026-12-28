@@ -58,6 +58,7 @@ export interface Notice {
 // Adapter clocks and listener lists belong to the host. The low-level client
 // has no framework dependencies and can run directly in Node without bundling.
 export interface Publisher {
+  readonly guarded?: boolean;
   commit(
     change: ChangeSet | undefined,
     schema: boolean,
@@ -88,6 +89,7 @@ export interface LifecycleQueries {
     value?: Input,
   ): EvaluationResult;
   getVisibilityErrors(): ReadonlyMap<string, Diagnostic>;
+  readonly validationIndex: { rows: { getRowKey(path: string, index: number): string | undefined } };
   lookupField(path: string): FieldLookup | undefined;
   getRawBlackboardNode(path: string): ValueNode | undefined;
   getCompileRevision(): number;

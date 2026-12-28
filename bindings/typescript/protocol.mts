@@ -205,7 +205,7 @@ export type FunctionArity =
   | { readonly kind: 'range'; readonly min: number; readonly max: number }
   | { readonly kind: 'variadic'; readonly min: number };
 
-export type FunctionAnswer = { value: Input } | { error: Pick<Diagnostic, 'code' | 'message'> };
+export type FunctionAnswer = { value: Input } | { error: Pick<Diagnostic, 'code' | 'message' | 'patternProblem'> };
 export interface Invocation {
   scope: string;
   name: string;
@@ -241,6 +241,7 @@ export interface Updates extends Fields {
   skippedNoOpCount?: number;
   writtenPaths?: string[];
   deletedPaths?: string[];
+  declarationsAdded?: true;
   removedFields?: string[];
   replacedFields?: string[];
   membershipChangedPaths?: string[];
@@ -295,6 +296,7 @@ type Queries = {
   >;
   read: Method<Selection, Fields>;
   schema: Method<Selection, { ok: true; schema: Schema; exact: string[] }>;
+  row: Method<{ path: string } & ({ index: number } | { rowKey: string }), { ok: true; row: Row | null }>;
   rows: Method<string, Fields & { rows: { numeric: Row[]; presentation: Row[] } }>;
   lookup: Method<string, { ok: true; field: FieldLookup | null }>;
   precision: Method<readonly string[], { ok: true; exact: string[] }>;

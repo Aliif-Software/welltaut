@@ -9,7 +9,7 @@ import {
   type SchemaTransformOptions,
 } from '../../packages/core/src/schema/schema-transform';
 import type { Runtime, Schema, Calculation } from './calculate.mts';
-import { Engine, type EngineOptions } from './engine.mts';
+import { Engine, compileExtensions, type CompileExtensions, type EngineOptions } from './engine.mts';
 import type { Publisher } from './lifecycle.mts';
 import { createLinter as createSchemaLinter, type LintOptions } from './lint.mts';
 
@@ -53,9 +53,10 @@ export { createUniqueValidator, createRemoteValidator } from '../../packages/cor
 // Its static types name the original classes, whose private fields are nominal.
 export function createEngineClass(runtime: Pick<Runtime, 'createSession'>) {
   return class WtEngine extends Engine {
+    readonly #options: ReturnType<typeof validateDecimalOptions>;
     constructor(options?: EngineOptions & { timeZone?: string }) {
       if (arguments.length > 1) throw new TypeError('WtEngine accepts a single options object: new WtEngine(options?)');
-      if (options?.decimal !== undefined) validateDecimalOptions(options.decimal);
+      const effective = validateDecimalOptions(options?.decimal);
       super(
         runtime,
         options,
@@ -63,19 +64,34 @@ export function createEngineClass(runtime: Pick<Runtime, 'createSession'>) {
         createDateFormatter(options?.timeZone ?? 'UTC'),
         options?.timeZone,
       );
+      this.#options = effective;
+    }
+    getDecimalOptions() {
+      return { ...this.#options };
     }
     override compile(
       input: Schema | AuthoringSchema,
       options: NonNullable<Calculation['options']> & SchemaTransformOptions = {},
+    ) {
+      this[compileExtensions](input, options);
+    }
+    override [compileExtensions](
+      input: Schema | AuthoringSchema,
+      options: CompileExtensions & SchemaTransformOptions,
+      install?: () => void,
     ) {
       const { schemaRegistry, ...engineOptions } = options;
       if (isAuthoringSchema(input as WtSchema | AuthoringSchema)) {
         const { coreSchema, schemaVersion } = new SchemaTransform({ schemaRegistry }).transform(
           input as AuthoringSchema,
         );
-        return super.compile(coreSchema, { ...engineOptions, schemaVersion: options.schemaVersion ?? schemaVersion });
+        return super[compileExtensions](
+          coreSchema,
+          { ...engineOptions, schemaVersion: options.schemaVersion ?? schemaVersion },
+          install,
+        );
       }
-      return super.compile(input as Schema, engineOptions);
+      return super[compileExtensions](input as Schema, engineOptions, install);
     }
   };
 }

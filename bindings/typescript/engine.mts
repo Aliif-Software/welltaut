@@ -3,7 +3,7 @@ import { DispatchQueue, plainRecord } from './delivery.mts';
 import { createExpressionTools, invokeLazy, utcDay } from './expressions.mts';
 import { Lifecycle, internalHost, type LifecycleQueries, type PublisherFactory } from './lifecycle.mts';
 import { Plugins, type Plugin, type PluginInput, type PreviewView } from './plugins.mts';
-import { RowListings } from './rows.mts';
+import { RowIndex, RowListings } from './rows.mts';
 import { checkSchemaDepth, usesCalendar } from './schema-input.mts';
 import { snapshotData } from './snapshot.mts';
 import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
@@ -193,9 +193,17 @@ type Observer = (change: ChangeSet) => void;
 function normalizeSchema(schema: Schema): Schema {
   if (!plainRecord(schema)) throw new WtProtocolError('COMPILE_INVALID_METADATA');
   checkSchemaDepth(schema);
+  return normalizeFields(schema);
+}
+
+function normalizeFields(schema: Schema): Schema {
   const fields = Object.entries(schema).map(([path, field]) => {
     if (!plainRecord(field)) throw new WtProtocolError('COMPILE_INVALID_METADATA', path);
     const normalized = Object.fromEntries(Object.entries(field).filter(([, value]) => value !== undefined));
+    if (Array.isArray(field.value)) normalized.value = cloneData(field.value);
+    const collection = schema[path]!.collection;
+    if (collection?.itemSchema)
+      normalized.collection = { ...collection, itemSchema: normalizeFields(collection.itemSchema) };
     return [path, normalized];
   });
   return Object.fromEntries(fields);
@@ -286,6 +294,7 @@ export class Engine {
   readonly #formatDate: (epoch: number) => string;
   #logger: EngineOptions['logger'];
   readonly #rows = new RowListings();
+  readonly #rowIndex = new RowIndex(() => this.session);
   readonly #board = new Board(this);
   readonly #observers = new Set<Observer>();
   readonly #updates = new Set<(commit: Commit) => void>();
@@ -295,7 +304,11 @@ export class Engine {
   #schemaRevision = 0;
   #version?: string;
   #disposed = false;
-  #emitting = false;
+  #duringCommit = false;
+  #publicationDepth = 0;
+  get #emitting() {
+    return this.#duringCommit || !!this.#lifecycle.adapters?.guarded;
+  }
   #sequence = 0;
   #staged: Session;
   readonly #plugins: Plugins;
@@ -339,7 +352,7 @@ export class Engine {
     const invoke = (fn: () => void) => this.#deliver(fn);
     const adapters = makePublisher?.(
       () => this.inPreview(),
-      (fn) => this.#emit(fn),
+      (fn) => this.#emit(fn, false),
       invoke,
     );
     this.#lifecycle = new Lifecycle(invoke, adapters);
@@ -356,10 +369,16 @@ export class Engine {
       attachLifecycleObserver: this.#lifecycle.attachLifecycleObserver,
       getCompileRevision: () => this.getCompileRevision(),
       getLogger: () => this.#logger,
-      lookupField: (path) =>
-        this.isCompiled() && !this.isInTransaction()
-          ? immutable(request(this.session, { lookup: path }).field ?? undefined)
-          : undefined,
+      validationIndex: { rows: this.#rowIndex },
+      lookupField: (path) => {
+        if (!path || !this.isCompiled() || this.isInTransaction() || this.inPreview()) return undefined;
+        const { field } = request(this.session, { lookup: path });
+        if (!field) return undefined;
+        for (const ancestor of field.ancestors) {
+          this.#rowIndex.getRowKey(ancestor.collectionPath, ancestor.index, ancestor);
+        }
+        return immutable(field);
+      },
       getRawBlackboardNode: (path) => this.#board.get(path),
       isInPreview: () => this.inPreview(),
       getReadonlySchema: () => (this.isInTransaction() ? schema() : this.getSchema()),
@@ -420,6 +439,7 @@ export class Engine {
   }
   [registryRollback]() {
     this.assertWritable();
+    if (this.#registry && !this.#registry.captureRegistrationRollback) return undefined;
     return this.#functions.checkpoint();
   }
   [attachPlugins](plugins: readonly PluginInput[]) {
@@ -484,6 +504,7 @@ export class Engine {
       }
     } else publish();
     this.#rows.clear();
+    this.#rowIndex.clear();
     this.#compiled = true;
     this.#revision++;
     this.#schemaRevision++;
@@ -499,7 +520,7 @@ export class Engine {
       this.#plugins.compiled(schema);
       for (const listener of [...this.#compiles])
         if (!this.#disposed) this.#deliver(listener, 'Compile listener error:');
-    });
+    }, false);
   }
   #syncBlackboard(fields: Fields & { deletedPaths?: string[] }, replace: boolean) {
     const sink = this.#sink;
@@ -577,16 +598,30 @@ export class Engine {
     return request(this.readSession, { explain: path }).explanation;
   }
   isComputedField(path: string) {
-    return this.isCompiled() && this.explain(path).rule !== undefined;
+    return this.isCompiled() && !!request(this.readSession, { lookup: path }).field?.isComputed;
   }
   isDecimalInput(path: string) {
-    return this.isCompiled() && this.getSchema()[path]?.precision === 'DECIMAL' && !this.isComputedField(path);
+    if (!this.isCompiled()) return false;
+    const response = this.readSession.execute({ schema: [path] });
+    if (!response.ok) return false;
+    const field = response.schema[path];
+    return (
+      !!field &&
+      field.rule === undefined &&
+      !field.group &&
+      !field.collection &&
+      (field.precision === 'DECIMAL' || (!field.precision && !!field.numericInput && this.#precision === 'DECIMAL'))
+    );
   }
   isDecimalResult(path: string) {
-    return this.isComputedField(path) && request(this.readSession, { schema: [path] }).exact.includes(path);
+    const node = this.#board.get(path);
+    return node?.kind === 'value' && node.decimal === true;
   }
   isFieldVisible(path: string) {
-    return this.explain(path).visible;
+    if (!this.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED', '', 'Engine not compiled');
+    const response = this.readSession.execute({ visibility: [path] });
+    if (!response.ok && response.code !== 'WT_INVALID_COMMAND') throw new WtProtocolError(response.code, path);
+    return response.ok ? (response.visibility[path] ?? true) : true;
   }
   evaluateVisibility() {
     return request(this.readSession, { visibility: null }).visibility;
@@ -598,21 +633,21 @@ export class Engine {
     if (!this.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED');
     return { board: this.#sink, precision: this.#precision, decimal: this.#decimal };
   }
-  [importDocument](document: StructuredImport, writtenPaths: string[]): ChangeSet {
+  [importDocument](input: StructuredImport, writtenPaths: string[]): ChangeSet {
     this.assertWritable();
     if (this.#emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
     if (!this.#frame && !this.#plugins.derives && !this.#trace)
-      return this.#publish({ ...request(this.session, { structuredImport: document }), writtenPaths }, false);
+      return this.#publish({ ...request(this.session, { structuredImport: input }), writtenPaths }, false);
     return this.batch(() => {
       const frame = this.#frame!;
       frame.structured = true;
       if (!this.#plugins.derives) {
-        request(this.session, { stage: { structuredImport: document } });
+        request(this.session, { stage: { structuredImport: input } });
         for (const path of writtenPaths) frame.written.push(path);
         frame.rows.clear();
         return;
       }
-      request(this.session, { stage: { structuredBegin: document } });
+      request(this.session, { stage: { structuredBegin: input } });
       for (;;) {
         const { action } = request(this.session, { stage: { structuredNext: null } });
         if (!action) break;
@@ -642,6 +677,7 @@ export class Engine {
         request(this.session, { stage: { import: { state, options } } });
         this.#frame!.imported = true;
         this.#frame!.rows.clear();
+        this.#frame!.rowIndex?.clear();
         const schema = this.getSchema();
         const input = (path: string) => {
           const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
@@ -673,15 +709,16 @@ export class Engine {
     return Object.fromEntries(Object.entries(rows).filter(([, entries]) => entries.length));
   }
   getCollectionRowKey(path: string, index: number) {
-    return this.getCollectionRows(path).find((row) => row.index === index)?.key;
+    if (!this.isCompiled()) return undefined;
+    return (this.#frame?.rowIndex ?? this.#rowIndex).getRowKey(path, index);
   }
   readonly dependencyGraph = Object.freeze({
     getDependencies: (path: string) => request(this.readSession, { dependencies: path }).dependencies,
   });
   resolveCollectionPath(path: string, key: string, field: string) {
-    const row = this.getCollectionRows(path).find((row) => row.key === key);
-    if (!row) return '';
-    return path + '[' + row.index + '].' + field;
+    if (!this.isCompiled()) return '';
+    const index = (this.#frame?.rowIndex ?? this.#rowIndex).getIndex(path, key);
+    return index === undefined ? '' : path + '[' + index + '].' + field;
   }
   appendItem(path: string, payload: Record<string, Input> = {}) {
     return this.dispatch({ type: 'APPEND_ITEM', path, payload });
@@ -767,6 +804,7 @@ export class Engine {
     if (preview) return change;
     const effective = changed(change);
     this.#rows.publish(result);
+    if (result.membershipChangedPaths?.length || result.removedFields?.length || imported) this.#rowIndex.clear();
     this.#syncBlackboard(result, false);
     const schemaChanged = !!(
       result.metadataChangedPaths?.length ||
@@ -823,14 +861,19 @@ export class Engine {
     return change;
   }
 
-  #emit(run: () => void) {
-    if (this.#emitting) return run();
-    this.#emitting = true;
+  #emit(run: () => void, commit = true) {
+    const previous = this.#duringCommit;
+    this.#duringCommit ||= commit;
+    this.#publicationDepth++;
     try {
       run();
     } finally {
-      this.#emitting = false;
+      this.#duringCommit = previous;
+      if (--this.#publicationDepth === 0) this.#drainQueue();
     }
+  }
+
+  #drainQueue() {
     this.#queue.drain(
       (action) => this.dispatch(action),
       (action, error) => {
@@ -927,8 +970,10 @@ export class Engine {
           if (alreadyApplied) alreadyApplied = false;
           else request(this.session, { stage: { apply: encodeAction(isolated) } });
           frame.rows.stage(isolated);
-          if ('type' in isolated && ['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type))
+          if ('type' in isolated && ['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type)) {
+            frame.rowIndex?.clear();
             frame.schemaEdits++;
+          }
           frame.commands.push(isolated);
           if (this.#plugins.derives) {
             const prior = this.#deriving;
@@ -965,9 +1010,23 @@ export class Engine {
       this.#queue.add(command);
       return emptyChange();
     }
-    // An imperative dispatch has its own savepoint. A rejected edit can
-    // be caught without poisoning the enclosing callback's dispatcher.
-    if (this.#frame && !this.#deriving) return this.batch((send) => send(command));
+    // Blood validates and reserves one append atomically. Without a plugin
+    // that can derive more edits, a nested copy of the whole form is redundant.
+    const frame = this.#frame;
+    if (frame && !this.#deriving && !this.#plugins.derives && plainRecord(command) && 'type' in command && command.type === 'APPEND_ITEM') {
+      frame.check();
+      try {
+        this.#apply(frame, command);
+        return emptyChange();
+      } catch (error) {
+        frame.failed = undefined;
+        this.#notifyRollback();
+        throw error;
+      }
+    }
+    // Other imperative dispatches have their own savepoint so a caught
+    // rejection does not poison the outer callback's dispatcher.
+    if (frame && !this.#deriving) return this.batch((send) => send(command));
     return this.execute([command]);
   }
   execute(commands: readonly Action[]): ChangeSet {
@@ -1058,13 +1117,18 @@ export class Engine {
   }
 
   #begin() {
-    const frame = new Frame(this.#frame?.rows ?? this.#rows);
+    const frame = new Frame(this.#frame?.rows ?? this.#rows, new RowIndex(() => this.#staged));
     frame.derived = this.#frame?.derived ?? 0;
     frame.schemaEdits = this.#frame?.schemaEdits ?? 0;
     request(this.session, { stage: { begin: !!this.#trace } });
     this.#frame = frame;
     return frame;
   }
+  #notifyRollback() {
+    this.#lifecycle.notify((o) => o.onRollback?.());
+    for (const listener of [...this.#rollback]) this.#deliver(listener);
+  }
+
   #discard(frame: Frame, parent?: Frame) {
     frame.active = false;
     if (this.#frame !== frame) return;
@@ -1106,8 +1170,7 @@ export class Engine {
     } catch (error) {
       const rollback = () => {
         this.#discard(frame, outer);
-        this.#lifecycle.notify((o) => o.onRollback?.());
-        for (const listener of [...this.#rollback]) this.#deliver(listener);
+        this.#notifyRollback();
       };
       if (outer) rollback();
       else this.#emit(() => this.#lifecycle.prepare(undefined, false, false, rollback));
@@ -1128,6 +1191,7 @@ export class Engine {
     this.#disposed = true;
     this.#lifecycle.destroy();
     this.#rows.clear();
+    this.#rowIndex.clear();
     this.#compiled = false;
     const frame = this.#frame;
     this.#frame = undefined;
@@ -1136,6 +1200,7 @@ export class Engine {
       for (const effect of frame.effects) if (effect.discard) this.#deliver(effect.discard);
     }
     this.#queue.clear();
+    this.#syncBlackboard({ ok: true, values: {}, errors: {}, decimals: [] }, true);
     this.#plugins.destroy();
     this.#observers.clear();
     this.#updates.clear();

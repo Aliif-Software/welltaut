@@ -39,7 +39,7 @@ priv fn apply_record_step(mut draft: Draft, step: RecordStep) fails { SessionIss
         .Presence { path, present } => set_record_presence(mut draft.layout, path, present),
         .Write { path, value } => { draft.inputs.insert(path.clone(), value.clone()) },
         .Delete { path } => { let _ = draft.inputs.remove(path) },
-        .Append { path } => { let _ = append_row(mut draft, path, false)? },
+        .Append { path } => { let _ = append_row(mut draft, path, false, Map.new())? },
         .Retire { path, index } => remove_item(mut draft, path, index)?,
     }
 }
