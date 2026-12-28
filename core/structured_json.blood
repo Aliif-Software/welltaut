@@ -129,3 +129,41 @@ priv fn check_leaf(mut budget: JsonBudget, at: Location, value: std.json.Value) 
         _ => {},
     }
 }
+
+// Domain documents have no engine tags or reference identity. Enforce all
+// limits as we materialize each occurrence, including repeated child rows.
+// enter_document bounds this traversal before descending past 64 levels.
+priv fn document_row(mut budget: JsonBudget, at: Location, table: ArrayTable, row: u64) -> std.json.Value fails { SessionIssue } {
+    let items = std.buf.new<std.json.Value>()
+    check_capacity(budget, at, table.rows[row].len())?
+    for i in 0..table.rows[row].len() {
+        let child = element_at(at, i, .None)
+        enter_document(mut budget, child, .None)?
+        match table.rows[row][i] {
+            .Child { row: id } => items.push(document_row(mut budget, child, table, id)?),
+            .Scalar { value } => items.push(document_value(mut budget, child, value)?),
+        }
+    }
+    std.json.Value.List { items: move items }
+}
+
+priv fn document_value(mut budget: JsonBudget, at: Location, value: Value) -> std.json.Value fails { SessionIssue } {
+    if value is Value.Packed { table } {
+        return document_row(mut budget, at, table, table.rows.len() - 1)?
+    }
+    if value is Value.Array { items } {
+        let list = std.buf.new<std.json.Value>()
+        check_capacity(budget, at, items.len())?
+        for i in 0..items.len() {
+            let child = element_at(at, i, .None)
+            enter_document(mut budget, child, .None)?
+            list.push(document_value(mut budget, child, items[i])?)
+        }
+        return std.json.Value.List { items: move list }
+    }
+    let scalar = try { encode_result(value)? } catch {
+        EvalIssue { .. } => fail document_error(budget.operation, at, "decimal"),
+    }
+    check_leaf(mut budget, at, scalar)?
+    scalar
+}

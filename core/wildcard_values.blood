@@ -30,7 +30,7 @@ priv fn read_column(cells: Map<str, Cell>, omitted: Set<str>, pattern: str, runt
     if cells.get_view(pattern) is .Some(cell) {
         if cell is Cell.Column { paths } { return column_values(cells, omitted, paths, runtime)? }
         if cell is Cell.Ready { value } {
-            if value is Value.Array { .. } { return value.clone() }
+            if is_array(value) { return value.clone() }
         }
     }
     let paths = Vec.new<str>()

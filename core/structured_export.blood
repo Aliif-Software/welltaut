@@ -54,10 +54,7 @@ priv fn project_record(s: Session, at: Location, options: Projection, mut budget
         if cell is Cell.Failed { issue } { fail projection_failure(s, next, issue, "evaluate") }
         let Cell.Ready { value } = cell else { continue }
         enter_document(mut budget, next, .Some(name.clone()))?
-        let data = try { encode_result(value)? } catch {
-            issue => fail projection_failure(s, next, issue, "evaluate"),
-        }
-        check_leaf(mut budget, next, data)?
+        let data = document_value(mut budget, next, value)?
         object.push(name, data)
     }
     object.finish()

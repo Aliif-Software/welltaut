@@ -89,6 +89,10 @@ priv fn encode_value(v: Value) -> str {
         },
         Value.Boolean { value } => "boolean:$value",
         Value.Text { value } => "string:$value",
+        Value.Packed { table } => {
+            let body = try { encode_table(table)?.encode() } catch { EvalIssue { code, .. } => return "error:$code" }
+            "packed:$body"
+        },
         Value.Array { items } => {
             let encoded = Vec.new<str>()
             for item in items { encoded.push(encode_value(item)) }

@@ -1,6 +1,7 @@
 import type { Snapshot } from './calculate.mjs';
 import { plainRecord } from './delivery.mts';
 import { WtProtocolError } from './errors.mts';
+import { isInput } from './value-input.mts';
 
 // The transport cannot represent getters, sparse arrays, cycles or NaN.
 // Inspect own descriptors before serialization can invoke any user code.
@@ -10,6 +11,39 @@ export function snapshotData(snapshot: Snapshot): Snapshot {
   const version =
     snapshot && typeof snapshot === 'object' && Object.getOwnPropertyDescriptor(snapshot, 'version')?.value;
   let count = 0;
+  const arrays = new Map<unknown[], unknown[]>();
+  function copyArray(root: unknown[], invalid: () => never) {
+    const pending: unknown[][] = [];
+    function reserve(array: unknown[]): unknown[] {
+      const previous = arrays.get(array);
+      if (previous) return previous;
+      count += array.length;
+      if (
+        count > 1_048_576 ||
+        Object.getPrototypeOf(array) !== Array.prototype ||
+        Reflect.ownKeys(array).length !== array.length + 1
+      )
+        invalid();
+      const result: unknown[] = [];
+      arrays.set(array, result);
+      pending.push(array);
+      return result;
+    }
+    const result = reserve(root);
+    while (pending.length) {
+      const source = pending.pop()!;
+      const target = arrays.get(source)!;
+      for (let i = 0; i < source.length; i++) {
+        const property = Object.getOwnPropertyDescriptor(source, i);
+        if (!property?.enumerable || !('value' in property)) invalid();
+        const child: unknown = property.value;
+        if (child !== null && typeof child === 'object' && !Array.isArray(child)) invalid();
+        target.push(Array.isArray(child) ? reserve(child) : child);
+      }
+    }
+    if (!isInput(result)) invalid();
+    return result;
+  }
   function copy(value: unknown, section: string, key: string, depth: number): unknown {
     const reason = section === 'presentContainers' ? 'statePresence' : 'stateOrder';
     function invalid(): never {
@@ -24,6 +58,10 @@ export function snapshotData(snapshot: Snapshot): Snapshot {
       invalid();
     }
     if (typeof value !== 'object' || active.has(value)) invalid();
+    if (section === 'values' && depth === 2) {
+      if (!Array.isArray(value)) invalid();
+      return copyArray(value, invalid);
+    }
     active.add(value);
     try {
       const list = Array.isArray(value);

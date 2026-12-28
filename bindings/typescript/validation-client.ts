@@ -4,11 +4,19 @@ import {
   projectValidation,
 } from '../../packages/core/src/validation/validation-preview';
 import type { ValidationQuery, ValidationContext, ValidationStatus, ValidationResult } from './calculate.mts';
-import { request, WtProtocolError, type Action, type ChangeSet, type PreviewView } from './engine.mts';
-import { immutable, sameData } from './immutable.mts';
+import {
+  request,
+  structuredContext,
+  WtProtocolError,
+  type Action,
+  type ChangeSet,
+  type PreviewView,
+} from './engine.mts';
+import { cloneData, immutable, sameData } from './immutable.mts';
 import type { SyncResult } from './stage.mts';
 import { checkQuery, selectedFields } from './validation-query.mts';
 import { WtValidation as LiveValidation } from './validation.mts';
+import { isInput } from './value-input.mts';
 
 export interface ValidationPreviewView extends PreviewView {
   getValidationStatus(query?: ValidationQuery): ValidationStatus;
@@ -38,6 +46,7 @@ export class WtValidation extends LiveValidation {
       const shadowed = this.engine.beginValidationProjection();
       for (const path of [...Object.keys(changes.changes), ...Object.keys(changes.errors), ...changes.deletedPaths])
         shadowed.add(path);
+      const { board } = this.engine[structuredContext]();
       const drafts = this.getDrafts();
       const seen = new Map<string, Outcomes | null>();
       const session = this.engine.readSession;
@@ -83,11 +92,25 @@ export class WtValidation extends LiveValidation {
             for (const { rule } of rules) {
               const callback = this.previewCallback(rule);
               if (!callback || !view.isFieldVisible(path)) continue;
+              // Unchanged values can still be owned by a custom blackboard.
+              // Never pass a cyclic or malformed value to a preview callback.
+              const prior =
+                board?.get &&
+                !Object.hasOwn(changes.changes, path) &&
+                !Object.hasOwn(changes.errors, path) &&
+                !changes.deletedPaths.includes(path)
+                  ? board.get(path)
+                  : undefined;
+              const value = prior?.kind === 'value' ? prior.value : view.explain(path).value;
+              if (value !== undefined && !isInput(value)) {
+                row[rule.trim()] = null;
+                continue;
+              }
               const result = previewValidator(
                 callback as unknown as Parameters<typeof previewValidator>[0],
                 rule,
                 path,
-                structuredClone(view.explain(path).value) as Parameters<typeof previewValidator>[3],
+                cloneData(value) as Parameters<typeof previewValidator>[3],
               );
               row[rule.trim()] = result === 'valid' ? true : result === 'failed' ? false : null;
             }

@@ -1,5 +1,6 @@
 import type { Input, Schema, Updates, ValidationContext } from './calculate.mjs';
 import { type Engine, WtProtocolError } from './engine.mts';
+import { cloneData } from './immutable.mts';
 
 export type CustomValidator = (value: Input | undefined, context: { path: string; engine: Engine }) => boolean;
 type Outcomes = Record<string, boolean | null>;
@@ -108,7 +109,7 @@ export class Validators {
         const fn = this.#callbacks.get(name)!;
         try {
           entries[name] =
-            fn(structuredClone(value), {
+            fn(cloneData(value), {
               path,
               get engine() {
                 accessed = true;

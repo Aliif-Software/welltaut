@@ -1,6 +1,6 @@
 import type { AsyncRequest, Input, Session, ValidationResult } from './calculate.mjs';
 import { request, type ChangeSet } from './engine.mts';
-import { immutable, sameData } from './immutable.mts';
+import { cloneData, immutable, sameData } from './immutable.mts';
 import { internalHost } from './lifecycle.mts';
 import type { WtValidation } from './validation.mjs';
 
@@ -137,7 +137,7 @@ export class AsyncValidationService {
 
   async #validate(path: string, value: Input): Promise<ValidationResult> {
     if (this.#destroyed) return neutral(path);
-    const input = structuredClone(value);
+    const input = cloneData(value);
     const engine = this.#owner?.engine;
     if (engine?.isInTransaction()) {
       engine.assertWritable();
@@ -194,7 +194,7 @@ export class AsyncValidationService {
     for (const validator of this.#validators.get(path) ?? []) {
       if (this.pendingValidations.get(path) !== job) return;
       try {
-        const result = await validator({ path, value: structuredClone(value), signal: job.controller.signal });
+        const result = await validator({ path, value: cloneData(value), signal: job.controller.signal });
         if (result.valid !== true) errors.push(result.message ?? 'Async validation failed');
       } catch (error) {
         errors.push('Async validation error: ' + String(error));

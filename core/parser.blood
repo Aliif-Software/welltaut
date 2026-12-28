@@ -124,7 +124,7 @@ priv fn primary(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
         if p.options.keywords.lookup(name) is .Some(literal) {
             let node = match literal {
                 Value.Null => Node.Null,
-                Value.Array { .. } | Value.Exact { .. } => fail issue(p, "Invalid keyword literal"),
+                Value.Array { .. } | Value.Packed { .. } | Value.Exact { .. } => fail issue(p, "Invalid keyword literal"),
                 Value.Boolean { value } => Node.Boolean { value },
                 Value.Number { value } => Node.Number { raw: "$value" },
                 Value.Text { value } => Node.Text { value: value.clone() },

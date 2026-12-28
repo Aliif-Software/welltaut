@@ -21,12 +21,14 @@ multiple compile/destroy cycles do not accumulate state$
 transaction coordinator cleanup after commit$
 transaction rollback clears staged changes$
 pending context cleared after transaction$
-unregister removes edges from graph$'
+unregister removes edges from graph$
+bounds Decimal comparisons across a whole CONTAINS call$'
 filter=$(printf '%s\n' "$omitted" | sed '/^$/d' | paste -sd '|' -)
 node_modules/.bin/vitest run --configLoader native --config ../../conformance/client.config.mjs \
     tests/indexed-precision.spec.ts tests/decimal-precision-collections.spec.ts blood-tests/precision.spec.ts \
     tests/compiled-dependencies.spec.ts blood-tests/compiled-dependencies.spec.ts \
     tests/validation-preview-isolation.spec.ts blood-tests/preview-isolation.spec.ts \
+    tests/shared-array-work.spec.ts blood-tests/arrays.spec.ts \
     tests/memory-leak.spec.ts blood-tests/lifetime.spec.ts \
     tests/pattern-cache.spec.ts tests/match-patterns.spec.ts blood-tests/pattern-cache.spec.ts \
     -t "^(?!.*($filter))"

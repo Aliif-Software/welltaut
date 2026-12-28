@@ -18,7 +18,7 @@ import {
   type FunctionRegistration,
   type Registry,
 } from './functions.mts';
-import { immutable } from './immutable.mts';
+import { cloneData, immutable } from './immutable.mts';
 export { WtProtocolError } from './errors.mts';
 import type {
   Calculation,
@@ -62,6 +62,7 @@ function readLimits(options: Partial<Limits>): Limits {
 }
 
 interface BlackboardSink {
+  get?(path: string): ValueNode | undefined;
   set(path: string, value: ValueNode): void;
   delete(path: string): void;
   snapshot(): Readonly<Record<string, ValueNode>>;
@@ -904,7 +905,7 @@ export class Engine {
         const next: Action[] = [];
         for (const action of commands) {
           assertAction(action);
-          const isolated = structuredClone(action);
+          const isolated = cloneData(action);
           this.#trackDate(isolated);
           if ('type' in isolated && isolated.type === 'MOVE_ITEM' && this.#lifecycle.recordMoves) {
             const { path, rowKey, toPosition } = isolated;

@@ -98,7 +98,7 @@ priv fn syntax_options(request: std.json.Value) -> ParserOptions fails { Session
         let .Object { keys, values } = raw else { fail bad_request("keywordLiterals") }
         for i in 0..keys.len() {
             let value = decode_input(values.get(i), keys.get(i))?
-            if value is Value.Array { .. } { fail bad_request(keys.get(i)) }
+            if is_array(value) { fail bad_request(keys.get(i)) }
             options.keywords.insert(keys.get(i).clone(), move value)
         }
     }

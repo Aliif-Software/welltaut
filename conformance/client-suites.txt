@@ -59,6 +59,7 @@ position-bindings
 position-validation
 precision-policy
 presentation-order
+protocol-errors
 protocol-errors-commands
 protocol-errors-limits
 protocol.fast-check
@@ -70,6 +71,7 @@ schema-linter
 schema-linter-rules
 schema-transform
 scoped-paths
+shared-array.fast-check
 state-io
 state-io-rows
 structural-edits

@@ -125,13 +125,10 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
                 if cells.contains(path) { return read_operand(cells, omitted, path, runtime)? }
             }
             let parent = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, base)?
-            let Value.Array { items } = parent else {
+            if !is_array(parent) {
                 fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot index ${value_type(parent)} with [$index]" }
             }
-            if index >= items.len() {
-                fail EvalIssue { code: "EVAL_OUT_OF_BOUNDS", dependency: "[$index]", message: "Index $index is out of bounds for array of length ${items.len()}" }
-            }
-            items[index].clone()
+            array_item(parent, index)?
         },
         Node.Wildcard { base } => {
             if reference_path(expr, id) is .Some(path) { return read_column(cells, omitted, path, runtime)? }
@@ -180,10 +177,10 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
             fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" }
         }
         let source = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, args[0])?
-        let Value.Array { items } = source else {
+        if !is_array(source) {
             fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected array" }
         }
-        return filtered(expr, cells, omitted, runtime, mut frame, name, args, items)?
+        return filtered(expr, cells, omitted, runtime, mut frame, name, args, source)?
     }
     if name == "IF" {
         if args.len() != 3 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
@@ -219,21 +216,24 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
     let values = Vec.new<Value>()
     for id in args { values.push(evaluate_node(expr, cells, omitted, runtime, mut frame, binding, id)?) }
     if name == "MATCH" { return match_result(mut frame.patterns, values)? }
-    if runtime.decimal { return precise_builtin(name, values, runtime.policy)? }
-    eager_builtin(name, values)?
+    try {
+        if runtime.decimal { precise_builtin(name, values, runtime.policy)? }
+        else { eager_builtin(name, values)? }
+    } catch { problem => fail call_failure(problem, expr, name, args) }
 }
 
 priv fn is_iterator(name: str) -> bool {
     name == "SUM_IF" || name == "COUNT_IF" || name == "ANY" || name == "ALL"
 }
 
-// A one-element view shadows the enclosing item without copying the blackboard.
-priv fn filtered(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, name: str, args: [u64], items: [Value]) -> Value fails { EvalIssue } {
+// Bind only the current item. Short-circuiting skips all later subarrays.
+priv fn filtered(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, name: str, args: [u64], source: Value) -> Value fails { EvalIssue } {
     let total: f64 = 0.0
     let exact = from_count(0)
-    let wide = aggregate_policy(runtime.policy, items.len())
-    for i in 0..items.len() {
-        let item = items[i..i + 1]
+    let size = array_length(source)?
+    let wide = aggregate_policy(runtime.policy, size)
+    for i in 0..size {
+        let item = [array_item(source, i)?]
         let predicate = evaluate_node(expr, cells, omitted, runtime, mut frame, item, args[1])?
         let Value.Boolean { value: selected } = predicate else {
             fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected boolean predicate" }

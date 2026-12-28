@@ -11,6 +11,7 @@ import {
 import type { Runtime, Schema, Calculation } from './calculate.mts';
 import { Engine, type EngineOptions } from './engine.mts';
 import type { Publisher } from './lifecycle.mts';
+import { createLinter as createSchemaLinter, type LintOptions } from './lint.mts';
 
 export { toStructuredData, importStructuredData } from './structured';
 export type { StructuredData, StructuredValue } from './protocol.mts';
@@ -32,7 +33,13 @@ export type {
   NumericDraftOptions,
   NumericDraftResult,
 } from '../../packages/core/src/precision';
-export { createLinter } from './lint.mts';
+export function createLinter(runtime: Pick<Runtime, 'createSession'>) {
+  const lint = createSchemaLinter(runtime);
+  return (schema: Schema, options: LintOptions = {}) => {
+    if (options.decimal !== undefined) validateDecimalOptions(options.decimal);
+    return lint(schema, options);
+  };
+}
 export type { SchemaLintIssue, SchemaLintResult } from './calculate.mts';
 export { createMigrations } from './migration.mts';
 export { createRuntime, createTransportSession } from './calculate.mts';

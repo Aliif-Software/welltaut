@@ -10,6 +10,7 @@ import {
   type EvaluationClock,
   type EvaluationScope,
 } from './functions.mts';
+import { cloneData } from './immutable.mts';
 import type {
   ASTNode,
   DecimalOptions,
@@ -191,7 +192,7 @@ export function createExpressionTools(runtime: Host) {
       const depth = options.maxDepth ?? 100;
       if (!Number.isInteger(depth) || depth < 1 || depth > 512)
         throw new WtProtocolError('COMPILE_INVALID_METADATA', 'maxDepth');
-      this.#options = structuredClone(options);
+      this.#options = cloneData(options);
       if (this.#options.operators)
         this.#options.operators = Object.fromEntries(
           Object.entries(this.#options.operators).map(([name, op]) => [name, op ?? null]),
@@ -252,7 +253,7 @@ export function createExpressionTools(runtime: Host) {
     }
     registerFunction(name: string, arity: FunctionArity, fn: FunctionCallback, options?: { pure?: boolean }) {
       const wrapped: FunctionCallback = (args) => {
-        const value = fn(structuredClone(args));
+        const value = fn(cloneData(args));
         if (value && typeof value === 'object' && 'ok' in value) return value;
         return { ok: true, value };
       };

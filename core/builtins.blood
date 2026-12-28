@@ -12,13 +12,7 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
     if name == "DATE_ADD" || name == "DATE_DIFF" { return date_operation(name, args)? }
     if args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
     if name == "SUM" || name == "AVG" || name == "MIN" || name == "MAX" || name == "COUNT" {
-        let leaves = Vec.new<Value>()
-        for arg in args {
-            if arg is Value.Array { items } {
-                for item in items { leaves.push(item.clone()) }
-            } else { leaves.push(arg.clone()) }
-        }
-        return aggregate(name, leaves)?
+        return aggregate(name, args)?
     }
     if name == "POWER" || name == "MOD" || name == "ROUND" {
         if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
@@ -35,6 +29,9 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
         if args[0] is Value.Text { value } {
             let Value.Text { value: needle } = args[1] else { fail mismatch() }
             return Value.Boolean { value: value.contains(needle) }
+        }
+        if args[0] is Value.Packed { table } {
+            return Value.Boolean { value: contains_table_value(table, args[1]) }
         }
         let Value.Array { items } = args[0] else { fail mismatch() }
         for item in items {
@@ -53,7 +50,7 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
     if args.len() != 1 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
     if name == "IS_NULL" { return Value.Boolean { value: args[0] is Value.Null } }
     if name == "LEN" {
-        if args[0] is Value.Array { items } { return numeric(items.len().to_f64())? }
+        if is_array(args[0]) { return numeric(array_length(args[0])?.to_f64())? }
         let Value.Text { value } = args[0] else { fail mismatch() }
         let units: u64 = 0
         for ch in value.chars() { units += if ch > 65535 { 2 } else { 1 } }
@@ -95,22 +92,43 @@ priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
     }
 }
 
-priv fn aggregate(name: str, args: [Value]) -> Value fails { EvalIssue } {
-    let result: f64 = 0.0
-    let count: u64 = 0
-    for arg in args {
-        if arg is Value.Null { continue }
-        count += 1
-        if name == "COUNT" { continue }
-        let Value.Number { value: x } = arg else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected numbers, got ${value_type(arg)}" } }
-        if name == "MIN" {
-            if count == 1 || x < result { result = x }
-        } else if name == "MAX" {
-            if count == 1 || x > result { result = x }
-        } else { result += x }
+@derive(Copy)
+priv struct StandardAggregate {
+    result: f64 = 0.0
+    count: u64 = 0
+}
+
+priv fn StandardAggregate.add(mut acc: StandardAggregate, name: str, term: Value) fails { EvalIssue } {
+    if term is Value.Null { return }
+    acc.count += 1
+    if name == "COUNT" { return }
+    let Value.Number { value: x } = term else {
+        fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected numbers, got ${value_type(term)}" }
     }
-    if name == "COUNT" { return numeric(count.to_f64())? }
-    if count == 0 && name != "SUM" { return Value.Null }
-    if name == "AVG" { result /= count.to_f64() }
-    numeric(result)?
+    if name == "MIN" {
+        if acc.count == 1 || x < acc.result { acc.result = x }
+    } else if name == "MAX" {
+        if acc.count == 1 || x > acc.result { acc.result = x }
+    } else { acc.result += x }
+}
+
+// Standard aggregates flatten just the top level. A nested array is one
+// non-null COUNT term and a type error for the numeric operations.
+priv fn aggregate(name: str, args: [Value]) -> Value fails { EvalIssue } {
+    let acc = StandardAggregate {}
+    for arg in args {
+        if arg is Value.Array { items } {
+            for item in items { acc.add(name, item)? }
+        } else if arg is Value.Packed { table } {
+            for slot in table.rows[table.rows.len() - 1] {
+                if slot is ArraySlot.Scalar { value } { acc.add(name, value)? }
+                else if name == "COUNT" { acc.count += 1 }
+                else { fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected numbers, got object" } }
+            }
+        } else { acc.add(name, arg)? }
+    }
+    if name == "COUNT" { return numeric(acc.count.to_f64())? }
+    if acc.count == 0 && name != "SUM" { return Value.Null }
+    if name == "AVG" { acc.result /= acc.count.to_f64() }
+    numeric(acc.result)?
 }

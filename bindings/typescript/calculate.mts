@@ -1,3 +1,4 @@
+import { encodeJson, decodeJson } from './array-transport.mts';
 import type { Calculation, Command, FunctionCommand, Result, Runtime, Session, SessionResult } from './protocol.mjs';
 
 export type * from './protocol.mjs';
@@ -20,12 +21,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
 function encode(request: Calculation | Command | FunctionCommand, limit = maxRequest): Uint8Array {
-  const json = JSON.stringify(request, (_key, v) => {
-    if (typeof v === 'number' && !Number.isFinite(v)) throw new TypeError('Expected a finite input');
-    if (v === undefined || typeof v === 'symbol' || typeof v === 'function')
-      throw new TypeError('Expected a JSON value');
-    return v;
-  });
+  const json = encodeJson(request);
   const input = encoder.encode(json);
   if (input.length > limit) throw new RangeError('Request exceeds ' + limit + ' bytes');
   return input;
@@ -71,7 +67,7 @@ export function createRuntime(module: WebAssembly.Module): Runtime {
         const n = wasm.wt_calculate_v1(ptr, input.length, output, capacity);
         if (n < -capacity && n >= -maxResponse) return -n;
         if (n <= 0 || n > capacity) throw new RangeError('Invalid calculation response size');
-        return JSON.parse(decoder.decode(bytes(output, n))) as Result;
+        return decodeJson(decoder.decode(bytes(output, n))) as Result;
       });
       if (typeof result !== 'number') return result;
       capacity = result;
@@ -140,7 +136,7 @@ export function createTransportSession(exchange: (input: Uint8Array) => string, 
       if (disposed) throw new Error('Session is disposed');
       const input = encode(command, maxSessionBytes);
       try {
-        const response = JSON.parse(exchange(input)) as SessionResult<C>;
+        const response = decodeJson(exchange(input)) as SessionResult<C>;
         if (response.ok && response.revision !== revision) {
           revision = response.revision;
           notify(revision);

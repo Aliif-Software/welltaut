@@ -1,5 +1,6 @@
 import type { Action } from './engine.mjs';
 import { WtProtocolError } from './errors.mts';
+import { cloneData } from './immutable.mts';
 
 export function plainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object') return false;
@@ -29,11 +30,11 @@ export class DispatchQueue {
     try {
       const malformed =
         !plainRecord(action) || ('type' in action && action.type === 'PATCH_METADATA' && !plainRecord(action.payload));
-      const copy = structuredClone(action);
+      const copy = cloneData(action);
       if (plainRecord(action)) {
         for (const key of Object.getOwnPropertyNames(action)) {
           if (!Object.hasOwn(copy, key))
-            Object.defineProperty(copy, key, { value: structuredClone(Reflect.get(action, key)), enumerable: true });
+            Object.defineProperty(copy, key, { value: cloneData(Reflect.get(action, key)), enumerable: true });
         }
       }
       this.#items.push({ value: copy, malformed });

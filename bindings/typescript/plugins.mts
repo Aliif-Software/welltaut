@@ -1,6 +1,7 @@
 import type { Explanation, Row, Schema } from './calculate.mjs';
 import type { Action, ChangeSet, ValueNode } from './engine.mjs';
 import { WtProtocolError } from './errors.mts';
+import { cloneData } from './immutable.mts';
 
 export interface ReadonlyEngineView {
   readonly isCompiled: boolean;
@@ -62,7 +63,7 @@ export class Plugins {
   compiled(schema: Schema, entries: Iterable<Plugin> = this.#entries) {
     for (const plugin of [...entries])
       if (this.#entries.has(plugin) && plugin.onCompile)
-        this.#deliver(() => plugin.onCompile!(structuredClone(schema), this.#view), 'Plugin onCompile error:');
+        this.#deliver(() => plugin.onCompile!(cloneData(schema), this.#view), 'Plugin onCompile error:');
   }
   get derives() {
     for (const entry of this.#entries) if (entry.deriveCommands) return true;

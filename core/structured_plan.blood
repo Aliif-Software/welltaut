@@ -99,12 +99,12 @@ priv fn plan_collection(
     }
 }
 
-priv fn plan_value(s: Session, mut planner: RecordPlanner, at: Location, field: Declaration, data: std.json.Value) fails { SessionIssue } {
+priv fn plan_value(s: Session, mut planner: RecordPlanner, at: Location, field: Declaration, data: std.json.Value, checked: bool) fails { SessionIssue } {
     let decimal = decimal_input(s.layout, field)
     if decimal && !data.is_str() && !(data is std.json.Value.Null) {
         fail document_error(planner.budget.operation, at, "decimal")
     }
-    check_leaf(mut planner.budget, at, data)?
+    if !checked { check_leaf(mut planner.budget, at, data)? }
     let input = decode_input(data, at.path)?
     let normalized = try {
         normalize_input(at.path, move input, decimal, s.layout.decimal, "WT_INVALID_COMMAND")?
@@ -139,16 +139,14 @@ priv fn plan_property(
     }
     if supplied {
         let _ = planner.plan.supplied.insert(at.path.clone())
-        plan_value(s, mut planner, at, field, data)?
+        plan_value(s, mut planner, at, field, data, false)?
         return
     }
     if parent_present && planner.defaults {
         if field.initial is .Some(initial) {
-            let value = try { encode_result(initial)? } catch {
-                EvalIssue { .. } => fail document_error(planner.budget.operation, at, "decimal"),
-            }
             enter_document(mut planner.budget, at, .None)?
-            plan_value(s, mut planner, at, field, value)?
+            let value = document_value(mut planner.budget, at, initial)?
+            plan_value(s, mut planner, at, field, value, true)?
             return
         }
     }

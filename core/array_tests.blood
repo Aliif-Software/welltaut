@@ -1,0 +1,39 @@
+namespace welltaut
+
+test "one lookup compares a repeated 64-element decimal row exactly once" {
+    let haystack = ArrayTable {}
+    let needle = ArrayTable {}
+    let values = Vec.new<ArraySlot>()
+    let search = Vec.new<ArraySlot>()
+    for i in 0..64 {
+        values.push(ArraySlot.Scalar { value: Value.Exact { value: from_count(1) } })
+        search.push(ArraySlot.Scalar { value: Value.Exact { value: from_count(if i == 63 { 2 } else { 1 }) } })
+    }
+    haystack.rows.push(move values)
+    needle.rows.push(move search)
+    needle.rows.push([ArraySlot.Child { row: 0 }])
+    let wrappers = Vec.new<ArraySlot>()
+    for i in 0..128 {
+        haystack.rows.push([ArraySlot.Child { row: 0 }])
+        wrappers.push(ArraySlot.Child { row: i + 1 })
+    }
+    haystack.rows.push(move wrappers)
+    let miss = ArrayComparison {}
+    assert !contains_rows(haystack, needle, mut miss)
+    assert miss.compared == 64
+    needle.rows[0][63] = ArraySlot.Scalar { value: Value.Exact { value: from_count(1) } }
+    let hit = ArrayComparison {}
+    assert contains_rows(haystack, needle, mut hit)
+    assert hit.compared == 64
+}
+
+test "packed arrays reject cycles, unreachable rows, embedded arrays and extra properties" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"inputs\":{\"x\":1},\"rules\":{}}}")?
+    for rows in ["[]", "[[1],[2]]", "[[{\"$$ref\":0}]]", "[[{\"$$ref\":1}],[]]", "[[[]]]", "[[],[{\"$$ref\":0,\"y\":3}]]"] {
+        let request = "{\"batch\":[{\"path\":\"x\",\"value\":{\"$$wtArray\":${rows}}}]}"
+        assert issue_code(mut s, request) == "WT_INVALID_COMMAND"
+    }
+    assert s.revision == 1
+    assert as_number(s.engine.read("x")?)? == 1.0
+}

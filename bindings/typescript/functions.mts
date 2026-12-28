@@ -13,6 +13,7 @@ import type {
   SessionResult,
 } from './calculate.mjs';
 import { WtProtocolError } from './errors.mts';
+import { cloneData } from './immutable.mts';
 
 export type { FunctionArity };
 export type FunctionCallback = (args: Input[]) => Input | { ok: true; value: Input } | { ok: false; error: Diagnostic };
@@ -92,15 +93,18 @@ function normalize(output: ReturnType<FunctionCallback>): FunctionAnswer {
   }
   const invalid = { error: { code: 'EVAL_TYPE_MISMATCH', message: 'Expected an engine value' } };
   const checking = new Set<unknown>();
+  const completed = new Set<unknown>();
   const stack: { value: unknown; end?: boolean }[] = [{ value }];
   while (stack.length) {
     const { value: item, end } = stack.pop()!;
     if (end) {
       checking.delete(item);
+      completed.add(item);
     } else if (typeof item === 'number') {
       if (!Number.isFinite(item))
         return { error: { code: 'EVAL_NUMERIC_OVERFLOW', message: 'Expected a finite result' } };
     } else if (Array.isArray(item)) {
+      if (completed.has(item)) continue;
       if (checking.has(item) || item.length > 1_048_576) return invalid;
       checking.add(item);
       stack.push({ value: item, end: true });
@@ -109,7 +113,7 @@ function normalize(output: ReturnType<FunctionCallback>): FunctionAnswer {
       return invalid;
     }
   }
-  return { value: structuredClone(value) as Input };
+  return { value: cloneData(value) as Input };
 }
 
 export function builtinIdentity(definition: { evaluate?: unknown }) {

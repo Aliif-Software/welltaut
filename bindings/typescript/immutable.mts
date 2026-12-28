@@ -12,16 +12,58 @@ export function immutable<T>(value: T): T {
   return value;
 }
 
-/** Compare data from two replies without assuming object key order or identity. */
+// Host callbacks receive isolated data. Keep sharing within one snapshot
+// without using the stack-limited structured clone algorithm for arrays.
+export function cloneData<T>(value: T): T {
+  const seen = new Map<object, object>();
+  const pending: [object, object][] = [];
+  function copy(item: unknown): unknown {
+    if (typeof item === 'symbol' || typeof item === 'function') return structuredClone(item);
+    if (!item || typeof item !== 'object') return item;
+    const existing = seen.get(item);
+    if (existing) return existing;
+    const array = Array.isArray(item);
+    if (!array && Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null)
+      return structuredClone(item);
+    const clone = array ? new Array(item.length) : {};
+    seen.set(item, clone);
+    pending.push([item, clone]);
+    return clone;
+  }
+  const result = copy(value);
+  while (pending.length) {
+    const [source, target] = pending.pop()!;
+    for (const key of Object.keys(source)) {
+      const child = copy(Reflect.get(source, key));
+      if (key === '__proto__')
+        Object.defineProperty(target, key, { value: child, enumerable: true, configurable: true, writable: true });
+      else Reflect.set(target, key, child);
+    }
+  }
+  return result as T;
+}
+
+/** Compare two snapshots. Sharing need not match, so remember pairs, never just one side. */
 export function sameData(left: unknown, right: unknown): boolean {
   if (left === right) return true;
-  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
-  if (Array.isArray(left))
-    return Array.isArray(right) && left.length === right.length && left.every((v, i) => sameData(v, right[i]));
-  if (Array.isArray(right)) return false;
-  const keys = Object.keys(left);
-  return (
-    keys.length === Object.keys(right).length &&
-    keys.every((k) => Object.hasOwn(right, k) && sameData(Reflect.get(left, k), Reflect.get(right, k)))
-  );
+  const seen = new Map<object, Set<object>>();
+  const pending: [unknown, unknown][] = [[left, right]];
+  while (pending.length) {
+    const [a, b] = pending.pop()!;
+    if (a === b) continue;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a) && a.length !== (b as unknown[]).length) return false;
+    const partners = seen.get(a);
+    if (partners?.has(b)) continue;
+    if (partners) partners.add(b);
+    else seen.set(a, new Set([b]));
+    const keys = Object.keys(a);
+    if (keys.length !== Object.keys(b).length) return false;
+    for (const key of keys) {
+      if (!Object.hasOwn(b, key)) return false;
+      pending.push([Reflect.get(a, key), Reflect.get(b, key)]);
+    }
+  }
+  return true;
 }

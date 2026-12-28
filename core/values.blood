@@ -3,6 +3,7 @@ namespace welltaut
 pub enum Value {
     Null
     Array { items: Vec<Value> }
+    Packed { table: ArrayTable }
     Number { value: f64 }
     Exact { value: Decimal }
     Boolean { value: bool }
@@ -33,7 +34,7 @@ priv fn numeric(x: f64) -> Value fails { EvalIssue } {
 
 priv fn value_type(v: Value) -> str {
     match v {
-        Value.Null | Value.Array { .. } | Value.Exact { .. } => "object",
+        Value.Null | Value.Array { .. } | Value.Packed { .. } | Value.Exact { .. } => "object",
         Value.Number { .. } => "number",
         Value.Boolean { .. } => "boolean",
         Value.Text { .. } => "string",
@@ -73,7 +74,9 @@ priv fn equal_values(a: Value, b: Value) -> bool fails { EvalIssue } {
             let Value.Text { value: other } = b else { fail mismatch() }
             value == other
         },
+        Value.Packed { table } => equal_table_value(table, b)?,
         Value.Array { items } => {
+            if b is Value.Packed { table } { return equal_table_value(table, a)? }
             let Value.Array { items: other } = b else { fail mismatch() }
             if items.len() != other.len() { return false }
             for i in 0..items.len() {

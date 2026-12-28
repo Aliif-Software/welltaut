@@ -20,7 +20,7 @@ priv fn decode_input(v: std.json.Value, path: str) -> Value fails { SessionIssue
             for i in 0..items.len() { values.push(decode_input(items.get(i), path)?) }
             Value.Array { items: move values }
         },
-        .Object { .. } => fail bad_request(path),
+        .Object { .. } => decode_table(v, path)?,
     }
 }
 
@@ -31,6 +31,7 @@ priv fn encode_result(v: Value) -> std.json.Value fails { EvalIssue } {
         Value.Text { value } => std.json.Value.Str { value: value.clone() },
         Value.Boolean { value } => std.json.Value.Bool { value },
         Value.Exact { value } => std.json.Value.Str { value: value.canonical()? },
+        Value.Packed { table } => encode_table(table)?,
         Value.Array { items } => {
             let result = std.buf.new<std.json.Value>()
             for child in items { result.push(encode_result(child)?) }

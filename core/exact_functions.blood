@@ -79,24 +79,58 @@ priv struct Aggregate {
     count: u64
 }
 
-priv fn Aggregate.add(mut acc: Aggregate, operation: str, term: Value, policy: DecimalPolicy) fails { EvalIssue } {
+priv fn Aggregate.add_term(mut acc: Aggregate, operation: str, term: Value, weight: u64, policy: DecimalPolicy) fails { EvalIssue } {
     if term is Value.Null { return }
-    if term is Value.Array { items } {
-        for child in items { acc.add(operation, child, policy)? }
-        return
-    }
-    acc.count += 1
-    if operation == "COUNT" { return }
-    let x = exact_number(term, policy)?
     if operation == "MIN" || operation == "MAX" {
+        let x = exact_number(term, policy)?
         let a = x.numerator.mul(acc.value.denominator)
         let b = acc.value.numerator.mul(x.denominator)
-        if acc.count == 1 || (operation == "MIN" && a < b) || (operation == "MAX" && a > b) {
+        if acc.count == 0 || (operation == "MIN" && a < b) || (operation == "MAX" && a > b) {
             acc.value = move x
         }
-    } else {
-        acc.value = arithmetic(acc.value, "+", x, aggregate_policy(policy, acc.count))?
+        acc.count = 1
+        return
     }
+    if weight > 9007199254740991 - acc.count { fail overflow() }
+    acc.count += weight
+    if operation == "COUNT" { return }
+    let wide = aggregate_policy(policy, acc.count)
+    let x = exact_number(term, policy)?
+    if weight > 1 { x = arithmetic(x, "*", from_count(weight), wide)? }
+    acc.value = arithmetic(acc.value, "+", x, wide)?
+}
+
+// A reverse pass propagates occurrences to the earlier children. Saturation
+// preserves the first unrepresentable count. Even a huge null-only subtree
+// contributes zero terms, and min/max never depend on multiplicity.
+priv fn Aggregate.add_table(mut acc: Aggregate, operation: str, table: ArrayTable, policy: DecimalPolicy) fails { EvalIssue } {
+    let weights = Vec.with_capacity<u64>(table.rows.len())
+    for i in 0..table.rows.len() { weights.push(0) }
+    let cursor = table.rows.len()
+    weights[cursor - 1] = 1
+    while cursor > 0 {
+        cursor -= 1
+        let weight = weights[cursor]
+        for slot in table.rows[cursor] {
+            if slot is ArraySlot.Child { row } {
+                let total = weights[row] + weight
+                weights[row] = if total > 9007199254740992 { 9007199254740992 } else { total }
+            }
+        }
+    }
+    for i in 0..table.rows.len() {
+        for slot in table.rows[i] {
+            if slot is ArraySlot.Scalar { value } { acc.add_term(operation, value, weights[i], policy)? }
+        }
+    }
+}
+
+priv fn Aggregate.add(mut acc: Aggregate, operation: str, term: Value, policy: DecimalPolicy) fails { EvalIssue } {
+    if term is Value.Array { items } {
+        for child in items { acc.add(operation, child, policy)? }
+    } else if term is Value.Packed { table } {
+        acc.add_table(operation, table, policy)?
+    } else { acc.add_term(operation, term, 1, policy)? }
 }
 
 priv fn narrow_sum(value: Decimal, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {

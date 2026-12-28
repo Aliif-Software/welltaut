@@ -27,6 +27,15 @@ priv fn binary_failure(move issue: EvalIssue, expr: Expression, op: str, left: u
     issue
 }
 
+priv fn call_failure(move issue: EvalIssue, expr: Expression, name: str, args: [u64]) -> EvalIssue {
+    if issue.code == "EVAL_DIVISION_BY_ZERO" {
+        // A negative power divides by its base. MOD divides by its second operand.
+        if name == "POWER" { mark_operand(mut issue, expr.nodes[args[0]]) }
+        if name == "MOD" { mark_operand(mut issue, expr.nodes[args[1]]) }
+    }
+    issue
+}
+
 // An upstream error already carries its proven operands. A report shares
 // the traversal allowance across all requested fields and counts each
 // visited path once, even when many consumers fail from the same source.

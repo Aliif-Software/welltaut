@@ -14,7 +14,7 @@ import { isDecimalInput } from '../../packages/core/src/precision/decimal-input'
 import { parseNormalizedDecimal } from '../../packages/core/src/precision/decimal-lexeme';
 import { type Engine, type ValueNode, importDocument, structuredContext, request } from './engine.mts';
 import { WtProtocolError } from './errors.mts';
-import { immutable } from './immutable.mts';
+import { cloneData, immutable } from './immutable.mts';
 import type { StructuredData, StructuredValue } from './protocol.mts';
 
 // A caller-provided blackboard can hold references which cannot cross a
@@ -33,7 +33,7 @@ function fromBoard(
       if (!node) continue;
       const leaf = { ...next, path: child };
       if (node.kind === 'error')
-        json.fail('evaluation', leaf, node.error.code as ErrorCode, { error: structuredClone(node.error) });
+        json.fail('evaluation', leaf, node.error.code as ErrorCode, { error: cloneData(node.error) });
       output[name] = json.copy(node.value, leaf, name);
       continue;
     }

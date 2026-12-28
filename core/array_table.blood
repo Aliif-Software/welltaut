@@ -1,0 +1,119 @@
+namespace welltaut
+
+// Flat postorder representation for very deep or shared arrays. Every link
+// names a preceding row, and the last row is the unique root. Ordinary JSON
+// arrays on the common path need no row table or identity bookkeeping.
+pub struct ArrayTable {
+    rows: Vec<Vec<ArraySlot>> = []
+}
+
+pub enum ArraySlot {
+    Child { row: u64 }
+    Scalar { value: Value }
+}
+
+priv fn decode_table(v: std.json.Value, path: str) -> Value fails { SessionIssue } {
+    let .Object { keys, values } = v else { fail bad_request(path) }
+    if keys.len() != 1 || keys.get(0) != "$$wtArray" { fail bad_request(path) }
+    let .List { items: nodes } = values.get(0) else { fail bad_request(path) }
+    if nodes.len() == 0 { fail bad_request(path) }
+    let table = ArrayTable {}
+    let used = Vec.with_capacity<bool>(nodes.len())
+    for i in 0..nodes.len() {
+        let .List { items } = nodes.get(i) else { fail bad_request(path) }
+        let slots = Vec.with_capacity<ArraySlot>(items.len())
+        for j in 0..items.len() {
+            if items.get(j) is std.json.Value.Object { keys: tags, values: ids } {
+                if tags.len() != 1 || tags.get(0) != "$$ref" { fail bad_request(path) }
+                let .Some(row) = ids.get(0).as_u64() else { fail bad_request(path) }
+                if row >= i { fail bad_request(path) }
+                used[row] = true
+                slots.push(ArraySlot.Child { row })
+            } else {
+                if items.get(j) is std.json.Value.List { .. } { fail bad_request(path) }
+                slots.push(ArraySlot.Scalar { value: decode_input(items.get(j), path)? })
+            }
+        }
+        used.push(false)
+        table.rows.push(move slots)
+    }
+    // Because all references go backwards, any unreachable subgraph would
+    // have at least one row without a parent.
+    for i in 0..nodes.len() - 1 {
+        if !used[i] { fail bad_request(path) }
+    }
+    Value.Packed { table: move table }
+}
+
+priv fn encode_table(table: ArrayTable) -> std.json.Value fails { EvalIssue } {
+    let nodes = std.buf.new<std.json.Value>()
+    for row in table.rows {
+        let items = std.buf.new<std.json.Value>()
+        for slot in row {
+            match slot {
+                .Child { row: id } => {
+                    let link = std.json.object()
+                    link.push("$$ref", integer_value(id))
+                    items.push(link.finish())
+                },
+                .Scalar { value } => items.push(encode_result(value)?),
+            }
+        }
+        nodes.push(std.json.Value.List { items: move items })
+    }
+    let result = std.json.object()
+    result.push("$$wtArray", std.json.Value.List { items: move nodes })
+    result.finish()
+}
+
+priv fn is_array(value: Value) -> bool {
+    value is Value.Array { .. } || value is Value.Packed { .. }
+}
+
+priv fn array_length(value: Value) -> u64 fails { EvalIssue } {
+    match value {
+        Value.Array { items } => items.len(),
+        Value.Packed { table } => table.rows[table.rows.len() - 1].len(),
+        _ => fail mismatch(),
+    }
+}
+
+// Project a subarray without retaining siblings or duplicating shared nodes.
+priv fn project_row(table: ArrayTable, root: u64) -> Value {
+    let selected = ArrayTable {}
+    let mapping = Map.new<u64, u64>()
+    mapping.insert(root, 0)
+    let cursor = root + 1
+    while cursor > 0 {
+        cursor -= 1
+        if !mapping.contains(cursor) { continue }
+        for slot in table.rows[cursor] {
+            if slot is ArraySlot.Child { row } { mapping.insert(row, 0) }
+        }
+    }
+    for i in 0..root + 1 {
+        if !mapping.contains(i) { continue }
+        let slots = Vec.with_capacity<ArraySlot>(table.rows[i].len())
+        for slot in table.rows[i] {
+            if slot is ArraySlot.Child { row } {
+                if mapping.lookup(row) is .Some(index) { slots.push(ArraySlot.Child { row: index }) }
+            } else { slots.push(slot.clone()) }
+        }
+        mapping.insert(i, selected.rows.len())
+        selected.rows.push(move slots)
+    }
+    Value.Packed { table: move selected }
+}
+
+priv fn array_item(value: Value, index: u64) -> Value fails { EvalIssue } {
+    let size = array_length(value)?
+    if index >= size {
+        fail EvalIssue { code: "EVAL_OUT_OF_BOUNDS", dependency: "[$index]", message: "Index $index is out of bounds for array of length $size" }
+    }
+    if value is Value.Array { items } { return items[index].clone() }
+    let Value.Packed { table } = value else { fail mismatch() }
+    match table.rows[table.rows.len() - 1][index] {
+        .Child { row } => project_row(table, row),
+        .Scalar { value: item } => item.clone(),
+    }
+}
