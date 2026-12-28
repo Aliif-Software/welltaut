@@ -30,6 +30,36 @@ export async function checkDocuments({ runtime, nativeFile, example, directory }
     });
     assert.equal(send({ evaluate: { source: '1/0' } }).result.error.code, 'EVAL_DIVISION_BY_ZERO');
 
+    const mixed = send({
+      evaluate: {
+        source: 'qty + fee',
+        values: { qty: 3, fee: '0.25' },
+        decimals: { fee: true },
+        decimal: {},
+        precision: { paths: { qty: 'STANDARD', fee: 'DECIMAL' } },
+      },
+    });
+    assert.equal(mixed.result.error.code, 'EVAL_TYPE_MISMATCH');
+    assert.equal(
+      send({ evaluate: { source: 'ROUND(SQRT(1.552),1)', decimal: { divisionScale: 2 } } }).result.value,
+      '1.2',
+    );
+    assert.equal(send({ evaluate: { source: '1/3', decimal: { divisionScale: 2 } } }).result.value, '0.33');
+    assert.equal(send({ evaluate: { source: '1/8', decimal: { divisionScale: 0 } } }).result.value, '0.125');
+    assert.equal(
+      send({ evaluate: { source: '9999 + 1', decimal: { maxInputDigits: 4, maxIntermediateDigits: 4 } } }).result.error
+        .code,
+      'EVAL_NUMERIC_OVERFLOW',
+    );
+    send({
+      compile: {
+        schema: { a: { value: null }, b: { value: null }, total: { rule: 'b+a' }, next: { rule: 'total * 2' } },
+      },
+    });
+    assert.deepEqual(send({ validationStatus: {} }).status.issues.find((x) => x.path === 'next').causePaths, [
+      'a',
+      'b',
+    ]);
     const field = { precision: 'DECIMAL' };
     const rows = (itemSchema) => ({ collection: { itemSchema } });
     const schema = {
@@ -41,6 +71,7 @@ export async function checkDocuments({ runtime, nativeFile, example, directory }
     send({
       compile: { schema, options: { positionBindings: true, maxTotalCollectionRows: 4, decimal: { maxScale: 3 } } },
     });
+    assert.deepEqual(send({ precision: ['left[*].cost', 'summary'] }).exact, ['left[*].cost', 'summary']);
     const first = { left: [{ cost: '1.20', lines: [{}] }, { cost: '2.3' }], right: [{}] };
     send({ structuredImport: { mode: 'replace', applyDefaults: true, data: first } });
     assert.deepEqual(read(false), {
@@ -48,6 +79,10 @@ export async function checkDocuments({ runtime, nativeFile, example, directory }
       left: [{ cost: '1.2', lines: [{ n: 4 }] }, { cost: '2.3' }],
       right: [{}],
     });
+    assert.equal(
+      send({ fieldExpression: { path: 'left[0].cost', source: 'value + 0.1', value: '1.25' } }).result.value,
+      '1.35',
+    );
     const before = send({ export: null }).state;
     send({ batch: [{ type: 'MOVE_ITEM', path: 'left', rowKey: before.order.left[1], toPosition: 0 }] });
     assert.deepEqual(read().left[0], { cost: '2.3', rank: 0 });

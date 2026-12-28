@@ -127,6 +127,8 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         },
         "visibility" => render_visibility(live, values.get(0))?,
         "dependencies" => render_dependencies(live, values.get(0))?,
+        "precision" => render_precision(live, values.get(0))?,
+        "fieldExpression" => evaluate_field_request(live, values.get(0))?,
         "schema" => render_schema(live, values.get(0))?,
         "lookup" => render_lookup(live, values.get(0))?,
         "explain" => render_explanation(live, values.get(0))?,

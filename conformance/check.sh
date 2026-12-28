@@ -59,6 +59,7 @@ node conformance/session.mjs "$out/engine.wasm" "$out/engine.native"
 (
     cd packages/core
     export WT_WASM="$out/engine.wasm" WT_NATIVE="$out/engine.native"
+    export WT_NODE="$out/session.node" WT_APPLICATION="$out/welltaut.wasm"
     for target in wasm native; do
         echo "Running reference suites against $target"
         WT_TARGET="$target" node_modules/.bin/vitest run --configLoader native \

@@ -26,18 +26,37 @@ priv fn candidate_error(path: str, message: str) -> ValidationResult {
     ValidationResult { path: path.clone(), errors: [move problem] }
 }
 
+priv fn computed_candidate(value: Value, policy: DecimalPolicy) -> Value {
+    if value is Value.Text { value: text } {
+        return try { Value.Exact { value: decimal_result(text, policy)? } } catch {
+            EvalIssue { .. } => value.clone(),
+        }
+    }
+    if value is Value.Array { items } {
+        let result = Vec.new<Value>()
+        for item in items { result.push(computed_candidate(item, policy)) }
+        return Value.Array { items: move result }
+    }
+    value.clone()
+}
+
 priv fn validate_candidate(s: Session, path: str, move value: Value, context: ValidationContext) -> ValidationResult {
     if decimal_input_path(s.layout, path) && !(value is Value.Null) {
         let Value.Text { value: text } = value else {
             return candidate_error(path, "Decimal inputs require a decimal string or null")
         }
-        let decimal = try { parse_decimal(text)? } catch {
+        let decimal = try { parse_input_decimal(text, s.layout.decimal)? } catch {
             EvalIssue { code } => {
                 if code == "EVAL_NUMERIC_OVERFLOW" { return candidate_error(path, "Decimal exceeds configured arithmetic limits") }
                 return candidate_error(path, "Expected a decimal string")
             },
         }
         return evaluate_checks(s, path, .Some(Value.Exact { value: move decimal }), context)
+    }
+    if s.exact.contains(path) {
+        // Computed expressions may yield text, a number, null or a column.
+        // Keep non-numeric text as text even in a decimal expression.
+        return evaluate_checks(s, path, .Some(computed_candidate(value, s.layout.decimal)), context)
     }
     evaluate_checks(s, path, .Some(move value), context)
 }
@@ -70,6 +89,7 @@ priv fn validation_issue(path: str, row_key: Option<str>, kind: str, messages: [
 }
 
 priv struct ValidationReport {
+    visited: Set<str> = Set.new()
     calls: Vec<std.json.Value> = []
     results: Vec<std.json.Value> = []
     errors: Map<str, Vec<str>> = Map.new()
@@ -106,15 +126,11 @@ priv fn add_failure(mut report: ValidationReport, s: Session, path: str, problem
     if owning_row_key(s.layout.rows, path) is .Some(key) { item.push("rowKey", std.json.Value.Str { value: move key }) }
     item.push("kind", std.json.Value.Str { value: "evaluation" })
     item.push("error", error)
-    if problem.code == "EVAL_UNDEFINED_RUNTIME_VALUE" && problem.chain.len() > 1 {
-        let origin = problem.chain[0]
-        if s.layout.fields.get_view(origin) is .Some(field) {
-            if field.rule.is_none() && !field.group && field.template.is_none() {
-                let causes = std.buf.new<std.json.Value>()
-                causes.push(std.json.Value.Str { value: origin.clone() })
-                item.push("causePaths", std.json.Value.List { items: move causes })
-            }
-        }
+    let paths = cause_paths(mut report.visited, s, problem)
+    if !paths.is_empty() {
+        let causes = std.buf.new<std.json.Value>()
+        for origin in paths { causes.push(string_value(origin)) }
+        item.push("causePaths", std.json.Value.List { items: move causes })
     }
     report.failures.insert(path.clone(), move error)
     report.issues.push(item.finish())

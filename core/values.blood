@@ -14,6 +14,7 @@ pub struct EvalIssue {
     message: str = ""
     dependency: str = ""
     chain: Vec<str> = []
+    operands: Vec<str> = []
     pattern: str = ""
     invocation: Option<std.json.Value> = .None
 }
@@ -84,13 +85,13 @@ priv fn equal_values(a: Value, b: Value) -> bool fails { EvalIssue } {
     }
 }
 
-priv fn apply_binary(op: str, left: Value, right: Value, decimal: bool) -> Value fails { EvalIssue } {
-    if decimal && !(left is Value.Null) && !(right is Value.Null) {
+priv fn apply_binary(op: str, left: Value, right: Value, runtime: Runtime) -> Value fails { EvalIssue } {
+    if runtime.decimal && !(left is Value.Null) && !(right is Value.Null) {
         if (op != "==" && op != "!=") || left is Value.Exact { .. } || right is Value.Exact { .. } {
-            let lhs = exact_number(left)?
-            let rhs = exact_number(right)?
+            let lhs = exact_number(left, runtime.policy)?
+            let rhs = exact_number(right, runtime.policy)?
             if op == "+" || op == "-" || op == "*" || op == "/" {
-                return Value.Exact { value: lhs.combine(op, rhs)? }
+                return Value.Exact { value: arithmetic(lhs, op, rhs, runtime.policy)? }
             }
             let a = lhs.numerator.mul(rhs.denominator)
             let b = rhs.numerator.mul(lhs.denominator)

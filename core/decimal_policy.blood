@@ -53,3 +53,23 @@ priv fn decimal_options(v: std.json.Value) -> DecimalPolicy fails { SessionIssue
 priv fn parse_input_decimal(text: str, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
     parse_decimal_limited(text, policy.input_digits, policy.scale, policy.exponent)?
 }
+
+priv fn decimal_result(text: str, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    parse_decimal_limited(text, policy.intermediate_digits, policy.scale, policy.exponent)?
+}
+
+priv fn checked_places(places: i64, policy: DecimalPolicy) -> i64 fails { EvalIssue } {
+    if places < -policy.intermediate_digits.to_i64() || places > policy.scale.to_i64() { fail invalid_argument() }
+    places
+}
+
+priv fn output_decimal(x: Decimal, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    if x.scale >= 0 { return x.clone() }
+    decimal_result(x.rounded(policy.division_scale.to_i64(), policy.rounding)?, policy)?
+}
+
+priv fn aggregate_policy(policy: DecimalPolicy, count: u64) -> DecimalPolicy {
+    let wide = policy
+    wide.intermediate_digits += "$count".len()
+    wide
+}

@@ -1,5 +1,7 @@
+import type { DecimalShape } from '../../packages/core/src/core/model/value.js';
 import type { ASTNode } from '../../packages/core/src/parser/ast.js';
-import type { DecimalOptions, Diagnostic, Input } from './protocol.mjs';
+export type { DecimalShape };
+import type { DecimalOptions, Diagnostic, Input, Precision } from './protocol.mjs';
 
 export type BinaryOperator = '+' | '-' | '*' | '/' | '>' | '<' | '>=' | '<=' | '==' | '!=' | '&&' | '||';
 export interface OperatorConfig {
@@ -23,6 +25,12 @@ export interface EvaluationRequest extends SyntaxRequest {
   values?: Record<string, Input>;
   errors?: Record<string, Diagnostic>;
   decimal?: DecimalOptions;
+  decimals?: Record<string, DecimalShape>;
+  precision?: {
+    paths: Record<string, Precision>;
+    fromStandard?: Precision | null;
+    fromDecimal?: Precision | null;
+  };
   today?: string | null;
 }
 

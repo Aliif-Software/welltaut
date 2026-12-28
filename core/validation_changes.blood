@@ -1,8 +1,8 @@
 namespace welltaut
 
-// Compare final bound positions, never the intermediate order of a batch.
-// This also covers a descendant check that reads an ancestor's rank.
-priv fn changed_validation_ranks(before: Session, after: Session) -> Vec<str> {
+// Precision can change under an empty wildcard or absent row without
+// changing any concrete value. Compare final predicates, including ranks.
+priv fn changed_predicates(before: Session, after: Session) -> Vec<str> {
     let affected = Vec.new<str>()
     for i in 0..after.validation.checks.len() {
         let path = after.validation.checks.keys_view()[i]
@@ -12,7 +12,8 @@ priv fn changed_validation_ranks(before: Session, after: Session) -> Vec<str> {
         for j in 0..checks.len() {
             let CompiledCheck.Test { rule } = checks[j] else { continue }
             let CompiledCheck.Test { rule: previous } = old[j] else { continue }
-            if !same_indices(previous.expr, rule.expr) {
+            if predicate_decimal(before, path, previous) != predicate_decimal(after, path, rule) ||
+                !same_indices(previous.expr, rule.expr) {
                 affected.push(path.clone())
                 break
             }
@@ -36,7 +37,7 @@ priv fn affected_validations(s: Session, paths: [str], changes: StructuralChange
     collect_checks(s, changes.metadata, mut affected)
     collect_checks(s, changes.precision, mut affected)
     collect_checks(s, changes.visibility.keys_view(), mut affected)
-    for path in changes.ranks { let _ = affected.insert(path.clone()) }
+    for path in changes.predicates { let _ = affected.insert(path.clone()) }
     affected.items_view().to_vec()
 }
 

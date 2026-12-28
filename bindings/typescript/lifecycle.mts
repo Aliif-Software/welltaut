@@ -1,4 +1,14 @@
-import type { FieldLookup, Row, Schema, Snapshot } from './calculate.mjs';
+import type {
+  ASTNode,
+  ParseResult,
+  EvaluationResult,
+  Diagnostic,
+  Input,
+  FieldLookup,
+  Row,
+  Schema,
+  Snapshot,
+} from './calculate.mjs';
 import type { Action, ChangeSet, EngineOptions, ValueNode } from './engine.mjs';
 import type { FieldDraftChange } from './validation.mjs';
 
@@ -70,6 +80,14 @@ export type PublisherFactory = (
 ) => Publisher;
 
 export interface LifecycleQueries {
+  parseExpression(source: string): ParseResult;
+  evaluateFieldExpression(
+    path: string,
+    node: ASTNode,
+    dependencies: readonly string[],
+    value?: Input,
+  ): EvaluationResult;
+  getVisibilityErrors(): ReadonlyMap<string, Diagnostic>;
   lookupField(path: string): FieldLookup | undefined;
   getRawBlackboardNode(path: string): ValueNode | undefined;
   getCompileRevision(): number;

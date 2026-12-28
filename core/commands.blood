@@ -52,6 +52,10 @@ priv fn read_key(row: Map<str, std.json.Value>) -> str fails { SessionIssue } {
 priv fn decode_mutation(v: std.json.Value) -> Mutation fails { SessionIssue } {
     let row = object_fields(v)?
     let path = command_path(row)?
+    if row.get_view("origin") is .Some(origin) {
+        let .Some(source) = origin.as_str() else { fail bad_request(path) }
+        if source != "USER" && source != "SYSTEM" && source != "AI" { fail bad_request(path) }
+    }
     let .Some(entry) = row.get_view("type") else {
         let .Some(payload) = row.get_view("value") else { fail bad_request(path) }
         if row.len() != 2 { fail bad_request(path) }

@@ -170,6 +170,7 @@ priv fn load_collection(mut draft: Draft, prior: Layout, state: Snapshot, root: 
     if draft.layout.fields.get_view(root) is .Some(field) { template = field.template }
     let ordered = state.version == 2
     if template.is_none() {
+        if !ordered && state.has_keys && !state.row_keys.contains(root) { return }
         if slots.is_empty() {
             if ordered { fail bad_request(root) }
             return
@@ -190,7 +191,7 @@ priv fn load_collection(mut draft: Draft, prior: Layout, state: Snapshot, root: 
         if key.is_empty() { allocate_row(mut draft.layout.rows, root, index)? }
         else { register_row(mut draft.layout.rows, root, index, key)? }
         if template is .Some(id) {
-            if !partial_row(prior, state, root, index, id) {
+            if !plan.partial.contains("${root}[$index]") {
                 materialize_fields(mut draft, root, index, id, false)?
             }
         }
@@ -198,6 +199,20 @@ priv fn load_collection(mut draft: Draft, prior: Layout, state: Snapshot, root: 
     if state.order.get_view(root) is .Some(order) {
         install_order(mut draft.layout.rows, root, order[..])?
     }
+}
+
+// A retired intermediate collection cannot grant access to a still
+// declared descendant. Flat indexed fields have no inferred parent rows.
+priv fn reachable_collection(layout: Layout, path: str) -> bool {
+    let scope = row_scope(path)
+    let anchored = false
+    for start in scope.starts {
+        if layout.fields.get_view(path[..start]) is .Some(field) {
+            if field.template.is_none() { return false }
+            anchored = true
+        } else if anchored { return false }
+    }
+    true
 }
 
 priv fn import_layout(prior: Layout, state: Snapshot, plan: ImportedRows) -> Draft fails { SessionIssue } {
@@ -223,6 +238,7 @@ priv fn import_layout(prior: Layout, state: Snapshot, plan: ImportedRows) -> Dra
     let roots = plan.slots.keys()
     roots.sort_by { a, b => a.len().cmp(b.len()) }
     for root in roots {
+        if state.version == 1 && !reachable_collection(draft.layout, root) { continue }
         if !owned_path(draft.layout, plan, root) && !owned_path(prior, plan, root) {
             if state.version == 2 { fail bad_request(root) }
             continue

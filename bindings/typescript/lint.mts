@@ -22,7 +22,12 @@ export function createLinter(runtime: Pick<Runtime, 'createSession'>) {
       return {
         ok: false,
         issues: [
-          { code: error.code, severity: 'error', path: String(error.details.path ?? ''), message: error.message },
+          {
+            code: String(error.details.reason ?? error.code),
+            severity: 'error',
+            path: String(error.details.path ?? ''),
+            message: error.message,
+          },
         ],
       };
     }

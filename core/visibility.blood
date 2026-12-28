@@ -38,7 +38,7 @@ pub fn Session.visibility_issue(s: Session, path: str) -> Option<EvalIssue> {
 
 priv fn same_issue(left: EvalIssue, right: EvalIssue) -> bool {
     left.code == right.code && left.message == right.message && left.pattern == right.pattern &&
-    left.dependency == right.dependency && left.chain == right.chain
+    left.dependency == right.dependency && left.chain == right.chain && left.operands == right.operands
 }
 
 priv fn same_failure(left: Option<EvalIssue>, right: Option<EvalIssue>) -> bool {
@@ -52,7 +52,12 @@ priv fn same_visibility(left: Visibility, right: Visibility) -> bool {
 }
 
 priv fn predicate_decimal(s: Session, path: str, rule: Predicate) -> bool {
-    rule.explicit_decimal || s.exact.contains(path) || uses_decimal(rule.dependencies, s.exact)
+    if s.layout.fields.get_view(path) is .Some(field) {
+        if field.precision is NumericMode.Standard { return false }
+    }
+    if rule.explicit_decimal || s.exact.contains(path) { return true }
+    for dep in rule.dependencies { if s.exact.contains(dep) { return true } }
+    false
 }
 
 // Visibility reads stored values. Only calculations and validations see

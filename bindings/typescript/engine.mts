@@ -1,12 +1,14 @@
 import { maxSessionBytes } from './calculate.mts';
 import { DispatchQueue, plainRecord } from './delivery.mts';
-import { invokeLazy, utcDay } from './expressions.mts';
+import { createExpressionTools, invokeLazy, utcDay } from './expressions.mts';
 import { Lifecycle, internalHost, type LifecycleQueries, type PublisherFactory } from './lifecycle.mts';
 import { Plugins, type Plugin, type PluginInput, type PreviewView } from './plugins.mts';
 import { RowListings } from './rows.mts';
 import { checkSchemaDepth, usesCalendar } from './schema-input.mts';
 import { snapshotData } from './snapshot.mts';
 import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
+import { expressionSource } from './syntax.mts';
+import { isInput } from './value-input.mts';
 export type { PreviewView, ReadonlyEngineView, Plugin } from './plugins.mts';
 import { WtProtocolError } from './errors.mts';
 import {
@@ -198,7 +200,35 @@ function normalizeSchema(schema: Schema): Schema {
   return Object.fromEntries(fields);
 }
 
+function assertAction(command: Action) {
+  if (!plainRecord(command as unknown)) throw new WtProtocolError('WT_INVALID_COMMAND');
+  const invalid = () => {
+    throw new WtProtocolError('WT_INVALID_COMMAND', command.path);
+  };
+  if (!('type' in command)) {
+    if (!isInput(command.value)) invalid();
+    return;
+  }
+  switch (command.type) {
+    case 'SET_VALUE':
+      if (!isInput(command.payload)) invalid();
+      break;
+    case 'PATCH_METADATA':
+      if (!plainRecord(command.payload) || (command.payload.value !== undefined && !isInput(command.payload.value)))
+        invalid();
+      break;
+    case 'APPEND_ITEM':
+      if (
+        command.payload !== undefined &&
+        (!plainRecord(command.payload) || !Object.values(command.payload).every(isInput))
+      )
+        invalid();
+      break;
+  }
+}
+
 function encodeAction(command: Action): Mutation {
+  assertAction(command);
   if ('type' in command && command.type === 'MOVE_ITEM' && !Number.isSafeInteger(command.toPosition)) {
     throw new WtProtocolError('WT_INVALID_COMMAND', command.path, 'Invalid move position', {
       path: command.path,
@@ -304,6 +334,13 @@ export class Engine {
     const schema = () => (this.isCompiled() ? request(this.session, { schema: null }).schema : {});
     this[internalHost] = {
       adapters,
+      parseExpression: (source) => new (createExpressionTools(runtime).Parser)().parse(source),
+      evaluateFieldExpression: (path, node, _dependencies, value) =>
+        request(this.readSession, {
+          fieldExpression: { path, source: expressionSource(node), ...(value !== undefined && { value }) },
+        }).result,
+      getVisibilityErrors: () =>
+        new Map(Object.entries(request(this.readSession, { visibility: null }).visibilityErrors)),
       attachLifecycleObserver: this.#lifecycle.attachLifecycleObserver,
       getCompileRevision: () => this.getCompileRevision(),
       getLogger: () => this.#logger,
@@ -380,7 +417,9 @@ export class Engine {
   }
   [restoreOwned](state: Snapshot) {
     this.assertWritable();
-    const result = request(this.session, { restore: { state: snapshotData(state) } });
+    const result = request(this.session, {
+      restore: { state: snapshotData(state), options: { applyDefaults: false }, schema: this.getSchema() },
+    });
     this.#publish(result, false, true, undefined, true);
   }
   compile(schema: Schema, options: Calculation['options'] = {}): void {
@@ -622,7 +661,8 @@ export class Engine {
     return (this.#frame?.rows ?? this.#rows).read(this.readSession, path, 'presentation');
   }
   exportCollectionRows() {
-    return this.exportState().rowKeys;
+    const rows = this.exportState().rowKeys;
+    return Object.fromEntries(Object.entries(rows).filter(([, entries]) => entries.length));
   }
   getCollectionRowKey(path: string, index: number) {
     return this.getCollectionRows(path).find((row) => row.index === index)?.key;
@@ -642,6 +682,7 @@ export class Engine {
     return this.dispatch({ type: 'REMOVE_ITEM', path, index });
   }
   removeItemByKey(path: string, rowKey: string) {
+    if (this.#emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
     return this.dispatch({ type: 'REMOVE_ITEM', path, rowKey });
   }
   moveItemByKey(path: string, rowKey: string, toPosition: number) {
@@ -867,7 +908,7 @@ export class Engine {
       while (commands.length) {
         const next: Action[] = [];
         for (const action of commands) {
-          if (!plainRecord(action)) throw new WtProtocolError('WT_INVALID_COMMAND');
+          assertAction(action);
           const isolated = structuredClone(action);
           this.#trackDate(isolated);
           if ('type' in isolated && isolated.type === 'MOVE_ITEM' && this.#lifecycle.recordMoves) {
@@ -923,6 +964,8 @@ export class Engine {
   }
   execute(commands: readonly Action[]): ChangeSet {
     this.assertWritable();
+    if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
+    if (!this.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED', '', 'Engine not compiled');
     if (this.#emitting || this.#deriving) throw new WtProtocolError('REENTRANT_TRANSACTION');
     if (this.#frame) {
       for (const command of commands) this.#apply(this.#frame, command);
@@ -931,14 +974,15 @@ export class Engine {
     if (
       this.#plugins.derives ||
       this.#trace ||
-      (this.#lifecycle.recordMoves && commands.some((cmd) => 'type' in cmd && cmd.type === 'MOVE_ITEM'))
+      (this.#lifecycle.recordMoves && commands.some((cmd) => plainRecord(cmd) && cmd.type === 'MOVE_ITEM'))
     )
       return this.batch((send) => {
         for (const command of commands) send(command);
       });
+    const batch = commands.map(encodeAction);
     for (const command of commands) this.#trackDate(command);
     return this.#publish(
-      request(this.session, { batch: commands.map(encodeAction) }),
+      request(this.session, { batch }),
       false,
       commands.every((cmd) => cmd.silent),
       undefined,
@@ -948,6 +992,7 @@ export class Engine {
   }
 
   preview(commands: readonly Action[]): ChangeSet {
+    if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
     this.#assertCanPreview();
     if (this.#plugins.derives) return this.withPreview(commands, (_, change) => change);
     return this.#publish(request(this.session, { preview: commands.map(encodeAction) }), true);

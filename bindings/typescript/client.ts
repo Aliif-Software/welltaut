@@ -16,7 +16,22 @@ export { toStructuredData, importStructuredData } from './structured';
 export type { StructuredData, StructuredValue } from './protocol.mts';
 export type { StructuredImportOptions, StructuredExportOptions } from '../../packages/core/src/core/model';
 export { createExpressionTools } from './expressions.mts';
-export { PrecisionPolicy } from '../../packages/core/src/precision/precision-policy';
+export {
+  PrecisionPolicy,
+  canonicalDecimal,
+  compareDecimal,
+  DecimalError,
+  roundFixed,
+  roundSignificant,
+  normalizeNumericText,
+  parseNumericDraft,
+} from '../../packages/core/src/precision';
+export type {
+  DecimalOptions,
+  IPrecisionPolicy,
+  NumericDraftOptions,
+  NumericDraftResult,
+} from '../../packages/core/src/precision';
 export { createLinter } from './lint.mts';
 export type { SchemaLintIssue, SchemaLintResult } from './calculate.mts';
 export { createMigrations } from './migration.mts';

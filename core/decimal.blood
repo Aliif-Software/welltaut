@@ -4,6 +4,9 @@ namespace welltaut
 pub struct Decimal {
     priv numerator: std.bigint.BigInt
     priv denominator: std.bigint.BigInt
+    // Nonnegative for a decimal coefficient over 10^scale. A reduced,
+    // non-terminating (or over-scale) fraction stays exact until output.
+    priv scale: i64 = 0
 }
 
 priv fn overflow() -> EvalIssue { EvalIssue { code: "EVAL_NUMERIC_OVERFLOW" } }
@@ -15,7 +18,7 @@ priv fn ten_power(n: u64) -> std.bigint.BigInt {
     product
 }
 
-priv fn ratio(a: std.bigint.BigInt, b: std.bigint.BigInt) -> Decimal fails { EvalIssue } {
+priv fn ratio(a: std.bigint.BigInt, b: std.bigint.BigInt, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
     if b.is_zero() { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" } }
     let x = a.abs()
     let y = b.abs()
@@ -27,11 +30,12 @@ priv fn ratio(a: std.bigint.BigInt, b: std.bigint.BigInt) -> Decimal fails { Eva
         }
         let numerator = a.div(x)?
         let denominator = b.div(x)?
-        if numerator.abs().to_str().len() > 164 || denominator.abs().to_str().len() > 164 { fail overflow() }
+        let limit = policy.intermediate_digits + 2 * policy.scale
+        if numerator.abs().to_str().len() > limit || denominator.abs().to_str().len() > limit { fail overflow() }
         if denominator.is_neg() {
-            return Decimal { numerator: numerator.neg(), denominator: denominator.neg() }
+            return finite_fraction(numerator.neg(), denominator.neg(), policy)?
         }
-        Decimal { numerator: move numerator, denominator: move denominator }
+        finite_fraction(move numerator, move denominator, policy)?
     } catch {
         std.DivByZero { .. } => fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" },
         _ => ?,
@@ -90,20 +94,52 @@ priv fn parse_decimal_limited(text: str, max_digits: u64, max_scale: u64, max_ex
     }
     let coefficient = magnitude.mul(ten_power(extra))
     let denominator = if scale > 0 { ten_power(scale.to_u64()) } else { std.bigint.BigInt.one() }
-    Decimal { numerator: if negative { coefficient.neg() } else { move coefficient }, denominator: move denominator }
+    Decimal { numerator: if negative { coefficient.neg() } else { move coefficient }, denominator: move denominator, scale: if scale < 0 { 0 } else { scale } }
+}
+
+// Exact quotients survive composition. Materialize terminating quotients
+// early only when they fit the decimal coefficient and scale limits.
+priv fn finite_fraction(move n: std.bigint.BigInt, move d: std.bigint.BigInt, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    if d == std.bigint.BigInt.one() && n.abs().to_str().len() <= policy.intermediate_digits {
+        return Decimal { numerator: move n, denominator: move d }
+    }
+    let (coefficient, remainder) = try { n.mul(ten_power(policy.scale)).div_rem(d)? } catch {
+        std.DivByZero { .. } => fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" },
+    }
+    if remainder.is_zero() {
+        let compact = scaled_string(coefficient, policy.scale.to_i64())
+        return try { decimal_result(compact, policy)? } catch {
+            EvalIssue { .. } => Decimal { numerator: move n, denominator: move d, scale: -1 },
+        }
+    }
+    Decimal { numerator: move n, denominator: move d, scale: -1 }
 }
 
 pub fn Decimal.combine(a: Decimal, op: str, b: Decimal) -> Decimal fails { EvalIssue } {
-    if op == "*" { return ratio(a.numerator.mul(b.numerator), a.denominator.mul(b.denominator))? }
-    if op == "/" { return ratio(a.numerator.mul(b.denominator), a.denominator.mul(b.numerator))? }
-    let left = a.numerator.mul(b.denominator)
-    let right = b.numerator.mul(a.denominator)
+    arithmetic(a, op, b, DecimalPolicy {})?
+}
+
+priv fn arithmetic(a: Decimal, op: str, b: Decimal, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    if op == "/" { return ratio(a.numerator.mul(b.denominator), a.denominator.mul(b.numerator), policy)? }
+    if a.scale < 0 || b.scale < 0 {
+        if op == "*" { return ratio(a.numerator.mul(b.numerator), a.denominator.mul(b.denominator), policy)? }
+        let left = a.numerator.mul(b.denominator)
+        let right = b.numerator.mul(a.denominator)
+        let n = if op == "+" { left.add(right) } else { left.sub(right) }
+        return ratio(n, a.denominator.mul(b.denominator), policy)?
+    }
+    if op == "*" {
+        return decimal_result(scaled_string(a.numerator.mul(b.numerator), a.scale + b.scale), policy)?
+    }
+    let scale = if a.scale > b.scale { a.scale } else { b.scale }
+    let left = a.numerator.mul(ten_power((scale - a.scale).to_u64()))
+    let right = b.numerator.mul(ten_power((scale - b.scale).to_u64()))
     let n = match op {
         "+" => left.add(right),
         "-" => left.sub(right),
         _ => fail mismatch(),
     }
-    ratio(n, a.denominator.mul(b.denominator))?
+    decimal_result(scaled_string(n, scale), policy)?
 }
 
 @derive(Copy)
@@ -151,20 +187,14 @@ priv fn scaled_string(coefficient: std.bigint.BigInt, places: i64) -> str {
 }
 
 pub fn Decimal.rounded(x: Decimal, places: i64, mode: Rounding) -> str fails { EvalIssue } {
-    if places < -36 || places > 36 { fail invalid_argument() }
+    if places < -1000 || places > 1000 { fail invalid_argument() }
     let n = if places > 0 { x.numerator.mul(ten_power(places.to_u64())) } else { x.numerator.clone() }
     let d = if places < 0 { x.denominator.mul(ten_power((-places).to_u64())) } else { x.denominator.clone() }
     scaled_string(round_ratio(n, d, mode)?, places)
 }
 
 pub fn Decimal.canonical(x: Decimal) -> str fails { EvalIssue } {
-    // Preserve terminating fractions through scale 36. Repeating quotients
-    // round only once at the default division scale.
-    let scaled = x.numerator.mul(ten_power(36))
-    let (whole, remainder) = try { scaled.div_rem(x.denominator)? } catch {
-        std.DivByZero { .. } => fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" },
-    }
-    if remainder.is_zero() { return scaled_string(whole, 36) }
+    if x.scale >= 0 { return scaled_string(x.numerator, x.scale) }
     x.rounded(34, Rounding.HalfUp)?
 }
 

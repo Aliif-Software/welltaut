@@ -1,3 +1,4 @@
+import type { NumericPrecisionContext } from '../../packages/core/src/parser/numeric-evaluation.js';
 import { WtProtocolError } from './errors.mts';
 import {
   FunctionHost,
@@ -12,6 +13,9 @@ import {
 import type {
   ASTNode,
   DecimalOptions,
+  DecimalShape,
+  EvaluationRequest,
+  Precision,
   Diagnostic,
   EvaluationResult,
   FunctionArity,
@@ -68,6 +72,7 @@ function prepare(runtime: Host, node: ASTNode) {
 }
 
 function inputs(scope: EvaluationScope) {
+  const decimals: Record<string, DecimalShape> = Object.create(null);
   const values: Record<string, Input> = Object.create(null);
   const errors: Record<string, Diagnostic> = Object.create(null);
   function add(path: string, value: Input) {
@@ -82,12 +87,37 @@ function inputs(scope: EvaluationScope) {
       errors[path] = cell.error;
       continue;
     }
+    if (cell.decimal) decimals[path] = cell.decimal;
     const { value } = cell;
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       for (const [name, member] of Object.entries(value)) add(path + '.' + name, member as Input);
     } else add(path, value);
   }
-  return { values, errors };
+  return { values, errors, ...(Object.keys(decimals).length && { decimals }) };
+}
+
+function precisionTable(
+  context: NumericPrecisionContext | undefined,
+  dependencies: string[],
+): EvaluationRequest['precision'] {
+  if (!context) return;
+  const { policy } = context;
+  const builtin =
+    Object.hasOwn(policy, Symbol.for('welltaut.precisionPolicy.v1')) &&
+    Object.hasOwn(policy.getResultPrecision, Symbol.for('welltaut.precisionPolicy.getResultPrecision.v1'));
+  if (builtin && policy.promotionEnabled) return;
+  const paths: Record<string, Precision> = Object.create(null);
+  for (const path of dependencies) {
+    if (path === '$item') continue;
+    const mode = context.getPrecision(path);
+    if (mode) paths[path] = mode;
+  }
+  if (builtin) return { paths };
+  return {
+    paths,
+    fromStandard: policy.getResultPrecision('STANDARD', 'DECIMAL'),
+    fromDecimal: policy.getResultPrecision('DECIMAL', 'STANDARD'),
+  };
 }
 
 function evaluate(
@@ -97,6 +127,7 @@ function evaluate(
   scope: EvaluationScope,
   clock: EvaluationClock,
   decimal?: DecimalOptions,
+  precisionContext?: NumericPrecisionContext,
 ): EvaluationResult {
   let input;
   try {
@@ -123,7 +154,10 @@ function evaluate(
         /* An invalid host clock is an evaluation error in TODAY. */
       }
     }
-    const reply = host.execute({ evaluate: { ...request, ...inputs(scope), today, ...(decimal && { decimal }) } });
+    const precision = precisionTable(precisionContext, input.dependencies);
+    const reply = host.execute({
+      evaluate: { ...request, ...inputs(scope), ...(precision && { precision }), today, ...(decimal && { decimal }) },
+    });
     return reply.ok ? reply.result : { ok: false, error: { code: reply.code, message: reply.message ?? reply.code } };
   } finally {
     host.dispose();
@@ -171,13 +205,20 @@ export function createExpressionTools(runtime: Host) {
     readonly #registry: RegistryView;
     readonly #clock: EvaluationClock;
     readonly #decimal?: DecimalOptions;
-    constructor(registry: RegistryView, _precision?: unknown, clock: EvaluationClock = utc, decimal?: DecimalOptions) {
+    readonly #precision?: NumericPrecisionContext;
+    constructor(
+      registry: RegistryView,
+      precision?: NumericPrecisionContext,
+      clock: EvaluationClock = utc,
+      decimal?: DecimalOptions,
+    ) {
       this.#registry = registry;
+      this.#precision = precision;
       this.#clock = clock;
       this.#decimal = decimal;
     }
     evaluate(node: ASTNode, scope: EvaluationScope) {
-      return evaluate(runtime, this.#registry, node, scope, this.#clock, this.#decimal);
+      return evaluate(runtime, this.#registry, node, scope, this.#clock, this.#decimal, this.#precision);
     }
   }
   class FunctionRegistry {

@@ -284,6 +284,8 @@ type Queries = {
   schema: Method<Selection, { ok: true; schema: Schema; exact: string[] }>;
   rows: Method<string, Fields & { rows: { numeric: Row[]; presentation: Row[] } }>;
   lookup: Method<string, { ok: true; field: FieldLookup | null }>;
+  precision: Method<readonly string[], { ok: true; exact: string[] }>;
+  fieldExpression: Method<{ path: string; source: string; value?: Input }, { ok: true; result: EvaluationResult }>;
   dependencies: Method<string, { ok: true; dependencies: string[] }>;
   explain: Method<string, { ok: true; explanation: Explanation }>;
   visibility: Method<Selection, VisibilityReply>;

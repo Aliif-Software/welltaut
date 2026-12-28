@@ -146,13 +146,26 @@ priv fn parse_request(live: LiveSession, request: std.json.Value) -> str fails {
     check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"nodes\":${nodes.encode()},\"root\":${expr.root},\"dependencies\":${std.json.encode(paths)}${live_status(live)}}")?
 }
 
-priv fn context_cells(request: std.json.Value) -> Map<str, Cell> fails { SessionIssue } {
+priv fn context_cells(request: std.json.Value, runtime: Runtime) -> Map<str, Cell> fails { SessionIssue } {
     let cells = Map.new<str, Cell>()
     if request.get_view("values") is .Some(data) {
         let .Object { keys, values } = data else { fail bad_request("values") }
         for i in 0..keys.len() {
             let path = keys.get(i).clone()
-            cells.insert(path.clone(), Cell.Ready { value: decode_input(values.get(i), path)? })
+            let value = decode_input(values.get(i), path)?
+            if runtime.decimal {
+                if request.get_view("decimals") is .Some(masks) {
+                    if masks.get_view(path) is .Some(mask) {
+                        value = try { typed_input(value, mask, runtime.policy)? } catch {
+                            issue => {
+                                cells.insert(path.clone(), Cell.Failed { issue: move issue })
+                                continue
+                            },
+                        }
+                    }
+                }
+            }
+            cells.insert(path.clone(), Cell.Ready { value: move value })
         }
     }
     if request.get_view("errors") is .Some(data) {
@@ -174,13 +187,41 @@ priv fn evaluate_request_json(live: LiveSession, request: std.json.Value) -> str
     let expr = try { parse_with_options(source, move options)? } catch {
         ParseIssue { message, .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: "", message: message.clone() },
     }
-    let cells = context_cells(request)?
     let runtime = Runtime { decimal: request.get_view("decimal").is_some(), today: evaluation_day(live.engine) }
+    if request.get_view("decimal") is .Some(options) { runtime.policy = decimal_options(options)? }
     if request.get_view("today") is .Some(day) { runtime.today = .Some(calendar_day(day)?) }
-    let frame = function_frame(live.engine.host, "", "evaluate")
+    let cells = context_cells(request, runtime)?
+    if request.get_view("precision") is .Some(input) {
+        let promotion = promotion_table(input)?
+        let _ = infer_mode(expr, expr.root, promotion, live.engine.host, .Neutral, mut runtime.conflicts)
+    }
+    expression_result(live, "", expr, cells, Set.new(), runtime)?
+}
+
+priv fn evaluate_field_request(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let path = scope_text(request, "path")?
+    let source = scope_text(request, "source")?
+    let s = live.engine
+    let .Some(field) = s.layout.fields.get_view(path) else { fail bad_request(path) }
+    let expr = declared_rule(path, source)?
+    let names = collect_symbols(s.layout)?
+    let inputs = bind_expression(path, mut expr, names.names, s.layout, true)?
+    let exact = !(field.precision is NumericMode.Standard) &&
+        (s.exact.contains(path) || calls_decimal(expr) || !precision_paths(s, inputs).is_empty())
+    let runtime = Runtime { decimal: exact, today: evaluation_day(s), policy: s.layout.decimal }
+    if request.get_view("value") is .Some(raw) {
+        let value = decode_input(raw, path)?
+        runtime.candidate_path = path.clone()
+        runtime.candidate = .Some(if exact { computed_candidate(value, runtime.policy) } else { move value })
+    }
+    expression_result(live, path, expr, s.cells, s.visibility.omitted, runtime)?
+}
+
+priv fn expression_result(live: LiveSession, path: str, expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime) -> str fails { SessionIssue } {
+    let frame = function_frame(live.engine.host, path, "evaluate")
     let result = std.json.object()
     try {
-        let value = evaluate_node(expr, cells, Set.new(), runtime, mut frame, [], expr.root)?
+        let value = materialize(evaluate_node(expr, cells, omitted, runtime, mut frame, [], expr.root)?, runtime.policy)?
         result.push("value", encode_result(value)?)
         if value is Value.Exact { .. } { result.push("decimal", std.json.Value.Bool { value: true }) }
         result.push("ok", std.json.Value.Bool { value: true })

@@ -105,3 +105,31 @@ test "standalone expressions keep literal text and isolate inputs from compiled 
     assert as_number(live.engine.read("x")?)? == 42.0
     assert live.revision == 1 && live.past.is_empty()
 }
+
+test "unpopulated column readers share precision through a cycle of absent declarations" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"d\":{\"value\":\"1\",\"precision\":\"DECIMAL\"},\"items\":{\"collection\":{\"itemSchema\":{\"a\":{},\"b\":{\"rule\":\"items[0].a\"}}}},\"total\":{\"rule\":\"SUM(items[*].a)\"}}}}")?
+    let _ = execute_command(mut live, "{\"batch\":[{\"type\":\"PATCH_METADATA\",\"path\":\"items[0].a\",\"payload\":{\"rule\":\"items[2].b + d\"}}]}")?
+    let paths: Vec<str> = ["items[*].a", "items[2].b", "total"]
+    assert precision_paths(live.engine, paths) == paths
+}
+
+test "an input deletion remains observable while unrelated subsequent commands are clean" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"x\":{},\"y\":{}}}}")?
+    let remove = "{\"batch\":[{\"type\":\"DELETE\",\"path\":\"x\"}]}"
+    assert execute_command(mut live, remove)?.contains("\"deletedPaths\":[\"x\"]")
+    assert execute_command(mut live, remove)?.contains("\"deletedPaths\":[\"x\"]")
+    assert !execute_command(mut live, "{\"batch\":[{\"path\":\"y\",\"value\":2}]}")?.contains("deletedPaths")
+    assert live.past.len() == 3
+}
+
+test "failed operands are tied to the selected branch and survive upstream propagation" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"flag\":{\"value\":true},\"a\":{\"value\":null},\"b\":{\"value\":null},\"x\":{\"rule\":\"IF(flag,a+1,b+1)\"},\"y\":{\"rule\":\"x*2\"}}}}")?
+    let query = "{\"validationStatus\":{}}"
+    assert execute_command(mut live, query)?.contains("\"causePaths\":[\"a\"]")
+    let _ = execute_command(mut live, "{\"batch\":[{\"path\":\"flag\",\"value\":false}]}")?
+    let result = execute_command(mut live, query)?
+    assert !result.contains("\"causePaths\":[\"a\"]") && result.contains("\"causePaths\":[\"b\"]")
+}

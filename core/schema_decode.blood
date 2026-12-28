@@ -58,7 +58,7 @@ priv fn decode_field(v: std.json.Value, path: str, mut layout: Layout, depth: u6
             },
             "rule" => { field.rule = .Some(field_text(values.get(i), path)?) },
             "group" => {
-                let .Some(flag) = values.get(i).as_bool() else { fail invalid_field(path) }
+                let .Some(flag) = values.get(i).as_bool() else { fail invalid_metadata(path, "INVALID_GROUP_FIELD") }
                 field.group = flag
             },
             "precision" => { field.precision = decode_numeric_mode(values.get(i), path)? },
@@ -67,7 +67,7 @@ priv fn decode_field(v: std.json.Value, path: str, mut layout: Layout, depth: u6
                 field.numeric = flag
             },
             "collection" => {
-                let .Some(child) = values.get(i).get_view("itemSchema") else { fail invalid_field(path) }
+                let .Some(child) = values.get(i).get_view("itemSchema") else { fail invalid_metadata(path, "INVALID_COLLECTION_FIELD") }
                 let template = decode_fields(child, "${path}[*].", mut layout, depth + 1)?
                 field.template = .Some(layout.templates.len())
                 layout.templates.push(move template)

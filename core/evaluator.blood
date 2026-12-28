@@ -6,6 +6,8 @@ pub fn Expression.evaluate(expr: Expression, cells: Map<str, Cell>) -> Value fai
 
 pub struct Runtime {
     decimal: bool
+    priv policy: DecimalPolicy = DecimalPolicy {}
+    priv conflicts: Set<u64> = Set.new()
     today: Option<str>
     candidate_path: str = ""
     candidate: Option<Value> = .None
@@ -46,9 +48,12 @@ priv fn parse_numeric(raw: str) -> Value fails { EvalIssue } {
 }
 
 priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, binding: [Value], id: u64) -> Value fails { EvalIssue } {
+    if runtime.conflicts.contains(id) {
+        fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot mix precision modes in this expression" }
+    }
     match expr.nodes[id] {
         Node.Number { raw } => {
-            if runtime.decimal { return Value.Exact { value: parse_decimal(raw)? } }
+            if runtime.decimal { return Value.Exact { value: parse_input_decimal(raw, runtime.policy)? } }
             parse_numeric(raw)?
         },
         Node.Boolean { value } => Value.Boolean { value },
@@ -84,10 +89,14 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
                 }
                 return Value.Boolean { value: !value }
             }
-            if v is Value.Null { fail EvalIssue { code: "EVAL_NULL_OPERAND", message: "Unary minus cannot be applied to null" } }
+            if v is Value.Null {
+                let issue = EvalIssue { code: "EVAL_NULL_OPERAND", message: "Unary minus cannot be applied to null" }
+                mark_operand(mut issue, expr.nodes[argument])
+                fail issue
+            }
             if runtime.decimal {
-                let value = exact_number(v)?
-                return Value.Exact { value: Decimal { numerator: value.numerator.neg(), denominator: value.denominator.clone() } }
+                let value = exact_number(v, runtime.policy)?
+                return Value.Exact { value: Decimal { numerator: value.numerator.neg(), denominator: value.denominator.clone(), scale: value.scale } }
             }
             numeric(-as_number(v)?)?
         },
@@ -99,7 +108,9 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
                 return Value.Boolean { value: as_boolean(b)? }
             }
             let b = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, right)?
-            apply_binary(op, a, b, runtime.decimal)?
+            try { apply_binary(op, a, b, runtime)? } catch {
+                problem => fail binary_failure(problem, expr, op, left, right, a, b),
+            }
         },
         Node.Conditional { test_id, yes, no } => {
             let condition = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, test_id)?
@@ -168,7 +179,9 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
             fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" }
         }
         let source = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, args[0])?
-        let Value.Array { items } = source else { fail mismatch() }
+        let Value.Array { items } = source else {
+            fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected array" }
+        }
         return filtered(expr, cells, omitted, runtime, mut frame, name, args, items)?
     }
     if name == "IF" {
@@ -185,9 +198,26 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
         }
         return Value.Null
     }
+    // ROUND(SQRT(x), n) rounds the exact root once, including negative n.
+    // A host override of either function must still see its ordinary inputs.
+    if runtime.decimal && name == "ROUND" && !frame.definitions.contains("SQRT") {
+        if expr.nodes[args[0]] is Node.Call { name: inner, args: source } {
+            if inner == "SQRT" && source.len() == 1 {
+                let x = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, source[0])?
+                let radicand = exact_number(x, runtime.policy)?
+                if radicand.numerator.is_neg() { fail invalid_argument() }
+                let n = evaluate_node(expr, cells, omitted, runtime, mut frame, binding, args[1])?
+                let places = as_integer(exact_number(n, runtime.policy)?)?
+                let mode = if args.len() == 3 {
+                    rounding_mode(evaluate_node(expr, cells, omitted, runtime, mut frame, binding, args[2])?)?
+                } else { runtime.policy.rounding }
+                return Value.Exact { value: exact_sqrt(radicand, places, mode, runtime.policy)? }
+            }
+        }
+    }
     let values = Vec.new<Value>()
     for id in args { values.push(evaluate_node(expr, cells, omitted, runtime, mut frame, binding, id)?) }
-    if runtime.decimal { return precise_builtin(name, values)? }
+    if runtime.decimal { return precise_builtin(name, values, runtime.policy)? }
     eager_builtin(name, values)?
 }
 
@@ -199,9 +229,13 @@ priv fn is_iterator(name: str) -> bool {
 priv fn filtered(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, mut frame: CallFrame, name: str, args: [u64], items: [Value]) -> Value fails { EvalIssue } {
     let total: f64 = 0.0
     let exact = from_count(0)
+    let wide = aggregate_policy(runtime.policy, items.len())
     for i in 0..items.len() {
         let item = items[i..i + 1]
-        let selected = as_boolean(evaluate_node(expr, cells, omitted, runtime, mut frame, item, args[1])?)?
+        let predicate = evaluate_node(expr, cells, omitted, runtime, mut frame, item, args[1])?
+        let Value.Boolean { value: selected } = predicate else {
+            fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "$name expected boolean predicate" }
+        }
         if name == "ALL" && !selected { return Value.Boolean { value: false } }
         if !selected { continue }
         if name == "ANY" { return Value.Boolean { value: true } }
@@ -209,7 +243,7 @@ priv fn filtered(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, run
         if name == "SUM_IF" {
             let term = if args.len() == 3 { evaluate_node(expr, cells, omitted, runtime, mut frame, item, args[2])? } else { item[0].clone() }
             if runtime.decimal {
-                exact = exact.combine("+", exact_number(term)?)?
+                exact = arithmetic(exact, "+", exact_number(term, runtime.policy)?, wide)?
                 continue
             }
             let Value.Number { value } = term else { fail mismatch() }
@@ -218,8 +252,8 @@ priv fn filtered(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, run
     }
     if name == "ALL" || name == "ANY" { return Value.Boolean { value: name == "ALL" } }
     if runtime.decimal {
-        if name == "COUNT_IF" { return Value.Exact { value: from_count(total.to_u64()) } }
-        return Value.Exact { value: move exact }
+        if name == "COUNT_IF" { return Value.Exact { value: decimal_result("${total.to_u64()}", runtime.policy)? } }
+        return Value.Exact { value: narrow_sum(exact, runtime.policy)? }
     }
     numeric(total)?
 }

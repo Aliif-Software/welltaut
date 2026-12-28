@@ -1,5 +1,6 @@
 import type {
   ASTNode,
+  DecimalShape,
   EvaluationResult,
   LazyArguments,
   Command,
@@ -32,7 +33,9 @@ export interface Registry {
 }
 
 export interface EvaluationScope {
-  readonly [path: string]: { kind: 'value'; value: Input } | { kind: 'error'; error: Diagnostic };
+  readonly [path: string]:
+    | { kind: 'value'; value: Input; decimal?: DecimalShape }
+    | { kind: 'error'; error: Diagnostic };
 }
 
 export interface EvaluationClock {
@@ -113,6 +116,7 @@ function evaluates(command: Command) {
   return (
     ('stage' in command && ('apply' in command.stage || 'read' in command.stage || 'seal' in command.stage)) ||
     'evaluate' in command ||
+    'fieldExpression' in command ||
     'compile' in command ||
     'batch' in command ||
     'preview' in command ||

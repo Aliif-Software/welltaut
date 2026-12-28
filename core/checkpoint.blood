@@ -31,6 +31,9 @@ priv fn checkpoint_layout(current: Layout, request: std.json.Value, state: Snaps
     let .Some(schema) = request.get_view("schema") else { fail bad_request("schema") }
     let layout = empty_layout()
     layout.version = current.version.clone()
+    layout.default_decimal = current.default_decimal
+    layout.decimal = current.decimal
+    layout.reply_limit = current.reply_limit
     layout.positions = current.positions
     layout.reset_limit = current.reset_limit
     layout.unresolved = current.unresolved

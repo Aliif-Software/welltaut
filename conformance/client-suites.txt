@@ -7,12 +7,15 @@ async-validation-failures
 batch-contract
 blackboard
 boolean-rules
+cause-paths
 change-set
 collection-import
 collection-schema-linting
 container-presence
+decimal-precision
 determinism
 diagnostics-trace
+differential-oracle.fast-check
 e2e-integration
 engine
 engine-commands
@@ -21,6 +24,9 @@ engine-recovery
 evaluator
 evaluator-functions
 evaluator-strict
+exact-decimal
+exact-decimal-arithmetic
+exact-decimal-dependencies
 explain-state
 expression-semantics
 full-integration
@@ -32,7 +38,9 @@ history-migration-recovery
 history-migration-replay
 history-migration-runtime
 history-migration-transforms
+incremental-hotpaths
 indexed-paths
+input-isolation
 integration
 model
 nested-collections
@@ -48,8 +56,11 @@ parser-expressions
 plugin-lifecycle
 position-bindings
 position-validation
+precision-policy
 presentation-order
+protocol-errors-commands
 protocol-errors-limits
+protocol.fast-check
 protocol.fast-check-state
 queued-dispatch
 registry

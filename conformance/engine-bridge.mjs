@@ -18,6 +18,13 @@ export {
   createUniqueValidator,
   EngineHistory,
   PrecisionPolicy,
+  canonicalDecimal,
+  compareDecimal,
+  DecimalError,
+  roundFixed,
+  roundSignificant,
+  normalizeNumericText,
+  parseNumericDraft,
   toStructuredData,
   importStructuredData,
 } from '../bindings/typescript/client.ts';

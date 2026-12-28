@@ -1,5 +1,6 @@
 import { WtProtocolError } from './errors.mts';
 import type { Schema } from './protocol.mjs';
+import { isInput } from './value-input.mts';
 
 // Check the template stack before invoking JSON.stringify. Reusing a template
 // in independent branches is legal, a cycle through its own ancestors is not.
@@ -10,6 +11,13 @@ export function checkSchemaDepth(schema: Schema) {
       throw new WtProtocolError('COMPILE_INVALID_METADATA', prefix, 'Exceeded schema nesting depth');
     active.add(fields);
     for (const [name, field] of Object.entries(fields)) {
+      if (field?.value !== undefined && !isInput(field.value)) {
+        const path = prefix + name;
+        throw new WtProtocolError('COMPILE_INVALID_METADATA', path, 'Invalid default value', {
+          path,
+          reason: 'INVALID_DEFAULT_VALUE',
+        });
+      }
       const item = field?.collection?.itemSchema;
       if (item && typeof item === 'object') visit(item, prefix + name + '[*].');
     }

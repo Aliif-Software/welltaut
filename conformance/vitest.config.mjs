@@ -9,7 +9,6 @@ export default {
       { find: /^\.\.\/src\/core\/pattern-(parser|program|machine)$/, replacement: pattern },
       { find: '../src/graph/dependency-graph', replacement: bridge },
       { find: '../src/parser/parser', replacement: bridge },
-      { find: '../src/parser/evaluator', replacement: bridge },
     ],
   },
 };

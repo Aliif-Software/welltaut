@@ -78,7 +78,7 @@ priv fn replace_stage(mut s: Session, move candidate: Session) {
 }
 
 priv fn prepare_read(mut s: Session, kind: str, query: std.json.Value) fails { SessionIssue } {
-    if kind == "schema" || kind == "dependencies" || kind == "rows" || kind == "validationFunctions" || kind == "validationPaths" { return }
+    if kind == "schema" || kind == "precision" || kind == "dependencies" || kind == "rows" || kind == "validationFunctions" || kind == "validationPaths" { return }
     if kind == "explain" || kind == "lookup" {
         let .Some(path) = query.as_str() else { fail bad_request(kind) }
         flush_path(mut s, path)?
@@ -116,6 +116,8 @@ priv fn stage_read(mut live: LiveSession, request: std.json.Value) -> str fails 
         "read" => select_fields(live, values.get(0))?,
         "rows" => render_rows(live, values.get(0))?,
         "dependencies" => render_dependencies(live, values.get(0))?,
+        "precision" => render_precision(live, values.get(0))?,
+        "fieldExpression" => evaluate_field_request(live, values.get(0))?,
         "schema" => render_schema(live, values.get(0))?,
         "lookup" => render_lookup(live, values.get(0))?,
         "explain" => render_explanation(live, values.get(0))?,

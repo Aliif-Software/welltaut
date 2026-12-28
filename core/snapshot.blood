@@ -60,7 +60,7 @@ priv fn snapshot_entries(v: std.json.Value, version: u64) -> Map<str, std.json.V
 
 priv fn decode_snapshot(v: std.json.Value) -> Snapshot fails { SessionIssue } {
     let fields = object_fields(v)?
-    let unsupported = SessionIssue { code: "WT_UNSUPPORTED_STATE_VERSION", path: "version" }
+    let unsupported = SessionIssue { code: "WT_UNSUPPORTED_STATE_VERSION", path: "version", message: "Unsupported state version" }
     let .Some(number) = fields.get_view("version") else { fail unsupported }
     let .Some(version) = number.as_u64() else { fail unsupported }
     if version != 1 && version != 2 { fail unsupported }
@@ -74,7 +74,7 @@ priv fn decode_snapshot(v: std.json.Value) -> Snapshot fails { SessionIssue } {
     state.values = snapshot_entries(values, version)?
     state.errors = snapshot_entries(errors, version)?
     if fields.get_view("rowKeys") is .Some(raw) {
-        let row_keys = object_fields(raw)?
+        let row_keys = snapshot_entries(raw, version)?
         state.has_keys = true
         for i in 0..row_keys.len() {
             let path = row_keys.keys_view()[i].clone()

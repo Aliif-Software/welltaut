@@ -110,11 +110,11 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
         inspect_calls(mut s.host, expr)
         if field.precision is NumericMode.Infer && calls_decimal(expr) { decimal = true }
         dependencies = bind_rule(path, mut expr, names, s.layout)?
+        if field.precision is NumericMode.Infer { values.insert(path.clone(), dependencies.clone()) }
         if !symbolic { s.rules.insert(path.clone(), move expr) }
     }
     if field.visibility is .Some(visibility) {
         // The graph also orders visibility. Precision follows only value edges.
-        if field.rule.is_some() { values.insert(path.clone(), dependencies.clone()) }
         let expr = declared_rule(path, visibility.source)?
         inspect_calls(mut s.host, expr)
         let inputs = bind_rule(path, mut expr, names, s.layout)?
@@ -137,21 +137,6 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
     }
     s.graph.register(path, dependencies)
     s.layout.unresolved = strictness
-}
-
-priv fn inherit_precision(mut s: Session, path: str, values: Map<str, Vec<str>>) {
-    if values.get_view(path) is .Some(inputs) {
-        if uses_decimal(inputs[..], s.exact) { let _ = s.exact.insert(path.clone()); return }
-        for key in inputs {
-            if s.cells.get_view(key) is .Some(cell) {
-                if cell is Cell.Column { paths } {
-                    if uses_decimal(paths[..], s.exact) { let _ = s.exact.insert(path.clone()); return }
-                }
-            }
-        }
-    } else if uses_decimal(s.graph.dependencies(path), s.exact) {
-        let _ = s.exact.insert(path.clone())
-    }
 }
 
 priv fn cycle_issue() -> SessionIssue {
@@ -194,12 +179,7 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
         for i in 0..symbols.templates.len() {
             compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true, mut values)?
         }
-        let .Some(plan) = s.graph.plan(s.graph.declarations.keys_view()) else { fail graph_cycle(s.graph) }
-        for path in plan {
-            if symbols.templates.get_view(path) is .Some(field) {
-                if field.rule.is_some() && field.precision is NumericMode.Infer { inherit_precision(mut s, path, values) }
-            }
-        }
+        if s.graph.plan(s.graph.declarations.keys_view()).is_none() { fail graph_cycle(s.graph) }
         // The initial compile checks hypothetical rows. A live declaration
         // edit must check concrete edges as each row actually appears.
         if inputs.is_none() { check_template_cycles(s.layout, symbols, s.graph)? }
@@ -207,12 +187,10 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
         // concrete fields and cannot own live reverse edges.
         for path in symbols.templates.keys_view() { s.graph.unregister(path) }
     }
-    bind_columns(mut s, collect_columns(s.layout.fields))
+    let columns = collect_columns(s.layout.fields)
+    bind_columns(mut s, columns)
     let .Some(plan) = s.graph.plan(s.graph.declarations.keys_view()) else { fail graph_cycle(s.graph) }
-    for path in plan {
-        let .Some(field) = s.layout.fields.get_view(path) else { continue }
-        if field.rule.is_some() && field.precision is NumericMode.Infer { inherit_precision(mut s, path, values) }
-    }
+    resolve_precision(mut s, symbols, columns, values)
     if inputs is .Some(ready) {
         for path in s.layout.fields.keys_view() {
             if s.rules.contains(path) { continue }

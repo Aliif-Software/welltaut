@@ -33,6 +33,9 @@ priv fn replacement_changed(before: Session, after: Session, path: str) -> bool 
     // existing row. Only a replacement of the owning row invalidates it.
     if owning_row_key(before.layout.rows, path) != owning_row_key(after.layout.rows, path) { return true }
     if metadata_changed(before.layout, after.layout, path) || before.graph.dependencies(path) != after.graph.dependencies(path) { return true }
+    if after.visibility.rules.get_view(path) is .Some(rule) {
+        if predicate_decimal(before, path, rule) != predicate_decimal(after, path, rule) { return true }
+    }
     if after.rules.contains(path) { return !before.rules.contains(path) }
     let .Some(next) = after.cells.get_view(path) else { return true }
     !same_cell(previous, next)
@@ -43,6 +46,7 @@ priv fn replacement_changed(before: Session, after: Session, path: str) -> bool 
 // user callbacks. This applies equally to immediate, staged and preview edits.
 priv fn compile_replacement(move draft: Draft, source: Session, staged: bool) -> Session fails { SessionIssue } {
     let s = compile_candidate(move draft.layout, source.today.clone(), .Some(move draft.inputs), source.host, true)?
+    s.deletions = move draft.deletions
     s.dirty.clear()
     let changed = Vec.new<str>()
     let shifted = Vec.new<str>()

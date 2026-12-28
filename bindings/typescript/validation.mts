@@ -130,7 +130,15 @@ export class WtValidation {
             ...(schemaChanged && !effective && { schemaOnly: true }),
           }
         : undefined;
-    const status = !fields || !!effective || removed || !!affected?.size || !!schemaChanged || !!invalidated;
+    const status =
+      !fields ||
+      (!!imported && !!schemaChanged) ||
+      !!effective ||
+      removed ||
+      !!affected?.size ||
+      !!fields.removedFields?.length ||
+      !!fields.membershipChangedPaths?.length ||
+      !!invalidated;
     this.#delivery.publish(status, !!fields && status, affected, draft);
   }
 

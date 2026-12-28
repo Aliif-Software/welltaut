@@ -6,6 +6,9 @@ pub struct Session {
     priv today: Option<str>
     priv host: HostFunctions = HostFunctions {}
     priv exact: Set<str>
+    priv deletions: Set<str> = Set.new()
+    priv template_inputs: Map<str, Vec<str>> = Map.new()
+    priv template_decimal: Set<str> = Set.new()
     priv trace: EvaluationTrace = EvaluationTrace {}
     priv frames: Vec<Savepoint>
     priv dirty: Set<str>
@@ -59,16 +62,16 @@ priv fn compile_for_date(inputs: Map<str, Value>, rules: Map<str, str>, precisio
 }
 
 priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>, phase: str) -> Cell {
-    let runtime = Runtime { decimal, today: evaluation_day(s) }
+    let runtime = Runtime { decimal, policy: s.layout.decimal, today: evaluation_day(s) }
     let frame = function_frame(s.host, path, phase)
-    let value = try { materialize(evaluate_node(expr, s.cells, omitted, runtime, mut frame, [], expr.root)?)? } catch {
-        EvalIssue { code, message, chain, dependency, pattern, invocation } => {
+    let value = try { materialize(evaluate_node(expr, s.cells, omitted, runtime, mut frame, [], expr.root)?, runtime.policy)? } catch {
+        EvalIssue { code, message, chain, dependency, pattern, invocation, operands } => {
             let cause = chain.clone()
             if cause.is_empty() && !dependency.is_empty() && dependency != path { cause.push(dependency.clone()) }
             if cause.is_empty() || cause[cause.len() - 1] != path { cause.push(path.clone()) }
             return Cell.Failed { issue: EvalIssue {
                 code: code.clone(), message: message.clone(), pattern: pattern.clone()
-                dependency: dependency.clone(), chain: move cause, invocation: invocation.clone()
+                dependency: dependency.clone(), chain: move cause, operands: operands.clone(), invocation: invocation.clone()
             } }
         },
     }

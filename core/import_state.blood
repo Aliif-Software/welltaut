@@ -94,10 +94,10 @@ priv fn restore_inputs(mut draft: Draft, state: Snapshot, defaults: bool) fails 
 
 priv fn prepare_import(current: Layout, request: std.json.Value, checkpoint: bool) -> Draft fails { SessionIssue } {
     try { decode_import(current, request, checkpoint)? } catch {
-        SessionIssue { code, path, reason } => {
+        SessionIssue { code, path, reason, message, details } => {
             let source = reason.clone()
             if source.is_empty() && code == "WT_INVALID_COMMAND" { source = "stateOrder" }
-            fail SessionIssue { code: code.clone(), path: path.clone(), reason: move source }
+            fail SessionIssue { code: code.clone(), path: path.clone(), reason: move source, message: message.clone(), details: details.clone() }
         },
     }
 }
@@ -124,8 +124,8 @@ priv fn decode_import(current: Layout, request: std.json.Value, checkpoint: bool
     }
     if checkpoint && request.get_view("schema").is_some() {
         let layout = checkpoint_layout(current, request, state)?
-        restored_draft(layout, state, defaults)?
-    } else { restored_draft(current, state, defaults)? }
+        restored_draft(layout, state, defaults, true)?
+    } else { restored_draft(current, state, defaults, false)? }
 }
 
 priv fn import_state(mut live: LiveSession, request: std.json.Value, checkpoint: bool) -> str fails { SessionIssue } {
@@ -137,8 +137,13 @@ priv fn import_state(mut live: LiveSession, request: std.json.Value, checkpoint:
     reply
 }
 
-priv fn restored_draft(layout: Layout, state: Snapshot, defaults: bool) -> Draft fails { SessionIssue } {
+priv fn restored_draft(layout: Layout, state: Snapshot, defaults: bool, checkpoint: bool) -> Draft fails { SessionIssue } {
     let plan = imported_rows(state, layout)?
+    // Checkpoint schemas already describe materialized and sparse rows.
+    // Expanding their missing siblings would silently rebind local rules.
+    if checkpoint {
+        for name in plan.inferred.items_view() { let _ = plan.partial.insert(name.clone()) }
+    }
     let draft = import_layout(layout, state, plan)?
     if state.version == 2 { validate_presence(mut draft, state, plan)? }
     restore_inputs(mut draft, state, defaults)?

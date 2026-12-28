@@ -4,14 +4,14 @@ priv fn from_count(n: u64) -> Decimal {
     Decimal { numerator: std.bigint.BigInt.from_u64(n), denominator: std.bigint.BigInt.one() }
 }
 
-priv fn exact_number(value: Value) -> Decimal fails { EvalIssue } {
+priv fn exact_number(value: Value, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
     match value {
         Value.Exact { value: x } => x.clone(),
         Value.Number { value: x } => {
             if x.abs() > 9007199254740991.0 { fail overflow() }
             let text = ""
             std.text.push_f64_shortest(mut text, x)
-            parse_decimal(text)?
+            parse_input_decimal(text, policy)?
         },
         _ => fail mismatch(),
     }
@@ -25,27 +25,35 @@ priv fn as_integer(x: Decimal) -> i64 fails { EvalIssue } {
     try { n.to_i64_checked()? } catch { std.Overflow { .. } => fail overflow() }
 }
 
-priv fn exact_power(base: Decimal, exponent: i64) -> Decimal fails { EvalIssue } {
-    if exponent < -100 || exponent > 100 { fail overflow() }
+priv fn exact_power(base: Decimal, exponent: i64, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    if exponent < -policy.exponent || exponent > policy.exponent { fail overflow() }
     let n = if exponent < 0 { -exponent } else { exponent }
     let result = from_count(1)
-    let factor = if exponent < 0 { result.combine("/", base)? } else { base.clone() }
+    let factor = if exponent < 0 { arithmetic(result, "/", base, policy)? } else { base.clone() }
+    let keep_fraction = factor.scale < 0 || factor.scale * n > policy.scale.to_i64()
     while n > 0 {
-        if n % 2 == 1 { result = result.combine("*", factor)? }
+        if n % 2 == 1 { result = multiply_power(result, factor, keep_fraction, policy)? }
         n /= 2
-        if n > 0 { factor = factor.combine("*", factor)? }
+        if n > 0 { factor = multiply_power(factor, factor, keep_fraction, policy)? }
     }
     result
 }
 
-priv fn exact_sqrt(x: Decimal) -> Decimal fails { EvalIssue } {
+priv fn multiply_power(a: Decimal, b: Decimal, keep_fraction: bool, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    if keep_fraction { return ratio(a.numerator.mul(b.numerator), a.denominator.mul(b.denominator), policy)? }
+    arithmetic(a, "*", b, policy)?
+}
+
+priv fn exact_sqrt(x: Decimal, scale: i64, mode: Rounding, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
     if x.numerator.is_neg() { fail invalid_argument() }
     if x.numerator.is_zero() { return from_count(0) }
-    let numerator = x.numerator.mul(ten_power(68))
+    let places = checked_places(scale, policy)?
+    let numerator = if places > 0 { x.numerator.mul(ten_power(2 * places.to_u64())) } else { x.numerator.clone() }
+    let denominator = if places < 0 { x.denominator.mul(ten_power(2 * (-places).to_u64())) } else { x.denominator.clone() }
     let two = std.bigint.BigInt.from_u64(2)
     let one = std.bigint.BigInt.one()
     try {
-        let scaled = numerator.div(x.denominator)?
+        let scaled = numerator.div(denominator)?
         let estimate = ten_power((scaled.to_str().len() + 1) / 2)
         while !estimate.is_zero() {
             let next = estimate.add(scaled.div(estimate)?).div(two)?
@@ -53,11 +61,17 @@ priv fn exact_sqrt(x: Decimal) -> Decimal fails { EvalIssue } {
             estimate = move next
         }
         let middle = estimate.mul(two).add(one)
-        if numerator.mul(two).mul(two) >= middle.mul(middle).mul(x.denominator) {
-            estimate = estimate.add(one)
+        let scaled_four = numerator.mul(two).mul(two)
+        let boundary = middle.mul(middle).mul(denominator)
+        let increase = match mode {
+            Rounding.Floor => false,
+            Rounding.Ceil => estimate.mul(estimate).mul(denominator) != numerator,
+            Rounding.HalfUp => scaled_four >= boundary,
+            Rounding.HalfEven => scaled_four > boundary || (scaled_four == boundary && !estimate.bit_and(one).is_zero()),
         }
-        Decimal { numerator: move estimate, denominator: ten_power(34) }
-    } catch { std.DivByZero { .. } => fail invalid_argument() }
+        if increase { estimate = estimate.add(one) }
+        decimal_result(scaled_string(estimate, places), policy)?
+    } catch { std.DivByZero { .. } => fail invalid_argument(), _ => ? }
 }
 
 priv struct Aggregate {
@@ -65,15 +79,15 @@ priv struct Aggregate {
     count: u64
 }
 
-priv fn Aggregate.add(mut acc: Aggregate, operation: str, term: Value) fails { EvalIssue } {
+priv fn Aggregate.add(mut acc: Aggregate, operation: str, term: Value, policy: DecimalPolicy) fails { EvalIssue } {
     if term is Value.Null { return }
     if term is Value.Array { items } {
-        for child in items { acc.add(operation, child)? }
+        for child in items { acc.add(operation, child, policy)? }
         return
     }
     acc.count += 1
     if operation == "COUNT" { return }
-    let x = exact_number(term)?
+    let x = exact_number(term, policy)?
     if operation == "MIN" || operation == "MAX" {
         let a = x.numerator.mul(acc.value.denominator)
         let b = acc.value.numerator.mul(x.denominator)
@@ -81,16 +95,24 @@ priv fn Aggregate.add(mut acc: Aggregate, operation: str, term: Value) fails { E
             acc.value = move x
         }
     } else {
-        acc.value = acc.value.combine("+", x)?
+        acc.value = arithmetic(acc.value, "+", x, aggregate_policy(policy, acc.count))?
     }
 }
 
-priv fn exact_aggregate(name: str, args: [Value]) -> Value fails { EvalIssue } {
+priv fn narrow_sum(value: Decimal, policy: DecimalPolicy) -> Decimal fails { EvalIssue } {
+    if value.scale < 0 { return ratio(value.numerator, value.denominator, policy)? }
+    decimal_result(value.canonical()?, policy)?
+}
+
+priv fn exact_aggregate(name: str, args: [Value], policy: DecimalPolicy) -> Value fails { EvalIssue } {
     let acc = Aggregate { value: from_count(0), count: 0 }
-    for term in args { acc.add(name, term)? }
-    if name == "COUNT" { return Value.Exact { value: from_count(acc.count) } }
+    for term in args { acc.add(name, term, policy)? }
+    if name == "COUNT" { return Value.Exact { value: decimal_result("${acc.count}", policy)? } }
     if acc.count == 0 && name != "SUM" { return Value.Null }
-    if name == "AVG" { acc.value = acc.value.combine("/", from_count(acc.count))? }
+    if name == "AVG" {
+        acc.value = arithmetic(acc.value, "/", from_count(acc.count), aggregate_policy(policy, acc.count))?
+    }
+    if name == "SUM" { acc.value = narrow_sum(acc.value, policy)? }
     Value.Exact { value: move acc.value }
 }
 
@@ -105,45 +127,48 @@ priv fn rounding_mode(arg: Value) -> Rounding fails { EvalIssue } {
     }
 }
 
-priv fn precise_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
+priv fn precise_builtin(name: str, args: [Value], policy: DecimalPolicy) -> Value fails { EvalIssue } {
     if name == "SUM" || name == "COUNT" || name == "MIN" || name == "MAX" || name == "AVG" {
-        return exact_aggregate(name, args)?
+        return exact_aggregate(name, args, policy)?
     }
     if name == "DECIMAL" {
         let Value.Text { value } = args[0] else { fail mismatch() }
-        return Value.Exact { value: parse_decimal(value)? }
+        return Value.Exact { value: parse_input_decimal(value, policy)? }
     }
-    if name == "LEN" {
-        return Value.Exact { value: exact_number(eager_builtin(name, args)?)? }
+    if name == "LEN" || name == "DATE_DIFF" {
+        let n = as_number(eager_builtin(name, args)?)?
+        let text = ""
+        std.text.push_f64_shortest(mut text, n)
+        return Value.Exact { value: decimal_result(text, policy)? }
     }
     if name == "TEXT" || name == "TO_NUMBER" {
         if args[0] is Value.Exact { value } {
-            let text = value.canonical()?
+            let text = output_decimal(value, policy)?.canonical()?
             if name == "TEXT" { return Value.Text { value: move text } }
             return parse_numeric(text)?
         }
     }
     if name == "ABS" || name == "SQRT" || name == "POWER" || name == "MOD" {
-        let x = exact_number(args[0])?
-        if name == "SQRT" { return Value.Exact { value: exact_sqrt(x)? } }
+        let x = exact_number(args[0], policy)?
+        if name == "SQRT" { return Value.Exact { value: exact_sqrt(x, policy.division_scale.to_i64(), policy.rounding, policy)? } }
         if name == "ABS" {
-            return Value.Exact { value: Decimal { numerator: x.numerator.abs(), denominator: move x.denominator } }
+            return Value.Exact { value: Decimal { numerator: x.numerator.abs(), denominator: move x.denominator, scale: x.scale } }
         }
-        let y = exact_number(args[1])?
-        if name == "POWER" { return Value.Exact { value: exact_power(x, as_integer(y)?)? } }
+        let y = exact_number(args[1], policy)?
+        if name == "POWER" { return Value.Exact { value: exact_power(x, as_integer(y)?, policy)? } }
         let a = x.numerator.mul(y.denominator)
         let b = y.numerator.mul(x.denominator)
         let remainder = try { a.rem(b)? } catch {
             std.DivByZero { .. } => fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" },
         }
-        return Value.Exact { value: ratio(remainder, x.denominator.mul(y.denominator))? }
+        return Value.Exact { value: ratio(remainder, x.denominator.mul(y.denominator), policy)? }
     }
     if name == "ROUND" || name == "CEIL" || name == "FLOOR" {
-        let x = exact_number(args[0])?
-        let places = if name == "ROUND" { as_integer(exact_number(args[1])?)? } else { 0 }
+        let x = exact_number(args[0], policy)?
+        let places = if name == "ROUND" { as_integer(exact_number(args[1], policy)?)? } else { 0 }
         let mode = if name == "FLOOR" { Rounding.Floor } else if name == "CEIL" { Rounding.Ceil }
-            else if args.len() == 3 { rounding_mode(args[2])? } else { Rounding.HalfUp }
-        return Value.Exact { value: parse_decimal_limited(x.rounded(places, mode)?, 128, 36, 100)? }
+            else if args.len() == 3 { rounding_mode(args[2])? } else { policy.rounding }
+        return Value.Exact { value: decimal_result(x.rounded(checked_places(places, policy)?, mode)?, policy)? }
     }
     eager_builtin(name, args)?
 }
@@ -166,7 +191,7 @@ test "exact builtins retain fractions, order independence and decimal ties" {
     ]
     for pair in cases {
         let expr = parse_expression(pair[0])?
-        let x = exact_number(expr.evaluate_with(cells, runtime)?)?
+        let x = exact_number(expr.evaluate_with(cells, runtime)?, runtime.policy)?
         assert x.canonical()? == pair[1]
     }
 }

@@ -6,6 +6,7 @@ priv struct Draft {
     layout: Layout
     inputs: Map<str, Value>
     recheck: Set<str> = Set.new()
+    deletions: Set<str> = Set.new()
 }
 
 priv fn current_draft(s: Session) -> Draft {
@@ -16,7 +17,7 @@ priv fn current_draft(s: Session) -> Draft {
             if cell is Cell.Ready { value } { inputs.insert(path.clone(), value.clone()) }
         }
     }
-    Draft { layout: s.layout.clone(), inputs: move inputs }
+    Draft { layout: s.layout.clone(), inputs: move inputs, deletions: s.deletions.clone() }
 }
 
 priv fn collection_template(layout: Layout, path: str) -> u64 fails { SessionIssue } {
@@ -111,6 +112,9 @@ priv fn apply_mutation(mut draft: Draft, command: Mutation, source: Session) fai
         Mutation.Delete { path } => {
             let .Some(field) = draft.layout.fields.get_view(path) else { fail bad_request(path) }
             ensure_writable(field, path)?
+            // A repeated delete is observable. A write followed by a delete
+            // of a previously absent field still cancels within one batch.
+            if !draft.inputs.contains(path) { let _ = draft.deletions.insert(path.clone()) }
             let _ = draft.inputs.remove(path)
         },
         Mutation.Reset { path, subtree, erase } => reset_fields(mut draft, path, subtree, erase)?,
