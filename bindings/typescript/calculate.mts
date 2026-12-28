@@ -1,58 +1,163 @@
 export type Input = string | number | boolean | null | readonly Input[];
+export interface Edit {
+  path: string;
+  value: Input;
+}
 
 export interface Calculation {
   inputs?: Record<string, Input>;
   rules: Record<string, string>;
   precision?: Record<string, 'STANDARD' | 'DECIMAL'>;
-  edits?: readonly { path: string; value: Input }[];
+  today?: string;
+  edits?: readonly Edit[];
 }
 
-export type Result =
-  | { ok: true; values: Record<string, Input>; errors: Record<string, string>; decimals: string[] }
-  | { ok: false; code: string; path: string };
+interface Fields {
+  ok: true;
+  values: Record<string, Input>;
+  errors: Record<string, string>;
+  decimals: string[];
+}
+
+interface Failure {
+  ok: false;
+  code: string;
+  path: string;
+}
+
+export type Result = Fields | Failure;
+export type Command =
+  | { compile: Calculation }
+  | { read: readonly string[] | null }
+  | { batch: readonly Edit[] }
+  | { preview: readonly Edit[] }
+  | { undo: null }
+  | { redo: null };
+
+export type SessionResult = Failure | (Fields & { revision: number; canUndo: boolean; canRedo: boolean });
+
+export interface Session {
+  execute(command: Command): SessionResult;
+  dispose(): void;
+}
+
+export interface Runtime {
+  calculate(request: Calculation): Result;
+  createSession(): Session;
+}
 
 interface EngineExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
   blood_alloc(size: number, alignment: number): number;
   blood_free(ptr: number, size: number): void;
   wt_calculate_v1(input: number, length: number, output: number, capacity: number): number;
+  wt_session_create_v1(): bigint;
+  wt_session_submit_v1(handle: bigint, input: number, length: number): number;
+  wt_session_take_v1(handle: bigint, output: number, capacity: number): number;
+  wt_session_dispose_v1(handle: bigint): number;
 }
 
-export function createCalculator(module: WebAssembly.Module): (request: Calculation) => Result {
-  const wasm = new WebAssembly.Instance(module).exports as EngineExports;
-  if (typeof wasm.wt_calculate_v1 !== 'function') throw new TypeError('Missing wt_calculate_v1 export');
-  if (typeof wasm.__wasm_call_ctors === 'function') wasm.__wasm_call_ctors();
-  const encoder = new TextEncoder();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
+const maxRequest = 1_048_576;
+const maxResponse = 4_194_304;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
 
-  return (request) => {
-    const json = JSON.stringify(request, (_key, v) => {
-      if (typeof v === 'number' && !Number.isFinite(v)) throw new TypeError('Expected a finite input');
-      if (v === undefined) throw new TypeError('Undefined values cannot be encoded');
-      return v;
-    });
-    const input = encoder.encode(json);
-    if (input.length > 1048576) throw new RangeError('Calculation request exceeds 1 MiB');
+function encode(request: Calculation | Command): Uint8Array {
+  const json = JSON.stringify(request, (_key, v) => {
+    if (typeof v === 'number' && !Number.isFinite(v)) throw new TypeError('Expected a finite input');
+    if (v === undefined || typeof v === 'symbol' || typeof v === 'function')
+      throw new TypeError('Expected a JSON value');
+    return v;
+  });
+  const input = encoder.encode(json);
+  if (input.length > maxRequest) throw new RangeError('Calculation request exceeds 1 MiB');
+  return input;
+}
+
+export function createRuntime(module: WebAssembly.Module): Runtime {
+  const wasm = new WebAssembly.Instance(module).exports as EngineExports;
+  for (const name of [
+    'blood_alloc',
+    'blood_free',
+    'wt_calculate_v1',
+    'wt_session_create_v1',
+    'wt_session_submit_v1',
+    'wt_session_take_v1',
+    'wt_session_dispose_v1',
+  ]) {
+    if (typeof wasm[name] !== 'function') throw new TypeError('Missing WASM export ' + name);
+  }
+  if (typeof wasm.__wasm_call_ctors === 'function') wasm.__wasm_call_ctors();
+
+  function scratch<T>(size: number, use: (ptr: number) => T): T {
+    const ptr = wasm.blood_alloc(size, 16) >>> 0;
+    if (!ptr) throw new Error('WASM allocation failed');
+    try {
+      return use(ptr);
+    } finally {
+      wasm.blood_free(ptr, size);
+    }
+  }
+
+  // Calls may grow linear memory and detach all previously created views.
+  function bytes(ptr: number, size: number): Uint8Array {
+    return new Uint8Array(wasm.memory.buffer, ptr, size);
+  }
+
+  function calculate(request: Calculation): Result {
+    const input = encode(request);
     let capacity = Math.max(4096, input.length);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const size = input.length + capacity;
-      const ptr = wasm.blood_alloc(size, 16) >>> 0;
-      if (!ptr) throw new Error('WASM allocation failed');
-      try {
-        new Uint8Array(wasm.memory.buffer, ptr, input.length).set(input);
+      const result = scratch(input.length + capacity, (ptr) => {
+        bytes(ptr, input.length).set(input);
         const output = ptr + input.length;
         const n = wasm.wt_calculate_v1(ptr, input.length, output, capacity);
-        if (n < -capacity && n >= -4194304) {
-          capacity = -n;
-          continue;
-        }
+        if (n < -capacity && n >= -maxResponse) return -n;
         if (n <= 0 || n > capacity) throw new RangeError('Invalid calculation response size');
-        // The runtime may grow memory during the call.
-        return JSON.parse(decoder.decode(new Uint8Array(wasm.memory.buffer, output, n))) as Result;
-      } finally {
-        wasm.blood_free(ptr, size);
-      }
+        return JSON.parse(decoder.decode(bytes(output, n))) as Result;
+      });
+      if (typeof result !== 'number') return result;
+      capacity = result;
     }
     throw new Error('Response size changed during retry');
-  };
+  }
+
+  function createSession(): Session {
+    const handle = wasm.wt_session_create_v1();
+    if (!handle) throw new Error('Cannot allocate session');
+    let disposed = false;
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
+    }
+    return {
+      execute(command) {
+        if (disposed) throw new Error('Session is disposed');
+        const input = encode(command);
+        const n = scratch(input.length, (ptr) => {
+          bytes(ptr, input.length).set(input);
+          return wasm.wt_session_submit_v1(handle, ptr, input.length);
+        });
+        try {
+          if (n <= 0 || n > maxResponse) throw new RangeError('Invalid session response size');
+          return scratch(n, (ptr) => {
+            if (wasm.wt_session_take_v1(handle, ptr, n) !== n) throw new Error('Cannot retrieve session result');
+            return JSON.parse(decoder.decode(bytes(ptr, n))) as SessionResult;
+          });
+        } catch (error) {
+          // The command may have committed. Never repeat it to recover a lost reply.
+          dispose();
+          throw error;
+        }
+      },
+      dispose,
+    };
+  }
+
+  return { calculate, createSession };
+}
+
+export function createCalculator(module: WebAssembly.Module): Runtime['calculate'] {
+  return createRuntime(module).calculate;
 }

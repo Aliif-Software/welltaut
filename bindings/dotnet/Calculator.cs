@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace WellTaut.Blood;
 
-public sealed unsafe class Calculator : IDisposable
+public sealed unsafe partial class Calculator : IDisposable
 {
     private readonly nint library;
     private readonly delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, int> calculate;
@@ -18,6 +18,12 @@ public sealed unsafe class Calculator : IDisposable
         {
             calculate = (delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, int>)
                 NativeLibrary.GetExport(library, "wt_calculate_v1");
+            create = (delegate* unmanaged[Cdecl]<ulong>)NativeLibrary.GetExport(library, "wt_session_create_v1");
+            submit = (delegate* unmanaged[Cdecl]<ulong, byte*, nuint, int>)
+                NativeLibrary.GetExport(library, "wt_session_submit_v1");
+            take = (delegate* unmanaged[Cdecl]<ulong, byte*, nuint, int>)
+                NativeLibrary.GetExport(library, "wt_session_take_v1");
+            release = (delegate* unmanaged[Cdecl]<ulong, int>)NativeLibrary.GetExport(library, "wt_session_dispose_v1");
             lastTrap = (delegate* unmanaged[Cdecl]<int>)NativeLibrary.GetExport(library, "blood_last_trap_code");
         }
         catch
@@ -61,6 +67,8 @@ public sealed unsafe class Calculator : IDisposable
         {
             if (disposed) return;
             disposed = true;
+            foreach (var handle in sessions) release(handle);
+            sessions.Clear();
             NativeLibrary.Free(library);
         }
     }

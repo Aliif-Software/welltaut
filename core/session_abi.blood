@@ -1,0 +1,48 @@
+namespace welltaut
+
+// The reply belongs to the handle until a successful take. A short buffer
+// never repeats an operation or advances the revision.
+priv struct Mailbox {
+    live: LiveSession
+    pending: str
+}
+
+@export("wt_session_create_v1")
+pub fn session_create_v1() -> u64 {
+    let box = Mailbox { live: new_live_session(), pending: "" }
+    match std.hot.try_box_new_shared(move box) {
+        .Ok(handle) => handle,
+        .Err(_) => 0,
+    }
+}
+
+@export("wt_session_submit_v1")
+pub fn session_submit_v1(handle: u64, input: [u8]) -> i32 {
+    if input.len() > 1048576 { return -1 }
+    let result = std.hot.try_with_box_mut<Mailbox, i32>(handle) { mut box =>
+        if !box.pending.is_empty() { return -3 }
+        box.pending = try { execute_command(mut box.live, input)? } catch {
+            SessionIssue { code, path } => render_failure(code, path),
+        }
+        box.pending.len().to_i32()
+    }
+    result ?? -2
+}
+
+@export("wt_session_take_v1")
+pub fn session_take_v1(handle: u64, mut output: [u8]) -> i32 {
+    let result = std.hot.try_with_box_mut<Mailbox, i32>(handle) { mut box =>
+        if box.pending.is_empty() { return -3 }
+        if output.len() < box.pending.len() { return -box.pending.len().to_i32() }
+        let n = box.pending.len()
+        for i in 0..n { output[i] = box.pending.byte(i) }
+        box.pending = ""
+        n.to_i32()
+    }
+    result ?? -2
+}
+
+@export("wt_session_dispose_v1")
+pub fn session_dispose_v1(handle: u64) -> i32 {
+    if std.hot.try_box_drop<Mailbox>(handle) { 1 } else { 0 }
+}

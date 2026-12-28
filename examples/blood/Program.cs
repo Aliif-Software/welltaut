@@ -1,8 +1,17 @@
 using WellTaut.Blood;
 
-using var engine = new Calculator(args[0]);
-foreach (var file in args.Skip(1))
+if (args.Length < 2)
 {
-    var result = engine.Calculate(File.ReadAllBytes(file));
+    Console.Error.WriteLine("Usage: Invoice <library> [--session] <request.json> ...");
+    return 1;
+}
+
+using var engine = new Calculator(args[0]);
+using var session = args[1] == "--session" ? engine.CreateSession() : null;
+foreach (var file in args.Skip(session is null ? 1 : 2))
+{
+    var request = File.ReadAllBytes(file);
+    var result = session is null ? engine.Calculate(request) : session.Execute(request);
     Console.WriteLine(result.GetRawText());
 }
+return 0;

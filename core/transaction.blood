@@ -31,7 +31,7 @@ priv fn same_cell(a: Cell, b: Cell) -> bool {
     match a {
         Cell.Failed { issue } => {
             let Cell.Failed { issue: other } = b else { return false }
-            issue.code == other.code
+            issue.code == other.code && issue.message == other.message
         },
         Cell.Ready { value } => {
             let Cell.Ready { value: other } = b else { return false }
@@ -74,7 +74,7 @@ priv fn flush(mut s: Session, plan: [str]) {
     for path in plan {
         if !s.dirty.remove(path) { continue }
         let .Some(expr) = s.rules.get_view(path) else { continue }
-        let result = calculate(expr, s.cells, s.exact.contains(path))
+        let result = calculate(expr, s, s.exact.contains(path))
         write_cell(mut s, path, move result)
     }
 }
@@ -132,9 +132,13 @@ pub fn Session.commit(mut s: Session) -> Delta fails { SessionIssue } {
         return empty_delta()
     }
     let changes = delta(mut s)?
+    finish_commit(mut s, changes)
+    changes
+}
+
+priv fn finish_commit(mut s: Session, changes: Delta) {
     let _ = s.frames.try_pop()
     invalidate_validation(mut s, changes.after.keys_view())
-    changes
 }
 
 pub fn Session.batch(mut s: Session, edits: [Edit], preview: bool) -> Delta fails { SessionIssue } {

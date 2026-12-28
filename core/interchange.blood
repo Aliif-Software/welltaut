@@ -68,23 +68,23 @@ priv fn decode_edits(v: std.json.Value) -> Vec<Edit> fails { SessionIssue } {
     edits
 }
 
-priv fn read_result(s: Session, path: str) -> std.json.Value fails { EvalIssue } {
-    encode_result(s.read(path)?)?
+priv fn read_result(s: Session, cells: Map<str, Cell>, path: str) -> std.json.Value fails { EvalIssue } {
+    encode_result(observed_value(s, cells, path)?)?
 }
 
-priv fn render_session(s: Session) -> str {
+priv fn render_fields(s: Session, cells: Map<str, Cell>, paths: [str], metadata: str) -> str {
     let values = std.json.object()
     let errors = std.json.object()
     let decimals = Vec.new<str>()
-    for path in s.graph.declarations.keys_view() {
-        let result = try { read_result(s, path)? } catch {
+    for path in paths {
+        let result = try { read_result(s, cells, path)? } catch {
             EvalIssue { code, .. } => {
                 errors.push(path, std.json.Value.Str { value: code.clone() })
                 continue
             },
         }
         if s.rules.contains(path) && s.exact.contains(path) && result.is_str() {
-            if s.cells.get_view(path) is .Some(cell) {
+            if cells.get_view(path) is .Some(cell) {
                 if cell is Cell.Ready { value } {
                     if value is Value.Exact { .. } { decimals.push(path.clone()) }
                 }
@@ -95,20 +95,31 @@ priv fn render_session(s: Session) -> str {
     let data = values.finish().encode()
     let problems = errors.finish().encode()
     let tags = std.json.encode(decimals)
-    "{\"ok\":true,\"values\":$data,\"errors\":$problems,\"decimals\":$tags}"
+    "{\"ok\":true,\"values\":$data,\"errors\":$problems,\"decimals\":${tags}${metadata}}"
 }
 
-pub fn calculate_json(input: [u8]) -> str fails { SessionIssue } {
+priv fn decode_request(input: [u8]) -> std.json.Value fails { SessionIssue } {
     let request = try { std.json.decode_value_bytes(input, 64)? } catch {
         std.json.Bad { .. } => fail bad_request(""),
     }
+    request
+}
+
+priv fn compile_request(request: std.json.Value) -> Session fails { SessionIssue } {
     let fields = object_fields(request)?
+    let today: Option<str> = .None
     let inputs = Map.new<str, Value>()
     let rules = Map.new<str, str>()
     let precision = Precision.new()
     let edits = Vec.new<Edit>()
     for i in 0..fields.len() {
         let section = fields.keys_view()[i].clone()
+        if section == "today" {
+            let .Some(date) = fields.values_view()[i].as_str() else { fail bad_request(section) }
+            try { let _ = day_number(date)? } catch { EvalIssue { .. } => fail bad_request(section) }
+            today = .Some(move date)
+            continue
+        }
         if section == "edits" {
             edits = decode_edits(fields.values_view()[i])?
             continue
@@ -130,19 +141,27 @@ pub fn calculate_json(input: [u8]) -> str fails { SessionIssue } {
         }
     }
     if !fields.contains("rules") { fail bad_request("rules") }
-    let s = compile_with_precision(inputs, rules, precision)?
+    let s = compile_for_date(inputs, rules, precision, move today)?
     let _ = s.batch(edits, false)?
-    render_session(s)
+    s
+}
+
+pub fn calculate_json(input: [u8]) -> str fails { SessionIssue } {
+    let s = compile_request(decode_request(input)?)?
+    render_fields(s, s.cells, s.graph.declarations.keys_view(), "")
+}
+
+priv fn render_failure(code: str, path: str) -> str {
+    let key = std.json.encode(path)
+    let error = std.json.encode(code)
+    "{\"ok\":false,\"code\":$error,\"path\":$key}"
 }
 
 @export("wt_calculate_v1")
 pub fn calculate_v1(input: [u8], mut output: [u8]) -> i32 {
     if input.len() > 1048576 { return -1 }
     let reply = try { calculate_json(input)? } catch {
-        SessionIssue { code, path } => {
-            let key = std.json.encode(path)
-            "{\"ok\":false,\"code\":\"${code}\",\"path\":$key}"
-        },
+        SessionIssue { code, path } => render_failure(code, path),
     }
     if reply.len() > 4194304 { return -1 }
     if output.len() < reply.len() { return -reply.len().to_i32() }

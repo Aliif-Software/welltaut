@@ -1,0 +1,63 @@
+namespace welltaut
+
+priv fn issue_code(mut s: LiveSession, request: str) -> str {
+    try { let _ = execute_command(mut s, request)?; "" } catch {
+        SessionIssue { code, .. } => code.clone(),
+    }
+}
+
+test "invalid commands, previews and rejected replacements leave committed history intact" {
+    let s = new_live_session()
+    assert issue_code(mut s, "{\"read\":null}") == "WT_ENGINE_NOT_COMPILED"
+    let _ = execute_command(mut s, "{\"compile\":{\"inputs\":{\"n\":1},\"rules\":{\"x\":\"2*n\"}}}")?
+    let _ = execute_command(mut s, "{\"batch\":[{\"path\":\"n\",\"value\":4}]}")?
+    assert s.revision == 2
+    assert issue_code(mut s, "{\"compile\":{\"rules\":{\"x\":\"x\"}}}") == "COMPILE_CYCLE_DETECTED"
+    let preview = execute_command(mut s, "{\"preview\":[{\"path\":\"n\",\"value\":6}]}")?
+    assert preview.contains("\"x\":12")
+    assert issue_code(mut s, "{\"batch\":[{\"path\":\"n\",\"value\":10},{\"path\":\"x\",\"value\":1}]}") == "WT_READONLY_COMPUTED_FIELD"
+    assert s.revision == 2
+    assert as_number(s.engine.read("x")?)? == 8.0
+    let _ = execute_command(mut s, "{\"undo\":null}")?
+    assert as_number(s.engine.read("x")?)? == 2.0
+    let _ = execute_command(mut s, "{\"batch\":[{\"path\":\"n\",\"value\":1}]}")?
+    assert s.future.len() == 1 && s.revision == 3
+    let _ = execute_command(mut s, "{\"redo\":null}")?
+    assert as_number(s.engine.read("x")?)? == 8.0
+    assert s.future.is_empty() && s.revision == 4
+}
+
+test "a pending response can be retrieved once and an expired handle cannot be reused" {
+    let handle = session_create_v1()
+    assert handle != 0
+    let request = "{\"compile\":{\"rules\":{\"a\":\"3\"}}}"
+    let n = session_submit_v1(handle, request)
+    assert n > 3
+    assert session_submit_v1(handle, request) == -3
+    let short = Vec.filled<u8>(2, 0)
+    assert session_take_v1(handle, mut short) == -n
+    let data = Vec.filled<u8>(n.to_u64(), 0)
+    assert session_take_v1(handle, mut data) == n
+    assert session_take_v1(handle, mut data) == -3
+    assert session_dispose_v1(handle) == 1
+    assert session_dispose_v1(handle) == 0
+    let other = session_create_v1()
+    assert other != handle
+    assert session_submit_v1(handle, request) == -2
+    assert session_take_v1(0, mut data) == -2
+    assert session_dispose_v1(other) == 1
+}
+
+test "history evicts the oldest transaction and clears redo only on an effective change" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"inputs\":{\"x\":0},\"rules\":{}}}")?
+    for i in 1..54 {
+        let _ = edit_session(mut s, [Edit { path: "x", value: Value.Number { value: i.to_f64() } }], false)?
+    }
+    assert s.past.len() == 50
+    for _i in 0..51 { let _ = traverse_history(mut s, false)? }
+    assert as_number(s.engine.read("x")?)? == 3.0
+    assert s.past.is_empty() && s.future.len() == 50
+    let _ = edit_session(mut s, [Edit { path: "x", value: Value.Number { value: 0.0 } }], false)?
+    assert s.future.is_empty() && s.past.len() == 1
+}
