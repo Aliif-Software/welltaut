@@ -1,6 +1,7 @@
 import { DispatchQueue, plainRecord } from './delivery.mts';
 import { Lifecycle, internalHost, type LifecycleQueries, type PublisherFactory } from './lifecycle.mts';
 import { Plugins, type Plugin, type PreviewView } from './plugins.mts';
+import { RowListings } from './rows.mts';
 import { snapshotData } from './snapshot.mts';
 import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
 export type { PreviewView, ReadonlyEngineView, Plugin } from './plugins.mts';
@@ -150,6 +151,12 @@ function normalizeSchema(schema: Schema): Schema {
 }
 
 function encodeAction(command: Action): Mutation {
+  if ('type' in command && command.type === 'MOVE_ITEM' && !Number.isSafeInteger(command.toPosition)) {
+    throw new WtProtocolError('WT_INVALID_COMMAND', command.path, 'Invalid move position', {
+      path: command.path,
+      reason: 'position',
+    });
+  }
   if (!('type' in command) || command.type !== 'PATCH_METADATA') return command;
   const entries = Object.entries(command.payload);
   const unset = [...(command.unset ?? []), ...entries.filter(([, value]) => value === undefined).map(([name]) => name)];
@@ -182,10 +189,10 @@ export class Engine {
   readonly #limits: Limits;
   readonly #clock: () => number;
   readonly #logger: EngineOptions['logger'];
-  readonly #rows = new Map<string, { numeric: Row[]; presentation: Row[] }>();
+  readonly #rows = new RowListings();
   readonly #board = new Board(this);
   readonly #observers = new Set<Observer>();
-  readonly #updates = new Set<(fields: Updates | null) => void>();
+  readonly #updates = new Set<(fields: Updates | null, unchangedImport?: boolean) => void>();
   readonly #compiles = new Set<() => void>();
   readonly #rollback = new Set<() => void>();
   #revision = 0;
@@ -334,7 +341,7 @@ export class Engine {
     return this.#revision;
   }
   getSchemaRevision() {
-    return this.#schemaRevision;
+    return this.#schemaRevision + (this.#frame?.schemaEdits ?? 0);
   }
   getSchemaVersion() {
     return this.#version;
@@ -390,6 +397,7 @@ export class Engine {
         }
         request(this.session, { stage: { import: { state, options } } });
         this.#frame!.imported = true;
+        this.#frame!.rows.clear();
         const schema = this.getSchema();
         const input = (path: string) => {
           const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
@@ -409,22 +417,11 @@ export class Engine {
     }
     return this.#publish(request(this.session, { import: { state, options } }), false, false, undefined, true);
   }
-  #readRows(path: string) {
-    const cached = !this.#frame && this.#rows.get(path);
-    if (cached) return cached;
-    const reply = this.readSession.execute({ rows: path });
-    if (!reply.ok && reply.code !== 'WT_INVALID_COMMAND' && reply.code !== 'WT_ENGINE_NOT_COMPILED')
-      throw new WtProtocolError(reply.code, reply.path);
-    const rows = immutable(reply.ok ? reply.rows! : { numeric: [], presentation: [] });
-    if (!this.#frame && reply.ok) this.#rows.set(path, rows);
-    return rows;
-  }
   getCollectionRows(path: string): Row[] {
-    return this.#readRows(path).numeric;
+    return (this.#frame?.rows ?? this.#rows).read(this.readSession, path, 'numeric');
   }
   getPresentationRows(path: string): Row[] {
-    if (!this.isCompiled()) throw new WtProtocolError('WT_ENGINE_NOT_COMPILED');
-    return this.#readRows(path).presentation;
+    return (this.#frame?.rows ?? this.#rows).read(this.readSession, path, 'presentation');
   }
   exportCollectionRows() {
     return this.exportState().rowKeys;
@@ -456,7 +453,7 @@ export class Engine {
     this.#rollback.add(listener);
     return () => this.#rollback.delete(listener);
   }
-  observeUpdates(listener: (fields: Updates | null) => void) {
+  observeUpdates(listener: (fields: Updates | null, unchangedImport?: boolean) => void) {
     this.#updates.add(listener);
     return () => {
       this.#updates.delete(listener);
@@ -507,11 +504,11 @@ export class Engine {
     immutable(change);
     if (preview) return change;
     const effective = changed(change);
-    for (const path of result.orderChangedPaths ?? []) this.#rows.delete(path);
+    this.#rows.publish(result);
     const schemaChanged = !!(
       result.metadataChangedPaths?.length ||
       result.removedFields?.length ||
-      (result.orderChangedPaths?.length && !frame?.moveDelta)
+      result.membershipChangedPaths?.length
     );
     if (schemaChanged) this.#schemaRevision++;
     this.#emit(() => {
@@ -529,12 +526,16 @@ export class Engine {
                   change,
                   undefined,
                   undefined,
-                  !schemaChanged && !result.presenceChangedPaths?.length && !imported,
+                  !schemaChanged &&
+                    !result.presenceChangedPaths?.length &&
+                    !imported &&
+                    (!result.orderChangedPaths?.length || !!frame?.moveDelta),
                   { moveDelta: frame?.moveDelta },
                 ),
               );
             else this.#lifecycle.notify((o) => o.onAfterSilentCommit?.(change, undefined, undefined, schemaChanged));
-            for (const listener of [...this.#updates]) this.#deliver(() => listener(imported ? null : result));
+            for (const listener of [...this.#updates])
+              this.#deliver(() => listener(imported ? null : result, imported && !effective && !schemaChanged));
           }
           if (frame) for (const effect of frame.effects) this.#deliver(effect.commit);
         },
@@ -611,10 +612,12 @@ export class Engine {
       },
       explain,
       getCollectionRows(path: string) {
-        return immutable(request(source(), { rows: path }).rows!.numeric);
+        check();
+        return engine.getCollectionRows(path);
       },
       getPresentationRows(path: string) {
-        return immutable(request(source(), { rows: path }).rows!.presentation);
+        check();
+        return engine.getPresentationRows(path);
       },
     });
   }
@@ -641,6 +644,9 @@ export class Engine {
             if (from !== toPosition) frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
           }
           request(this.session, { stage: { apply: encodeAction(isolated) } });
+          frame.rows.stage(isolated);
+          if ('type' in isolated && ['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type))
+            frame.schemaEdits++;
           frame.commands.push(isolated);
           if (this.#plugins.derives) {
             this.#deriving = true;
@@ -752,8 +758,9 @@ export class Engine {
   }
 
   #begin() {
-    const frame = new Frame();
+    const frame = new Frame(this.#frame?.rows ?? this.#rows);
     frame.derived = this.#frame?.derived ?? 0;
+    frame.schemaEdits = this.#frame?.schemaEdits ?? 0;
     request(this.session, { stage: { begin: !!this.#trace } });
     this.#frame = frame;
     return frame;

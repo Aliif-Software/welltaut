@@ -46,7 +46,8 @@ export class WtValidation {
   constructor(engine: Engine) {
     this.engine = engine;
     this.#validators = new Validators(engine);
-    const updates = engine.observeUpdates((change) => {
+    const updates = engine.observeUpdates((change, unchangedImport) => {
+      if (unchangedImport && !this.#source && !this.#drafts.size) return;
       this.#source?.reconcile?.();
       const touched = change
         ? [

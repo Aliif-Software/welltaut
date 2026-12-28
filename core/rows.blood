@@ -79,11 +79,11 @@ priv fn row_position(rows: Rows, path: str, index: u64) -> Option<u64> {
 }
 
 priv fn move_row(mut rows: Rows, path: str, key: str, to: u64) -> bool fails { SessionIssue } {
-    let .Some(slot) = slot_for_key(rows, path, key) else { fail bad_request(path) }
+    let .Some(slot) = slot_for_key(rows, path, key) else { fail command_issue(path, "rowKey") }
     let .Some(from) = row_position(rows, path, slot) else { fail bad_request(path) }
     if from == to { return false }
     let .Some(i) = rows.roots.index_of_opt(path) else { fail bad_request(path) }
-    if to >= rows.roots.values_view()[i].order.len() { fail bad_request(path) }
+    if to >= rows.roots.values_view()[i].order.len() { fail command_issue(path, "position") }
     rows.roots.with_value_mut(i) { mut group =>
         let at = from
         while at != to {

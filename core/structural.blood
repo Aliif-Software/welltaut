@@ -109,6 +109,10 @@ priv fn apply_mutation(mut draft: Draft, command: Mutation, source: Session) fai
         Mutation.RemoveKey { path, key } => {
             if slot_for_key(draft.layout.rows, path, key) is .Some(index) { remove_item(mut draft, path, index)? }
         },
-        Mutation.Move { path, key, position } => { let _ = move_row(mut draft.layout.rows, path, key, position)? },
+        Mutation.Move { path, key, position } => {
+            let .Some(field) = draft.layout.fields.get_view(path) else { fail command_issue(path, "collection") }
+            if field.template.is_none() { fail command_issue(path, "collection") }
+            let _ = move_row(mut draft.layout.rows, path, key, position)?
+        },
     }
 }

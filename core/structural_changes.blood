@@ -5,10 +5,22 @@ priv struct StructuralChanges {
     deleted: Vec<str> = []
     removed_fields: Vec<str> = []
     order: Vec<str> = []
+    membership: Vec<str> = []
     presence: Vec<str> = []
     metadata: Vec<str> = []
     visibility: Map<str, bool> = Map.new()
     visibility_errors: Map<str, std.json.Value> = Map.new()
+}
+
+priv fn same_members(before: Rows, after: Rows, path: str) -> bool {
+    let .Some(a) = before.roots.get_view(path) else { return false }
+    let .Some(b) = after.roots.get_view(path) else { return false }
+    if a.keys.len() != b.keys.len() { return false }
+    for i in 0..a.keys.len() {
+        let .Some(key) = b.keys.get_view(a.keys.keys_view()[i]) else { return false }
+        if key != a.keys.values_view()[i] { return false }
+    }
+    true
 }
 
 priv fn same_order(before: Rows, after: Rows, path: str) -> bool {
@@ -61,7 +73,10 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
     for name in before.layout.rows.roots.keys_view() { let _ = roots.insert(name.clone()) }
     for name in after.layout.rows.roots.keys_view() { let _ = roots.insert(name.clone()) }
     for name in roots.items_view() {
-        if !same_order(before.layout.rows, after.layout.rows, name) { changes.order.push(name.clone()) }
+        if !same_order(before.layout.rows, after.layout.rows, name) {
+            changes.order.push(name.clone())
+            if !same_members(before.layout.rows, after.layout.rows, name) { changes.membership.push(name.clone()) }
+        }
     }
     for name in before.layout.present.items_view() {
         if !after.layout.present.contains(name) { changes.presence.push(name.clone()) }
@@ -101,6 +116,7 @@ priv fn render_updates(next: Session, cells: Map<str, Cell>, paths: [str], chang
     if !changes.removed_fields.is_empty() { status.push(",\"removedFields\":${std.json.encode(changes.removed_fields)}") }
     if !changes.deleted.is_empty() { status.push(",\"deletedPaths\":${std.json.encode(changes.deleted)}") }
     if !changes.order.is_empty() { status.push(",\"orderChangedPaths\":${std.json.encode(changes.order)}") }
+    if !changes.membership.is_empty() { status.push(",\"membershipChangedPaths\":${std.json.encode(changes.membership)}") }
     if !changes.presence.is_empty() { status.push(",\"presenceChangedPaths\":${std.json.encode(changes.presence)}") }
     check_reply(render_fields(next, cells, paths, status))?
 }

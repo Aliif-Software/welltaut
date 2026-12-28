@@ -25,6 +25,16 @@ priv fn command_path(row: Map<str, std.json.Value>) -> str fails { SessionIssue 
     name
 }
 
+priv fn command_issue(path: str, reason: str) -> SessionIssue {
+    SessionIssue { code: "WT_INVALID_COMMAND", path: path.clone(), reason: reason.clone() }
+}
+
+priv fn decode_move(row: Map<str, std.json.Value>, path: str) -> Mutation fails { SessionIssue } {
+    let key = try { read_key(row)? } catch { SessionIssue { .. } => fail command_issue(path, "rowKey") }
+    let position = try { read_slot(row, "toPosition")? } catch { SessionIssue { .. } => fail command_issue(path, "position") }
+    Mutation.Move { path: path.clone(), key: move key, position }
+}
+
 priv fn read_slot(row: Map<str, std.json.Value>, name: str) -> u64 fails { SessionIssue } {
     let .Some(entry) = row.get_view(name) else { fail bad_request(name) }
     let .Some(slot) = entry.as_u64() else { fail bad_request(name) }
@@ -95,7 +105,7 @@ priv fn decode_mutation(v: std.json.Value) -> Mutation fails { SessionIssue } {
             }
             Mutation.Remove { path: move path, index: read_slot(row, "index")? }
         },
-        "MOVE_ITEM" => Mutation.Move { path: move path, key: read_key(row)?, position: read_slot(row, "toPosition")? },
+        "MOVE_ITEM" => decode_move(row, path)?,
         _ => fail bad_request(path),
     }
 }

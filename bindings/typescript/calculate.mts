@@ -265,6 +265,7 @@ export interface Updates extends Fields {
   rows?: { numeric: Row[]; presentation: Row[] };
   deletedPaths?: string[];
   removedFields?: string[];
+  membershipChangedPaths?: string[];
   orderChangedPaths?: string[];
   presenceChangedPaths?: string[];
   visibilityChanges?: Record<string, boolean>;

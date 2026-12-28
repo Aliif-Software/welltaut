@@ -16,7 +16,9 @@ history-migration-replay
 history-migration-runtime
 history-migration-transforms
 order-history
+order-model.fast-check
 ordered-state
+presentation-order
 protocol-errors-limits
 protocol.fast-check-state
 queued-dispatch
