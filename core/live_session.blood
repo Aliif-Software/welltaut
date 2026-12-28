@@ -99,6 +99,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
             snapshot_reply(export_state(live.engine)?, live_status(live))?
         },
         "validate" => validate_request(live, values.get(0))?,
+        "validationPaths" => validation_paths(live, values.get(0))?,
         "validationStatus" => validation_status(live, values.get(0), ValidationContext {})?,
         "validationView" => {
             let .Some(query) = values.get(0).get_view("query") else { fail bad_request("query") }

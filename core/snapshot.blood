@@ -27,7 +27,7 @@ priv fn json_strings(v: std.json.Value, path: str) -> Vec<str> fails { SessionIs
     result
 }
 
-priv fn decode_rows(v: std.json.Value, path: str) -> Vec<Row> fails { SessionIssue } {
+priv fn decode_rows(v: std.json.Value, path: str, version: u64) -> Vec<Row> fails { SessionIssue } {
     let .List { items } = v else { fail bad_request(path) }
     let rows = Vec.with_capacity<Row>(items.len())
     for i in 0..items.len() {
@@ -35,7 +35,10 @@ priv fn decode_rows(v: std.json.Value, path: str) -> Vec<Row> fails { SessionIss
         let .Some(k) = entry.get_view("key") else { fail bad_request(path) }
         let .Some(key) = k.as_str() else { fail bad_request(path) }
         let .Some(n) = entry.get_view("index") else { fail bad_request(path) }
-        let .Some(index) = n.as_u64() else { fail bad_request(path) }
+        let .Some(index) = n.as_u64() else {
+            if version == 1 && n is std.json.Value.Number { .. } { fail collection_limit(path) }
+            fail bad_request(path)
+        }
         rows.push(Row { key: move key, index })
     }
     rows
@@ -75,7 +78,7 @@ priv fn decode_snapshot(v: std.json.Value) -> Snapshot fails { SessionIssue } {
         state.has_keys = true
         for i in 0..row_keys.len() {
             let path = row_keys.keys_view()[i].clone()
-            let rows = decode_rows(row_keys.values_view()[i], path)?
+            let rows = decode_rows(row_keys.values_view()[i], path, version)?
             state.row_keys.insert(move path, move rows)
         }
     }

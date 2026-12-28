@@ -99,7 +99,9 @@ export class FunctionHost implements Session {
     isFrozen: () => this.#frozen,
   });
 
-  constructor(base: Session) {
+  readonly #onError: (error: unknown) => void;
+  constructor(base: Session, onError: (error: unknown) => void) {
+    this.#onError = onError;
     this.#base = base;
   }
 
@@ -143,7 +145,22 @@ export class FunctionHost implements Session {
         for (const { name, scope, args } of reply.calls) {
           const evaluate = this.#extensions.get(name)?.evaluate;
           if (!evaluate) throw new WtProtocolError('WT_INVALID_COMMAND', name);
-          (answers[scope] ??= []).push(normalize(evaluate(args)));
+          const entries = (answers[scope] ??= []);
+          try {
+            entries.push(normalize(evaluate(args)));
+          } catch (error) {
+            if (
+              !(
+                'validate' in command ||
+                'validationStatus' in command ||
+                'validationView' in command ||
+                'asyncValidation' in command
+              )
+            )
+              throw error;
+            this.#onError(error);
+            entries.push({ error: { code: 'EVAL_CALLBACK_FAILED', message: 'Validation callback failed' } });
+          }
         }
       } finally {
         this.#calling = false;

@@ -20,7 +20,15 @@ export interface Declaration {
 export type Schema = Record<string, Declaration>;
 
 export type Calculation = {
-  options?: { positionBindings?: boolean; schemaVersion?: string; allowUnresolvedDependencies?: boolean };
+  options?: {
+    positionBindings?: boolean;
+    schemaVersion?: string;
+    allowUnresolvedDependencies?: boolean;
+    maxCollectionRows?: number;
+    maxTotalCollectionRows?: number;
+    maxCollectionIndex?: number;
+    maxHiddenResetPasses?: number;
+  };
   today?: string;
   edits?: readonly Edit[];
 } & (
@@ -95,6 +103,9 @@ export type ValidationScope =
 export interface ValidationContext {
   today?: string;
   validators?: Record<string, Record<string, boolean | null>>;
+  supplemental?: readonly ValidationResult[];
+  pending?: readonly string[];
+  opaque?: boolean;
 }
 
 export type ValidationQuery = { scopes?: readonly ValidationScope[] } | readonly string[] | null;
@@ -143,7 +154,7 @@ export type AsyncRequest =
   | { type: 'cancel'; path: string; ticket?: number }
   | { type: 'inspect' }
   | { type: 'begin'; path: string; value: Input }
-  | { type: 'resolve'; path: string; ticket: number; errors: readonly string[] };
+  | { type: 'resolve'; path: string; ticket: number; errors: readonly string[]; context?: ValidationContext };
 
 type AsyncResponse<Request> = { ok: true } & (Request extends { type: 'begin' }
   ? { ticket: number | null }
@@ -196,6 +207,7 @@ export type Command =
   | { read: readonly string[] | null }
   | { visibility: readonly string[] | null }
   | { validate: { path: string; value?: Input; context?: ValidationContext } }
+  | { validationPaths: ValidationQuery }
   | { validationStatus: ValidationQuery }
   | { validationView: { query: ValidationQuery; context: ValidationContext } }
   | { rows: string }
@@ -214,23 +226,25 @@ export interface Updates extends Fields {
   metadataChangedPaths?: string[];
 }
 
-type Reply<C> = C extends { schema: unknown }
-  ? { ok: true; schema: Schema; exact: string[] }
-  : C extends { explain: string }
-    ? { ok: true; explanation: Explanation }
-    : C extends { asyncValidation: infer Request }
-      ? AsyncResponse<Request>
-      : C extends { validate: unknown }
-        ? { ok: true; result: ValidationResult }
-        : C extends { validationStatus: unknown } | { validationView: unknown }
-          ? { ok: true; status: ValidationStatus }
-          : C extends { visibility: unknown }
-            ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
-            : C extends { export: null }
-              ? { ok: true; state: OrderedSnapshot }
-              : C extends SnapshotCommand
-                ? { ok: true; state: Snapshot }
-                : Updates;
+type Reply<C> = C extends { validationPaths: unknown }
+  ? { ok: true; paths: string[] }
+  : C extends { schema: unknown }
+    ? { ok: true; schema: Schema; exact: string[] }
+    : C extends { explain: string }
+      ? { ok: true; explanation: Explanation }
+      : C extends { asyncValidation: infer Request }
+        ? AsyncResponse<Request>
+        : C extends { validate: unknown }
+          ? { ok: true; result: ValidationResult }
+          : C extends { validationStatus: unknown } | { validationView: unknown }
+            ? { ok: true; status: ValidationStatus }
+            : C extends { visibility: unknown }
+              ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
+              : C extends { export: null }
+                ? { ok: true; state: OrderedSnapshot }
+                : C extends SnapshotCommand
+                  ? { ok: true; state: Snapshot }
+                  : Updates;
 
 export type SessionResult<C extends Command | FunctionCommand = Command> =
   | Failure

@@ -59,9 +59,10 @@ export class Validators {
       this.#cache.delete(path);
       this.#impure.delete(path);
     }
-    for (const path of this.#names.keys()) {
-      if (!this.#cache.has(path) && !this.#impure.has(path)) this.#evaluate(path);
-    }
+    if (!change)
+      for (const path of this.#names.keys()) {
+        if (!this.#cache.has(path) && !this.#impure.has(path)) this.#evaluate(path);
+      }
   }
 
   #evaluate(path: string, candidate?: Input): Outcomes {
@@ -84,7 +85,8 @@ export class Validators {
                 return engine;
               },
             }) === true;
-        } catch {
+        } catch (error) {
+          engine.logError('Validator "' + name + '" failed', error);
           entries[name] = null;
         }
       }
@@ -96,7 +98,11 @@ export class Validators {
     return entries;
   }
 
-  context(path?: string, candidate?: Input): ValidationContext {
+  invalidate() {
+    this.#cache.clear();
+  }
+
+  context(path?: string, candidate?: Input, selection?: ReadonlySet<string>): ValidationContext {
     const context: ValidationContext = { today: this.#engine.today() };
     if (!this.#names.size) return context;
     if (path !== undefined) {
@@ -105,8 +111,10 @@ export class Validators {
         context.validators = { [path]: current ?? this.#evaluate(path, candidate) };
       }
     } else {
-      const all = Object.fromEntries(this.#cache);
-      for (const key of this.#impure) if (this.#names.has(key)) all[key] = this.#evaluate(key);
+      const all: Record<string, Outcomes> = Object.create(null);
+      for (const key of selection ?? this.#names.keys()) {
+        if (this.#names.has(key)) all[key] = this.#cache.get(key) ?? this.#evaluate(key);
+      }
       context.validators = all;
     }
     return context;

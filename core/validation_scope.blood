@@ -68,6 +68,10 @@ priv fn select_scope(s: Session, mut selection: Selection, raw: std.json.Value) 
 }
 
 priv fn scope_query(s: Session, request: std.json.Value) -> Vec<Selected> fails { SessionIssue } {
+    collect_scope(s, request, false)?
+}
+
+priv fn collect_scope(s: Session, request: std.json.Value, report_offset: bool) -> Vec<Selected> fails { SessionIssue } {
     let selection = Selection {}
     let .Object { keys, .. } = request else { fail bad_request("scopes") }
     if keys.len() == 0 { walk_scope(s, mut selection, "") }
@@ -75,7 +79,26 @@ priv fn scope_query(s: Session, request: std.json.Value) -> Vec<Selected> fails 
         if keys.len() != 1 { fail bad_request("scopes") }
         let .Some(list) = request.get_view("scopes") else { fail bad_request("scopes") }
         let .List { items } = list else { fail bad_request("scopes") }
-        for i in 0..items.len() { select_scope(s, mut selection, items.get(i))? }
+        for i in 0..items.len() {
+            try { select_scope(s, mut selection, items.get(i))? }
+            catch {
+                SessionIssue { code, path } => {
+                    if report_offset { fail bad_request("$i") }
+                    fail SessionIssue { code: code.clone(), path: path.clone() }
+                },
+            }
+        }
     }
     move selection.entries
+}
+
+// Validate the entire selection before asking the host to run any predicates.
+priv fn validation_paths(live: LiveSession, query: std.json.Value) -> str fails { SessionIssue } {
+    let paths = Vec.new<str>()
+    for entry in collect_scope(live.engine, query, true)? {
+        if entry.missing_key.is_none() && live.engine.layout.fields.contains(entry.path) && live.engine.is_visible(entry.path) {
+            paths.push(entry.path.clone())
+        }
+    }
+    check_reply("{\"ok\":true,\"paths\":${std.json.encode(paths)}${live_status(live)}}")?
 }

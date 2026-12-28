@@ -113,6 +113,15 @@ priv fn decode_options(mut layout: Layout, v: std.json.Value) fails { SessionIss
     for i in 0..entries.len() {
         let name = entries.keys_view()[i]
         let value = entries.values_view()[i]
+        if name == "maxCollectionRows" || name == "maxTotalCollectionRows" || name == "maxCollectionIndex" || name == "maxHiddenResetPasses" {
+            let .Some(n) = value.as_u64() else { fail bad_request(name) }
+            if n == 0 || n > 9007199254740991 { fail bad_request(name) }
+            if name == "maxCollectionRows" { layout.rows.limits.per_collection = n }
+            else if name == "maxTotalCollectionRows" { layout.rows.limits.total = n }
+            else if name == "maxCollectionIndex" { layout.rows.limits.max_index = n }
+            else { layout.reset_limit = n }
+            continue
+        }
         if name == "schemaVersion" {
             layout.version = .Some(field_text(value, name)?)
             continue

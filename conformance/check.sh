@@ -28,7 +28,9 @@ sh conformance/build-node.sh "$out"
             --config ../../conformance/client.config.mjs \
             tests/engine-commands.spec.ts tests/validation-async.spec.ts \
             tests/validation-rules.spec.ts tests/validation-visibility.spec.ts \
-            tests/visibility-runtime.spec.ts
+            tests/visibility-runtime.spec.ts tests/structural-edits.spec.ts \
+            tests/validation-dependencies.spec.ts tests/validation-requests.spec.ts \
+            tests/validation-async-recovery.spec.ts tests/wildcard-dependencies.spec.ts
     done
 )
 

@@ -34,6 +34,7 @@ priv struct Layout {
     templates: Vec<Map<str, Declaration>>
     rows: Rows
     present: Set<str>
+    reset_limit: u64 = 10
     positions: bool = false
     unresolved: bool = false
     version: Option<str> = .None

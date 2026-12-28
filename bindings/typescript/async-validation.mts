@@ -1,4 +1,6 @@
 import type { AsyncRequest, Input, Session, ValidationResult } from './calculate.mjs';
+import { immutable } from './immutable.mts';
+import type { WtValidation } from './validation.mjs';
 
 export interface AsyncValidationRequest {
   path: string;
@@ -18,6 +20,7 @@ export interface AsyncOptions {
 
 type Pending = {
   ticket: number;
+  input: Input;
   controller: AbortController;
   debounce?: ReturnType<typeof setTimeout>;
   timeout?: ReturnType<typeof setTimeout>;
@@ -27,7 +30,7 @@ type Pending = {
 };
 
 function neutral(path: string): ValidationResult {
-  return { path, valid: true, errors: [], warnings: [] };
+  return immutable({ path, valid: true, errors: [], warnings: [] });
 }
 
 function delay(name: string, value: number): number {
@@ -44,7 +47,10 @@ function send<T extends AsyncRequest>(session: Session, asyncValidation: T) {
 
 /** Blood owns request identity and evidence. The host owns timers, abort signals and application callbacks. */
 export class AsyncValidationService {
+  readonly coreEvidence = true;
+  readonly #owner?: WtValidation;
   readonly #session: Session;
+  readonly #epochs = new Map<string, number>();
   readonly #detach: () => void;
   readonly #validators = new Map<string, AsyncValidator[]>();
   private readonly pendingValidations = new Map<string, Pending>();
@@ -52,37 +58,57 @@ export class AsyncValidationService {
   readonly #timeout: number;
   #destroyed = false;
 
-  constructor(
-    host: Session | { readonly session: Session; setAsyncValidationSource(source: AsyncValidationService): void },
-    options: AsyncOptions = {},
-  ) {
+  constructor(host: Session | WtValidation, options: AsyncOptions = {}) {
     const session = 'session' in host ? host.session : host;
     this.#session = session;
     this.#debounce = delay('debounceMs', options.debounceMs ?? 300);
     this.#timeout = delay('timeoutMs', options.timeoutMs ?? 5000);
-    if ('session' in host) host.setAsyncValidationSource(this);
+    if ('session' in host) this.#owner = host;
     this.#detach = session.onRevision((revision) => {
       if (revision === null) this.#close(false);
-      else if (this.pendingValidations.size) {
-        const { pending } = send(session, { type: 'inspect' });
-        for (const [path, job] of [...this.pendingValidations]) {
-          if (pending[path] !== job.ticket) this.#abandon(path, job);
-        }
-      }
+      else this.reconcile();
     });
+    this.#owner?.setAsyncValidationSource(this);
+  }
+
+  reconcile() {
+    if (this.#destroyed || !this.pendingValidations.size) return;
+    const { pending } = send(this.#session, { type: 'inspect' });
+    for (const [path, job] of [...this.pendingValidations]) {
+      if (pending[path] !== job.ticket) this.#abandon(path, job);
+    }
+  }
+
+  getPathEpoch(path: string) {
+    return this.#epochs.get(path) ?? 0;
+  }
+  #advance(path: string) {
+    this.#epochs.set(path, this.getPathEpoch(path) + 1);
+  }
+  #notify(results = false) {
+    if (!this.#owner || this.#destroyed) return;
+    try {
+      if (results) this.#owner.notifyValidationListeners(false);
+    } catch (error) {
+      this.#owner.engine.logError('Async validation listener failed', error);
+    }
+    this.#owner.notifyStatus();
   }
 
   registerAsyncValidator(path: string, validator: AsyncValidator): void {
     if (this.#destroyed) return;
     send(this.#session, { type: 'register', path });
     this.#validators.set(path, [...(this.#validators.get(path) ?? []), validator]);
+    this.#advance(path);
     this.#abandon(path, this.pendingValidations.get(path));
+    this.#notify();
   }
 
   async validateAsync(path: string, value: Input): Promise<ValidationResult> {
     if (this.#destroyed) return neutral(path);
     const input = structuredClone(value);
     const { ticket } = send(this.#session, { type: 'begin', path, value: input });
+    this.#advance(path);
     const previous = this.pendingValidations.get(path);
     if (ticket === null) {
       this.#abandon(path, previous);
@@ -94,11 +120,12 @@ export class AsyncValidationService {
       resolve = done;
       reject = fail;
     });
-    const job: Pending = { ticket, controller: new AbortController(), promise, resolve, reject };
+    const job: Pending = { ticket, input, controller: new AbortController(), promise, resolve, reject };
     this.pendingValidations.set(path, job);
     job.debounce = setTimeout(() => void this.#run(path, input, job), this.#debounce);
     // Aborting the preceding request can itself trigger a newer request.
     this.#abandon(path, previous);
+    if (this.pendingValidations.get(path) === job) this.#notify();
     return promise;
   }
 
@@ -106,8 +133,8 @@ export class AsyncValidationService {
     if (this.pendingValidations.get(path) !== job) return;
     if (this.#timeout > 0)
       job.timeout = setTimeout(() => {
-        this.#finish(path, job, ['Async validation timed out']);
         job.controller.abort();
+        this.#finish(path, job, ['Async validation timed out']);
       }, this.#timeout);
     const errors: string[] = [];
     for (const validator of this.#validators.get(path) ?? []) {
@@ -126,8 +153,16 @@ export class AsyncValidationService {
     if (this.pendingValidations.get(path) !== job) return;
     this.#clear(path, job);
     try {
-      const response = send(this.#session, { type: 'resolve', path, ticket: job.ticket, errors });
-      job.resolve(response.accepted ? response.result : neutral(path));
+      const context = this.#owner?.candidateContext(path, job.input);
+      const response = send(this.#session, {
+        type: 'resolve',
+        path,
+        ticket: job.ticket,
+        errors,
+        ...(context ? { context } : {}),
+      });
+      job.resolve(response.accepted ? immutable(response.result) : neutral(path));
+      if (response.accepted) this.#notify(true);
     } catch (error) {
       try {
         send(this.#session, { type: 'cancel', path, ticket: job.ticket });
@@ -154,7 +189,9 @@ export class AsyncValidationService {
   cancelPendingValidation(path: string): void {
     if (this.#destroyed) return;
     send(this.#session, { type: 'cancel', path });
+    this.#advance(path);
     this.#abandon(path, this.pendingValidations.get(path));
+    this.#notify();
   }
 
   cancelAllPending(): void {
@@ -164,10 +201,10 @@ export class AsyncValidationService {
   }
 
   getPendingPaths(): readonly string[] {
-    return [...this.pendingValidations.keys()];
+    return Object.freeze([...this.pendingValidations.keys()]);
   }
   getResolvedResults(): readonly ValidationResult[] {
-    return this.#destroyed ? [] : send(this.#session, { type: 'inspect' }).resolved;
+    return immutable(this.#destroyed ? [] : send(this.#session, { type: 'inspect' }).resolved);
   }
   async waitForPending(): Promise<readonly ValidationResult[]> {
     while (this.pendingValidations.size)
@@ -189,6 +226,8 @@ export class AsyncValidationService {
     } finally {
       for (const [path, job] of [...this.pendingValidations]) this.#abandon(path, job);
       this.#validators.clear();
+      this.#epochs.clear();
+      this.#owner?.clearAsyncValidationSource(this);
     }
   }
   destroy(): void {

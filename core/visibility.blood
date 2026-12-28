@@ -138,11 +138,11 @@ priv fn reset_candidates(s: Session) -> Vec<str> {
 
 priv fn reset_hidden(mut s: Session) fails { SessionIssue } {
     if s.visibility.reset_on_hide.is_empty() { return }
-    for pass in 0..11 {
+    for pass in 0..s.layout.reset_limit + 1 {
         let changed = false
         for path in reset_candidates(s) {
             if !needs_reset(s, path) { continue }
-            if pass == 10 { fail SessionIssue { code: "MAX_HIDDEN_RESET_PASSES_EXCEEDED", path: path.clone() } }
+            if pass == s.layout.reset_limit { fail SessionIssue { code: "MAX_HIDDEN_RESET_PASSES_EXCEEDED", path: path.clone() } }
             write_cell(mut s, path, Cell.Ready { value: Value.Null })
             dirty_dependents(mut s, path)
             flush_dirty(mut s)?

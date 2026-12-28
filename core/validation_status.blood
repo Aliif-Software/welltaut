@@ -7,7 +7,12 @@ priv fn missing_result(path: str) -> ValidationResult {
 
 priv fn combined_validation(s: Session, path: str, include_remote: bool, context: ValidationContext) -> ValidationResult {
     let result = evaluate_checks(s, path, .None, context)
-    if include_remote && s.is_visible(path) {
+    if !s.is_visible(path) { return result }
+    if context.supplemental.get_view(path) is .Some(extra) {
+        for error in extra.errors { result.errors.push(error.clone()) }
+        for warning in extra.warnings { result.warnings.push(warning.clone()) }
+    }
+    if include_remote {
         if s.validation.resolved.get_view(path) is .Some(verdict) {
             for error in verdict.errors { result.errors.push(error.clone()) }
         }
@@ -32,6 +37,11 @@ priv fn scoped_report(s: Session, request: std.json.Value, context: ValidationCo
         }
         let verified = s.validation.registered.contains(path) && matching_candidate(s, path)
         if s.is_visible(path) {
+            if context.opaque {
+                if s.layout.fields.get_view(path) is .Some(field) {
+                    if field.template.is_none() && !field.group && field.rule.is_none() { report.verified = false }
+                }
+            }
             if !verified && s.validation.registered.contains(path) { report.verified = false }
             add_result(mut report, combined_validation(s, path, verified, context), owning_row_key(s.layout.rows, path), true)
         }
@@ -49,6 +59,9 @@ priv fn path_report(s: Session, request: std.json.Value, context: ValidationCont
     let all = request is std.json.Value.Null
     if all {
         for name in s.validation.checks.keys_view() { let _ = paths.insert(name.clone()) }
+        for name in context.supplemental.keys_view() {
+            if s.is_visible(name) { let _ = paths.insert(name.clone()) }
+        }
         for name in s.validation.resolved.keys_view() { let _ = paths.insert(name.clone()) }
     } else {
         for name in json_strings(request, "paths")? { let _ = paths.insert(name.clone()) }
@@ -66,6 +79,9 @@ priv fn path_report(s: Session, request: std.json.Value, context: ValidationCont
         }
     } else {
         for path in paths.items_view() { add_evaluation(mut report, s, path) }
+    }
+    for name in context.pending.items_view() {
+        if !s.pending(name) && (all || paths.contains(name)) && s.is_visible(name) { add_pending(mut report, s, name) }
     }
     for name in s.validation.pending.keys_view() {
         if (all || paths.contains(name)) && s.is_visible(name) { add_pending(mut report, s, name) }

@@ -1,5 +1,6 @@
 import { WtProtocolError } from './errors.mts';
 import { FunctionHost, type FunctionCallback, type FunctionArity } from './functions.mts';
+import { immutable } from './immutable.mts';
 export { WtProtocolError } from './errors.mts';
 import type {
   Calculation,
@@ -18,9 +19,31 @@ import type {
   Updates,
 } from './calculate.mjs';
 
-export interface EngineOptions {
+const defaults = {
+  maxCollectionRows: 100_000,
+  maxTotalCollectionRows: 100_000,
+  maxCollectionIndex: 1_000_000,
+  maxHiddenResetPasses: 10,
+  maxReentrantQueueDepth: 64,
+  maxDerivationPasses: 10,
+  maxDerivedCommands: 256,
+};
+
+type Limits = typeof defaults;
+
+function readLimits(options: Partial<Limits>): Limits {
+  const limits = { ...defaults };
+  for (const key of Object.keys(defaults) as (keyof Limits)[]) {
+    const value = options[key] ?? defaults[key];
+    if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(key + ' must be a positive integer');
+    limits[key] = value;
+  }
+  return limits;
+}
+
+export interface EngineOptions extends Partial<Limits> {
   clock?: () => number;
-  logger?: { error(...args: unknown[]): void };
+  logger?: { error?(...args: unknown[]): void; warn?(...args: unknown[]): void };
 }
 
 export interface ChangeSet {
@@ -69,7 +92,7 @@ class Board {
     if (!this.#engine.isCompiled()) return undefined;
     const response = this.#engine.session.execute({ read: [path] });
     if (!response.ok) return undefined;
-    return node(response, path);
+    return immutable(node(response, path));
   }
   has(path: string): boolean {
     return this.get(path) !== undefined;
@@ -77,8 +100,10 @@ class Board {
   snapshot(): Record<string, ValueNode> {
     if (!this.#engine.isCompiled()) return {};
     const fields = request(this.#engine.session, { read: null });
-    return Object.fromEntries(
-      [...Object.keys(fields.values), ...Object.keys(fields.errors)].map((path) => [path, node(fields, path)!]),
+    return immutable(
+      Object.fromEntries(
+        [...Object.keys(fields.values), ...Object.keys(fields.errors)].map((path) => [path, node(fields, path)!]),
+      ),
     );
   }
   set = readOnly;
@@ -120,12 +145,14 @@ function synchronous(result: unknown) {
 export class Engine {
   readonly session: Session;
   readonly #functions: FunctionHost;
+  readonly #limits: Limits;
   readonly #clock: () => number;
   readonly #logger: EngineOptions['logger'];
   readonly #board = new Board(this);
   readonly #observers = new Set<Observer>();
   readonly #updates = new Set<(fields: Updates | null) => void>();
   readonly #compiles = new Set<() => void>();
+  readonly #rollback = new Set<() => void>();
   #revision = 0;
   #schemaRevision = 0;
   #version?: string;
@@ -135,7 +162,10 @@ export class Engine {
   #commands?: Action[];
 
   constructor(runtime: Pick<Runtime, 'createSession'>, options: EngineOptions = {}) {
-    this.#functions = new FunctionHost(runtime.createSession());
+    this.#limits = readLimits(options);
+    this.#functions = new FunctionHost(runtime.createSession(), (error) =>
+      this.logError('Validation function failed', error),
+    );
     this.session = this.#functions;
     this.#clock = options.clock ?? Date.now;
     this.#logger = options.logger;
@@ -149,7 +179,13 @@ export class Engine {
   compile(schema: Schema, options: Calculation['options'] = {}): void {
     if (this.isInTransaction()) throw new WtProtocolError('WT_RECOMPILE_INSIDE_BATCH');
     const today = this.today();
-    request(this.session, { compile: { schema, options, today } });
+    request(this.session, {
+      compile: {
+        schema,
+        options: { ...options, ...this.getCollectionLimits(), maxHiddenResetPasses: this.#limits.maxHiddenResetPasses },
+        today,
+      },
+    });
     this.#functions.freeze();
     this.#revision++;
     this.#schemaRevision++;
@@ -177,6 +213,10 @@ export class Engine {
   }
   getBlackboard() {
     return this.#board;
+  }
+  getCollectionLimits() {
+    const { maxCollectionRows, maxTotalCollectionRows, maxCollectionIndex } = this.#limits;
+    return { maxCollectionRows, maxTotalCollectionRows, maxCollectionIndex };
   }
   getSchema(): Schema {
     return this.isCompiled() ? request(this.session, { schema: null }).schema : {};
@@ -243,6 +283,10 @@ export class Engine {
   today() {
     return new Date(this.#clock()).toISOString().slice(0, 10);
   }
+  observeRollback(listener: () => void) {
+    this.#rollback.add(listener);
+    return () => this.#rollback.delete(listener);
+  }
   observeUpdates(listener: (fields: Updates | null) => void) {
     this.#updates.add(listener);
     return () => {
@@ -261,11 +305,18 @@ export class Engine {
       this.#compiles.delete(listener);
     };
   }
+  logError(message: string, error: unknown) {
+    try {
+      this.#logger?.error?.(message, error);
+    } catch {
+      // Logging must never interfere with delivery or cleanup.
+    }
+  }
   #deliver(listener: () => void) {
     try {
       listener();
     } catch (error) {
-      this.#logger?.error('Listener failed', error);
+      this.logError('Listener failed', error);
     }
   }
   #publish(result: Updates, preview: boolean, silent = false): ChangeSet {
@@ -280,6 +331,7 @@ export class Engine {
       ...(result.orderChangedPaths ? { orderChangedPaths: result.orderChangedPaths } : {}),
       ...(result.presenceChangedPaths ? { presenceChangedPaths: result.presenceChangedPaths } : {}),
     };
+    immutable(change);
     if (!preview && (result.orderChangedPaths?.length || result.metadataChangedPaths?.length)) this.#schemaRevision++;
     if (!preview && (changed(change) || result.metadataChangedPaths?.length)) {
       for (const listener of [...this.#updates]) this.#deliver(() => listener(result));
@@ -329,6 +381,7 @@ export class Engine {
       if (outer) return this.#publish(request(this.session, { preview: queue.map(encodeAction) }), true);
     } catch (error) {
       queue.length = start;
+      for (const listener of [...this.#rollback]) this.#deliver(listener);
       throw error;
     } finally {
       active = false;
@@ -342,6 +395,7 @@ export class Engine {
     this.#observers.clear();
     this.#updates.clear();
     this.#compiles.clear();
+    this.#rollback.clear();
     this.session.dispose();
   }
 }
