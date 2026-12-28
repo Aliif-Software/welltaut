@@ -94,7 +94,7 @@ priv fn remove_item(mut draft: Draft, path: str, slot: u64) fails { SessionIssue
     }
 }
 
-priv fn apply_mutation(mut draft: Draft, command: Mutation) fails { SessionIssue } {
+priv fn apply_mutation(mut draft: Draft, command: Mutation, today: Option<str>) fails { SessionIssue } {
     match command {
         Mutation.Write { edit } => set_draft_input(mut draft, edit.path, edit.value)?,
         Mutation.Delete { path } => {
@@ -102,6 +102,8 @@ priv fn apply_mutation(mut draft: Draft, command: Mutation) fails { SessionIssue
             ensure_writable(field, path)?
             let _ = draft.inputs.remove(path)
         },
+        Mutation.Reset { path, subtree, erase } => reset_fields(mut draft, path, subtree, erase)?,
+        Mutation.Patch { path, updates, unset } => patch_metadata(mut draft, path, updates, unset, today)?,
         Mutation.Append { path, overrides } => append_item(mut draft, path, overrides)?,
         Mutation.Remove { path, index } => remove_item(mut draft, path, index)?,
         Mutation.RemoveKey { path, key } => {

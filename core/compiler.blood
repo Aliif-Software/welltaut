@@ -101,6 +101,8 @@ priv fn bind_columns(mut s: Session, columns: Map<str, Vec<str>>) {
 }
 
 priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool, mut values: Map<str, Vec<str>>) fails { SessionIssue } {
+    let strictness = s.layout.unresolved
+    s.layout.unresolved = strictness || field.runtime
     let dependencies = Vec.new<str>()
     let decimal = field.precision is NumericMode.Decimal
     if field.rule is .Some(source) {
@@ -132,6 +134,7 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
         s.cells.insert(path.clone(), Cell.Missing)
     }
     s.graph.register(path, dependencies)
+    s.layout.unresolved = strictness
 }
 
 priv fn inherit_precision(mut s: Session, path: str, values: Map<str, Vec<str>>) {

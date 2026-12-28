@@ -93,6 +93,8 @@ priv fn execute_command(mut live: LiveSession, input: [u8]) -> str fails { Sessi
         "validate" => validate_request(live, values.get(0))?,
         "validationStatus" => validation_status(live, values.get(0))?,
         "visibility" => render_visibility(live, values.get(0))?,
+        "schema" => render_schema(live, values.get(0))?,
+        "explain" => render_explanation(live, values.get(0))?,
         "read" => select_fields(live, values.get(0))?,
         "rows" => render_rows(live, values.get(0))?,
         "preview" | "batch" => apply_commands(mut live, values.get(0), op == "preview")?,

@@ -23,13 +23,13 @@ priv fn decode_checks(v: std.json.Value, path: str) -> Vec<CheckRule> fails { Se
     for i in 0..items.len() {
         let source = checked_property(items.get(i), "rule", path)?
         let message = checked_property(items.get(i), "message", path)?
-        let warning = false
+        let severity = ""
         if items.get(i).get_view("severity") is .Some(kind) {
-            let severity = field_text(kind, path)?
+            severity = field_text(kind, path)?
             if severity != "warning" && severity != "error" { fail invalid_field(path) }
-            warning = severity == "warning"
+
         }
-        checks.push(CheckRule { source: move source, message: move message, warning })
+        checks.push(CheckRule { source: move source, message: move message, severity: move severity })
     }
     checks
 }
@@ -73,7 +73,7 @@ priv fn decode_field(v: std.json.Value, path: str, mut layout: Layout, depth: u6
                 layout.templates.push(move template)
             },
             "visibility" => { field.visibility = .Some(decode_visibility(values.get(i), path)?) },
-            "validations" => { field.checks = decode_checks(values.get(i), path)? },
+            "validations" => { field.checks = decode_checks(values.get(i), path)?; field.has_checks = true },
             _ => fail invalid_field(path),
         }
     }

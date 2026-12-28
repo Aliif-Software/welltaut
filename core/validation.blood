@@ -25,7 +25,7 @@ pub fn Session.cancel_validation(mut s: Session, path: str) {
 
 pub fn Session.begin_validation(mut s: Session, path: str, move candidate: Value) -> Option<ValidationTicket> {
     s.cancel_validation(path)
-    if !s.graph.has_path(path) || !s.is_visible(path) { return .None }
+    if !s.is_visible(path) { return .None }
     if s.validation.next == 9007199254740991 { return .None }
     s.validation.next += 1
     s.validation.pending.insert(path.clone(), s.validation.next)

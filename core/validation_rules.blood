@@ -123,7 +123,7 @@ pub fn Session.validate_field(s: Session, path: str, candidate: Option<Value>) -
             },
         }
         if passed { continue }
-        if check.warning && problem.code.is_empty() { result.warnings.push(move problem) }
+        if check.severity == "warning" && problem.code.is_empty() { result.warnings.push(move problem) }
         else { result.errors.push(move problem) }
     }
     result

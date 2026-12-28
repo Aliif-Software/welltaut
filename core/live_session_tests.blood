@@ -61,3 +61,30 @@ test "history evicts the oldest transaction and clears redo only on an effective
     let _ = edit_session(mut s, [Edit { path: "x", value: Value.Number { value: 0.0 } }], false)?
     assert s.future.is_empty() && s.past.len() == 1
 }
+
+test "removing a rule freezes its staged result and structural undo restores its edges" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"x\":{\"value\":1},\"y\":{\"rule\":\"x + 1\"}}}}")?
+    let edits = "[{\"path\":\"x\",\"value\":5},{\"type\":\"PATCH_METADATA\",\"path\":\"y\",\"payload\":{},\"unset\":[\"rule\"]}]"
+    let _ = execute_command(mut s, "{\"preview\":$edits}")?
+    assert s.engine.rules.contains("y")
+    let _ = execute_command(mut s, "{\"batch\":$edits}")?
+    assert !s.engine.rules.contains("y")
+    assert as_number(s.engine.read("y")?)? == 6.0
+    let _ = traverse_history(mut s, false)?
+    assert s.engine.graph.consumers("x") == ["y"]
+    assert as_number(s.engine.read("y")?)? == 2.0
+    let _ = traverse_history(mut s, true)?
+    let _ = execute_command(mut s, "{\"batch\":[{\"type\":\"RESET\",\"path\":\"x\"}]}")?
+    assert as_number(s.engine.read("y")?)? == 6.0
+    assert as_number(s.engine.read("x")?)? == 1.0
+}
+
+test "subtree resets respect segment boundaries and skip calculated fields" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"a.x\":{\"value\":1},\"a.y\":{\"rule\":\"a.x + 1\"},\"aa.x\":{\"value\":3}}}}")?
+    let _ = execute_command(mut s, "{\"batch\":[{\"path\":\"a.x\",\"value\":4},{\"path\":\"aa.x\",\"value\":9}]}")?
+    let _ = execute_command(mut s, "{\"batch\":[{\"type\":\"RESET\",\"path\":\"a\",\"payload\":{\"scope\":\"SUBTREE\"}}]}")?
+    assert as_number(s.engine.read("a.y")?)? == 2.0
+    assert as_number(s.engine.read("aa.x")?)? == 9.0
+}

@@ -1,0 +1,84 @@
+namespace welltaut
+
+priv fn check_records(field: Declaration) -> std.json.Value {
+    let checks = std.buf.new<std.json.Value>()
+    for rule in field.checks {
+        let check = std.json.object()
+        check.push("rule", std.json.Value.Str { value: rule.source.clone() })
+        check.push("message", std.json.Value.Str { value: rule.message.clone() })
+        if !rule.severity.is_empty() { check.push("severity", std.json.Value.Str { value: rule.severity.clone() }) }
+        checks.push(check.finish())
+    }
+    std.json.Value.List { items: move checks }
+}
+
+priv fn declaration_record(layout: Layout, field: Declaration) -> std.json.Value fails { SessionIssue } {
+    let obj = std.json.object()
+    if field.initial is .Some(value) {
+        let data = try { encode_result(value)? } catch { EvalIssue { .. } => fail invalid_field("value") }
+        obj.push("value", data)
+    }
+    if field.rule is .Some(source) { obj.push("rule", std.json.Value.Str { value: source.clone() }) }
+    if field.group { obj.push("group", std.json.Value.Bool { value: true }) }
+    if field.numeric { obj.push("numericInput", std.json.Value.Bool { value: true }) }
+    if !(field.precision is NumericMode.Infer) {
+        let tag = if field.precision is NumericMode.Decimal { "DECIMAL" } else { "STANDARD" }
+        obj.push("precision", std.json.Value.Str { value: move tag })
+    }
+    if field.visibility is .Some(visibility) {
+        let settings = std.json.object()
+        settings.push("rule", std.json.Value.Str { value: visibility.source.clone() })
+        settings.push("onHide", std.json.Value.Str { value: visibility.on_hide.clone() })
+        obj.push("visibility", settings.finish())
+    }
+    if field.has_checks { obj.push("validations", check_records(field)) }
+    if field.template is .Some(id) {
+        let fields = layout.templates[id]
+        let schema = std.json.object()
+        for i in 0..fields.len() {
+            schema.push(fields.keys_view()[i], declaration_record(layout, fields.values_view()[i])?)
+        }
+        let collection = std.json.object()
+        collection.push("itemSchema", schema.finish())
+        obj.push("collection", collection.finish())
+    }
+    obj.finish()
+}
+
+priv fn render_schema(live: LiveSession, selection: std.json.Value) -> str fails { SessionIssue } {
+    let fields = Map.new<str, std.json.Value>()
+    let exact = Vec.new<str>()
+    for path in select_paths(live.engine, selection)? {
+        let .Some(field) = live.engine.layout.fields.get_view(path) else { continue }
+        let encoded = declaration_record(live.engine.layout, field)?
+        fields.insert(path.clone(), move encoded)
+        if live.engine.exact.contains(path) { exact.push(path.clone()) }
+    }
+    check_reply("{\"ok\":true,\"schema\":${std.json.encode(fields)},\"exact\":${std.json.encode(exact)}${live_status(live)}}")?
+}
+
+priv fn render_explanation(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(path) = request.as_str() else { fail bad_request("path") }
+    let s = live.engine
+    let field = s.layout.fields.lookup(path) ?? Declaration {}
+    let deps = s.graph.declarations.lookup(path) ?? []
+    let data = "{\"path\":${std.json.encode(path)},\"exists\":${s.layout.fields.contains(path)}"
+    data.push(",\"dependencies\":${std.json.encode(deps)},\"dependents\":${std.json.encode(s.graph.consumers(path))}")
+    data.push(",\"visible\":${s.is_visible(path)},\"validations\":${check_records(field).encode()}")
+    if field.rule is .Some(rule) { data.push(",\"rule\":${std.json.encode(rule)}") }
+    if field.visibility is .Some(rule) { data.push(",\"visibilityRule\":${std.json.encode(rule.source)}") }
+    if s.layout.fields.contains(path) {
+        if s.cells.get_view(path) is .Some(cell) {
+            if cell is Cell.Ready { value } {
+                let encoded = try { encode_result(value)? } catch { EvalIssue { .. } => fail bad_request(path) }
+                data.push(",\"value\":${encoded.encode()}")
+            }
+            if cell is Cell.Failed { issue } {
+                let error = issue_record(s, path, issue, "evaluate")
+                data.push(",\"error\":${error.encode()}")
+            }
+        }
+    }
+    data.push("}")
+    check_reply("{\"ok\":true,\"explanation\":${data}${live_status(live)}}")?
+}

@@ -5,6 +5,7 @@ priv struct StructuralChanges {
     deleted: Vec<str> = []
     order: Vec<str> = []
     presence: Vec<str> = []
+    metadata: Vec<str> = []
     visibility: Map<str, bool> = Map.new()
     visibility_errors: Map<str, std.json.Value> = Map.new()
 }
@@ -35,6 +36,7 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
         if next is Cell.Missing && !(previous is Cell.Missing) { changes.deleted.push(path.clone()) }
     }
     for path in after.layout.fields.keys_view() {
+        if metadata_changed(before.layout, after.layout, path) { changes.metadata.push(path.clone()) }
         let .Some(next) = after.cells.get_view(path) else { continue }
         if next is Cell.Missing { continue }
         if before.cells.get_view(path) is .Some(previous) {
@@ -58,7 +60,7 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
 }
 
 priv fn changed_structure(changes: StructuralChanges) -> bool {
-    !changes.fields.is_empty() || !changes.deleted.is_empty() || !changes.order.is_empty() || !changes.presence.is_empty() ||
+    !changes.metadata.is_empty() || !changes.fields.is_empty() || !changes.deleted.is_empty() || !changes.order.is_empty() || !changes.presence.is_empty() ||
     !changes.visibility.is_empty() || !changes.visibility_errors.is_empty()
 }
 
@@ -80,6 +82,7 @@ priv fn render_changes(next: Session, changes: StructuralChanges, move status: s
 }
 
 priv fn render_updates(next: Session, cells: Map<str, Cell>, paths: [str], changes: StructuralChanges, move status: str) -> str fails { SessionIssue } {
+    if !changes.metadata.is_empty() { status.push(",\"metadataChangedPaths\":${std.json.encode(changes.metadata)}") }
     if !changes.visibility.is_empty() { status.push(",\"visibilityChanges\":${std.json.encode(changes.visibility)}") }
     if !changes.visibility_errors.is_empty() { status.push(",\"visibilityErrorChanges\":${std.json.encode(changes.visibility_errors)}") }
     if !changes.deleted.is_empty() { status.push(",\"deletedPaths\":${std.json.encode(changes.deleted)}") }
@@ -125,8 +128,8 @@ priv fn apply_commands(mut live: LiveSession, v: std.json.Value, preview: bool) 
         }
         let draft = current_draft(live.engine)
         for edit in edits { set_draft_input(mut draft, edit.path, edit.value)? }
-        apply_mutation(mut draft, operation)?
-        for j in i + 1..items.len() { apply_mutation(mut draft, decode_mutation(items.get(j))?)? }
+        apply_mutation(mut draft, operation, live.engine.today)?
+        for j in i + 1..items.len() { apply_mutation(mut draft, decode_mutation(items.get(j))?, live.engine.today)? }
         let candidate = compile_draft(move draft, live.engine.today)?
         return publish_candidate(mut live, move candidate, preview)?
     }

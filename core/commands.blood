@@ -3,6 +3,8 @@ namespace welltaut
 priv enum Mutation {
     Write { edit: Edit }
     Delete { path: str }
+    Reset { path: str, subtree: bool, erase: bool }
+    Patch { path: str, updates: Map<str, std.json.Value>, unset: Vec<str> }
     Append { path: str, overrides: Map<str, Value> }
     Remove { path: str, index: u64 }
     RemoveKey { path: str, key: str }
@@ -47,6 +49,27 @@ priv fn decode_mutation(v: std.json.Value) -> Mutation fails { SessionIssue } {
             Mutation.Write { edit: Edit { path: move path, value: move value } }
         },
         "DELETE" => Mutation.Delete { path: move path },
+        "RESET" => {
+            let subtree = false
+            let erase = false
+            if row.get_view("payload") is .Some(payload) {
+                let options = object_fields(payload)?
+                for i in 0..options.len() {
+                    let name = options.keys_view()[i]
+                    let .Some(text) = options.values_view()[i].as_str() else { fail bad_request(path) }
+                    if name == "scope" && (text == "PATH" || text == "SUBTREE") { subtree = text == "SUBTREE" }
+                    else if name == "mode" && (text == "TO_SCHEMA_DEFAULT" || text == "DELETE") { erase = text == "DELETE" }
+                    else { fail bad_request(path) }
+                }
+            }
+            Mutation.Reset { path: move path, subtree, erase }
+        },
+        "PATCH_METADATA" => {
+            let .Some(payload) = row.get_view("payload") else { fail bad_request(path) }
+            let updates = object_fields(payload)?
+            let unset = if row.get_view("unset") is .Some(names) { json_strings(names, path)? } else { Vec.new<str>() }
+            Mutation.Patch { path: move path, updates: move updates, unset: move unset }
+        },
         "APPEND_ITEM" => {
             let overrides = Map.new<str, Value>()
             if row.get_view("payload") is .Some(payload) {

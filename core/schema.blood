@@ -11,7 +11,7 @@ priv struct VisibilityRule {
 priv struct CheckRule {
     source: str
     message: str
-    warning: bool
+    severity: str
 }
 
 // Each collection points to one immutable item template. Concrete fields
@@ -25,6 +25,8 @@ priv struct Declaration {
     numeric: bool = false
     visibility: Option<VisibilityRule> = .None
     checks: Vec<CheckRule> = []
+    has_checks: bool = false
+    runtime: bool = false
 }
 
 priv struct Layout {

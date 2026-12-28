@@ -13,9 +13,22 @@ trap 'rm -rf -- "$out"' EXIT
     blood build welltaut --target wasm32-unknown --emit cdylib -o "$out/welltaut.wasm"
 )
 packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \
-    --module nodenext --skipLibCheck bindings/typescript/*.mts
+    --module nodenext --skipLibCheck --allowImportingTsExtensions bindings/typescript/*.mts
 dotnet build examples/blood/Invoice.csproj --artifacts-path "$out/dotnet" --disable-build-servers -m:1 -p:NuGetAudit=false -v:q
 node conformance/hosts.mjs "$out/welltaut.wasm" "$out/welltaut.native" "$out/dotnet/bin/Invoice/debug/Invoice.dll"
+
+# Exercise the application ABI through the same client on both targets.
+sh conformance/build-node.sh "$out"
+(
+    cd packages/core
+    export WT_NODE="$out/session.node" WT_APPLICATION="$out/welltaut.wasm"
+    for target in wasm native; do
+        echo "Running public client tests against $target"
+        WT_TARGET="$target" node_modules/.bin/vitest run --configLoader native \
+            --config ../../conformance/client.config.mjs \
+            tests/engine-commands.spec.ts tests/validation-async.spec.ts
+    done
+)
 
 # Private probes need access to package internals. Compile them only in the
 # temporary test package, keeping application binaries free of test exports.

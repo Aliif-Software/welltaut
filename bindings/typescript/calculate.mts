@@ -28,7 +28,8 @@ export type Calculation = {
   | { inputs?: Record<string, Input>; rules: Record<string, string>; precision?: Record<string, Precision> }
 );
 
-interface Fields {
+export interface Fields {
+  diagnostics?: Record<string, Diagnostic>;
   ok: true;
   values: Record<string, Input>;
   errors: Record<string, string>;
@@ -46,6 +47,13 @@ export type Mutation =
   | Edit
   | { type: 'SET_VALUE'; path: string; payload: Input }
   | { type: 'DELETE'; path: string }
+  | { type: 'RESET'; path: string; payload?: { mode?: 'TO_SCHEMA_DEFAULT' | 'DELETE'; scope?: 'PATH' | 'SUBTREE' } }
+  | {
+      type: 'PATCH_METADATA';
+      path: string;
+      payload: Pick<Declaration, 'value' | 'rule' | 'precision' | 'validations' | 'visibility'>;
+      unset?: readonly string[];
+    }
   | { type: 'APPEND_ITEM'; path: string; payload?: Record<string, Input> }
   | { type: 'REMOVE_ITEM'; path: string; index: number }
   | { type: 'REMOVE_ITEM'; path: string; rowKey: string }
@@ -140,7 +148,22 @@ type AsyncResponse<Request> = { ok: true } & (Request extends { type: 'begin' }
       ? { pending: Record<string, number>; resolved: ValidationResult[] }
       : unknown);
 
+export interface Explanation {
+  path: string;
+  exists: boolean;
+  dependencies: string[];
+  dependents: string[];
+  visible: boolean;
+  validations: NonNullable<Declaration['validations']>;
+  value?: Input;
+  error?: Diagnostic;
+  rule?: string;
+  visibilityRule?: string;
+}
+
 export type Command =
+  | { schema: readonly string[] | null }
+  | { explain: string }
   | { asyncValidation: AsyncRequest }
   | SnapshotCommand
   | { compile: Calculation }
@@ -155,28 +178,33 @@ export type Command =
   | { undo: null }
   | { redo: null };
 
-interface Updates extends Fields {
+export interface Updates extends Fields {
   rows?: { numeric: Row[]; presentation: Row[] };
   deletedPaths?: string[];
   orderChangedPaths?: string[];
   presenceChangedPaths?: string[];
   visibilityChanges?: Record<string, boolean>;
   visibilityErrorChanges?: Record<string, Diagnostic | null>;
+  metadataChangedPaths?: string[];
 }
 
-type Reply<C> = C extends { asyncValidation: infer Request }
-  ? AsyncResponse<Request>
-  : C extends { validate: unknown }
-    ? { ok: true; result: ValidationResult }
-    : C extends { validationStatus: unknown }
-      ? { ok: true; status: ValidationStatus }
-      : C extends { visibility: unknown }
-        ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
-        : C extends { export: null }
-          ? { ok: true; state: OrderedSnapshot }
-          : C extends SnapshotCommand
-            ? { ok: true; state: Snapshot }
-            : Updates;
+type Reply<C> = C extends { schema: unknown }
+  ? { ok: true; schema: Schema; exact: string[] }
+  : C extends { explain: string }
+    ? { ok: true; explanation: Explanation }
+    : C extends { asyncValidation: infer Request }
+      ? AsyncResponse<Request>
+      : C extends { validate: unknown }
+        ? { ok: true; result: ValidationResult }
+        : C extends { validationStatus: unknown }
+          ? { ok: true; status: ValidationStatus }
+          : C extends { visibility: unknown }
+            ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
+            : C extends { export: null }
+              ? { ok: true; state: OrderedSnapshot }
+              : C extends SnapshotCommand
+                ? { ok: true; state: Snapshot }
+                : Updates;
 
 export type SessionResult<C extends Command = Command> =
   | Failure
@@ -277,59 +305,22 @@ export function createRuntime(module: WebAssembly.Module): Runtime {
   function createSession(): Session {
     const handle = wasm.wt_session_create_v1();
     if (!handle) throw new Error('Cannot allocate session');
-    let disposed = false;
-    let revision = 0;
-    const observers = new Set<(revision: number | null) => void>();
-    function notify(next: number | null) {
-      for (const observer of [...observers]) {
-        try {
-          observer(next);
-        } catch (error) {
-          console.error('Session observer failed', error);
-        }
-      }
-    }
-    function dispose() {
-      if (disposed) return;
-      disposed = true;
-      notify(null);
-      observers.clear();
-      if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
-    }
-    return {
-      onRevision(listener) {
-        if (disposed) throw new Error('Session is disposed');
-        observers.add(listener);
-        return () => {
-          observers.delete(listener);
-        };
-      },
-      execute<C extends Command>(command: C): SessionResult<C> {
-        if (disposed) throw new Error('Session is disposed');
-        const input = encode(command);
+    return createTransportSession(
+      (input) => {
         const n = scratch(input.length, (ptr) => {
           bytes(ptr, input.length).set(input);
           return wasm.wt_session_submit_v1(handle, ptr, input.length);
         });
-        try {
-          if (n <= 0 || n > maxResponse) throw new RangeError('Invalid session response size');
-          const response = scratch(n, (ptr) => {
-            if (wasm.wt_session_take_v1(handle, ptr, n) !== n) throw new Error('Cannot retrieve session result');
-            return JSON.parse(decoder.decode(bytes(ptr, n))) as SessionResult<C>;
-          });
-          if (response.ok && response.revision !== revision) {
-            revision = response.revision;
-            notify(revision);
-          }
-          return response;
-        } catch (error) {
-          // The command may have committed. Never repeat it to recover a lost reply.
-          dispose();
-          throw error;
-        }
+        if (n <= 0 || n > maxResponse) throw new RangeError('Invalid session response size');
+        return scratch(n, (ptr) => {
+          if (wasm.wt_session_take_v1(handle, ptr, n) !== n) throw new Error('Cannot retrieve session result');
+          return decoder.decode(bytes(ptr, n));
+        });
       },
-      dispose,
-    };
+      () => {
+        if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
+      },
+    );
   }
 
   return { calculate, createSession };
@@ -337,4 +328,53 @@ export function createRuntime(module: WebAssembly.Module): Runtime {
 
 export function createCalculator(module: WebAssembly.Module): Runtime['calculate'] {
   return createRuntime(module).calculate;
+}
+
+/** Adapt a synchronous UTF-8 command transport. An exchange owns its response until it returns. */
+export function createTransportSession(exchange: (input: Uint8Array) => string, release: () => void): Session {
+  let disposed = false;
+  let revision = 0;
+  const observers = new Set<(revision: number | null) => void>();
+  function notify(next: number | null) {
+    for (const observer of [...observers]) {
+      try {
+        observer(next);
+      } catch (error) {
+        console.error('Session observer failed', error);
+      }
+    }
+  }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    notify(null);
+    observers.clear();
+    release();
+  }
+  return {
+    onRevision(listener) {
+      if (disposed) throw new Error('Session is disposed');
+      observers.add(listener);
+      return () => {
+        observers.delete(listener);
+      };
+    },
+    execute<C extends Command>(command: C): SessionResult<C> {
+      if (disposed) throw new Error('Session is disposed');
+      const input = encode(command);
+      try {
+        const response = JSON.parse(exchange(input)) as SessionResult<C>;
+        if (response.ok && response.revision !== revision) {
+          revision = response.revision;
+          notify(revision);
+        }
+        return response;
+      } catch (error) {
+        // The command may have committed. Never repeat it to recover a lost reply.
+        dispose();
+        throw error;
+      }
+    },
+    dispose,
+  };
 }
