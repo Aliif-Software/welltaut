@@ -23,6 +23,8 @@ priv fn trace_fields(trace: EvaluationTrace) -> str {
 priv struct Stage {
     state: Session
     pending_rows: Option<Draft> = .None
+    append_only: bool = true
+    binding_failure: Option<SessionIssue> = .None
     local_reads: Option<bool> = .None
     plan: Option<RecordPlan> = .None
     cursor: u64 = 0
@@ -47,100 +49,6 @@ priv fn open_stage(mut live: LiveSession, trace: bool) -> str fails { SessionIss
     let imported = size > 0 && live.stages[size - 1].imported
     live.stages.push(Stage { state: move candidate, imported })
     staged_ok(live)
-}
-
-// A cross-row reference can close a cycle as soon as a new row appears.
-// Rows that read only siblings or independent root inputs cannot do so.
-priv fn reads_local_values(source: str, fields: Map<str, Declaration>, layout: Layout) -> bool {
-    let expr = try { parse_expression(source)? } catch { ParseIssue { .. } => return false }
-    for name in expr.dependencies() {
-        if layout.positions && name == "$$position" { continue }
-        if name.starts_with("$$") || name.contains("[") { return false }
-        if fields.contains(name) { continue }
-        let .Some(input) = layout.fields.get_view(name) else { return false }
-        if input.rule.is_some() || input.visibility.is_some() || input.template.is_some() || input.group { return false }
-    }
-    true
-}
-
-priv fn can_defer_binding(stage: Stage, path: str) -> bool {
-    let .Some(owner) = stage.state.layout.fields.get_view(path) else { return false }
-    let .Some(id) = owner.template else { return false }
-    let fields = stage.state.layout.templates[id]
-    for field in fields.values_view() {
-        if field.template.is_some() { return false }
-        if field.rule is .Some(source) {
-            if !reads_local_values(source, fields, stage.state.layout) { return false }
-        }
-        if field.visibility is .Some(guard) {
-            if !reads_local_values(guard.source, fields, stage.state.layout) { return false }
-        }
-    }
-    true
-}
-
-// Removing a row that a different row references directly can rebind a
-// name to its root declaration. Check the original graph once per draft.
-priv fn references_local_rows(s: Session) -> bool {
-    if s.layout.positions { return false }
-    for i in 0..s.graph.declarations.len() {
-        let target = s.graph.declarations.keys_view()[i]
-        for dependency in s.graph.declarations.values_view()[i] {
-            if !dependency.contains("[") { continue }
-            let scope = row_scope(dependency)
-            for j in 0..scope.starts.len() {
-                if dependency.byte(scope.starts[j] + 1) == '*' { continue }
-                if !target.starts_with(dependency[..scope.ends[j]]) { return false }
-            }
-        }
-    }
-    true
-}
-
-priv fn can_defer_patch(layout: Layout, path: str) -> bool {
-    if layout.positions && (path == "$$position" || path.ends_with(".position")) { return false }
-    if !patch_is_local(layout, path) { return false }
-    if layout.fields.get_view(path) is .Some(field) {
-        return field.rule.is_none() && field.template.is_none() && !field.group
-    }
-    true
-}
-
-priv fn may_group_mutation(mut stage: Stage, operation: Mutation) -> bool {
-    if operation is Mutation.Append { path, .. } { return can_defer_binding(stage, path) }
-    if operation is Mutation.Patch { path, updates, unset } {
-        if !unset.is_empty() { return false }
-        for key in updates.keys_view() { if key != "value" && key != "precision" { return false } }
-        if stage.pending_rows is .Some(draft) { return can_defer_patch(draft.layout, path) }
-        return can_defer_patch(stage.state.layout, path)
-    }
-    if !(operation is Mutation.Remove { .. }) && !(operation is Mutation.RemoveKey { .. }) { return false }
-    if stage.local_reads is .Some(local) { return local }
-    let local = references_local_rows(stage.state)
-    stage.local_reads = .Some(local)
-    local
-}
-
-// Validate and apply edits immediately, but share a draft until the next
-// graph-dependent operation. Nested batches and staged reads are barriers.
-priv fn stage_structure(mut stage: Stage, operation: Mutation) fails { SessionIssue } {
-    let pending = std.mem.replace(mut stage.pending_rows, .None)
-    let draft = if pending is .Some(existing) { move existing } else { current_draft(stage.state) }
-    if stage.state.trace.enabled { trace_removal(mut stage.state.trace, draft.layout.rows, operation) }
-    try { apply_mutation(mut draft, operation, stage.state)? } catch {
-        error => {
-            stage.pending_rows = .Some(move draft)
-            fail error
-        },
-    }
-    stage.pending_rows = .Some(move draft)
-}
-
-priv fn bind_pending_rows(mut stage: Stage) fails { SessionIssue } {
-    let .Some(draft) = std.mem.replace(mut stage.pending_rows, .None) else { return }
-    stage.local_reads = .None
-    let candidate = compile_replacement(move draft, stage.state, true)?
-    replace_stage(mut stage.state, move candidate)
 }
 
 priv fn clear_evidence(mut s: Session) {
@@ -252,6 +160,7 @@ priv fn exchange_stage(mut live: LiveSession, index: u64) {
 }
 
 priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query: std.json.Value) -> str fails { SessionIssue } {
+    if live.stages[index].binding_failure is .Some(error) { fail error.clone() }
     if live.stages[index].sealed && kind != "read" { fail bad_request(kind) }
     if kind == "apply" {
         let operation = decode_mutation(query)?
@@ -269,6 +178,9 @@ priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query:
         defer exchange_stage(mut live, index)
         stage_mutation(mut live.engine, operation)?
         return staged_ok(live)
+    }
+    if kind == "read" && live.engine.host.definitions.is_empty() {
+        if read_pending_row(mut live, index, query)? is .Some(reply) { return move reply }
     }
     bind_pending_rows(mut live.stages[index])?
     exchange_stage(mut live, index)

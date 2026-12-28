@@ -183,3 +183,23 @@ test "value projections overlay reads, preserve async evidence and refuse public
     assert live.projection.is_none() && live.engine.frames.is_empty()
     assert as_number(live.engine.read("x")?)? == 2.0
 }
+
+test "point reads preserve pending nested drafts and include external subscribers" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"orders\":{\"collection\":{\"itemSchema\":{\"lines\":{\"collection\":{\"itemSchema\":{\"p\":{\"value\":\"0.1\",\"precision\":\"DECIMAL\"}}}},\"subtotal\":{\"rule\":\"SUM(lines[*].p)\"}}}},\"grand\":{\"rule\":\"SUM(orders[*].subtotal)\"}}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":null}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"orders\"}}}")?
+    let child = "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"orders[0].lines\"}}}"
+    let read = "{\"stage\":{\"read\":{\"explain\":\"orders[0].subtotal\"}}}"
+    let _ = execute_command(mut live, child)?
+    let initial = execute_command(mut live, read)?
+    assert initial.contains("\"value\":\"0.1\"") && initial.contains("\"dependents\":[\"grand\"]")
+    let _ = execute_command(mut live, child)?
+    let next = execute_command(mut live, read)?
+    assert next.contains("\"value\":\"0.2\"") && live.stages[0].pending_rows.is_some()
+    assert live.stages[0].state.layout.rows.count == 0
+    let _ = execute_command(mut live, "{\"stage\":{\"seal\":null}}")?
+    assert next == execute_command(mut live, read)?
+    let _ = execute_command(mut live, "{\"stage\":{\"commit\":null}}")?
+    assert execute_command(mut live, "{\"read\":[\"grand\"]}")?.contains("\"grand\":\"0.2\"")
+}

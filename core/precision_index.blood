@@ -56,7 +56,8 @@ priv fn PrecisionIndex.column(mut index: PrecisionIndex, path: str, columns: Map
     let key = wildcard_column(path)
     let .Some(members) = columns.get_view(key) else { return false }
     let found = false
-    for i in 0..members.len() {
+    let bounds = column_range(path, members[..])
+    for i in bounds.first..bounds.end {
         let member = members[i]
         if path == key || matches_wildcard(path, member) {
             index.link(member.clone(), path)

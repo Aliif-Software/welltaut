@@ -8,6 +8,7 @@ priv struct Draft {
     recheck: Set<str> = Set.new()
     deletions: Set<str> = Set.new()
     contents: RowContents = RowContents {}
+    contents_indexed: bool = false
 }
 
 priv fn current_draft(s: Session) -> Draft {

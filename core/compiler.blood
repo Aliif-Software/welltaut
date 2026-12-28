@@ -86,16 +86,14 @@ priv fn bind_columns(mut s: Session, columns: Map<str, Vec<str>>) {
         let column = wildcard_column(key)
         let selected = Vec.new<str>()
         if columns.get_view(column) is .Some(paths) {
-            for path in paths {
-                if key == column || matches_wildcard(key, path) { selected.push(path.clone()) }
-            }
+            selected = if key == column { paths.to_owned() } else { selected_members(key, paths[..]) }
         }
         s.cells.insert(key.clone(), Cell.Column { paths: move selected })
     }
     for i in 0..columns.len() {
-        s.graph.replace_column(columns.keys_view()[i], columns.values_view()[i])
+        bind_sorted_column(mut s.graph, columns.keys_view()[i], columns.values_view()[i])
         if !s.validation.checks.is_empty() {
-            s.validation.watchers.replace_column(columns.keys_view()[i], columns.values_view()[i])
+            bind_sorted_column(mut s.validation.watchers, columns.keys_view()[i], columns.values_view()[i])
         }
     }
 }

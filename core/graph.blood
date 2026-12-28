@@ -172,6 +172,13 @@ priv fn Graph.replace_bucket(mut g: Graph, key: str, paths: [str]) {
     }
 }
 
+// Only the compiler supplies sorted columns. A public graph may receive
+// arbitrary path order, which it preserves for dependency enumeration.
+priv fn bind_sorted_column(mut g: Graph, column: str, paths: [str]) {
+    g.replace_bucket(column, paths)
+    for key in g.partial.targets(column) { g.replace_bucket(key, selected_members(key, paths)) }
+}
+
 pub fn Graph.replace_column(mut g: Graph, column: str, paths: [str]) {
     g.replace_bucket(column, paths)
     for key in g.partial.targets(column) {
@@ -234,6 +241,12 @@ pub fn Graph.dependents(g: Graph, path: str) -> Vec<str> {
         }
     }
     result
+}
+
+priv fn include_external_readers(mut graph: Graph, source: Graph, path: str, prefix: str) {
+    for name in source.dependents(path) {
+        if !name.starts_with(prefix) { graph.expanded.add(path, name) }
+    }
 }
 
 // Wire one newly compiled target without changing live edges of existing subscribers.
