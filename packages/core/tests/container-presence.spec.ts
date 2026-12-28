@@ -9,8 +9,10 @@ import {
   WtValidation,
   ensureDefault,
   renamePath,
+  type EngineStateV1,
   type EngineStateV2,
 } from '../src';
+import { StateVersion } from '../src/core/state-version';
 
 const city = 'address.city';
 const tax = 'computed.tax';
@@ -222,5 +224,39 @@ describe('container membership', () => {
       );
     }
     expect(engine.exportState()).toEqual(state);
+  });
+
+  it('rejects V1 migrations that merge incompatible object, collection, and scalar shapes', () => {
+    const withKeys: EngineStateV1 = {
+      version: StateVersion.Legacy,
+      schemaVersion: '1',
+      values: { 'a.x': 1, 'items[0].price': '2.5' },
+      errors: {},
+      rowKeys: { items: [{ key: 'items#1', index: 0 }] },
+    };
+    const withoutKeys: EngineStateV1 = {
+      version: StateVersion.Legacy,
+      schemaVersion: '1',
+      values: { 'a.x': 1, 'items[0].price': '2.5' },
+      errors: {},
+    };
+    for (const state of [withKeys, withoutKeys]) {
+      expect(() => renamePath(state, 'items', 'a')).toThrowError(
+        expect.objectContaining({ code: ErrorCode.MigrationError }),
+      );
+      expect(() => renamePath(state, 'a', 'items')).toThrowError(
+        expect.objectContaining({ code: ErrorCode.MigrationError }),
+      );
+      expect(() => ensureDefault(state, 'a', 1)).toThrowError(
+        expect.objectContaining({ code: ErrorCode.MigrationError }),
+      );
+      expect(() => ensureDefault(state, 'a.x.y', 1)).toThrowError(
+        expect.objectContaining({ code: ErrorCode.MigrationError }),
+      );
+      expect(() => ensureDefault(state, 'items', 1)).toThrowError(
+        expect.objectContaining({ code: ErrorCode.MigrationError }),
+      );
+    }
+    expect(renamePath(withKeys, 'a.x', 'a.y').values).toEqual({ 'a.y': 1, 'items[0].price': '2.5' });
   });
 });

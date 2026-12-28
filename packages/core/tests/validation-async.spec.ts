@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { CommandType } from '../src/constants';
 import { WtEngine } from '../src/core/engine';
-import { SetValueCommand } from '../src/core/model';
+import { HiddenValueBehavior, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
 import { WtValidation } from '../src/validation/wt-validation';
 
@@ -209,6 +209,30 @@ describe('AsyncValidationService', () => {
       } as SetValueCommand);
 
       expect(asyncService['pendingValidations'].has('Price')).toBe(false);
+    });
+
+    it('skips hidden fields outside a transaction so showing the field later has no stale result', async () => {
+      engine.compile({
+        show: { value: false },
+        name: { value: 'good', visibility: { rule: 'show == true', onHide: HiddenValueBehavior.Preserve } },
+      });
+      validation.setAsyncValidationSource(asyncService);
+      const validator = vi.fn(async ({ path, value }: { path: string; value: unknown }) => ({
+        path,
+        valid: value === 'good',
+        message: 'bad',
+      }));
+      asyncService.registerAsyncValidator('name', validator);
+
+      const hiddenResult = await asyncService.validateAsync('name', 'bad');
+      expect(hiddenResult.valid).toBe(true);
+      expect(validator).not.toHaveBeenCalled();
+      expect(asyncService.getResolvedResults()).toEqual([]);
+
+      engine.dispatch({ type: CommandType.SetValue, path: 'show', payload: true });
+      expect(validation.getValidationResults()).toEqual([]);
+      expect(validation.getValidationStatus(['name']).valid).toBe(true);
+      expect(validation.getValidationStatus({ scopes: [{ kind: 'field', path: 'name' }] }).valid).toBe(true);
     });
   });
 });

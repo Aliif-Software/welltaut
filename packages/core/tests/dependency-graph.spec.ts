@@ -242,6 +242,22 @@ describe('DependencyGraph', () => {
       expect(graph.getExecutionPlan(['Items[0].Price'])).toEqual(['Items[0].Price', 'DiscountTotal']);
     });
 
+    it('clears concrete row prefixes and respects path boundaries in clearDynamicEdgesForPrefix', () => {
+      graph.register('ItemsTotal', ['items[*].price']);
+      graph.register('ExtraTotal', ['itemsExtra[*].price']);
+      graph.replaceWildcardEdges('items[*].price', ['items[0].price', 'items[1].price']);
+      graph.replaceWildcardEdges('itemsExtra[*].price', ['itemsExtra[0].price']);
+
+      graph.clearDynamicEdgesForPrefix('items[0]');
+      expect(graph.getExecutionPlan(['items[0].price'])).toEqual(['items[0].price']);
+      expect(graph.getExecutionPlan(['items[1].price'])).toEqual(['items[1].price', 'ItemsTotal']);
+      expect(graph.getExecutionPlan(['itemsExtra[0].price'])).toEqual(['itemsExtra[0].price', 'ExtraTotal']);
+
+      graph.clearDynamicEdgesForPrefix('items');
+      expect(graph.getExecutionPlan(['items[1].price'])).toEqual(['items[1].price']);
+      expect(graph.getExecutionPlan(['itemsExtra[0].price'])).toEqual(['itemsExtra[0].price', 'ExtraTotal']);
+    });
+
     it('plans single-branch updates incrementally on large graphs', () => {
       for (let i = 0; i < 5000; i += 1) {
         graph.register(`Out${i}`, [`In${i}`]);
