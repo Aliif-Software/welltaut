@@ -280,6 +280,7 @@ export class Engine {
   #revision = 0;
   #schemaRevision = 0;
   #version?: string;
+  #positionBindings = false;
   #disposed = false;
   #duringCommit = false;
   #publicationDepth = 0;
@@ -487,6 +488,7 @@ export class Engine {
     this.#schemaRevision++;
     this.#functions.dateForEvaluation = usesCalendar(compile.schema) ? () => this.today() : undefined;
     this.#version = options.schemaVersion;
+    this.#positionBindings = options.positionBindings === true;
     this.#precision = compile.options.defaultPrecision;
     install?.();
     this.#emit(() => {
@@ -941,8 +943,9 @@ export class Engine {
           this.#trackDate(isolated);
           if ('type' in isolated && isolated.type === 'MOVE_ITEM' && this.#lifecycle.recordMoves) {
             const { path, rowKey, toPosition } = isolated;
-            const from = this.getPresentationRows(path).findIndex((row) => row.key === rowKey);
-            if (from !== toPosition) frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
+            const { position: from } = request(this.readSession, { row: { path, rowKey } });
+            if (from !== undefined && from !== toPosition)
+              frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
           }
           if (alreadyApplied) alreadyApplied = false;
           else request(this.session, { stage: { apply: encodeAction(isolated) } });
@@ -1022,21 +1025,30 @@ export class Engine {
       for (const command of commands) this.#apply(this.#frame, command);
       return emptyChange();
     }
-    if (
-      this.#plugins.derives ||
-      this.#trace ||
-      (this.#lifecycle.recordMoves && commands.some((cmd) => plainRecord(cmd) && cmd.type === 'MOVE_ITEM'))
-    )
+    const captureMoves =
+      this.#lifecycle.recordMoves && commands.some((cmd) => plainRecord(cmd) && cmd.type === 'MOVE_ITEM');
+    const singleMove = captureMoves && commands.length === 1 && !this.#positionBindings;
+    if (this.#plugins.derives || this.#trace || (captureMoves && !singleMove))
       return this.batch((send) => {
         for (const command of commands) send(command);
       });
     const batch = commands.map(encodeAction);
     for (const command of commands) this.#trackDate(command);
+    const move = batch[0];
+    let history: Frame | undefined;
+    if (singleMove && 'type' in move && move.type === 'MOVE_ITEM') {
+      const { path, rowKey, toPosition: to } = move;
+      const { position: from } = request(this.session, { row: { path, rowKey } });
+      if (from !== undefined && from !== to) {
+        history = new Frame();
+        history.moveDelta = { moves: [{ collectionPath: path, rowKey, from, to }], before: new Map() };
+      }
+    }
     return this.#publish(
       request(this.session, { batch }),
       false,
       commands.every((cmd) => cmd.silent),
-      undefined,
+      history,
       false,
       commands,
     );

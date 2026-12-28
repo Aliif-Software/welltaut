@@ -296,7 +296,10 @@ type Queries = {
   >;
   read: Method<Selection, Fields>;
   schema: Method<Selection, { ok: true; schema: Schema; exact: string[] }>;
-  row: Method<{ path: string } & ({ index: number } | { rowKey: string }), { ok: true; row: Row | null }>;
+  row: Method<
+    { path: string } & ({ index: number } | { rowKey: string }),
+    { ok: true; row: Row | null; position?: number }
+  >;
   rows: Method<string, Fields & { rows: { numeric: Row[]; presentation: Row[] } }>;
   lookup: Method<string, { ok: true; field: FieldLookup | null }>;
   precision: Method<readonly string[], { ok: true; exact: string[] }>;

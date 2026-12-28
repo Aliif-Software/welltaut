@@ -56,7 +56,7 @@ priv fn check_plan_limits(plan: RecordPlan, rows: Rows) fails { SessionIssue } {
     for i in 0..rows.roots.len() {
         let path = rows.roots.keys_view()[i]
         if !plan.regions.contains(path) && !in_replacement(plan, path) {
-            total += rows.roots.values_view()[i].order.len()
+            total += rows.roots.values_view()[i].keys.len()
         }
     }
     let sequence = rows.sequence
@@ -80,10 +80,11 @@ priv fn plan_collection(
     planner.plan.regions.insert(at.path.clone(), Region { location: at.clone(), count })
     if !fresh {
         if s.layout.rows.roots.get_view(at.path) is .Some(existing) {
-            let i = existing.order.len()
+            let order = ordered_slots(existing.order)
+            let i = order.len()
             while i > 0 {
                 i -= 1
-                planner.plan.retirements.push(RecordStep.Retire { path: at.path.clone(), index: existing.order[i] })
+                planner.plan.retirements.push(RecordStep.Retire { path: at.path.clone(), index: order[i] })
             }
         }
     }

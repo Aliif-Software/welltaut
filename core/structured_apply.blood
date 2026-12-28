@@ -22,7 +22,7 @@ priv fn retire_regions(mut draft: Draft, plan: RecordPlan) {
         if plan.regions.contains(path) { let _ = ensure_collection(mut rows, path) }
         else {
             let group = draft.layout.rows.roots.values_view()[i]
-            rows.count += group.order.len()
+            rows.count += group.keys.len()
             add_member(mut rows.descendants, path)
             rows.roots.insert(path.clone(), group.clone())
         }
@@ -90,9 +90,10 @@ priv fn verify_record_plan(s: Session, plan: RecordPlan) fails { SessionIssue } 
     for i in 0..plan.regions.len() {
         let path = plan.regions.keys_view()[i]
         let .Some(rows) = s.layout.rows.roots.get_view(path) else { fail record_conflict(path) }
-        if rows.order.len() != plan.regions.values_view()[i].count { fail record_conflict(path) }
-        for slot in 0..rows.order.len() {
-            if rows.order[slot] != slot { fail record_conflict(path) }
+        if rows.keys.len() != plan.regions.values_view()[i].count { fail record_conflict(path) }
+        let order = ordered_slots(rows.order)
+        for slot in 0..order.len() {
+            if order[slot] != slot { fail record_conflict(path) }
         }
     }
     for step in plan.steps {

@@ -63,10 +63,11 @@ priv fn push_children(s: Session, path: str, mut stack: Vec<str>) {
         push_reversed(mut stack, rows[..])
     }
     if s.layout.rows.roots.get_view(path) is .Some(rows) {
-        let i = rows.order.len()
+        let slots = ordered_slots(rows.order)
+        let i = slots.len()
         while i > 0 {
             i -= 1
-            stack.push("${path}[${rows.order[i]}]")
+            stack.push("${path}[${slots[i]}]")
         }
     }
     if s.shape.children.get_view(path) is .Some(names) {

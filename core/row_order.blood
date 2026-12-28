@@ -1,0 +1,178 @@
+namespace welltaut
+
+// An implicit AVL tree. A node id is its stable numeric slot plus one,
+// leaving zero for an empty branch even in a collection containing slot 0.
+// The map is sized by occupied slots, never by the largest imported index.
+@derive(Copy)
+priv struct OrderNode {
+    parent: u64 = 0
+    left: u64 = 0
+    right: u64 = 0
+    size: u64 = 0
+    height: u64 = 0
+    maximum: u64 = 0
+}
+
+priv struct RowOrder {
+    root: u64 = 0
+    nodes: Map<u64, OrderNode> = Map.new()
+}
+
+priv fn branch(order: RowOrder, id: u64) -> OrderNode {
+    order.nodes.lookup(id) ?? OrderNode {}
+}
+
+priv fn link_parent(mut order: RowOrder, id: u64, parent: u64) {
+    if id == 0 { return }
+    let node = branch(order, id)
+    if node.parent == parent { return }
+    node.parent = parent
+    order.nodes.insert(id, node)
+}
+
+priv fn join_order(mut order: RowOrder, id: u64, left: u64, right: u64) -> u64 {
+    let a = branch(order, left)
+    let b = branch(order, right)
+    let node = branch(order, id)
+    node.left = left
+    node.right = right
+    node.size = 1 + a.size + b.size
+    node.height = 1 + (if a.height > b.height { a.height } else { b.height })
+    node.maximum = if a.maximum > b.maximum { a.maximum } else { b.maximum }
+    if id > node.maximum { node.maximum = id }
+    order.nodes.insert(id, node)
+    link_parent(mut order, left, id)
+    link_parent(mut order, right, id)
+    id
+}
+
+// Rebuild just the path from the changed rank to the root. Single and
+// double rotations keep both subtree sizes and upward rank links current.
+priv fn balance_order(mut order: RowOrder, id: u64, left: u64, right: u64) -> u64 {
+    let a = branch(order, left)
+    let b = branch(order, right)
+    if a.height > b.height + 1 {
+        let middle = branch(order, a.right)
+        if middle.height > branch(order, a.left).height {
+            let low = join_order(mut order, left, a.left, middle.left)
+            let high = join_order(mut order, id, middle.right, right)
+            return join_order(mut order, a.right, low, high)
+        }
+        let high = join_order(mut order, id, a.right, right)
+        return join_order(mut order, left, a.left, high)
+    }
+    if b.height > a.height + 1 {
+        let middle = branch(order, b.left)
+        if middle.height > branch(order, b.right).height {
+            let low = join_order(mut order, id, left, middle.left)
+            let high = join_order(mut order, right, middle.right, b.right)
+            return join_order(mut order, b.left, low, high)
+        }
+        let low = join_order(mut order, id, left, b.left)
+        return join_order(mut order, right, low, b.right)
+    }
+    join_order(mut order, id, left, right)
+}
+
+priv fn insert_rank(mut order: RowOrder, root: u64, id: u64, rank: u64) -> u64 {
+    if root == 0 { return join_order(mut order, id, 0, 0) }
+    let node = branch(order, root)
+    let before = branch(order, node.left).size
+    if rank <= before {
+        let left = insert_rank(mut order, node.left, id, rank)
+        return balance_order(mut order, root, left, node.right)
+    }
+    let right = insert_rank(mut order, node.right, id, rank - before - 1)
+    balance_order(mut order, root, node.left, right)
+}
+
+priv fn detach_rank(mut order: RowOrder, root: u64, rank: u64) -> u64 {
+    let node = branch(order, root)
+    let before = branch(order, node.left).size
+    if rank < before {
+        let left = detach_rank(mut order, node.left, rank)
+        return balance_order(mut order, root, left, node.right)
+    }
+    if rank > before {
+        let right = detach_rank(mut order, node.right, rank - before - 1)
+        return balance_order(mut order, root, node.left, right)
+    }
+    if node.left == 0 { return node.right }
+    if node.right == 0 { return node.left }
+    let successor = node.right
+    while branch(order, successor).left != 0 { successor = branch(order, successor).left }
+    let right = detach_rank(mut order, node.right, 0)
+    balance_order(mut order, successor, node.left, right)
+}
+
+priv fn insert_slot(mut order: RowOrder, slot: u64, rank: u64) {
+    let root = order.root
+    order.root = insert_rank(mut order, root, slot + 1, rank)
+    link_parent(mut order, order.root, 0)
+}
+
+priv fn remove_slot(mut order: RowOrder, slot: u64, rank: u64) {
+    let root = order.root
+    order.root = detach_rank(mut order, root, rank)
+    link_parent(mut order, order.root, 0)
+    let _ = order.nodes.remove(slot + 1)
+}
+
+priv fn order_rank(order: RowOrder, slot: u64) -> Option<u64> {
+    let id = slot + 1
+    let .Some(start) = order.nodes.lookup(id) else { return .None }
+    let rank = branch(order, start.left).size
+    let parent = start.parent
+    while parent != 0 {
+        let node = branch(order, parent)
+        if node.right == id { rank += 1 + branch(order, node.left).size }
+        id = parent
+        parent = node.parent
+    }
+    .Some(rank)
+}
+
+// Return a node id, including zero for either end of the sequence.
+priv fn at_rank(order: RowOrder, rank: u64) -> u64 {
+    let id = order.root
+    let offset = rank
+    while id != 0 {
+        let node = branch(order, id)
+        let before = branch(order, node.left).size
+        if offset == before { return id }
+        if offset < before { id = node.left }
+        else {
+            offset -= before + 1
+            id = node.right
+        }
+    }
+    0
+}
+
+priv fn collect_slots(order: RowOrder, root: u64, mut slots: Vec<u64>) {
+    if root == 0 { return }
+    let node = branch(order, root)
+    collect_slots(order, node.left, mut slots)
+    slots.push(root - 1)
+    collect_slots(order, node.right, mut slots)
+}
+
+priv fn ordered_slots(order: RowOrder) -> Vec<u64> {
+    let slots = Vec.with_capacity<u64>(order.nodes.len())
+    collect_slots(order, order.root, mut slots)
+    slots
+}
+
+priv fn build_order(mut order: RowOrder, slots: [u64]) -> u64 {
+    if slots.is_empty() { return 0 }
+    let mid = slots.len() / 2
+    let left = build_order(mut order, slots[..mid])
+    let right = build_order(mut order, slots[mid+1..])
+    join_order(mut order, slots[mid] + 1, left, right)
+}
+
+priv fn new_order(slots: [u64]) -> RowOrder {
+    let order = RowOrder {}
+    order.root = build_order(mut order, slots)
+    order
+}

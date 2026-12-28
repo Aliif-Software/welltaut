@@ -33,10 +33,11 @@ priv fn project_record(s: Session, at: Location, options: Projection, mut budget
         if container {
             enter_document(mut budget, next, .Some(name.clone()))?
             if s.layout.rows.roots.get_view(path) is .Some(rows) {
-                check_capacity(budget, next, rows.order.len())?
+                check_capacity(budget, next, rows.keys.len())?
+                let slots = ordered_slots(rows.order)
                 let items = std.buf.new<std.json.Value>()
-                for i in 0..rows.order.len() {
-                    let row = element_at(next, i, .Some(rows.order[i]))
+                for i in 0..slots.len() {
+                    let row = element_at(next, i, .Some(slots[i]))
                     enter_document(mut budget, row, .None)?
                     items.push(project_record(s, row, options, mut budget)?)
                 }

@@ -30,13 +30,15 @@ priv fn same_members(before: Rows, after: Rows, path: str) -> bool {
 priv fn same_order(before: Rows, after: Rows, path: str) -> bool {
     let .Some(a) = before.roots.get_view(path) else {
         let .Some(b) = after.roots.get_view(path) else { return true }
-        return b.order.is_empty()
+        return b.keys.is_empty()
     }
-    let .Some(b) = after.roots.get_view(path) else { return a.order.is_empty() }
-    if a.order.len() != b.order.len() { return false }
-    for i in 0..a.order.len() {
-        let slot = a.order[i]
-        if slot != b.order[i] || a.keys.lookup(slot) != b.keys.lookup(slot) { return false }
+    let .Some(b) = after.roots.get_view(path) else { return a.keys.is_empty() }
+    if a.keys.len() != b.keys.len() { return false }
+    let previous = ordered_slots(a.order)
+    let next = ordered_slots(b.order)
+    for i in 0..previous.len() {
+        let slot = previous[i]
+        if slot != next[i] || a.keys.lookup(slot) != b.keys.lookup(slot) { return false }
     }
     true
 }
@@ -185,7 +187,13 @@ priv fn lookup_row(rows: Rows, v: std.json.Value) -> Option<Row> fails { Session
 priv fn render_row(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
     let row = lookup_row(live.engine.layout.rows, v)?
     let data = if row is .Some(value) { std.json.encode(value) } else { "null" }
-    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"row\":${data}${live_status(live)}}")?
+    let status = live_status(live)
+    if row is .Some(value) {
+        if row_position(live.engine.layout.rows, scope_text(v, "path")?, value.index) is .Some(position) {
+            status.push(",\"position\":${position}")
+        }
+    }
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"row\":${data}${status}}")?
 }
 
 priv fn render_rows(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
@@ -217,6 +225,9 @@ priv fn publish_candidate(mut live: LiveSession, move candidate: Session, previe
 
 priv fn apply_commands(mut live: LiveSession, v: std.json.Value, mode: EditMode) -> str fails { SessionIssue } {
     let .List { items } = v else { fail bad_request("batch") }
+    if !(mode is EditMode.Project) && !live.engine.layout.positions && only_moves(v) {
+        return move_commands(mut live, v, mode is EditMode.Preview)?
+    }
     let edits = Vec.new<Edit>()
     for i in 0..items.len() {
         let operation = decode_mutation(items.get(i))?
@@ -225,6 +236,9 @@ priv fn apply_commands(mut live: LiveSession, v: std.json.Value, mode: EditMode)
             continue
         }
         if mode is EditMode.Project { fail bad_request("project") }
+        if items.len() == 1 && mode is EditMode.Commit {
+            if change_membership(mut live, operation)? is .Some(reply) { return move reply }
+        }
         let draft = current_draft(live.engine)
         for edit in edits { set_draft_input(mut draft, edit.path, edit.value)? }
         apply_mutation(mut draft, operation, live.engine)?

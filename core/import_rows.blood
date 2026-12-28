@@ -140,15 +140,14 @@ priv fn install_order(mut rows: Rows, path: str, order: [str]) fails { SessionIs
     let set = rows.roots.values_view()[i]
     if order.len() != set.keys.len() { fail bad_request(path) }
     let slots = Vec.with_capacity<u64>(order.len())
-    let positions = Map.new<u64, u64>()
+    let seen = Set.new<u64>()
     for key in order {
         let .Some(slot) = set.slots.lookup(key) else { fail bad_request(path) }
-        positions.insert(slot, slots.len())
+        if !seen.insert(slot) { fail bad_request(path) }
         slots.push(slot)
     }
     rows.roots.with_value_mut(i) { mut group =>
-        group.order = std.mem.replace(mut slots, [])
-        group.positions = std.mem.replace(mut positions, Map.new())
+        group.order = new_order(slots)
     }
 }
 

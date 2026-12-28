@@ -48,3 +48,99 @@ test "row limit failure does not allocate another identity" {
     allocate_row(mut rows, "items", 0)?
     assert slot_for_key(rows, "items", "items#2") == .Some(0)
 }
+
+priv fn check_order(order: RowOrder, root: u64, parent: u64) -> u64 {
+    if root == 0 { return 0 }
+    let node = branch(order, root)
+    assert node.parent == parent
+    let left = check_order(order, node.left, root)
+    let right = check_order(order, node.right, root)
+    assert left <= right + 1 && right <= left + 1
+    assert node.height == 1 + (if left > right { left } else { right })
+    let a = branch(order, node.left)
+    let b = branch(order, node.right)
+    assert node.size == 1 + a.size + b.size
+    let top = if a.maximum > b.maximum { a.maximum } else { b.maximum }
+    assert node.maximum == (if root > top { root } else { top })
+    node.height
+}
+
+test "sparse rank tree stays balanced under repeated moves and front removals" {
+    let n: u64 = 4096
+    let order = RowOrder {}
+    for i in 0..n { insert_slot(mut order, i * 101, i) }
+    assert check_order(order, order.root, 0) <= 24
+    for i in 0..n {
+        let slot = i * 101
+        assert order_rank(order, slot) == .Some(0)
+        remove_slot(mut order, slot, 0)
+        insert_slot(mut order, slot, n - 1)
+        assert order_rank(order, slot) == .Some(n - 1)
+    }
+    assert check_order(order, order.root, 0) <= 24
+    let slots = ordered_slots(order)
+    assert slots.len() == n
+    let rebuilt = new_order(slots)
+    assert check_order(rebuilt, rebuilt.root, 0) <= 13
+    for i in 0..n {
+        assert slots[i] == i * 101
+        assert order_rank(rebuilt, slots[i]) == .Some(i)
+        remove_slot(mut order, slots[i], 0)
+    }
+    assert order.root == 0 && order.nodes.is_empty()
+}
+
+test "mixed rank edits preserve every slot and all navigation links" {
+    let order = RowOrder {}
+    for i in 0..127 { insert_slot(mut order, i, (i*17) % (i+1)) }
+    for i in 0..600 {
+        let slot = (i * 71) % 127
+        let target = (i * 47 + 9) % 127
+        let .Some(rank) = order_rank(order, slot) else { assert false; return }
+        remove_slot(mut order, slot, rank)
+        insert_slot(mut order, slot, target)
+        let slots = ordered_slots(order)
+        assert slots[target] == slot && slots.len() == 127
+        assert check_order(order, order.root, 0) <= 14
+        for j in 0..slots.len() { assert order_rank(order, slots[j]) == .Some(j) }
+    }
+}
+
+test "move journals detect inverse edits, roll back faults and traverse compact history" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"rows\":{\"collection\":{\"itemSchema\":{}}}}}}")?
+    let append = "{\"type\":\"APPEND_ITEM\",\"path\":\"rows\"}"
+    let _ = execute_command(mut live, "{\"batch\":[${append},${append},${append}]}")?
+    let front = "{\"type\":\"MOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"rows#1\",\"toPosition\":0}"
+    let end = "{\"type\":\"MOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"rows#1\",\"toPosition\":2}"
+    let bad = "{\"type\":\"MOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"rows#4\",\"toPosition\":0}"
+    assert issue_code(mut live, "{\"batch\":[${end},${bad}]}") == "WT_INVALID_COMMAND"
+    assert live.revision == 2 && row_position(live.engine.layout.rows, "rows", 0) == .Some(0)
+    assert execute_command(mut live, "{\"preview\":[${end}]}")?.contains("orderChangedPaths")
+    assert row_position(live.engine.layout.rows, "rows", 0) == .Some(0)
+    assert execute_command(mut live, "{\"batch\":[${end}]}")?.contains("orderChangedPaths")
+    assert live.revision == 3 && live.past[1] is HistoryEntry.Moves { .. }
+    assert row_position(live.engine.layout.rows, "rows", 0) == .Some(2)
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    assert !execute_command(mut live, "{\"batch\":[${end},${front}]}")?.contains("orderChangedPaths")
+    assert live.revision == 4 && live.future.len() == 1
+    let _ = execute_command(mut live, "{\"redo\":null}")?
+    assert row_position(live.engine.layout.rows, "rows", 0) == .Some(2)
+}
+
+test "identity-only removals restore the previous rank without rewinding the key sequence" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"rows\":{\"collection\":{\"itemSchema\":{}}}}}}")?
+    let append = "{\"batch\":[{\"type\":\"APPEND_ITEM\",\"path\":\"rows\"}]}"
+    let _ = execute_command(mut live, append)?
+    let _ = execute_command(mut live, append)?
+    assert live.past[1] is HistoryEntry.Membership { .. }
+    let _ = execute_command(mut live, "{\"batch\":[{\"type\":\"REMOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"rows#1\"}]}")?
+    assert live.past[2] is HistoryEntry.Membership { .. }
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    assert row_position(live.engine.layout.rows, "rows", 0) == .Some(0)
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    let _ = execute_command(mut live, append)?
+    assert slot_for_key(live.engine.layout.rows, "rows", "rows#3") == .Some(1)
+    assert live.future.is_empty()
+}

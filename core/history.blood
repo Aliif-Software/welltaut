@@ -4,6 +4,8 @@ namespace welltaut
 // and current inputs at the opposite end of the transition.
 priv enum HistoryEntry {
     Values { change: Delta }
+    Membership { entry: RowMembership }
+    Moves { steps: Vec<OrderStep>, paths: Vec<str> }
     Structure { restore: Draft }
 }
 
@@ -39,6 +41,18 @@ priv fn install_delta(mut engine: Session, change: Delta, forward: bool) {
 // Validate the replacement and its response before consuming a history entry.
 priv fn replay(mut engine: Session, mut source: Vec<HistoryEntry>, mut destination: Vec<HistoryEntry>, redo: bool, move status: str) -> str fails { SessionIssue } {
     let entry = source[source.len() - 1]
+    if entry is HistoryEntry.Membership { entry: row } {
+        let reply = render_membership(engine, row.path, move status)?
+        apply_membership(mut engine.layout.rows, row, redo)?
+        if source.try_pop() is .Some(previous) { destination.push(move previous) }
+        return reply
+    }
+    if entry is HistoryEntry.Moves { steps, paths } {
+        let reply = render_changes(engine, StructuralChanges { order: paths.clone() }, move status)?
+        replay_moves(mut engine.layout.rows, steps, redo)
+        if source.try_pop() is .Some(previous) { destination.push(move previous) }
+        return reply
+    }
     if entry is HistoryEntry.Structure { restore } {
         let draft = restore.clone()
         if draft.layout.rows.sequence < engine.layout.rows.sequence {
