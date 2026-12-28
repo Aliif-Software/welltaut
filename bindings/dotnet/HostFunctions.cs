@@ -19,7 +19,7 @@ public sealed class FunctionAnswer
 
     internal object Result { get; }
 
-    public static FunctionAnswer Value<T>(T value) => new(new { value = JsonSerializer.SerializeToElement(value) });
+    public static FunctionAnswer Value<T>(T value) => new(new { value = JsonSerializer.SerializeToElement(value, Calculator.ProtocolJson) });
 
     public static FunctionAnswer Failure(string code, string message) => new(new { error = new { code, message } });
 }
@@ -31,7 +31,7 @@ public sealed partial class Session
     {
         ArgumentNullException.ThrowIfNull(callbacks);
         if (callbacks.Count == 0) return Execute(request);
-        var command = JsonSerializer.Deserialize<JsonElement>(request);
+        var command = JsonSerializer.Deserialize<JsonElement>(request, Calculator.ProtocolJson);
         var registry = new Dictionary<string, HostFunction>(callbacks, StringComparer.Ordinal);
         var functions = registry.ToDictionary(entry => entry.Key, entry => entry.Value.Arity);
         var answers = new Dictionary<string, List<object>>(StringComparer.Ordinal);
@@ -42,7 +42,7 @@ public sealed partial class Session
 
         while (true)
         {
-            var result = Execute(JsonSerializer.SerializeToUtf8Bytes(new { withFunctions = data }));
+            var result = Execute(JsonSerializer.SerializeToUtf8Bytes(new { withFunctions = data }, Calculator.ProtocolJson));
             if (!result.TryGetProperty("calls", out var calls)) return result;
             if (calls.GetArrayLength() == 0) throw new InvalidDataException("Empty extension request.");
             data["revision"] = result.GetProperty("revision").GetUInt64();

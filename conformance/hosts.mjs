@@ -37,6 +37,7 @@ const invoice = JSON.parse(await readFile(new URL('../examples/blood/invoice.jso
 const requests = [
   invoice,
   ...schemas,
+  { inputs: { deep: Array.from({ length: 64 }).reduce((value) => [value], 1) }, rules: { count: 'COUNT(deep)' } },
   {
     today: '2024-02-29',
     inputs: {},

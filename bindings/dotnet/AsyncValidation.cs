@@ -16,7 +16,7 @@ public sealed partial class Session
 
     private JsonElement AsyncCommand(object asyncValidation)
     {
-        var result = Execute(JsonSerializer.SerializeToUtf8Bytes(new { asyncValidation }));
+        var result = Execute(JsonSerializer.SerializeToUtf8Bytes(new { asyncValidation }, Calculator.ProtocolJson));
         if (!result.GetProperty("ok").GetBoolean())
             throw new InvalidOperationException(result.GetProperty("code").GetString());
         return result;

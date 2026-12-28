@@ -1,0 +1,6 @@
+{
+  "batch": [
+    { "type": "APPEND_ITEM", "path": "items", "payload": { "quantity": 2, "price": "19.99" } },
+    { "type": "APPEND_ITEM", "path": "items", "payload": { "quantity": 3, "price": "1.25" } }
+  ]
+}

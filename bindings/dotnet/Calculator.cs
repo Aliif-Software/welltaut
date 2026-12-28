@@ -5,6 +5,9 @@ namespace WellTaut.Blood;
 
 public sealed unsafe partial class Calculator : IDisposable
 {
+    // Array inputs can occupy 64 levels before the response envelope.
+    internal static readonly JsonSerializerOptions ProtocolJson = new() { MaxDepth = 256 };
+
     private readonly nint library;
     private readonly delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, int> calculate;
     private readonly delegate* unmanaged[Cdecl]<int> lastTrap;
@@ -55,7 +58,7 @@ public sealed unsafe partial class Calculator : IDisposable
                     continue;
                 }
                 if (length <= 0 || length > capacity) throw new InvalidDataException("Invalid response length.");
-                return JsonSerializer.Deserialize<JsonElement>(output.AsSpan(0, length));
+                return JsonSerializer.Deserialize<JsonElement>(output.AsSpan(0, length), ProtocolJson);
             }
             throw new InvalidDataException("Response size changed during retry.");
         }

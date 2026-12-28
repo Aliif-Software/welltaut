@@ -9,7 +9,6 @@ public sealed unsafe partial class Calculator
     private readonly delegate* unmanaged[Cdecl]<ulong, byte*, nuint, int> take;
     private readonly delegate* unmanaged[Cdecl]<ulong, int> release;
     private readonly HashSet<ulong> sessions = [];
-    private static readonly JsonSerializerOptions SessionJson = new() { MaxDepth = 256 };
 
     public Session CreateSession()
     {
@@ -42,7 +41,7 @@ public sealed unsafe partial class Calculator
                 fixed (byte* target = output)
                     written = take(handle, target, (nuint)size);
                 if (lastTrap() != 0 || written != size) throw new InvalidDataException("Cannot retrieve session result.");
-                return JsonSerializer.Deserialize<JsonElement>(output, SessionJson);
+                return JsonSerializer.Deserialize<JsonElement>(output, ProtocolJson);
             }
             catch
             {
