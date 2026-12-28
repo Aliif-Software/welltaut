@@ -161,7 +161,7 @@ export class AsyncValidationService {
         }, discard);
       });
     }
-    const cleared = this.getResolvedResults().some((result) => result.path === path);
+    const cleared = this.#resolved.has(path);
     const { ticket } = send(this.#session, { type: 'begin', path, value: input });
     this.#advance(path);
     const previous = this.pendingValidations.get(path);
@@ -254,7 +254,7 @@ export class AsyncValidationService {
     this.#assertWritable();
     const engine = this.#owner?.engine;
     if (engine?.isInTransaction()) return engine.stageEffect(() => this.cancelPendingValidation(path));
-    const resolved = this.getResolvedResults().some((result) => result.path === path);
+    const resolved = this.#resolved.has(path);
     if (!resolved && !this.pendingValidations.has(path)) return;
     this.#cancel(path);
     this.#notify(path, resolved);

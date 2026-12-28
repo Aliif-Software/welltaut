@@ -41,7 +41,6 @@ export class WtValidation extends LiveValidation {
       for (const path of [...Object.keys(changes.changes), ...Object.keys(changes.errors), ...changes.deletedPaths])
         shadowed.add(path);
       const { board } = this.engine[structuredContext]();
-      const drafts = this.getDrafts();
       const seen = new Map<string, Outcomes | null>();
       const session = this.engine.readSession;
       const read = (query: ValidationQuery = {}) => {
@@ -55,7 +54,7 @@ export class WtValidation extends LiveValidation {
         const { schema } = request(session, { schema: paths });
         for (const path of paths) {
           if (!Object.hasOwn(schema, path)) continue;
-          const draft = drafts.get(path);
+          const draft = this.draftAt(path);
           if (draft && !shadowed.has(path) && path.includes('[')) {
             const previous = request(this.session, { lookup: path }).field?.ancestors;
             const current = request(session, { lookup: path }).field?.ancestors;

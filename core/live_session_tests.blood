@@ -52,13 +52,13 @@ test "history evicts the oldest transaction and clears redo only on an effective
     let s = new_live_session()
     let _ = execute_command(mut s, "{\"compile\":{\"inputs\":{\"x\":0},\"rules\":{}}}")?
     for i in 1..54 {
-        let _ = edit_session(mut s, [Edit { path: "x", value: Value.Number { value: i.to_f64() } }], false)?
+        let _ = edit_session(mut s, [Edit { path: "x", value: Value.Number { value: i.to_f64() } }], EditMode.Commit)?
     }
     assert s.past.len() == 50
     for _i in 0..51 { let _ = traverse_history(mut s, false)? }
     assert as_number(s.engine.read("x")?)? == 3.0
     assert s.past.is_empty() && s.future.len() == 50
-    let _ = edit_session(mut s, [Edit { path: "x", value: Value.Number { value: 0.0 } }], false)?
+    let _ = edit_session(mut s, [Edit { path: "x", value: Value.Number { value: 0.0 } }], EditMode.Commit)?
     assert s.future.is_empty() && s.past.len() == 1
 }
 

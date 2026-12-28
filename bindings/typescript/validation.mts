@@ -202,6 +202,9 @@ export class WtValidation {
       this.listeners.reset.delete(listener);
     };
   }
+  protected draftAt(path: string) {
+    return this.#drafts.get(path);
+  }
   getDrafts(): ReadonlyMap<string, FieldDraft> {
     return new Map(this.#drafts);
   }
@@ -241,8 +244,11 @@ export class WtValidation {
     const selection = selectedFields(this.engine.readSession, query);
     const context = this.#validators.context(undefined, undefined, selection);
     const extra: ValidationResult[] = [];
-    for (const [path, draft] of this.#drafts) {
+    const paths = selection && selection.size < this.#drafts.size ? selection : this.#drafts.keys();
+    for (const path of paths) {
       if (selection && !selection.has(path)) continue;
+      const draft = this.#drafts.get(path);
+      if (!draft) continue;
       const error = {
         rule: 'draft',
         message: draft.message,

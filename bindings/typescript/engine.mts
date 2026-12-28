@@ -182,6 +182,10 @@ function normalizeFields(schema: Schema): Schema {
   return Object.fromEntries(fields);
 }
 
+function isWrite(command: Action): command is Extract<Action, { value: Input } | { type: 'SET_VALUE' }> {
+  return plainRecord(command) && (!('type' in command) || command.type === 'SET_VALUE');
+}
+
 function assertAction(command: Action) {
   if (!plainRecord(command as unknown)) throw new WtProtocolError('WT_INVALID_COMMAND');
   const invalid = () => {
@@ -1045,17 +1049,35 @@ export class Engine {
     return this.#publish(request(this.session, { preview: commands.map(encodeAction) }), true);
   }
   #assertCanPreview() {
-    if (this.#frame) throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
+    if (this.#projecting || this.#frame) throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
     if (this.#emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
   }
+
+  #preparePreview(frame: Frame, commands: readonly Action[]): Updates {
+    if (!Array.isArray(commands)) throw new WtProtocolError('WT_INVALID_COMMAND');
+    if (!this.#plugins.derives && !this.#trace && commands.every(isWrite)) {
+      const project = commands.map((command) => {
+        assertAction(command);
+        const copy = cloneData(command);
+        frame.commands.push(copy);
+        return copy;
+      });
+      const result = request(this.session, { stage: { project } });
+      this.#frame = frame;
+      return result;
+    }
+    this.#begin(frame);
+    for (const command of commands) this.#apply(frame, command);
+    return request(this.session, { stage: { seal: null } });
+  }
+
   withPreview<T>(commands: readonly Action[], project: (view: PreviewView, change: ChangeSet) => SyncResult<T>): T {
     this.#assertCanPreview();
-    const frame = this.#begin();
+    const frame = this.#createFrame();
     let active = true;
     try {
       this.#projecting = true;
-      for (const command of commands) this.#apply(frame, command);
-      const changes = this.#publish(request(this.session, { stage: { seal: null } }), true);
+      const changes = this.#publish(this.#preparePreview(frame, commands), true);
       const view = this.#view(() => {
         if (!active) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
       }, true);
@@ -1096,8 +1118,10 @@ export class Engine {
     frame.moveDelta = { moves: frame.moves, before };
   }
 
-  #begin() {
-    const frame = new Frame(this.#frame?.rows ?? this.#rows, new RowIndex(() => this.#staged));
+  #createFrame() {
+    return new Frame(this.#frame?.rows ?? this.#rows, new RowIndex(() => this.#staged));
+  }
+  #begin(frame = this.#createFrame()) {
     frame.derived = this.#frame?.derived ?? 0;
     frame.schemaEdits = this.#frame?.schemaEdits ?? 0;
     request(this.session, { stage: { begin: !!this.#trace } });

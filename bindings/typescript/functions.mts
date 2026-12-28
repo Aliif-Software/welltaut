@@ -134,7 +134,8 @@ function describeFunction(definition: Definition) {
 
 function evaluates(command: Command) {
   return (
-    ('stage' in command && ('apply' in command.stage || 'read' in command.stage || 'seal' in command.stage)) ||
+    ('stage' in command &&
+      ('apply' in command.stage || 'project' in command.stage || 'read' in command.stage || 'seal' in command.stage)) ||
     'evaluate' in command ||
     'fieldExpression' in command ||
     'preflight' in command ||

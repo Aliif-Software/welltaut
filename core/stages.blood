@@ -210,25 +210,37 @@ priv fn stage_read(mut live: LiveSession, request: std.json.Value) -> str fails 
     let .Object { keys, values } = request else { fail bad_request("read") }
     if keys.len() != 1 { fail bad_request("read") }
     let kind = keys.get(0)
+    if live.projection is .Some(view) {
+        if kind == "patternStats" { return render_pattern_stats(live, values.get(0), view.patterns)? }
+        // The owner still sees committed values between reads, including
+        // when a callback throws, inspects live state or asks for a retry.
+        install_delta(mut live.engine, view.changes, true)
+        defer install_delta(mut live.engine, view.changes, false)
+        return stage_query(live, kind, values.get(0))?
+    }
     prepare_stage(mut live.engine, kind, values.get(0))?
+    stage_query(live, kind, values.get(0))?
+}
+
+priv fn stage_query(live: LiveSession, kind: str, query: std.json.Value) -> str fails { SessionIssue } {
     match kind {
-        "read" => select_fields(live, values.get(0))?,
-        "row" => render_row(live, values.get(0))?,
-        "rows" => render_rows(live, values.get(0))?,
-        "dependencies" => render_dependencies(live, values.get(0))?,
-        "precision" => render_precision(live, values.get(0))?,
-        "patternStats" => pattern_stats(live, values.get(0))?,
-        "fieldExpression" => evaluate_field_request(live, values.get(0))?,
-        "schema" => render_schema(live, values.get(0))?,
-        "lookup" => render_lookup(live, values.get(0))?,
-        "explain" => render_explanation(live, values.get(0))?,
-        "visibility" => render_visibility(live, values.get(0))?,
-        "validate" => validate_request(live, values.get(0))?,
-        "validationFunctions" => validation_functions(live, values.get(0))?,
-        "validationPaths" => validation_paths(live, values.get(0))?,
+        "read" => select_fields(live, query)?,
+        "row" => render_row(live, query)?,
+        "rows" => render_rows(live, query)?,
+        "dependencies" => render_dependencies(live, query)?,
+        "precision" => render_precision(live, query)?,
+        "patternStats" => pattern_stats(live, query)?,
+        "fieldExpression" => evaluate_field_request(live, query)?,
+        "schema" => render_schema(live, query)?,
+        "lookup" => render_lookup(live, query)?,
+        "explain" => render_explanation(live, query)?,
+        "visibility" => render_visibility(live, query)?,
+        "validate" => validate_request(live, query)?,
+        "validationFunctions" => validation_functions(live, query)?,
+        "validationPaths" => validation_paths(live, query)?,
         "validationView" => {
-            let .Some(query) = values.get(0).get_view("query") else { fail bad_request("query") }
-            validation_status(live, query, validation_context(values.get(0))?)?
+            let .Some(selection) = query.get_view("query") else { fail bad_request("query") }
+            validation_status(live, selection, validation_context(query)?)?
         },
         _ => fail bad_request(kind),
     }
@@ -329,6 +341,18 @@ priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fai
     let .Object { keys, values } = request else { fail bad_request("stage") }
     if keys.len() != 1 { fail bad_request("stage") }
     let kind = keys.get(0)
+    if live.projection.is_some() {
+        if kind == "read" { return stage_read(mut live, values.get(0))? }
+        if kind == "discard" && values.get(0) is std.json.Value.Null {
+            live.projection = .None
+            return staged_ok(live)
+        }
+        fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: kind.clone() }
+    }
+    if kind == "project" {
+        if !live.stages.is_empty() { fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: kind.clone() } }
+        return apply_commands(mut live, values.get(0), EditMode.Project)?
+    }
     if kind == "apply" || kind == "read" || kind == "import" || kind == "planImport" ||
         kind == "structuredBegin" || kind == "structuredNext" || kind == "structuredImport" {
         if live.stages.is_empty() { fail no_transaction() }

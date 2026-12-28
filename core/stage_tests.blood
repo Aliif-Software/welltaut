@@ -159,3 +159,27 @@ test "pending appends validate immediately and bind once before read, nesting an
     assert as_number(live.engine.read("items[3].twice")?)? == 2.0
     assert live.engine.layout.rows.sequence == 4
 }
+
+test "value projections overlay reads, preserve async evidence and refuse publication" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"x\":{\"value\":2},\"y\":{\"rule\":\"x*2\"},\"note\":{\"value\":\"hello\",\"visibility\":{\"rule\":\"y>0\",\"onHide\":\"reset\"}}}}}")?
+    let .Some(ticket) = live.engine.begin_validation("x", Value.Number { value: 2.0 }) else { assert false; return }
+    let result = execute_command(mut live, "{\"stage\":{\"project\":[{\"path\":\"x\",\"value\":-1}]}}")?
+    assert result.contains("\"note\":null") && result.contains("\"y\":-2")
+    assert live.stages.is_empty() && live.engine.frames.is_empty()
+    let .Some(view) = live.projection else { assert false; return }
+    assert view.changes.after.len() == 3 && view.changes.visibility_after.len() == 1
+    assert issue_code(mut live, "{\"stage\":{\"read\":{\"read\":[\"unknown\"]}}}") == "WT_INVALID_COMMAND"
+    assert execute_command(mut live, "{\"explain\":\"note\"}")?.contains("\"visible\":true")
+    assert execute_command(mut live, "{\"stage\":{\"read\":{\"explain\":\"note\"}}}")?.contains("\"visible\":false")
+    assert issue_code(mut live, "{\"stage\":{\"commit\":null}}") == "WT_TRANSACTION_ALREADY_ACTIVE"
+    assert issue_code(mut live, "{\"stage\":{\"begin\":null}}") == "WT_TRANSACTION_ALREADY_ACTIVE"
+    assert issue_code(mut live, "{\"batch\":[]}") == "WT_TRANSACTION_ALREADY_ACTIVE"
+    assert as_number(live.engine.read("y")?)? == 4.0
+    let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+    assert live.projection.is_none() && live.revision == 1 && live.past.is_empty()
+    assert live.engine.resolve_validation(ticket, [])
+    assert issue_code(mut live, "{\"stage\":{\"project\":[{\"path\":\"x\",\"value\":8},{\"path\":\"y\",\"value\":4}]}}") == "WT_READONLY_COMPUTED_FIELD"
+    assert live.projection.is_none() && live.engine.frames.is_empty()
+    assert as_number(live.engine.read("x")?)? == 2.0
+}

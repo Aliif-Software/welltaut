@@ -1,5 +1,12 @@
 namespace welltaut
 
+// Preview evaluation may compile temporary patterns. The counters belong to
+// the projection even after its speculative cache entries have been released.
+priv struct ValueProjection {
+    changes: Delta
+    patterns: PatternStats
+}
+
 // Revisions count successful replacements and effective committed changes.
 priv struct LiveSession {
     engine: Session
@@ -7,6 +14,7 @@ priv struct LiveSession {
     past: Vec<HistoryEntry>
     future: Vec<HistoryEntry>
     stages: Vec<Stage> = []
+    projection: Option<ValueProjection> = .None
     graphs: GraphStore = GraphStore {}
 }
 
@@ -58,12 +66,19 @@ priv fn select_fields(live: LiveSession, selection: std.json.Value) -> str fails
     check_reply(live.engine.layout.reply_limit, render_fields(live.engine, live.engine.cells, paths.items_view(), status))?
 }
 
-priv fn edit_session(mut live: LiveSession, edits: [Edit], preview: bool) -> str fails { SessionIssue } {
+@derive(Copy)
+priv enum EditMode {
+    Commit
+    Preview
+    Project
+}
+
+priv fn edit_session(mut live: LiveSession, edits: [Edit], mode: EditMode) -> str fails { SessionIssue } {
     live.engine.begin()
     try {
         for edit in edits { live.engine.stage(edit.path, edit.value.clone())? }
         let changes = delta(mut live.engine)?
-        let publish = !preview && (!changes.after.is_empty() || !changes.visibility_after.is_empty())
+        let publish = mode is EditMode.Commit && (!changes.after.is_empty() || !changes.visibility_after.is_empty())
         let status = if publish { live_metadata(live.revision + 1, live.past.len() + 1, 0) } else { live_status(live) }
         // Size checks happen while rollback is still possible.
         let reply = render_delta(live.engine, changes, true, move status)?
@@ -71,13 +86,15 @@ priv fn edit_session(mut live: LiveSession, edits: [Edit], preview: bool) -> str
             finish_commit(mut live.engine, changes)
             record_history(mut live, HistoryEntry.Values { change: move changes })
         } else {
+            let patterns = live.engine.patterns.stats
             live.engine.rollback()?
+            if mode is EditMode.Project { live.projection = .Some(ValueProjection { changes: move changes, patterns }) }
         }
         reply
     } catch {
-        SessionIssue { code, path, calls } => {
+        error => {
             live.engine.rollback()?
-            fail SessionIssue { code: code.clone(), path: path.clone(), calls: calls.clone() }
+            fail error
         },
     }
 }
@@ -94,7 +111,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         if !extensions { fail bad_request(op) }
         return execute_host_command(mut live, values.get(0))?
     }
-    if !live.stages.is_empty() && (op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "restore" || op == "import" || op == "structuredImport") {
+    if (live.projection.is_some() || !live.stages.is_empty()) && (op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "restore" || op == "import" || op == "structuredImport") {
         fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: op.clone() }
     }
     if op == "graph" { return graph_request(mut live, values.get(0))? }
@@ -146,7 +163,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         "read" => select_fields(live, values.get(0))?,
         "row" => render_row(live, values.get(0))?,
         "rows" => render_rows(live, values.get(0))?,
-        "preview" | "batch" => apply_commands(mut live, values.get(0), op == "preview")?,
+        "preview" | "batch" => apply_commands(mut live, values.get(0), if op == "preview" { EditMode.Preview } else { EditMode.Commit })?,
         "undo" | "redo" => {
             if !(values.get(0) is std.json.Value.Null) { fail bad_request(op) }
             traverse_history(mut live, op == "redo")?

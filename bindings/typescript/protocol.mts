@@ -347,6 +347,7 @@ type Operations = Queries & {
 };
 
 type StageOperations = {
+  project: Method<readonly Extract<Mutation, Edit | { type: 'SET_VALUE' }>[], Updates>;
   begin: Method<null | boolean>;
   apply: Method<Mutation>;
   structuredImport: Method<StructuredImport>;

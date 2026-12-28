@@ -104,8 +104,12 @@ priv fn match_result(mut cache: PatternCache, args: [Value]) -> Value fails { Ev
 }
 
 priv fn pattern_stats(live: LiveSession, query: std.json.Value) -> str fails { SessionIssue } {
+    render_pattern_stats(live, query, live.engine.patterns.stats)?
+}
+
+priv fn render_pattern_stats(live: LiveSession, query: std.json.Value, counters: PatternStats) -> str fails { SessionIssue } {
     if !(query is std.json.Value.Null) { fail bad_request("patternStats") }
-    let stats = std.json.encode(live.engine.patterns.stats)
+    let stats = std.json.encode(counters)
     check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"stats\":${stats}${live_status(live)}}")?
 }
 

@@ -215,7 +215,7 @@ priv fn publish_candidate(mut live: LiveSession, move candidate: Session, previe
     reply
 }
 
-priv fn apply_commands(mut live: LiveSession, v: std.json.Value, preview: bool) -> str fails { SessionIssue } {
+priv fn apply_commands(mut live: LiveSession, v: std.json.Value, mode: EditMode) -> str fails { SessionIssue } {
     let .List { items } = v else { fail bad_request("batch") }
     let edits = Vec.new<Edit>()
     for i in 0..items.len() {
@@ -224,12 +224,13 @@ priv fn apply_commands(mut live: LiveSession, v: std.json.Value, preview: bool) 
             edits.push(edit.clone())
             continue
         }
+        if mode is EditMode.Project { fail bad_request("project") }
         let draft = current_draft(live.engine)
         for edit in edits { set_draft_input(mut draft, edit.path, edit.value)? }
         apply_mutation(mut draft, operation, live.engine)?
         for j in i + 1..items.len() { apply_mutation(mut draft, decode_mutation(items.get(j))?, live.engine)? }
         let candidate = compile_replacement(move draft, live.engine, false)?
-        return publish_candidate(mut live, move candidate, preview)?
+        return publish_candidate(mut live, move candidate, mode is EditMode.Preview)?
     }
-    edit_session(mut live, edits, preview)?
+    edit_session(mut live, edits, mode)?
 }

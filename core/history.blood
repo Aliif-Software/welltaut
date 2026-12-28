@@ -18,7 +18,22 @@ priv fn restore_cells(mut s: Session, cells: Map<str, Cell>) {
     for i in 0..cells.len() {
         s.cells.insert(cells.keys_view()[i].clone(), cells.values_view()[i].clone())
     }
-    invalidate_validation(mut s, cells.keys_view())
+}
+
+// Replaying values and reading a projection share the cell and visibility
+// update. Only a committed replay invalidates outstanding validation tickets.
+priv fn install_delta(mut engine: Session, change: Delta, forward: bool) {
+    for name in change.added_containers {
+        if forward { let _ = engine.layout.present.insert(name.clone()) }
+        else { let _ = engine.layout.present.remove(name) }
+    }
+    if forward {
+        restore_visibility(mut engine.visibility, change.visibility_after)
+        restore_cells(mut engine, change.after)
+    } else {
+        restore_visibility(mut engine.visibility, change.visibility_before)
+        restore_cells(mut engine, change.before)
+    }
 }
 
 // Validate the replacement and its response before consuming a history entry.
@@ -40,17 +55,8 @@ priv fn replay(mut engine: Session, mut source: Vec<HistoryEntry>, mut destinati
     }
     let HistoryEntry.Values { change } = entry else { fail bad_request("history") }
     let reply = render_delta(engine, change, redo, move status)?
-    for name in change.added_containers {
-        if redo { let _ = engine.layout.present.insert(name.clone()) }
-        else { let _ = engine.layout.present.remove(name) }
-    }
-    if redo {
-        restore_visibility(mut engine.visibility, change.visibility_after)
-        restore_cells(mut engine, change.after)
-    } else {
-        restore_visibility(mut engine.visibility, change.visibility_before)
-        restore_cells(mut engine, change.before)
-    }
+    install_delta(mut engine, change, redo)
+    invalidate_validation(mut engine, change.after.keys_view())
     invalidate_validation(mut engine, change.visibility_after.keys_view())
     if source.try_pop() is .Some(previous) { destination.push(move previous) }
     reply

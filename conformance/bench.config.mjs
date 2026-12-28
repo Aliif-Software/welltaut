@@ -7,7 +7,7 @@ const api = alias.find(({find}) => find.test?.('@welltaut/core')).replacement;
 const adapter = alias.find(({find}) => find === '@welltaut/core/adapter').replacement;
 
 export default {
-  test: { dir: 'benchmarks', maxWorkers: 1 },
+  test: { include: ['benchmarks/**/*.bench.spec.{ts,tsx}', 'blood-benchmarks/**/*.spec.ts'], maxWorkers: 1 },
   resolve: {
     alias: [
       ...(core
