@@ -163,7 +163,7 @@ priv fn compile_host_request(request: std.json.Value, host: HostFunctions) -> Se
     }
     if fields.get_view("options") is .Some(options) { decode_options(mut layout, options)? }
     initialize_rows(mut layout)?
-    let s = compile_candidate(move layout, move today, .None, host)?
+    let s = compile_candidate(move layout, move today, .None, host, false)?
     let _ = s.batch(edits, false)?
     s
 }

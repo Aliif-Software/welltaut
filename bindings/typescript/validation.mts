@@ -154,7 +154,7 @@ export class WtValidation {
     return this.#validators.context(path, value);
   }
   #context(query: ValidationQuery): ValidationContext {
-    const selection = selectedFields(this.session, query);
+    const selection = selectedFields(this.engine.readSession, query);
     const context = this.#validators.context(undefined, undefined, selection);
     const extra: ValidationResult[] = [];
     for (const [path, draft] of this.#drafts) {
@@ -210,7 +210,7 @@ export class WtValidation {
         errorsByPath: {},
       };
     const context = this.#context(query);
-    return immutable(request(this.session, { validationView: { query, context } }).status);
+    return immutable(request(this.engine.readSession, { validationView: { query, context } }).status);
   }
   getValidationResults() {
     return this.getValidationStatus().results;
@@ -236,11 +236,14 @@ export class WtValidation {
     });
   }
   validateField(path: string) {
-    return immutable(request(this.session, { validate: { path, context: this.#validators.context(path) } }).result);
+    return immutable(
+      request(this.engine.readSession, { validate: { path, context: this.#validators.context(path) } }).result,
+    );
   }
   validateFieldValue(path: string, value: Input) {
     return immutable(
-      request(this.session, { validate: { path, value, context: this.#validators.context(path, value) } }).result,
+      request(this.engine.readSession, { validate: { path, value, context: this.#validators.context(path, value) } })
+        .result,
     );
   }
   validateAll() {

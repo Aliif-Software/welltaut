@@ -1,3 +1,7 @@
+import { DispatchQueue, plainRecord } from './delivery.mts';
+import { Plugins, type Plugin, type PreviewView } from './plugins.mts';
+import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
+export type { PreviewView, ReadonlyEngineView, Plugin } from './plugins.mts';
 import { WtProtocolError } from './errors.mts';
 import { FunctionHost, type FunctionCallback, type FunctionArity } from './functions.mts';
 import { immutable } from './immutable.mts';
@@ -43,7 +47,20 @@ function readLimits(options: Partial<Limits>): Limits {
 
 export interface EngineOptions extends Partial<Limits> {
   clock?: () => number;
+  idGenerator?: () => string;
+  onQueuedDispatchError?: (action: Action, error: unknown) => void;
+  onTrace?: (trace: EvaluationTraceEvent) => void;
   logger?: { error?(...args: unknown[]): void; warn?(...args: unknown[]): void };
+}
+
+export interface EvaluationTraceEvent {
+  transactionId: string;
+  triggeredPaths: readonly string[];
+  evaluatedPaths: readonly string[];
+  executionPlan: readonly string[];
+  skippedNoOpCount: number;
+  durationMs: number;
+  visibilityErrors?: readonly Diagnostic[];
 }
 
 export interface ChangeSet {
@@ -135,12 +152,6 @@ function changed(cs: ChangeSet) {
   );
 }
 
-function synchronous(result: unknown) {
-  if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
-    throw new WtProtocolError('WT_INVALID_COMMAND', '', 'A transaction callback must be synchronous');
-  }
-}
-
 /** One application session. Host state holds listeners and pending callback commands only. */
 export class Engine {
   readonly session: Session;
@@ -159,7 +170,15 @@ export class Engine {
   #disposed = false;
   #emitting = false;
   #sequence = 0;
-  #commands?: Action[];
+  readonly #staged: Session;
+  readonly #plugins: Plugins;
+  readonly #queue: DispatchQueue;
+  readonly #id?: () => string;
+  readonly #trace?: EngineOptions['onTrace'];
+  readonly #onQueuedError?: EngineOptions['onQueuedDispatchError'];
+  #frame?: Frame;
+  #projecting = false;
+  #deriving = false;
 
   constructor(runtime: Pick<Runtime, 'createSession'>, options: EngineOptions = {}) {
     this.#limits = readLimits(options);
@@ -167,16 +186,27 @@ export class Engine {
       this.logError('Validation function failed', error),
     );
     this.session = this.#functions;
+    this.#staged = stageReader(this.session);
+    this.#id = options.idGenerator;
+    this.#trace = options.onTrace;
+    this.#onQueuedError = options.onQueuedDispatchError;
+    this.#queue = new DispatchQueue(this.#limits.maxReentrantQueueDepth);
+    this.#plugins = new Plugins(
+      this.#view(() => {}),
+      (fn) => this.#deliver(fn),
+    );
     this.#clock = options.clock ?? Date.now;
     this.#logger = options.logger;
   }
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback, options?: { pure?: boolean }) {
+    this.assertWritable();
     this.#functions.register(name, arity, evaluate, options);
   }
   getFunctionRegistry() {
     return this.#functions.view;
   }
   compile(schema: Schema, options: Calculation['options'] = {}): void {
+    this.assertWritable();
     if (this.isInTransaction()) throw new WtProtocolError('WT_RECOMPILE_INSIDE_BATCH');
     const today = this.today();
     request(this.session, {
@@ -191,6 +221,7 @@ export class Engine {
     this.#schemaRevision++;
     this.#version = options.schemaVersion;
     for (const listener of [...this.#updates]) this.#deliver(() => listener(null));
+    this.#plugins.compiled(schema);
     for (const listener of [...this.#compiles]) this.#deliver(listener);
   }
   isCompiled() {
@@ -200,7 +231,22 @@ export class Engine {
     return this.#emitting;
   }
   isInTransaction() {
-    return this.#commands !== undefined;
+    return this.#frame !== undefined;
+  }
+  get readSession() {
+    return this.#frame && !this.#projecting ? this.#staged : this.session;
+  }
+  inPreview() {
+    return this.#projecting;
+  }
+  assertWritable() {
+    if (this.#projecting)
+      throw new WtProtocolError('WT_INVALID_COMMAND', '', 'A preview is read-only.', { reason: 'previewMutation' });
+  }
+  stageEffect(commit: () => void, discard?: () => void) {
+    this.assertWritable();
+    if (this.#frame) this.#frame.effects.push({ commit, discard });
+    else commit();
   }
   getCompileRevision() {
     return this.#revision;
@@ -219,10 +265,10 @@ export class Engine {
     return { maxCollectionRows, maxTotalCollectionRows, maxCollectionIndex };
   }
   getSchema(): Schema {
-    return this.isCompiled() ? request(this.session, { schema: null }).schema : {};
+    return this.isCompiled() ? request(this.readSession, { schema: null }).schema : {};
   }
   explain(path: string) {
-    return request(this.session, { explain: path }).explanation;
+    return request(this.readSession, { explain: path }).explanation;
   }
   isComputedField(path: string) {
     return this.isCompiled() && this.explain(path).rule !== undefined;
@@ -231,16 +277,16 @@ export class Engine {
     return this.isCompiled() && this.getSchema()[path]?.precision === 'DECIMAL' && !this.isComputedField(path);
   }
   isDecimalResult(path: string) {
-    return this.isComputedField(path) && request(this.session, { schema: [path] }).exact.includes(path);
+    return this.isComputedField(path) && request(this.readSession, { schema: [path] }).exact.includes(path);
   }
   isFieldVisible(path: string) {
     return this.explain(path).visible;
   }
   evaluateVisibility() {
-    return request(this.session, { visibility: null }).visibility;
+    return request(this.readSession, { visibility: null }).visibility;
   }
   getVisibilityError(path: string) {
-    return request(this.session, { visibility: [path] }).visibilityErrors[path];
+    return request(this.readSession, { visibility: [path] }).visibilityErrors[path];
   }
   exportState(): OrderedSnapshot {
     return request(this.session, { export: null }).state;
@@ -249,13 +295,15 @@ export class Engine {
     state: Snapshot,
     options: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean } = {},
   ): ChangeSet {
-    return this.#publish(request(this.session, { import: { state, options } }), false);
+    this.assertWritable();
+    if (this.#frame) throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
+    return this.#publish(request(this.session, { import: { state, options } }), false, false, undefined, true);
   }
   getCollectionRows(path: string): Row[] {
-    return request(this.session, { rows: path }).rows!.numeric;
+    return immutable(request(this.readSession, { rows: path }).rows!.numeric);
   }
   getPresentationRows(path: string): Row[] {
-    return request(this.session, { rows: path }).rows!.presentation;
+    return immutable(request(this.readSession, { rows: path }).rows!.presentation);
   }
   exportCollectionRows() {
     return this.exportState().rowKeys;
@@ -294,14 +342,18 @@ export class Engine {
     };
   }
   subscribe(listener: Observer) {
+    this.assertWritable();
     this.#observers.add(listener);
     return () => {
+      this.assertWritable();
       this.#observers.delete(listener);
     };
   }
   subscribeToCompiles(listener: () => void) {
+    this.assertWritable();
     this.#compiles.add(listener);
     return () => {
+      this.assertWritable();
       this.#compiles.delete(listener);
     };
   }
@@ -319,9 +371,9 @@ export class Engine {
       this.logError('Listener failed', error);
     }
   }
-  #publish(result: Updates, preview: boolean, silent = false): ChangeSet {
+  #publish(result: Updates, preview: boolean, silent = false, frame?: Frame, imported = false): ChangeSet {
     const change: ChangeSet = {
-      transactionId: preview ? 'preview' : 'txn-' + ++this.#sequence,
+      transactionId: preview ? 'preview' : (this.#id?.() ?? 'txn-' + ++this.#sequence),
       timestamp: this.#clock(),
       changes: result.values,
       errors: result.diagnostics ?? {},
@@ -332,66 +384,251 @@ export class Engine {
       ...(result.presenceChangedPaths ? { presenceChangedPaths: result.presenceChangedPaths } : {}),
     };
     immutable(change);
-    if (!preview && (result.orderChangedPaths?.length || result.metadataChangedPaths?.length)) this.#schemaRevision++;
-    if (!preview && (changed(change) || result.metadataChangedPaths?.length)) {
-      for (const listener of [...this.#updates]) this.#deliver(() => listener(result));
-    }
-    if (!preview && !silent && changed(change)) {
-      this.#emitting = true;
-      try {
-        for (const observer of [...this.#observers]) this.#deliver(() => observer(change));
-      } finally {
-        this.#emitting = false;
+    if (preview) return change;
+    const effective = changed(change);
+    if (result.orderChangedPaths?.length || result.metadataChangedPaths?.length) this.#schemaRevision++;
+    this.#emitting = true;
+    try {
+      if (effective || result.metadataChangedPaths?.length || imported) {
+        for (const listener of [...this.#updates]) this.#deliver(() => listener(imported ? null : result));
       }
+      if (frame) for (const effect of frame.effects) this.#deliver(effect.commit);
+      if (this.#trace && frame) this.#emitTrace(change, result, frame);
+      if (effective && !silent) {
+        this.#plugins.committed(change);
+        for (const observer of [...this.#observers]) this.#deliver(() => observer(change));
+      }
+    } finally {
+      this.#emitting = false;
     }
+    this.#queue.drain(
+      (action) => this.dispatch(action),
+      (action, error) => {
+        if (this.#onQueuedError) this.#deliver(() => this.#onQueuedError!(action, error));
+        else this.logError('Queued dispatch failed', error);
+      },
+    );
     return change;
   }
 
+  #emitTrace(change: ChangeSet, result: Updates, frame: Frame) {
+    const evaluatedPaths = result.evaluatedPaths ?? [];
+    const triggeredPaths = [...new Set(frame.commands.map((command) => command.path))];
+    const visibilityErrors =
+      result.traceVisibilityErrors ??
+      Object.values(result.visibilityErrorChanges ?? {}).filter((e): e is Diagnostic => !!e);
+    const event = immutable({
+      transactionId: change.transactionId,
+      triggeredPaths,
+      evaluatedPaths,
+      executionPlan: evaluatedPaths,
+      skippedNoOpCount: result.skippedNoOpCount ?? 0,
+      durationMs: Math.max(0, performance.now() - frame.started),
+      ...(visibilityErrors.length ? { visibilityErrors } : {}),
+    });
+    this.#deliver(() => this.#trace!(event));
+  }
+
+  #view(check: () => void, projected = false): PreviewView {
+    const engine = this;
+    const source = () => {
+      check();
+      return projected ? engine.#staged : engine.readSession;
+    };
+    const explain = (path: string) => request(source(), { explain: path }).explanation;
+    return Object.freeze({
+      get isCompiled() {
+        check();
+        return engine.isCompiled();
+      },
+      getValue(path: string) {
+        const current = source();
+        if (!engine.isCompiled()) return undefined;
+        const response = current.execute({ read: [path] });
+        if (!response.ok) {
+          if (response.code === 'WT_INVALID_COMMAND') return undefined;
+          throw new WtProtocolError(response.code, response.path);
+        }
+        return node(response, path);
+      },
+      isFieldVisible(path: string) {
+        return explain(path).visible;
+      },
+      explain,
+      getCollectionRows(path: string) {
+        return immutable(request(source(), { rows: path }).rows!.numeric);
+      },
+      getPresentationRows(path: string) {
+        return immutable(request(source(), { rows: path }).rows!.presentation);
+      },
+    });
+  }
+
+  registerPlugin(plugin: Plugin) {
+    this.assertWritable();
+    if (this.#plugins.register(plugin) && this.isCompiled()) this.#plugins.compiled(this.getSchema(), [plugin]);
+  }
+
+  #apply(frame: Frame, command: Action) {
+    if (frame !== this.#frame) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
+    frame.check();
+    try {
+      let pass = 0;
+      let commands = [command];
+      while (commands.length) {
+        const next: Action[] = [];
+        for (const action of commands) {
+          if (!plainRecord(action)) throw new WtProtocolError('WT_INVALID_COMMAND');
+          const isolated = structuredClone(action);
+          request(this.session, { stage: { apply: encodeAction(isolated) } });
+          frame.commands.push(isolated);
+          if (this.#plugins.derives) {
+            this.#deriving = true;
+            try {
+              this.#plugins.derive(isolated, (derived) => {
+                if (++frame.derived > this.#limits.maxDerivedCommands)
+                  throw new WtProtocolError('WT_MAX_DERIVED_COMMANDS_EXCEEDED');
+                next.push(derived);
+              });
+            } finally {
+              this.#deriving = false;
+            }
+          }
+        }
+        if (next.length && ++pass > this.#limits.maxDerivationPasses)
+          throw new WtProtocolError('MAX_DERIVATION_PASSES_EXCEEDED');
+        commands = next;
+      }
+    } catch (error) {
+      frame.failed ??= { error };
+      throw error;
+    }
+  }
+
   dispatch(command: Action): ChangeSet {
+    this.assertWritable();
+    if (this.#emitting) {
+      this.#queue.add(command);
+      return emptyChange();
+    }
     return this.execute([command]);
   }
   execute(commands: readonly Action[]): ChangeSet {
-    if (this.#commands) {
-      this.#commands.push(...structuredClone(commands));
-      return this.#publish(request(this.session, { preview: this.#commands.map(encodeAction) }), true);
+    this.assertWritable();
+    if (this.#emitting || this.#deriving) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    if (this.#frame) {
+      for (const command of commands) this.#apply(this.#frame, command);
+      return emptyChange();
     }
+    if (this.#plugins.derives || this.#trace)
+      return this.batch((send) => {
+        for (const command of commands) send(command);
+      });
     return this.#publish(
       request(this.session, { batch: commands.map(encodeAction) }),
       false,
       commands.every((cmd) => cmd.silent),
     );
   }
+
   preview(commands: readonly Action[]): ChangeSet {
-    if (this.isInTransaction()) throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
+    this.#assertCanPreview();
+    if (this.#plugins.derives) return this.withPreview(commands, (_, change) => change);
     return this.#publish(request(this.session, { preview: commands.map(encodeAction) }), true);
   }
-  batch(callback: (send: (command: Action) => void) => unknown): ChangeSet {
-    const outer = this.#commands;
-    const queue = outer ?? [];
-    const start = queue.length;
-    this.#commands = queue;
+  #assertCanPreview() {
+    if (this.#frame) throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
+    if (this.#emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
+  }
+  withPreview<T>(commands: readonly Action[], project: (view: PreviewView, change: ChangeSet) => SyncResult<T>): T {
+    this.#assertCanPreview();
+    const frame = this.#begin();
     let active = true;
     try {
-      synchronous(
-        callback((command) => {
-          if (!active) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
-          queue.push(structuredClone(command));
-        }),
-      );
-      if (outer) return this.#publish(request(this.session, { preview: queue.map(encodeAction) }), true);
-    } catch (error) {
-      queue.length = start;
-      for (const listener of [...this.#rollback]) this.#deliver(listener);
-      throw error;
+      for (const command of commands) this.#apply(frame, command);
+      const changes = this.#publish(request(this.session, { stage: { seal: null } }), true);
+      const view = this.#view(() => {
+        if (!active) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
+      }, true);
+      this.#projecting = true;
+      const value = project(view, changes);
+      active = false;
+      assertSynchronous(value, 'asyncProjection');
+      return value;
     } finally {
       active = false;
-      this.#commands = outer;
+      this.#projecting = false;
+      this.#discard(frame);
     }
-    return this.execute(queue);
   }
+
+  #begin() {
+    const frame = new Frame();
+    frame.derived = this.#frame?.derived ?? 0;
+    request(this.session, { stage: { begin: !!this.#trace } });
+    this.#frame = frame;
+    return frame;
+  }
+  #discard(frame: Frame, parent?: Frame) {
+    frame.active = false;
+    if (this.#frame !== frame) return;
+    this.#frame = parent;
+    if (parent) parent.derived = frame.derived;
+    request(this.session, { stage: { discard: null } });
+    for (const effect of frame.effects) if (effect.discard) this.#deliver(effect.discard);
+  }
+  batch<T>(callback: (send: (action: Action) => void) => SyncResult<T>): ChangeSet {
+    this.assertWritable();
+    if (this.#emitting || this.#deriving) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    const outer = this.#frame;
+    const frame = this.#begin();
+    let committed: Updates;
+    try {
+      const value = callback((command) => this.#apply(frame, command));
+      frame.active = false;
+      if (this.#frame !== frame) return emptyChange();
+      if (frame.failed) throw frame.failed.error;
+      assertSynchronous(value, 'asyncBatch');
+      if (outer) {
+        request(this.session, { stage: { commit: null } });
+        this.#frame = outer;
+        outer.merge(frame);
+        return emptyChange();
+      }
+      const prepared = request(this.session, { stage: { seal: null } });
+      const result = request(this.session, { stage: { commit: null } });
+      this.#frame = undefined;
+      committed = {
+        ...result,
+        evaluatedPaths: prepared.evaluatedPaths,
+        traceVisibilityErrors: prepared.traceVisibilityErrors,
+        skippedNoOpCount: prepared.skippedNoOpCount,
+      };
+    } catch (error) {
+      this.#discard(frame, outer);
+      for (const listener of [...this.#rollback]) this.#deliver(listener);
+      throw frame.failed?.error ?? error;
+    }
+    return this.#publish(
+      committed,
+      false,
+      frame.commands.every((command) => command.silent),
+      frame,
+    );
+  }
+
   destroy() {
+    this.assertWritable();
     if (this.#disposed) return;
     this.#disposed = true;
+    const frame = this.#frame;
+    this.#frame = undefined;
+    if (frame) {
+      frame.active = false;
+      for (const effect of frame.effects) if (effect.discard) this.#deliver(effect.discard);
+    }
+    this.#queue.clear();
+    this.#plugins.destroy();
     this.#observers.clear();
     this.#updates.clear();
     this.#compiles.clear();

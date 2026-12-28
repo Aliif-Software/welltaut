@@ -74,6 +74,7 @@ function normalize(output: ReturnType<FunctionCallback>): FunctionAnswer {
 
 function evaluates(command: Command) {
   return (
+    ('stage' in command && ('apply' in command.stage || 'read' in command.stage || 'seal' in command.stage)) ||
     'compile' in command ||
     'batch' in command ||
     'preview' in command ||

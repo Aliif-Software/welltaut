@@ -1,0 +1,71 @@
+import type { Command, FunctionCommand, ReadCommand, Session, SessionResult } from './calculate.mjs';
+import type { Action, ChangeSet } from './engine.mjs';
+import { WtProtocolError } from './errors.mts';
+import { immutable } from './immutable.mts';
+
+export type SyncResult<T> = T & (Extract<T, PromiseLike<unknown>> extends never ? unknown : never);
+
+/** Expose only staged queries through a borrowed session. Never own the underlying handle. */
+export function stageReader(owner: Session): Session {
+  return {
+    execute<C extends Command | FunctionCommand>(command: C): SessionResult<C> {
+      return owner.execute({ stage: { read: command as ReadCommand } }) as SessionResult<C>;
+    },
+    onRevision: (fn) => owner.onRevision(fn),
+    dispose() {
+      throw new WtProtocolError('WT_INVALID_COMMAND');
+    },
+  };
+}
+
+export function assertSynchronous(value: unknown, reason: string): void {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return;
+  const then = (value as PromiseLike<unknown>).then;
+  if (typeof then !== 'function') return;
+  // A foreign thenable can run user code in both its getter and its then method.
+  // The dispatcher and projection must have expired before either is inspected.
+  try {
+    then.call(
+      value,
+      () => {},
+      () => {},
+    );
+  } catch {
+    /* Reject every thenable below. */
+  }
+  throw new WtProtocolError('WT_INVALID_COMMAND', '', 'A synchronous callback is required.', { reason });
+}
+
+export interface Effect {
+  commit(): void;
+  discard?(): void;
+}
+
+export class Frame {
+  readonly started = performance.now();
+  readonly effects: Effect[] = [];
+  readonly commands: Action[] = [];
+  active = true;
+  derived = 0;
+  failed?: { error: unknown };
+  merge(child: Frame) {
+    for (const effect of child.effects) this.effects.push(effect);
+    for (const command of child.commands) this.commands.push(command);
+    this.derived = child.derived;
+  }
+  check() {
+    if (!this.active) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
+    if (this.failed) throw this.failed.error;
+  }
+}
+
+export function emptyChange(): ChangeSet {
+  return immutable({
+    transactionId: '',
+    timestamp: 0,
+    changes: {},
+    errors: {},
+    deletedPaths: [],
+    visibilityChanges: {},
+  });
+}

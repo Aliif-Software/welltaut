@@ -30,7 +30,9 @@ sh conformance/build-node.sh "$out"
             tests/validation-rules.spec.ts tests/validation-visibility.spec.ts \
             tests/visibility-runtime.spec.ts tests/structural-edits.spec.ts \
             tests/validation-dependencies.spec.ts tests/validation-requests.spec.ts \
-            tests/validation-async-recovery.spec.ts tests/wildcard-dependencies.spec.ts
+            tests/validation-async-recovery.spec.ts tests/wildcard-dependencies.spec.ts \
+            tests/engine-plugins.spec.ts tests/queued-dispatch.spec.ts tests/protocol-errors-limits.spec.ts \
+            tests/boolean-rules.spec.ts tests/async-validation-failures.spec.ts
     done
 )
 

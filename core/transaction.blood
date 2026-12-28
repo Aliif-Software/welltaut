@@ -70,7 +70,10 @@ pub fn Session.stage(mut s: Session, path: str, move value: Value) fails { Sessi
     let normalized = normalize_input(path, move value, s.exact.contains(path), "WT_INVALID_COMMAND")?
     let next = Cell.Ready { value: move normalized }
     if s.cells.get_view(path) is .Some(old) {
-        if same_cell(old, next) { return }
+        if same_cell(old, next) {
+            if s.trace.enabled { s.trace.skipped += 1 }
+            return
+        }
     }
     journal_visibility(mut s, path)
     write_cell(mut s, path, move next)
@@ -88,13 +91,17 @@ priv fn dirty_dependents(mut s: Session, path: str) {
 
 pub fn Session.read_staged(mut s: Session, path: str) -> Value fails { EvalIssue, SessionIssue } {
     if s.frames.is_empty() { fail no_transaction() }
+    flush_path(mut s, path)?
+    observed_value(s, s.cells, path)?
+}
+
+priv fn flush_path(mut s: Session, path: str) fails { SessionIssue } {
     if s.dirty.contains(path) {
         let .Some(plan) = s.graph.targeted_plan(path, s.dirty) else {
             fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: path.clone() }
         }
         recompute(mut s, plan, true)?
     }
-    observed_value(s, s.cells, path)?
 }
 
 pub fn Session.rollback(mut s: Session) fails { SessionIssue } {

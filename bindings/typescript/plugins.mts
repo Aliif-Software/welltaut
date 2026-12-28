@@ -1,0 +1,70 @@
+import type { Explanation, Row, Schema } from './calculate.mjs';
+import type { Action, ChangeSet, ValueNode } from './engine.mjs';
+import { WtProtocolError } from './errors.mts';
+
+export interface ReadonlyEngineView {
+  readonly isCompiled: boolean;
+  getValue(path: string): ValueNode | undefined;
+  isFieldVisible(path: string): boolean;
+  explain(path: string): Explanation;
+}
+export interface PreviewView extends ReadonlyEngineView {
+  getCollectionRows(path: string): readonly Row[];
+  getPresentationRows(path: string): readonly Row[];
+}
+export interface Plugin {
+  readonly name: string;
+  init(view: ReadonlyEngineView): void;
+  onCompile?(schema: Schema, view: ReadonlyEngineView): void;
+  deriveCommands?(command: Action, view: ReadonlyEngineView): readonly Action[];
+  afterTransaction?(change: ChangeSet, view: ReadonlyEngineView): void;
+  onDestroy(): void;
+}
+
+export class Plugins {
+  readonly #entries = new Set<Plugin>();
+  readonly #view: ReadonlyEngineView;
+  readonly #deliver: (fn: () => void) => void;
+
+  constructor(view: ReadonlyEngineView, deliver: (fn: () => void) => void) {
+    this.#view = view;
+    this.#deliver = deliver;
+  }
+  register(plugin: Plugin): boolean {
+    if (this.#entries.has(plugin)) return false;
+    this.#entries.add(plugin);
+    try {
+      plugin.init(this.#view);
+    } catch (error) {
+      this.remove(plugin);
+      throw error;
+    }
+    return true;
+  }
+  remove(plugin: Plugin) {
+    if (this.#entries.delete(plugin)) this.#deliver(() => plugin.onDestroy());
+  }
+  compiled(schema: Schema, entries: Iterable<Plugin> = this.#entries) {
+    for (const plugin of [...entries])
+      if (plugin.onCompile) this.#deliver(() => plugin.onCompile!(structuredClone(schema), this.#view));
+  }
+  get derives() {
+    for (const entry of this.#entries) if (entry.deriveCommands) return true;
+    return false;
+  }
+  derive(command: Action, receive: (derived: Action) => void) {
+    for (const entry of this.#entries) {
+      if (!entry.deriveCommands) continue;
+      const actions = entry.deriveCommands(command, this.#view);
+      if (!Array.isArray(actions)) throw new WtProtocolError('WT_INVALID_COMMAND');
+      for (const action of actions) receive(action);
+    }
+  }
+  committed(change: ChangeSet) {
+    for (const entry of [...this.#entries])
+      if (entry.afterTransaction) this.#deliver(() => entry.afterTransaction!(change, this.#view));
+  }
+  destroy() {
+    for (const entry of [...this.#entries].reverse()) this.remove(entry);
+  }
+}

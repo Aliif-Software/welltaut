@@ -115,8 +115,6 @@ priv fn import_state(mut live: LiveSession, request: std.json.Value) -> str fail
     let candidate = compile_draft(move draft, live.engine)?
     let reply = publish_candidate(mut live, move candidate, false)?
     // Import starts a new validation generation even for a value-identical snapshot.
-    live.engine.validation.pending.clear()
-    live.engine.validation.candidates.clear()
-    live.engine.validation.resolved.clear()
+    clear_evidence(mut live.engine)
     reply
 }

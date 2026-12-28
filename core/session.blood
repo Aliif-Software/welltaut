@@ -6,6 +6,7 @@ pub struct Session {
     priv today: Option<str>
     priv host: HostFunctions = HostFunctions {}
     priv exact: Set<str>
+    priv trace: EvaluationTrace = EvaluationTrace {}
     priv frames: Vec<Savepoint>
     priv dirty: Set<str>
     priv graph: Graph

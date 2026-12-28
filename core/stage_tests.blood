@@ -1,0 +1,43 @@
+namespace welltaut
+
+test "staged dependency reads, nested rollback and hidden reset leave committed reads intact" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"x\":{\"value\":2},\"y\":{\"rule\":\"x*2\"},\"note\":{\"value\":\"hello\",\"visibility\":{\"rule\":\"y>0\",\"onHide\":\"reset\"}}}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":true}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":3}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":null}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":-1}}}")?
+    let query = "{\"stage\":{\"read\":{\"explain\":\"note\"}}}"
+    let hidden = execute_command(mut live, query)?
+    assert hidden.contains("\"visible\":false") && hidden.contains("\"value\":\"hello\"")
+    assert issue_code(mut live, "{\"batch\":[]}") == "WT_TRANSACTION_ALREADY_ACTIVE"
+    let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+    assert execute_command(mut live, query)?.contains("\"visible\":true")
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":0}}}")?
+    let reply = execute_command(mut live, "{\"stage\":{\"seal\":null}}")?
+    assert reply.contains("\"note\":null")
+    assert reply.contains("\"evaluatedPaths\":[\"y\",\"y\"]")
+    assert as_number(live.engine.read("y")?)? == 4.0
+    assert live.past.is_empty() && live.revision == 1
+    assert issue_code(mut live, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":2}}}") == "WT_INVALID_COMMAND"
+    let _ = execute_command(mut live, "{\"stage\":{\"commit\":null}}")?
+    assert live.revision == 2 && live.past.len() == 1
+    assert as_number(live.engine.read("y")?)? == 0.0
+    assert live.engine.read("note")? is Value.Null
+    let _ = execute_command(mut live, "{\"undo\":null}")?
+    assert as_number(live.engine.read("y")?)? == 4.0
+}
+
+test "a discarded staged schema leaves no rows, keys, history or retained views" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"items\":{\"collection\":{\"itemSchema\":{\"n\":{\"value\":1}}}},\"total\":{\"rule\":\"SUM(items[*].n)\"}}}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"begin\":null}}")?
+    let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"type\":\"APPEND_ITEM\",\"path\":\"items\"}}}")?
+    let query = "{\"stage\":{\"read\":{\"rows\":\"items\"}}}"
+    assert execute_command(mut live, query)?.contains("items#1")
+    assert execute_command(mut live, "{\"stage\":{\"seal\":null}}")?.contains("\"total\":1")
+    let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+    assert issue_code(mut live, query) == "WT_NO_ACTIVE_TRANSACTION"
+    assert live.engine.layout.rows.sequence == 0
+    assert live.past.is_empty() && live.revision == 1
+}

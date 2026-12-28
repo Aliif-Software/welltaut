@@ -1,0 +1,184 @@
+namespace welltaut
+
+// A callback may make arbitrarily many reads before it decides to commit.
+// Only the outermost publication touches history or advances the revision.
+priv struct EvaluationTrace {
+    enabled: bool = false
+    evaluated: Vec<str> = []
+    visibility_errors: Vec<std.json.Value> = []
+    skipped: u64 = 0
+}
+
+priv fn trace_fields(trace: EvaluationTrace) -> str {
+    if !trace.enabled { return "" }
+    let result = ",\"evaluatedPaths\":${std.json.encode(trace.evaluated)},\"skippedNoOpCount\":${trace.skipped}"
+    if !trace.visibility_errors.is_empty() {
+        result.push(",\"traceVisibilityErrors\":${std.json.encode(trace.visibility_errors)}")
+    }
+    result
+}
+
+priv struct Stage {
+    state: Session
+    sealed: bool = false
+}
+
+priv fn staged_ok(live: LiveSession) -> str {
+    "{\"ok\":true${live_status(live)}}"
+}
+
+priv fn open_stage(mut live: LiveSession, trace: bool) -> str fails { SessionIssue } {
+    let size = live.stages.len()
+    if size > 0 && live.stages[size - 1].sealed { fail bad_request("stage") }
+    let candidate = if size == 0 { live.engine.clone() } else { live.stages[size - 1].state.clone() }
+    candidate.host = HostFunctions {}
+    if size == 0 {
+        candidate.trace.enabled = trace
+        candidate.begin()
+    }
+    live.stages.push(Stage { state: move candidate })
+    staged_ok(live)
+}
+
+priv fn clear_evidence(mut s: Session) {
+    s.validation.pending.clear()
+    s.validation.candidates.clear()
+    s.validation.resolved.clear()
+}
+
+priv fn stage_mutation(mut s: Session, operation: Mutation) fails { SessionIssue } {
+    if operation is Mutation.Write { edit } {
+        s.stage(edit.path, edit.value.clone())?
+        include_parents(mut s.layout.present, edit.path)
+        return
+    }
+    let draft = current_draft(s)
+    apply_mutation(mut draft, operation, s)?
+    let candidate = compile_candidate(move draft.layout, s.today.clone(), .Some(move draft.inputs), s.host, true)?
+    candidate.trace = std.mem.replace(mut s.trace, EvaluationTrace {})
+    transfer_validation(s, mut candidate, false)
+    s = move candidate
+}
+
+priv fn prepare_read(mut s: Session, kind: str, query: std.json.Value) fails { SessionIssue } {
+    if kind == "schema" || kind == "rows" || kind == "validationPaths" { return }
+    if kind == "explain" {
+        let .Some(path) = query.as_str() else { fail bad_request(kind) }
+        flush_path(mut s, path)?
+    } else if (kind == "read" || kind == "visibility") && !(query is std.json.Value.Null) {
+        for path in json_strings(query, kind)? { flush_path(mut s, path)? }
+    } else { flush_dirty(mut s)? }
+}
+
+// Failures and provisional callback replies restore pending computation so a
+// caught read can be retried at commit. Hidden resets apply only at sealing.
+priv fn prepare_stage(mut s: Session, kind: str, query: std.json.Value) fails { SessionIssue } {
+    let prior = s.trace.clone()
+    s.begin()
+    try {
+        if kind == "seal" {
+            flush_dirty(mut s)?
+            reset_visibility(mut s, true)?
+        } else { prepare_read(mut s, kind, query)? }
+        let _ = s.commit()?
+    } catch {
+        error => {
+            s.trace = move prior
+            s.rollback()?
+            fail error
+        },
+    }
+}
+
+priv fn stage_read(mut live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Object { keys, values } = request else { fail bad_request("read") }
+    if keys.len() != 1 { fail bad_request("read") }
+    let kind = keys.get(0)
+    prepare_stage(mut live.engine, kind, values.get(0))?
+    match kind {
+        "read" => select_fields(live, values.get(0))?,
+        "rows" => render_rows(live, values.get(0))?,
+        "schema" => render_schema(live, values.get(0))?,
+        "explain" => render_explanation(live, values.get(0))?,
+        "visibility" => render_visibility(live, values.get(0))?,
+        "validate" => validate_request(live, values.get(0))?,
+        "validationPaths" => validation_paths(live, values.get(0))?,
+        "validationView" => {
+            let .Some(query) = values.get(0).get_view("query") else { fail bad_request("query") }
+            validation_status(live, query, validation_context(values.get(0))?)?
+        },
+        _ => fail bad_request(kind),
+    }
+}
+
+priv fn exchange_stage(mut live: LiveSession, index: u64) {
+    std.mem.swap(mut live.engine, mut live.stages[index].state)
+    std.mem.swap(mut live.engine.host, mut live.stages[index].state.host)
+}
+
+priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query: std.json.Value) -> str fails { SessionIssue } {
+    exchange_stage(mut live, index)
+    defer exchange_stage(mut live, index)
+    if kind == "apply" {
+        if live.stages[index].sealed { fail bad_request(kind) }
+        stage_mutation(mut live.engine, decode_mutation(query)?)?
+        return staged_ok(live)
+    }
+    stage_read(mut live, query)?
+}
+
+priv fn seal_stage(mut live: LiveSession, index: u64) -> str fails { SessionIssue } {
+    if index != 0 || live.stages[index].sealed { fail bad_request("seal") }
+    std.mem.swap(mut live.stages[index].state.host, mut live.engine.host)
+    defer std.mem.swap(mut live.stages[index].state.host, mut live.engine.host)
+    prepare_stage(mut live.stages[index].state, "seal", std.json.Value.Null)?
+    let changes = structural_changes(live.engine, live.stages[index].state)
+    let meta = live_status(live)
+    meta.push(trace_fields(live.stages[index].state.trace))
+    let reply = render_changes(live.stages[index].state, changes, move meta)?
+    clear_evidence(mut live.stages[index].state)
+    transfer_validation(live.engine, mut live.stages[index].state, false)
+    live.stages[index].sealed = true
+    reply
+}
+
+priv fn commit_stage(mut live: LiveSession, index: u64) -> str fails { SessionIssue } {
+    if index == 0 && !live.stages[index].sealed { fail bad_request("commit") }
+    let .Some(child) = live.stages.try_pop() else { fail no_transaction() }
+    if index > 0 {
+        live.stages[index - 1] = move child
+        return staged_ok(live)
+    }
+    child.state.trace = EvaluationTrace {}
+    child.state.frames.clear()
+    clear_evidence(mut child.state)
+    publish_candidate(mut live, move child.state, false)?
+}
+
+priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Object { keys, values } = request else { fail bad_request("stage") }
+    if keys.len() != 1 { fail bad_request("stage") }
+    let kind = keys.get(0)
+    if kind == "apply" || kind == "read" {
+        if live.stages.is_empty() { fail no_transaction() }
+        let index = live.stages.len() - 1
+        return read_or_write_stage(mut live, index, kind, values.get(0))?
+    }
+    if kind == "begin" {
+        if values.get(0) is std.json.Value.Null { return open_stage(mut live, false)? }
+        let .Some(trace) = values.get(0).as_bool() else { fail bad_request(kind) }
+        return open_stage(mut live, trace)?
+    }
+    if !(values.get(0) is std.json.Value.Null) { fail bad_request(kind) }
+    if live.stages.is_empty() { fail no_transaction() }
+    let index = live.stages.len() - 1
+    match kind {
+        "seal" => seal_stage(mut live, index)?,
+        "commit" => commit_stage(mut live, index)?,
+        "discard" => {
+            let _ = live.stages.try_pop()
+            staged_ok(live)
+        },
+        _ => fail bad_request(kind),
+    }
+}

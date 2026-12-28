@@ -6,6 +6,7 @@ priv struct LiveSession {
     revision: u64
     past: Vec<HistoryEntry>
     future: Vec<HistoryEntry>
+    stages: Vec<Stage> = []
 }
 
 priv fn new_live_session() -> LiveSession {
@@ -88,11 +89,15 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         if !extensions { fail bad_request(op) }
         return execute_host_command(mut live, values.get(0))?
     }
+    if !live.stages.is_empty() && (op == "compile" || op == "batch" || op == "preview" || op == "undo" || op == "redo" || op == "import") {
+        fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: op.clone() }
+    }
     if op == "compile" { return replace_session(mut live, values.get(0))? }
     if op == "migrate" { return migrate_request(values.get(0), live_status(live))? }
     if op == "asyncValidation" { return async_command(mut live, values.get(0))? }
     if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
     match op {
+        "stage" => stage_command(mut live, values.get(0))?,
         "import" => import_state(mut live, values.get(0))?,
         "export" => {
             if !(values.get(0) is std.json.Value.Null) { fail bad_request(op) }

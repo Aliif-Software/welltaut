@@ -103,6 +103,10 @@ priv fn refresh_node(mut s: Session, path: str, mut calls: Vec<std.json.Value>) 
         let result = evaluate_visibility(s, path, rule)
         if result.issue is .Some(problem) {
             if problem.invocation is .Some(call) { calls.push(call.clone()); return }
+            if s.trace.enabled {
+                let error = issue_record(s, path, problem, "visibility")
+                s.trace.visibility_errors.push(move error)
+            }
         }
         journal_visibility(mut s, path)
         install_visibility(mut s.visibility, path, move result)
@@ -111,6 +115,12 @@ priv fn refresh_node(mut s: Session, path: str, mut calls: Vec<std.json.Value>) 
         let result = calculate(path, expr, s, s.exact.contains(path), s.visibility.omitted, "value")
         if result is Cell.Failed { issue } {
             if issue.invocation is .Some(call) { calls.push(call.clone()); return }
+        }
+        if s.trace.enabled {
+            s.trace.evaluated.push(path.clone())
+            if s.cells.get_view(path) is .Some(old) {
+                if same_cell(old, result) { s.trace.skipped += 1 }
+            }
         }
         write_cell(mut s, path, move result)
     }
@@ -126,8 +136,8 @@ priv fn needs_reset(s: Session, path: str) -> bool {
 
 // Initial reset passes follow declaration order. In a batch, direct writes
 // are journaled as they arrive, before the dependent rules are flushed.
-priv fn reset_candidates(s: Session) -> Vec<str> {
-    if s.frames.is_empty() { return s.visibility.reset_on_hide.items_view().to_vec() }
+priv fn reset_candidates(s: Session, all: bool) -> Vec<str> {
+    if all || s.frames.is_empty() { return s.visibility.reset_on_hide.items_view().to_vec() }
     let frame = s.frames[s.frames.len() - 1]
     let candidates = Vec.new<str>()
     for name in frame.visibility_before.keys_view() {
@@ -137,10 +147,14 @@ priv fn reset_candidates(s: Session) -> Vec<str> {
 }
 
 priv fn reset_hidden(mut s: Session) fails { SessionIssue } {
+    reset_visibility(mut s, false)?
+}
+
+priv fn reset_visibility(mut s: Session, all: bool) fails { SessionIssue } {
     if s.visibility.reset_on_hide.is_empty() { return }
     for pass in 0..s.layout.reset_limit + 1 {
         let changed = false
-        for path in reset_candidates(s) {
+        for path in reset_candidates(s, all) {
             if !needs_reset(s, path) { continue }
             if pass == s.layout.reset_limit { fail SessionIssue { code: "MAX_HIDDEN_RESET_PASSES_EXCEEDED", path: path.clone() } }
             write_cell(mut s, path, Cell.Ready { value: Value.Null })

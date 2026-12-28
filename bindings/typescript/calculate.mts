@@ -197,7 +197,7 @@ export interface FunctionCommand {
   };
 }
 
-export type Command =
+type Operation =
   | { schema: readonly string[] | null }
   | { explain: string }
   | { asyncValidation: AsyncRequest }
@@ -216,7 +216,30 @@ export type Command =
   | { undo: null }
   | { redo: null };
 
+export type ReadCommand = Extract<
+  Operation,
+  | { schema: unknown }
+  | { explain: string }
+  | { read: unknown }
+  | { visibility: unknown }
+  | { rows: string }
+  | { validate: unknown }
+  | { validationPaths: unknown }
+  | { validationView: unknown }
+>;
+export type StageRequest =
+  | { begin: null | boolean }
+  | { apply: Mutation }
+  | { read: ReadCommand }
+  | { seal: null }
+  | { commit: null }
+  | { discard: null };
+export type Command = Operation | { stage: StageRequest };
+
 export interface Updates extends Fields {
+  evaluatedPaths?: string[];
+  traceVisibilityErrors?: Diagnostic[];
+  skippedNoOpCount?: number;
   rows?: { numeric: Row[]; presentation: Row[] };
   deletedPaths?: string[];
   orderChangedPaths?: string[];
@@ -226,25 +249,29 @@ export interface Updates extends Fields {
   metadataChangedPaths?: string[];
 }
 
-type Reply<C> = C extends { validationPaths: unknown }
-  ? { ok: true; paths: string[] }
-  : C extends { schema: unknown }
-    ? { ok: true; schema: Schema; exact: string[] }
-    : C extends { explain: string }
-      ? { ok: true; explanation: Explanation }
-      : C extends { asyncValidation: infer Request }
-        ? AsyncResponse<Request>
-        : C extends { validate: unknown }
-          ? { ok: true; result: ValidationResult }
-          : C extends { validationStatus: unknown } | { validationView: unknown }
-            ? { ok: true; status: ValidationStatus }
-            : C extends { visibility: unknown }
-              ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
-              : C extends { export: null }
-                ? { ok: true; state: OrderedSnapshot }
-                : C extends SnapshotCommand
-                  ? { ok: true; state: Snapshot }
-                  : Updates;
+type Reply<C> = C extends { stage: { read: infer Q } }
+  ? Reply<Q>
+  : C extends { stage: { begin: null | boolean } | { apply: Mutation } | { discard: null } }
+    ? { ok: true }
+    : C extends { validationPaths: unknown }
+      ? { ok: true; paths: string[] }
+      : C extends { schema: unknown }
+        ? { ok: true; schema: Schema; exact: string[] }
+        : C extends { explain: string }
+          ? { ok: true; explanation: Explanation }
+          : C extends { asyncValidation: infer Request }
+            ? AsyncResponse<Request>
+            : C extends { validate: unknown }
+              ? { ok: true; result: ValidationResult }
+              : C extends { validationStatus: unknown } | { validationView: unknown }
+                ? { ok: true; status: ValidationStatus }
+                : C extends { visibility: unknown }
+                  ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
+                  : C extends { export: null }
+                    ? { ok: true; state: OrderedSnapshot }
+                    : C extends SnapshotCommand
+                      ? { ok: true; state: Snapshot }
+                      : Updates;
 
 export type SessionResult<C extends Command | FunctionCommand = Command> =
   | Failure

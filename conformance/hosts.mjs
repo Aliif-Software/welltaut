@@ -14,6 +14,7 @@ import { checkMigrations } from './migrations.mjs';
 import { WtEngine, EngineHistory } from './reference.mjs';
 import { scenarios } from './scenarios.mjs';
 import { schemas } from './schemas.mjs';
+import { checkStages } from './stages.mjs';
 import { checkStates } from './states.mjs';
 import { checkValidations } from './validation.mjs';
 import { checkVisibility } from './visibility.mjs';
@@ -149,6 +150,7 @@ try {
   await checkVisibility({ runtime, example, nativeFile, directory, compile });
   await checkValidations({ runtime, example, nativeFile, directory, compile });
   await checkAsync({ runtime, example, nativeFile, directory, compile });
+  await checkStages({ runtime, nativeFile, example, directory });
   checkFunctions({ runtime, example, nativeFile });
   checkHandles(module);
   await checkLimits(runtime, example, nativeFile, directory);
