@@ -83,6 +83,12 @@ export type ValueNode = { kind: 'value'; value: Input; decimal?: true } | { kind
 export function request<C extends Command>(session: Session, command: C): Extract<SessionResult<C>, { ok: true }> {
   const result = session.execute(command);
   if (!result.ok) {
+    if (result.message) {
+      const { code, path, reason, message } = result;
+      const operation =
+        reason?.startsWith('position') && !('compile' in command) ? { operation: 'PATCH_METADATA' } : {};
+      throw new WtProtocolError(code, '', message, { path, reason, ...operation });
+    }
     let message = result.code;
     if (result.code === 'WT_ENGINE_NOT_COMPILED') message = 'Engine not compiled';
     else if (result.code === 'COMPILE_INVALID_METADATA' && ('batch' in command || 'preview' in command))
@@ -429,9 +435,12 @@ export class Engine {
   getCollectionRowKey(path: string, index: number) {
     return this.getCollectionRows(path).find((row) => row.index === index)?.key;
   }
+  readonly dependencyGraph = Object.freeze({
+    getDependencies: (path: string) => request(this.readSession, { dependencies: path }).dependencies,
+  });
   resolveCollectionPath(path: string, key: string, field: string) {
     const row = this.getCollectionRows(path).find((row) => row.key === key);
-    if (!row) throw new WtProtocolError('WT_INVALID_COMMAND', path);
+    if (!row) return '';
     return path + '[' + row.index + '].' + field;
   }
   appendItem(path: string, payload: Record<string, Input> = {}) {

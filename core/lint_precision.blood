@@ -1,0 +1,132 @@
+namespace welltaut
+
+// A comparison can consume rational inputs without materializing a rounded
+// decimal. A callback always receives materialized arguments. Carry that
+// distinction down the expression in an explicit stack, including lazy arms.
+@derive(Copy)
+priv struct NumericContext {
+    id: u64
+    exact: bool = false
+}
+
+priv fn preserves_ratio(name: str) -> bool {
+    match name {
+        "IF" | "COALESCE" | "ABS" | "AVG" | "SUM" | "SUM_IF" | "MIN" | "MAX" | "MOD" | "POWER" => true,
+        _ => false,
+    }
+}
+
+priv fn implicit_rounding(expr: Expression, custom: Set<str>) -> bool {
+    let stack: Vec<NumericContext> = [NumericContext { id: expr.root }]
+    while stack.try_pop() is .Some(item) {
+        let exact = item.exact
+        match expr.nodes[item.id] {
+            .Binary { left, right, op } => {
+                if !exact && op == "/" { return true }
+                let compare = op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">="
+                stack.push(NumericContext { id: left, exact: exact || compare })
+                stack.push(NumericContext { id: right, exact: exact || compare })
+            },
+            .Unary { argument, .. } => stack.push(NumericContext { id: argument, exact }),
+            .Conditional { test_id, yes, no } => {
+                stack.push(NumericContext { id: test_id, exact })
+                stack.push(NumericContext { id: yes, exact })
+                stack.push(NumericContext { id: no, exact })
+            },
+            .Member { base, .. } | .Index { base, .. } | .Wildcard { base } => stack.push(NumericContext { id: base, exact }),
+            .Call { name, args } => {
+                let builtin = !custom.contains(name)
+                if builtin && (name == "SQRT" || (!exact && name == "AVG")) { return true }
+                if builtin && !exact && name == "POWER" {
+                    if args.len() < 2 { return true }
+                    let .Number { raw } = expr.nodes[args[1]] else { return true }
+                    if raw.starts_with("-") { return true }
+                }
+                let rounding = builtin && (name == "ROUND" || name == "FLOOR" || name == "CEIL")
+                let retain = builtin && (name == "CONTAINS" || name == "IS_NULL" || (exact && preserves_ratio(name)))
+                for i in 0..args.len() {
+                    if i == 0 && rounding && !custom.contains("SQRT") {
+                        if expr.nodes[args[i]] is Node.Call { name: callee, args: inputs } {
+                            if callee == "SQRT" && inputs.len() == 1 {
+                                stack.push(NumericContext { id: inputs[0], exact: true })
+                                continue
+                            }
+                        }
+                    }
+                    stack.push(NumericContext { id: args[i], exact: retain || (i == 0 && rounding) })
+                }
+            },
+            _ => {},
+        }
+    }
+    false
+}
+
+priv fn lint_sources(layout: Layout, columns: Map<str, Vec<str>>, dependencies: Vec<str>) -> Vec<str> {
+    let sources = Vec.new<str>()
+    for path in dependencies {
+        let wildcard = wildcard_column(path)
+        let before = sources.len()
+        if path.contains("[*]") {
+            if columns.get_view(wildcard) is .Some(paths) {
+                for candidate in paths {
+                    if path == wildcard || matches_wildcard(path, candidate) { sources.push(candidate.clone()) }
+                }
+            }
+        }
+        if sources.len() == before {
+            if layout.fields.contains(path) { sources.push(path.clone()) }
+            else { sources.push(move wildcard) }
+        }
+    }
+    sources
+}
+
+priv fn lint_precision(mut report: LintReport, layout: Layout) {
+    let columns = collect_columns(layout.fields)
+    let reverse = Map.new<str, Vec<str>>()
+    let promotes = !report.custom.contains("DECIMAL")
+    for rule in report.expressions {
+        let path = rule.site.path
+        if !rule.site.value || report.standard.contains(path) { continue }
+        if promotes && calls_decimal(rule.expr) { let _ = report.exact.insert(path.clone()) }
+        for source in lint_sources(layout, columns, rule.dependencies) {
+            let i = reverse.ensure(source.clone(), [])
+            reverse.with_value_mut(i) { mut targets => targets.push(path.clone()) }
+        }
+    }
+    // Propagate each field once, even on schemas with feedback.
+    let queue = report.exact.items_view().to_vec()
+    while queue.try_pop() is .Some(source) {
+        if reverse.get_view(source) is .Some(targets) {
+            for target in targets {
+                if report.exact.insert(target.clone()) { queue.push(target.clone()) }
+            }
+        }
+    }
+    for rule in report.expressions {
+        let path = rule.site.path
+        let exact = report.exact.contains(path)
+        if !exact && !rule.site.value {
+            exact = (promotes && !report.standard.contains(path) && calls_decimal(rule.expr)) ||
+                uses_decimal(lint_sources(layout, columns, rule.dependencies), report.exact)
+        }
+        if exact && implicit_rounding(rule.expr, report.custom) {
+            report.issues.push(LintIssue {
+                severity: "warning", code: "UNROUNDED_DECIMAL_DIVISION", path: path.clone()
+                message: "${rule.site.label} at \"$path\" uses a decimal operation that rounds at the configured division scale"
+            })
+        } else if !exact && !report.custom.contains("ROUND") {
+            for node in rule.expr.nodes {
+                if node is Node.Call { name, .. } {
+                    if name != "ROUND" { continue }
+                    report.issues.push(LintIssue {
+                        severity: "warning", code: "NON_DECIMAL_ROUND", path: path.clone()
+                        message: "${rule.site.label} at \"$path\" calls \"ROUND\" without decimal precision"
+                    })
+                    break
+                }
+            }
+        }
+    }
+}

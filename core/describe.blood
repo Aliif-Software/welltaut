@@ -57,6 +57,12 @@ priv fn render_schema(live: LiveSession, selection: std.json.Value) -> str fails
     check_reply("{\"ok\":true,\"schema\":${std.json.encode(fields)},\"exact\":${std.json.encode(exact)}${live_status(live)}}")?
 }
 
+priv fn render_dependencies(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(path) = request.as_str() else { fail bad_request("path") }
+    let paths = live.engine.graph.dependencies(path)
+    check_reply("{\"ok\":true,\"dependencies\":${std.json.encode(paths)}${live_status(live)}}")?
+}
+
 priv fn render_explanation(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
     let .Some(path) = request.as_str() else { fail bad_request("path") }
     let s = live.engine

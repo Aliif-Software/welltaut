@@ -6,6 +6,7 @@ priv struct Savepoint {
     before: Map<str, Cell>
     visibility_before: Map<str, Visibility>
     dirty_before: Set<str>
+    conditional_before: Set<str>
 }
 
 pub struct Edit {
@@ -26,7 +27,7 @@ priv fn empty_delta() -> Delta {
 }
 
 pub fn Session.begin(mut s: Session) {
-    s.frames.push(Savepoint { before: Map.new(), visibility_before: Map.new(), dirty_before: s.dirty.clone() })
+    s.frames.push(Savepoint { before: Map.new(), visibility_before: Map.new(), dirty_before: s.dirty.clone(), conditional_before: s.conditional.clone() })
 }
 
 priv fn no_transaction() -> SessionIssue {
@@ -83,7 +84,7 @@ pub fn Session.stage(mut s: Session, path: str, move value: Value) fails { Sessi
 priv fn dirty_dependents(mut s: Session, path: str) {
     let stack = s.graph.consumers(path)
     while stack.try_pop() is .Some(dep) {
-        if s.dirty.insert(dep.clone()) {
+        if s.dirty.insert(dep.clone()) || s.conditional.remove(dep) {
             for child in s.graph.consumers(dep) { stack.push(child.clone()) }
         }
     }
@@ -111,6 +112,7 @@ pub fn Session.rollback(mut s: Session) fails { SessionIssue } {
     }
     restore_visibility(mut s.visibility, frame.visibility_before)
     s.dirty = move frame.dirty_before
+    s.conditional = move frame.conditional_before
 }
 
 priv fn flush_dirty(mut s: Session) fails { SessionIssue } {

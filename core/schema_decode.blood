@@ -38,7 +38,7 @@ priv fn decode_numeric_mode(v: std.json.Value, path: str) -> NumericMode fails {
     match field_text(v, path)? {
         "DECIMAL" => .Decimal,
         "STANDARD" => .Standard,
-        _ => fail invalid_field(path),
+        _ => fail invalid_metadata(path, "INVALID_PRECISION"),
     }
 }
 
@@ -72,13 +72,18 @@ priv fn decode_field(v: std.json.Value, path: str, mut layout: Layout, depth: u6
                 field.template = .Some(layout.templates.len())
                 layout.templates.push(move template)
             },
-            "visibility" => { field.visibility = .Some(decode_visibility(values.get(i), path)?) },
+            "visibility" => {
+                field.visibility = try { .Some(decode_visibility(values.get(i), path)?) } catch {
+                    SessionIssue { .. } => fail invalid_metadata(path, "INVALID_VISIBILITY_BEHAVIOR"),
+                }
+            },
             "validations" => { field.checks = decode_checks(values.get(i), path)?; field.has_checks = true },
             _ => fail invalid_field(path),
         }
     }
     if (field.group || field.template.is_some()) && (field.initial.is_some() || field.rule.is_some()) {
-        fail invalid_field(path)
+        let reason = if field.group { "INVALID_GROUP_FIELD" } else { "INVALID_COLLECTION_FIELD" }
+        fail invalid_metadata(path, reason)
     }
     field
 }
@@ -90,7 +95,10 @@ priv fn decode_fields(v: std.json.Value, prefix: str, mut layout: Layout, depth:
     for i in 0..keys.len() {
         let key = keys.get(i).clone()
         let path = "${prefix}${key}"
-        if fields.contains(key) || !valid_declaration(key, depth != 0) { fail invalid_field(path) }
+        if fields.contains(key) || !valid_declaration(key, depth != 0) {
+            let reason = if forbidden_segment(key) { "FORBIDDEN_PROTO_SEGMENT" } else { "INVALID_PATH" }
+            fail invalid_metadata(path, reason)
+        }
         let field = decode_field(values.get(i), path, mut layout, depth)?
         fields.insert(move key, move field)
     }
@@ -99,13 +107,16 @@ priv fn decode_fields(v: std.json.Value, prefix: str, mut layout: Layout, depth:
 
 priv fn valid_declaration(path: str, nested: bool) -> bool {
     if nested && path.contains("[") { return false }
-    if parse_path(path, false).is_none() { return false }
+    parse_path(path, false).is_some() && !forbidden_segment(path)
+}
+
+priv fn forbidden_segment(path: str) -> bool {
     if path.contains("__proto__") {
         for part in path.split(".") {
-            if part == "__proto__" || part.starts_with("__proto__[") { return false }
+            if part == "__proto__" || part.starts_with("__proto__[") { return true }
         }
     }
-    true
+    false
 }
 
 priv fn decode_options(mut layout: Layout, v: std.json.Value) fails { SessionIssue } {
@@ -120,6 +131,10 @@ priv fn decode_options(mut layout: Layout, v: std.json.Value) fails { SessionIss
             else if name == "maxTotalCollectionRows" { layout.rows.limits.total = n }
             else if name == "maxCollectionIndex" { layout.rows.limits.max_index = n }
             else { layout.reset_limit = n }
+            continue
+        }
+        if name == "defaultPrecision" {
+            layout.default_decimal = decode_numeric_mode(value, name)? is NumericMode.Decimal
             continue
         }
         if name == "schemaVersion" {

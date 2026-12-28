@@ -115,8 +115,8 @@ priv fn execute_host_command(mut live: LiveSession, request: std.json.Value) -> 
     try {
         dispatch_command(mut live, command, false)?
     } catch {
-        SessionIssue { code, path, calls, reason } => {
-            if calls.is_empty() { fail SessionIssue { code: code.clone(), path: path.clone(), reason: reason.clone() } }
+        SessionIssue { code, path, calls, reason, message } => {
+            if calls.is_empty() { fail SessionIssue { code: code.clone(), path: path.clone(), reason: reason.clone(), message: message.clone() } }
             check_reply("{\"ok\":true,\"calls\":${std.json.encode(calls)}${live_status(live)}}")?
         },
     }

@@ -6,6 +6,7 @@ import {
   createTransportSession,
   createEngineClass,
   createMigrations,
+  createLinter,
 } from '../bindings/typescript/client.ts';
 export { applyMigrations, migrateLegacyDecimalState } from '../packages/core/src/core/migration.ts';
 export {
@@ -34,5 +35,6 @@ const runtime =
     ? nativeRuntime(process.env.WT_NODE)
     : createRuntime(new WebAssembly.Module(readFileSync(process.env.WT_APPLICATION)));
 
+export const lintSchema = createLinter(runtime);
 export const WtEngine = createEngineClass(runtime);
 export const { renamePath, ensureDefault } = createMigrations(runtime);

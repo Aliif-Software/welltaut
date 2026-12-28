@@ -35,7 +35,9 @@ priv struct Layout {
     rows: Rows
     present: Set<str>
     reset_limit: u64 = 10
+    default_decimal: bool = false
     positions: bool = false
+    position_fields: Vec<str> = []
     unresolved: bool = false
     version: Option<str> = .None
 }
@@ -46,6 +48,14 @@ priv fn empty_layout() -> Layout {
 
 priv fn invalid_field(path: str) -> SessionIssue {
     SessionIssue { code: "COMPILE_INVALID_METADATA", path: path.clone() }
+}
+
+priv fn field_decimal(layout: Layout, field: Declaration) -> bool {
+    field.precision is NumericMode.Decimal || (layout.default_decimal && field.precision is NumericMode.Infer)
+}
+
+priv fn invalid_metadata(path: str, reason: str) -> SessionIssue {
+    SessionIssue { code: "COMPILE_INVALID_METADATA", path: path.clone(), reason: reason.clone() }
 }
 
 priv fn input_mode(precision: Precision, path: str) -> NumericMode {

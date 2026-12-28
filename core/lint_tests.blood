@@ -1,0 +1,37 @@
+namespace welltaut
+
+test "lint examines each rule without changing a live session" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"x\":{\"value\":1}}}}")?
+    let _ = execute_command(mut s, "{\"batch\":[{\"path\":\"x\",\"value\":2}]}")?
+    let report = execute_command(mut s, "{\"lint\":{\"schema\":{\"x\":{\"rule\":\" \",\"validations\":[{\"rule\":\"value >\",\"message\":\"bad\"}]},\"bad\":{\"rule\":\"missing\"}}}}")?
+    assert report.contains("EMPTY_RULE")
+    assert report.contains("INVALID_VALIDATION_SYNTAX")
+    assert report.contains("UNDEFINED_DEPENDENCY")
+    assert s.revision == 2 && s.past.len() == 1
+    let _ = execute_command(mut s, "{\"undo\":null}")?
+    assert as_number(s.engine.read("x")?)? == 1.0
+}
+
+test "lint handles callback boundaries, signed exponents and padded validator names" {
+    let s = new_live_session()
+    let schema = "{\"required\":{\"rule\":\"POWER(2, -1)\",\"precision\":\"DECIMAL\"},\"x\":{\"validations\":[{\"rule\":\" required \",\"message\":\"missing\"}]}}"
+    let report = execute_command(mut s, "{\"lint\":{\"schema\":${schema}}}")?
+    assert report.contains("UNROUNDED_DECIMAL_DIVISION")
+    assert report.contains("UNUSED_COMPUTED")
+    let custom = execute_command(mut s, "{\"lint\":{\"schema\":${schema},\"custom\":[\"POWER\"],\"impure\":[\"POWER\"]}}")?
+    assert !custom.contains("UNROUNDED_DECIMAL_DIVISION")
+    assert custom.contains("IMPURE_FUNCTION_CALL")
+    assert s.revision == 0
+}
+
+test "a missing indexed row can close a cycle until a concrete field overrides it" {
+    let s = new_live_session()
+    let fields = "\"rows\":{\"collection\":{\"itemSchema\":{\"a\":{\"rule\":\"total\"}}}},\"total\":{\"rule\":\"rows[3].a\"}"
+    let schema = "{${fields}}"
+    assert issue_code(mut s, "{\"compile\":{\"schema\":${schema}}}") == "COMPILE_CYCLE_DETECTED"
+    assert execute_command(mut s, "{\"lint\":{\"schema\":${schema}}}")?.contains("CYCLE_DETECTED")
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{${fields},\"rows[3].a\":{\"value\":2}}}}")?
+    assert as_number(s.engine.read("total")?)? == 2.0
+    assert s.engine.layout.fields.len() == 3
+}

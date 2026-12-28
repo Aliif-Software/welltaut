@@ -93,6 +93,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: op.clone() }
     }
     if op == "compile" { return replace_session(mut live, values.get(0))? }
+    if op == "lint" { return lint_schema(values.get(0), live_status(live))? }
     if op == "migrate" { return migrate_request(values.get(0), live_status(live))? }
     if op == "asyncValidation" { return async_command(mut live, values.get(0))? }
     if live.revision == 0 { fail SessionIssue { code: "WT_ENGINE_NOT_COMPILED", path: "" } }
@@ -111,6 +112,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
             validation_status(live, query, validation_context(values.get(0))?)?
         },
         "visibility" => render_visibility(live, values.get(0))?,
+        "dependencies" => render_dependencies(live, values.get(0))?,
         "schema" => render_schema(live, values.get(0))?,
         "lookup" => render_lookup(live, values.get(0))?,
         "explain" => render_explanation(live, values.get(0))?,

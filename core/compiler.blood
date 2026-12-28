@@ -104,7 +104,7 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
     let strictness = s.layout.unresolved
     s.layout.unresolved = strictness || field.runtime
     let dependencies = Vec.new<str>()
-    let decimal = field.precision is NumericMode.Decimal
+    let decimal = field_decimal(s.layout, field)
     if field.rule is .Some(source) {
         let expr = declared_rule(path, source)?
         if field.precision is NumericMode.Infer && calls_decimal(expr) { decimal = true }
@@ -164,8 +164,18 @@ priv fn compile_draft(move draft: Draft, source: Session) -> Session fails { Ses
     compile_candidate(move draft.layout, source.today.clone(), .Some(move draft.inputs), source.host, false)?
 }
 
+priv fn index_position_fields(mut layout: Layout) {
+    layout.position_fields.clear()
+    if layout.positions {
+        for path in layout.fields.keys_view() {
+            if path.ends_with(".position") { layout.position_fields.push(path.clone()) }
+        }
+    }
+}
+
 priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inputs: Option<Map<str, Value>>, host: HostFunctions, staged: bool) -> Session fails { SessionIssue } {
     let symbols = collect_symbols(layout)?
+    index_position_fields(mut layout)
     let s = empty_session(Set.new(), move today)
     s.host = host.clone()
     s.shape = index_shape(layout)
@@ -188,6 +198,7 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
                 if field.rule.is_some() && field.precision is NumericMode.Infer { inherit_precision(mut s, path, values) }
             }
         }
+        check_template_cycles(s.layout, symbols, s.graph)?
         // Symbolic nodes validate dormant rules. They are never evaluated as
         // concrete fields and cannot own live reverse edges.
         for path in symbols.templates.keys_view() { s.graph.unregister(path) }

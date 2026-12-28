@@ -1,0 +1,106 @@
+namespace welltaut
+
+// A concrete override can close a path through an unmaterialized sibling.
+// Check each referenced index and one unused representative for all other
+// rows. Bind siblings in their actual owner scope. Generic row identifiers
+// never enter the live registry, schema or execution graph.
+priv struct TemplateScopes {
+    sample: u64 = 9007199254740991
+    used: Set<u64> = Set.new()
+    paths: Set<str> = Set.new()
+    owners: Map<str, u64> = Map.new()
+}
+
+priv fn observe_indices(mut scopes: TemplateScopes, path: str) {
+    if !path.contains("[") { return }
+    let scope = row_scope(path)
+    for i in 0..scope.starts.len() {
+        if path.byte(scope.starts[i] + 1) == '*' { continue }
+        let _ = scopes.used.insert(scope.indices[i])
+        let _ = scopes.paths.insert(path.clone())
+    }
+}
+
+priv fn row_examples(layout: Layout, symbols: Symbols, graph: Graph) -> TemplateScopes {
+    let scopes = TemplateScopes {}
+    for i in 0..graph.declarations.len() {
+        observe_indices(mut scopes, graph.declarations.keys_view()[i])
+        for dep in graph.declarations.values_view()[i] { observe_indices(mut scopes, dep) }
+    }
+    if scopes.paths.is_empty() { return scopes }
+    while scopes.used.contains(scopes.sample) { scopes.sample -= 1 }
+    let sample = scopes.sample
+    for path in scopes.paths.items_view() {
+        let scope = row_scope(path)
+        let prefix = ""
+        let last: u64 = 0
+        for i in 0..scope.starts.len() {
+            prefix.push(path[last..scope.starts[i]])
+            let template: Option<u64> = if layout.fields.get_view(prefix) is .Some(field) { field.template }
+                           else if symbols.templates.get_view(wildcard_column(prefix)) is .Some(field) { field.template }
+                           else { .None }
+            if path.byte(scope.starts[i] + 1) == '*' { prefix.push("[$sample]") }
+            else { prefix.push(path[scope.starts[i]..scope.ends[i]]) }
+            if template is .Some(id) { let _ = scopes.owners.ensure(prefix.clone(), id) }
+            last = scope.ends[i]
+        }
+    }
+    scopes
+}
+
+priv fn check_template_cycles(layout: Layout, symbols: Symbols, graph: Graph) fails { SessionIssue } {
+    // A dormant input has no outgoing reads. Only computed or guarded
+    // templates can close a cycle that the concrete graph did not cover.
+    let reads = for field in symbols.templates.values_view() {
+        if field.rule.is_some() || field.visibility.is_some() { break true }
+    } else { false }
+    if !reads { return }
+    let scopes = row_examples(layout, symbols, graph)
+    if scopes.owners.is_empty() { return }
+    let sample = scopes.sample
+    let fields = Map.new<str, Declaration>()
+    for i in 0..layout.fields.len() {
+        let name = layout.fields.keys_view()[i]
+        let declaration = layout.fields.values_view()[i]
+        fields.insert(name.clone(), declaration.clone())
+        if declaration.template is .Some(id) { let _ = scopes.owners.ensure("${name}[$sample]", id) }
+    }
+    let names = symbols.names.clone()
+    let offset: u64 = 0
+    while offset < scopes.owners.len() {
+        let owner = scopes.owners.keys_view()[offset].clone()
+        let row = layout.templates[scopes.owners.values_view()[offset]]
+        offset += 1
+        for i in 0..row.len() {
+            let path = "${owner}.${row.keys_view()[i]}"
+            if fields.contains(path) { continue }
+            if fields.len() >= 200000 { fail invalid_field(wildcard_column(owner)) }
+            let field = row.values_view()[i]
+            if field.template is .Some(id) { let _ = scopes.owners.ensure("${path}[$sample]", id) }
+            let _ = names.insert(path.clone())
+            fields.insert(move path, field.clone())
+        }
+    }
+    let analysis = Graph.new()
+    for i in 0..fields.len() {
+        let path = fields.keys_view()[i]
+        if graph.declarations.get_view(path) is .Some(edges) {
+            analysis.register(path, edges[..])
+            continue
+        }
+        let field = fields.values_view()[i]
+        let edges = Vec.new<str>()
+        if field.rule is .Some(source) {
+            let rule = declared_rule(path, source)?
+            edges = bind_rule(path, mut rule, names, layout)?
+        }
+        if field.visibility is .Some(visibility) {
+            let rule = declared_rule(path, visibility.source)?
+            for dep in bind_rule(path, mut rule, names, layout)? { edges.push(dep.clone()) }
+        }
+        analysis.register(path, edges)
+    }
+    let columns = collect_columns(fields)
+    for i in 0..columns.len() { analysis.replace_column(columns.keys_view()[i], columns.values_view()[i]) }
+    if analysis.plan(analysis.declarations.keys_view()).is_none() { fail cycle_issue() }
+}

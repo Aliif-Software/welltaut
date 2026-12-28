@@ -89,26 +89,40 @@ priv fn resolves(fields: Set<str>, path: str) -> bool {
     fields.contains(path) || path.contains("[") && fields.contains(wildcard_column(path))
 }
 
-priv fn position_binding(owner: str, scope: RowScope, name: str, fields: Set<str>, rows: Rows) -> Option<Node> fails { SessionIssue } {
+priv fn position_issue(owner: str, name: str, collision: bool) -> SessionIssue {
+    let reason = if collision { "positionCollision" } else { "positionScope" }
+    let message = if collision {
+        "Position binding \"$name\" at \"$owner\" would shadow an existing field."
+    } else { "Position binding \"$name\" is out of scope at \"$owner\"." }
+    SessionIssue { code: "COMPILE_INVALID_METADATA", path: owner.clone(), reason, message: move message }
+}
+
+priv fn position_binding(owner: str, scope: RowScope, name: str, fields: Set<str>, layout: Layout) -> Option<Node> fails { SessionIssue } {
     let level: u64 = 0
-    if name == "$$item.position" { fail invalid_field(owner) }
+    if name == "$$item.position" { fail position_issue(owner, name, false) }
     if name != "$$position" {
         if !name.starts_with("$$parent") || !name.ends_with(".position") { return .None }
         let suffix = name[7..name.len() - 9]
         level = 1
         if !suffix.is_empty() {
-            let .Some(n) = parse_row_index(suffix) else { fail invalid_field(owner) }
-            if n < 2 { fail invalid_field(owner) }
+            for i in 0..suffix.len() { if !digit(suffix.byte(i)) { return .None } }
+            let .Some(n) = parse_row_index(suffix) else { fail position_issue(owner, name, false) }
+            if n < 2 { fail position_issue(owner, name, false) }
             level = n
         }
     }
-    if level >= scope.ends.len() { fail invalid_field(owner) }
+    if level >= scope.ends.len() { fail position_issue(owner, name, false) }
     let row = scope.ends.len() - 1 - level
     let parent = owner[..scope.ends[row]]
     let shadow = if level == 0 { "$$position" } else { "${parent}.position" }
-    if resolves(fields, shadow) { fail invalid_field(owner) }
+    if resolves(fields, shadow) { fail position_issue(owner, name, true) }
+    if shadow.contains("[*]") {
+        for path in layout.position_fields {
+            if matches_wildcard(shadow, path) { fail position_issue(owner, name, true) }
+        }
+    }
     let path = owner[..scope.starts[row]]
-    let rank = row_position(rows, path, scope.indices[row]) ?? 0
+    let rank = row_position(layout.rows, path, scope.indices[row]) ?? 0
     .Some(Node.RowIndex { value: rank, item_alias: false })
 }
 
@@ -134,7 +148,7 @@ priv fn bind_expression(owner: str, mut rule: Expression, fields: Set<str>, layo
         while rule.nodes[id] is Node.Index { base, .. } { id = base }
         let .Some(name) = reference_path(rule, id) else { continue }
         if layout.positions {
-            if position_binding(owner, scope, name, fields, layout.rows)? is .Some(value) {
+            if position_binding(owner, scope, name, fields, layout)? is .Some(value) {
                 rule.nodes[id] = move value
                 continue
             }

@@ -22,6 +22,7 @@ export type Schema = Record<string, Declaration>;
 export type Calculation = {
   options?: {
     positionBindings?: boolean;
+    defaultPrecision?: Precision;
     schemaVersion?: string;
     allowUnresolvedDependencies?: boolean;
     maxCollectionRows?: number;
@@ -47,6 +48,7 @@ export interface Fields {
 interface Failure {
   ok: false;
   reason?: string;
+  message?: string;
   code: string;
   path: string;
 }
@@ -207,9 +209,23 @@ export interface FunctionCommand {
   };
 }
 
+export interface SchemaLintIssue {
+  code: string;
+  path: string;
+  message: string;
+  severity: 'error' | 'warning' | 'info';
+}
+
+export interface SchemaLintResult {
+  ok: boolean;
+  issues: SchemaLintIssue[];
+}
+
 type Operation =
+  | { lint: { schema: Schema; options?: Calculation['options']; custom?: string[]; impure?: string[] } }
   | { schema: readonly string[] | null }
   | { lookup: string }
+  | { dependencies: string }
   | { explain: string }
   | { asyncValidation: AsyncRequest }
   | SnapshotCommand
@@ -239,6 +255,7 @@ export type ReadCommand = Extract<
   Operation,
   | { schema: unknown }
   | { lookup: string }
+  | { dependencies: string }
   | { explain: string }
   | { read: unknown }
   | { visibility: unknown }
@@ -279,27 +296,35 @@ type Reply<C> = C extends { stage: { read: infer Q } }
     ? { ok: true; removals: Record<string, number[]> }
     : C extends { stage: { begin: null | boolean } | { import: unknown } | { apply: Mutation } | { discard: null } }
       ? { ok: true }
-      : C extends { validationPaths: unknown }
-        ? { ok: true; paths: string[] }
-        : C extends { schema: unknown }
-          ? { ok: true; schema: Schema; exact: string[] }
-          : C extends { lookup: string }
-            ? { ok: true; field: FieldLookup | null }
-            : C extends { explain: string }
-              ? { ok: true; explanation: Explanation }
-              : C extends { asyncValidation: infer Request }
-                ? AsyncResponse<Request>
-                : C extends { validate: unknown }
-                  ? { ok: true; result: ValidationResult }
-                  : C extends { validationStatus: unknown } | { validationView: unknown }
-                    ? { ok: true; status: ValidationStatus }
-                    : C extends { visibility: unknown }
-                      ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
-                      : C extends { export: null }
-                        ? { ok: true; state: OrderedSnapshot }
-                        : C extends SnapshotCommand
-                          ? { ok: true; state: Snapshot }
-                          : Updates;
+      : C extends { lint: unknown }
+        ? { ok: true; lint: SchemaLintResult; functionNames: string[] }
+        : C extends { dependencies: string }
+          ? { ok: true; dependencies: string[] }
+          : C extends { validationPaths: unknown }
+            ? { ok: true; paths: string[] }
+            : C extends { schema: unknown }
+              ? { ok: true; schema: Schema; exact: string[] }
+              : C extends { lookup: string }
+                ? { ok: true; field: FieldLookup | null }
+                : C extends { explain: string }
+                  ? { ok: true; explanation: Explanation }
+                  : C extends { asyncValidation: infer Request }
+                    ? AsyncResponse<Request>
+                    : C extends { validate: unknown }
+                      ? { ok: true; result: ValidationResult }
+                      : C extends { validationStatus: unknown } | { validationView: unknown }
+                        ? { ok: true; status: ValidationStatus }
+                        : C extends { visibility: unknown }
+                          ? {
+                              ok: true;
+                              visibility: Record<string, boolean>;
+                              visibilityErrors: Record<string, Diagnostic>;
+                            }
+                          : C extends { export: null }
+                            ? { ok: true; state: OrderedSnapshot }
+                            : C extends SnapshotCommand
+                              ? { ok: true; state: Snapshot }
+                              : Updates;
 
 export type SessionResult<C extends Command | FunctionCommand = Command> =
   | Failure

@@ -20,15 +20,22 @@ pub struct ValidationResult {
     priv calls: Vec<std.json.Value> = []
 }
 
+priv fn builtin_check(source: str) -> Option<CompiledCheck> {
+    match source.trim() {
+        "required" => .Some(.Required),
+        "requiredTrue" => .Some(.RequiredTrue),
+        "email" => .Some(.Email),
+        _ => .None,
+    }
+}
+
 priv fn compile_checks(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool) fails { SessionIssue } {
     let checks = Vec.new<CompiledCheck>()
     let dependencies = Vec.new<str>()
     for check in field.checks {
-        match check.source.trim() {
-            "required" => checks.push(CompiledCheck.Required),
-            "requiredTrue" => checks.push(CompiledCheck.RequiredTrue),
-            "email" => checks.push(CompiledCheck.Email),
-            _ => {
+        match builtin_check(check.source) {
+            .Some(builtin) => checks.push(move builtin),
+            .None => {
                 let expr = declared_rule(path, check.source)?
                 let inputs = bind_expression(path, mut expr, names, s.layout, true)?
                 for name in inputs { dependencies.push(name.clone()) }

@@ -13,8 +13,7 @@ priv fn same_indices(left: Expression, right: Expression) -> bool {
     true
 }
 
-priv fn same_bindings(before: Session, after: Session, path: str) -> bool {
-    if before.graph.dependencies(path) != after.graph.dependencies(path) { return false }
+priv fn same_positions(before: Session, after: Session, path: str) -> bool {
     if !after.layout.positions { return true }
     if after.rules.get_view(path) is .Some(expr) {
         let .Some(previous) = before.rules.get_view(path) else { return false }
@@ -29,9 +28,9 @@ priv fn same_bindings(before: Session, after: Session, path: str) -> bool {
 
 priv fn replacement_changed(before: Session, after: Session, path: str) -> bool {
     let .Some(previous) = before.cells.get_view(path) else { return true }
-    if before.dirty.contains(path) || before.exact.contains(path) != after.exact.contains(path) { return true }
+    if before.dirty.contains(path) && !before.conditional.contains(path) || before.exact.contains(path) != after.exact.contains(path) { return true }
     if !same_row_owners(before.layout.rows, after.layout.rows, path) { return true }
-    if metadata_changed(before.layout, after.layout, path) || !same_bindings(before, after, path) { return true }
+    if metadata_changed(before.layout, after.layout, path) || before.graph.dependencies(path) != after.graph.dependencies(path) { return true }
     if after.rules.contains(path) { return !before.rules.contains(path) }
     let .Some(next) = after.cells.get_view(path) else { return true }
     !same_cell(previous, next)
@@ -44,8 +43,10 @@ priv fn compile_replacement(move draft: Draft, source: Session, staged: bool) ->
     let s = compile_candidate(move draft.layout, source.today.clone(), .Some(move draft.inputs), source.host, true)?
     s.dirty.clear()
     let changed = Vec.new<str>()
+    let shifted = Vec.new<str>()
     for path in s.layout.fields.keys_view() {
         if replacement_changed(source, s, path) { changed.push(path.clone()) }
+        else if !same_positions(source, s, path) { shifted.push(path.clone()) }
         if s.rules.contains(path) && source.rules.contains(path) {
             if source.cells.lookup(path) is .Some(cell) { s.cells.insert(path.clone(), move cell) }
         }
@@ -70,6 +71,15 @@ priv fn compile_replacement(move draft: Draft, source: Session, staged: bool) ->
     for path in changed {
         if s.rules.contains(path) || s.visibility.rules.contains(path) { let _ = s.dirty.insert(path.clone()) }
         dirty_dependents(mut s, path)
+    }
+    // Keep the whole affected region schedulable for targeted reads. A
+    // conditional node becomes active only if its parent changes at flush.
+    if !shifted.is_empty() {
+        for path in shifted { let _ = s.dirty.insert(path.clone()) }
+        let .Some(affected) = s.graph.plan(shifted) else { fail cycle_issue() }
+        for path in affected {
+            if s.dirty.insert(path.clone()) { let _ = s.conditional.insert(path.clone()) }
+        }
     }
     if !staged {
         s.frames.clear()

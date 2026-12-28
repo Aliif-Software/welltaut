@@ -10,6 +10,8 @@ import type { Runtime, Schema, Calculation } from './calculate.mts';
 import { Engine, type EngineOptions } from './engine.mts';
 import type { Publisher } from './lifecycle.mts';
 
+export { createLinter } from './lint.mts';
+export type { SchemaLintIssue, SchemaLintResult } from './calculate.mts';
 export { createMigrations } from './migration.mts';
 export { createRuntime, createTransportSession } from './calculate.mts';
 export { EngineHistory } from '../../packages/core/src/core/history';

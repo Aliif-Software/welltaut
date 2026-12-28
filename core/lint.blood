@@ -1,0 +1,170 @@
+namespace welltaut
+
+@derive(std.Json)
+priv struct LintIssue {
+    severity: str = "error"
+    code: str
+    path: str
+    message: str
+}
+
+priv struct LintSite {
+    path: str
+    label: str
+    empty: str
+    syntax: str
+    value: bool = false
+    validation: bool = false
+}
+
+priv struct LintRule {
+    site: LintSite
+    expr: Expression
+    dependencies: Vec<str>
+}
+
+priv struct LintReport {
+    issues: Vec<LintIssue> = []
+    expressions: Vec<LintRule> = []
+    used: Set<str> = Set.new()
+    exact: Set<str> = Set.new()
+    standard: Set<str> = Set.new()
+    impure: Set<str> = Set.new()
+    custom: Set<str> = Set.new()
+    calls: Set<str> = Set.new()
+}
+
+priv fn lint_error(mut report: LintReport, path: str, code: str, message: str) {
+    report.issues.push(LintIssue { code: code.clone(), path: path.clone(), message: message.clone() })
+}
+
+priv fn lint_warning(mut report: LintReport, path: str, code: str, message: str) {
+    report.issues.push(LintIssue { severity: "warning", code: code.clone(), path: path.clone(), message: message.clone() })
+}
+
+priv fn lint_expression(mut report: LintReport, layout: Layout, symbols: Symbols, move site: LintSite, source: str) {
+    let path = site.path
+    if source.trim().is_empty() {
+        lint_error(mut report, path, site.empty, "${site.label} at \"$path\" is empty")
+        return
+    }
+    if site.validation && builtin_check(source).is_some() { return }
+    let expr = try { parse_expression(source)? } catch {
+        ParseIssue { message, .. } => {
+            lint_error(mut report, path, site.syntax, message)
+            return
+        },
+    }
+    let seen = Set.new<str>()
+    for node in expr.nodes {
+        if node is Node.Call { name, .. } {
+            let _ = report.calls.insert(name.clone())
+            if report.impure.contains(name) && seen.insert(name.clone()) {
+                lint_warning(mut report, path, "IMPURE_FUNCTION_CALL", "${site.label} at \"$path\" calls impure function \"$name\"")
+            }
+        }
+    }
+    let deps = try { bind_expression(path, mut expr, symbols.names, layout, site.validation)? } catch {
+        SessionIssue { code, path: dep, message, .. } => {
+            if code == "COMPILE_UNDEFINED_IDENTIFIER" {
+                lint_error(mut report, path, "UNDEFINED_DEPENDENCY", "${site.label} at \"$path\" references undefined field \"$dep\"")
+            } else if code == "COMPILE_INVALID_SYNTAX" {
+                lint_error(mut report, path, "PATTERN_INVALID", "Invalid pattern at \"$path\"")
+            } else { lint_error(mut report, path, "INVALID_FIELD_METADATA", message) }
+            return
+        },
+    }
+    for dep in deps {
+        let _ = report.used.insert(dep.clone())
+        if dep.contains("[") { let _ = report.used.insert(wildcard_column(dep)) }
+    }
+    report.expressions.push(LintRule { site: move site, expr: move expr, dependencies: move deps })
+}
+
+// Visit author declarations once, in source order. Each expression reports its
+// own failure so a bad rule never suppresses errors in sibling validations.
+priv fn lint_fields(mut report: LintReport, layout: Layout, symbols: Symbols, fields: Map<str, Declaration>, prefix: str) {
+    for i in 0..fields.len() {
+        let path = "${prefix}${fields.keys_view()[i]}"
+        let field = fields.values_view()[i]
+        if field.precision is NumericMode.Standard { let _ = report.standard.insert(path.clone()) }
+        if field_decimal(layout, field) {
+            let _ = report.exact.insert(path.clone())
+            if field.initial is .Some(initial) {
+                try { let _ = normalize_input(path, initial.clone(), true, "COMPILE_INVALID_METADATA")? } catch {
+                    SessionIssue { .. } => lint_error(mut report, path, "INVALID_DEFAULT_VALUE", "Invalid decimal default at \"$path\""),
+                }
+            }
+        }
+        if field.rule is .Some(source) {
+            if field.initial.is_some() {
+                lint_warning(mut report, path, "REDUNDANT_FIELD_VALUE", "Computed field \"$path\" also declares a value")
+            }
+            let site = LintSite { path: path.clone(), label: "Rule", empty: "EMPTY_RULE", syntax: "INVALID_RULE_SYNTAX", value: true }
+            lint_expression(mut report, layout, symbols, move site, source)
+        }
+        if field.visibility is .Some(guard) {
+            let site = LintSite { path: path.clone(), label: "Visibility rule", empty: "EMPTY_VISIBILITY", syntax: "INVALID_VISIBILITY_SYNTAX" }
+            lint_expression(mut report, layout, symbols, move site, guard.source)
+        }
+        for j in 0..field.checks.len() {
+            let site = LintSite {
+                path: path.clone(), label: "Validation rule #${j + 1}", empty: "EMPTY_VALIDATION"
+                syntax: "INVALID_VALIDATION_SYNTAX", validation: true
+            }
+            lint_expression(mut report, layout, symbols, move site, field.checks[j].source)
+        }
+        if field.template is .Some(id) {
+            lint_fields(mut report, layout, symbols, layout.templates[id], "${path}[*].")
+        }
+    }
+}
+
+priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails { SessionIssue } {
+    let layout = empty_layout()
+    let .Some(raw) = request.get_view("schema") else { fail invalid_field("") }
+    if request.get_view("options") is .Some(options) { decode_options(mut layout, options)? }
+    if request.get_view("custom") is .Some(names) {
+        for name in json_strings(names, "custom")? { let _ = report.custom.insert(name.clone()) }
+    }
+    if request.get_view("impure") is .Some(names) {
+        for name in json_strings(names, "impure")? { let _ = report.impure.insert(name.clone()) }
+    } else { let _ = report.impure.insert("TODAY") }
+    let fields = decode_fields(raw, "", mut layout, 0)?
+    layout.fields = move fields
+    initialize_rows(mut layout)?
+    index_position_fields(mut layout)
+    let symbols = collect_symbols(layout)?
+    lint_fields(mut report, layout, symbols, layout.fields, "")
+    lint_precision(mut report, layout)
+    for rule in report.expressions {
+        let path = rule.site.path
+        if !layout.fields.contains(path) || !rule.site.value || report.used.contains(path) || report.used.contains(wildcard_column(path)) { continue }
+        report.issues.push(LintIssue {
+            severity: "info", code: "UNUSED_COMPUTED", path: path.clone()
+            message: "Computed field \"$path\" is not referenced by other rules"
+        })
+    }
+    // Still look for independent feedback when a rule references a missing
+    // field. A staged compile builds bindings without executing any formula.
+    layout.unresolved = true
+    try { let _ = compile_candidate(move layout, .None, .None, HostFunctions {}, true)? } catch {
+        SessionIssue { code, path, .. } => {
+            if code == "COMPILE_CYCLE_DETECTED" { lint_error(mut report, path, "CYCLE_DETECTED", "Dependency cycle detected") }
+        },
+    }
+}
+
+priv fn lint_schema(request: std.json.Value, status: str) -> str fails { SessionIssue } {
+    let report = LintReport {}
+    try { lint_declarations(mut report, request)? } catch {
+        SessionIssue { path, reason, .. } => {
+            let code = if reason.is_empty() { "INVALID_FIELD_METADATA" } else { reason.clone() }
+            lint_error(mut report, path, code, "Invalid schema declaration at \"$path\"")
+        },
+    }
+    let ok = for issue in report.issues {
+        if issue.severity == "error" { break false }
+    } else { true }
+    check_reply("{\"ok\":true,\"lint\":{\"ok\":$ok,\"issues\":${std.json.encode(report.issues)}},\"functionNames\":${std.json.encode(report.calls.items_view().to_vec())}${status}}")?
+}

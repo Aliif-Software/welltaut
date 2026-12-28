@@ -22,7 +22,7 @@ pub fn session_submit_v1(handle: u64, input: [u8]) -> i32 {
     let result = std.hot.try_with_box_mut<Mailbox, i32>(handle) { mut box =>
         if !box.pending.is_empty() { return -3 }
         box.pending = try { execute_command(mut box.live, input)? } catch {
-            SessionIssue { code, path, reason } => render_failure(code, path, reason),
+            error => render_failure(error),
         }
         box.pending.len().to_i32()
     }

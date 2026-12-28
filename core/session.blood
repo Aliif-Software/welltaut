@@ -9,6 +9,9 @@ pub struct Session {
     priv trace: EvaluationTrace = EvaluationTrace {}
     priv frames: Vec<Savepoint>
     priv dirty: Set<str>
+    // Scheduled descendants of rank expressions run only if a direct
+    // dependency actually changes its effective value.
+    priv conditional: Set<str> = Set.new()
     priv graph: Graph
     priv visibility: VisibilityState
     priv validation: ValidationState
@@ -21,6 +24,7 @@ pub struct SessionIssue {
     path: str
     calls: Vec<std.json.Value> = []
     reason: str = ""
+    message: str = ""
 }
 
 pub fn compile_session(inputs: Map<str, Value>, rules: Map<str, str>) -> Session fails { SessionIssue } {
@@ -75,12 +79,26 @@ priv fn recompute(mut session: Session, plan: [str], dirty_only: bool) fails { S
     let blocked = Set.new<str>()
     for path in plan {
         if dirty_only && !session.dirty.remove(path) { continue }
+        if dirty_only && session.conditional.remove(path) { continue }
         if blocked.contains(path) {
             for child in session.graph.consumers(path) { let _ = blocked.insert(child.clone()) }
             continue
         }
         let count = calls.len()
-        refresh_node(mut session, path, mut calls)
+        if session.conditional.is_empty() {
+            refresh_node(mut session, path, mut calls)
+        } else {
+            let prior = session.cells.lookup(path) ?? Cell.Missing
+            let omitted = session.visibility.omitted.contains(path)
+            refresh_node(mut session, path, mut calls)
+            let changed = omitted != session.visibility.omitted.contains(path)
+            if !omitted {
+                if session.cells.get_view(path) is .Some(current) { changed = changed || !same_cell(prior, current) }
+            }
+            if changed {
+                for child in session.graph.consumers(path) { let _ = session.conditional.remove(child) }
+            }
+        }
         if count != calls.len() {
             for child in session.graph.consumers(path) { let _ = blocked.insert(child.clone()) }
         }
