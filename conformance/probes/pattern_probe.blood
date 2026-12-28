@@ -1,0 +1,39 @@
+namespace welltaut
+
+@derive(std.Json)
+priv struct PatternRequest {
+    source: Vec<u32>
+    subject: Vec<u32>
+    operation: str
+}
+
+priv fn examine_pattern(move request: PatternRequest) -> str fails { PatternIssue } {
+    if request.source.len() > 200 { fail pattern_error("length", 200) }
+    if request.subject.len() > 16384 { fail pattern_error("input", 0) }
+    let pattern = compile_units(move request.source)?
+    if request.operation == "size" {
+        let words = (pattern.code.len() + 1) * 4
+        for spans in pattern.classes { words += spans.len() * 2 }
+        return "$words"
+    }
+    if request.operation == "alphabet" {
+        let answers = ""
+        for i in 0..65536 {
+            answers.push(if pattern.search_units([i.to_u32()])? { "1" } else { "0" })
+        }
+        return answers
+    }
+    if pattern.search_units(request.subject)? { "true" } else { "false" }
+}
+
+@export("wt_probe_pattern")
+pub fn probe_pattern(input: [u8], mut output: [u8]) -> i32 {
+    let data = try { std.text.from_utf8_slice(input)? } catch { std.Malformed { .. } => return -1 }
+    let request = try { std.json.decode<PatternRequest>(data)? } catch { std.json.Bad { .. } => return -1 }
+    let reply = try { examine_pattern(move request)? } catch {
+        PatternIssue { reason, offset } => "$reason:$offset",
+    }
+    if reply.len() > output.len() { return -2 }
+    for i in 0..reply.len() { output[i] = reply.byte(i) }
+    reply.len().to_i32()
+}

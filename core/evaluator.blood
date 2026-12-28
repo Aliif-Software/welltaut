@@ -1,0 +1,174 @@
+namespace welltaut
+
+pub fn Expression.evaluate(expr: Expression, cells: Map<str, Cell>) -> Value fails { EvalIssue } {
+    expr.evaluate_with(cells, Runtime { decimal: false, today: .None })?
+}
+
+pub struct Runtime {
+    decimal: bool
+    today: Option<str>
+}
+
+pub fn Expression.evaluate_with(expr: Expression, cells: Map<str, Cell>, runtime: Runtime) -> Value fails { EvalIssue } {
+    evaluate_node(expr, cells, runtime, [], expr.root)?
+}
+
+priv fn read_cell(cells: Map<str, Cell>, path: str) -> Value fails { EvalIssue } {
+    let .Some(cell) = cells.get_view(path) else {
+        fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE" }
+    }
+    match cell {
+        Cell.Ready { value } => value.clone(),
+        Cell.Failed { issue } => fail issue.clone(),
+    }
+}
+
+priv fn parse_numeric(raw: str) -> Value fails { EvalIssue } {
+    let x = try { std.num.parse_f64(raw)? } catch {
+        std.Malformed { .. } => fail EvalIssue { code: "EVAL_NUMERIC_OVERFLOW" },
+    }
+    numeric(x)?
+}
+
+priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime, binding: [Value], id: u64) -> Value fails { EvalIssue } {
+    match expr.nodes[id] {
+        Node.Number { raw } => {
+            if runtime.decimal { return Value.Exact { value: parse_decimal(raw)? } }
+            parse_numeric(raw)?
+        },
+        Node.Boolean { value } => Value.Boolean { value },
+        Node.Text { value } => Value.Text { value: value.clone() },
+        Node.Null => Value.Null,
+        Node.Identifier { name } => {
+            if name == "$$item" && !binding.is_empty() { return binding[0].clone() }
+            read_operand(cells, name, runtime)?
+        },
+        Node.Unary { op, argument } => {
+            let v = evaluate_node(expr, cells, runtime, binding, argument)?
+            if op == "!" { return Value.Boolean { value: !as_boolean(v)? } }
+            if v is Value.Exact { value } {
+                return Value.Exact { value: Decimal { numerator: value.numerator.neg(), denominator: value.denominator.clone() } }
+            }
+            numeric(-as_number(v)?)?
+        },
+        Node.Binary { op, left, right } => {
+            let a = evaluate_node(expr, cells, runtime, binding, left)?
+            if op == "&&" || op == "||" {
+                if as_boolean(a)? == (op == "||") { return a }
+                let b = evaluate_node(expr, cells, runtime, binding, right)?
+                return Value.Boolean { value: as_boolean(b)? }
+            }
+            let b = evaluate_node(expr, cells, runtime, binding, right)?
+            apply_binary(op, a, b)?
+        },
+        Node.Conditional { test_id, yes, no } => {
+            let condition = evaluate_node(expr, cells, runtime, binding, test_id)?
+            let Value.Boolean { value } = condition else {
+                fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Ternary condition must evaluate to a boolean" }
+            }
+            evaluate_node(expr, cells, runtime, binding, if value { yes } else { no })?
+        },
+        Node.Call { name, args } => evaluate_call(expr, cells, runtime, binding, name, args)?,
+        Node.Index { base, index } => {
+            if reference_path(expr, id) is .Some(path) {
+                if cells.contains(path) { return read_operand(cells, path, runtime)? }
+            }
+            let parent = evaluate_node(expr, cells, runtime, binding, base)?
+            let Value.Array { items } = parent else { fail mismatch() }
+            if index >= items.len() { fail EvalIssue { code: "EVAL_OUT_OF_BOUNDS" } }
+            items[index].clone()
+        },
+        Node.Wildcard { base } | Node.Member { base, .. } => {
+            let .Some(path) = reference_path(expr, id) else {
+                let _ = evaluate_node(expr, cells, runtime, binding, base)?
+                fail mismatch()
+            }
+            if path.contains("[*]") { return read_column(cells, path)? }
+            if !binding.is_empty() && path.starts_with("$$item.") {
+                fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE" }
+            }
+            read_operand(cells, path, runtime)?
+        },
+    }
+}
+
+priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, runtime: Runtime, binding: [Value], name: str, args: [u64]) -> Value fails { EvalIssue } {
+    check_arity(name, args.len())?
+    if name == "TODAY" {
+        if !args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        let .Some(date) = runtime.today else { fail invalid_argument() }
+        let _ = day_number(date)?
+        return Value.Text { value: date.clone() }
+    }
+    if is_iterator(name) {
+        if args.len() != 2 && !(name == "SUM_IF" && args.len() == 3) {
+            fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" }
+        }
+        let source = evaluate_node(expr, cells, runtime, binding, args[0])?
+        let Value.Array { items } = source else { fail mismatch() }
+        return filtered(expr, cells, runtime, name, args, items)?
+    }
+    if name == "IF" {
+        if args.len() != 3 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        let condition = evaluate_node(expr, cells, runtime, binding, args[0])?
+        return evaluate_node(expr, cells, runtime, binding, if as_boolean(condition)? { args[1] } else { args[2] })?
+    }
+    if name == "COALESCE" {
+        if args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        for id in args {
+            let v = evaluate_node(expr, cells, runtime, binding, id)?
+            if v is Value.Null { continue }
+            return v
+        }
+        return Value.Null
+    }
+    let values = Vec.new<Value>()
+    for id in args { values.push(evaluate_node(expr, cells, runtime, binding, id)?) }
+    if runtime.decimal { return precise_builtin(name, values)? }
+    eager_builtin(name, values)?
+}
+
+priv fn is_iterator(name: str) -> bool {
+    name == "SUM_IF" || name == "COUNT_IF" || name == "ANY" || name == "ALL"
+}
+
+// A one-element view shadows the enclosing item without copying the blackboard.
+priv fn filtered(expr: Expression, cells: Map<str, Cell>, runtime: Runtime, name: str, args: [u64], items: [Value]) -> Value fails { EvalIssue } {
+    let total: f64 = 0.0
+    let exact = from_count(0)
+    for i in 0..items.len() {
+        let item = items[i..i + 1]
+        let selected = as_boolean(evaluate_node(expr, cells, runtime, item, args[1])?)?
+        if name == "ALL" && !selected { return Value.Boolean { value: false } }
+        if !selected { continue }
+        if name == "ANY" { return Value.Boolean { value: true } }
+        if name == "COUNT_IF" { total += 1.0 }
+        if name == "SUM_IF" {
+            let term = if args.len() == 3 { evaluate_node(expr, cells, runtime, item, args[2])? } else { item[0].clone() }
+            if runtime.decimal {
+                exact = exact.combine("+", exact_number(term)?)?
+                continue
+            }
+            let Value.Number { value } = term else { fail mismatch() }
+            total += value
+        }
+    }
+    if name == "ALL" || name == "ANY" { return Value.Boolean { value: name == "ALL" } }
+    if runtime.decimal {
+        if name == "COUNT_IF" { return Value.Exact { value: from_count(total.to_u64()) } }
+        return Value.Exact { value: move exact }
+    }
+    numeric(total)?
+}
+
+test "filtered aggregates bind each item and skip unused branches" {
+    let cells = Map.new<str, Cell>()
+    let items: Vec<Value> = [Value.Number { value: 2.0 }, Value.Number { value: 0.0 }]
+    cells.insert("items", Cell.Ready { value: Value.Array { items: move items } })
+    let sum = parse_expression("SUM_IF(items, $$item != 0, 10 / $$item)")?
+    assert as_number(sum.evaluate(cells)?)? == 5.0
+    let any = parse_expression("ANY(items, 1 / $$item > 0)")?
+    assert as_boolean(any.evaluate(cells)?)?
+    let all = parse_expression("ALL(items, 1 / $$item < 0)")?
+    assert !as_boolean(all.evaluate(cells)?)?
+}

@@ -1,0 +1,151 @@
+namespace welltaut
+
+// The v1 calculation request is self-contained. A call owns its compiled
+// session and all decoded data until the response has been copied out.
+priv fn bad_request(path: str) -> SessionIssue {
+    SessionIssue { code: "WT_INVALID_COMMAND", path: path.clone() }
+}
+
+priv fn decode_input(v: std.json.Value, path: str) -> Value fails { SessionIssue } {
+    match v {
+        .Null => Value.Null,
+        .Str { value } => Value.Text { value: value.clone() },
+        .Bool { value } => Value.Boolean { value },
+        .Number { .. } => {
+            let .Some(n) = v.as_f64() else { fail bad_request(path) }
+            Value.Number { value: if n == 0.0 { 0.0 } else { n } }
+        },
+        .List { items } => {
+            let values = Vec.new<Value>()
+            for i in 0..items.len() { values.push(decode_input(items.get(i), path)?) }
+            Value.Array { items: move values }
+        },
+        .Object { .. } => fail bad_request(path),
+    }
+}
+
+priv fn encode_result(v: Value) -> std.json.Value fails { EvalIssue } {
+    match v {
+        Value.Null => std.json.Value.Null,
+        Value.Number { value } => std.json.Value.from_f64(value),
+        Value.Text { value } => std.json.Value.Str { value: value.clone() },
+        Value.Boolean { value } => std.json.Value.Bool { value },
+        Value.Exact { value } => std.json.Value.Str { value: value.canonical()? },
+        Value.Array { items } => {
+            let result = std.buf.new<std.json.Value>()
+            for child in items { result.push(encode_result(child)?) }
+            std.json.Value.List { items: move result }
+        },
+    }
+}
+
+priv fn object_fields(obj: std.json.Value) -> Map<str, std.json.Value> fails { SessionIssue } {
+    let .Object { keys, values } = obj else { fail bad_request("") }
+    let fields = Map.new<str, std.json.Value>()
+    for i in 0..keys.len() {
+        let path = keys.get(i).clone()
+        if fields.contains(path) || parse_path(path, false).is_none() { fail bad_request(path) }
+        for part in path.split(".") {
+            if part == "__proto__" || part.starts_with("__proto__[") { fail bad_request(path) }
+        }
+        fields.insert(move path, values.get(i).clone())
+    }
+    fields
+}
+
+priv fn decode_edits(v: std.json.Value) -> Vec<Edit> fails { SessionIssue } {
+    let .List { items } = v else { fail bad_request("edits") }
+    let edits = Vec.new<Edit>()
+    for i in 0..items.len() {
+        let row = object_fields(items.get(i))?
+        let .Some(key) = row.get_view("path") else { fail bad_request("edits") }
+        let .Some(path) = key.as_str() else { fail bad_request("path") }
+        let .Some(value) = row.get_view("value") else { fail bad_request(path) }
+        if row.len() != 2 { fail bad_request(path) }
+        let input = decode_input(value, path)?
+        edits.push(Edit { path: move path, value: move input })
+    }
+    edits
+}
+
+priv fn read_result(s: Session, path: str) -> std.json.Value fails { EvalIssue } {
+    encode_result(s.read(path)?)?
+}
+
+priv fn render_session(s: Session) -> str {
+    let values = std.json.object()
+    let errors = std.json.object()
+    let decimals = Vec.new<str>()
+    for path in s.graph.declarations.keys_view() {
+        let result = try { read_result(s, path)? } catch {
+            EvalIssue { code, .. } => {
+                errors.push(path, std.json.Value.Str { value: code.clone() })
+                continue
+            },
+        }
+        if s.rules.contains(path) && s.exact.contains(path) && result.is_str() {
+            if s.cells.get_view(path) is .Some(cell) {
+                if cell is Cell.Ready { value } {
+                    if value is Value.Exact { .. } { decimals.push(path.clone()) }
+                }
+            }
+        }
+        values.push(path, result)
+    }
+    let data = values.finish().encode()
+    let problems = errors.finish().encode()
+    let tags = std.json.encode(decimals)
+    "{\"ok\":true,\"values\":$data,\"errors\":$problems,\"decimals\":$tags}"
+}
+
+pub fn calculate_json(input: [u8]) -> str fails { SessionIssue } {
+    let request = try { std.json.decode_value_bytes(input, 64)? } catch {
+        std.json.Bad { .. } => fail bad_request(""),
+    }
+    let fields = object_fields(request)?
+    let inputs = Map.new<str, Value>()
+    let rules = Map.new<str, str>()
+    let precision = Precision.new()
+    let edits = Vec.new<Edit>()
+    for i in 0..fields.len() {
+        let section = fields.keys_view()[i].clone()
+        if section == "edits" {
+            edits = decode_edits(fields.values_view()[i])?
+            continue
+        }
+        if section != "inputs" && section != "rules" && section != "precision" { fail bad_request(section) }
+        let entries = object_fields(fields.values_view()[i])?
+        for j in 0..entries.len() {
+            let path = entries.keys_view()[j].clone()
+            if section == "inputs" {
+                let value = decode_input(entries.values_view()[j], path)?
+                inputs.insert(move path, move value)
+            } else {
+                let .Some(text) = entries.values_view()[j].as_str() else { fail bad_request(path) }
+                if section == "rules" { rules.insert(move path, move text) }
+                else if text == "STANDARD" { let _ = precision.standard.insert(move path) }
+                else if text == "DECIMAL" { let _ = precision.decimal.insert(move path) }
+                else { fail bad_request(path) }
+            }
+        }
+    }
+    if !fields.contains("rules") { fail bad_request("rules") }
+    let s = compile_with_precision(inputs, rules, precision)?
+    let _ = s.batch(edits, false)?
+    render_session(s)
+}
+
+@export("wt_calculate_v1")
+pub fn calculate_v1(input: [u8], mut output: [u8]) -> i32 {
+    if input.len() > 1048576 { return -1 }
+    let reply = try { calculate_json(input)? } catch {
+        SessionIssue { code, path } => {
+            let key = std.json.encode(path)
+            "{\"ok\":false,\"code\":\"${code}\",\"path\":$key}"
+        },
+    }
+    if reply.len() > 4194304 { return -1 }
+    if output.len() < reply.len() { return -reply.len().to_i32() }
+    for i in 0..reply.len() { output[i] = reply.byte(i) }
+    reply.len().to_i32()
+}

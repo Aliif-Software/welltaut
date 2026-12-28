@@ -1,0 +1,76 @@
+namespace welltaut
+
+// Iterative Tarjan traversal keeps long chains off the WASM call stack.
+priv struct Frame {
+    node: str
+    deps: Vec<str>
+    next: u64
+    low: u64
+}
+
+priv struct Traversal {
+    indices: Map<str, u64>
+    active: Set<str>
+    stack: Vec<str>
+    frames: Vec<Frame>
+    cycles: Vec<Vec<str>>
+}
+
+priv fn Traversal.enter(mut t: Traversal, g: Graph, path: str) {
+    let index = t.indices.len()
+    t.indices.insert(path.clone(), index)
+    let _ = t.active.insert(path.clone())
+    t.stack.push(path.clone())
+    t.frames.push(Frame { node: path.clone(), deps: g.dependencies(path), next: 0, low: index })
+}
+
+priv fn Traversal.finish(mut t: Traversal, frame: Frame) {
+    if !t.frames.is_empty() {
+        let parent = t.frames.len() - 1
+        if frame.low < t.frames[parent].low { t.frames[parent].low = frame.low }
+    }
+    if t.indices.lookup(frame.node) != .Some(frame.low) { return }
+    let component = Vec.new<str>()
+    while t.stack.try_pop() is .Some(member) {
+        let _ = t.active.remove(member)
+        let root = member == frame.node
+        component.push(move member)
+        if root { break }
+    }
+    if component.len() > 1 || frame.deps.contains(frame.node) {
+        t.cycles.push(move component)
+    }
+}
+
+pub fn Graph.cycles(g: Graph) -> Vec<Vec<str>> {
+    let t = Traversal {
+        indices: Map.new()
+        active: Set.new()
+        stack: []
+        frames: []
+        cycles: []
+    }
+    for node in g.declarations.keys_view() {
+        if t.indices.contains(node) { continue }
+        t.enter(g, node)
+        while !t.frames.is_empty() {
+            let i = t.frames.len() - 1
+            let next = t.frames[i].next
+            if next == t.frames[i].deps.len() {
+                let .Some(done) = t.frames.try_pop() else { break }
+                t.finish(done)
+                continue
+            }
+            let dep = t.frames[i].deps[next].clone()
+            t.frames[i].next += 1
+            if t.indices.lookup(dep) is .Some(index) {
+                if t.active.contains(dep) && index < t.frames[i].low {
+                    t.frames[i].low = index
+                }
+            } else {
+                t.enter(g, dep)
+            }
+        }
+    }
+    t.cycles
+}

@@ -1,0 +1,42 @@
+namespace welltaut
+
+// Paths here have already matched the same template. Canonical row tokens
+// compare by digit count, then by digits. Padded rows never reach this sort.
+priv fn compare_rows(a: str, b: str) -> std.Ordering {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() {
+        if a.byte(i) == '[' {
+            let lhs = row_end(a, i)
+            let rhs = row_end(b, i)
+            if lhs != rhs { return lhs.cmp(rhs) }
+        }
+        if a.byte(i) != b.byte(i) { return a.byte(i).cmp(b.byte(i)) }
+        i += 1
+    }
+    a.len().cmp(b.len())
+}
+
+priv fn read_column(cells: Map<str, Cell>, pattern: str) -> Value fails { EvalIssue } {
+    if cells.get_view(pattern) is .Some(cell) {
+        if cell is Cell.Ready { value } {
+            if value is Value.Array { .. } { return value.clone() }
+        }
+    }
+    let paths = Vec.new<str>()
+    for path in cells.keys_view() {
+        if matches_wildcard(pattern, path) { paths.push(path.clone()) }
+    }
+    paths.sort_by { a, b => compare_rows(a, b) }
+    let items = Vec.with_capacity<Value>(paths.len())
+    for path in paths { items.push(read_cell(cells, path)?) }
+    Value.Array { items: move items }
+}
+
+test "wildcard columns sort sparse rows numerically before applying a terminal index" {
+    let cells = Map.new<str, Cell>()
+    cells.insert("g[1].items[10].x", Cell.Ready { value: Value.Number { value: 10.0 } })
+    cells.insert("g[1].items[2].x", Cell.Ready { value: Value.Number { value: 2.0 } })
+    cells.insert("g[01].items[1].x", Cell.Ready { value: Value.Number { value: 100.0 } })
+    assert as_number(parse_expression("g[*].items[*].x[0]")?.evaluate(cells)?)? == 2.0
+    assert as_number(parse_expression("SUM(g[*].items[*].x)")?.evaluate(cells)?)? == 12.0
+}

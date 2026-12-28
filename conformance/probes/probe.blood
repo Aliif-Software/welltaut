@@ -1,0 +1,82 @@
+namespace welltaut
+
+// Conformance harness only. Remove when graph operations reach the session API.
+@export("wt_probe_path_prefix")
+pub fn probe_path_prefix(path: [u8], prefix: [u8]) -> bool {
+    matches_path_prefix(path, prefix)
+}
+
+// Tab-delimited traces are private to the differential tests.
+@export("wt_probe_graph")
+pub fn probe_graph(input: [u8], mut output: [u8]) -> i32 {
+    let source = try { std.text.from_utf8_slice(input)? } catch { std.Malformed { .. } => return -1 }
+    let graph = Graph.new()
+    let reply = ""
+    for line in source.lines() {
+        let args = line.split("\t")
+        if args.len() < 2 { return -1 }
+        let path = args[1].clone()
+        match args[0] {
+            "register" => graph.register(path, args[2..]),
+            "unregister" => graph.unregister(path),
+            "replace" => graph.replace_column(path, args[2..]),
+            "reset" => graph.reset_dynamic(),
+            "clone" => graph = graph.clone(),
+            "has" => reply.push(if graph.has_path(path) { "true\n" } else { "false\n" }),
+            "clear" => graph.clear_prefix(path),
+            "add" | "remove" => {
+                if args.len() != 3 { return -1 }
+                graph.update_row(path, args[2], args[0] == "add")
+            },
+            "wire" => {
+                if args.len() < 3 { return -1 }
+                let columns = Map.new<str, Vec<str>>()
+                columns.insert(args[2].clone(), args.slice(3, args.len()))
+                graph.wire(path, columns)
+            },
+            "cycles" => {
+                let components = Vec.new<str>()
+                for component in graph.cycles() {
+                    components.push(std.text.join(component, ","))
+                }
+                reply.push(std.text.join(components, "\t"))
+                reply.push("\n")
+            },
+            "read" => {
+                let dirty = Set.new<str>()
+                for key in args[2..] { let _ = dirty.insert(key.clone()) }
+                if graph.targeted_plan(path, dirty) is .Some(plan) {
+                    reply.push(std.text.join(plan, "\t"))
+                } else { reply.push("COMPILE_CYCLE_DETECTED") }
+                reply.push("\n")
+            },
+            "plan" => {
+                if graph.plan(args[1..]) is .Some(plan) {
+                    reply.push(std.text.join(plan, "\t"))
+                } else { reply.push("COMPILE_CYCLE_DETECTED") }
+                reply.push("\n")
+            },
+            "deps" => {
+                reply.push(std.text.join(graph.dependencies(path), "\t"))
+                reply.push("\n")
+            },
+            "users" => {
+                reply.push(std.text.join(graph.dependents(path), "\t"))
+                reply.push("\n")
+            },
+            _ => return -1,
+        }
+    }
+    if reply.len() > output.len() { return -2 }
+    for i in 0..reply.len() { output[i] = reply.byte(i) }
+    reply.len().to_i32()
+}
+
+@export("wt_probe_match")
+pub fn probe_match(input: [u8], mut output: [u8]) -> i32 {
+    let source = try { std.text.from_utf8_slice(input)? } catch { std.Malformed { .. } => return -1 }
+    let args = try { std.json.decode<Vec<str>>(source)? } catch { std.json.Bad { .. } => return -1 }
+    if args.len() != 2 || output.is_empty() { return -1 }
+    output[0] = if matches_wildcard(args[0], args[1]) { '1' } else { '0' }
+    1
+}

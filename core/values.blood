@@ -1,0 +1,106 @@
+namespace welltaut
+
+pub enum Value {
+    Null
+    Array { items: Vec<Value> }
+    Number { value: f64 }
+    Exact { value: Decimal }
+    Boolean { value: bool }
+    Text { value: str }
+}
+
+pub struct EvalIssue {
+    code: str
+    message: str = ""
+}
+
+pub enum Cell {
+    Ready { value: Value }
+    Failed { issue: EvalIssue }
+}
+
+priv fn numeric(x: f64) -> Value fails { EvalIssue } {
+    if !x.is_finite() { fail EvalIssue { code: "EVAL_NUMERIC_OVERFLOW" } }
+    Value.Number { value: if x == 0.0 { 0.0 } else { x } }
+}
+
+priv fn mismatch() -> EvalIssue { EvalIssue { code: "EVAL_TYPE_MISMATCH" } }
+
+priv fn as_number(v: Value) -> f64 fails { EvalIssue } {
+    match v {
+        Value.Number { value } => value,
+        Value.Null => fail EvalIssue { code: "EVAL_NULL_OPERAND" },
+        _ => fail mismatch(),
+    }
+}
+
+priv fn as_boolean(v: Value) -> bool fails { EvalIssue } {
+    let Value.Boolean { value } = v else { fail mismatch() }
+    value
+}
+
+priv fn equal_values(a: Value, b: Value) -> bool fails { EvalIssue } {
+    if a is Value.Null { return b is Value.Null }
+    if b is Value.Null { return false }
+    match a {
+        Value.Number { value } => value == as_number(b)?,
+        Value.Exact { value } => {
+            let Value.Exact { value: other } = b else { fail mismatch() }
+            value.numerator.mul(other.denominator) == other.numerator.mul(value.denominator)
+        },
+        Value.Boolean { value } => value == as_boolean(b)?,
+        Value.Text { value } => {
+            let Value.Text { value: other } = b else { fail mismatch() }
+            value == other
+        },
+        Value.Array { items } => {
+            let Value.Array { items: other } = b else { fail mismatch() }
+            if items.len() != other.len() { return false }
+            for i in 0..items.len() {
+                if !same_value(items[i], other[i]) { return false }
+            }
+            true
+        },
+        Value.Null => false,
+    }
+}
+
+priv fn apply_binary(op: str, left: Value, right: Value) -> Value fails { EvalIssue } {
+    if op == "==" || op == "!=" {
+        let equal = equal_values(left, right)?
+        return Value.Boolean { value: equal == (op == "==") }
+    }
+    if right is Value.Null { fail EvalIssue { code: "EVAL_NULL_OPERAND" } }
+    if left is Value.Exact { value: lhs } {
+        let Value.Exact { value: rhs } = right else { fail mismatch() }
+        let a = lhs.numerator.mul(rhs.denominator)
+        let b = rhs.numerator.mul(lhs.denominator)
+        return match op {
+            ">" => Value.Boolean { value: a > b },
+            "<" => Value.Boolean { value: a < b },
+            ">=" => Value.Boolean { value: a >= b },
+            "<=" => Value.Boolean { value: a <= b },
+            _ => Value.Exact { value: lhs.combine(op, rhs)? },
+        }
+    }
+    let a = as_number(left)?
+    let b = as_number(right)?
+    match op {
+        "+" => numeric(a + b)?,
+        "-" => numeric(a - b)?,
+        "*" => numeric(a * b)?,
+        "/" => {
+            if b == 0.0 { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" } }
+            numeric(a / b)?
+        },
+        ">" => Value.Boolean { value: a > b },
+        "<" => Value.Boolean { value: a < b },
+        ">=" => Value.Boolean { value: a >= b },
+        "<=" => Value.Boolean { value: a <= b },
+        _ => fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" },
+    }
+}
+
+priv fn same_value(a: Value, b: Value) -> bool {
+    try { equal_values(a, b)? } catch { EvalIssue { .. } => false }
+}

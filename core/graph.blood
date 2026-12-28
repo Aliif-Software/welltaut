@@ -1,0 +1,253 @@
+namespace welltaut
+
+// Counts track overlapping wildcard buckets. Iteration order is observable in plans.
+priv struct ReverseIndex {
+    edges: Map<str, Map<str, u64>>
+}
+
+priv fn ReverseIndex.new() -> ReverseIndex {
+    ReverseIndex { edges: Map.new() }
+}
+
+priv fn ReverseIndex.add(mut index: ReverseIndex, path: str, target: str) {
+    let i = index.edges.ensure(path.clone(), Map.new())
+    index.edges.with_value_mut(i) { mut targets =>
+        let count = targets.lookup(target) ?? 0
+        targets.insert(target.clone(), count + 1)
+    }
+}
+
+priv fn ReverseIndex.drop_edge(mut index: ReverseIndex, path: str, target: str) {
+    let .Some(i) = index.edges.index_of_opt(path) else { return }
+    index.edges.with_value_mut(i) { mut targets =>
+        let count = targets.lookup(target) ?? 0
+        if count > 1 {
+            targets.insert(target.clone(), count - 1)
+        } else {
+            let _ = targets.shift_remove(target)
+        }
+    }
+    if index.edges.values_view()[i].is_empty() {
+        let _ = index.edges.remove(path)
+    }
+}
+
+priv fn ReverseIndex.targets(index: ReverseIndex, path: str) -> Vec<str> {
+    let .Some(targets) = index.edges.get_view(path) else { return [] }
+    targets.keys()
+}
+
+pub struct Graph {
+    priv declarations: Map<str, Vec<str>>
+    priv direct: ReverseIndex
+    priv expanded: ReverseIndex
+    priv buckets: Map<str, Map<str, Map<str, bool>>>
+    priv partial: ReverseIndex
+}
+
+pub fn Graph.new() -> Graph {
+    Graph {
+        declarations: Map.new()
+        direct: ReverseIndex.new()
+        expanded: ReverseIndex.new()
+        buckets: Map.new()
+        partial: ReverseIndex.new()
+    }
+}
+
+pub fn Graph.has_path(g: Graph, target: str) -> bool {
+    g.declarations.contains(target)
+}
+
+pub fn Graph.register(mut g: Graph, target: str, deps: [str]) {
+    g.unregister(target)
+    let seen = Set.new<str>()
+    let ordered = Vec.new<str>()
+    for dep in deps {
+        if seen.insert(dep.clone()) {
+            ordered.push(dep.clone())
+            g.direct.add(dep, target)
+            if dep.contains("[*]") {
+                let column = wildcard_column(dep)
+                if column != dep { g.partial.add(column, dep) }
+            }
+        }
+    }
+    g.declarations.insert(target.clone(), move ordered)
+}
+
+pub fn Graph.unregister(mut g: Graph, target: str) {
+    let .Some(deps) = g.declarations.shift_remove(target) else { return }
+    for dep in deps {
+        g.direct.drop_edge(dep, target)
+        if dep.contains("[*]") {
+            let column = wildcard_column(dep)
+            if column != dep { g.partial.drop_edge(column, dep) }
+        }
+    }
+    let .Some(groups) = g.buckets.remove(target) else { return }
+    for rows in groups.values_view() {
+        for path in rows.keys_view() { g.expanded.drop_edge(path, target) }
+    }
+}
+
+pub fn Graph.reset_dynamic(mut g: Graph) {
+    g.buckets.clear()
+    g.expanded = ReverseIndex.new()
+}
+
+priv fn Graph.add_row(mut g: Graph, target: str, key: str, path: str) {
+    let i = g.buckets.ensure(target.clone(), Map.new())
+    let added = false
+    g.buckets.with_value_mut(i) { mut groups =>
+        let k = groups.ensure(key.clone(), Map.new())
+        groups.with_value_mut(k) { mut rows =>
+            if !rows.contains(path) {
+                rows.insert(path.clone(), true)
+                added = true
+            }
+        }
+    }
+    if added { g.expanded.add(path, target) }
+}
+
+priv fn Graph.remove_row(mut g: Graph, target: str, key: str, path: str) {
+    let .Some(i) = g.buckets.index_of_opt(target) else { return }
+    let removed = false
+    g.buckets.with_value_mut(i) { mut groups =>
+        if groups.index_of_opt(key) is .Some(k) {
+            groups.with_value_mut(k) { mut rows =>
+                removed = rows.shift_remove(path).is_some()
+            }
+            if groups.values_view()[k].is_empty() { let _ = groups.shift_remove(key) }
+        }
+    }
+    if removed { g.expanded.drop_edge(path, target) }
+    if g.buckets.values_view()[i].is_empty() { let _ = g.buckets.remove(target) }
+}
+
+pub fn Graph.update_row(mut g: Graph, column: str, path: str, present: bool) {
+    let keys = g.partial.targets(column)
+    let update = Vec.new<str>()
+    update.push(column.clone())
+    for key in keys {
+        if matches_wildcard(key, path) { update.push(key.clone()) }
+    }
+    for key in update {
+        for target in g.direct.targets(key) {
+            if present { g.add_row(target, key, path) }
+            else { g.remove_row(target, key, path) }
+        }
+    }
+}
+
+pub fn Graph.dependencies(g: Graph, target: str) -> Vec<str> {
+    let deps = g.declarations.lookup(target) ?? []
+    let .Some(groups) = g.buckets.get_view(target) else { return deps }
+    let seen = Set.new<str>()
+    for dep in deps { let _ = seen.insert(dep.clone()) }
+    for rows in groups.values_view() {
+        for path in rows.keys_view() {
+            if seen.insert(path.clone()) { deps.push(path.clone()) }
+        }
+    }
+    deps
+}
+
+// Replace in place to preserve the relative order of sibling buckets.
+priv fn Graph.replace_bucket(mut g: Graph, key: str, paths: [str]) {
+    let next = Map.new<str, bool>()
+    for path in paths { next.insert(path.clone(), true) }
+    for target in g.direct.targets(key) {
+        let i = g.buckets.ensure(target.clone(), Map.new())
+        if g.buckets.values_view()[i].get_view(key) is .Some(previous) {
+            for path in previous.keys_view() { g.expanded.drop_edge(path, target) }
+        }
+        g.buckets.with_value_mut(i) { mut groups =>
+            if next.is_empty() { let _ = groups.shift_remove(key) }
+            else { groups.insert(key.clone(), next.clone()) }
+        }
+        if g.buckets.values_view()[i].is_empty() { let _ = g.buckets.remove(target) }
+        for path in next.keys_view() { g.expanded.add(path, target) }
+    }
+}
+
+pub fn Graph.replace_column(mut g: Graph, column: str, paths: [str]) {
+    g.replace_bucket(column, paths)
+    for key in g.partial.targets(column) {
+        let selected = Vec.new<str>()
+        for path in paths {
+            if matches_wildcard(key, path) { selected.push(path.clone()) }
+        }
+        g.replace_bucket(key, selected)
+    }
+}
+
+pub fn Graph.clear_prefix(mut g: Graph, prefix: str) {
+    if prefix.is_empty() { return }
+    // Compact each affected bucket once. Repeated ordered deletions would
+    // shift all surviving rows for every removed row in a large collection.
+    for target in g.buckets.keys() {
+        let .Some(groups) = g.buckets.remove(target) else { continue }
+        let kept = Map.new<str, Map<str, bool>>()
+        for i in 0..groups.len() {
+            let key = groups.keys_view()[i].clone()
+            let all = matches_path_prefix(key, prefix) || matches_path_prefix(wildcard_column(key), prefix)
+            let survivors = Map.new<str, bool>()
+            for path in groups.values_view()[i].keys_view() {
+                if all || matches_path_prefix(path, prefix) {
+                    g.expanded.drop_edge(path, target)
+                } else {
+                    survivors.insert(path.clone(), true)
+                }
+            }
+            if !survivors.is_empty() { kept.insert(move key, move survivors) }
+        }
+        if !kept.is_empty() { g.buckets.insert(target.clone(), move kept) }
+    }
+}
+
+priv fn append_unique(mut paths: Vec<str>, extra: [str]) {
+    for path in extra {
+        if !paths.contains(path) { paths.push(path.clone()) }
+    }
+}
+
+// Planning uses only live edges. Introspection also includes unwired subscribers.
+pub fn Graph.consumers(g: Graph, path: str) -> Vec<str> {
+    let result = g.direct.targets(path)
+    let .Some(dynamic) = g.expanded.edges.get_view(path) else { return result }
+    let .Some(direct) = g.direct.edges.get_view(path) else { return dynamic.keys() }
+    for target in dynamic.keys_view() {
+        if !direct.contains(target) { result.push(target.clone()) }
+    }
+    result
+}
+
+pub fn Graph.dependents(g: Graph, path: str) -> Vec<str> {
+    let result = g.consumers(path)
+    let column = wildcard_column(path)
+    if column != path {
+        append_unique(mut result, g.direct.targets(column))
+        for key in g.partial.targets(column) {
+            if matches_wildcard(key, path) { append_unique(mut result, g.direct.targets(key)) }
+        }
+    }
+    result
+}
+
+// Wire one newly compiled target without changing live edges of existing subscribers.
+pub fn Graph.wire(mut g: Graph, target: str, columns: Map<str, Vec<str>>) {
+    let .Some(deps) = g.declarations.lookup(target) else { return }
+    for key in deps {
+        if !key.contains("[*]") { continue }
+        let column = wildcard_column(key)
+        let .Some(paths) = columns.get_view(column) else { continue }
+        for i in 0..paths.len() {
+            let path = paths[i].clone()
+            if key == column || matches_wildcard(key, path) {
+                g.add_row(target, key, path)
+            }
+        }
+    }
+}

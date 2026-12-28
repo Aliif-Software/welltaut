@@ -1,0 +1,51 @@
+namespace welltaut
+
+priv fn validation_example() -> Session fails { SessionIssue } {
+    let inputs = Map.new<str, Value>()
+    inputs.insert("show", Value.Boolean { value: false })
+    inputs.insert("name", Value.Text { value: "good" })
+    let session = compile_session(inputs, Map.new())?
+    session.preserve_visibility("name", "show == true")?
+    session
+}
+
+test "a direct hidden validation creates no host work or stale result after reveal" {
+    let session = validation_example()?
+    assert !session.is_visible("name")
+    assert session.begin_validation("name", Value.Text { value: "bad" }).is_none()
+    assert !session.pending("name")
+    session.edit("show", Value.Boolean { value: true })?
+    assert session.is_visible("name")
+    assert session.verdict("name").is_none()
+    assert equal_values(session.read("name")?, Value.Text { value: "good" })?
+}
+
+test "superseded and hidden completions cannot overwrite valid evidence" {
+    let s = validation_example()?
+    s.edit("show", Value.Boolean { value: true })?
+    let .Some(first) = s.begin_validation("name", Value.Null) else { assert false; return }
+    let .Some(second) = s.begin_validation("name", Value.Null) else { assert false; return }
+    assert !s.resolve_validation(first, Verdict { valid: false, message: "stale" })
+    assert s.pending("name")
+    assert s.resolve_validation(second, Verdict { valid: true, message: "" })
+    assert !s.pending("name")
+    assert s.verdict("name").is_some()
+    s.edit("show", Value.Boolean { value: false })?
+    assert s.verdict("name").is_none()
+    s.edit("show", Value.Boolean { value: true })?
+    let .Some(late) = s.begin_validation("name", Value.Null) else { assert false; return }
+    s.edit("show", Value.Boolean { value: false })?
+    s.edit("show", Value.Boolean { value: true })?
+    assert !s.resolve_validation(late, Verdict { valid: false, message: "stale" })
+    assert s.verdict("name").is_none()
+}
+
+test "visibility errors fail closed and clear on recovery" {
+    let s = validation_example()?
+    s.preserve_visibility("name", "show ? true : 5")?
+    assert !s.is_visible("name")
+    assert s.visibility_issue("name").is_some()
+    s.edit("show", Value.Boolean { value: true })?
+    assert s.is_visible("name")
+    assert s.visibility_issue("name").is_none()
+}

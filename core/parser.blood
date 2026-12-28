@@ -1,0 +1,158 @@
+namespace welltaut
+
+priv fn conditional(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
+    guard_depth(p, depth)?
+    let test_id = binary(mut p, depth + 1, 0)?
+    if !take(mut p, '?') { return test_id }
+    let yes = conditional(mut p, depth + 1)?
+    if !take(mut p, ':') { fail issue(p, "Expected \":\" in ternary expression") }
+    let no = conditional(mut p, depth + 1)?
+    push_node(mut p, Node.Conditional { test_id, yes, no })
+}
+
+priv fn operator(p: Parser) -> str {
+    let rest = p.source[p.pos..]
+    for op in ["||", "&&", "==", "!=", ">=", "<=", ">", "<", "+", "-", "*", "/"] {
+        if rest.starts_with(op) {
+            if p.options.operators.get_view(op) is .Some(config) {
+                if config.associativity == "disabled" { continue }
+            }
+            return op.clone()
+        }
+    }
+    ""
+}
+
+priv fn precedence(op: str) -> u64 {
+    match op {
+        "||" => 0,
+        "&&" => 1,
+        "+" | "-" => 3,
+        "*" | "/" => 4,
+        _ => 2,
+    }
+}
+
+priv fn binary(mut p: Parser, depth: u64, minimum: u64) -> u64 fails { ParseIssue } {
+    guard_depth(p, depth)?
+    let left = unary(mut p, depth + 1)?
+    let comparison = false
+    let chain: u64 = 0
+    loop {
+        skip_space(mut p)
+        let op = operator(p)
+        let default_rank = precedence(op)
+        let config = p.options.operators.lookup(op) ?? Operator {
+            precedence: default_rank
+            associativity: if default_rank == 2 { "none" } else { "left" }
+        }
+        let rank = config.precedence
+        if op.is_empty() || rank < minimum { return left }
+        p.pos += op.len()
+        if comparison && config.associativity == "none" { fail issue(p, "Comparison operators cannot be chained") }
+        comparison = config.associativity == "none"
+        chain += 1
+        guard_depth(p, depth + chain)?
+        let bound = if config.associativity == "right" { rank } else { rank + 1 }
+        let right = binary(mut p, depth + 1, bound)?
+        left = push_node(mut p, Node.Binary { op: move op, left, right })
+    }
+}
+
+priv fn unary(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
+    guard_depth(p, depth)?
+    skip_space(mut p)
+    let c = peek(p)
+    let next = if p.pos + 1 < p.source.len() { p.source.byte(p.pos + 1) } else { 0 }
+    if (c == '-' && !digit(next)) || (c == '!' && next != '=') {
+        p.pos += 1
+        let argument = unary(mut p, depth + 1)?
+        let op = if c == '-' { "-" } else { "!" }
+        return push_node(mut p, Node.Unary { op: move op, argument })
+    }
+    let base = primary(mut p, depth)?
+    let chain: u64 = 0
+    loop {
+        skip_space(mut p)
+        if peek(p) != '.' && peek(p) != '[' { return base }
+        chain += 1
+        guard_depth(p, depth + chain)?
+        if take(mut p, '.') {
+            skip_space(mut p)
+            let name = identifier(mut p)?
+            base = push_node(mut p, Node.Member { base, name: move name })
+        } else {
+            p.pos += 1
+            base = subscript(mut p, base)?
+        }
+    }
+}
+
+priv fn subscript(mut p: Parser, base: u64) -> u64 fails { ParseIssue } {
+    if take(mut p, '*') {
+        if !take(mut p, ']') { fail issue(p, "Expected closing bracket after wildcard") }
+        return push_node(mut p, Node.Wildcard { base })
+    }
+    if peek(p) == '-' { fail issue(p, "Negative indices are not supported") }
+    if alpha(peek(p)) { fail issue(p, "Dynamic indices are not supported") }
+    let start = p.pos
+    if digits(mut p) == 0 { fail issue(p, "Invalid index expression") }
+    let token = p.source[start..p.pos]
+    let .Some(index) = parse_row_index(token) else {
+        if token.starts_with("0") { fail issue(p, "Padded indices are not supported") }
+        fail issue(p, "Index exceeds safe integer range")
+    }
+    if !take(mut p, ']') { fail issue(p, "Expected closing bracket") }
+    push_node(mut p, Node.Index { base, index })
+}
+
+priv fn primary(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
+    let c = peek(p)
+    if identifier_start(c) {
+        let name = identifier(mut p)?
+        if take(mut p, '(') {
+            let args = Vec.new<u64>()
+            if !take(mut p, ')') {
+                loop {
+                    args.push(conditional(mut p, depth + 2)?)
+                    if take(mut p, ')') { break }
+                    if !take(mut p, ',') { fail issue(p, "Expected comma or closing parenthesis") }
+                }
+            }
+            return push_node(mut p, Node.Call { name: move name, args: move args })
+        }
+        if p.options.keywords.lookup(name) is .Some(literal) {
+            let node = match literal {
+                Value.Null => Node.Null,
+                Value.Array { .. } | Value.Exact { .. } => fail issue(p, "Invalid keyword literal"),
+                Value.Boolean { value } => Node.Boolean { value },
+                Value.Number { value } => Node.Number { raw: "$value" },
+                Value.Text { value } => Node.Text { value: value.clone() },
+            }
+            return push_node(mut p, move node)
+        }
+        if name == "true" || name == "false" {
+            return push_node(mut p, Node.Boolean { value: name == "true" })
+        }
+        if name == "null" { return push_node(mut p, Node.Null) }
+        return push_node(mut p, Node.Identifier { name: move name })
+    }
+    if digit(c) || c == '.' || c == '-' {
+        let raw = number_token(mut p)?
+        return push_node(mut p, Node.Number { raw: move raw })
+    }
+    if c == '"' || c == '\'' {
+        let value = quoted_text(mut p)?
+        return push_node(mut p, Node.Text { value: move value })
+    }
+    if take(mut p, '(') {
+        let inner = conditional(mut p, depth + 2)?
+        if !take(mut p, ')') { fail issue(p, "Expected closing parenthesis") }
+        return inner
+    }
+    if p.pos >= p.source.len() { fail issue(p, "Unexpected end of expression") }
+    let end = p.pos + 1
+    while !p.source.is_char_boundary(end) { end += 1 }
+    let unexpected = p.source[p.pos..end]
+    fail issue(p, "Unexpected character: $unexpected")
+}

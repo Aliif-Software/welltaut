@@ -1,0 +1,125 @@
+namespace welltaut
+
+priv fn eager_builtin(name: str, args: [Value]) -> Value fails { EvalIssue } {
+    if name == "DECIMAL" { fail mismatch() }
+    if name == "TO_NUMBER" {
+        if args[0] is Value.Number { value } { return numeric(value)? }
+        let Value.Text { value: text } = args[0] else { fail mismatch() }
+        let canonical = parse_decimal_limited(text, 1000, 1000, 1000)?
+        if canonical.canonical()? != text { fail mismatch() }
+        return parse_numeric(text)?
+    }
+    if name == "MATCH" {
+        if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        let Value.Text { value: text } = args[0] else { fail mismatch() }
+        let Value.Text { value: pattern } = args[1] else { fail mismatch() }
+        let matched = try { compile_pattern(pattern)?.search(text)? } catch {
+            PatternIssue { reason, .. } => fail EvalIssue { code: "EVAL_INVALID_ARGUMENT", message: reason.clone() },
+        }
+        return Value.Boolean { value: matched }
+    }
+    if name == "DATE_ADD" || name == "DATE_DIFF" { return date_operation(name, args)? }
+    if args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+    if name == "SUM" || name == "AVG" || name == "MIN" || name == "MAX" || name == "COUNT" {
+        let leaves = Vec.new<Value>()
+        for arg in args {
+            if arg is Value.Array { items } {
+                for item in items { leaves.push(item.clone()) }
+            } else { leaves.push(arg.clone()) }
+        }
+        return aggregate(name, leaves)?
+    }
+    if name == "POWER" || name == "MOD" || name == "ROUND" {
+        if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        let Value.Number { value: x } = args[0] else { fail mismatch() }
+        let Value.Number { value: y } = args[1] else { fail mismatch() }
+        if name == "ROUND" { return standard_round(x, y)? }
+        if name == "POWER" { return numeric(x.pow(y))? }
+        if y == 0.0 { fail EvalIssue { code: "EVAL_DIVISION_BY_ZERO" } }
+        let magnitude = x.abs().rem_euclid(y.abs())
+        return numeric(if x < 0.0 { -magnitude } else { magnitude })?
+    }
+    if name == "CONTAINS" {
+        if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+        if args[0] is Value.Text { value } {
+            let Value.Text { value: needle } = args[1] else { fail mismatch() }
+            return Value.Boolean { value: value.contains(needle) }
+        }
+        let Value.Array { items } = args[0] else { fail mismatch() }
+        for item in items {
+            if same_value(item, args[1]) { return Value.Boolean { value: true } }
+        }
+        return Value.Boolean { value: false }
+    }
+    if name == "CONCAT" {
+        let text = ""
+        for arg in args {
+            let Value.Text { value } = arg else { fail mismatch() }
+            text.push(value)
+        }
+        return Value.Text { value: move text }
+    }
+    if args.len() != 1 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+    if name == "IS_NULL" { return Value.Boolean { value: args[0] is Value.Null } }
+    if name == "LEN" {
+        if args[0] is Value.Array { items } { return numeric(items.len().to_f64())? }
+        let Value.Text { value } = args[0] else { fail mismatch() }
+        let units: u64 = 0
+        for ch in value.chars() { units += if ch > 65535 { 2 } else { 1 } }
+        return numeric(units.to_f64())?
+    }
+    if name == "TEXT" {
+        let text = match args[0] {
+            Value.Text { value } => value.clone(),
+            Value.Number { value } => {
+                let text = ""
+                std.text.push_f64_shortest(mut text, value)
+                if text.ends_with(".0") { text[..text.len() - 2].clone() } else { text }
+            },
+            Value.Boolean { value } => "$value",
+            _ => fail mismatch(),
+        }
+        return Value.Text { value: move text }
+    }
+    if name == "TRIM" || name == "UPPER" || name == "LOWER" {
+        let Value.Text { value } = args[0] else { fail mismatch() }
+        let result = match name {
+            "UPPER" => std.text.upper(value),
+            "LOWER" => std.text.lower(value),
+            _ => value.trim(),
+        }
+        return Value.Text { value: move result }
+    }
+    if args[0] is Value.Null { fail mismatch() }
+    let x = as_number(args[0])?
+    match name {
+        "ABS" => numeric(x.abs())?,
+        "CEIL" => numeric(x.ceil())?,
+        "FLOOR" => numeric(x.floor())?,
+        "SQRT" => {
+            if x < 0.0 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENT" } }
+            numeric(x.sqrt())?
+        },
+        _ => fail EvalIssue { code: "EVAL_UNKNOWN_FUNCTION" },
+    }
+}
+
+priv fn aggregate(name: str, args: [Value]) -> Value fails { EvalIssue } {
+    let result: f64 = 0.0
+    let count: u64 = 0
+    for arg in args {
+        if arg is Value.Null { continue }
+        count += 1
+        if name == "COUNT" { continue }
+        let x = as_number(arg)?
+        if name == "MIN" {
+            if count == 1 || x < result { result = x }
+        } else if name == "MAX" {
+            if count == 1 || x > result { result = x }
+        } else { result += x }
+    }
+    if name == "COUNT" { return numeric(count.to_f64())? }
+    if count == 0 && name != "SUM" { return Value.Null }
+    if name == "AVG" { result /= count.to_f64() }
+    numeric(result)?
+}

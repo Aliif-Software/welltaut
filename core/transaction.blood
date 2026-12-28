@@ -1,0 +1,159 @@
+namespace welltaut
+
+// Save the first overwritten cell in each frame. Nested commits merge the
+// journal upward without publishing provisional validation or notifications.
+priv struct Savepoint {
+    before: Map<str, Cell>
+    dirty_before: Set<str>
+}
+
+pub struct Edit {
+    path: str
+    value: Value
+}
+
+pub struct Delta {
+    before: Map<str, Cell>
+    after: Map<str, Cell>
+}
+
+priv fn empty_delta() -> Delta { Delta { before: Map.new(), after: Map.new() } }
+
+pub fn Session.begin(mut s: Session) {
+    s.frames.push(Savepoint { before: Map.new(), dirty_before: s.dirty.clone() })
+}
+
+priv fn no_transaction() -> SessionIssue {
+    SessionIssue { code: "WT_NO_ACTIVE_TRANSACTION", path: "" }
+}
+
+priv fn same_cell(a: Cell, b: Cell) -> bool {
+    match a {
+        Cell.Failed { issue } => {
+            let Cell.Failed { issue: other } = b else { return false }
+            issue.code == other.code
+        },
+        Cell.Ready { value } => {
+            let Cell.Ready { value: other } = b else { return false }
+            same_value(value, other)
+        },
+    }
+}
+
+priv fn write_cell(mut s: Session, path: str, move next: Cell) {
+    if !s.frames.is_empty() {
+        let top = s.frames.len() - 1
+        if !s.frames[top].before.contains(path) {
+            if s.cells.lookup(path) is .Some(old) {
+                s.frames[top].before.insert(path.clone(), move old)
+            }
+        }
+    }
+    s.cells.insert(path.clone(), move next)
+}
+
+pub fn Session.stage(mut s: Session, path: str, move value: Value) fails { SessionIssue } {
+    if s.frames.is_empty() { fail no_transaction() }
+    if !s.graph.has_path(path) { fail SessionIssue { code: "WT_INVALID_COMMAND", path: path.clone() } }
+    if s.rules.contains(path) { fail SessionIssue { code: "WT_READONLY_COMPUTED_FIELD", path: path.clone() } }
+    let normalized = normalize_input(path, move value, s.exact.contains(path), "WT_INVALID_COMMAND")?
+    let next = Cell.Ready { value: move normalized }
+    if s.cells.get_view(path) is .Some(old) {
+        if same_cell(old, next) { return }
+    }
+    write_cell(mut s, path, move next)
+    let stack = s.graph.consumers(path)
+    while stack.try_pop() is .Some(dep) {
+        if s.dirty.insert(dep.clone()) {
+            for child in s.graph.consumers(dep) { stack.push(child.clone()) }
+        }
+    }
+}
+
+priv fn flush(mut s: Session, plan: [str]) {
+    for path in plan {
+        if !s.dirty.remove(path) { continue }
+        let .Some(expr) = s.rules.get_view(path) else { continue }
+        let result = calculate(expr, s.cells, s.exact.contains(path))
+        write_cell(mut s, path, move result)
+    }
+}
+
+pub fn Session.read_staged(mut s: Session, path: str) -> Value fails { EvalIssue, SessionIssue } {
+    if s.frames.is_empty() { fail no_transaction() }
+    if s.dirty.contains(path) {
+        let .Some(plan) = s.graph.targeted_plan(path, s.dirty) else {
+            fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: path.clone() }
+        }
+        flush(mut s, plan)
+    }
+    observed_value(s, s.cells, path)?
+}
+
+pub fn Session.rollback(mut s: Session) fails { SessionIssue } {
+    let .Some(frame) = s.frames.try_pop() else { fail no_transaction() }
+    for i in 0..frame.before.len() {
+        s.cells.insert(frame.before.keys_view()[i].clone(), frame.before.values_view()[i].clone())
+    }
+    s.dirty = move frame.dirty_before
+}
+
+priv fn delta(mut s: Session) -> Delta fails { SessionIssue } {
+    if !s.dirty.is_empty() {
+        let .Some(plan) = s.graph.plan(s.dirty.items_view()) else {
+            fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "" }
+        }
+        flush(mut s, plan)
+    }
+    let result = empty_delta()
+    let top = s.frames.len() - 1
+    for i in 0..s.frames[top].before.len() {
+        let path = s.frames[top].before.keys_view()[i].clone()
+        let original = s.frames[top].before.values_view()[i].clone()
+        let .Some(current) = s.cells.get_view(path) else { continue }
+        if same_cell(original, current) { continue }
+        result.before.insert(path.clone(), move original)
+        result.after.insert(move path, current.to_owned())
+    }
+    result
+}
+
+pub fn Session.commit(mut s: Session) -> Delta fails { SessionIssue } {
+    if s.frames.is_empty() { fail no_transaction() }
+    if s.frames.len() > 1 {
+        let .Some(child) = s.frames.try_pop() else { fail no_transaction() }
+        let top = s.frames.len() - 1
+        for i in 0..child.before.len() {
+            let path = child.before.keys_view()[i].clone()
+            if !s.frames[top].before.contains(path) {
+                s.frames[top].before.insert(move path, child.before.values_view()[i].clone())
+            }
+        }
+        return empty_delta()
+    }
+    let changes = delta(mut s)?
+    let _ = s.frames.try_pop()
+    invalidate_validation(mut s, changes.after.keys_view())
+    changes
+}
+
+pub fn Session.batch(mut s: Session, edits: [Edit], preview: bool) -> Delta fails { SessionIssue } {
+    if preview && !s.frames.is_empty() {
+        fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: "" }
+    }
+    s.begin()
+    try {
+        for edit in edits { s.stage(edit.path, edit.value.clone())? }
+        if preview {
+            let changes = delta(mut s)?
+            s.rollback()?
+            return changes
+        }
+        s.commit()?
+    } catch {
+        SessionIssue { code, path } => {
+            s.rollback()?
+            fail SessionIssue { code: code.clone(), path: path.clone() }
+        },
+    }
+}

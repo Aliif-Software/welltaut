@@ -1,0 +1,14 @@
+[
+  ["items[0].price", "items[0]", true],
+  ["items[1].price", "items[0]", false],
+  ["items[0].price", "items", true],
+  ["itemsExtra[0].price", "items", false],
+  ["items[0].price", "items[", true],
+  ["items[0].price", "items[0].", true],
+  ["items[0].price", "items[0].price", true],
+  ["items[0].price", "items[0].price.value", false],
+  ["items[0].price", "items[0].pri", false],
+  ["items[0].price", "", false],
+  ["orders[1].items[2].price", "orders[1].items", true],
+  ["orders[1].items[2].price", "orders[1].item", false]
+]

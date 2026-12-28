@@ -1,0 +1,56 @@
+namespace welltaut
+
+// Discover from changed inputs only. Count a static + dynamic edge once.
+pub fn Graph.plan(g: Graph, changed: [str]) -> Option<Vec<str>> {
+    let degree = Map.new<str, u64>()
+    for path in changed { degree.insert(path.clone(), 0) }
+    let i: u64 = 0
+    while i < degree.len() {
+        let targets = g.consumers(degree.keys_view()[i])
+        for target in targets {
+            let count = degree.lookup(target) ?? 0
+            degree.insert(target.clone(), count + 1)
+        }
+        i += 1
+    }
+
+    let queue = Vec.new<str>()
+    for j in 0..degree.len() {
+        if degree.values_view()[j] == 0 { queue.push(degree.keys_view()[j].clone()) }
+    }
+    let head: u64 = 0
+    while head < queue.len() {
+        let targets = g.consumers(queue[head])
+        for target in targets {
+            let count = degree.lookup(target) ?? 0
+            degree.insert(target.clone(), count - 1)
+            if count == 1 { queue.push(target.clone()) }
+        }
+        head += 1
+    }
+    if queue.len() != degree.len() { return .None }
+    .Some(move queue)
+}
+
+// A read follows dirty ancestors only. Build local reverse edges so unrelated
+// subscribers of a shared input cannot affect traversal work or tie order.
+pub fn Graph.targeted_plan(g: Graph, target: str, dirty: Set<str>) -> Option<Vec<str>> {
+    let selected = Map.new<str, bool>()
+    selected.insert(target.clone(), true)
+    let local = Graph.new()
+    let i: u64 = 0
+    while i < selected.len() {
+        let path = selected.keys_view()[i].clone()
+        let parents = Vec.new<str>()
+        for dep in g.dependencies(path) {
+            if dirty.contains(dep) {
+                selected.insert(dep.clone(), true)
+                parents.push(dep.clone())
+            }
+        }
+        local.register(path, parents)
+        i += 1
+    }
+    if selected.len() == 1 { return .Some(selected.keys()) }
+    local.plan(selected.keys_view())
+}

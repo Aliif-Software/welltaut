@@ -1,0 +1,47 @@
+namespace welltaut
+
+@derive(std.Json)
+priv struct EvalRequest {
+    source: str
+    decimal: bool
+    today: str
+    context: Vec<Vec<str>>
+}
+
+priv fn decode_value(row: [str], depth: u64) -> Value fails { SessionIssue } {
+    if row.len() != 3 || depth > 100 { fail SessionIssue { code: "WT_INVALID_COMMAND", path: "" } }
+    if row[1] != "array" { return decode_scalar(row)? }
+    let entries = try { std.json.decode<Vec<Vec<str>>>(row[2])? } catch {
+        std.json.Bad { .. } => fail SessionIssue { code: "WT_INVALID_COMMAND", path: row[0].clone() },
+    }
+    let items = Vec.new<Value>()
+    for item in entries { items.push(decode_value(item, depth + 1)?) }
+    Value.Array { items: move items }
+}
+
+priv fn evaluate_request(request: EvalRequest) -> str {
+    let expr = try { parse_expression(request.source)? } catch {
+        ParseIssue { .. } => return "error:COMPILE_INVALID_SYNTAX",
+    }
+    let cells = Map.new<str, Cell>()
+    for row in request.context {
+        let value = try { decode_value(row, 0)? } catch {
+            SessionIssue { code, .. } => return "error:$code",
+        }
+        cells.insert(row[0].clone(), Cell.Ready { value: move value })
+    }
+    let result = try { expr.evaluate_with(cells, Runtime { decimal: request.decimal, today: .Some(request.today.clone()) })? } catch {
+        EvalIssue { code, message } => return "error:$code:$message",
+    }
+    encode_value(result)
+}
+
+@export("wt_probe_evaluator")
+pub fn probe_evaluator(input: [u8], mut output: [u8]) -> i32 {
+    let data = try { std.text.from_utf8_slice(input)? } catch { std.Malformed { .. } => return -1 }
+    let request = try { std.json.decode<EvalRequest>(data)? } catch { std.json.Bad { .. } => return -1 }
+    let reply = evaluate_request(request)
+    if reply.len() > output.len() { return -2 }
+    for i in 0..reply.len() { output[i] = reply.byte(i) }
+    reply.len().to_i32()
+}

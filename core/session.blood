@@ -1,0 +1,115 @@
+namespace welltaut
+
+pub struct Session {
+    priv exact: Set<str>
+    priv frames: Vec<Savepoint>
+    priv dirty: Set<str>
+    priv graph: Graph
+    priv validation: ValidationState
+    priv rules: Map<str, Expression>
+    priv cells: Map<str, Cell>
+}
+
+pub struct SessionIssue {
+    code: str
+    path: str
+}
+
+pub fn compile_session(inputs: Map<str, Value>, rules: Map<str, str>) -> Session fails { SessionIssue } {
+    compile_with_precision(inputs, rules, Precision.new())?
+}
+
+pub fn compile_with_precision(inputs: Map<str, Value>, rules: Map<str, str>, precision: Precision) -> Session fails { SessionIssue } {
+    let session = Session {
+        frames: []
+        dirty: Set.new()
+        graph: Graph.new()
+        validation: new_validation()
+        rules: Map.new()
+        cells: Map.new()
+        exact: precision.decimal.clone()
+    }
+    for i in 0..inputs.len() {
+        let path = inputs.keys_view()[i].clone()
+        session.graph.register(path, [])
+        let value = normalize_input(path, inputs.values_view()[i].clone(), session.exact.contains(path), "COMPILE_INVALID_METADATA")?
+        session.cells.insert(move path, Cell.Ready { value: move value })
+    }
+    for i in 0..rules.len() {
+        let path = rules.keys_view()[i].clone()
+        if inputs.contains(path) {
+            fail SessionIssue { code: "COMPILE_INVALID_METADATA", path: path.clone() }
+        }
+        let rule = try { parse_expression(rules.values_view()[i])? } catch {
+            ParseIssue { .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: path.clone() },
+        }
+        let dependencies = rule.dependencies()
+        for dep in dependencies {
+            if !inputs.contains(dep) && !rules.contains(dep) {
+                fail SessionIssue { code: "COMPILE_UNDEFINED_IDENTIFIER", path: dep.clone() }
+            }
+        }
+        session.graph.register(path, dependencies)
+        session.rules.insert(move path, move rule)
+    }
+    let .Some(plan) = session.graph.plan(rules.keys_view()) else {
+        fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "" }
+    }
+    for path in plan {
+        if !precision.standard.contains(path) && uses_decimal(session.graph.dependencies(path), session.exact) {
+            let _ = session.exact.insert(path.clone())
+        }
+    }
+    session.recompute(plan)
+    session
+}
+
+priv fn calculate(expr: Expression, cells: Map<str, Cell>, decimal: bool) -> Cell {
+    let value = try { materialize(expr.evaluate_with(cells, Runtime { decimal, today: .None })?)? } catch {
+        EvalIssue { code, message } => return Cell.Failed { issue: EvalIssue { code: code.clone(), message: message.clone() } },
+    }
+    Cell.Ready { value: move value }
+}
+
+priv fn Session.recompute(mut session: Session, plan: [str]) {
+    for path in plan {
+        let .Some(expr) = session.rules.get_view(path) else { continue }
+        let cell = calculate(expr, session.cells, session.exact.contains(path))
+        session.cells.insert(path.clone(), move cell)
+    }
+}
+
+pub fn Session.edit(mut session: Session, path: str, move value: Value) fails { SessionIssue } {
+    let _ = session.batch([Edit { path: path.clone(), value: move value }], false)?
+}
+
+// Reads without a dispatcher observe the last committed snapshot.
+pub fn Session.read(session: Session, path: str) -> Value fails { EvalIssue } {
+    for frame in session.frames {
+        if frame.before.contains(path) { return observed_value(session, frame.before, path)? }
+    }
+    observed_value(session, session.cells, path)?
+}
+
+priv fn observed_value(s: Session, cells: Map<str, Cell>, path: str) -> Value fails { EvalIssue } {
+    let value = read_cell(cells, path)?
+    if !s.rules.contains(path) {
+        if value is Value.Exact { value: x } { return Value.Text { value: x.canonical()? } }
+    }
+    value
+}
+
+test "an edit recovers a failed calculation and all downstream rules" {
+    let inputs = Map.new<str, Value>()
+    inputs.insert("qty", Value.Number { value: 0.0 })
+    let rules = Map.new<str, str>()
+    rules.insert("total", "unit * 2")
+    rules.insert("unit", "10 / qty")
+    let session = compile_session(inputs, rules)?
+    let failed = try { let _ = session.read("total")?; false } catch {
+        EvalIssue { code } => code == "EVAL_DIVISION_BY_ZERO",
+    }
+    assert failed
+    session.edit("qty", Value.Number { value: 4.0 })?
+    assert as_number(session.read("total")?)? == 5.0
+}

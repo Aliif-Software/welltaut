@@ -1,0 +1,121 @@
+namespace welltaut
+
+// The host runs validators and owns timers. Only current tickets can publish.
+pub struct ValidationTicket {
+    path: str
+    id: u64
+    candidate: Value
+}
+
+pub struct Verdict {
+    valid: bool
+    message: str
+}
+
+priv struct ValidationState {
+    next: u64
+    pending: Map<str, u64>
+    resolved: Map<str, Verdict>
+    visibility: Map<str, Expression>
+    watchers: Graph
+    hidden: Set<str>
+    failures: Map<str, EvalIssue>
+}
+
+priv fn new_validation() -> ValidationState {
+    ValidationState {
+        next: 0
+        pending: Map.new()
+        resolved: Map.new()
+        visibility: Map.new()
+        watchers: Graph.new()
+        hidden: Set.new()
+        failures: Map.new()
+    }
+}
+
+pub fn Session.is_visible(s: Session, path: str) -> bool {
+    s.graph.has_path(path) && !s.validation.hidden.contains(path)
+}
+
+pub fn Session.visibility_issue(s: Session, path: str) -> Option<EvalIssue> {
+    s.validation.failures.lookup(path)
+}
+
+pub fn Session.cancel_validation(mut s: Session, path: str) {
+    let _ = s.validation.pending.remove(path)
+    let _ = s.validation.resolved.remove(path)
+}
+
+pub fn Session.begin_validation(mut s: Session, path: str, move candidate: Value) -> Option<ValidationTicket> {
+    s.cancel_validation(path)
+    if !s.is_visible(path) { return .None }
+    s.validation.next += 1
+    s.validation.pending.insert(path.clone(), s.validation.next)
+    .Some(ValidationTicket { path: path.clone(), id: s.validation.next, candidate: move candidate })
+}
+
+pub fn Session.resolve_validation(mut s: Session, ticket: ValidationTicket, move result: Verdict) -> bool {
+    if s.validation.pending.lookup(ticket.path) != .Some(ticket.id) { return false }
+    let _ = s.validation.pending.remove(ticket.path)
+    s.validation.resolved.insert(ticket.path.clone(), move result)
+    true
+}
+
+pub fn Session.pending(s: Session, path: str) -> bool {
+    s.validation.pending.contains(path)
+}
+
+pub fn Session.verdict(s: Session, path: str) -> Option<Verdict> {
+    s.validation.resolved.lookup(path)
+}
+
+// Preserve the stored value when hidden. Omit and reset have separate semantics.
+pub fn Session.preserve_visibility(mut s: Session, path: str, source: str) fails { SessionIssue } {
+    if !s.graph.has_path(path) { fail SessionIssue { code: "WT_INVALID_COMMAND", path: path.clone() } }
+    let expr = try { parse_expression(source)? } catch {
+        ParseIssue { .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: path.clone() },
+    }
+    let dependencies = expr.dependencies()
+    for dep in dependencies {
+        if !s.graph.has_path(dep) {
+            fail SessionIssue { code: "COMPILE_UNDEFINED_IDENTIFIER", path: dep.clone() }
+        }
+    }
+    s.validation.watchers.register(path, dependencies)
+    s.validation.visibility.insert(path.clone(), move expr)
+    refresh_visibility(mut s, path)
+}
+
+priv fn refresh_visibility(mut s: Session, path: str) {
+    let .Some(expr) = s.validation.visibility.get_view(path) else { return }
+    let decimal = s.exact.contains(path) || uses_decimal(s.validation.watchers.dependencies(path), s.exact)
+    let result = calculate(expr, s.cells, decimal)
+    let _ = s.validation.failures.remove(path)
+    let visible = match result {
+        Cell.Failed { issue } => {
+            s.validation.failures.insert(path.clone(), issue.clone())
+            false
+        },
+        Cell.Ready { value } => {
+            if value is Value.Boolean { value: shown } { shown }
+            else {
+                s.validation.failures.insert(path.clone(), mismatch())
+                false
+            }
+        },
+    }
+    if visible == s.is_visible(path) { return }
+    if visible { let _ = s.validation.hidden.remove(path) }
+    else { let _ = s.validation.hidden.insert(path.clone()) }
+    s.cancel_validation(path)
+}
+
+priv fn invalidate_validation(mut s: Session, changed: [str]) {
+    let affected = Set.new<str>()
+    for path in changed {
+        s.cancel_validation(path)
+        for field in s.validation.watchers.consumers(path) { let _ = affected.insert(field.clone()) }
+    }
+    for field in affected.items_view() { refresh_visibility(mut s, field) }
+}

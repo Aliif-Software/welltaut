@@ -1,0 +1,81 @@
+namespace welltaut
+
+// Day zero is 0000-01-01. Count leap years in [0, year), including year zero.
+priv fn year_start(year: u64) -> u64 {
+    365 * year + (year + 3) / 4 - (year + 99) / 100 + (year + 399) / 400
+}
+
+priv fn month_length(year: u64, month: u64) -> u64 {
+    if month == 2 { return year_start(year + 1) - year_start(year) - 337 }
+    if month == 4 || month == 6 || month == 9 || month == 11 { return 30 }
+    31
+}
+
+priv fn invalid_argument() -> EvalIssue { EvalIssue { code: "EVAL_INVALID_ARGUMENT" } }
+
+priv fn date_digits(text: str, start: u64, end: u64) -> u64 fails { EvalIssue } {
+    let result: u64 = 0
+    for i in start..end {
+        let ch = text.byte(i)
+        if !digit(ch) { fail invalid_argument() }
+        result = result * 10 + (ch - '0').to_u64()
+    }
+    result
+}
+
+priv fn day_number(text: str) -> u64 fails { EvalIssue } {
+    if text.len() != 10 || text.byte(4) != '-' || text.byte(7) != '-' { fail invalid_argument() }
+    let year = date_digits(text, 0, 4)?
+    let month = date_digits(text, 5, 7)?
+    let day = date_digits(text, 8, 10)?
+    if month < 1 || month > 12 || day < 1 || day > month_length(year, month) { fail invalid_argument() }
+    let days = year_start(year) + day - 1
+    for m in 1..month { days += month_length(year, m) }
+    days
+}
+
+priv fn padded(n: u64, width: u64) -> str {
+    let text = "$n"
+    let result = std.text.repeat("0", width - text.len())
+    result.push(text)
+    result
+}
+
+priv fn iso_date(days: u64) -> str {
+    let year: u64 = 0
+    let upper: u64 = 10000
+    while year + 1 < upper {
+        let mid = (year + upper) / 2
+        if year_start(mid) <= days { year = mid } else { upper = mid }
+    }
+    let remaining = days - year_start(year)
+    let month: u64 = 1
+    while remaining >= month_length(year, month) {
+        remaining -= month_length(year, month)
+        month += 1
+    }
+    "${padded(year, 4)}-${padded(month, 2)}-${padded(remaining + 1, 2)}"
+}
+
+priv fn date_operation(name: str, args: [Value]) -> Value fails { EvalIssue } {
+    if args.len() != 2 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
+    let Value.Text { value: date } = args[0] else { fail mismatch() }
+    if name == "DATE_DIFF" {
+        let Value.Text { value: other } = args[1] else { fail mismatch() }
+        return numeric(day_number(date)?.to_f64() - day_number(other)?.to_f64())?
+    }
+    let Value.Number { value: offset } = args[1] else { fail mismatch() }
+    let target = day_number(date)?.to_f64() + offset
+    if offset != offset.floor() || target < 0.0 || target >= year_start(10000).to_f64() {
+        fail invalid_argument()
+    }
+    Value.Text { value: iso_date(target.to_u64()) }
+}
+
+test "Gregorian leap days, centuries and endpoints" {
+    for date in ["0000-01-01", "0000-02-29", "0400-02-29", "1900-03-01", "2000-02-29", "9999-12-31"] {
+        assert iso_date(day_number(date)?) == date
+    }
+    assert day_number("1900-03-01")? - day_number("1900-02-28")? == 1
+    assert day_number("2000-03-01")? - day_number("2000-02-28")? == 2
+}

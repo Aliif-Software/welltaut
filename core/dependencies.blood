@@ -1,0 +1,61 @@
+namespace welltaut
+
+// Access nodes add a suffix only when the base is a reference. For a call or
+// calculated value, its arguments already contribute their own dependencies.
+priv fn reference_path(expr: Expression, id: u64) -> Option<str> {
+    match expr.nodes[id] {
+        Node.Identifier { name } => .Some(name.clone()),
+        Node.Member { base, name } => {
+            let .Some(parent) = reference_path(expr, base) else { return .None }
+            .Some("${parent}.${name}")
+        },
+        Node.Index { base, index } => {
+            let .Some(parent) = reference_path(expr, base) else { return .None }
+            .Some("${parent}[${index}]")
+        },
+        Node.Wildcard { base } => {
+            let .Some(parent) = reference_path(expr, base) else { return .None }
+            .Some("${parent}[*]")
+        },
+        _ => .None,
+    }
+}
+
+pub fn Expression.dependencies(expr: Expression) -> Vec<str> {
+    let extended = Set.new<u64>()
+    for node in expr.nodes {
+        match node {
+            Node.Member { base, .. } => { let _ = extended.insert(base) },
+            Node.Index { base, .. } => { let _ = extended.insert(base) },
+            Node.Wildcard { base } => { let _ = extended.insert(base) },
+            _ => {},
+        }
+    }
+    let ordered = Map.new<str, bool>()
+    for i in 0..expr.nodes.len() {
+        if extended.contains(i) { continue }
+        let .Some(path) = reference_path(expr, i) else { continue }
+        // Terminal numeric access indexes a wildcard's result, so sparse
+        // membership changes must invalidate the whole column.
+        let id = i
+        if path.contains("[*]") {
+            while expr.nodes[id] is Node.Index { base, .. } { id = base }
+        }
+        if id != i {
+            if reference_path(expr, id) is .Some(column) { ordered.insert(move column, true) }
+        } else {
+            ordered.insert(move path, true)
+        }
+    }
+    ordered.keys()
+}
+
+test "dependency order includes lazy branches and skips function names" {
+    let expr = parse_expression("flag ? SUM(items[*].price[0]) : tax.rate * tax.rate")?
+    assert std.text.join(expr.dependencies(), ",") == "flag,items[*].price,tax.rate"
+}
+
+test "an index before a member keeps its concrete row" {
+    let expr = parse_expression("groups[*].items[1].price + items[0] + ABS(x).field")?
+    assert std.text.join(expr.dependencies(), ",") == "groups[*].items[1].price,items[0],x"
+}

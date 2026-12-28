@@ -1,0 +1,162 @@
+namespace welltaut
+
+@derive(Copy)
+priv struct Instruction { action: Action, target: u64 }
+
+pub struct Pattern {
+    priv start: u64
+    priv code: Vec<Instruction>
+    priv classes: Vec<Vec<Interval>>
+}
+
+priv fn emit(mut code: Vec<Instruction>, action: Action, target: u64) -> u64 {
+    code.push(Instruction { action, target })
+    code.len() - 1
+}
+
+// Compile backwards from the shared continuation. A repeated group shares
+// its character class tables across all copies.
+priv fn build_pattern(forms: [Form], id: u64, mut code: Vec<Instruction>, tail: u64) -> u64 {
+    match forms[id] {
+        Form.Atom { action } => emit(mut code, action, tail),
+        Form.Join { left, right, choice } => {
+            let second = build_pattern(forms, right, mut code, tail)
+            if !choice { return build_pattern(forms, left, mut code, second) }
+            let first = build_pattern(forms, left, mut code, tail)
+            emit(mut code, Action.Split { alternative: second }, first)
+        },
+        Form.Repeat { child, lower, upper } => {
+            let entry = tail
+            let required = lower
+            if upper == 101 {
+                let split = emit(mut code, Action.Split { alternative: tail }, 0)
+                entry = build_pattern(forms, child, mut code, split)
+                code[split].target = entry
+                if lower == 0 { return split }
+                required -= 1
+            } else {
+                for _i in lower..upper {
+                    let part = build_pattern(forms, child, mut code, entry)
+                    entry = emit(mut code, Action.Split { alternative: entry }, part)
+                }
+            }
+            for _i in 0..required { entry = build_pattern(forms, child, mut code, entry) }
+            entry
+        },
+    }
+}
+
+pub fn compile_pattern(source: str) -> Pattern fails { PatternIssue } {
+    compile_units(utf16_units(source, 200, "length")?)?
+}
+
+priv fn compile_units(move units: Vec<u32>) -> Pattern fails { PatternIssue } {
+    if units.len() > 200 { fail pattern_error("length", 200) }
+    let r = PatternReader { units: move units, pos: 0, classes: [] }
+    let forms = Vec.new<Form>()
+    let root = pattern_group(mut r, mut forms, 0)?
+    let code = Vec.new<Instruction>()
+    let accept = emit(mut code, Action.Accept, 0)
+    let start = build_pattern(forms, root.id, mut code, accept)
+    Pattern { start, code: move code, classes: move r.classes }
+}
+
+priv struct Frontier {
+    queue: Vec<u64>
+    generation: Vec<u64>
+}
+
+priv fn frontier(n: u64) -> Frontier {
+    Frontier { queue: [], generation: Vec.filled<u64>(n, 0) }
+}
+
+priv fn charge(mut steps: u64) fails { PatternIssue } {
+    if steps == 0 { fail pattern_error("steps", 0) }
+    steps -= 1
+}
+
+priv fn enqueue(mut f: Frontier, pc: u64, generation: u64, mut budget: u64) fails { PatternIssue } {
+    charge(mut budget)?
+    if f.generation[pc] != generation {
+        f.generation[pc] = generation
+        f.queue.push(pc)
+    }
+}
+
+priv fn accepts(pattern: Pattern, action: Action, ch: u32, mut steps: u64) -> bool fails { PatternIssue } {
+    charge(mut steps)?
+    match action {
+        Action.Literal { code } => code == ch,
+        Action.Dot => ch != 10 && ch != 13 && ch != 8232 && ch != 8233,
+        Action.Class { index } => {
+            let lo: u64 = 0
+            let hi = pattern.classes[index].len()
+            while lo < hi {
+                charge(mut steps)?
+                let mid = (lo + hi) / 2
+                let span = pattern.classes[index][mid]
+                if ch < span.lo { hi = mid }
+                else if ch > span.hi { lo = mid + 1 }
+                else { return true }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+pub fn Pattern.search(pattern: Pattern, text: str) -> bool fails { PatternIssue } {
+    let units = utf16_units(text, 16384, "input")?
+    pattern.search_units(units)?
+}
+
+pub fn Pattern.search_units(pattern: Pattern, units: [u32]) -> bool fails { PatternIssue } {
+    if units.len() > 16384 { fail pattern_error("input", 0) }
+    let current = frontier(pattern.code.len())
+    let next = frontier(pattern.code.len())
+    let steps: u64 = 1048576
+    for pos in 0..=units.len() {
+        charge(mut steps)?
+        next.queue.clear()
+        enqueue(mut current, pattern.start, pos + 1, mut steps)?
+        let i: u64 = 0
+        while i < current.queue.len() {
+            charge(mut steps)?
+            let op = pattern.code[current.queue[i]]
+            i += 1
+            match op.action {
+                Action.Accept => return true,
+                Action.Split { alternative } => {
+                    enqueue(mut current, op.target, pos + 1, mut steps)?
+                    enqueue(mut current, alternative, pos + 1, mut steps)?
+                },
+                Action.Jump => enqueue(mut current, op.target, pos + 1, mut steps)?,
+                Action.Start | Action.End => {
+                    charge(mut steps)?
+                    let boundary = if op.action is Action.Start { 0 } else { units.len() }
+                    if pos == boundary { enqueue(mut current, op.target, pos + 1, mut steps)? }
+                },
+                _ => {
+                    if pos < units.len() && accepts(pattern, op.action, units[pos], mut steps)? {
+                        enqueue(mut next, op.target, pos + 2, mut steps)?
+                    }
+                },
+            }
+        }
+        let swap = move current
+        current = move next
+        next = move swap
+    }
+    false
+}
+
+test "bounded search handles nullable repeats, anchors, alternatives and UTF-16 units" {
+    assert compile_pattern("^(ab|c)b$$")?.search("cb")?
+    assert compile_pattern("^(a?)*b$$")?.search("aaaaab")?
+    assert !compile_pattern("^(a?)*b$$")?.search("aaaaa")?
+    assert compile_pattern("^[A-Z][A-Z0-9]*-[A-Z0-9]+$$")?.search("HW-01")?
+    assert compile_pattern("^..$$")?.search("🍊")?
+    assert !compile_pattern("^.$$")?.search("🍊")?
+    assert compile_pattern("^(ab){1,2}a$$")?.search("ababa")?
+    assert compile_pattern("^\\d+$$")?.search("123")?
+}
