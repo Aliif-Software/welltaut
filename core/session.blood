@@ -20,6 +20,7 @@ pub struct SessionIssue {
     code: str
     path: str
     calls: Vec<std.json.Value> = []
+    reason: str = ""
 }
 
 pub fn compile_session(inputs: Map<str, Value>, rules: Map<str, str>) -> Session fails { SessionIssue } {

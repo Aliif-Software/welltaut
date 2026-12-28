@@ -28,6 +28,14 @@ priv fn same_order(before: Rows, after: Rows, path: str) -> bool {
 priv fn structural_changes(before: Session, after: Session) -> StructuralChanges {
     let changes = StructuralChanges {}
     visibility_changes(after, before.visibility.current, after.visibility.current, mut changes)
+    for i in 0..after.visibility.current.len() {
+        let path = after.visibility.current.keys_view()[i]
+        if after.visibility.current.values_view()[i].issue is .Some(problem) {
+            if !same_row_owners(before.layout.rows, after.layout.rows, path) {
+                changes.visibility_errors.insert(path.clone(), issue_record(after, path, problem, "visibility"))
+            }
+        }
+    }
     for path in before.layout.fields.keys_view() {
         let .Some(next) = after.cells.get_view(path) else {
             changes.removed_fields.push(path.clone())
@@ -99,8 +107,7 @@ priv fn render_updates(next: Session, cells: Map<str, Cell>, paths: [str], chang
 
 priv fn render_rows(live: LiveSession, v: std.json.Value) -> str fails { SessionIssue } {
     let .Some(path) = v.as_str() else { fail bad_request("rows") }
-    let .Some(field) = live.engine.layout.fields.get_view(path) else { fail bad_request(path) }
-    if field.template.is_none() { fail bad_request(path) }
+    if !live.engine.layout.rows.roots.contains(path) { fail bad_request(path) }
     let numeric = std.json.encode(list_rows(live.engine.layout.rows, path, false))
     let presentation = std.json.encode(list_rows(live.engine.layout.rows, path, true))
     let status = live_status(live)

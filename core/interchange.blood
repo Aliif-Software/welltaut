@@ -173,9 +173,12 @@ pub fn calculate_json(input: [u8]) -> str fails { SessionIssue } {
     render_fields(s, s.cells, s.graph.declarations.keys_view(), "")
 }
 
-priv fn render_failure(code: str, path: str) -> str {
+priv fn render_failure(code: str, path: str, reason: str) -> str {
     let key = std.json.encode(path)
     let error = std.json.encode(code)
+    if !reason.is_empty() {
+        return "{\"ok\":false,\"code\":$error,\"path\":$key,\"reason\":${std.json.encode(reason)}}"
+    }
     "{\"ok\":false,\"code\":$error,\"path\":$key}"
 }
 
@@ -183,7 +186,7 @@ priv fn render_failure(code: str, path: str) -> str {
 pub fn calculate_v1(input: [u8], mut output: [u8]) -> i32 {
     if input.len() > 1048576 { return -1 }
     let reply = try { calculate_json(input)? } catch {
-        SessionIssue { code, path } => render_failure(code, path),
+        SessionIssue { code, path, reason } => render_failure(code, path, reason),
     }
     if reply.len() > 4194304 { return -1 }
     if output.len() < reply.len() { return -reply.len().to_i32() }

@@ -46,6 +46,7 @@ export interface Fields {
 
 interface Failure {
   ok: false;
+  reason?: string;
   code: string;
   path: string;
 }
@@ -248,6 +249,7 @@ export type ReadCommand = Extract<
 >;
 export type StageRequest =
   | Extract<Operation, { import: unknown }>
+  | { planImport: Extract<Operation, { import: unknown }>['import'] }
   | { begin: null | boolean }
   | { apply: Mutation }
   | { read: ReadCommand }
@@ -272,29 +274,31 @@ export interface Updates extends Fields {
 
 type Reply<C> = C extends { stage: { read: infer Q } }
   ? Reply<Q>
-  : C extends { stage: { begin: null | boolean } | { import: unknown } | { apply: Mutation } | { discard: null } }
-    ? { ok: true }
-    : C extends { validationPaths: unknown }
-      ? { ok: true; paths: string[] }
-      : C extends { schema: unknown }
-        ? { ok: true; schema: Schema; exact: string[] }
-        : C extends { lookup: string }
-          ? { ok: true; field: FieldLookup | null }
-          : C extends { explain: string }
-            ? { ok: true; explanation: Explanation }
-            : C extends { asyncValidation: infer Request }
-              ? AsyncResponse<Request>
-              : C extends { validate: unknown }
-                ? { ok: true; result: ValidationResult }
-                : C extends { validationStatus: unknown } | { validationView: unknown }
-                  ? { ok: true; status: ValidationStatus }
-                  : C extends { visibility: unknown }
-                    ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
-                    : C extends { export: null }
-                      ? { ok: true; state: OrderedSnapshot }
-                      : C extends SnapshotCommand
-                        ? { ok: true; state: Snapshot }
-                        : Updates;
+  : C extends { stage: { planImport: unknown } }
+    ? { ok: true; removals: Record<string, number[]> }
+    : C extends { stage: { begin: null | boolean } | { import: unknown } | { apply: Mutation } | { discard: null } }
+      ? { ok: true }
+      : C extends { validationPaths: unknown }
+        ? { ok: true; paths: string[] }
+        : C extends { schema: unknown }
+          ? { ok: true; schema: Schema; exact: string[] }
+          : C extends { lookup: string }
+            ? { ok: true; field: FieldLookup | null }
+            : C extends { explain: string }
+              ? { ok: true; explanation: Explanation }
+              : C extends { asyncValidation: infer Request }
+                ? AsyncResponse<Request>
+                : C extends { validate: unknown }
+                  ? { ok: true; result: ValidationResult }
+                  : C extends { validationStatus: unknown } | { validationView: unknown }
+                    ? { ok: true; status: ValidationStatus }
+                    : C extends { visibility: unknown }
+                      ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
+                      : C extends { export: null }
+                        ? { ok: true; state: OrderedSnapshot }
+                        : C extends SnapshotCommand
+                          ? { ok: true; state: Snapshot }
+                          : Updates;
 
 export type SessionResult<C extends Command | FunctionCommand = Command> =
   | Failure

@@ -28,6 +28,10 @@ priv fn validate_diagnostic(v: std.json.Value, path: str) fails { SessionIssue }
     }
 }
 
+priv fn invalid_presence(path: str) -> SessionIssue {
+    SessionIssue { code: "WT_INVALID_COMMAND", path: path.clone(), reason: "statePresence" }
+}
+
 priv fn validate_presence(mut draft: Draft, state: Snapshot, plan: ImportedRows) fails { SessionIssue } {
     let possible = Set.new<str>()
     let required = Set.new<str>()
@@ -59,13 +63,13 @@ priv fn validate_presence(mut draft: Draft, state: Snapshot, plan: ImportedRows)
     }
     let previous = ""
     for path in state.containers {
-        if !possible.contains(path) || path <= previous { fail bad_request(path) }
+        if !possible.contains(path) || path <= previous { fail invalid_presence(path) }
         include_parents(mut required, path)
         let _ = draft.layout.present.insert(path.clone())
         previous = path.clone()
     }
     for path in required.items_view() {
-        if !draft.layout.present.contains(path) { fail bad_request(path) }
+        if !draft.layout.present.contains(path) { fail invalid_presence(path) }
     }
 }
 
@@ -89,6 +93,16 @@ priv fn restore_inputs(mut draft: Draft, state: Snapshot, defaults: bool) fails 
 }
 
 priv fn prepare_import(current: Layout, request: std.json.Value, checkpoint: bool) -> Draft fails { SessionIssue } {
+    try { decode_import(current, request, checkpoint)? } catch {
+        SessionIssue { code, path, reason } => {
+            let source = reason.clone()
+            if source.is_empty() && code == "WT_INVALID_COMMAND" { source = "stateOrder" }
+            fail SessionIssue { code: code.clone(), path: path.clone(), reason: move source }
+        },
+    }
+}
+
+priv fn decode_import(current: Layout, request: std.json.Value, checkpoint: bool) -> Draft fails { SessionIssue } {
     let .Some(raw) = request.get_view("state") else { fail bad_request("state") }
     let state = decode_snapshot(raw)?
     let defaults = state.version == 1
@@ -129,4 +143,23 @@ priv fn restored_draft(layout: Layout, state: Snapshot, defaults: bool) -> Draft
     if state.version == 2 { validate_presence(mut draft, state, plan)? }
     restore_inputs(mut draft, state, defaults)?
     draft
+}
+
+// Inspect the entire document before a public plugin sees any removals.
+// Removing an outer row already removes all its nested registries.
+priv fn import_removals(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let prior = live.engine.layout
+    let draft = prepare_import(prior, request, false)?
+    let removals = Map.new<str, Vec<u64>>()
+    for i in 0..prior.rows.roots.len() {
+        let root = prior.rows.roots.keys_view()[i]
+        let .Some(field) = prior.fields.get_view(root) else { continue }
+        if field.template.is_none() || !draft.layout.rows.roots.contains(root) { continue }
+        let missing = Vec.new<u64>()
+        for slot in prior.rows.roots.values_view()[i].keys.keys_view() {
+            if row_position(draft.layout.rows, root, slot).is_none() { missing.push(slot) }
+        }
+        if !missing.is_empty() { removals.insert(root.clone(), move missing) }
+    }
+    check_reply("{\"ok\":true,\"removals\":${std.json.encode(removals)}${live_status(live)}}")?
 }

@@ -74,6 +74,7 @@ priv fn owning_row_key(rows: Rows, path: str) -> Option<str> {
     let scope = row_scope(path)
     if scope.starts.is_empty() { return .None }
     let i = scope.starts.len() - 1
+    if scope.ends[i] == path.len() { return .None }
     let root = path[..scope.starts[i]]
     let .Some(group) = rows.roots.get_view(root) else { return .None }
     group.keys.lookup(scope.indices[i])

@@ -5,6 +5,8 @@ namespace welltaut
 priv struct ImportedRows {
     slots: Map<str, Map<u64, str>>
     sequence: u64
+    partial: Set<str> = Set.new()
+    inferred: Set<str> = Set.new()
 }
 
 priv fn key_sequence(key: str) -> u64 fails { SessionIssue } {
@@ -26,7 +28,7 @@ priv fn inferred_slots(mut plan: ImportedRows, layout: Layout, paths: [str]) {
         for i in 0..scope.starts.len() {
             let root = path[..scope.starts[i]]
             if !registered {
-                if !layout.rows.roots.contains(root) { continue }
+                if !layout.rows.roots.contains(root) && !plan.inferred.contains(path[..scope.ends[i]]) { continue }
                 registered = true
             }
             let j = plan.slots.ensure(root.clone(), Map.new())
@@ -40,6 +42,11 @@ priv fn imported_rows(state: Snapshot, layout: Layout) -> ImportedRows fails { S
     let ordered = state.version == 2
     if ordered && state.row_keys.len() != state.order.len() { fail bad_request("order") }
     let plan = ImportedRows { slots: Map.new(), sequence: layout.rows.sequence }
+    for path in layout.fields.keys_view() {
+        if !path.contains("[") { continue }
+        let scope = row_scope(path)
+        if !scope.ends.is_empty() { let _ = plan.inferred.insert(path[..scope.ends[scope.ends.len() - 1]].clone()) }
+    }
     let total: u64 = 0
     for i in 0..state.row_keys.len() {
         let root = state.row_keys.keys_view()[i]
@@ -68,6 +75,15 @@ priv fn imported_rows(state: Snapshot, layout: Layout) -> ImportedRows fails { S
         total += slots.len()
         if total > layout.rows.limits.total || slots.len() > layout.rows.limits.per_collection {
             fail collection_limit(root)
+        }
+        if ordered {
+            if layout.fields.get_view(root) is .Some(field) {
+                if field.template is .Some(id) {
+                    for slot in slots.keys_view() {
+                        if partial_row(layout, state, root, slot, id) { let _ = plan.partial.insert("${root}[$slot]") }
+                    }
+                }
+            }
         }
         plan.slots.insert(root.clone(), move slots)
     }
@@ -108,6 +124,7 @@ priv fn owned_path(layout: Layout, plan: ImportedRows, path: str) -> bool {
     while i > 0 {
         i -= 1
         let root = path[..scope.starts[i]]
+        if plan.partial.contains(path[..scope.ends[i]]) && !layout.fields.contains(path) { return false }
         let exists = has_slot(plan, root, scope.indices[i])
         if !exists && !anchored { return false }
         if layout.fields.get_view(root) is .Some(field) {
@@ -148,12 +165,12 @@ priv fn partial_row(prior: Layout, state: Snapshot, path: str, index: u64, templ
     false
 }
 
-priv fn load_collection(mut draft: Draft, prior: Layout, state: Snapshot, root: str, slots: Map<u64, str>) fails { SessionIssue } {
+priv fn load_collection(mut draft: Draft, prior: Layout, state: Snapshot, root: str, slots: Map<u64, str>, plan: ImportedRows) fails { SessionIssue } {
     let template: Option<u64> = .None
     if draft.layout.fields.get_view(root) is .Some(field) { template = field.template }
     let ordered = state.version == 2
     if template.is_none() {
-        if !prior.rows.roots.contains(root) || slots.is_empty() {
+        if slots.is_empty() {
             if ordered { fail bad_request(root) }
             return
         }
@@ -162,7 +179,7 @@ priv fn load_collection(mut draft: Draft, prior: Layout, state: Snapshot, root: 
     let indices = slots.keys()
     indices.sort()
     for index in indices {
-        if template.is_none() && row_position(prior.rows, root, index).is_none() {
+        if template.is_none() && !plan.inferred.contains("${root}[$index]") {
             if ordered { fail bad_request(root) }
             continue
         }
@@ -203,12 +220,12 @@ priv fn import_layout(prior: Layout, state: Snapshot, plan: ImportedRows) -> Dra
     let roots = plan.slots.keys()
     roots.sort_by { a, b => a.len().cmp(b.len()) }
     for root in roots {
-        if !owned_path(draft.layout, plan, root) {
+        if !owned_path(draft.layout, plan, root) && !owned_path(prior, plan, root) {
             if state.version == 2 { fail bad_request(root) }
             continue
         }
         let .Some(entries) = plan.slots.get_view(root) else { continue }
-        load_collection(mut draft, prior, state, root, entries)?
+        load_collection(mut draft, prior, state, root, entries, plan)?
     }
     if state.version == 2 {
         for root in draft.layout.rows.roots.keys_view() {

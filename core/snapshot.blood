@@ -91,8 +91,10 @@ priv fn decode_snapshot(v: std.json.Value) -> Snapshot fails { SessionIssue } {
             let keys = json_strings(order.values_view()[i], path)?
             state.order.insert(move path, move keys)
         }
-        let .Some(present) = fields.get_view("presentContainers") else { fail bad_request("presentContainers") }
-        state.containers = json_strings(present, "presentContainers")?
+        let .Some(present) = fields.get_view("presentContainers") else { fail invalid_presence("presentContainers") }
+        state.containers = try { json_strings(present, "presentContainers")? } catch {
+            SessionIssue { .. } => fail invalid_presence("presentContainers"),
+        }
     }
     state
 }

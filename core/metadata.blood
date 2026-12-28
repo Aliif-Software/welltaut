@@ -84,7 +84,7 @@ priv fn materialize_patch(mut draft: Draft, path: str) fails { SessionIssue } {
         }
         let template: Option<u64> = .None
         if draft.layout.fields.get_view(root) is .Some(field) { template = field.template }
-        if template.is_none() && level + 1 < scope.starts.len() { continue }
+        if template.is_none() { continue }
         if row_position(draft.layout.rows, root, slot).is_none() {
             allocate_row(mut draft.layout.rows, root, slot)?
             let _ = draft.layout.present.insert(root.clone())
@@ -140,7 +140,7 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
 
 priv fn metadata_changed(before: Layout, after: Layout, path: str) -> bool {
     let .Some(next) = after.fields.get_view(path) else { return false }
-    let .Some(previous) = before.fields.get_view(path) else { return next.runtime }
+    let .Some(previous) = before.fields.get_view(path) else { return true }
     if !next.runtime && !previous.runtime { return false }
     try {
         declaration_record(before, previous)?.encode() != declaration_record(after, next)?.encode()

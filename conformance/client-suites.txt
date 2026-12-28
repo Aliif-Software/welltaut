@@ -3,6 +3,8 @@ async-validation-failures
 batch-contract
 boolean-rules
 change-set
+collection-import
+container-presence
 engine-commands
 engine-plugins
 history-committed-state
@@ -14,8 +16,12 @@ history-migration-replay
 history-migration-runtime
 history-migration-transforms
 order-history
+ordered-state
 protocol-errors-limits
+protocol.fast-check-state
 queued-dispatch
+state-io
+state-io-rows
 structural-edits
 transaction-evaluation
 transaction-preview

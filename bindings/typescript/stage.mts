@@ -56,6 +56,7 @@ export class Frame {
     for (const effect of child.effects) this.effects.push(effect);
     for (const command of child.commands) this.commands.push(command);
     for (const move of child.moves) this.moves.push(move);
+    this.imported ||= child.imported;
     this.derived = child.derived;
   }
   check() {

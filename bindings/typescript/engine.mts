@@ -1,6 +1,7 @@
 import { DispatchQueue, plainRecord } from './delivery.mts';
 import { Lifecycle, internalHost, type LifecycleQueries, type PublisherFactory } from './lifecycle.mts';
 import { Plugins, type Plugin, type PreviewView } from './plugins.mts';
+import { snapshotData } from './snapshot.mts';
 import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
 export type { PreviewView, ReadonlyEngineView, Plugin } from './plugins.mts';
 import { WtProtocolError } from './errors.mts';
@@ -85,7 +86,12 @@ export function request<C extends Command>(session: Session, command: C): Extrac
     if (result.code === 'WT_ENGINE_NOT_COMPILED') message = 'Engine not compiled';
     else if (result.code === 'COMPILE_INVALID_METADATA' && ('batch' in command || 'preview' in command))
       message = 'Invalid PATCH_METADATA';
-    throw new WtProtocolError(result.code, result.path, message);
+    throw new WtProtocolError(
+      result.code,
+      result.path,
+      message,
+      result.reason ? { reason: result.reason, path: result.path } : undefined,
+    );
   }
   return result as Extract<SessionResult<C>, { ok: true }>;
 }
@@ -372,9 +378,16 @@ export class Engine {
     options: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean } = {},
   ): ChangeSet {
     this.assertWritable();
-    if (this.#frame) throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
-    if (this.#plugins.derives || this.#trace) {
+    if (this.#emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    state = snapshotData(state);
+    if (this.#frame || this.#plugins.derives || this.#trace) {
       return this.batch((send) => {
+        if (this.#plugins.derives) {
+          const { removals } = request(this.session, { stage: { planImport: { state, options } } });
+          for (const [path, indices] of Object.entries(removals)) {
+            for (const index of indices) send({ type: 'REMOVE_ITEM', path, index, origin: 'SYSTEM' });
+          }
+        }
         request(this.session, { stage: { import: { state, options } } });
         this.#frame!.imported = true;
         const schema = this.getSchema();

@@ -122,8 +122,12 @@ priv fn exchange_stage(mut live: LiveSession, index: u64) {
 priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query: std.json.Value) -> str fails { SessionIssue } {
     exchange_stage(mut live, index)
     defer exchange_stage(mut live, index)
+    if kind == "planImport" {
+        if live.stages[index].sealed { fail bad_request(kind) }
+        return import_removals(live, query)?
+    }
     if kind == "import" {
-        if index != 0 || live.stages[index].sealed { fail bad_request(kind) }
+        if live.stages[index].sealed { fail bad_request(kind) }
         let draft = prepare_import(live.engine.layout, query, false)?
         let next = compile_candidate(move draft.layout, live.engine.today.clone(), .Some(move draft.inputs), live.engine.host, true)?
         next.trace = std.mem.replace(mut live.engine.trace, EvaluationTrace {})
@@ -173,7 +177,7 @@ priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fai
     let .Object { keys, values } = request else { fail bad_request("stage") }
     if keys.len() != 1 { fail bad_request("stage") }
     let kind = keys.get(0)
-    if kind == "apply" || kind == "read" || kind == "import" {
+    if kind == "apply" || kind == "read" || kind == "import" || kind == "planImport" {
         if live.stages.is_empty() { fail no_transaction() }
         let index = live.stages.len() - 1
         return read_or_write_stage(mut live, index, kind, values.get(0))?
