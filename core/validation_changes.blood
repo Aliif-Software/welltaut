@@ -32,6 +32,7 @@ priv fn affected_validations(s: Session, paths: [str], changes: StructuralChange
     let affected = Set.new<str>()
     collect_checks(s, paths, mut affected)
     collect_checks(s, changes.deleted, mut affected)
+    collect_checks(s, changes.replaced_fields, mut affected)
     collect_checks(s, changes.metadata, mut affected)
     collect_checks(s, changes.precision, mut affected)
     collect_checks(s, changes.visibility.keys_view(), mut affected)
@@ -55,5 +56,5 @@ priv fn validation_functions(live: LiveSession, query: std.json.Value) -> str fa
         }
         if !calls.is_empty() { functions.insert(checks.keys_view()[i].clone(), calls.items_view().to_vec()) }
     }
-    check_reply("{\"ok\":true,\"functions\":${std.json.encode(functions)}${live_status(live)}}")?
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"functions\":${std.json.encode(functions)}${live_status(live)}}")?
 }

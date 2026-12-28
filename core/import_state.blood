@@ -86,7 +86,7 @@ priv fn restore_inputs(mut draft: Draft, state: Snapshot, defaults: bool) fails 
             let .Some(initial) = field.initial else { continue }
             initial.clone()
         } else { continue }
-        let value = normalize_input(path, move input, field_decimal(draft.layout, field), "WT_INVALID_COMMAND")?
+        let value = normalize_input(path, move input, decimal_input(draft.layout, field), "WT_INVALID_COMMAND")?
         draft.inputs.insert(path.clone(), move value)
         include_parents(mut draft.layout.present, path)
     }
@@ -161,5 +161,5 @@ priv fn import_removals(live: LiveSession, request: std.json.Value) -> str fails
         }
         if !missing.is_empty() { removals.insert(root.clone(), move missing) }
     }
-    check_reply("{\"ok\":true,\"removals\":${std.json.encode(removals)}${live_status(live)}}")?
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"removals\":${std.json.encode(removals)}${live_status(live)}}")?
 }

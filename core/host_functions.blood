@@ -6,6 +6,15 @@ priv struct HostFunctions {
     definitions: Map<str, HostArity> = Map.new()
     answers: Map<str, Vec<HostAnswer>> = Map.new()
     round: u64 = 0
+    inspecting: bool = false
+    functions: Set<str> = Set.new()
+}
+
+priv fn inspect_calls(mut host: HostFunctions, expr: Expression) {
+    if !host.inspecting { return }
+    for node in expr.nodes {
+        if node is Node.Call { name, .. } { let _ = host.functions.insert(name.clone()) }
+    }
 }
 
 @derive(Copy)
@@ -117,7 +126,7 @@ priv fn execute_host_command(mut live: LiveSession, request: std.json.Value) -> 
     } catch {
         SessionIssue { code, path, calls, reason, message } => {
             if calls.is_empty() { fail SessionIssue { code: code.clone(), path: path.clone(), reason: reason.clone(), message: message.clone() } }
-            check_reply("{\"ok\":true,\"calls\":${std.json.encode(calls)}${live_status(live)}}")?
+            check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"calls\":${std.json.encode(calls)}${live_status(live)}}")?
         },
     }
 }

@@ -52,6 +52,10 @@ export class Validators {
     }
   }
 
+  callback(name: string) {
+    return this.#callbacks.get(name.trim());
+  }
+
   has(name: string) {
     return this.#callbacks.has(name.trim()) || ['required', 'requiredTrue', 'email'].includes(name.trim());
   }
@@ -78,6 +82,7 @@ export class Validators {
           ...Object.keys(change.visibilityChanges ?? {}),
           ...(change.metadataChangedPaths ?? []),
           ...(change.deletedPaths ?? []),
+          ...(change.replacedFields ?? []),
         ])
       : new Set(this.#names.keys());
     for (const path of paths) {
@@ -111,6 +116,7 @@ export class Validators {
               },
             }) === true;
         } catch (error) {
+          if (error instanceof WtProtocolError && error.details.reason === 'previewMutation') throw error;
           engine.logError('Validator "' + name + '" failed', error);
           entries[name] = null;
         }

@@ -1,6 +1,6 @@
 import type { ValidationContext } from './calculate.mjs';
 import type { Input, ValidationQuery, ValidationResult, ValidationStatus } from './calculate.mjs';
-import { Engine, request, type Commit } from './engine.mts';
+import { Engine, request, type Commit, compileExtensions, type CompileExtensions } from './engine.mts';
 import { WtProtocolError } from './errors.mts';
 import { immutable, sameData } from './immutable.mts';
 import { internalHost } from './lifecycle.mts';
@@ -107,6 +107,7 @@ export class WtValidation {
         ...Object.keys(fields.values),
         ...Object.keys(fields.errors),
         ...(fields.deletedPaths ?? []),
+        ...(fields.replacedFields ?? []),
         ...(fields.metadataChangedPaths ?? []),
       ])
         reset.add(path);
@@ -250,6 +251,21 @@ export class WtValidation {
     if (extra.length) context.supplemental = extra;
     return context;
   }
+  [compileExtensions](
+    schema: import('./calculate.mjs').Schema,
+    {
+      validators = [],
+      ...options
+    }: CompileExtensions & { validators?: readonly (readonly [string, CustomValidator])[] },
+  ) {
+    this.#assertWritable();
+    const normalized = validators.map(([name, fn]) => {
+      const key = name.trim();
+      if (!key) throw new WtProtocolError('WT_INVALID_VALIDATOR_NAME', '', 'Validator name cannot be empty');
+      return [key, fn] as const;
+    });
+    this.engine[compileExtensions](schema, options, () => this.#validators.register(normalized));
+  }
   registerValidator(name: string, validator: CustomValidator) {
     this.registerValidators([[name, validator]]);
   }
@@ -293,6 +309,7 @@ export class WtValidation {
         'Scoped validation queries require committed state.',
         { operation: 'getValidationStatus' },
       );
+    this.#assertReadable(true);
     checkQuery(selection);
     const query = selection ?? null;
     if (this.#disposed || !this.engine.isCompiled())
@@ -306,15 +323,33 @@ export class WtValidation {
         errorsByPath: {},
       };
     const context = this.#context(query);
-    return immutable(request(this.engine.readSession, { validationView: { query, context } }).status);
+    const session = this.engine.inPreview() ? this.engine.session : this.engine.readSession;
+    return immutable(request(session, { validationView: { query, context } }).status);
+  }
+  #assertReadable(legacy = false) {
+    if (legacy ? this.engine.isProjectingValidation() : this.engine.inPreview()) {
+      throw new WtProtocolError('WT_INVALID_COMMAND', '', 'Use the validation preview view.', { reason: 'stagedRead' });
+    }
+  }
+  protected get opaqueSource() {
+    return !!this.#source && !this.#source.coreEvidence;
+  }
+  protected get disposed() {
+    return this.#disposed;
+  }
+  protected previewCallback(name: string) {
+    return this.#validators.callback(name);
   }
   getValidationResults() {
+    this.#assertReadable();
     return this.getValidationStatus().results;
   }
   getValidationState(path: string) {
+    this.#assertReadable();
     return this.getValidationStatus([path]).results[0];
   }
   getFieldSlice(path: string) {
+    this.#assertReadable();
     const previous = this.rules.fieldSliceCache.get(path);
     const next = this.readFieldSlice(path);
     if (previous && previous.draft === next.draft && sameData(previous, next)) return previous;
@@ -342,21 +377,26 @@ export class WtValidation {
     };
   }
   validateField(path: string) {
+    this.#assertReadable();
     return this.rules.read(path);
   }
   validateFieldValue(path: string, value: Input) {
+    this.#assertReadable();
     return immutable(
       request(this.engine.readSession, { validate: { path, value, context: this.#validators.context(path, value) } })
         .result,
     );
   }
   validateAll() {
+    this.#assertReadable();
     return immutable(this.getValidationResults().map((result) => this.validateField(result.path)));
   }
   validatePaths(paths: readonly string[]) {
+    this.#assertReadable();
     return immutable([...new Set(paths)].map((path) => this.validateField(path)));
   }
   validateSubtree(prefix: string) {
+    this.#assertReadable();
     return immutable(
       this.validateAll().filter(
         ({ path }) => path === prefix || path.startsWith(prefix + '.') || path.startsWith(prefix + '['),
@@ -364,9 +404,18 @@ export class WtValidation {
     );
   }
   getValidationSummary() {
+    this.#assertReadable();
     return this.withValidationSummary((summary) => summary);
   }
-  async withValidationSummary<T>(
+  withValidationSummary<T>(
+    consume: (
+      summary: Pick<ValidationStatus, 'valid' | 'ready' | 'results' | 'errorsByPath' | 'evaluationErrors'>,
+    ) => T,
+  ) {
+    this.#assertReadable();
+    return this.#summary(consume);
+  }
+  async #summary<T>(
     consume: (
       summary: Pick<ValidationStatus, 'valid' | 'ready' | 'results' | 'errorsByPath' | 'evaluationErrors'>,
     ) => T,
@@ -402,7 +451,7 @@ export class WtValidation {
       try {
         listener(arg);
       } catch (error) {
-        this.engine.logError('Validation listener failed', error);
+        this.engine.logError('Validation listener error:', error);
       }
     }
   }

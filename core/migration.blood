@@ -130,8 +130,8 @@ priv fn default_state(mut state: Snapshot, path: str, value: std.json.Value) fai
     state.values.insert(path.clone(), value.clone())
 }
 
-priv fn snapshot_reply(state: Snapshot, status: str) -> str fails { SessionIssue } {
-    check_reply("{\"ok\":true,\"state\":${encode_snapshot(state)}${status}}")?
+priv fn snapshot_reply(state: Snapshot, status: str, limit: u64) -> str fails { SessionIssue } {
+    check_reply(limit, "{\"ok\":true,\"state\":${encode_snapshot(state)}${status}}")?
 }
 
 priv fn migrate_request(request: std.json.Value, status: str) -> str fails { SessionIssue } {
@@ -152,5 +152,5 @@ priv fn migrate_request(request: std.json.Value, status: str) -> str fails { Ses
             default_state(mut state, path, value)?
         } else { fail bad_request(kind) }
     }
-    snapshot_reply(state, status)?
+    snapshot_reply(state, status, MAX_SESSION_BYTES)?
 }

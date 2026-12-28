@@ -29,6 +29,7 @@ export type Calculation = {
     maxTotalCollectionRows?: number;
     maxCollectionIndex?: number;
     maxHiddenResetPasses?: number;
+    maxReplyBytes?: number;
   };
   today?: string;
   edits?: readonly Edit[];
@@ -109,6 +110,7 @@ export interface ValidationContext {
   supplemental?: readonly ValidationResult[];
   pending?: readonly string[];
   opaque?: boolean;
+  preview?: boolean;
 }
 
 export type ValidationQuery = { scopes?: readonly ValidationScope[] } | readonly string[] | null;
@@ -126,6 +128,7 @@ export interface ValidationStatus {
   errorsByPath: Record<string, string[]>;
   evaluationErrors: Record<string, Diagnostic>;
   pendingPaths: string[];
+  unverifiedPaths?: string[];
   issues: ValidationIssue[];
 }
 
@@ -222,6 +225,7 @@ export interface SchemaLintResult {
 }
 
 type Operation =
+  | { preflight: Calculation }
   | { lint: { schema: Schema; options?: Calculation['options']; custom?: string[]; impure?: string[] } }
   | { schema: readonly string[] | null }
   | { lookup: string }
@@ -284,6 +288,7 @@ export interface Updates extends Fields {
   rows?: { numeric: Row[]; presentation: Row[] };
   deletedPaths?: string[];
   removedFields?: string[];
+  replacedFields?: string[];
   membershipChangedPaths?: string[];
   orderChangedPaths?: string[];
   presenceChangedPaths?: string[];
@@ -299,37 +304,39 @@ type Reply<C> = C extends { stage: { read: infer Q } }
     ? { ok: true; removals: Record<string, number[]> }
     : C extends { stage: { begin: null | boolean } | { import: unknown } | { apply: Mutation } | { discard: null } }
       ? { ok: true }
-      : C extends { lint: unknown }
-        ? { ok: true; lint: SchemaLintResult; functionNames: string[] }
-        : C extends { validationFunctions: null }
-          ? { ok: true; functions: Record<string, string[]> }
-          : C extends { dependencies: string }
-            ? { ok: true; dependencies: string[] }
-            : C extends { validationPaths: unknown }
-              ? { ok: true; paths: string[] }
-              : C extends { schema: unknown }
-                ? { ok: true; schema: Schema; exact: string[] }
-                : C extends { lookup: string }
-                  ? { ok: true; field: FieldLookup | null }
-                  : C extends { explain: string }
-                    ? { ok: true; explanation: Explanation }
-                    : C extends { asyncValidation: infer Request }
-                      ? AsyncResponse<Request>
-                      : C extends { validate: unknown }
-                        ? { ok: true; result: ValidationResult }
-                        : C extends { validationStatus: unknown } | { validationView: unknown }
-                          ? { ok: true; status: ValidationStatus }
-                          : C extends { visibility: unknown }
-                            ? {
-                                ok: true;
-                                visibility: Record<string, boolean>;
-                                visibilityErrors: Record<string, Diagnostic>;
-                              }
-                            : C extends { export: null }
-                              ? { ok: true; state: OrderedSnapshot }
-                              : C extends SnapshotCommand
-                                ? { ok: true; state: Snapshot }
-                                : Updates;
+      : C extends { preflight: unknown }
+        ? { ok: true; functionNames: string[] }
+        : C extends { lint: unknown }
+          ? { ok: true; lint: SchemaLintResult; functionNames: string[] }
+          : C extends { validationFunctions: null }
+            ? { ok: true; functions: Record<string, string[]> }
+            : C extends { dependencies: string }
+              ? { ok: true; dependencies: string[] }
+              : C extends { validationPaths: unknown }
+                ? { ok: true; paths: string[] }
+                : C extends { schema: unknown }
+                  ? { ok: true; schema: Schema; exact: string[] }
+                  : C extends { lookup: string }
+                    ? { ok: true; field: FieldLookup | null }
+                    : C extends { explain: string }
+                      ? { ok: true; explanation: Explanation }
+                      : C extends { asyncValidation: infer Request }
+                        ? AsyncResponse<Request>
+                        : C extends { validate: unknown }
+                          ? { ok: true; result: ValidationResult }
+                          : C extends { validationStatus: unknown } | { validationView: unknown }
+                            ? { ok: true; status: ValidationStatus }
+                            : C extends { visibility: unknown }
+                              ? {
+                                  ok: true;
+                                  visibility: Record<string, boolean>;
+                                  visibilityErrors: Record<string, Diagnostic>;
+                                }
+                              : C extends { export: null }
+                                ? { ok: true; state: OrderedSnapshot }
+                                : C extends SnapshotCommand
+                                  ? { ok: true; state: Snapshot }
+                                  : Updates;
 
 export type SessionResult<C extends Command | FunctionCommand = Command> =
   | Failure
@@ -363,11 +370,12 @@ interface EngineExports extends WebAssembly.Exports {
 }
 
 const maxRequest = 1_048_576;
+export const maxSessionBytes = 128 * 1024 * 1024;
 const maxResponse = 4_194_304;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
-function encode(request: Calculation | Command | FunctionCommand): Uint8Array {
+function encode(request: Calculation | Command | FunctionCommand, limit = maxRequest): Uint8Array {
   const json = JSON.stringify(request, (_key, v) => {
     if (typeof v === 'number' && !Number.isFinite(v)) throw new TypeError('Expected a finite input');
     if (v === undefined || typeof v === 'symbol' || typeof v === 'function')
@@ -375,7 +383,7 @@ function encode(request: Calculation | Command | FunctionCommand): Uint8Array {
     return v;
   });
   const input = encoder.encode(json);
-  if (input.length > maxRequest) throw new RangeError('Calculation request exceeds 1 MiB');
+  if (input.length > limit) throw new RangeError('Request exceeds ' + limit + ' bytes');
   return input;
 }
 
@@ -436,7 +444,7 @@ export function createRuntime(module: WebAssembly.Module): Runtime {
           bytes(ptr, input.length).set(input);
           return wasm.wt_session_submit_v1(handle, ptr, input.length);
         });
-        if (n <= 0 || n > maxResponse) throw new RangeError('Invalid session response size');
+        if (n <= 0 || n > maxSessionBytes) throw new RangeError('Invalid session response size');
         return scratch(n, (ptr) => {
           if (wasm.wt_session_take_v1(handle, ptr, n) !== n) throw new Error('Cannot retrieve session result');
           return decoder.decode(bytes(ptr, n));
@@ -486,7 +494,7 @@ export function createTransportSession(exchange: (input: Uint8Array) => string, 
     },
     execute<C extends Command | FunctionCommand>(command: C): SessionResult<C> {
       if (disposed) throw new Error('Session is disposed');
-      const input = encode(command);
+      const input = encode(command, maxSessionBytes);
       try {
         const response = JSON.parse(exchange(input)) as SessionResult<C>;
         if (response.ok && response.revision !== revision) {

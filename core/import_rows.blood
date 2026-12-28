@@ -206,6 +206,7 @@ priv fn import_layout(prior: Layout, state: Snapshot, plan: ImportedRows) -> Dra
     layout.version = prior.version.clone()
     layout.default_decimal = prior.default_decimal
     layout.positions = prior.positions
+    layout.reply_limit = prior.reply_limit
     layout.reset_limit = prior.reset_limit
     layout.unresolved = prior.unresolved
     layout.rows.sequence = plan.sequence

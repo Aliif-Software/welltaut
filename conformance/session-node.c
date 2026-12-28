@@ -35,7 +35,7 @@ static napi_value submit(napi_env env, napi_callback_info info) {
     if (!arguments(env, info, 2, args, &handle) || napi_get_buffer_info(env, args[1], &input, &size) != napi_ok)
         return error(env, "Invalid native request");
     int32_t required = wt_session_submit_v1(handle, input, size);
-    if (blood_last_trap_code() || required <= 0 || required > 4194304)
+    if (blood_last_trap_code() || required <= 0 || required > 134217728)
         return error(env, "Invalid native response size");
     if (napi_create_buffer(env, (size_t)required, &output, &result) != napi_ok)
         return error(env, "Cannot allocate response");

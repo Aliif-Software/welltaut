@@ -15,7 +15,7 @@ export type { SchemaLintIssue, SchemaLintResult } from './calculate.mts';
 export { createMigrations } from './migration.mts';
 export { createRuntime, createTransportSession } from './calculate.mts';
 export { EngineHistory } from '../../packages/core/src/core/history';
-export { WtValidation } from './validation.mts';
+export { WtValidation, type ValidationPreviewView } from './validation-client';
 export { AsyncValidationService } from './async-validation.mts';
 export { createUniqueValidator, createRemoteValidator } from '../../packages/core/src/validation/async-validators';
 
@@ -24,6 +24,7 @@ export { createUniqueValidator, createRemoteValidator } from '../../packages/cor
 export function createEngineClass(runtime: Pick<Runtime, 'createSession'>) {
   return class WtEngine extends Engine {
     constructor(options?: EngineOptions) {
+      if (arguments.length > 1) throw new TypeError('WtEngine accepts a single options object: new WtEngine(options?)');
       super(runtime, options, (...args) => new AdapterPublisher(...args) as unknown as Publisher);
     }
     override compile(

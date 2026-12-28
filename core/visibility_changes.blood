@@ -40,5 +40,5 @@ priv fn render_visibility(live: LiveSession, selection: std.json.Value) -> str f
         }
     }
     let status = live_status(live)
-    check_reply("{\"ok\":true,\"visibility\":${std.json.encode(states)},\"visibilityErrors\":${std.json.encode(errors)}${status}}")?
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"visibility\":${std.json.encode(states)},\"visibilityErrors\":${std.json.encode(errors)}${status}}")?
 }

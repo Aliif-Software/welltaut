@@ -32,7 +32,7 @@ priv fn ensure_writable(field: Declaration, path: str) fails { SessionIssue } {
 priv fn set_draft_input(mut draft: Draft, path: str, input: Value) fails { SessionIssue } {
     let .Some(field) = draft.layout.fields.get_view(path) else { fail bad_request(path) }
     ensure_writable(field, path)?
-    let value = normalize_input(path, input.clone(), field_decimal(draft.layout, field), "WT_INVALID_COMMAND")?
+    let value = normalize_input(path, input.clone(), decimal_input(draft.layout, field), "WT_INVALID_COMMAND")?
     draft.inputs.insert(path.clone(), move value)
     include_parents(mut draft.layout.present, path)
 }
@@ -52,7 +52,7 @@ priv fn materialize_fields(mut draft: Draft, path: str, slot: u64, template: u64
             }
         } else if defaults && field.rule.is_none() {
             if field.initial is .Some(initial) {
-                let value = normalize_input(key, initial.clone(), field_decimal(draft.layout, field), "COMPILE_INVALID_METADATA")?
+                let value = normalize_input(key, initial.clone(), decimal_input(draft.layout, field), "COMPILE_INVALID_METADATA")?
                 draft.inputs.insert(key.clone(), move value)
                 include_parents(mut draft.layout.present, key)
             }

@@ -53,3 +53,28 @@ test "structural edits invalidate changed dependency sets and preserve unrelated
     assert as_number(live.engine.read("unrelated")?)? == 4.0
     assert as_number(live.engine.read("total")?)? == 1.0
 }
+
+test "preview predicates own no committed dirty paths, precision or pattern state" {
+    let live = new_live_session()
+    let schema = "{\"source\":{\"value\":\"^X$$\"},\"x\":{\"value\":\"X\",\"validations\":[{\"rule\":\"MATCH(value,source)\",\"message\":\"Wrong\"}]},\"n\":{\"rule\":\"LEN(x)\"}}"
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":${schema}}}")?
+    let before = execute_command(mut live, "{\"export\":null}")?
+    let bindings = live.engine.graph.dependencies("n")
+    for i in 0..4 {
+        let _ = execute_command(mut live, "{\"stage\":{\"begin\":null}}")?
+        let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"path\":\"x\",\"value\":\"ZZ\"}}}")?
+        let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"path\":\"source\",\"value\":\"^ZZ$$\"}}}")?
+        let _ = execute_command(mut live, "{\"stage\":{\"apply\":{\"type\":\"PATCH_METADATA\",\"path\":\"n\",\"payload\":{\"precision\":\"DECIMAL\"}}}}")?
+        let _ = execute_command(mut live, "{\"stage\":{\"seal\":null}}")?
+        let status = execute_command(mut live, "{\"stage\":{\"read\":{\"validationView\":{\"query\":{},\"context\":{\"preview\":true}}}}}")?
+        assert status.contains("\"ready\":true")
+        assert live.stages[0].state.exact.contains("n")
+        let _ = execute_command(mut live, "{\"stage\":{\"discard\":null}}")?
+        assert execute_command(mut live, "{\"export\":null}")? == before
+        assert live.engine.graph.dependencies("n") == bindings
+        assert live.engine.dirty.is_empty() && live.engine.conditional.is_empty()
+        assert live.stages.is_empty() && live.engine.frames.is_empty()
+        assert !live.engine.exact.contains("n")
+        assert execute_command(mut live, "{\"validationStatus\":{}}")?.contains("\"ready\":true")
+    }
+}

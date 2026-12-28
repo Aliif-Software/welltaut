@@ -1,12 +1,19 @@
+import { maxSessionBytes } from './calculate.mts';
 import { DispatchQueue, plainRecord } from './delivery.mts';
 import { Lifecycle, internalHost, type LifecycleQueries, type PublisherFactory } from './lifecycle.mts';
-import { Plugins, type Plugin, type PreviewView } from './plugins.mts';
+import { Plugins, type Plugin, type PluginInput, type PreviewView } from './plugins.mts';
 import { RowListings } from './rows.mts';
 import { snapshotData } from './snapshot.mts';
 import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
 export type { PreviewView, ReadonlyEngineView, Plugin } from './plugins.mts';
 import { WtProtocolError } from './errors.mts';
-import { FunctionHost, type FunctionCallback, type FunctionArity } from './functions.mts';
+import {
+  FunctionHost,
+  type FunctionCallback,
+  type FunctionArity,
+  type FunctionRegistration,
+  type Registry,
+} from './functions.mts';
 import { immutable } from './immutable.mts';
 export { WtProtocolError } from './errors.mts';
 import type {
@@ -48,7 +55,26 @@ function readLimits(options: Partial<Limits>): Limits {
   return limits;
 }
 
+interface BlackboardSink {
+  set(path: string, value: ValueNode): void;
+  delete(path: string): void;
+  snapshot(): Readonly<Record<string, ValueNode>>;
+}
+
+export type CompileExtensions = NonNullable<Calculation['options']> & {
+  functions?: readonly FunctionRegistration[];
+  plugins?: readonly PluginInput[];
+};
+
+export const compileExtensions = Symbol.for('welltaut.adapter.compile.v1');
+const attachPlugins = Symbol.for('welltaut.adapter.attachPlugins.v1');
+const restoreOwned = Symbol.for('welltaut.adapter.restore.v1');
+const registryRollback = Symbol.for('welltaut.adapter.registryRollback.v1');
+
 export interface EngineOptions extends Partial<Limits> {
+  blackboard?: BlackboardSink;
+  registry?: Registry;
+  defaultPrecision?: 'STANDARD' | 'DECIMAL';
   clock?: () => number;
   idGenerator?: () => string;
   onQueuedDispatchError?: (action: Action, error: unknown) => void;
@@ -200,8 +226,11 @@ export class Engine {
     return this.#functions;
   }
   readonly #limits: Limits;
-  readonly #clock: () => number;
-  readonly #logger: EngineOptions['logger'];
+  readonly #registry?: Registry;
+  readonly #sink?: BlackboardSink;
+  readonly #defaultPrecision?: EngineOptions['defaultPrecision'];
+  #clock: () => number;
+  #logger: EngineOptions['logger'];
   readonly #rows = new RowListings();
   readonly #board = new Board(this);
   readonly #observers = new Set<Observer>();
@@ -217,16 +246,20 @@ export class Engine {
   #staged: Session;
   readonly #plugins: Plugins;
   readonly #queue: DispatchQueue;
-  readonly #id?: () => string;
-  readonly #trace?: EngineOptions['onTrace'];
-  readonly #onQueuedError?: EngineOptions['onQueuedDispatchError'];
+  #id?: () => string;
+  #trace?: EngineOptions['onTrace'];
+  #onQueuedError?: EngineOptions['onQueuedDispatchError'];
   #frame?: Frame;
   #projecting = false;
+  #projectingValidation = false;
   #deriving = false;
 
   constructor(runtime: Pick<Runtime, 'createSession'>, options: EngineOptions = {}, makePublisher?: PublisherFactory) {
     this.#runtime = runtime;
     this.#limits = readLimits(options);
+    this.#registry = options.registry;
+    this.#sink = options.blackboard;
+    this.#defaultPrecision = options.defaultPrecision;
     this.#functions = this.#open();
     this.#staged = stageReader(this.session);
     this.#id = options.idGenerator;
@@ -284,39 +317,102 @@ export class Engine {
     };
   }
   #open() {
-    return new FunctionHost(this.#runtime.createSession(), (error) =>
-      this.logError('Validation function failed', error),
+    return new FunctionHost(
+      this.#runtime.createSession(),
+      (error) => this.logError('Validation function failed', error),
+      this.#registry,
     );
   }
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback, options?: { pure?: boolean }) {
     this.assertWritable();
     this.#functions.register(name, arity, evaluate, options);
   }
+  updateRuntimeCallbacks(
+    options: Pick<EngineOptions, 'clock' | 'idGenerator' | 'logger' | 'onTrace' | 'onQueuedDispatchError'> = {},
+  ) {
+    this.assertWritable();
+    this.#trace = options.onTrace;
+    this.#id = options.idGenerator;
+    this.#clock = options.clock ?? Date.now;
+    this.#onQueuedError = options.onQueuedDispatchError;
+    if (options.logger !== undefined) this.#logger = options.logger;
+  }
   getFunctionRegistry() {
     return this.#functions.view;
   }
-  compile(schema: Schema, options: Calculation['options'] = {}): void {
+  [registryRollback]() {
     this.assertWritable();
+    return this.#functions.checkpoint();
+  }
+  [attachPlugins](plugins: readonly PluginInput[]) {
+    this.assertWritable();
+    this.#plugins.install(plugins, (added) => {
+      if (this.#compiled) this.#plugins.compiled(this.getSchema(), added);
+    });
+  }
+  [restoreOwned](state: Snapshot) {
+    this.assertWritable();
+    const result = request(this.session, { restore: { state: snapshotData(state) } });
+    this.#publish(result, false, true, undefined, true);
+  }
+  compile(schema: Schema, options: Calculation['options'] = {}): void {
+    this[compileExtensions](schema, options);
+  }
+  [compileExtensions](
+    schema: Schema,
+    { plugins = [], functions = [], ...options }: CompileExtensions,
+    install?: () => void,
+  ): void {
+    this.assertWritable();
+    if (this.#emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
     if (this.isInTransaction()) throw new WtProtocolError('WT_RECOMPILE_INSIDE_BATCH');
     if (this.#disposed) {
       this.#functions = this.#open();
       this.#staged = stageReader(this.session);
       this.#disposed = false;
     }
-    const today = this.today();
-    request(this.session, {
-      compile: {
-        schema: normalizeSchema(schema),
-        options: { ...options, ...this.getCollectionLimits(), maxHiddenResetPasses: this.#limits.maxHiddenResetPasses },
-        today,
+    const compile = {
+      schema: normalizeSchema(schema),
+      options: {
+        maxReplyBytes: maxSessionBytes,
+        ...(this.#defaultPrecision && { defaultPrecision: this.#defaultPrecision }),
+        ...options,
+        ...this.getCollectionLimits(),
+        maxHiddenResetPasses: this.#limits.maxHiddenResetPasses,
       },
-    });
-    this.#functions.freeze();
+      today: this.today(),
+    };
+    const publish = () => {
+      const result = request(this.session, { compile });
+      this.#functions.freeze();
+      this.#syncBlackboard(result, true);
+    };
+    if (functions.length || plugins.length || this.#registry) {
+      const { functionNames } = request(this.session, { preflight: compile });
+      const rollback = this.#functions.checkpoint();
+      try {
+        this.#plugins.install(plugins, () => {
+          for (const fn of functions)
+            this.registerFunction(
+              fn.name,
+              fn.arity,
+              fn.evaluate,
+              fn.pure === undefined ? undefined : { pure: fn.pure },
+            );
+          this.#functions.resolve(functionNames);
+          publish();
+        });
+      } catch (error) {
+        rollback();
+        throw error;
+      }
+    } else publish();
     this.#rows.clear();
     this.#compiled = true;
     this.#revision++;
     this.#schemaRevision++;
     this.#version = options.schemaVersion;
+    install?.();
     this.#emit(() => {
       this.#lifecycle.prepare(undefined, true, true, () => {
         this.#lifecycle.notify((o) => o.onCompile?.(schema));
@@ -325,6 +421,17 @@ export class Engine {
       this.#plugins.compiled(schema);
       for (const listener of [...this.#compiles]) this.#deliver(listener, 'Compile listener error:');
     });
+  }
+  #syncBlackboard(fields: Fields & { deletedPaths?: string[] }, replace: boolean) {
+    const sink = this.#sink;
+    if (!sink) return;
+    this.#deliver(() => {
+      for (const path of replace ? Object.keys(sink.snapshot()) : (fields.deletedPaths ?? [])) sink.delete(path);
+      for (const path of [...Object.keys(fields.values), ...Object.keys(fields.errors)]) {
+        const value = node(fields, path);
+        if (value) sink.set(path, immutable(value));
+      }
+    }, 'Blackboard synchronization error:');
   }
   isCompiled() {
     return this.#compiled;
@@ -340,6 +447,24 @@ export class Engine {
   }
   inPreview() {
     return this.#projecting;
+  }
+  isProjectingValidation() {
+    return this.#projectingValidation;
+  }
+  beginValidationProjection() {
+    if (!this.#projecting || !this.#frame || this.#projectingValidation)
+      throw new WtProtocolError('WT_TRANSACTION_ALREADY_ACTIVE');
+    this.#projectingValidation = true;
+    const paths = new Set<string>();
+    for (const command of this.#frame.commands) {
+      if ('type' in command && ['REMOVE_ITEM', 'APPEND_ITEM', 'MOVE_ITEM'].includes(command.type)) continue;
+      paths.add(command.path);
+      if ('type' in command && command.type === 'RESET' && command.payload?.scope === 'SUBTREE') {
+        for (const path of Object.keys(this.getSchema()))
+          if (path.startsWith(command.path + '.') || path.startsWith(command.path + '[')) paths.add(path);
+      }
+    }
+    return paths;
   }
   assertWritable() {
     if (this.#projecting)
@@ -528,6 +653,7 @@ export class Engine {
     if (preview) return change;
     const effective = changed(change);
     this.#rows.publish(result);
+    this.#syncBlackboard(result, false);
     const schemaChanged = !!(
       result.metadataChangedPaths?.length ||
       result.removedFields?.length ||
@@ -576,7 +702,7 @@ export class Engine {
       if (this.#trace && (frame || imported)) this.#emitTrace(change, result, frame ?? new Frame());
       if (effective && !silent) {
         this.#plugins.committed(change);
-        for (const observer of [...this.#observers]) this.#deliver(() => observer(change));
+        for (const observer of [...this.#observers]) this.#deliver(() => observer(change), 'ChangeSet listener error:');
       }
     });
     return change;
@@ -614,7 +740,7 @@ export class Engine {
       durationMs: Math.max(0, performance.now() - frame.started),
       ...(visibilityErrors.length ? { visibilityErrors } : {}),
     });
-    this.#deliver(() => this.#trace!(event));
+    this.#deliver(() => this.#trace!(event), 'Evaluation trace listener error:');
   }
 
   #view(check: () => void, projected = false): PreviewView {
@@ -656,6 +782,13 @@ export class Engine {
 
   registerPlugin(plugin: Plugin) {
     this.assertWritable();
+    if (this.#compiled) {
+      try {
+        this.#logger?.warn?.('Registering plugin after compile() may miss initial state');
+      } catch {
+        /* Logging cannot affect registration. */
+      }
+    }
     this.#plugins.register(plugin);
   }
 
@@ -765,6 +898,7 @@ export class Engine {
       return value;
     } finally {
       active = false;
+      this.#projectingValidation = false;
       this.#projecting = false;
       this.#discard(frame);
     }

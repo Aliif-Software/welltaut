@@ -34,6 +34,7 @@ sh conformance/build-node.sh "$out"
         WT_TARGET="$target" node_modules/.bin/vitest run --configLoader native \
             --config ../../conformance/client.config.mjs \
             "$@"
+        WT_TARGET="$target" sh ../../conformance/portable-cases.sh
     done
 )
 

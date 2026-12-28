@@ -8,6 +8,7 @@ priv struct ValidationContext {
     supplemental: Map<str, ValidationResult> = Map.new()
     pending: Set<str> = Set.new()
     opaque: bool = false
+    preview: bool = false
 }
 
 priv fn validation_context(request: std.json.Value) -> ValidationContext fails { SessionIssue } {
@@ -33,6 +34,9 @@ priv fn validation_context(request: std.json.Value) -> ValidationContext fails {
             }
         } else if name == "pending" {
             for path in json_strings(value, name)? { let _ = context.pending.insert(path.clone()) }
+        } else if name == "preview" {
+            let .Some(preview) = value.as_bool() else { fail bad_request(name) }
+            context.preview = preview
         } else if name == "opaque" {
             let .Some(opaque) = value.as_bool() else { fail bad_request(name) }
             context.opaque = opaque

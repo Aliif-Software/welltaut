@@ -21,6 +21,8 @@ export interface Plugin {
   onDestroy(): void;
 }
 
+export type PluginInput = Plugin | (() => Plugin);
+
 export class Plugins {
   readonly #entries = new Set<Plugin>();
   readonly #view: ReadonlyEngineView;
@@ -40,6 +42,19 @@ export class Plugins {
       throw error;
     }
     return true;
+  }
+  install(entries: readonly PluginInput[], complete: (added: readonly Plugin[]) => void) {
+    const added: Plugin[] = [];
+    try {
+      for (const entry of entries) {
+        const instance = typeof entry === 'function' ? entry() : entry;
+        if (this.register(instance)) added.push(instance);
+      }
+      complete(added);
+    } catch (error) {
+      for (const instance of added.reverse()) this.remove(instance);
+      throw error;
+    }
   }
   remove(plugin: Plugin) {
     if (this.#entries.delete(plugin)) this.#deliver(() => plugin.onDestroy());
@@ -63,7 +78,8 @@ export class Plugins {
   }
   committed(change: ChangeSet) {
     for (const entry of [...this.#entries])
-      if (entry.afterTransaction) this.#deliver(() => entry.afterTransaction!(change, this.#view));
+      if (entry.afterTransaction)
+        this.#deliver(() => entry.afterTransaction!(change, this.#view), 'Plugin afterTransaction error:');
   }
   destroy() {
     for (const entry of [...this.#entries].reverse()) this.remove(entry);

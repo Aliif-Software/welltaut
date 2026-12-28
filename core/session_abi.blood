@@ -1,5 +1,8 @@
 namespace welltaut
 
+// Includes UTF-8 and JSON escaping overhead for a full preview command list.
+priv const MAX_SESSION_BYTES: u64 = 134217728
+
 // The reply belongs to the handle until a successful take. A short buffer
 // never repeats an operation or advances the revision.
 priv struct Mailbox {
@@ -18,7 +21,7 @@ pub fn session_create_v1() -> u64 {
 
 @export("wt_session_submit_v1")
 pub fn session_submit_v1(handle: u64, input: [u8]) -> i32 {
-    if input.len() > 1048576 { return -1 }
+    if input.len() > MAX_SESSION_BYTES { return -1 }
     let result = std.hot.try_with_box_mut<Mailbox, i32>(handle) { mut box =>
         if !box.pending.is_empty() { return -3 }
         box.pending = try { execute_command(mut box.live, input)? } catch {

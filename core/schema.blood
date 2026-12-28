@@ -34,6 +34,7 @@ priv struct Layout {
     templates: Vec<Map<str, Declaration>>
     rows: Rows
     present: Set<str>
+    reply_limit: u64 = 4194304
     reset_limit: u64 = 10
     default_decimal: bool = false
     positions: bool = false
@@ -52,6 +53,18 @@ priv fn invalid_field(path: str) -> SessionIssue {
 
 priv fn field_decimal(layout: Layout, field: Declaration) -> bool {
     field.precision is NumericMode.Decimal || (layout.default_decimal && field.precision is NumericMode.Infer)
+}
+
+// Default decimal arithmetic alone does not turn free-text and array
+// inputs into decimal editors. Numeric inputs explicitly opt in.
+priv fn decimal_input(layout: Layout, field: Declaration) -> bool {
+    field.rule.is_none() && !field.group && field.template.is_none() &&
+        (field.precision is NumericMode.Decimal || (field.numeric && field_decimal(layout, field)))
+}
+
+priv fn decimal_input_path(layout: Layout, path: str) -> bool {
+    let .Some(field) = layout.fields.get_view(path) else { return false }
+    decimal_input(layout, field)
 }
 
 priv fn invalid_metadata(path: str, reason: str) -> SessionIssue {

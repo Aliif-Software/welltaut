@@ -8,8 +8,10 @@ change-set
 collection-import
 collection-schema-linting
 container-presence
+engine
 engine-commands
 engine-plugins
+engine-recovery
 history-committed-state
 history-failures
 history-migration
@@ -47,6 +49,9 @@ validation-async-batch
 validation-async-recovery
 validation-dependencies
 validation-notifications
+validation-preview
+validation-preview-async
+validation-preview.fast-check
 validation-requests
 validation-rollback
 validation-rules

@@ -27,7 +27,7 @@ priv fn candidate_error(path: str, message: str) -> ValidationResult {
 }
 
 priv fn validate_candidate(s: Session, path: str, move value: Value, context: ValidationContext) -> ValidationResult {
-    if !s.rules.contains(path) && s.exact.contains(path) && !(value is Value.Null) {
+    if decimal_input_path(s.layout, path) && !(value is Value.Null) {
         let Value.Text { value: text } = value else {
             return candidate_error(path, "Decimal inputs require a decimal string or null")
         }
@@ -50,7 +50,7 @@ priv fn validate_request(live: LiveSession, request: std.json.Value) -> str fail
     } else { evaluate_checks(live.engine, path, .None, context) }
     require_answers(result.calls)?
     let record = result_record(result).encode()
-    check_reply("{\"ok\":true,\"result\":${record}${live_status(live)}}")?
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"result\":${record}${live_status(live)}}")?
 }
 
 priv fn issue_kind(rule: str) -> str {
@@ -77,6 +77,7 @@ priv struct ValidationReport {
     pending: Vec<str> = []
     issues: Vec<std.json.Value> = []
     verified: bool = true
+    unverified: Vec<str> = []
 }
 
 priv fn add_result(mut report: ValidationReport, result: ValidationResult, row_key: Option<str>, ordered: bool) {
@@ -135,6 +136,7 @@ priv fn report_json(report: ValidationReport) -> str {
     let ready = report.verified && valid && report.pending.is_empty() && report.failures.is_empty()
     let data = "{\"valid\":$valid,\"ready\":$ready,\"results\":${std.json.encode(report.results)}"
     data.push(",\"errorsByPath\":${std.json.encode(report.errors)},\"evaluationErrors\":${std.json.encode(report.failures)}")
+    if !report.unverified.is_empty() { data.push(",\"unverifiedPaths\":${std.json.encode(report.unverified)}") }
     data.push(",\"pendingPaths\":${std.json.encode(report.pending)},\"issues\":${std.json.encode(report.issues)}}")
     data
 }

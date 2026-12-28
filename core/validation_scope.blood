@@ -92,13 +92,22 @@ priv fn collect_scope(s: Session, request: std.json.Value, report_offset: bool) 
     move selection.entries
 }
 
+priv fn exact_selection(query: std.json.Value) -> Vec<Selected> fails { SessionIssue } {
+    let selection = Selection {}
+    for path in json_strings(query, "paths")? { select_field(mut selection, path) }
+    move selection.entries
+}
+
 // Validate the entire selection before asking the host to run any predicates.
 priv fn validation_paths(live: LiveSession, query: std.json.Value) -> str fails { SessionIssue } {
     let paths = Vec.new<str>()
-    for entry in collect_scope(live.engine, query, true)? {
+    let entries = Vec.new<Selected>()
+    if query is std.json.Value.List { .. } { entries = exact_selection(query)? }
+    else { entries = collect_scope(live.engine, query, true)? }
+    for entry in entries {
         if entry.missing_key.is_none() && live.engine.layout.fields.contains(entry.path) && live.engine.is_visible(entry.path) {
             paths.push(entry.path.clone())
         }
     }
-    check_reply("{\"ok\":true,\"paths\":${std.json.encode(paths)}${live_status(live)}}")?
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"paths\":${std.json.encode(paths)}${live_status(live)}}")?
 }

@@ -9,6 +9,7 @@ public sealed unsafe partial class Calculator
     private readonly delegate* unmanaged[Cdecl]<ulong, byte*, nuint, int> take;
     private readonly delegate* unmanaged[Cdecl]<ulong, int> release;
     private readonly HashSet<ulong> sessions = [];
+    private static readonly JsonSerializerOptions SessionJson = new() { MaxDepth = 256 };
 
     public Session CreateSession()
     {
@@ -27,13 +28,13 @@ public sealed unsafe partial class Calculator
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed || !sessions.Contains(handle), this);
-            if (request.Length > 1_048_576) throw new ArgumentOutOfRangeException(nameof(request));
+            if (request.Length > 134_217_728) throw new ArgumentOutOfRangeException(nameof(request));
             try
             {
                 int size;
                 fixed (byte* source = request)
                     size = submit(handle, source, (nuint)request.Length);
-                if (lastTrap() != 0 || size is <= 0 or > 4_194_304)
+                if (lastTrap() != 0 || size is <= 0 or > 134_217_728)
                     throw new InvalidDataException("Invalid session response length.");
 
                 var output = new byte[size];
@@ -41,7 +42,7 @@ public sealed unsafe partial class Calculator
                 fixed (byte* target = output)
                     written = take(handle, target, (nuint)size);
                 if (lastTrap() != 0 || written != size) throw new InvalidDataException("Cannot retrieve session result.");
-                return JsonSerializer.Deserialize<JsonElement>(output);
+                return JsonSerializer.Deserialize<JsonElement>(output, SessionJson);
             }
             catch
             {

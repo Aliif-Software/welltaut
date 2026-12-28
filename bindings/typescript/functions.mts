@@ -13,6 +13,21 @@ import { WtProtocolError } from './errors.mts';
 export type { FunctionArity };
 export type FunctionCallback = (args: Input[]) => Input | { ok: true; value: Input } | { ok: false; error: Diagnostic };
 
+export interface FunctionRegistration {
+  name: string;
+  arity: FunctionArity;
+  evaluate: FunctionCallback;
+  pure?: boolean;
+}
+
+export interface Registry {
+  get(name: string): Definition | undefined;
+  isFrozen(): boolean;
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback, options?: { pure?: boolean }): void;
+  captureRegistrationRollback?(): () => void;
+  freeze(): void;
+}
+
 interface Definition {
   readonly name: string;
   readonly arity: FunctionArity;
@@ -96,18 +111,45 @@ export class FunctionHost implements Session {
   #frozen = false;
   #calling = false;
 
+  readonly #registry?: Registry;
+
   readonly view = Object.freeze({
-    get: (name: string) => this.#extensions.get(name) ?? builtins.get(name),
-    isFrozen: () => this.#frozen,
+    get: (name: string) =>
+      this.#registry ? this.#registry.get(name) : (this.#extensions.get(name) ?? builtins.get(name)),
+    isFrozen: () => this.#frozen || !!this.#registry?.isFrozen(),
   });
 
   readonly #onError: (error: unknown) => void;
-  constructor(base: Session, onError: (error: unknown) => void) {
+  constructor(base: Session, onError: (error: unknown) => void, registry?: Registry) {
+    this.#registry = registry;
     this.#onError = onError;
     this.#base = base;
   }
 
+  checkpoint() {
+    const previous = new Map(this.#extensions);
+    const restore = this.#registry?.captureRegistrationRollback?.();
+    return () => {
+      if (this.#frozen) return;
+      restore?.();
+      this.#extensions.clear();
+      for (const [key, value] of previous) this.#extensions.set(key, value);
+    };
+  }
+
+  resolve(names: readonly string[]) {
+    if (!this.#registry) return;
+    for (const name of names) {
+      const definition = this.#registry.get(name);
+      if (!definition?.evaluate) continue;
+      const builtin = Symbol.for('welltaut.builtin.v1');
+      if (Object.getOwnPropertyDescriptor(definition.evaluate, builtin)?.value === name) continue;
+      this.#extensions.set(name, definition);
+    }
+  }
+
   freeze() {
+    this.#registry?.freeze();
     this.#frozen = true;
   }
 
@@ -118,6 +160,11 @@ export class FunctionHost implements Session {
         '',
         'Cannot register function "' + name + '". The registry is frozen.',
       );
+    if (this.#registry) {
+      this.#registry.registerFunction(name, arity, evaluate, options);
+      this.resolve([name]);
+      return;
+    }
     if (this.view.get(name))
       throw new WtProtocolError('WT_DUPLICATE_FUNCTION', '', 'Function "' + name + '" is already registered');
     this.#extensions.set(
@@ -151,6 +198,7 @@ export class FunctionHost implements Session {
           try {
             entries.push(normalize(evaluate(args)));
           } catch (error) {
+            if (error instanceof WtProtocolError && error.details.reason === 'previewMutation') throw error;
             if (
               !(
                 'validate' in command ||

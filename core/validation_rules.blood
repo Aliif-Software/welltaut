@@ -37,6 +37,7 @@ priv fn compile_checks(mut s: Session, path: str, field: Declaration, names: Set
             .Some(builtin) => checks.push(move builtin),
             .None => {
                 let expr = declared_rule(path, check.source)?
+                inspect_calls(mut s.host, expr)
                 let inputs = bind_expression(path, mut expr, names, s.layout, true)?
                 for name in inputs { dependencies.push(name.clone()) }
                 let explicit_decimal = field.precision is NumericMode.Infer && calls_decimal(expr)
@@ -131,6 +132,10 @@ priv fn evaluate_checks(s: Session, path: str, candidate: Option<Value>, context
         if supplied is .Some(raw) {
             let .Some(passed) = raw.as_bool() else {
                 problem.message = "Validation rule \"${check.source}\" threw an unexpected error"
+                if context.preview {
+                    problem.code = "WT_PREVIEW_VALIDATOR"
+                    problem.message = "Cannot evaluate validator \"${check.source}\" in a preview"
+                }
                 result.errors.push(move problem)
                 continue
             }

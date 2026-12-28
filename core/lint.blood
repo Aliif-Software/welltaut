@@ -91,7 +91,7 @@ priv fn lint_fields(mut report: LintReport, layout: Layout, symbols: Symbols, fi
         if field_decimal(layout, field) {
             let _ = report.exact.insert(path.clone())
             if field.initial is .Some(initial) {
-                try { let _ = normalize_input(path, initial.clone(), true, "COMPILE_INVALID_METADATA")? } catch {
+                try { let _ = normalize_input(path, initial.clone(), decimal_input(layout, field), "COMPILE_INVALID_METADATA")? } catch {
                     SessionIssue { .. } => lint_error(mut report, path, "INVALID_DEFAULT_VALUE", "Invalid decimal default at \"$path\""),
                 }
             }
@@ -166,5 +166,5 @@ priv fn lint_schema(request: std.json.Value, status: str) -> str fails { Session
     let ok = for issue in report.issues {
         if issue.severity == "error" { break false }
     } else { true }
-    check_reply("{\"ok\":true,\"lint\":{\"ok\":$ok,\"issues\":${std.json.encode(report.issues)}},\"functionNames\":${std.json.encode(report.calls.items_view().to_vec())}${status}}")?
+    check_reply(MAX_SESSION_BYTES, "{\"ok\":true,\"lint\":{\"ok\":$ok,\"issues\":${std.json.encode(report.issues)}},\"functionNames\":${std.json.encode(report.calls.items_view().to_vec())}${status}}")?
 }

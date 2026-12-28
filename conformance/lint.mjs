@@ -44,6 +44,20 @@ export async function checkLint({ runtime, nativeFile, example, directory }) {
       },
     },
     { export: null },
+    {
+      preflight: {
+        schema: {
+          lines: rows({ total: { rule: 'HOST(1)', validations: [{ rule: 'CHECK(value)', message: 'check' }] } }),
+        },
+      },
+    },
+    { export: null },
+    { compile: { schema: { x: {} }, options: { maxReplyBytes: 8 * 1024 * 1024 } } },
+    { stage: { begin: null } },
+    { stage: { apply: { path: 'x', value: 'x'.repeat(4_200_000) } } },
+    { stage: { seal: null } },
+    { stage: { discard: null } },
+    { export: null },
   ];
   try {
     const replies = steps.map((command) => session.execute(command));
@@ -55,6 +69,10 @@ export async function checkLint({ runtime, nativeFile, example, directory }) {
     assert.deepEqual(issues(4, 'error'), ['CYCLE_DETECTED']);
     assert.deepEqual(issues(5, 'error'), ['UNDEFINED_DEPENDENCY', 'INVALID_VISIBILITY_SYNTAX', 'EMPTY_VALIDATION']);
     assert.deepEqual(replies[3], replies[6]);
+    assert.deepEqual(replies[7].functionNames, ['HOST', 'CHECK']);
+    assert.deepEqual(replies[6], replies[8]);
+    assert.equal(replies[12].values.x.length, 4_200_000);
+    assert.deepEqual(replies[14].state.values, {});
     assert.deepEqual(await runNativeCommands(steps, example, nativeFile, directory, 'lint'), replies);
     console.log('Schema diagnostics and dependency queries matched on .NET and WASM without changing state.');
   } finally {

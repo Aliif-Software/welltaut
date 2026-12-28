@@ -12,7 +12,7 @@ priv fn reset_fields(mut draft: Draft, path: str, subtree: bool, erase: bool) fa
         if field.group || field.template.is_some() || field.rule.is_some() { continue }
         if !erase {
             if field.initial is .Some(initial) {
-                let value = normalize_input(name, initial.clone(), field_decimal(draft.layout, field), "WT_INVALID_COMMAND")?
+                let value = normalize_input(name, initial.clone(), decimal_input(draft.layout, field), "WT_INVALID_COMMAND")?
                 draft.inputs.insert(name.clone(), move value)
                 include_parents(mut draft.layout.present, name)
                 continue
@@ -130,7 +130,7 @@ priv fn patch_metadata(mut draft: Draft, path: str, updates: Map<str, std.json.V
             }
         }
         if value is .Some(input) {
-            let normalized = normalize_input(path, input_from_cell(input, path)?, field_decimal(draft.layout, field), "WT_INVALID_COMMAND")?
+            let normalized = normalize_input(path, input_from_cell(input, path)?, decimal_input(draft.layout, field), "WT_INVALID_COMMAND")?
             draft.inputs.insert(path.clone(), move normalized)
             include_parents(mut draft.layout.present, path)
         }

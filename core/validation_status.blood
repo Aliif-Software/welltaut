@@ -29,20 +29,29 @@ priv fn add_pending(mut report: ValidationReport, s: Session, path: str) {
 // together, including unavailable rows whose slots have since been reused.
 priv fn scoped_report(s: Session, request: std.json.Value, context: ValidationContext) -> ValidationReport fails { SessionIssue } {
     let report = ValidationReport {}
-    for entry in scope_query(s, request)? {
+    let entries = Vec.new<Selected>()
+    if context.preview && request is std.json.Value.List { .. } {
+        entries = exact_selection(request)?
+    } else { entries = scope_query(s, request)? }
+    for entry in entries {
         let path = entry.path
         if entry.missing_key.is_some() || !s.layout.fields.contains(path) {
             add_result(mut report, missing_result(path), entry.missing_key, true)
             continue
         }
-        let verified = s.validation.registered.contains(path) && matching_candidate(s, path)
+        let registered = s.validation.registered.contains(path)
+        let verified = !context.preview && registered && matching_candidate(s, path)
         if s.is_visible(path) {
+            let unverified = registered && !verified
             if context.opaque {
                 if s.layout.fields.get_view(path) is .Some(field) {
-                    if field.template.is_none() && !field.group && field.rule.is_none() { report.verified = false }
+                    if field.template.is_none() && !field.group { unverified = true }
                 }
             }
-            if !verified && s.validation.registered.contains(path) { report.verified = false }
+            if unverified {
+                report.verified = false
+                if context.preview { report.unverified.push(path.clone()) }
+            }
             add_result(mut report, combined_validation(s, path, verified, context), owning_row_key(s.layout.rows, path), true)
         }
         add_evaluation(mut report, s, path)
@@ -90,9 +99,9 @@ priv fn path_report(s: Session, request: std.json.Value, context: ValidationCont
 }
 
 priv fn validation_status(live: LiveSession, request: std.json.Value, context: ValidationContext) -> str fails { SessionIssue } {
-    let report = if request is std.json.Value.Object { .. } {
+    let report = if context.preview || request is std.json.Value.Object { .. } {
         scoped_report(live.engine, request, context)?
     } else { path_report(live.engine, request, context)? }
     require_answers(report.calls)?
-    check_reply("{\"ok\":true,\"status\":${report_json(report)}${live_status(live)}}")?
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"status\":${report_json(report)}${live_status(live)}}")?
 }
