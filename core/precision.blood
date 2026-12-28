@@ -36,6 +36,9 @@ priv fn materialize(move value: Value) -> Value fails { EvalIssue } {
 }
 
 priv fn read_operand(cells: Map<str, Cell>, omitted: Set<str>, path: str, runtime: Runtime) -> Value fails { EvalIssue } {
+    if runtime.candidate_path == path {
+        if runtime.candidate is .Some(value) { return value.clone() }
+    }
     if omitted.contains(path) && !absent(cells, path) { return Value.Null }
     let value = read_cell(cells, path)?
     if !runtime.decimal {

@@ -76,3 +76,26 @@ test "a visibility error hides without clearing a reset input" {
     assert s.visibility_issue("cost").is_none()
     assert s.read("cost")? is Value.Null
 }
+
+test "validation aliases bind without calculation cycles or candidate writes" {
+    let request = "{\"schema\":{\"x\":{\"value\":2,\"validations\":[{\"rule\":\"value > threshold\",\"message\":\"too small\"}]},\"threshold\":{\"rule\":\"x+1\"}}}"
+    let s = compile_request(decode_request(request)?)?
+    assert s.validate_field("x", .None).errors.len() == 1
+    assert s.validate_field("x", .Some(Value.Number { value: 4.0 })).errors.is_empty()
+    assert as_number(s.read("x")?)? == 2.0
+    assert as_number(s.read("threshold")?)? == 3.0
+    assert s.validation.watchers.consumers("threshold") == ["x"]
+}
+
+test "scope traversal follows presentation, de-duplicates branches and keeps missing identities" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"items\":{\"collection\":{\"itemSchema\":{\"z\":{},\"a\":{}}}}}}}")?
+    let _ = execute_command(mut live, "{\"batch\":[{\"type\":\"APPEND_ITEM\",\"path\":\"items\"},{\"type\":\"APPEND_ITEM\",\"path\":\"items\"},{\"type\":\"MOVE_ITEM\",\"path\":\"items\",\"rowKey\":\"items#2\",\"toPosition\":0}]}")?
+    let query = "{\"scopes\":[{\"kind\":\"collection\",\"path\":\"items\"},{\"kind\":\"row\",\"path\":\"items\",\"rowKey\":\"items#2\"},{\"kind\":\"row\",\"path\":\"items\",\"rowKey\":\"old\"}]}"
+    let matches = scope_query(live.engine, decode_request(query)?)?
+    assert matches.len() == 6
+    assert matches[0].path == "items"
+    assert matches[1].path == "items[1].a"
+    assert matches[4].path == "items[0].z"
+    assert matches[5].missing_key == .Some("old")
+}

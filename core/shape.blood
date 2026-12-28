@@ -1,0 +1,80 @@
+namespace welltaut
+
+// Full paths allow direct lookup for a scoped read. Children are sorted
+// independently of declaration order. The row registry owns row ordering.
+priv struct Shape {
+    children: Map<str, Vec<str>> = Map.new()
+    unregistered_rows: Map<str, Vec<str>> = Map.new()
+}
+
+// At the first differing scalar, supplementary characters sort between
+// U+D7FF and U+E000 when comparing UTF-16 code units.
+priv fn compare_names(a: str, b: str) -> std.Ordering {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() && a.byte(i) == b.byte(i) { i += 1 }
+    if i == a.len() || i == b.len() { return a.len().cmp(b.len()) }
+    let x = a.byte(i)
+    let y = b.byte(i)
+    let rank_a = if x == 238 || x == 239 { x.to_u64() + 16 } else { x.to_u64() }
+    let rank_b = if y == 238 || y == 239 { y.to_u64() + 16 } else { y.to_u64() }
+    rank_a.cmp(rank_b)
+}
+
+priv fn index_shape(layout: Layout) -> Shape {
+    let shape = Shape {}
+    let seen = Set.new<str>()
+    for path in layout.fields.keys_view() {
+        let start: u64 = 0
+        for i in 0..path.len() + 1 {
+            if i < path.len() && path.byte(i) != '.' && path.byte(i) != '[' { continue }
+            let prefix = path[..i].clone()
+            if seen.insert(prefix.clone()) {
+                if i > 0 && path.byte(i - 1) == ']' {
+                    let root = path[..start]
+                    if !layout.rows.roots.contains(root) {
+                        let j = shape.unregistered_rows.ensure(root.clone(), [])
+                        shape.unregistered_rows.with_value_mut(j) { mut paths => paths.push(prefix.clone()) }
+                    }
+                } else {
+                    let j = shape.children.ensure(path[..start].clone(), [])
+                    shape.children.with_value_mut(j) { mut paths => paths.push(prefix.clone()) }
+                }
+            }
+            start = i
+        }
+    }
+    for i in 0..shape.children.len() {
+        shape.children.with_value_mut(i) { mut paths => paths.sort_by { a, b => compare_names(a, b) } }
+    }
+    shape
+}
+
+priv fn push_reversed(mut stack: Vec<str>, children: [str]) {
+    let i = children.len()
+    while i > 0 { i -= 1; stack.push(children[i].clone()) }
+}
+
+priv fn push_children(s: Session, path: str, mut stack: Vec<str>) {
+    if s.shape.unregistered_rows.get_view(path) is .Some(rows) {
+        push_reversed(mut stack, rows[..])
+    }
+    if s.layout.rows.roots.get_view(path) is .Some(rows) {
+        let i = rows.order.len()
+        while i > 0 {
+            i -= 1
+            stack.push("${path}[${rows.order[i]}]")
+        }
+    }
+    if s.shape.children.get_view(path) is .Some(names) {
+        push_reversed(mut stack, names[..])
+    }
+}
+
+priv fn owning_row_key(rows: Rows, path: str) -> Option<str> {
+    let scope = row_scope(path)
+    if scope.starts.is_empty() { return .None }
+    let i = scope.starts.len() - 1
+    let root = path[..scope.starts[i]]
+    let .Some(group) = rows.roots.get_view(root) else { return .None }
+    group.keys.lookup(scope.indices[i])
+}

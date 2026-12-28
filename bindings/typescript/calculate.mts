@@ -10,6 +10,7 @@ export interface Declaration {
   value?: Input;
   rule?: string;
   group?: boolean;
+  validations?: readonly { rule: string; message: string; severity?: 'error' | 'warning' }[];
   visibility?: { rule: string; onHide: 'preserve' | 'omit' | 'reset' };
   precision?: Precision;
   numericInput?: true;
@@ -66,6 +67,41 @@ export interface Diagnostic {
   patternProblem?: string;
 }
 
+export interface ValidationMessage {
+  message: string;
+  rule: string;
+  code?: string;
+}
+
+export interface ValidationResult {
+  path: string;
+  valid: boolean;
+  errors: ValidationMessage[];
+  warnings: ValidationMessage[];
+}
+
+export type ValidationScope =
+  | { kind: 'field' | 'object' | 'collection'; path: string }
+  | { kind: 'row'; path: string; rowKey: string };
+
+export type ValidationQuery = { scopes?: readonly ValidationScope[] } | readonly string[] | null;
+
+export type ValidationIssue = { path: string; rowKey?: string } & (
+  | { kind: 'incomplete' | 'invalid' | 'unavailable'; messages: ValidationMessage[] }
+  | { kind: 'evaluation'; error: Diagnostic; causePaths?: string[] }
+  | { kind: 'pending' }
+);
+
+export interface ValidationStatus {
+  valid: boolean;
+  ready: boolean;
+  results: ValidationResult[];
+  errorsByPath: Record<string, string[]>;
+  evaluationErrors: Record<string, Diagnostic>;
+  pendingPaths: string[];
+  issues: ValidationIssue[];
+}
+
 interface SnapshotBase {
   schemaVersion?: string;
   values: Record<string, Input>;
@@ -95,6 +131,8 @@ export type Command =
   | { import: { state: Snapshot; options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean } } }
   | { read: readonly string[] | null }
   | { visibility: readonly string[] | null }
+  | { validate: { path: string; value?: Input } }
+  | { validationStatus: ValidationQuery }
   | { rows: string }
   | { batch: readonly Mutation[] }
   | { preview: readonly Mutation[] }
@@ -110,13 +148,17 @@ interface Updates extends Fields {
   visibilityErrorChanges?: Record<string, Diagnostic | null>;
 }
 
-type Reply<C> = C extends { visibility: unknown }
-  ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
-  : C extends { export: null }
-    ? { ok: true; state: OrderedSnapshot }
-    : C extends SnapshotCommand
-      ? { ok: true; state: Snapshot }
-      : Updates;
+type Reply<C> = C extends { validate: unknown }
+  ? { ok: true; result: ValidationResult }
+  : C extends { validationStatus: unknown }
+    ? { ok: true; status: ValidationStatus }
+    : C extends { visibility: unknown }
+      ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
+      : C extends { export: null }
+        ? { ok: true; state: OrderedSnapshot }
+        : C extends SnapshotCommand
+          ? { ok: true; state: Snapshot }
+          : Updates;
 
 export type SessionResult<C extends Command = Command> =
   | Failure

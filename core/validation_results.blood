@@ -1,0 +1,136 @@
+namespace welltaut
+
+priv fn message_list(messages: [ValidationMessage]) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for message in messages {
+        let item = std.json.object()
+        item.push("message", std.json.Value.Str { value: message.message.clone() })
+        item.push("rule", std.json.Value.Str { value: message.rule.clone() })
+        if !message.code.is_empty() { item.push("code", std.json.Value.Str { value: message.code.clone() }) }
+        items.push(item.finish())
+    }
+    std.json.Value.List { items: move items }
+}
+
+priv fn result_record(result: ValidationResult) -> std.json.Value {
+    let item = std.json.object()
+    item.push("path", std.json.Value.Str { value: result.path.clone() })
+    item.push("valid", std.json.Value.Bool { value: result.errors.is_empty() })
+    item.push("errors", message_list(result.errors))
+    item.push("warnings", message_list(result.warnings))
+    item.finish()
+}
+
+priv fn candidate_error(path: str, message: str) -> ValidationResult {
+    let problem = ValidationMessage { rule: "numeric", message: message.clone() }
+    ValidationResult { path: path.clone(), errors: [move problem] }
+}
+
+priv fn validate_candidate(s: Session, path: str, move value: Value) -> ValidationResult {
+    if !s.rules.contains(path) && s.exact.contains(path) && !(value is Value.Null) {
+        let Value.Text { value: text } = value else {
+            return candidate_error(path, "Decimal inputs require a decimal string or null")
+        }
+        let decimal = try { parse_decimal(text)? } catch {
+            EvalIssue { code } => {
+                if code == "EVAL_NUMERIC_OVERFLOW" { return candidate_error(path, "Decimal exceeds configured arithmetic limits") }
+                return candidate_error(path, "Expected a decimal string")
+            },
+        }
+        return s.validate_field(path, .Some(Value.Exact { value: move decimal }))
+    }
+    s.validate_field(path, .Some(move value))
+}
+
+priv fn validate_request(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let path = scope_text(request, "path")?
+    let result = if request.get_view("value") is .Some(raw) {
+        validate_candidate(live.engine, path, decode_input(raw, path)?)
+    } else { live.engine.validate_field(path, .None) }
+    let record = result_record(result).encode()
+    check_reply("{\"ok\":true,\"result\":${record}${live_status(live)}}")?
+}
+
+priv fn issue_kind(rule: str) -> str {
+    let name = rule.trim()
+    if name == "required" || name == "requiredTrue" { return "incomplete" }
+    if rule == "unavailable" { return "unavailable" }
+    "invalid"
+}
+
+priv fn validation_issue(path: str, row_key: Option<str>, kind: str, messages: [ValidationMessage]) -> std.json.Value {
+    let item = std.json.object()
+    item.push("path", std.json.Value.Str { value: path.clone() })
+    if row_key is .Some(key) { item.push("rowKey", std.json.Value.Str { value: key.clone() }) }
+    item.push("kind", std.json.Value.Str { value: kind.clone() })
+    if !messages.is_empty() { item.push("messages", message_list(messages)) }
+    item.finish()
+}
+
+priv struct ValidationReport {
+    results: Vec<std.json.Value> = []
+    errors: Map<str, Vec<str>> = Map.new()
+    failures: Map<str, std.json.Value> = Map.new()
+    pending: Vec<str> = []
+    issues: Vec<std.json.Value> = []
+    verified: bool = true
+}
+
+priv fn add_result(mut report: ValidationReport, result: ValidationResult, row_key: Option<str>, ordered: bool) {
+    report.results.push(result_record(result))
+    if result.errors.is_empty() { return }
+    let i = report.errors.ensure(result.path.clone(), [])
+    let groups = Map.new<str, Vec<ValidationMessage>>()
+    for error in result.errors {
+        report.errors.with_value_mut(i) { mut messages => messages.push(error.message.clone()) }
+        let group = groups.ensure(issue_kind(error.rule), [])
+        groups.with_value_mut(group) { mut problems => problems.push(error.clone()) }
+    }
+    let kinds: Vec<str> = if ordered { ["incomplete", "invalid", "unavailable"] } else { groups.keys() }
+    for kind in kinds {
+        if groups.get_view(kind) is .Some(messages) {
+            report.issues.push(validation_issue(result.path, row_key, kind, messages[..]))
+        }
+    }
+}
+
+priv fn add_failure(mut report: ValidationReport, s: Session, path: str, problem: EvalIssue, phase: str) {
+    let error = issue_record(s, path, problem, phase)
+    let item = std.json.object()
+    item.push("path", std.json.Value.Str { value: path.clone() })
+    if owning_row_key(s.layout.rows, path) is .Some(key) { item.push("rowKey", std.json.Value.Str { value: move key }) }
+    item.push("kind", std.json.Value.Str { value: "evaluation" })
+    item.push("error", error)
+    if problem.code == "EVAL_UNDEFINED_RUNTIME_VALUE" && problem.chain.len() > 1 {
+        let origin = problem.chain[0]
+        if s.layout.fields.get_view(origin) is .Some(field) {
+            if field.rule.is_none() && !field.group && field.template.is_none() {
+                let causes = std.buf.new<std.json.Value>()
+                causes.push(std.json.Value.Str { value: origin.clone() })
+                item.push("causePaths", std.json.Value.List { items: move causes })
+            }
+        }
+    }
+    report.failures.insert(path.clone(), move error)
+    report.issues.push(item.finish())
+}
+
+priv fn add_evaluation(mut report: ValidationReport, s: Session, path: str) {
+    if s.visibility_issue(path) is .Some(issue) {
+        add_failure(mut report, s, path, issue, "visibility")
+        return
+    }
+    if !s.is_visible(path) { return }
+    if s.cells.get_view(path) is .Some(cell) {
+        if cell is Cell.Failed { issue } { add_failure(mut report, s, path, issue, "evaluate") }
+    }
+}
+
+priv fn report_json(report: ValidationReport) -> str {
+    let valid = report.errors.is_empty()
+    let ready = report.verified && valid && report.pending.is_empty() && report.failures.is_empty()
+    let data = "{\"valid\":$valid,\"ready\":$ready,\"results\":${std.json.encode(report.results)}"
+    data.push(",\"errorsByPath\":${std.json.encode(report.errors)},\"evaluationErrors\":${std.json.encode(report.failures)}")
+    data.push(",\"pendingPaths\":${std.json.encode(report.pending)},\"issues\":${std.json.encode(report.issues)}}")
+    data
+}

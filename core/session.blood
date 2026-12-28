@@ -2,6 +2,7 @@ namespace welltaut
 
 pub struct Session {
     priv layout: Layout
+    priv shape: Shape
     priv today: Option<str>
     priv exact: Set<str>
     priv frames: Vec<Savepoint>
@@ -29,6 +30,7 @@ pub fn compile_with_precision(inputs: Map<str, Value>, rules: Map<str, str>, pre
 priv fn empty_session(move exact: Set<str>, move today: Option<str>) -> Session {
     Session {
         layout: empty_layout()
+        shape: Shape {}
         today: move today
         frames: []
         dirty: Set.new()

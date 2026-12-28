@@ -72,6 +72,11 @@ priv fn bind_columns(mut s: Session, columns: Map<str, Vec<str>>) {
             if key.contains("[*]") { let _ = patterns.insert(key.clone()) }
         }
     }
+    for dependencies in s.validation.watchers.declarations.values_view() {
+        for key in dependencies {
+            if key.contains("[*]") { let _ = patterns.insert(key.clone()) }
+        }
+    }
     for key in patterns.items_view() {
         if key.ends_with("[*]") {
             let keys = wildcard_keys(s.layout.rows, key[..key.len() - 3])
@@ -89,6 +94,9 @@ priv fn bind_columns(mut s: Session, columns: Map<str, Vec<str>>) {
     }
     for i in 0..columns.len() {
         s.graph.replace_column(columns.keys_view()[i], columns.values_view()[i])
+        if !s.validation.checks.is_empty() {
+            s.validation.watchers.replace_column(columns.keys_view()[i], columns.values_view()[i])
+        }
     }
 }
 
@@ -115,6 +123,7 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
             if visibility.on_hide == "reset" { let _ = s.visibility.reset_on_hide.insert(path.clone()) }
         }
     }
+    if !field.checks.is_empty() { compile_checks(mut s, path, field, names, symbolic)? }
     if decimal { let _ = s.exact.insert(path.clone()) }
     if field.initial is .Some(initial) {
         let value = normalize_input(path, initial.clone(), decimal, "COMPILE_INVALID_METADATA")?
@@ -155,6 +164,7 @@ priv fn compile_draft(move draft: Draft, today: Option<str>) -> Session fails { 
 priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inputs: Option<Map<str, Value>>) -> Session fails { SessionIssue } {
     let symbols = collect_symbols(layout)?
     let s = empty_session(Set.new(), move today)
+    s.shape = index_shape(layout)
     s.layout = move layout
     // Take the declaration table out while compiling it. Bindings consult the
     // complete symbol index and the row registry, independent of source order.

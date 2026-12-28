@@ -7,6 +7,8 @@ pub fn Expression.evaluate(expr: Expression, cells: Map<str, Cell>) -> Value fai
 pub struct Runtime {
     decimal: bool
     today: Option<str>
+    candidate_path: str = ""
+    candidate: Option<Value> = .None
 }
 
 pub fn Expression.evaluate_with(expr: Expression, cells: Map<str, Cell>, runtime: Runtime) -> Value fails { EvalIssue } {
@@ -53,7 +55,7 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
         Node.Null => Value.Null,
         Node.Bound { path, name } => {
             if path.contains("[*]") { return read_column(cells, omitted, path, runtime)? }
-            if absent(cells, path) {
+            if absent(cells, path) && path != runtime.candidate_path {
                 let end: u64 = 0
                 while end < name.len() && name.byte(end) != '.' && name.byte(end) != '[' { end += 1 }
                 let root = name[..end].clone()

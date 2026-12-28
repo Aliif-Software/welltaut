@@ -16,6 +16,7 @@ priv struct ValidationState {
     next: u64
     pending: Map<str, u64>
     resolved: Map<str, Verdict>
+    checks: Map<str, Vec<CompiledCheck>>
     watchers: Graph
 }
 
@@ -24,6 +25,7 @@ priv fn new_validation() -> ValidationState {
         next: 0
         pending: Map.new()
         resolved: Map.new()
+        checks: Map.new()
         watchers: Graph.new()
     }
 }

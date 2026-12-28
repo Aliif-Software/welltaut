@@ -20,7 +20,7 @@ priv fn column_values(cells: Map<str, Cell>, omitted: Set<str>, paths: [str], ru
     let items = Vec.with_capacity<Value>(paths.len())
     for path in paths {
         let .Some(cell) = cells.get_view(path) else { continue }
-        if cell is Cell.Missing { continue }
+        if cell is Cell.Missing && path != runtime.candidate_path { continue }
         items.push(read_operand(cells, omitted, path, runtime)?)
     }
     Value.Array { items: move items }

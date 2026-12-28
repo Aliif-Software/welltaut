@@ -15,15 +15,8 @@ priv fn issue_record(s: Session, path: str, issue: EvalIssue, phase: str) -> std
     let chain = std.buf.new<std.json.Value>()
     for source in issue.chain { chain.push(std.json.Value.Str { value: source.clone() }) }
     obj.push("dependencyChain", std.json.Value.List { items: move chain })
-    let scope = row_scope(path)
-    if !scope.starts.is_empty() {
-        let i = scope.starts.len() - 1
-        let root = path[..scope.starts[i]]
-        if s.layout.rows.roots.get_view(root) is .Some(set) {
-            if set.keys.lookup(scope.indices[i]) is .Some(key) {
-                obj.push("rowKey", std.json.Value.Str { value: move key })
-            }
-        }
+    if owning_row_key(s.layout.rows, path) is .Some(key) {
+        obj.push("rowKey", std.json.Value.Str { value: move key })
     }
     obj.finish()
 }

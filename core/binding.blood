@@ -113,8 +113,21 @@ priv fn position_binding(owner: str, scope: RowScope, name: str, fields: Set<str
 }
 
 priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout) -> Vec<str> fails { SessionIssue } {
+    bind_expression(owner, mut rule, fields, layout, false)?
+}
+
+priv fn binds_value(owner: str, scope: RowScope, fields: Set<str>) -> bool {
+    if !scope.ends.is_empty() {
+        let sibling = "${owner[..scope.ends[scope.ends.len() - 1]]}.value"
+        if fields.contains(sibling) { return owner == sibling }
+    }
+    owner == "value" || !fields.contains("value")
+}
+
+priv fn bind_expression(owner: str, mut rule: Expression, fields: Set<str>, layout: Layout, validation: bool) -> Vec<str> fails { SessionIssue } {
     check_patterns(rule, owner)?
     let scope = row_scope(owner)
+    let named = validation && rule.nodes[rule.root] is Node.Identifier { .. }
     let dependencies = Vec.new<str>()
     for root in reference_roots(rule) {
         let id = root
@@ -132,9 +145,11 @@ priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>, layout: La
             if name == "$$item" && root != id { fail undefined_reference(name) }
             continue
         }
-        let node = relative_reference(owner, scope, name, fields)?
+        let node = if validation && name == "value" && binds_value(owner, scope, fields) {
+            Node.Identifier { name: owner.clone() }
+        } else { relative_reference(owner, scope, name, fields)? }
         if node is Node.Identifier { name: path } {
-            if !layout.unresolved && !resolves(fields, path) { fail undefined_reference(path) }
+            if !named && !layout.unresolved && !resolves(fields, path) { fail undefined_reference(path) }
             if root != id && !path.contains("[*]") {
                 let .Some(full) = reference_path(rule, root) else { fail undefined_reference(name) }
                 dependencies.push("${path}${full[name.len()..]}")
