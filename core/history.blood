@@ -43,8 +43,14 @@ priv fn replay(mut engine: Session, mut source: Vec<HistoryEntry>, mut destinati
         if redo { let _ = engine.layout.present.insert(name.clone()) }
         else { let _ = engine.layout.present.remove(name) }
     }
-    if redo { restore_cells(mut engine, change.after) }
-    else { restore_cells(mut engine, change.before) }
+    if redo {
+        restore_visibility(mut engine.visibility, change.visibility_after)
+        restore_cells(mut engine, change.after)
+    } else {
+        restore_visibility(mut engine.visibility, change.visibility_before)
+        restore_cells(mut engine, change.before)
+    }
+    invalidate_validation(mut engine, change.visibility_after.keys_view())
     if source.try_pop() is .Some(previous) { destination.push(move previous) }
     reply
 }

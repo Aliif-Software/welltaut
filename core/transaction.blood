@@ -4,6 +4,7 @@ namespace welltaut
 // journal upward without publishing provisional validation or notifications.
 priv struct Savepoint {
     before: Map<str, Cell>
+    visibility_before: Map<str, Visibility>
     dirty_before: Set<str>
 }
 
@@ -16,12 +17,16 @@ pub struct Delta {
     before: Map<str, Cell>
     after: Map<str, Cell>
     added_containers: Vec<str> = []
+    visibility_before: Map<str, Visibility>
+    visibility_after: Map<str, Visibility>
 }
 
-priv fn empty_delta() -> Delta { Delta { before: Map.new(), after: Map.new() } }
+priv fn empty_delta() -> Delta {
+    Delta { before: Map.new(), after: Map.new(), visibility_before: Map.new(), visibility_after: Map.new() }
+}
 
 pub fn Session.begin(mut s: Session) {
-    s.frames.push(Savepoint { before: Map.new(), dirty_before: s.dirty.clone() })
+    s.frames.push(Savepoint { before: Map.new(), visibility_before: Map.new(), dirty_before: s.dirty.clone() })
 }
 
 priv fn no_transaction() -> SessionIssue {
@@ -34,7 +39,7 @@ priv fn same_cell(a: Cell, b: Cell) -> bool {
         Cell.Column { .. } => false,
         Cell.Failed { issue } => {
             let Cell.Failed { issue: other } = b else { return false }
-            issue.code == other.code && issue.message == other.message
+            same_issue(issue, other)
         },
         Cell.Ready { value } => {
             let Cell.Ready { value: other } = b else { return false }
@@ -67,7 +72,12 @@ pub fn Session.stage(mut s: Session, path: str, move value: Value) fails { Sessi
     if s.cells.get_view(path) is .Some(old) {
         if same_cell(old, next) { return }
     }
+    journal_visibility(mut s, path)
     write_cell(mut s, path, move next)
+    dirty_dependents(mut s, path)
+}
+
+priv fn dirty_dependents(mut s: Session, path: str) {
     let stack = s.graph.consumers(path)
     while stack.try_pop() is .Some(dep) {
         if s.dirty.insert(dep.clone()) {
@@ -79,9 +89,7 @@ pub fn Session.stage(mut s: Session, path: str, move value: Value) fails { Sessi
 priv fn flush(mut s: Session, plan: [str]) {
     for path in plan {
         if !s.dirty.remove(path) { continue }
-        let .Some(expr) = s.rules.get_view(path) else { continue }
-        let result = calculate(path, expr, s, s.exact.contains(path))
-        write_cell(mut s, path, move result)
+        refresh_node(mut s, path)
     }
 }
 
@@ -101,16 +109,22 @@ pub fn Session.rollback(mut s: Session) fails { SessionIssue } {
     for i in 0..frame.before.len() {
         s.cells.insert(frame.before.keys_view()[i].clone(), frame.before.values_view()[i].clone())
     }
+    restore_visibility(mut s.visibility, frame.visibility_before)
     s.dirty = move frame.dirty_before
 }
 
-priv fn delta(mut s: Session) -> Delta fails { SessionIssue } {
+priv fn flush_dirty(mut s: Session) fails { SessionIssue } {
     if !s.dirty.is_empty() {
         let .Some(plan) = s.graph.plan(s.dirty.items_view()) else {
             fail SessionIssue { code: "COMPILE_CYCLE_DETECTED", path: "" }
         }
         flush(mut s, plan)
     }
+}
+
+priv fn delta(mut s: Session) -> Delta fails { SessionIssue } {
+    flush_dirty(mut s)?
+    reset_hidden(mut s)?
     let result = empty_delta()
     let parents = Set.new<str>()
     let top = s.frames.len() - 1
@@ -122,6 +136,14 @@ priv fn delta(mut s: Session) -> Delta fails { SessionIssue } {
         if original is Cell.Missing && !s.rules.contains(path) { include_parents(mut parents, path) }
         result.before.insert(path.clone(), move original)
         result.after.insert(move path, current.to_owned())
+    }
+    let saved = s.frames[top].visibility_before
+    for i in 0..saved.len() {
+        let name = saved.keys_view()[i]
+        let .Some(next) = s.visibility.current.get_view(name) else { continue }
+        if same_visibility(saved.values_view()[i], next) { continue }
+        result.visibility_before.insert(name.clone(), saved.values_view()[i].clone())
+        result.visibility_after.insert(name.clone(), next.to_owned())
     }
     for name in parents.items_view() {
         if !s.layout.present.contains(name) { result.added_containers.push(name.clone()) }
@@ -140,6 +162,12 @@ pub fn Session.commit(mut s: Session) -> Delta fails { SessionIssue } {
                 s.frames[top].before.insert(move path, child.before.values_view()[i].clone())
             }
         }
+        for i in 0..child.visibility_before.len() {
+            let path = child.visibility_before.keys_view()[i]
+            if !s.frames[top].visibility_before.contains(path) {
+                s.frames[top].visibility_before.insert(path.clone(), child.visibility_before.values_view()[i].clone())
+            }
+        }
         return empty_delta()
     }
     let changes = delta(mut s)?
@@ -151,6 +179,7 @@ priv fn finish_commit(mut s: Session, changes: Delta) {
     let _ = s.frames.try_pop()
     for path in changes.added_containers { let _ = s.layout.present.insert(path.clone()) }
     invalidate_validation(mut s, changes.after.keys_view())
+    invalidate_validation(mut s, changes.visibility_after.keys_view())
 }
 
 pub fn Session.batch(mut s: Session, edits: [Edit], preview: bool) -> Delta fails { SessionIssue } {

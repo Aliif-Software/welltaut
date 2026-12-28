@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+
+import { runNativeCommands } from './native-host.mjs';
 
 const edit = (path, value) => ({ path, value });
 const commands = (edits) => edits.map(({ path, value }) => ({ type: 'SET_VALUE', path, payload: value }));
@@ -88,21 +87,7 @@ export async function checkSessions({
   invoice,
 }) {
   const sequence = operations(invoice);
-  const paths = await Promise.all(
-    sequence.map(async (op, i) => {
-      const path = join(directory, 'session-' + i + '.json');
-      await writeFile(path, JSON.stringify(op));
-      return path;
-    }),
-  );
-  const results = execFileSync('dotnet', [example, nativeFile, '--session', ...paths], {
-    encoding: 'utf8',
-    maxBuffer: 4_194_304,
-  })
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => JSON.parse(line));
-  assert.equal(results.length, sequence.length);
+  const results = await runNativeCommands(sequence, example, nativeFile, directory, 'session-');
   const session = runtime.createSession();
   const independent = runtime.createSession();
   let active, history;

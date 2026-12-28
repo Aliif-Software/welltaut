@@ -1,16 +1,12 @@
 namespace welltaut
 
-priv fn validation_example() -> Session fails { SessionIssue } {
-    let inputs = Map.new<str, Value>()
-    inputs.insert("show", Value.Boolean { value: false })
-    inputs.insert("name", Value.Text { value: "good" })
-    let session = compile_session(inputs, Map.new())?
-    session.preserve_visibility("name", "show == true")?
-    session
+priv fn validation_example(rule: str) -> Session fails { SessionIssue } {
+    let request = "{\"schema\":{\"show\":{\"value\":false},\"name\":{\"value\":\"good\",\"visibility\":{\"rule\":${std.json.encode(rule)},\"onHide\":\"preserve\"}}}}"
+    compile_request(decode_request(request)?)?
 }
 
 test "a direct hidden validation creates no host work or stale result after reveal" {
-    let session = validation_example()?
+    let session = validation_example("show == true")?
     assert !session.is_visible("name")
     assert session.begin_validation("name", Value.Text { value: "bad" }).is_none()
     assert !session.pending("name")
@@ -21,7 +17,7 @@ test "a direct hidden validation creates no host work or stale result after reve
 }
 
 test "superseded and hidden completions cannot overwrite valid evidence" {
-    let s = validation_example()?
+    let s = validation_example("show == true")?
     s.edit("show", Value.Boolean { value: true })?
     let .Some(first) = s.begin_validation("name", Value.Null) else { assert false; return }
     let .Some(second) = s.begin_validation("name", Value.Null) else { assert false; return }
@@ -41,11 +37,42 @@ test "superseded and hidden completions cannot overwrite valid evidence" {
 }
 
 test "visibility errors fail closed and clear on recovery" {
-    let s = validation_example()?
-    s.preserve_visibility("name", "show ? true : 5")?
+    let s = validation_example("show ? true : 5")?
     assert !s.is_visible("name")
     assert s.visibility_issue("name").is_some()
     s.edit("show", Value.Boolean { value: true })?
     assert s.is_visible("name")
     assert s.visibility_issue("name").is_none()
+}
+
+test "nested rollback restores omission, staged reads and active validation tickets" {
+    let request = "{\"schema\":{\"show\":{\"value\":true},\"fee\":{\"value\":4,\"visibility\":{\"rule\":\"show\",\"onHide\":\"omit\"}},\"total\":{\"rule\":\"COALESCE(fee,0)+1\"}}}"
+    let s = compile_request(decode_request(request)?)?
+    let .Some(ticket) = s.begin_validation("fee", Value.Null) else { assert false; return }
+    s.begin()
+    s.begin()
+    s.stage("show", Value.Boolean { value: false })?
+    assert as_number(s.read_staged("total")?)? == 1.0
+    assert !s.is_visible("fee")
+    let _ = s.commit()?
+    assert s.pending("fee")
+    assert as_number(s.read("total")?)? == 5.0
+    s.rollback()?
+    assert s.is_visible("fee")
+    assert as_number(s.read("total")?)? == 5.0
+    assert s.resolve_validation(ticket, Verdict { valid: true, message: "" })
+    s.edit("show", Value.Boolean { value: false })?
+    assert s.verdict("fee").is_none()
+    assert as_number(s.read("fee")?)? == 4.0
+    assert as_number(s.read("total")?)? == 1.0
+}
+
+test "a visibility error hides without clearing a reset input" {
+    let request = "{\"schema\":{\"x\":{\"value\":1},\"cost\":{\"value\":9,\"visibility\":{\"rule\":\"x == 0 ? false : 1 / 0\",\"onHide\":\"reset\"}}}}"
+    let s = compile_request(decode_request(request)?)?
+    assert !s.is_visible("cost") && s.visibility_issue("cost").is_some()
+    assert as_number(s.read("cost")?)? == 9.0
+    s.edit("x", Value.Number { value: 0.0 })?
+    assert s.visibility_issue("cost").is_none()
+    assert s.read("cost")? is Value.Null
 }

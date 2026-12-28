@@ -35,7 +35,8 @@ priv fn materialize(move value: Value) -> Value fails { EvalIssue } {
     value
 }
 
-priv fn read_operand(cells: Map<str, Cell>, path: str, runtime: Runtime) -> Value fails { EvalIssue } {
+priv fn read_operand(cells: Map<str, Cell>, omitted: Set<str>, path: str, runtime: Runtime) -> Value fails { EvalIssue } {
+    if omitted.contains(path) && !absent(cells, path) { return Value.Null }
     let value = read_cell(cells, path)?
     if !runtime.decimal {
         if value is Value.Exact { value: x } { return Value.Text { value: x.canonical()? } }

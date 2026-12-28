@@ -56,7 +56,7 @@ priv fn edit_session(mut live: LiveSession, edits: [Edit], preview: bool) -> str
     try {
         for edit in edits { live.engine.stage(edit.path, edit.value.clone())? }
         let changes = delta(mut live.engine)?
-        let publish = !preview && !changes.after.is_empty()
+        let publish = !preview && (!changes.after.is_empty() || !changes.visibility_after.is_empty())
         let status = if publish { live_metadata(live.revision + 1, live.past.len() + 1, 0) } else { live_status(live) }
         // Size checks happen while rollback is still possible.
         let reply = render_delta(live.engine, changes, true, move status)?
@@ -88,6 +88,7 @@ priv fn execute_command(mut live: LiveSession, input: [u8]) -> str fails { Sessi
             if !(values.get(0) is std.json.Value.Null) { fail bad_request(op) }
             snapshot_reply(export_state(live.engine)?, live_status(live))?
         },
+        "visibility" => render_visibility(live, values.get(0))?,
         "read" => select_fields(live, values.get(0))?,
         "rows" => render_rows(live, values.get(0))?,
         "preview" | "batch" => apply_commands(mut live, values.get(0), op == "preview")?,

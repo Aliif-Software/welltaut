@@ -10,6 +10,7 @@ export interface Declaration {
   value?: Input;
   rule?: string;
   group?: boolean;
+  visibility?: { rule: string; onHide: 'preserve' | 'omit' | 'reset' };
   precision?: Precision;
   numericInput?: true;
   collection?: { itemSchema: Schema };
@@ -93,6 +94,7 @@ export type Command =
   | { compile: Calculation }
   | { import: { state: Snapshot; options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean } } }
   | { read: readonly string[] | null }
+  | { visibility: readonly string[] | null }
   | { rows: string }
   | { batch: readonly Mutation[] }
   | { preview: readonly Mutation[] }
@@ -104,13 +106,17 @@ interface Updates extends Fields {
   deletedPaths?: string[];
   orderChangedPaths?: string[];
   presenceChangedPaths?: string[];
+  visibilityChanges?: Record<string, boolean>;
+  visibilityErrorChanges?: Record<string, Diagnostic | null>;
 }
 
-type Reply<C> = C extends { export: null }
-  ? { ok: true; state: OrderedSnapshot }
-  : C extends SnapshotCommand
-    ? { ok: true; state: Snapshot }
-    : Updates;
+type Reply<C> = C extends { visibility: unknown }
+  ? { ok: true; visibility: Record<string, boolean>; visibilityErrors: Record<string, Diagnostic> }
+  : C extends { export: null }
+    ? { ok: true; state: OrderedSnapshot }
+    : C extends SnapshotCommand
+      ? { ok: true; state: Snapshot }
+      : Updates;
 
 export type SessionResult<C extends Command = Command> =
   | Failure

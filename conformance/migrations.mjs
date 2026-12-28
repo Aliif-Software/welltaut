@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { runNativeCommands } from './collections.mjs';
+import { runNativeCommands } from './native-host.mjs';
 import { renamePath, ensureDefault } from './reference.mjs';
 
 const rename = (from, to) => ({ type: 'rename', from, to });

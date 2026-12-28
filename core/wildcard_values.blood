@@ -16,19 +16,19 @@ priv fn compare_rows(a: str, b: str) -> std.Ordering {
     a.len().cmp(b.len())
 }
 
-priv fn column_values(cells: Map<str, Cell>, paths: [str], runtime: Runtime) -> Value fails { EvalIssue } {
+priv fn column_values(cells: Map<str, Cell>, omitted: Set<str>, paths: [str], runtime: Runtime) -> Value fails { EvalIssue } {
     let items = Vec.with_capacity<Value>(paths.len())
     for path in paths {
         let .Some(cell) = cells.get_view(path) else { continue }
         if cell is Cell.Missing { continue }
-        items.push(read_operand(cells, path, runtime)?)
+        items.push(read_operand(cells, omitted, path, runtime)?)
     }
     Value.Array { items: move items }
 }
 
-priv fn read_column(cells: Map<str, Cell>, pattern: str, runtime: Runtime) -> Value fails { EvalIssue } {
+priv fn read_column(cells: Map<str, Cell>, omitted: Set<str>, pattern: str, runtime: Runtime) -> Value fails { EvalIssue } {
     if cells.get_view(pattern) is .Some(cell) {
-        if cell is Cell.Column { paths } { return column_values(cells, paths, runtime)? }
+        if cell is Cell.Column { paths } { return column_values(cells, omitted, paths, runtime)? }
         if cell is Cell.Ready { value } {
             if value is Value.Array { .. } { return value.clone() }
         }
@@ -38,7 +38,7 @@ priv fn read_column(cells: Map<str, Cell>, pattern: str, runtime: Runtime) -> Va
         if matches_wildcard(pattern, path) { paths.push(path.clone()) }
     }
     paths.sort_by { a, b => compare_rows(a, b) }
-    column_values(cells, paths, runtime)?
+    column_values(cells, omitted, paths, runtime)?
 }
 
 test "wildcard columns sort sparse rows numerically before applying a terminal index" {

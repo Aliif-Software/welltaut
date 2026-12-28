@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { runNativeCommands } from './collections.mjs';
+import { runNativeCommands } from './native-host.mjs';
 import { EngineHistory } from './reference.mjs';
 import { rows } from './schemas.mjs';
 

@@ -7,6 +7,7 @@ pub struct Session {
     priv frames: Vec<Savepoint>
     priv dirty: Set<str>
     priv graph: Graph
+    priv visibility: VisibilityState
     priv validation: ValidationState
     priv rules: Map<str, Expression>
     priv cells: Map<str, Cell>
@@ -32,6 +33,7 @@ priv fn empty_session(move exact: Set<str>, move today: Option<str>) -> Session 
         frames: []
         dirty: Set.new()
         graph: Graph.new()
+        visibility: new_visibility()
         validation: new_validation()
         rules: Map.new()
         cells: Map.new()
@@ -45,8 +47,9 @@ priv fn compile_for_date(inputs: Map<str, Value>, rules: Map<str, str>, precisio
     compile_layout(move layout, move today)?
 }
 
-priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool) -> Cell {
-    let value = try { materialize(expr.evaluate_with(s.cells, Runtime { decimal, today: s.today.clone() })?)? } catch {
+priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>) -> Cell {
+    let runtime = Runtime { decimal, today: s.today.clone() }
+    let value = try { materialize(evaluate_node(expr, s.cells, omitted, runtime, [], expr.root)?)? } catch {
         EvalIssue { code, message, chain, dependency, pattern } => {
             let cause = chain.clone()
             if cause.is_empty() && !dependency.is_empty() && dependency != path { cause.push(dependency.clone()) }
@@ -62,9 +65,7 @@ priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool) -> Cel
 
 priv fn recompute(mut session: Session, plan: [str]) {
     for path in plan {
-        let .Some(expr) = session.rules.get_view(path) else { continue }
-        let cell = calculate(path, expr, session, session.exact.contains(path))
-        session.cells.insert(path.clone(), move cell)
+        refresh_node(mut session, path)
     }
 }
 

@@ -92,7 +92,7 @@ priv fn bind_columns(mut s: Session, columns: Map<str, Vec<str>>) {
     }
 }
 
-priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool) fails { SessionIssue } {
+priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool, mut values: Map<str, Vec<str>>) fails { SessionIssue } {
     let dependencies = Vec.new<str>()
     let decimal = field.precision is NumericMode.Decimal
     if field.rule is .Some(source) {
@@ -100,6 +100,20 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
         if field.precision is NumericMode.Infer && calls_decimal(expr) { decimal = true }
         dependencies = bind_rule(path, mut expr, names, s.layout)?
         if !symbolic { s.rules.insert(path.clone(), move expr) }
+    }
+    if field.visibility is .Some(visibility) {
+        // The graph also orders visibility. Precision follows only value edges.
+        if field.rule.is_some() { values.insert(path.clone(), dependencies.clone()) }
+        let expr = declared_rule(path, visibility.source)?
+        let inputs = bind_rule(path, mut expr, names, s.layout)?
+        for name in inputs { dependencies.push(name.clone()) }
+        if !symbolic {
+            let explicit_decimal = field.precision is NumericMode.Infer && calls_decimal(expr)
+            let rule = Predicate { expr: move expr, dependencies: move inputs, explicit_decimal }
+            s.visibility.rules.insert(path.clone(), move rule)
+            if visibility.on_hide == "omit" { let _ = s.visibility.omit_on_hide.insert(path.clone()) }
+            if visibility.on_hide == "reset" { let _ = s.visibility.reset_on_hide.insert(path.clone()) }
+        }
     }
     if decimal { let _ = s.exact.insert(path.clone()) }
     if field.initial is .Some(initial) {
@@ -109,6 +123,21 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
         s.cells.insert(path.clone(), Cell.Missing)
     }
     s.graph.register(path, dependencies)
+}
+
+priv fn inherit_precision(mut s: Session, path: str, values: Map<str, Vec<str>>) {
+    if values.get_view(path) is .Some(inputs) {
+        if uses_decimal(inputs[..], s.exact) { let _ = s.exact.insert(path.clone()); return }
+        for key in inputs {
+            if s.cells.get_view(key) is .Some(cell) {
+                if cell is Cell.Column { paths } {
+                    if uses_decimal(paths[..], s.exact) { let _ = s.exact.insert(path.clone()); return }
+                }
+            }
+        }
+    } else if uses_decimal(s.graph.dependencies(path), s.exact) {
+        let _ = s.exact.insert(path.clone())
+    }
 }
 
 priv fn cycle_issue() -> SessionIssue {
@@ -129,21 +158,20 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
     s.layout = move layout
     // Take the declaration table out while compiling it. Bindings consult the
     // complete symbol index and the row registry, independent of source order.
+    let values = Map.new<str, Vec<str>>()
     let fields = std.mem.replace(mut s.layout.fields, Map.new())
     for i in 0..fields.len() {
-        compile_field(mut s, fields.keys_view()[i], fields.values_view()[i], symbols.names, false)?
+        compile_field(mut s, fields.keys_view()[i], fields.values_view()[i], symbols.names, false, mut values)?
     }
     s.layout.fields = move fields
     if !symbols.templates.is_empty() {
         for i in 0..symbols.templates.len() {
-            compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true)?
+            compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true, mut values)?
         }
         let .Some(plan) = s.graph.plan(s.graph.declarations.keys_view()) else { fail cycle_issue() }
         for path in plan {
             if symbols.templates.get_view(path) is .Some(field) {
-                if field.precision is NumericMode.Infer && uses_decimal(s.graph.dependencies(path), s.exact) {
-                    let _ = s.exact.insert(path.clone())
-                }
+                if field.rule.is_some() && field.precision is NumericMode.Infer { inherit_precision(mut s, path, values) }
             }
         }
         // Symbolic nodes validate dormant rules. They are never evaluated as
@@ -151,12 +179,10 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
         for path in symbols.templates.keys_view() { s.graph.unregister(path) }
     }
     bind_columns(mut s, collect_columns(s.layout.fields))
-    let .Some(plan) = s.graph.plan(s.rules.keys_view()) else { fail cycle_issue() }
+    let .Some(plan) = s.graph.plan(s.graph.declarations.keys_view()) else { fail cycle_issue() }
     for path in plan {
         let .Some(field) = s.layout.fields.get_view(path) else { continue }
-        if field.precision is NumericMode.Infer && uses_decimal(s.graph.dependencies(path), s.exact) {
-            let _ = s.exact.insert(path.clone())
-        }
+        if field.rule.is_some() && field.precision is NumericMode.Infer { inherit_precision(mut s, path, values) }
     }
     if inputs is .Some(ready) {
         for path in s.layout.fields.keys_view() {
@@ -167,5 +193,6 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
         }
     }
     recompute(mut s, plan)
+    reset_hidden(mut s)?
     s
 }

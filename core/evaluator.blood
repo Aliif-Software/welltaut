@@ -10,7 +10,7 @@ pub struct Runtime {
 }
 
 pub fn Expression.evaluate_with(expr: Expression, cells: Map<str, Cell>, runtime: Runtime) -> Value fails { EvalIssue } {
-    evaluate_node(expr, cells, runtime, [], expr.root)?
+    evaluate_node(expr, cells, Set.new(), runtime, [], expr.root)?
 }
 
 priv fn read_cell(cells: Map<str, Cell>, path: str) -> Value fails { EvalIssue } {
@@ -42,7 +42,7 @@ priv fn parse_numeric(raw: str) -> Value fails { EvalIssue } {
     numeric(x)?
 }
 
-priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime, binding: [Value], id: u64) -> Value fails { EvalIssue } {
+priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, binding: [Value], id: u64) -> Value fails { EvalIssue } {
     match expr.nodes[id] {
         Node.Number { raw } => {
             if runtime.decimal { return Value.Exact { value: parse_decimal(raw)? } }
@@ -52,14 +52,14 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
         Node.Text { value } => Value.Text { value: value.clone() },
         Node.Null => Value.Null,
         Node.Bound { path, name } => {
-            if path.contains("[*]") { return read_column(cells, path, runtime)? }
+            if path.contains("[*]") { return read_column(cells, omitted, path, runtime)? }
             if absent(cells, path) {
                 let end: u64 = 0
                 while end < name.len() && name.byte(end) != '.' && name.byte(end) != '[' { end += 1 }
                 let root = name[..end].clone()
                 fail EvalIssue { code: "EVAL_UNDEFINED_RUNTIME_VALUE", message: "Identifier \"$root\" is not defined", dependency: move root }
             }
-            read_operand(cells, path, runtime)?
+            read_operand(cells, omitted, path, runtime)?
         },
         Node.RowIndex { value, item_alias } => {
             if item_alias && !binding.is_empty() { fail null_access("index", binding[0]) }
@@ -67,11 +67,11 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
         },
         Node.Identifier { name } => {
             if name == "$$item" && !binding.is_empty() { return binding[0].clone() }
-            if name.contains("[*]") { return read_column(cells, name, runtime)? }
-            read_operand(cells, name, runtime)?
+            if name.contains("[*]") { return read_column(cells, omitted, name, runtime)? }
+            read_operand(cells, omitted, name, runtime)?
         },
         Node.Unary { op, argument } => {
-            let v = evaluate_node(expr, cells, runtime, binding, argument)?
+            let v = evaluate_node(expr, cells, omitted, runtime, binding, argument)?
             if op == "!" {
                 let Value.Boolean { value } = v else {
                     fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Logical NOT requires boolean, got ${value_type(v)}" }
@@ -86,28 +86,28 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
             numeric(-as_number(v)?)?
         },
         Node.Binary { op, left, right } => {
-            let a = evaluate_node(expr, cells, runtime, binding, left)?
+            let a = evaluate_node(expr, cells, omitted, runtime, binding, left)?
             if op == "&&" || op == "||" {
                 if as_boolean(a)? == (op == "||") { return a }
-                let b = evaluate_node(expr, cells, runtime, binding, right)?
+                let b = evaluate_node(expr, cells, omitted, runtime, binding, right)?
                 return Value.Boolean { value: as_boolean(b)? }
             }
-            let b = evaluate_node(expr, cells, runtime, binding, right)?
+            let b = evaluate_node(expr, cells, omitted, runtime, binding, right)?
             apply_binary(op, a, b, runtime.decimal)?
         },
         Node.Conditional { test_id, yes, no } => {
-            let condition = evaluate_node(expr, cells, runtime, binding, test_id)?
+            let condition = evaluate_node(expr, cells, omitted, runtime, binding, test_id)?
             let Value.Boolean { value } = condition else {
                 fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Ternary condition must evaluate to a boolean" }
             }
-            evaluate_node(expr, cells, runtime, binding, if value { yes } else { no })?
+            evaluate_node(expr, cells, omitted, runtime, binding, if value { yes } else { no })?
         },
-        Node.Call { name, args } => evaluate_call(expr, cells, runtime, binding, name, args)?,
+        Node.Call { name, args } => evaluate_call(expr, cells, omitted, runtime, binding, name, args)?,
         Node.Index { base, index } => {
             if reference_path(expr, id) is .Some(path) {
-                if cells.contains(path) { return read_operand(cells, path, runtime)? }
+                if cells.contains(path) { return read_operand(cells, omitted, path, runtime)? }
             }
-            let parent = evaluate_node(expr, cells, runtime, binding, base)?
+            let parent = evaluate_node(expr, cells, omitted, runtime, binding, base)?
             let Value.Array { items } = parent else {
                 fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Cannot index ${value_type(parent)} with [$index]" }
             }
@@ -117,24 +117,24 @@ priv fn evaluate_node(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
             items[index].clone()
         },
         Node.Wildcard { base } => {
-            if reference_path(expr, id) is .Some(path) { return read_column(cells, path, runtime)? }
-            let _ = evaluate_node(expr, cells, runtime, binding, base)?
+            if reference_path(expr, id) is .Some(path) { return read_column(cells, omitted, path, runtime)? }
+            let _ = evaluate_node(expr, cells, omitted, runtime, binding, base)?
             fail EvalIssue { code: "EVAL_TYPE_MISMATCH", message: "Wildcard [*] requires a collection path" }
         },
         Node.Member { base, name } => {
             if reference_path(expr, id) is .Some(path) {
-                if path.contains("[*]") { return read_column(cells, path, runtime)? }
+                if path.contains("[*]") { return read_column(cells, omitted, path, runtime)? }
                 if (binding.is_empty() || !path.starts_with("$$item.")) && cells.contains(path) {
-                    return read_operand(cells, path, runtime)?
+                    return read_operand(cells, omitted, path, runtime)?
                 }
             }
-            let parent = evaluate_node(expr, cells, runtime, binding, base)?
+            let parent = evaluate_node(expr, cells, omitted, runtime, binding, base)?
             fail null_access(name, parent)
         },
     }
 }
 
-priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, runtime: Runtime, binding: [Value], name: str, args: [u64]) -> Value fails { EvalIssue } {
+priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, binding: [Value], name: str, args: [u64]) -> Value fails { EvalIssue } {
     check_arity(name, args.len())?
     if name == "TODAY" {
         if !args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
@@ -146,26 +146,26 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, runtime: Runtime,
         if args.len() != 2 && !(name == "SUM_IF" && args.len() == 3) {
             fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" }
         }
-        let source = evaluate_node(expr, cells, runtime, binding, args[0])?
+        let source = evaluate_node(expr, cells, omitted, runtime, binding, args[0])?
         let Value.Array { items } = source else { fail mismatch() }
-        return filtered(expr, cells, runtime, name, args, items)?
+        return filtered(expr, cells, omitted, runtime, name, args, items)?
     }
     if name == "IF" {
         if args.len() != 3 { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
-        let condition = evaluate_node(expr, cells, runtime, binding, args[0])?
-        return evaluate_node(expr, cells, runtime, binding, if as_boolean(condition)? { args[1] } else { args[2] })?
+        let condition = evaluate_node(expr, cells, omitted, runtime, binding, args[0])?
+        return evaluate_node(expr, cells, omitted, runtime, binding, if as_boolean(condition)? { args[1] } else { args[2] })?
     }
     if name == "COALESCE" {
         if args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
         for id in args {
-            let v = evaluate_node(expr, cells, runtime, binding, id)?
+            let v = evaluate_node(expr, cells, omitted, runtime, binding, id)?
             if v is Value.Null { continue }
             return v
         }
         return Value.Null
     }
     let values = Vec.new<Value>()
-    for id in args { values.push(evaluate_node(expr, cells, runtime, binding, id)?) }
+    for id in args { values.push(evaluate_node(expr, cells, omitted, runtime, binding, id)?) }
     if runtime.decimal { return precise_builtin(name, values)? }
     eager_builtin(name, values)?
 }
@@ -175,18 +175,18 @@ priv fn is_iterator(name: str) -> bool {
 }
 
 // A one-element view shadows the enclosing item without copying the blackboard.
-priv fn filtered(expr: Expression, cells: Map<str, Cell>, runtime: Runtime, name: str, args: [u64], items: [Value]) -> Value fails { EvalIssue } {
+priv fn filtered(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, runtime: Runtime, name: str, args: [u64], items: [Value]) -> Value fails { EvalIssue } {
     let total: f64 = 0.0
     let exact = from_count(0)
     for i in 0..items.len() {
         let item = items[i..i + 1]
-        let selected = as_boolean(evaluate_node(expr, cells, runtime, item, args[1])?)?
+        let selected = as_boolean(evaluate_node(expr, cells, omitted, runtime, item, args[1])?)?
         if name == "ALL" && !selected { return Value.Boolean { value: false } }
         if !selected { continue }
         if name == "ANY" { return Value.Boolean { value: true } }
         if name == "COUNT_IF" { total += 1.0 }
         if name == "SUM_IF" {
-            let term = if args.len() == 3 { evaluate_node(expr, cells, runtime, item, args[2])? } else { item[0].clone() }
+            let term = if args.len() == 3 { evaluate_node(expr, cells, omitted, runtime, item, args[2])? } else { item[0].clone() }
             if runtime.decimal {
                 exact = exact.combine("+", exact_number(term)?)?
                 continue

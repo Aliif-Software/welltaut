@@ -5,6 +5,8 @@ priv struct StructuralChanges {
     deleted: Vec<str> = []
     order: Vec<str> = []
     presence: Vec<str> = []
+    visibility: Map<str, bool> = Map.new()
+    visibility_errors: Map<str, std.json.Value> = Map.new()
 }
 
 priv fn same_order(before: Rows, after: Rows, path: str) -> bool {
@@ -23,6 +25,7 @@ priv fn same_order(before: Rows, after: Rows, path: str) -> bool {
 
 priv fn structural_changes(before: Session, after: Session) -> StructuralChanges {
     let changes = StructuralChanges {}
+    visibility_changes(after, before.visibility.current, after.visibility.current, mut changes)
     for path in before.layout.fields.keys_view() {
         let .Some(next) = after.cells.get_view(path) else {
             changes.deleted.push(path.clone())
@@ -55,14 +58,17 @@ priv fn structural_changes(before: Session, after: Session) -> StructuralChanges
 }
 
 priv fn changed_structure(changes: StructuralChanges) -> bool {
-    !changes.fields.is_empty() || !changes.deleted.is_empty() || !changes.order.is_empty() || !changes.presence.is_empty()
+    !changes.fields.is_empty() || !changes.deleted.is_empty() || !changes.order.is_empty() || !changes.presence.is_empty() ||
+    !changes.visibility.is_empty() || !changes.visibility_errors.is_empty()
 }
 
 priv fn render_delta(s: Session, change: Delta, forward: bool, move status: str) -> str fails { SessionIssue } {
     let changes = StructuralChanges { presence: change.added_containers.clone() }
     if forward {
+        visibility_changes(s, change.visibility_before, change.visibility_after, mut changes)
         return render_updates(s, change.after, change.after.keys_view(), changes, move status)?
     }
+    visibility_changes(s, change.visibility_after, change.visibility_before, mut changes)
     for i in 0..change.before.len() {
         if change.before.values_view()[i] is Cell.Missing { changes.deleted.push(change.before.keys_view()[i].clone()) }
     }
@@ -74,6 +80,8 @@ priv fn render_changes(next: Session, changes: StructuralChanges, move status: s
 }
 
 priv fn render_updates(next: Session, cells: Map<str, Cell>, paths: [str], changes: StructuralChanges, move status: str) -> str fails { SessionIssue } {
+    if !changes.visibility.is_empty() { status.push(",\"visibilityChanges\":${std.json.encode(changes.visibility)}") }
+    if !changes.visibility_errors.is_empty() { status.push(",\"visibilityErrorChanges\":${std.json.encode(changes.visibility_errors)}") }
     if !changes.deleted.is_empty() { status.push(",\"deletedPaths\":${std.json.encode(changes.deleted)}") }
     if !changes.order.is_empty() { status.push(",\"orderChangedPaths\":${std.json.encode(changes.order)}") }
     if !changes.presence.is_empty() { status.push(",\"presenceChangedPaths\":${std.json.encode(changes.presence)}") }
