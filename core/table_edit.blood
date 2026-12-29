@@ -193,10 +193,6 @@ priv fn edit_table(mut live: LiveSession, operation: Mutation) -> Option<str> fa
             .Some(apply_table_edit(mut live, path, slot, .Some(move row), members)?)
         },
         Mutation.Remove { path, index } => delete_table_row(mut live, path, index)?,
-        Mutation.RemoveKey { path, key } => {
-            let .Some(slot) = slot_for_key(live.engine.layout.rows, path, key) else { return .None }
-            delete_table_row(mut live, path, slot)?
-        },
         _ => .None,
     }
 }

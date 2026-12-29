@@ -135,3 +135,39 @@ it.each(['clock', 'idGenerator'])('rejects a throwing %s before accepting writes
     engine.destroy();
   }
 });
+
+it.each([false, true])('removes a stable key exactly once with command derivation set to %s', (derive) => {
+  const engine = new WtEngine();
+  const observed: ActionCommand[] = [];
+  try {
+    if (derive) {
+      engine.registerPlugin({
+        name: 'record',
+        init() {},
+        onDestroy() {},
+        deriveCommands(command) {
+          observed.push(command);
+          return [];
+        },
+      });
+    }
+    engine.compile(schema);
+    engine.appendItem('rows');
+    engine.appendItem('rows');
+    const [first, second] = engine.getCollectionRows('rows');
+    observed.length = 0;
+    const listener = vi.fn();
+    engine.subscribe(listener);
+    engine.removeItemByKey('rows', second.key);
+    const revision = engine.getSchemaRevision();
+    engine.removeItemByKey('rows', second.key);
+    engine.removeItemByKey('rows', '');
+    engine.removeItemByKey('rows[bad]', first.key);
+    expect(engine.getSchemaRevision()).toBe(revision);
+    expect(engine.getCollectionRows('rows')).toEqual([first]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(observed).toEqual(derive ? [{ type: CommandType.RemoveItem, path: 'rows', index: second.index }] : []);
+  } finally {
+    engine.destroy();
+  }
+});

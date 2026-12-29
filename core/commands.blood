@@ -15,9 +15,11 @@ priv fn command_path(row: Map<str, std.json.Value>) -> str fails { SessionIssue 
     let .Some(entry) = row.get_view("path") else { fail bad_request("path") }
     let .Some(name) = entry.as_str() else { fail bad_request("path") }
     if !valid_declaration(name, false) {
+        let .Some(kind) = row.get_view("type") else { fail bad_request(name) }
+        // A stable key is a lookup. An unknown collection has no such row.
+        if kind.as_str() == .Some("REMOVE_ITEM") && row.contains("rowKey") && !row.contains("index") { return name }
         // A subtree reset may address a row container, never a scalar write.
         if !name.ends_with("]") || !valid_declaration("$name._", false) { fail bad_request(name) }
-        let .Some(kind) = row.get_view("type") else { fail bad_request(name) }
         if kind.as_str() != .Some("RESET") { fail bad_request(name) }
         let .Some(body) = row.get_view("payload") else { fail bad_request(name) }
         if scope_text(body, "scope")? != "SUBTREE" { fail bad_request(name) }

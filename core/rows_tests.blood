@@ -135,8 +135,12 @@ test "identity-only removals restore the previous rank without rewinding the key
     let _ = execute_command(mut live, append)?
     let _ = execute_command(mut live, append)?
     assert live.past[1] is HistoryEntry.Membership { .. }
-    let _ = execute_command(mut live, "{\"batch\":[{\"type\":\"REMOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"rows#1\"}]}")?
+    let remove = "{\"batch\":[{\"type\":\"REMOVE_ITEM\",\"path\":\"rows\",\"rowKey\":\"rows#1\"}]}"
+    let _ = execute_command(mut live, remove)?
     assert live.past[2] is HistoryEntry.Membership { .. }
+    let revision = live.revision
+    assert !execute_command(mut live, remove)?.contains("membershipChangedPaths")
+    assert live.revision == revision && live.past.len() == 3
     let _ = execute_command(mut live, "{\"undo\":null}")?
     assert row_position(live.engine.layout.rows, "rows", 0) == .Some(0)
     let _ = execute_command(mut live, "{\"undo\":null}")?

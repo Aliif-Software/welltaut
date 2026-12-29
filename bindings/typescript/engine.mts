@@ -393,8 +393,16 @@ export class Engine {
     if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
     this.assertWritable();
     this.assertCompiled();
-    const index = (this.#transactions.frame?.rowIndex ?? this.#rowIndex).getIndex(path, rowKey);
-    return index === undefined ? emptyChange(this.#events.start()) : this.removeItem(path, index);
+    if (typeof path !== 'string' || typeof rowKey !== 'string' || !rowKey) return emptyChange(this.#events.start());
+    // Staged operations, plugins and tracing need the public, indexed command.
+    const frame = this.#transactions.frame;
+    if (frame || this.#events.plugins.derives || this.#events.trace) {
+      const index = (frame?.rowIndex ?? this.#rowIndex).getIndex(path, rowKey);
+      return index === undefined ? emptyChange(this.#events.start()) : this.removeItem(path, index);
+    }
+    const identity = this.#events.start();
+    const result = request(this.session, { batch: [{ type: 'REMOVE_ITEM', path, rowKey }] });
+    return result.membershipChangedPaths?.length ? this.#publish(identity, result) : emptyChange(identity);
   }
   moveItemByKey(path: string, rowKey: string, toPosition: number) {
     return this.execute([{ type: 'MOVE_ITEM', path, rowKey, toPosition }]);

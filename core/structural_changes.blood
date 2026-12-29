@@ -279,6 +279,14 @@ priv fn apply_commands(mut live: LiveSession, v: std.json.Value, mode: EditMode)
         }
         if mode is EditMode.Project { fail bad_request("project") }
         if items.len() == 1 && mode is EditMode.Commit {
+            // Resolve a stable key once, before choosing the storage strategy.
+            // A repeated removal must not compile a draft or advance history.
+            if operation is Mutation.RemoveKey { path, key } {
+                let .Some(index) = slot_for_key(live.engine.layout.rows, path, key) else {
+                    return render_changes(live.engine, StructuralChanges {}, live_status(live))?
+                }
+                operation = Mutation.Remove { path: path.clone(), index }
+            }
             if change_membership(mut live, operation)? is .Some(reply) { return move reply }
             if edit_table(mut live, operation)? is .Some(reply) { return move reply }
         }

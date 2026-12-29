@@ -40,10 +40,6 @@ priv fn membership_edit(s: Session, operation: Mutation) -> Option<RowMembership
             })
         },
         Mutation.Remove { path, index } => row_removal(s, path, index),
-        Mutation.RemoveKey { path, key } => {
-            let .Some(slot) = slot_for_key(s.layout.rows, path, key) else { return .None }
-            row_removal(s, path, slot)
-        },
         _ => .None,
     }
 }
