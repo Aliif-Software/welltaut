@@ -14,6 +14,10 @@ out/
 *.tsbuildinfo
 .tscache/
 
+# .NET build outputs
+bin/
+obj/
+
 # Compiled JavaScript and type definitions
 *.js
 *.js.map
