@@ -81,6 +81,15 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 The full repository check also requires uv 0.13.6 with its built-in wheel backend, json-c development files, Node C headers and a .NET 9 SDK and runtime with the .NET 8 targeting pack. The first restore may also need the .NET trimming analyzers. Set `JSON_C_PREFIX` to the directory containing `include` and `lib` if json-c is outside the compiler search paths or standard Homebrew locations. Set `NODE_INCLUDE_DIR` if the Node headers live outside the installation prefix. The native test adapter supports macOS and Linux. The SDK includes the host native library by default. See below to include more platforms.
 
+The compiler and linker affect the size of the WebAssembly module. To match CI on Ubuntu 24.04, install `clang-19` and `lld-19` and set these variables before running the checks. They leave the native compiler unchanged.
+
+```sh
+export WASM_CC=/usr/bin/clang-19
+export BLOOD_WASM_LD=/usr/bin/wasm-ld-19
+```
+
+On macOS or Linux, run the full check from the repository root.
+
 ```sh
 pnpm run check:blood
 ```

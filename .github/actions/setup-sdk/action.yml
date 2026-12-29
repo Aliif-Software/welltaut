@@ -23,7 +23,9 @@ runs:
       shell: bash
       run: |
         sudo apt-get update -q
-        sudo apt-get install -qy --no-install-recommends clang lld libjson-c-dev
+        sudo apt-get install -qy --no-install-recommends clang clang-19 lld-19 libjson-c-dev
+        echo "WASM_CC=/usr/bin/clang-19" >> "$GITHUB_ENV"
+        echo "BLOOD_WASM_LD=/usr/bin/wasm-ld-19" >> "$GITHUB_ENV"
         python scripts/setup-blood-ci.py
         python -m pip install uv==0.13.6 -r examples/blood/requirements.txt
         echo "WT_WASMTIME_PYTHON=$(command -v python)" >> "$GITHUB_ENV"

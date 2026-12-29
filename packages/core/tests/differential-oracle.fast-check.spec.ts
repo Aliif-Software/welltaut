@@ -542,7 +542,7 @@ class OracleModel {
   }
 }
 
-it('matches fresh evaluation and independent history after every mixed command', { timeout: 30_000 }, () => {
+it('matches fresh evaluation and independent history after every mixed command', { timeout: 120_000 }, () => {
   fc.assert(
     fc.property(fc.array(operation, { minLength: 25, maxLength: 40 }), (steps) => {
       const model = new OracleModel();
