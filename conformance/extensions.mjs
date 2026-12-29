@@ -135,15 +135,14 @@ export function checkPythonBindings({ python, sdk, dir, env, trace, version }) {
 export function checkCBindings({ run, origin, trace }) {
   const prefix = process.env.JSON_C_PREFIX ?? ['/opt/homebrew/opt/json-c', '/usr/local/opt/json-c'].find(existsSync);
   const flags = prefix ? ['-I' + join(prefix, 'include'), '-L' + join(prefix, 'lib')] : [];
+  const compiler = process.env.CC || 'cc';
+  const checks = ['-std=c11', '-Wall', '-Wextra', '-Wpedantic', '-Werror', '-Ibindings/c'];
+  if (process.env.WT_C_SANITIZERS === '1')
+    checks.push('-O1', '-g', '-fno-omit-frame-pointer', '-fsanitize=address,undefined');
   const compile = (source, program) =>
-    run(process.env.CC || 'cc', [
-      '-std=c11',
-      '-Wall',
-      '-Wextra',
-      '-Wpedantic',
-      '-Werror',
+    run(compiler, [
+      ...checks,
       '-I.',
-      '-Ibindings/c',
       ...flags,
       source,
       'bindings/c/async_validation.c',
@@ -164,18 +163,7 @@ export function checkCBindings({ run, origin, trace }) {
   compile(fileURLToPath(new URL('./extensions-c.c', import.meta.url)), 'extension-guards');
   run('./extension-guards', []);
   // The opaque value API must compile with no json-c headers on the include path.
-  run(process.env.CC || 'cc', [
-    '-std=c11',
-    '-Wall',
-    '-Wextra',
-    '-Wpedantic',
-    '-Werror',
-    '-Ibindings/c',
-    '-c',
-    fileURLToPath(new URL('./opaque-c.c', import.meta.url)),
-    '-o',
-    'opaque.o',
-  ]);
+  run(compiler, [...checks, '-c', fileURLToPath(new URL('./opaque-c.c', import.meta.url)), '-o', 'opaque.o']);
   compile('opaque.o', 'opaque');
   run('./opaque', []);
 }

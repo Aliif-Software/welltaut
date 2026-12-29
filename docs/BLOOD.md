@@ -116,6 +116,8 @@ dotnet publish conformance/NativeConsumer.csproj -c Release -r osx-arm64 \
 | Core and JSON Schema timings                                | `pnpm run benchmark:blood:report`  |
 | TypeScript reference timings                                | `pnpm run benchmark:report`        |
 
+Set `WT_C_SANITIZERS=1` when running `pnpm run sdk:blood` or `pnpm run check:blood` to compile and run the extracted C extension consumers with AddressSanitizer and UndefinedBehaviorSanitizer. This requires the sanitizer runtimes for the chosen C compiler.
+
 To run the Python integration tests, install the pinned Wasmtime dependency in a virtual environment. Supply the absolute path to its interpreter. The check installs the extracted wheel into a temporary directory offline, then exercises the public API and the standalone module.
 
 ```sh

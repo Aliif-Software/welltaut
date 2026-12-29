@@ -287,7 +287,7 @@ static bool record_ticket(void *user, const wt_view *view, const char *path, jso
 static void check_many_callbacks(void) {
     wt_engine *engine = wt_engine_create();
     json_object *schema = json_object_new_object();
-    char paths[FIELD_COUNT][12];
+    char paths[FIELD_COUNT][sizeof("field-2147483648")];
     uint64_t tickets[FIELD_COUNT];
     for (int i = 0; i < FIELD_COUNT; ++i) {
         snprintf(paths[i], sizeof(paths[i]), "field%d", i);
