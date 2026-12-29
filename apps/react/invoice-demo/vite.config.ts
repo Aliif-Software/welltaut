@@ -43,6 +43,16 @@ export default defineConfig({
       },
     },
   },
+  plugins: [
+    {
+      name: 'welltaut-docs',
+      apply: 'serve',
+      async configureServer(server) {
+        const { docsMiddleware } = await import('../../docs/serve.mjs');
+        server.middlewares.use(await docsMiddleware());
+      },
+    },
+  ],
   server: {
     port: 4201,
   },

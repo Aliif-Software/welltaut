@@ -1,0 +1,26 @@
+{
+  "name": "@welltaut/docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "start": "pnpm --filter @welltaut/react-invoice-demo run build && node serve.mjs",
+    "lint": "oxlint src client tests build.mjs serve.mjs",
+    "format": "oxfmt --write src client tests styles build.mjs serve.mjs",
+    "format:check": "oxfmt --check src client tests styles build.mjs serve.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/source-code-pro": "^5.2.0",
+    "@fontsource-variable/source-sans-3": "^5.2.0",
+    "axe-core": "^4.10.0",
+    "esbuild": "0.28.2",
+    "highlight.js": "^11.11.1",
+    "jsdom": "^31.0.1",
+    "markdown-it": "^14.1.1",
+    "oxfmt": "0.80.0",
+    "oxlint": "^1.95.0",
+    "playwright": "1.66.0"
+  }
+}

@@ -1,0 +1,75 @@
+@media print {
+  :root {
+    color-scheme: light !important;
+  }
+  body {
+    font-size: 11pt;
+  }
+  .local-nav,
+  .masthead,
+  #chapters,
+  .outline,
+  .adjacent,
+  .page-actions,
+  .language-tabs,
+  .code-tools button,
+  .code-tools a,
+  .example-links,
+  .invoice button,
+  .invoice a,
+  .anchor,
+  main footer a {
+    display: none !important;
+  }
+  .layout {
+    display: block;
+    padding: 0;
+  }
+  #content {
+    padding: 0;
+  }
+  article h1 {
+    font-size: 23pt;
+  }
+  article h2 {
+    font-size: 17pt;
+  }
+  article :is(h1, h2, h3, h4, th) {
+    break-after: avoid;
+  }
+  .code,
+  .invoice,
+  tr {
+    break-inside: avoid;
+  }
+  pre,
+  code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  article pre code {
+    font-size: 9pt;
+  }
+  .table-scroll,
+  pre,
+  .code {
+    overflow: visible;
+  }
+  .table-scroll :is(td, th) {
+    font-size: 9pt;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  article td code {
+    font-size: 8pt;
+    word-break: break-all;
+  }
+  .result,
+  article .result code {
+    color: var(--ink);
+    background: var(--bg);
+  }
+  .stepper input {
+    appearance: none;
+  }
+}

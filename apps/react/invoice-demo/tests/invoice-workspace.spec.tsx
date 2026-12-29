@@ -3,14 +3,14 @@ import { WtValidation } from '@welltaut/core';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { GITHUB_URL } from '../../../shared/docs-model';
+import { GITHUB_URL } from '../../../shared/site-meta';
 import { App } from '../src/App';
 import { InvoiceWorkspace } from '../src/InvoiceWorkspace';
 
 afterEach(cleanup);
 
 describe('InvoiceWorkspace integration', () => {
-  it('loads the documentation route and returns to the invoice after navigation', async () => {
+  it('links to the static guides and the source repository', async () => {
     render(
       <MemoryRouter>
         <App />
@@ -23,10 +23,8 @@ describe('InvoiceWorkspace integration', () => {
     expect(githubLink.getAttribute('rel')).toBe('noopener noreferrer');
     expect(githubLink.querySelector('svg')).toBeTruthy();
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
-    fireEvent.click(within(nav).getByRole('link', { name: 'Docs' }));
-    expect(await screen.findByRole('heading', { name: 'Overview', level: 1 })).toBeTruthy();
-    fireEvent.click(within(nav).getByRole('link', { name: 'Demo' }));
-    expect(await screen.findByText('Line Items (10)')).toBeTruthy();
+    expect(within(nav).getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe('/docs');
+    expect(within(nav).getByRole('link', { name: 'Demo' }).getAttribute('href')).toBe('/');
   });
 
   it('seeds sample line items, adds and clears items, and updates decimal totals', () => {

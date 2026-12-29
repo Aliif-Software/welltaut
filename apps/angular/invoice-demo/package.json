@@ -2,9 +2,9 @@
   "name": "@welltaut/angular-invoice-demo",
   "private": true,
   "scripts": {
-    "start": "ng serve",
+    "start": "node ../../docs/build.mjs --angular && ng serve",
     "build": "ng build && node ../../../scripts/generate-demo-seo.mjs --out dist/invoice-demo/browser --app angular",
-    "serve": "ng serve --open",
+    "serve": "pnpm run start --open",
     "lint": "oxlint src --import-plugin --node-plugin",
     "lint:fix": "oxlint src --import-plugin --node-plugin --fix",
     "format": "oxfmt --write src",

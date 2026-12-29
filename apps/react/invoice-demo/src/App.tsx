@@ -2,14 +2,18 @@ import { version as coreVersion } from '@welltaut/core/package.json';
 import { lazy, Suspense, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 
-import { GITHUB_URL } from '../../../shared/docs-model';
-import { FOOTER_SECTIONS, TAUTQUOTE_URL, resolveRouteMeta, syncThemeColorMeta } from '../../../shared/site-meta';
+import {
+  FOOTER_SECTIONS,
+  GITHUB_URL,
+  TAUTQUOTE_URL,
+  resolveRouteMeta,
+  syncThemeColorMeta,
+} from '../../../shared/site-meta';
 
 const HOME_TITLE = 'WellTaut React Invoice Demo';
 const HOME_DESCRIPTION =
   'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.';
 
-const DocsPanel = lazy(async () => ({ default: (await import('./DocsPanel')).DocsPanel }));
 const InvoiceWorkspace = lazy(async () => ({
   default: (await import('./InvoiceWorkspace')).InvoiceWorkspace,
 }));
@@ -121,18 +125,13 @@ export function App() {
               >
                 Playground
               </NavLink>
-              <NavLink
-                to="/docs"
-                onClick={scrollToTop}
+              <a
+                href="/docs"
                 data-cy="view-docs"
-                className={({ isActive }) =>
-                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
-                  }`
-                }
+                className="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted transition-colors hover:text-foreground"
               >
                 Docs
-              </NavLink>
+              </a>
             </nav>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -211,8 +210,6 @@ export function App() {
           <Routes>
             <Route path="/" element={<InvoiceWorkspace />} />
             <Route path="/playground" element={<PlaygroundWorkspace />} />
-            <Route path="/docs" element={<DocsPanel />} />
-            <Route path="/docs/:page" element={<DocsPanel />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>

@@ -1,19 +1,59 @@
-# WellTaut
+# WellTaut for TypeScript
 
-The 0.0.1 preview exposes the WellTaut 0.3.0 API through a Blood engine compiled to WebAssembly. The JavaScript package supports synchronous ESM and CommonJS consumers. It compiles the embedded module on first use. The workerd export imports the compiled WebAssembly asset directly.
+Use one `WtEngine` per document. Compile the field declarations once, dispatch edits and read the fields that changed. The same program runs as JavaScript.
 
-Use a separate engine per form or request. Call destroy when done.
+## Install from the SDK
 
-```js
-import { WtEngine } from '@welltaut/core';
+From the extracted SDK, install the local package in a new directory. The example uses Node 24.
+
+```sh
+mkdir invoice
+cd invoice
+npm init -y
+npm install ../npm/welltaut-core-0.0.1.tgz
+```
+
+## Calculate an invoice
+
+Save this as `invoice.mts`. The price is a decimal string. The quantity is a whole number.
+
+```ts
+import { CommandType, PrecisionMode, WtEngine } from '@welltaut/core';
 
 const engine = new WtEngine();
 try {
-  engine.compile({ price: { value: 12 }, qty: { value: 3 }, total: { rule: 'price * qty' } });
-  console.log(engine.exportState().values.total);
+  engine.compile({
+    price: { value: '12.49', precision: PrecisionMode.Decimal },
+    qty: { value: 2 },
+    total: { rule: 'price * qty' },
+  });
+  console.log(engine.explain('total').value);
+
+  const edit = { type: CommandType.SetValue, path: 'qty', payload: 3 } as const;
+  console.log(engine.dispatch(edit).changes.total);
 } finally {
   engine.destroy();
 }
 ```
 
-The standalone WebAssembly module is exported as @welltaut/core/welltaut.wasm. The snapshot format is V2. The versioned session ABI is independent of the snapshot format.
+Run `node invoice.mts`. The program prints `24.98` and `37.47`. The second result comes from the edit's change set. Unchanged fields are absent from `changes`. To run as JavaScript, remove `as const` and use the `.mjs` extension.
+
+## Preview a change
+
+Inside the `try` block, insert this just before `engine.dispatch` to see the proposed total. Read the value during the callback. The preview view expires on return.
+
+```ts
+const proposed = engine.withPreview([edit], (view) => view.explain('total').value);
+console.log(proposed); // '37.47'
+console.log(engine.explain('total').value); // '24.98'
+```
+
+## Choose a runtime
+
+The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. ESM and CommonJS load synchronously. The first engine compiles the embedded module. In a browser, allow WebAssembly compilation in the page's content security policy.
+
+The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
+
+## Store a document
+
+`engine.exportState()` captures the current values, row identities and document metadata. Compile matching declarations on a new engine before calling `importState(snapshot)`. Register functions and plugins again in the host. Always release the engine with `destroy()`.

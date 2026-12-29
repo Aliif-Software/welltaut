@@ -71,7 +71,14 @@ async function verify(name, directory) {
     modules += text.split('AGFzbQEAAAA').length - 1;
   }
   assert.equal(modules, 1, name + ' must ship exactly one embedded WebAssembly module');
-  console.log(name, 'app uses the built Blood runtime.');
+  await run(process.execPath, [
+    join(root, 'scripts/generate-demo-seo.mjs'),
+    '--out',
+    directory,
+    '--app',
+    name.toLowerCase(),
+  ]);
+  console.log(name, 'app uses the built Blood runtime and static guides.');
 }
 
 const results = await Promise.allSettled([

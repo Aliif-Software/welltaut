@@ -1,12 +1,8 @@
 # WellTaut
 
-> **Blood 0.0.1** on this branch builds a native library and a WebAssembly engine.
-> The [Blood guide](./docs/BLOOD.md) covers local packages, the SDK and verification.
-> The documentation below describes the shared 0.3.1 API.
-
 WellTaut is a deterministic calculation and rules engine for forms and APIs.
 Define calculations, validation and visibility once and run them in a browser,
-a Node.js service or an edge worker.
+a service or an edge worker.
 
 [![CI](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25613563.svg)](https://doi.org/10.5281/zenodo.25613563)
@@ -15,6 +11,21 @@ WellTaut tracks which rules depend on each input. Edit a line item and the
 engine recalculates its subtotal and the invoice total. You can preview a
 different quantity without changing the saved order. Core has no runtime
 dependencies and parses expressions without `eval` or the `Function` constructor.
+
+## Try the cross-language SDK
+
+The `blood` branch builds the **0.0.1 SDK preview** for WebAssembly and native hosts. The SDK uses local packages and implements the 0.3.1 behavior described below. Use the [build guide](./docs/BLOOD.md#build-and-verify-the-sdk) to create an archive.
+
+Start with the same invoice in [TypeScript](./bindings/typescript/README.md), [Python](./bindings/python/README.md), [.NET](./bindings/dotnet/README.md) or [C](./bindings/c/README.md). Each program calculates two units at 12.49, then changes the quantity to three.
+
+To read the [documentation site](./apps/docs/README.md) locally, run the following from the repository root with Node 24.15+ or 26 and pnpm 11.0.9.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run docs:dev
+```
+
+Open [the first calculation](http://127.0.0.1:4300/docs) or [the 0.3.1 npm guide](http://127.0.0.1:4300/docs/0.3.1). The site and playground work without the Blood toolchain.
 
 [API reference](./API.md) | [0.3 migration guide](./docs/MIGRATION-0.3.md) | [Benchmarks](./docs/BENCHMARKS.md) | [Comparison with alternatives](./docs/COMPARISON.md)
 
@@ -299,6 +310,7 @@ both module formats. Node 22 is in maintenance until
 ## Workspace Scripts
 
 ```bash
+pnpm run docs:dev          # Preview the documentation and playground on :4300
 pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4201
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
@@ -314,6 +326,7 @@ pnpm run build             # Build all packages and apps
 apps/shared/invoice-schema.ts      Shared invoice schema executed across edge, Angular, and React
 apps/shared/invoice-validation.ts  Shared deriveValidationBannerError() helper used by Angular and React demos
 apps/edge/rules-api                Cloudflare Workers + Hono stateless rules API reference app
+apps/docs                          Static documentation and published example checks
 apps/angular/invoice-demo          Angular 22 invoice demo application
 apps/react/invoice-demo            React 19 invoice demo application
 packages/core                      Zero-dependency deterministic computation and rules runtime

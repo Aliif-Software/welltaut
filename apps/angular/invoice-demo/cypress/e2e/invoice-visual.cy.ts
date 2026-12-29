@@ -1,4 +1,4 @@
-import { GITHUB_URL } from '../../../../shared/docs-model';
+import { GITHUB_URL } from '../../../../shared/site-meta';
 
 /**
  * Invoice Demo: Visual Regression Tests
@@ -40,8 +40,12 @@ describe('Invoice Demo: Visual', () => {
       cy.viewport(1440, 900);
       cy.get('[data-cy="view-docs"]').click();
       cy.location('pathname').should('eq', '/docs');
-      cy.contains('h1', 'Overview').should('be.visible');
-      cy.contains('On this page').should('be.visible');
+      cy.contains('h1', 'Your first calculation').should('be.visible');
+      cy.contains('aside', 'On this page').should('be.visible');
+      cy.get('button[aria-label="Increase quantity"]').click();
+      cy.get('.invoice output').should('have.text', '37.47');
+      cy.contains('[role="tab"]', 'Python').click();
+      cy.get('[role="tabpanel"]').filter(':visible').should('contain', 'engine.set_value');
 
       cy.get('[data-cy="docs-nav-core"]').click();
       cy.location('pathname').should('eq', '/docs/core');

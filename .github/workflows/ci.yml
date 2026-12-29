@@ -38,6 +38,11 @@ jobs:
       - run: pnpm run build
       - run: pnpm run verify:pack
       - run: pnpm run docs:check
+      - name: Exercise the static guides and playground in Chromium
+        if: matrix.node-version == '24'
+        run: |
+          pnpm --filter @welltaut/docs exec playwright install --with-deps --only-shell chromium
+          pnpm run docs:test:browser
       - run: pnpm run verify:release
       - name: Pack for the Node 22 consumer
         if: matrix.consumer-node
@@ -52,6 +57,47 @@ jobs:
         env:
           npm_config_engine_strict: 'true'
         run: node scripts/verify-pack.mjs --consumer "$RUNNER_TEMP"/consumer/*.tgz
+
+  sdk-guides:
+    name: Run the examples from the extracted SDK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      BLOOD_TOOLCHAIN: local
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.0.9
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+      - name: Install the compiler, native dependencies and Python host
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang lld libjson-c-dev
+          python scripts/setup-blood-ci.py
+          python -m pip install uv==0.13.6 -r examples/blood/requirements.txt
+          echo "WT_WASMTIME_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run sdk:blood
+      - run: pnpm run docs:test:sdk
 
   react-18-compat:
     runs-on: ubuntu-latest
@@ -184,7 +230,7 @@ jobs:
         uses: cypress-io/github-action@v7
         with:
           working-directory: apps/angular/invoice-demo
-          start: pnpm exec ng serve --host 127.0.0.1 --port 4200
+          start: pnpm run start --host 127.0.0.1 --port 4200
           wait-on: 'http://127.0.0.1:4200'
           wait-on-timeout: 180
           browser: chrome

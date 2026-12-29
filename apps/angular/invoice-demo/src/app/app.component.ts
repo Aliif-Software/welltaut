@@ -4,9 +4,9 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import { version as coreVersion } from '@welltaut/core/package.json';
 import { filter } from 'rxjs';
 
-import { GITHUB_URL } from '../../../../shared/docs-model';
 import {
   FOOTER_SECTIONS,
+  GITHUB_URL,
   TAUTQUOTE_URL,
   applyDocumentMeta,
   resolveRouteMeta,
@@ -71,8 +71,7 @@ const HOME_DESCRIPTION =
               </a>
               <a
                 data-cy="view-docs"
-                routerLink="/docs"
-                routerLinkActive="border-brand text-foreground"
+                href="/docs"
                 class="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted transition-colors hover:text-foreground"
               >
                 Docs

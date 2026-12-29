@@ -23,7 +23,10 @@ await mkdir(sdk, { recursive: true });
 for (const name of ['welltaut.wasm', 'welltaut.native', 'welltaut.h']) await copy(out, name);
 for (const name of tarballs) await copy(out, 'packages/' + name, 'npm/' + name);
 await copy(root, 'LICENSE');
-await copy(root, 'bindings/SDK.md', 'README.md');
+// The guide moves from bindings/ to the root of the archive.
+const guide = await readFile(join(root, 'bindings/SDK.md'), 'utf8');
+await writeFile(join(sdk, 'README.md'), guide.replaceAll('](../', ']('));
+await copy(root, 'bindings/typescript/README.md');
 await copy(root, 'docs/BLOOD-ABI.md');
 await copy(root, 'examples/blood/commands');
 await copy(root, 'examples/blood/invoice.json');

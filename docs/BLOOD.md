@@ -2,6 +2,12 @@
 
 This branch implements the WellTaut 0.3.0 calculation and rules engine in Blood, including the 0.3.1 fixes. It uses the same source for a native shared library and a standalone WebAssembly module. The SDK includes five local npm packages, a Python wheel, a .NET package, a C extension layer and runnable examples. The workspace retains the 0.3.1 packages for comparison.
 
+## Read the guides
+
+For a first calculation, choose [TypeScript](../bindings/typescript/README.md), [Python](../bindings/python/README.md), [.NET](../bindings/dotnet/README.md) or [C](../bindings/c/README.md). Each program uses a package from the extracted SDK. They print `24.98` and `37.47` for two different quantities of the same item.
+
+With workspace dependencies installed, run `pnpm run docs:dev` and open the documentation at `http://127.0.0.1:4300/docs`. The language selector follows you through previews, validation, sorting, saved state and extension examples. The version menu also opens the 0.3.1 npm guide.
+
 ## Run an invoice
 
 Use Python 3.11 or newer, Node 24.15 or newer in the 24.x line, pnpm 11.0.9, Blood 0.0.25, a native C toolchain, Clang with a wasm32 target and `wasm-ld`. The workspace also supports Node 26. The lockfile pins Binaryen for the final WASM optimization pass. Set `WASM_CC` and `BLOOD_WASM_LD` to absolute paths if the default tools lack WebAssembly support.
@@ -80,6 +86,10 @@ pnpm run check:blood
 ```
 
 This command checks the sources, runs the native and WASM conformance suites, packs the SDK, verifies the Python wheel, compares C, .NET and JavaScript replies, runs the adapter and application tests and installs the five archives in an isolated consumer. To build just the SDK and check its extracted contents, use `pnpm run sdk:blood`. The packer uses Python 3’s standard library to normalize archive metadata. The .NET library records the source commit and omits checkout-specific paths. Both commands write `build/blood/welltaut-sdk-0.0.1-<platform>-<arch>.tar.gz` and a directory with [instructions and checksums](../bindings/SDK.md). Neither command publishes packages.
+
+### Test the documented programs
+
+After building the SDK, run `pnpm run docs:test:sdk` with `WT_WASMTIME_PYTHON` set to the interpreter with Wasmtime. It extracts the archive into a temporary directory, installs the packages and runs the same invoice and task programs that readers can download. The [documentation guide](../apps/docs/README.md) covers page links, search, browser tests and the playground.
 
 ### Build for additional native runtimes
 

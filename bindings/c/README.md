@@ -1,6 +1,43 @@
-# WellTaut C extensions
+# WellTaut for C
 
 Use `welltaut_extensions.h` to add functions, validators, plugins and listeners to a native engine. The C11 header uses opaque `wt_json *` values and requires only standard headers. The implementation links json-c and the versioned `welltaut.h` interface. Include `<json-c/json.h>` if you want direct access to the backend's constructors and accessors. Programs using the raw ABI can continue to link only `welltaut.native`.
+
+## Calculate an invoice
+
+Save this program as `invoice.c` in the extracted SDK. It reads the computed total from each reply. The decimal string belongs to the reply, so print it before releasing the reply.
+
+```c
+#include "welltaut_extensions.h"
+#include <stdio.h>
+
+static bool print_total(wt_json *reply) {
+    wt_json *values, *total;
+    const char *text = NULL;
+    if (reply && wt_json_member(reply, "values", &values) &&
+        wt_json_member(values, "total", &total))
+        text = wt_json_get_string(total, NULL);
+    bool ok = text && puts(text) >= 0;
+    wt_json_release(reply);
+    return ok;
+}
+
+int main(void) {
+    const char *fields =
+        "{\"price\":{\"value\":\"12.49\",\"precision\":\"DECIMAL\"},"
+        "\"qty\":{\"value\":2},\"total\":{\"rule\":\"price * qty\"}}";
+    wt_engine *engine = wt_engine_create();
+    if (!engine) return 1;
+    wt_json *schema = NULL;
+    wt_json *qty = wt_json_new_number(3);
+    bool ok = qty && wt_json_parse(fields, &schema) &&
+              print_total(wt_engine_compile(engine, schema, NULL)) &&
+              print_total(wt_engine_set(engine, "qty", qty));
+    wt_json_release(qty);
+    wt_json_release(schema);
+    wt_engine_destroy(engine);
+    return ok ? 0 : 1;
+}
+```
 
 ## Build the example
 
@@ -9,20 +46,22 @@ Run from the extracted SDK with the json-c development files installed. On macOS
 ```sh
 JSON_C_PREFIX="$(brew --prefix json-c)"
 cc -std=c11 -I. -Ibindings/c -I"$JSON_C_PREFIX/include" \
-  examples/blood/extensions.c bindings/c/*.c -L"$JSON_C_PREFIX/lib" -ljson-c \
-  ./welltaut.native -Wl,-rpath,@loader_path -o extensions
-./extensions examples/blood/extensions.json
+  invoice.c bindings/c/*.c -L"$JSON_C_PREFIX/lib" -ljson-c \
+  ./welltaut.native -Wl,-rpath,@loader_path -o invoice
+./invoice
 ```
 
 On Linux, use a matching Linux build of the native library and the system include and library paths.
 
 ```sh
-cc -std=c11 -I. -Ibindings/c examples/blood/extensions.c bindings/c/*.c \
-  -ljson-c ./welltaut.native -Wl,-rpath,'$ORIGIN' -o extensions
-./extensions examples/blood/extensions.json
+cc -std=c11 -I. -Ibindings/c invoice.c bindings/c/*.c \
+  -ljson-c ./welltaut.native -Wl,-rpath,'$ORIGIN' -o invoice
+./invoice
 ```
 
-The example starts at 4, previews 23, commits 19 and rejects a derived write to a computed field. It also checks a visible candidate and suppresses remote work while the field is hidden.
+The program prints `24.98` and `37.47`. Use `wt_engine_error_code(engine)` after a rejected operation and before the next engine call.
+
+For the pricing plugin, replace `invoice.c` with `examples/blood/extensions.c` and `-o invoice` with `-o extensions`. Run `./extensions examples/blood/extensions.json`. This example starts at 4, previews 23, commits 19 and rejects a derived write to a computed field. It also checks a visible candidate and suppresses remote work while the field is hidden.
 
 ## Add a function
 

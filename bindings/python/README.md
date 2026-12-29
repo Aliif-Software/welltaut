@@ -1,12 +1,36 @@
 # WellTaut for Python
 
-Use Python 3.11 or newer. The `welltaut` wheel includes the portable engine and accepts `wasmtime>=49,<52`. The direct example pins 51.0.0 for repeatable tests. Run these commands from the extracted SDK.
+Open a `WtEngine` in a `with` block to edit one document. The `welltaut` wheel includes the WebAssembly engine. Python 3.11 or newer and `wasmtime>=49,<52` are supported.
+
+## Install from the SDK
+
+Run these commands from the extracted SDK. On Windows use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install python/welltaut-0.0.1-py3-none-any.whl
-.venv/bin/python examples/blood/extensions.py
 ```
+
+## Calculate an invoice
+
+Save the program as `invoice.py` in the SDK directory. The price is a string so the decimal reaches the engine unchanged.
+
+```python
+from welltaut import WtEngine
+
+with WtEngine() as engine:
+    engine.compile({
+        "price": {"value": "12.49", "precision": "DECIMAL"},
+        "qty": {"value": 2},
+        "total": {"rule": "price * qty"},
+    })
+    print(engine.view.get_value("total"))
+
+    engine.set_value("qty", 3)
+    print(engine.view.get_value("total"))
+```
+
+Run `.venv/bin/python invoice.py`. The program prints `24.98` and `37.47`. The two totals are decimal strings. Use `decimal.Decimal` if you need to do more arithmetic in Python.
 
 ## Write an extension
 
@@ -42,6 +66,8 @@ with WtEngine() as engine:
     assert not engine.validate("qty").valid
     assert engine.undo().changes["total"] == 4
 ```
+
+From the SDK directory, run `.venv/bin/python examples/blood/extensions.py` for the full pricing example, including asynchronous checks.
 
 ## Compose registrations
 

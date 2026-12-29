@@ -8,6 +8,17 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 - `execute()` and `batch()` evaluate pending calculations on read or at commit. A queued `dispatch()` copies the command and returns an empty `ChangeSet`. Validation runs at execution time. Failures go to `onQueuedDispatchError` or the logger.
 - `withPreview(commands, project)` reads staged values and collection rows before rollback. The view expires when the synchronous callback ends.
 
+## Cross-language SDK preview
+
+The `blood` branch builds SDK 0.0.1 as local packages. Its behavior includes the 0.3.1 fixes. The SDK, ABI v1 and V2 snapshot format have independent version numbers.
+
+- [Build the SDK](docs/BLOOD.md) or start with an extracted archive.
+- Start with an invoice in [TypeScript](bindings/typescript/README.md), [Python](bindings/python/README.md), [.NET](bindings/dotnet/README.md) or [C](bindings/c/README.md).
+- [API by task](apps/docs/content/api.md) maps host-specific method names.
+- [Edits and previews](apps/docs/content/transactions.md), [validation](apps/docs/content/validation.md), [collections](apps/docs/content/collections.md), [saved state](apps/docs/content/state.md) and [extensions](apps/docs/content/extensions.md) include complete examples in every host.
+- [JSON protocol](docs/BLOOD-ABI.md) describes native and WebAssembly requests, sessions, callbacks and buffer ownership.
+- [Troubleshooting](apps/docs/content/troubleshooting.md) covers missing values, decimal output, validation and loading problems.
+
 ## Start here
 
 - [README](README.md): packages, quick start, determinism contract, precision boundary, compatibility matrix, demos, and repository layout.

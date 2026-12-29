@@ -15,13 +15,16 @@ const types = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.json': 'application/json',
+  '.woff2': 'font/woff2',
+  '.md': 'text/markdown',
 };
 async function run(app, folder, project) {
   const base = join(root, 'build/blood/demos', folder);
   const assets = new Set(await readdir(base, { recursive: true }));
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname.slice(1);
-    const asset = assets.has(path) ? path : 'index.html';
+    const page = path.replace(/\/$/, '') + '/index.html';
+    const asset = assets.has(page) ? page : assets.has(path) ? path : 'index.html';
     try {
       const contents = await readFile(join(base, asset));
       res.setHeader('Content-Type', types[extname(asset)] ?? 'application/octet-stream');

@@ -1,25 +1,81 @@
 # WellTaut for .NET
 
-WellTaut 0.0.1 supports **.NET 10 (LTS)** and **.NET 11 (STS)**. Existing .NET 8 and 9 applications remain compatible. [Microsoft support for .NET 8 and 9](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) ended on November 10, 2026.
-
-## Supported .NET versions
-
-| Application | Assembly selected by NuGet | Verified with the installed package |
-| ----------- | -------------------------- | ----------------------------------- |
-| .NET 11     | `net9.0`                   | 11.0.1 on macOS arm64               |
-| .NET 10     | `net9.0`                   | 10.0.16 on macOS arm64              |
-| .NET 9      | `net9.0`                   | macOS arm64                         |
-| .NET 8      | `net8.0`                   | macOS and Linux on x64 and arm64    |
-
-The .NET 10 and 11 checks covered framework-dependent applications with JSON reflection disabled, extension callbacks and concurrent use. These applications run on their own .NET runtime and do not require the .NET 9 runtime. NativeAOT was tested separately on .NET 8 for macOS arm64.
+Use `new WtEngine()` to keep a document open across edits. For a single request, use `WtEngine.Calculate(request)`. Both load the packaged library on first use. An explicit `WtRuntime` lets you choose a native build, manage its lifetime or issue raw commands.
 
 ## Install from the SDK
 
-The release workflow targets Linux with glibc, macOS and Windows on x64 and arm64. A local SDK can contain a subset. Check that `manifest.json` lists your operating system and architecture. The package includes the matching native libraries, managed assemblies and XML documentation. Install it from the extracted SDK's `nuget` directory. `new WtEngine()` loads the packaged library automatically.
+Use a .NET 10 or 11 console application. Existing .NET 8 and 9 applications can also use the package. Check `runtimes` in the extracted SDK's `manifest.json` for your process architecture. The release workflow targets Linux with glibc, macOS and Windows on x64 and arm64. A local build can contain a subset.
+
+From the root of the extracted SDK, create a project and install from the local feed.
 
 ```sh
-dotnet add package WellTaut --version 0.0.1 --source /path/to/sdk/nuget
+dotnet new console -o Invoice
+cd Invoice
+dotnet add package WellTaut --version 0.0.1 --source ../nuget
 ```
+
+## Calculate an invoice
+
+Replace `Program.cs` with this code. `Compile` accepts the field declarations directly. The rule runs once at compilation and again when the quantity changes.
+
+```cs
+using WellTaut;
+
+using var engine = new WtEngine();
+engine.Compile(new
+{
+    price = new { value = "12.49", precision = "DECIMAL" },
+    qty = new { value = 2 },
+    total = new { rule = "price * qty" }
+});
+Console.WriteLine(engine.View.GetValue("total").GetString());
+
+engine.SetValue("qty", 3);
+Console.WriteLine(engine.View.GetValue("total").GetString());
+```
+
+Run `dotnet run` in the project directory. The program prints `24.98` and `37.47`. Decimal fields return strings. The `using` declaration closes this document's session when the block ends.
+
+## Stateless calculations
+
+`WtEngine.Calculate` accepts a UTF-8 JSON request and returns a detached `JsonElement`. It uses the same lazily loaded default runtime as `new WtEngine()` and opens no document session. Supply either `inputs` and `rules` together or a `schema` object containing field declarations. Check `ok` for a rejected request and `errors` for individual field failures.
+
+```cs
+using WellTaut;
+
+var result = WtEngine.Calculate("""{"inputs":{"qty":2},"rules":{"total":"qty * 5"}}"""u8);
+if (!result.GetProperty("ok").GetBoolean())
+    throw new InvalidOperationException(result.GetRawText());
+if (result.GetProperty("errors").TryGetProperty("total", out var error))
+    throw new InvalidOperationException(error.ToString());
+Console.WriteLine(result.GetProperty("values").GetProperty("total").GetDouble()); // 10
+```
+
+The equivalent request using declarations is useful when fields have metadata such as a precision mode.
+
+```json
+{ "schema": { "qty": { "value": 2 }, "total": { "rule": "qty * 5" } } }
+```
+
+## When to use WtRuntime
+
+Use `WtRuntime` when your application controls library lifetime, needs a specific library path or sends raw commands. The default runtime normally lives for the life of the process. For deterministic release of your library reference, create an explicit runtime and use it for every operation. Pass a matching native file to `new WtRuntime(libraryPath)` to select a custom build.
+
+```cs
+using WellTaut;
+
+using var runtime = new WtRuntime();
+using var first = new WtEngine(runtime);
+using var second = new WtEngine(runtime);
+var result = runtime.Calculate("""{"inputs":{"qty":3},"rules":{"total":"qty * 5"}}"""u8);
+if (!result.GetProperty("ok").GetBoolean())
+    throw new InvalidOperationException(result.GetRawText());
+Console.WriteLine(result.GetProperty("values").GetProperty("total").GetDouble()); // 15
+```
+
+The runtime owner disposes it after the engines and sessions. Engines borrow the runtime. When a container supplies it, let the container manage its lifetime. Call `runtime.Calculate(request)` and `runtime.CreateSession()` to stay on that runtime. The static `WtEngine.Calculate(request)` always uses the default.
+
+Each engine keeps its own document, callbacks and history. The default .NET library is shared across engines. Python's `WtEngine()` owns a separate Wasmtime store and linear memory unless given an explicit `Runtime`.
 
 ## Register an extension
 
@@ -60,7 +116,7 @@ sealed class HandlingFee : IWtPlugin
 - Implement the hooks you need from `IWtPlugin`. `Init` runs once per instance. `OnCompile` runs after a successful compile. `DeriveCommands` receives an `IReadOnlyEngineView` of the staged edit. `GetCollectionRows` and `GetPresentationRows` expose stable row keys with their numeric indices in either order. `AfterTransaction` observes a published revision. `OnDestroy` runs in reverse registration order at disposal.
 - `Execute` and `Preview` accept a sequence of `EngineCommand` values. `Dispatch` takes one command. Use derived commands for writes during a plugin callback. The engine applies them depth first with limits of 10 levels and 256 additional commands per batch. A rejected stage leaves state and history unchanged. A preview always discards the stage.
 - `Subscribe` returns an `IDisposable`. The detached `ChangeSet` includes `Changes`, `Errors`, `Diagnostics` and collection and metadata changes. `Undo`, `Redo` and `ImportState` can publish changes too. `ExportState` saves a V2 snapshot. Install callbacks separately for each engine.
-- A `WellTautException` carries `Code` and `Path`. Pass an error callback to `CreateEngine` to receive named validator and notification failures. A listener exception leaves the committed edit intact.
+- A `WellTautException` carries `Code` and `Path`. Pass an error callback to `new WtEngine(onError: handler)` or `new WtEngine(runtime, handler)` to receive named validator and notification failures. A listener exception leaves the committed edit intact.
 
 ## Read and exchange data
 
@@ -70,33 +126,47 @@ sealed class HandlingFee : IWtPlugin
 - Use `Lint(schema)` to check declarations and `Migrate(snapshot, steps)` to apply rename and default operations. Both leave the live document unchanged. `ImportState(snapshot, options)` accepts `applyDefaults` and `allowSchemaVersionMismatch`.
 - `ImportStructuredData(data, "patch")` and `ImportStructuredData(data, "replace", applyDefaults: true)` apply nested changes and plugin derivations atomically. `ExportStructuredData(includeComputed: false)` projects inputs. Specify `leafPaths: true` to locate the fields.
 
+In the invoice program, preview the order before `SetValue`. The preview returns `"37.47"` while the current total stays `"24.98"`.
+
 ```cs
 var proposedTotal = engine.WithPreview([EngineCommand.SetValue("qty", 3)],
-    (view, changes) => view.GetValue("total").GetDouble());
+    (view, changes) => view.GetValue("total").GetString());
 ```
 
 ## NativeAOT and trimming
 
-The protocol uses generated JSON metadata. Applications with JSON reflection disabled can pass scalars, null and `JsonElement` values. Convert application types using `JsonSerializer.SerializeToElement(value, yourContext.YourType)`. Anonymous objects in the first example require a reflection-enabled runtime. To compile its schema without reflection, use a JSON document.
+The protocol uses generated JSON metadata. Applications with JSON reflection disabled can pass scalars, null and `JsonElement` values. Convert application types using `JsonSerializer.SerializeToElement(value, yourContext.YourType)`. The anonymous objects in the invoice example require reflection. To compile the same invoice without reflection, pass a JSON document.
 
 ```cs
+using WellTaut;
+
+using var engine = new WtEngine();
 using var schema = System.Text.Json.JsonDocument.Parse("""
-    {"qty":{"value":2},"line":{"rule":"TWICE(qty)"},"fee":{"value":0},"total":{"rule":"line + fee"}}
+    {
+      "price": {"value":"12.49","precision":"DECIMAL"},
+      "qty": {"value":2},
+      "total": {"rule":"price * qty"}
+    }
     """);
 engine.Compile(schema.RootElement);
+Console.WriteLine(engine.View.GetValue("total").GetString()); // 24.98
 ```
 
 ## Async validators
 
 ```cs
+using WellTaut;
+
+using var engine = new WtEngine();
+engine.Compile(new { code = new { value = "new" } });
 engine.RegisterAsyncValidator("code", (value, context, cancellation) =>
     Task.FromResult<IReadOnlyList<string>>(value.GetString() == "taken" ? ["In use"] : []));
-var result = await engine.ValidateAsync("code", "taken", cancellationToken);
+var result = await engine.ValidateAsync("code", "taken", CancellationToken.None);
 if (result.Accepted && !result.Valid)
     Console.WriteLine(result.Errors[0].Message);
 ```
 
-Use this fragment with a compiled `code` field. Multiple checks on one path run in registration order and receive a `CancellationToken`. Returning an empty list means success. Hidden fields skip the callbacks. A newer request, an invalidating edit, disposal or `UnregisterAsyncValidator(path)` can cause a late response to return `Accepted == false`. On cancellation the engine attempts to retire the ticket. Cleanup failures are available in the original exception's `Data` dictionary.
+Multiple checks on one path run in registration order and receive a `CancellationToken`. Returning an empty list means success. Hidden fields skip the callbacks. A newer request, an invalidating edit, disposal or `UnregisterAsyncValidator(path)` can cause a late response to return `Accepted == false`. On cancellation the engine attempts to retire the ticket. Cleanup failures are available in the original exception's `Data` dictionary.
 
 The SDK example in `examples/blood/ExtensionCheck.cs` exercises the full sequence. Its project targets `net9.0`, so running these commands from the extracted SDK requires the .NET 9 runtime.
 
@@ -104,39 +174,6 @@ The SDK example in `examples/blood/ExtensionCheck.cs` exercises the full sequenc
 dotnet build examples/blood/Invoice.csproj -p:NuGetAudit=false
 dotnet examples/blood/bin/Debug/net9.0/Invoice.dll ./welltaut.native --extensions examples/blood/extensions.json
 ```
-
-## Stateless calculations
-
-`WtEngine.Calculate` accepts a UTF-8 JSON request and returns a detached `JsonElement`. It uses the same lazily loaded default runtime as `new WtEngine()` and opens no document session. Include both `inputs` and `rules` in the request.
-
-```cs
-using WellTaut;
-
-var result = WtEngine.Calculate("""{"inputs":{"qty":2},"rules":{"total":"qty * 5"}}"""u8);
-if (!result.GetProperty("ok").GetBoolean())
-    throw new InvalidOperationException(result.GetRawText());
-Console.WriteLine(result.GetProperty("values").GetProperty("total")); // 10
-```
-
-## When to use WtRuntime
-
-Use `WtRuntime` when your application controls library lifetime, needs a specific library path or sends raw commands. The default runtime normally lives for the life of the process. For deterministic release of your library reference, create an explicit runtime and use it for every operation. Pass a matching native file to `new WtRuntime(libraryPath)` to select a custom build.
-
-```cs
-using WellTaut;
-
-using var runtime = new WtRuntime();
-using var first = new WtEngine(runtime);
-using var second = new WtEngine(runtime);
-var result = runtime.Calculate("""{"inputs":{"qty":3},"rules":{"total":"qty * 5"}}"""u8);
-if (!result.GetProperty("ok").GetBoolean())
-    throw new InvalidOperationException(result.GetRawText());
-Console.WriteLine(result.GetProperty("values").GetProperty("total")); // 15
-```
-
-The runtime owner disposes it after the engines and sessions. Engines borrow the runtime. When a container supplies it, let the container manage its lifetime. Call `runtime.Calculate(request)` and `runtime.CreateSession()` to stay on that runtime. The static `WtEngine.Calculate(request)` always uses the default.
-
-Each engine keeps its own document, callbacks and history. For callback error reporting, pass `onError` to `new WtEngine(onError: handler)` or `new WtEngine(runtime, handler)`. The default .NET library is shared across engines. Python's `WtEngine()` owns a separate Wasmtime store and linear memory unless given an explicit `Runtime`.
 
 ## Direct session requests
 
@@ -153,9 +190,24 @@ var compiled = session.Execute("""
 if (!compiled.GetProperty("ok").GetBoolean())
     throw new InvalidOperationException(compiled.GetRawText());
 var result = session.Execute("""{"batch":[{"path":"qty","value":4}]}"""u8);
+if (!result.GetProperty("ok").GetBoolean())
+    throw new InvalidOperationException(result.GetRawText());
 Console.WriteLine(result.GetProperty("values").GetProperty("total")); // 20.0
 ```
 
-Check `ok` before accessing a protocol result. Successful calculations can still contain field errors. Keep one logical owner per engine. Each session serializes its own submit and take calls. Stateless calculations and different sessions can run concurrently. A failed response closes its session and invalidates `View.IsCompiled`.
+Check `ok` before accessing a protocol result. Successful calculations can still contain field errors. Keep one logical owner per engine. Each session serializes its own submit and take calls. Stateless calculations and different sessions can run concurrently. A transport failure closes the affected session. On a high-level engine this also clears `View.IsCompiled`. An ordinary rejected command returns `ok: false` and leaves the session available.
 
 Disposing an explicit runtime stops new calls, waits for active native calls, closes its remaining sessions and releases its library reference. Other runtimes can keep the same library loaded. Concurrent or repeated disposal is safe.
+
+## Supported .NET versions
+
+WellTaut 0.0.1 supports **.NET 10 (LTS)** and **.NET 11 (STS)**. Existing .NET 8 and 9 applications remain compatible. [Microsoft support for .NET 8 and 9](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) ended on November 10, 2026.
+
+| Application | Assembly selected by NuGet | Verified with the installed package |
+| ----------- | -------------------------- | ----------------------------------- |
+| .NET 11     | `net9.0`                   | 11.0.1 on macOS arm64               |
+| .NET 10     | `net9.0`                   | 10.0.16 on macOS arm64              |
+| .NET 9      | `net9.0`                   | macOS arm64                         |
+| .NET 8      | `net8.0`                   | macOS and Linux on x64 and arm64    |
+
+The .NET 10 and 11 checks covered framework-dependent applications with JSON reflection disabled, extension callbacks and concurrent use. These applications run on their own .NET runtime and do not require the .NET 9 runtime. NativeAOT was tested separately on .NET 8 for macOS arm64.

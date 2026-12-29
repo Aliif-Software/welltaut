@@ -1,18 +1,29 @@
 # WellTaut SDK
 
-The SDK contains a portable WebAssembly module and native shared libraries for the runtime identifiers in [manifest.json](manifest.json). The root `welltaut.native` matches `rid`. Additional libraries, when included, are in `native/<rid>/welltaut.native`. Select the library for your process before running a native example. The archive filename identifies the packaging host. The complete list is in `runtimes`. The SDK includes five npm archives, a Python wheel, a .NET package and a C extension library distributed as source. All four hosts support synchronous functions, named validators, asynchronous checks, plugin hooks, derived commands and subscriptions. The [ABI guide](docs/BLOOD-ABI.md) covers direct JSON calls.
+Start in the extracted SDK directory. Run `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS` to check the files.
 
-Use this directory as the working directory. Verify the extracted files with `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`.
+## Calculate an invoice
+
+Choose a language. Each guide starts with a complete program. At a unit price of 12.49, two units cost 24.98. Change the quantity to three and the engine recalculates the total as 37.47.
+
+| Guide                                                         | Package in this SDK                      | Runtime                    |
+| ------------------------------------------------------------- | ---------------------------------------- | -------------------------- |
+| [TypeScript and JavaScript](../bindings/typescript/README.md) | `npm/welltaut-core-0.0.1.tgz`            | Embedded WebAssembly       |
+| [Python](../bindings/python/README.md)                        | `python/welltaut-0.0.1-py3-none-any.whl` | Python 3.11+ with Wasmtime |
+| [.NET](../bindings/dotnet/README.md)                          | `nuget/WellTaut.0.0.1.nupkg`             | Packaged native library    |
+| [C](../bindings/c/README.md)                                  | `bindings/c` and `welltaut.native`       | C11 with json-c            |
+
+Check `runtimes` in `manifest.json` for your process architecture. The root `welltaut.native` matches `rid`. Other native libraries, when included, live in `native/<rid>/welltaut.native`. The archive name identifies the packaging host. The standalone `welltaut.wasm` works across platforms. See the [ABI guide](../docs/BLOOD-ABI.md) for direct JSON calls.
 
 ## Try an extension
 
-The Python, .NET and C examples use the same [pricing schema](examples/blood/extensions.json). Each installs `TWICE` and a validator named `underLimit`. A plugin calculates the fee from the staged line total and adds a discount and tax. A subscriber sees one committed total of 19. The preview returns 23 without updating the document. A later rejected edit leaves the total at 19.
+The Python, .NET and C examples use the same [pricing schema](../examples/blood/extensions.json). Each installs `TWICE` and a validator named `underLimit`. A plugin calculates the fee from the staged line total and adds a discount and tax. A subscriber sees one committed total of 19. The preview returns 23 without updating the document. A later rejected edit leaves the total at 19.
 
-| Host                 | Start here                                 | Example                                            |
-| -------------------- | ------------------------------------------ | -------------------------------------------------- |
-| Python with Wasmtime | [Python guide](bindings/python/README.md)  | [Pricing plugin](examples/blood/extensions.py)     |
-| .NET 8, 9, 10 and 11 | [Managed guide](bindings/dotnet/README.md) | [Pricing plugin](examples/blood/ExtensionCheck.cs) |
-| C11 with json-c      | [C guide](bindings/c/README.md)            | [Pricing plugin](examples/blood/extensions.c)      |
+| Host                 | Start here                                    | Example                                               |
+| -------------------- | --------------------------------------------- | ----------------------------------------------------- |
+| Python with Wasmtime | [Python guide](../bindings/python/README.md)  | [Pricing plugin](../examples/blood/extensions.py)     |
+| .NET 8, 9, 10 and 11 | [Managed guide](../bindings/dotnet/README.md) | [Pricing plugin](../examples/blood/ExtensionCheck.cs) |
+| C11 with json-c      | [C guide](../bindings/c/README.md)            | [Pricing plugin](../examples/blood/extensions.c)      |
 
 Install callback code on each engine. V2 snapshots contain document state. Keep subscriptions, validators and functions in the host process. Use a separate engine per document and release it when the owner finishes.
 
@@ -25,7 +36,7 @@ node examples/blood/invoice.mjs welltaut.wasm examples/blood/invoice.json
 node examples/blood/session.mjs welltaut.wasm examples/blood/commands/*.json
 ```
 
-The low-level ESM client in `bindings/typescript/calculate.mjs` also accepts a precompiled module in browsers. Use `createRuntime(module).createSession()`, then call `execute(command)` and finally `dispose()`. See the [ABI and command reference](docs/BLOOD-ABI.md).
+The low-level ESM client in `bindings/typescript/calculate.mjs` also accepts a precompiled module in browsers. Use `createRuntime(module).createSession()`, then call `execute(command)` and finally `dispose()`. See the [ABI and command reference](../docs/BLOOD-ABI.md).
 
 ## Python and Wasmtime
 
@@ -43,7 +54,7 @@ To reuse a compiled module, use `with Runtime(Path("welltaut.wasm")) as runtime`
 
 ## .NET
 
-For .NET 10 (LTS) and .NET 11 (STS), install `WellTaut` from the `nuget` folder into your application. NuGet selects the `net9.0` assembly automatically. Your application runs on its own runtime. `new WtEngine()` opens a document. `WtEngine.Calculate(request)` runs a stateless calculation. Both share the packaged library. Use [an explicit runtime](bindings/dotnet/README.md#when-to-use-wtruntime) for custom library paths, raw sessions or control over unloading. See the [supported versions and tested platforms](bindings/dotnet/README.md#supported-net-versions) for details, including .NET 8 and 9 compatibility.
+For .NET 10 (LTS) and .NET 11 (STS), install `WellTaut` from the `nuget` folder into your application. NuGet selects the `net9.0` assembly automatically. Your application runs on its own runtime. `new WtEngine()` opens a document. `WtEngine.Calculate(request)` runs a stateless calculation. Both share the packaged library. Use [an explicit runtime](../bindings/dotnet/README.md#when-to-use-wtruntime) for custom library paths, raw sessions or control over unloading. See the [supported versions and tested platforms](../bindings/dotnet/README.md#supported-net-versions) for details, including .NET 8 and 9 compatibility.
 
 The bundled example targets `net9.0` and requires the .NET 9 runtime. It references the binding source and loads the native library at the specified path.
 
@@ -55,7 +66,7 @@ dotnet examples/blood/bin/Debug/net9.0/Invoice.dll ./welltaut.native --session e
 
 ## C
 
-The [C extension API](bindings/c/welltaut_extensions.h) exposes opaque JSON handles. Building its implementation requires json-c. For direct protocol calls the raw header only needs the native library. On macOS, compile the following example and keep the executable next to the library. On Linux replace `@loader_path` with the single-quoted literal `'$ORIGIN'`.
+The [C extension API](../bindings/c/welltaut_extensions.h) exposes opaque JSON handles. Building its implementation requires json-c. For direct protocol calls the raw header only needs the native library. On macOS, compile the following example and keep the executable next to the library. On Linux replace `@loader_path` with the single-quoted literal `'$ORIGIN'`.
 
 ```sh
 cc -std=c11 -I. examples/blood/session.c ./welltaut.native -Wl,-rpath,@loader_path -o session

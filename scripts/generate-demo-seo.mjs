@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 import { build } from 'esbuild';
 
+import { buildDocs } from '../apps/docs/build.mjs';
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const HOME_META = {
@@ -157,7 +159,12 @@ async function main() {
     fs.writeFileSync(path.join(targetDir, 'index.html'), renderRouteHtml(templateHtml, route), 'utf8');
   }
 
-  fs.writeFileSync(path.join(resolvedOut, 'sitemap.xml'), renderSitemapXml(routes, lastmod), 'utf8');
+  const guides = (await buildDocs(resolvedOut)).map((route) => ({
+    canonicalUrl: SITE_URL + route,
+    priority: route === '/docs' ? '0.9' : '0.7',
+    changefreq: 'monthly',
+  }));
+  fs.writeFileSync(path.join(resolvedOut, 'sitemap.xml'), renderSitemapXml([...routes, ...guides], lastmod), 'utf8');
   fs.writeFileSync(path.join(resolvedOut, 'robots.txt'), renderRobotsTxt(SITE_URL), 'utf8');
 
   for (const fileName of ['llms.txt', 'llms-full.txt']) {

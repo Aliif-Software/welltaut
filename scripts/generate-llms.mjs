@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { pages } from '../apps/docs/src/catalog.mjs';
 import { renderChangelog } from './changelog.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -9,12 +10,15 @@ const output = path.join(root, 'llms-full.txt');
 
 const allowedSources = [
   'README.md',
+  // The overview and installation pages reuse the binding programs and setup blocks.
+  ...pages()
+    .filter(({ path, slug }) => path !== 'API.md' && !['overview', 'getting-started'].includes(slug))
+    .map(({ path }) => path),
   'DESIGN.md',
   'API.md',
   'packages/json-schema/README.md',
   'docs/BENCHMARKS.md',
   'docs/COMPARISON.md',
-  'docs/LIMITATIONS.md',
   'docs/MIGRATION-0.3.md',
   'ROADMAP.md',
   'CHANGELOG.md',

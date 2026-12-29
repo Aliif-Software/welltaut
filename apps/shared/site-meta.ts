@@ -1,6 +1,6 @@
-import { docsPages } from './docs-content';
-import { GITHUB_URL, npm, repo } from './docs-model';
-
+export const GITHUB_URL = 'https://github.com/Aliif-Software/welltaut';
+const npm = (pkg: string) => `https://www.npmjs.com/package/@welltaut/${pkg}`;
+const repo = (path: string) => `${GITHUB_URL}/blob/main/${path}`;
 export const SITE_URL = 'https://welltaut.aliif.dev';
 export const TAUTQUOTE_URL = 'https://tautquote.aliif.dev';
 export const OG_IMAGE_URL = `${SITE_URL}/og-image.png`;
@@ -35,7 +35,7 @@ export const FOOTER_SECTIONS: readonly FooterSection[] = [
     links: [
       { label: 'Invoice Demo', href: '/' },
       { label: 'Playground', href: '/playground' },
-      { label: 'Docs', href: '/docs' },
+      { label: 'Docs', href: '/docs', external: true },
       { label: 'TautQuote CPQ', href: TAUTQUOTE_URL, external: true },
     ],
   },
@@ -52,9 +52,9 @@ export const FOOTER_SECTIONS: readonly FooterSection[] = [
     heading: 'Resources',
     links: [
       { label: 'GitHub', href: GITHUB_URL, external: true },
-      { label: 'API Reference', href: '/docs/api' },
+      { label: 'API Reference', href: '/docs/api', external: true },
       { label: 'Changelog', href: repo('CHANGELOG.md'), external: true },
-      { label: 'Limitations', href: repo('docs/LIMITATIONS.md'), external: true },
+      { label: 'Limitations', href: '/docs/limits', external: true },
       { label: 'Security', href: repo('SECURITY.md'), external: true },
       { label: 'llms.txt', href: '/llms.txt', external: true },
     ],
@@ -62,7 +62,7 @@ export const FOOTER_SECTIONS: readonly FooterSection[] = [
 ];
 
 export function buildAllRouteMeta(homeTitle: string, homeDescription: string): readonly RouteMeta[] {
-  const baseRoutes: RouteMeta[] = [
+  return [
     {
       path: '/',
       title: homeTitle,
@@ -81,29 +81,7 @@ export function buildAllRouteMeta(homeTitle: string, homeDescription: string): r
       priority: '0.9',
       changefreq: 'weekly',
     },
-    {
-      path: '/docs',
-      title: 'WellTaut Docs: Overview',
-      description:
-        'Documentation for WellTaut: exact-decimal expressions, transactional validation, Angular and React adapters, and API reference.',
-      canonicalUrl: `${SITE_URL}/docs`,
-      ogType: 'article',
-      priority: '0.9',
-      changefreq: 'weekly',
-    },
   ];
-
-  const docRoutes: RouteMeta[] = docsPages.map((page) => ({
-    path: `/docs/${page.slug}`,
-    title: `${page.title}: WellTaut Docs`,
-    description: page.summary,
-    canonicalUrl: `${SITE_URL}/docs/${page.slug}`,
-    ogType: 'article',
-    priority: page.slug === 'overview' || page.slug === 'getting-started' ? '0.8' : '0.7',
-    changefreq: 'monthly',
-  }));
-
-  return [...baseRoutes, ...docRoutes];
 }
 
 export function resolveRouteMeta(pathname: string, homeTitle: string, homeDescription: string): RouteMeta {
@@ -112,9 +90,6 @@ export function resolveRouteMeta(pathname: string, homeTitle: string, homeDescri
   const exact = routes.find((route) => route.path === clean);
   if (exact) {
     return exact;
-  }
-  if (clean.startsWith('/docs/')) {
-    return routes.find((route) => route.path === '/docs') ?? (routes[0] as RouteMeta);
   }
   return routes[0] as RouteMeta;
 }
@@ -151,10 +126,6 @@ export function applyDocumentMeta(meta: RouteMeta): void {
     document.head.appendChild(canonical);
   }
   canonical.setAttribute('href', meta.canonicalUrl);
-}
-
-export function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 }
 
 export function syncThemeColorMeta(): void {
