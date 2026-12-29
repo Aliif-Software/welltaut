@@ -40,13 +40,17 @@ priv fn staged_ok(live: LiveSession) -> str {
     "{\"ok\":true${live_status(live)}}"
 }
 
+priv fn stage_started(live: LiveSession) -> str {
+    "{\"ok\":true,\"maxDerivedCommands\":${MAX_DERIVED_COMMANDS}${live_status(live)}}"
+}
+
 priv fn open_stage(mut live: LiveSession, trace: bool) -> str fails { SessionIssue } {
     let size = live.stages.len()
     if size > 0 && live.stages[size - 1].sealed { fail bad_request("stage") }
     if size == 0 && !trace {
         let state = empty_session(Set.new(), .None)
         live.stages.push(Stage { state: move state, buffering: true })
-        return staged_ok(live)
+        return stage_started(live)
     }
     if size > 0 {
         materialize_stage(mut live, size - 1)
@@ -60,7 +64,7 @@ priv fn open_stage(mut live: LiveSession, trace: bool) -> str fails { SessionIss
     }
     let imported = size > 0 && live.stages[size - 1].imported
     live.stages.push(Stage { state: move candidate, imported })
-    staged_ok(live)
+    stage_started(live)
 }
 
 priv fn clear_evidence(mut s: Session) {
@@ -108,7 +112,7 @@ priv fn replace_stage(mut s: Session, move candidate: Session) {
 
 priv fn prepare_read(mut s: Session, kind: str, query: std.json.Value) fails { SessionIssue } {
     if kind == "schema" || kind == "patternStats" || kind == "precision" || kind == "dependencies" || kind == "rows" || kind == "row" || kind == "validationFunctions" || kind == "validationPaths" { return }
-    if kind == "explain" || kind == "lookup" {
+    if kind == "cell" || kind == "explain" || kind == "lookup" {
         let .Some(path) = query.as_str() else { fail bad_request(kind) }
         flush_path(mut s, path)?
     } else if (kind == "read" || kind == "visibility") && !(query is std.json.Value.Null) {
@@ -162,6 +166,7 @@ priv fn stage_query(live: LiveSession, kind: str, query: std.json.Value) -> str 
         "patternStats" => pattern_stats(live, query)?,
         "fieldExpression" => evaluate_field_request(live, query)?,
         "schema" => render_schema(live, query)?,
+        "cell" => render_cell(live, query)?,
         "lookup" => render_lookup(live, query)?,
         "explain" => render_explanation(live, query)?,
         "visibility" => render_visibility(live, query)?,

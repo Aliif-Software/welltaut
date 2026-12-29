@@ -1,31 +1,30 @@
 #include "internal.h"
-#include <ctype.h>
 
 bool wt_engine_register_validator(wt_engine *engine, const char *name, wt_validator validate, void *user) {
     if (!wt_enter(engine)) return false;
-    if (name) while (isspace((unsigned char)*name)) ++name;
-    if (!name || !*name || !validate) {
+    if (!name) return wt_reject(engine, "WT_INVALID_VALIDATOR_NAME");
+    if (!validate) return wt_reject(engine, "WT_INVALID_CALLBACK");
+    json_object *reply = wt_send(engine, wt_pair("validatorName", json_object_new_string(name)));
+    if (!reply) {
         wt_leave(engine, false);
-        return wt_fail(engine, "WT_INVALID_VALIDATOR_NAME");
+        return false;
     }
-    size_t length = strlen(name);
-    while (length && isspace((unsigned char)name[length - 1])) --length;
-    json_object *trimmed = json_object_new_string_len(name, (int)length);
-    wt_callback *entry = wt_bind(&engine->validators, json_object_get_string(trimmed), user);
-    json_object_put(trimmed);
-    if (entry) entry->call.validator = validate;
-    wt_leave(engine, entry != NULL);
-    return entry != NULL;
+    const char *key = json_object_get_string(wt_get(reply, "name"));
+    json_object *definition = json_object_new_object();
+    wt_callback *entry = key ? wt_bind(engine->validators, key, definition, user) : NULL;
+    json_object_put(definition);
+    json_object_put(reply);
+    if (!entry) return wt_reject(engine, "WT_ALLOCATION_FAILED");
+    entry->call.validator = validate;
+    wt_leave(engine, true);
+    return true;
 }
 
 /* Blood selects visible fields, deduplicates names and supplies candidate values.
  * The context is ephemeral. It never becomes part of a snapshot. */
 json_object *wt_validation_context(wt_engine *engine, json_object *selection) {
-    if (!engine->validators) return json_object_new_object();
-    json_object *names = json_object_new_array();
-    for (wt_callback *item = engine->validators; item; item = item->next)
-        json_object_array_add(names, json_object_new_string(item->name));
-    json_object_object_add(selection, "names", names);
+    if (!json_object_object_length(engine->validators)) return json_object_new_object();
+    json_object_object_add(selection, "names", wt_names(engine->validators));
     json_object *reply = wt_send(engine, wt_pair("validationInputs", json_object_get(selection)));
     json_object_object_del(selection, "names");
     if (!reply) return NULL;
@@ -40,7 +39,9 @@ json_object *wt_validation_context(wt_engine *engine, json_object *selection) {
         for (size_t j = 0; j < json_object_array_length(rules); ++j) {
             const char *name = json_object_get_string(json_object_array_get_idx(rules, j));
             wt_callback *entry = wt_find(engine->validators, name);
-            wt_verdict result = entry->call.validator(entry->user, &engine->view, path, wt_get(field, "value"));
+            wt_verdict result = entry ? entry->call.validator(entry->user, &engine->view, path, wt_get(field, "value"))
+                                      : WT_VALIDATOR_ERROR;
+            if (result == WT_VALIDATOR_ERROR) wt_report(engine, "WT_VALIDATOR_ERROR", path);
             json_object_object_add(values, name,
                 result == WT_VALIDATOR_ERROR ? NULL : json_object_new_boolean(result == WT_VALID));
         }
@@ -52,6 +53,11 @@ json_object *wt_validation_context(wt_engine *engine, json_object *selection) {
 static json_object *validate(wt_engine *engine, json_object *selection, bool status) {
     if (!wt_enter(engine)) {
         json_object_put(selection);
+        return NULL;
+    }
+    if (!status && !wt_get(selection, "path")) {
+        json_object_put(selection);
+        wt_reject(engine, "WT_INVALID_PATH");
         return NULL;
     }
     json_object *data = wt_validation_context(engine, selection);

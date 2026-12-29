@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
-from copy import deepcopy
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, TypeVar, cast
 
 from .contracts import (
     Arity,
     AsyncValidator,
+    Cell,
     ChangeSet,
     CollectionRow,
     Command,
@@ -27,10 +28,14 @@ from .contracts import (
     ValidatorContext,
     Value,
     WellTautError,
+    _snapshot,
     set_value,
 )
 from .registry import Functions, Validators
 from .runtime import Runtime
+from .stage import Stage
+
+_T = TypeVar("_T")
 
 
 class _Missing:
@@ -53,11 +58,18 @@ class _View:
     def explain(self, path: str) -> Record:
         return cast(Record, self._read({"explain": path})["explanation"])
 
+    def get_cell(self, path: str) -> Cell:
+        field = self._read({"cell": path})["cell"]
+        return Cell(
+            field["exists"], field["visible"], "value" in field, field.get("value"), field.get("error")
+        )
+
     def get_value(self, path: str) -> Value:
-        return self.explain(path).get("value") if self.is_compiled else None
+        return self.get_cell(path).value if self.is_compiled else None
 
     def is_field_visible(self, path: str) -> bool:
-        return bool(self.explain(path)["visible"])
+        field = self._read({"lookup": path})["field"]
+        return field is None or bool(field["visible"])
 
     def _rows(self, path: str, order: str) -> tuple[CollectionRow, ...]:
         rows = self._read({"rows": path})["rows"][order]
@@ -79,14 +91,16 @@ class WtEngine:
         *,
         on_error: Callable[[Exception], None] | None = None,
     ):
-        host = runtime if isinstance(runtime, Runtime) else Runtime(runtime)
-        self._session = host.session()
-        self._execute: Callable[[bytes], Record] | None = self._session.__enter__()
+        with ExitStack() as resources:
+            host = runtime if isinstance(runtime, Runtime) else resources.enter_context(Runtime(runtime))
+            self._session = resources.enter_context(host.session())
+            self._resources = resources.pop_all()
+        self._closed = False
         self._busy = False
-        self._staged = False
+        self._staged: Stage | None = None
         self._revision = 0
         self._on_error = on_error
-        self._view = _View(lambda: self._execute is not None and self._revision > 0, self._read)
+        self._view = _View(lambda: not self._session.closed and self._revision > 0, self._read)
         self._functions = Functions(self._send)
         self._validators = Validators(self._request, self._view, self._report)
         self._async: dict[str, tuple[AsyncValidator, ...]] = {}
@@ -101,7 +115,7 @@ class WtEngine:
         self.close()
 
     def _ensure_open(self) -> None:
-        if self._execute is None:
+        if self._closed or self._session.closed:
             raise RuntimeError("The engine is closed")
 
     @contextmanager
@@ -116,10 +130,9 @@ class WtEngine:
             self._busy = False
 
     def _send(self, command: Record) -> Record:
-        if self._execute is None:
-            raise RuntimeError("The engine is closed")
+        self._ensure_open()
         data = json.dumps(command, allow_nan=False, separators=(",", ":")).encode()
-        reply = self._execute(data)
+        reply = self._session(data)
         if not reply["ok"]:
             raise WellTautError(reply["code"], reply.get("path", ""), reply.get("message", ""))
         return reply
@@ -128,7 +141,7 @@ class WtEngine:
         return self._functions.execute(command)
 
     def _read(self, query: Record) -> Record:
-        return self._request({"stage": {"read": query}} if self._staged else query)
+        return self._staged.read(query) if self._staged else self._functions.execute(query, evaluate=False)
 
     def _report(self, error: Exception) -> None:
         if self._on_error is not None:
@@ -197,7 +210,8 @@ class WtEngine:
             reply = self._request({"compile": {"schema": schema, "options": options or {}}})
             self._revision = reply["revision"]
             for plugin in self._plugins:
-                self._notify(plugin.on_compile, deepcopy(schema), self._view)
+                if type(plugin).on_compile is not Plugin.on_compile:
+                    self._notify(plugin.on_compile, _snapshot(schema), self._view)
             return reply
 
     def _publish(self, reply: Record) -> ChangeSet:
@@ -205,40 +219,35 @@ class WtEngine:
         if change.revision != self._revision:
             self._revision = change.revision
             for plugin in self._plugins:
-                self._notify(plugin.after_transaction, deepcopy(change), self._view)
+                if type(plugin).after_transaction is not Plugin.after_transaction:
+                    self._notify(plugin.after_transaction, change._for_listener(), self._view)
             for listener in list(self._listeners.values()):
-                self._notify(listener, deepcopy(change))
+                self._notify(listener, change._for_listener())
         return change
 
-    def _derive(self, command: Command) -> None:
-        self._request({"stage": {"apply": command}})
-        action: Command | None = command
-        while action is not None:
-            commands: list[Command] = []
-            for plugin in self._plugins:
-                for item in plugin.derive_commands(deepcopy(action), self._view):
-                    if len(commands) == 256:
-                        raise WellTautError("WT_MAX_DERIVED_COMMANDS_EXCEEDED")
-                    commands.append(deepcopy(item))
-            action = self._request({"stage": {"derive": commands}})["action"]
+    @contextmanager
+    def _stage(self) -> Iterator[Stage]:
+        with Stage(self._request, self._plugins, self._view) as stage:
+            self._staged = stage
+            try:
+                yield stage
+            finally:
+                self._staged = None
 
     def _apply(self, commands: Iterable[Command], preview: bool) -> ChangeSet:
         with self._operation():
-            batch = [deepcopy(action) for action in commands]
+            # Without plugins, freeze a concrete batch only on a function round.
+            # Capture iterators as they yield, since a producer can reuse a dict.
+            if not self._plugins and isinstance(commands, (list, tuple)):
+                batch: Sequence[Command] = commands
+            else:
+                batch = [_snapshot(action) for action in commands]
             if not self._plugins:
                 reply = self._request({"preview" if preview else "batch": batch})
             else:
-                self._send({"stage": {"begin": None}})
-                self._staged = True
-                try:
-                    for command in batch:
-                        self._derive(command)
-                    reply = self._request({"stage": {"seal" if preview else "finish": None}})
-                    self._staged = preview
-                finally:
-                    if self._staged:
-                        self._staged = False
-                        self._send({"stage": {"discard": None}})
+                with self._stage() as stage:
+                    stage.apply(batch)
+                    reply = stage.seal() if preview else stage.finish()
             return ChangeSet.from_reply(reply) if preview else self._publish(reply)
 
     def execute(self, commands: Iterable[Command]) -> ChangeSet:
@@ -253,6 +262,26 @@ class WtEngine:
     def preview(self, commands: Iterable[Command]) -> ChangeSet:
         return self._apply(commands, True)
 
+    def with_preview(
+        self, commands: Iterable[Command], project: Callable[[ReadonlyEngineView, ChangeSet], _T]
+    ) -> _T:
+        """Read a tentative document synchronously, then discard it even on failure."""
+        if not callable(project) or inspect.iscoroutinefunction(project):
+            raise TypeError("A preview callback must be synchronous")
+        with self._operation():
+            batch = [_snapshot(command) for command in commands]
+            with self._stage() as stage:
+                stage.apply(batch)
+                change = ChangeSet.from_reply(stage.seal())
+                self._staged = None
+                view = _View(lambda: stage.active, stage.read)
+                result = project(view, change)
+                if inspect.isawaitable(result):
+                    if inspect.iscoroutine(result):
+                        result.close()
+                    raise TypeError("A preview callback must be synchronous")
+                return result
+
     def undo(self) -> ChangeSet:
         with self._operation():
             return self._publish(self._request({"undo": None}))
@@ -265,9 +294,37 @@ class WtEngine:
         with self._operation():
             return cast(Record, self._request({"export": None})["state"])
 
-    def import_state(self, state: Record) -> ChangeSet:
+    def import_state(self, state: Record, *, options: Record | None = None) -> ChangeSet:
         with self._operation():
-            return self._publish(self._request({"import": {"state": state}}))
+            request = {"state": state, "options": options or {}}
+            return self._publish(self._request({"import": request}))
+
+    def lint(self, schema: Record, *, options: Record | None = None) -> Record:
+        with self._operation():
+            request = {"schema": schema, "options": options or {}, "custom": self._functions.names}
+            return cast(Record, self._send({"lint": request})["lint"])
+
+    def migrate(self, state: Record, steps: Sequence[Record]) -> Record:
+        with self._operation():
+            return cast(Record, self._send({"migrate": {"state": state, "steps": steps}})["state"])
+
+    def export_structured_data(self, *, include_computed: bool = True, leaf_paths: bool = False) -> Record:
+        with self._operation():
+            options = {"includeComputed": include_computed, "leafPaths": leaf_paths}
+            return cast(Record, self._send({"structuredExport": options})["data"])
+
+    def import_structured_data(
+        self, data: Record, *, mode: Literal["patch", "replace"], apply_defaults: bool = False
+    ) -> ChangeSet:
+        with self._operation():
+            request = {"data": data, "mode": mode, "applyDefaults": apply_defaults}
+            if self._plugins:
+                with self._stage() as stage:
+                    stage.import_structured(request)
+                    reply = stage.finish()
+            else:
+                reply = self._request({"structuredImport": request})
+            return self._publish(reply)
 
     def validate(self, path: str, value: Value | _Missing = _MISSING) -> ValidationResult:
         with self._operation():
@@ -290,7 +347,7 @@ class WtEngine:
         handlers = self._async.get(path)
         if not handlers:
             return self.validate(path, value)
-        candidate = deepcopy(value)
+        candidate = _snapshot(value)
         selection = {"path": path, "value": candidate}
         with self._operation():
             ticket = self._send({"asyncValidation": {"type": "begin", **selection}})["ticket"]
@@ -301,7 +358,7 @@ class WtEngine:
         try:
             for handler in handlers:
                 try:
-                    messages = await handler(deepcopy(candidate), ValidatorContext(path, self._view))
+                    messages = await handler(_snapshot(candidate), ValidatorContext(path, self._view))
                     if (
                         not isinstance(messages, Sequence)
                         or isinstance(messages, str)
@@ -311,11 +368,11 @@ class WtEngine:
                     errors.extend(messages)
                 except Exception as error:
                     errors.append(f"Async validation error: {error}")
-                if self._execute is None:
+                if self._session.closed:
                     return ignored
                 with self._operation():
-                    pending = self._send({"asyncValidation": {"type": "inspect"}})["pending"]
-                    if pending.get(path) != ticket:
+                    query = {"type": "pending", "path": path, "ticket": ticket}
+                    if not self._send({"asyncValidation": query})["pending"]:
                         return ignored
             with self._operation():
                 request = {
@@ -327,24 +384,30 @@ class WtEngine:
                 }
                 reply = self._request({"asyncValidation": request})
                 return ValidationResult.from_reply(reply["result"]) if reply["accepted"] else ignored
-        except BaseException:
-            if self._execute is not None:
-                self._send({"asyncValidation": {"type": "cancel", "path": path, "ticket": ticket}})
+        except BaseException as error:
+            if not self._session.closed:
+                try:
+                    with self._operation():
+                        self._send({"asyncValidation": {"type": "cancel", "path": path, "ticket": ticket}})
+                except Exception as cleanup:
+                    error.add_note(f"Could not cancel validation: {cleanup}")
             raise
 
     def close(self) -> None:
-        if self._execute is None:
+        if self._closed:
             return
-        with self._operation():
-            try:
-                for plugin in reversed(self._plugins):
-                    self._notify(plugin.on_destroy)
-            finally:
-                self._plugins.clear()
-                self._listeners.clear()
-                self._async.clear()
-                self._functions.clear()
-                self._validators.clear()
-                self._on_error = None
-                self._execute = None
-                self._session.__exit__(None, None, None)
+        if self._busy:
+            raise WellTautError("REENTRANT_TRANSACTION")
+        self._busy = True
+        try:
+            for plugin in reversed(self._plugins):
+                self._notify(plugin.on_destroy)
+        finally:
+            self._closed = True
+            self._plugins.clear()
+            self._listeners.clear()
+            self._async.clear()
+            self._functions.clear()
+            self._validators.clear()
+            self._on_error = None
+            self._resources.close()

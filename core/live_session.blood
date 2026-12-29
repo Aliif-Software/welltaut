@@ -127,6 +127,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
     if op == "pattern" { return pattern_request(live, values.get(0))? }
     if op == "parse" { return parse_request(live, values.get(0))? }
     if op == "evaluate" { return evaluate_request_json(live, values.get(0))? }
+    if op == "validatorName" { return validator_name(live, values.get(0))? }
     if op == "checkFunction" { return check_function(live, values.get(0))? }
     if op == "compile" { return replace_session(mut live, values.get(0))? }
     if op == "preflight" || op == "discover" {
@@ -172,6 +173,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         "patternStats" => pattern_stats(live, values.get(0))?,
         "fieldExpression" => evaluate_field_request(live, values.get(0))?,
         "schema" => render_schema(live, values.get(0))?,
+        "cell" => render_cell(live, values.get(0))?,
         "lookup" => render_lookup(live, values.get(0))?,
         "explain" => render_explanation(live, values.get(0))?,
         "read" => select_fields(live, values.get(0))?,

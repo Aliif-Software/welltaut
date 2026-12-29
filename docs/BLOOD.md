@@ -4,7 +4,7 @@ This branch implements the WellTaut 0.3.0 calculation and rules engine in Blood,
 
 ## Run an invoice
 
-Use Node 24.15 or newer in the 24.x line, pnpm 11.0.9, Blood 0.0.25, a native C toolchain, Clang with a wasm32 target and `wasm-ld`. The workspace also supports Node 26. The lockfile pins Binaryen for the final WASM optimization pass. Set `WASM_CC` and `BLOOD_WASM_LD` to absolute paths if the default tools lack WebAssembly support.
+Use Python 3.11 or newer, Node 24.15 or newer in the 24.x line, pnpm 11.0.9, Blood 0.0.25, a native C toolchain, Clang with a wasm32 target and `wasm-ld`. The workspace also supports Node 26. The lockfile pins Binaryen for the final WASM optimization pass. Set `WASM_CC` and `BLOOD_WASM_LD` to absolute paths if the default tools lack WebAssembly support.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -28,7 +28,7 @@ node examples/blood/session.mjs build/blood/welltaut.wasm examples/blood/command
 | Python 3.11+                    | `sdk/python/welltaut_blood-0.0.1-py3-none-any.whl` | Install the [typed package](../bindings/python/README.md) with Wasmtime or run the [direct example](../examples/blood/wasmtime_host.py). |
 | Other WebAssembly hosts         | `welltaut.wasm`                                    | Implement the [versioned ABI](BLOOD-ABI.md) or use the SDK's standalone JavaScript transport.                                            |
 | C or native FFI                 | `welltaut.h` and `welltaut.native`                 | Link the native library for the host. Add the [C extension layer](../bindings/c/README.md) and json-c to install callbacks.              |
-| .NET 9                          | `sdk/nuget/WellTaut.Blood.0.0.1.nupkg`             | Reference the [managed package](../bindings/dotnet/README.md) and supply the path to the matching native library.                        |
+| .NET 8 and 9                    | `sdk/nuget/WellTaut.Blood.0.0.1.nupkg`             | Reference the [managed package](../bindings/dotnet/README.md) and use `new Calculator()` to load the packaged library.                   |
 
 ### Extend the engine
 
@@ -73,13 +73,39 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 ## Build and verify the SDK
 
-The full check also requires Python 3.11 or newer, uv 0.13.6 with its built-in wheel backend, json-c development files, Node C headers and a .NET 9 SDK and runtime. Set `JSON_C_PREFIX` to the directory containing `include` and `lib` if json-c is outside the compiler search paths or standard Homebrew locations. Set `NODE_INCLUDE_DIR` if the Node headers live outside the installation prefix. The native test adapter supports macOS and Linux. The native SDK is specific to the machine it was built for.
+The full check also requires uv 0.13.6 with its built-in wheel backend, json-c development files, Node C headers and a .NET 9 SDK and runtime with the .NET 8 targeting pack. The first restore may also need the .NET trimming analyzers. Set `JSON_C_PREFIX` to the directory containing `include` and `lib` if json-c is outside the compiler search paths or standard Homebrew locations. Set `NODE_INCLUDE_DIR` if the Node headers live outside the installation prefix. The native test adapter supports macOS and Linux. The SDK includes the host native library by default. See below to include more platforms.
 
 ```sh
 pnpm run check:blood
 ```
 
 This command checks the sources, runs the native and WASM conformance suites, packs the SDK, verifies the Python wheel, compares C, .NET and JavaScript replies, runs the adapter and application tests and installs the five archives in an isolated consumer. To build just the SDK and check its extracted contents, use `pnpm run sdk:blood`. The packer uses Python 3’s standard library to normalize archive metadata. The .NET library records the source commit and omits checkout-specific paths. Both commands write `build/blood/welltaut-blood-0.0.1-<platform>-<arch>.tar.gz` and a directory with [instructions and checksums](../bindings/SDK.md). Neither command publishes packages.
+
+### Build for additional native runtimes
+
+The native driver runs Blood checks and tests, builds with `BLOOD_CPU=generic`, and writes the binary, generated header and `native.json`. Use the same source tree and compiler for each runtime. For example, run the first command on Linux x64 and copy its output directory into `build/blood/extra` on the packaging machine. On an arm64 Mac with an x64-capable SDK, the second command can build an additional macOS slice.
+
+```sh
+python3 scripts/blood-native.py build/blood/extra/linux-x64
+python3 scripts/blood-native.py build/blood/extra/osx-x64 --target macos-x64
+WT_NATIVE_ASSETS="$PWD/build/blood/extra" pnpm run check:blood
+```
+
+Each immediate subdirectory must have the matching runtime identifier. Omit the host, which the packaging step builds locally. Collection checks the source fingerprint, native hash, executable architecture and header. The packer verifies that both managed frameworks have XML docs and that each packaged native asset matches its SDK counterpart. Test the resulting package on each target. The host test alone covers only the machine that runs it. When targeting multiple Linux distributions, build against the oldest supported glibc and test the same binary on each system.
+
+### Test a packaged NativeAOT application
+
+The SDK check builds a .NET 9 consumer with JSON reflection disabled and loads the native asset through NuGet. For a full NativeAOT test, install the native toolchain and publish the same consumer for a runtime in the manifest. The following example targets macOS arm64 with .NET 8. Use a fresh cache and output directory so an earlier local build with the same version and normalized timestamps cannot be selected. The source mapping restricts WellTaut to the local SDK and allows Microsoft runtime packs from NuGet.
+
+```sh
+work="$(mktemp -d)"
+dotnet publish conformance/NativeConsumer.csproj -c Release -r osx-arm64 \
+  -p:PublishAot=true -p:RestoreConfigFile="$PWD/conformance/NativeConsumer.nuget.config" \
+  -p:RestorePackagesPath="$work/cache" --artifacts-path "$work/out" -o "$work/client"
+"$work/client/NativeConsumer"
+```
+
+### Other checks
 
 | Additional check                                            | Command                            |
 | ----------------------------------------------------------- | ---------------------------------- |

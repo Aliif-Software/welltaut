@@ -157,6 +157,86 @@ using (var rows = calculator.CreateEngine())
     Check(rows.View.GetCollectionRows("rows").SequenceEqual(numeric), "redo lost row identity");
 }
 
+// Independent sessions and a stateless calculation must all be able to
+// enter the native runtime together. A global lock fails this rendezvous.
+using (var transport = new Calculator(args[1]))
+using (var left = transport.CreateSession())
+using (var right = transport.CreateSession())
+{
+    static Task<JsonElement> Worker(Func<JsonElement> call) =>
+        Task.Factory.StartNew(call, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    var replies = await Task.WhenAll(
+        Worker(() => left.Execute("""{"meet":null}"""u8)),
+        Worker(() => right.Execute("""{"meet":null}"""u8)),
+        Worker(() => transport.Calculate("""{"meet":null}"""u8)));
+    Check(replies.All(reply => reply.GetProperty("ok").GetBoolean()), "native calls were serialized globally");
+    using var failed = transport.CreateEngine();
+    failed.Compile(new { });
+    Check(failed.View.IsCompiled, "test transport did not compile");
+    try
+    {
+        failed.View.GetValue("loseReply");
+        throw new InvalidOperationException("lost reply accepted");
+    }
+    catch (InvalidDataException) { }
+    Check(!failed.View.IsCompiled && !left.IsClosed, "transport failure lifetime");
+
+    using var checking = transport.CreateEngine();
+    checking.RegisterAsyncValidator("qty", async (_, _, token) =>
+    {
+        await Task.Delay(Timeout.Infinite, token);
+        return [];
+    });
+    using var cancel = new CancellationTokenSource();
+    var abandoned = checking.ValidateAsync("qty", 2, cancel.Token);
+    cancel.Cancel();
+    try
+    {
+        await abandoned;
+        throw new InvalidOperationException("failed cancellation was ignored");
+    }
+    catch (OperationCanceledException error)
+    {
+        Check(error.Data["WellTaut.CancelValidation"] is WellTautException { Code: "WT_CANCEL_FAILED" },
+            "cancellation cleanup error was lost");
+    }
+    transport.Dispose();
+    Check(left.IsClosed && right.IsClosed, "owner disposal left sessions open");
+}
+
+// Exercise the real Blood library concurrently, including creation and disposal.
+Parallel.For(0, 64, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
+{
+    using var live = calculator.CreateEngine();
+    live.Compile(new { n = new { value = i }, total = new { rule = "n * 2" } });
+    for (var edit = 1; edit <= 16; ++edit)
+    {
+        var result = live.SetValue("n", i + edit);
+        Check(result.Changes.GetProperty("total").GetDouble() == 2 * (i + edit), "interleaved documents");
+    }
+});
+
+using (var concurrent = new Calculator(args[0]))
+{
+    var live = concurrent.CreateEngine();
+    live.Compile(new { value = new { value = 1 } });
+    var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var reads = Task.Run(() =>
+    {
+        for (var i = 0; i < 1000; ++i)
+        {
+            try { live.View.GetValue("value"); }
+            catch (ObjectDisposedException) { return; }
+            running.TrySetResult();
+        }
+    });
+    await running.Task;
+    concurrent.Dispose();
+    await reads;
+    Check(!live.View.IsCompiled, "engine retained disposed owner");
+    live.Dispose();
+}
+
 sealed class NewestFirst : IWtPlugin
 {
     public IEnumerable<EngineCommand> DeriveCommands(EngineCommand command, IReadOnlyEngineView view)

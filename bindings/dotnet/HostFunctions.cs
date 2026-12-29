@@ -2,57 +2,66 @@ using System.Text.Json;
 
 namespace WellTaut.Blood;
 
-/// <summary>A synchronous eager callback. Errors become field diagnostics. Exceptions abort the command.</summary>
+/// <summary>A synchronous eager callback. Field diagnostics are returned. Exceptions abort the command.</summary>
 public sealed record HostFunction(int Minimum, int? Maximum, Func<JsonElement, FunctionAnswer> Evaluate)
 {
+    /// <summary>Require exactly the given number of evaluated arguments.</summary>
     public static HostFunction Exact(int count, Func<JsonElement, FunctionAnswer> evaluate) =>
         new(count, count, evaluate);
 
-    internal object Arity => Maximum is null
-        ? new { kind = "variadic", min = Minimum }
-        : new { kind = "range", min = Minimum, max = Maximum.Value };
+    internal Message Arity => Maximum is null
+        ? new() { ["kind"] = "variadic", ["min"] = Minimum }
+        : new() { ["kind"] = "range", ["min"] = Minimum, ["max"] = Maximum.Value };
 }
 
+/// <summary>Result returned to an expression by a registered host function.</summary>
 public sealed class FunctionAnswer
 {
-    private FunctionAnswer(object result) => Result = result;
+    private FunctionAnswer(Message result) => Result = result;
 
-    internal object Result { get; }
+    internal Message Result { get; }
 
-    public static FunctionAnswer Value<T>(T value) => new(new { value = JsonSerializer.SerializeToElement(value, Calculator.ProtocolJson) });
+    /// <summary>Return an input value, including JSON null.</summary>
+    public static FunctionAnswer Value<T>(T value) => new(new("value", Protocol.Element(value)));
 
-    public static FunctionAnswer Failure(string code, string message) => new(new { error = new { code, message } });
+    /// <summary>Fail this calculation with a code and readable message.</summary>
+    public static FunctionAnswer Failure(string code, string message) =>
+        new(new("error", new Message { ["code"] = code, ["message"] = message }));
 }
 
 public sealed partial class Session
 {
-    /// <summary>Supply functions for this command. Reject a retry if another writer published between calls.</summary>
+    /// <summary>Run an entire command and its host function rounds atomically on this session.</summary>
     public JsonElement Execute(ReadOnlySpan<byte> request, IReadOnlyDictionary<string, HostFunction> callbacks)
     {
         ArgumentNullException.ThrowIfNull(callbacks);
         if (callbacks.Count == 0) return Execute(request);
-        var command = JsonSerializer.Deserialize<JsonElement>(request, Calculator.ProtocolJson);
-        var registry = new Dictionary<string, HostFunction>(callbacks, StringComparer.Ordinal);
-        var functions = registry.ToDictionary(entry => entry.Key, entry => entry.Value.Arity);
-        var answers = new Dictionary<string, List<object>>(StringComparer.Ordinal);
-        var data = new Dictionary<string, object>
-        {
-            ["command"] = command, ["functions"] = functions, ["answers"] = answers
-        };
+        return ExecuteWithFunctions(Protocol.Read(request), new Dictionary<string, HostFunction>(callbacks, StringComparer.Ordinal));
+    }
 
-        while (true)
+    internal JsonElement ExecuteWithFunctions(object command, Dictionary<string, HostFunction> registry)
+    {
+        lock (gate)
         {
-            var result = Execute(JsonSerializer.SerializeToUtf8Bytes(new { withFunctions = data }, Calculator.ProtocolJson));
-            if (!result.TryGetProperty("calls", out var calls)) return result;
-            if (calls.GetArrayLength() == 0) throw new InvalidDataException("Empty extension request.");
-            data["revision"] = result.GetProperty("revision").GetUInt64();
-            foreach (var call in calls.EnumerateArray())
+            var functions = new Message();
+            foreach (var (name, function) in registry) functions.Add(name, function.Arity);
+            var answers = new Dictionary<string, List<Message>>(StringComparer.Ordinal);
+            var data = new Message { ["command"] = command, ["functions"] = functions, ["answers"] = answers };
+            var envelope = new Message("withFunctions", data);
+            while (true)
             {
-                var name = call.GetProperty("name").GetString()!;
-                var scope = call.GetProperty("scope").GetString()!;
-                if (!answers.TryGetValue(scope, out var values)) answers[scope] = values = [];
-                var answer = registry[name].Evaluate(call.GetProperty("args"));
-                values.Add(answer.Result);
+                var result = Execute(Protocol.Encode(envelope));
+                if (!result.TryGetProperty("calls", out var calls)) return result;
+                if (calls.GetArrayLength() == 0) throw new InvalidDataException("Empty extension request.");
+                data["revision"] = result.GetProperty("revision").GetUInt64();
+                foreach (var call in calls.EnumerateArray())
+                {
+                    var name = call.GetProperty("name").GetString()!;
+                    var scope = call.GetProperty("scope").GetString()!;
+                    if (!answers.TryGetValue(scope, out var values)) answers[scope] = values = [];
+                    var answer = registry[name].Evaluate(call.GetProperty("args"));
+                    values.Add(answer.Result);
+                }
             }
         }
     }

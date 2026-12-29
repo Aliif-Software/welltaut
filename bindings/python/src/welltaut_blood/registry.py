@@ -2,7 +2,6 @@
 
 import inspect
 from collections.abc import Callable
-from copy import deepcopy
 
 from .contracts import (
     Arity,
@@ -13,6 +12,7 @@ from .contracts import (
     Validator,
     ValidatorContext,
     WellTautError,
+    _snapshot,
 )
 
 
@@ -23,10 +23,23 @@ class Functions:
         self._definitions: dict[str, Record] = {}
         self._calling = False
 
+    @property
+    def names(self) -> list[str]:
+        return list(self._handlers)
+
     def register(self, name: str, arity: int | Arity, function: Function) -> None:
         if not callable(function) or inspect.iscoroutinefunction(function):
             raise TypeError("A calculation function must be synchronous")
-        definition = {"kind": "exact", "count": arity} if isinstance(arity, int) else arity.definition()
+        if type(arity) is int:
+            definition: Record = {"kind": "exact", "count": arity}
+        elif (
+            isinstance(arity, Arity)
+            and type(arity.minimum) is int
+            and (arity.maximum is None or type(arity.maximum) is int)
+        ):
+            definition = arity.definition()
+        else:
+            raise TypeError("Arity must use integer counts")
         self._send({"checkFunction": {"name": name, "arity": definition}})
         if name in self._handlers:
             raise WellTautError("WT_DUPLICATE_FUNCTION", name)
@@ -37,10 +50,10 @@ class Functions:
         self._handlers.clear()
         self._definitions.clear()
 
-    def execute(self, command: Record) -> Record:
+    def execute(self, command: Record, *, evaluate: bool = True) -> Record:
         if self._calling:
             raise WellTautError("REENTRANT_TRANSACTION")
-        if not self._handlers:
+        if not evaluate or not self._handlers:
             return self._send(command)
         answers: dict[str, list[Record]] = {}
         body: Record = {"command": command, "functions": self._definitions, "answers": answers}
@@ -50,6 +63,10 @@ class Functions:
                 return result
             if not result["calls"]:
                 raise RuntimeError("Empty function request")
+            # Freeze the original input before a callback can mutate a shared
+            # schema or snapshot. Replies without callbacks need no copy.
+            if not answers:
+                body["command"] = _snapshot(command)
             body["revision"] = result["revision"]
             for call in result["calls"]:
                 self._calling = True
@@ -60,7 +77,7 @@ class Functions:
                 if isinstance(answer, FunctionError):
                     entry: Record = {"error": {"code": answer.code, "message": answer.message}}
                 else:
-                    entry = {"value": answer}
+                    entry = {"value": _snapshot(answer)}
                 answers.setdefault(call["scope"], []).append(entry)
 
 
@@ -77,9 +94,7 @@ class Validators:
         self._handlers: dict[str, Validator] = {}
 
     def register(self, name: str, validate: Validator) -> None:
-        name = name.strip()
-        if not name:
-            raise WellTautError("WT_INVALID_VALIDATOR_NAME")
+        name = self._request({"validatorName": name})["name"]
         if not callable(validate) or inspect.iscoroutinefunction(validate):
             raise TypeError("A named validator must be synchronous")
         self._handlers[name] = validate
@@ -99,7 +114,7 @@ class Validators:
             outcomes[context.path] = results
             for name in item["rules"]:
                 try:
-                    passed = self._handlers[name](deepcopy(item.get("value")), context)
+                    passed = self._handlers[name](_snapshot(item.get("value")), context)
                     if not isinstance(passed, bool):
                         raise TypeError("A validator must return a boolean")
                     results[name] = passed

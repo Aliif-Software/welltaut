@@ -86,12 +86,20 @@ run('packages/core/node_modules/.bin/tsc', [
   'bindings/typescript/calculate.mts',
 ]);
 
+const native = join(managed, 'native');
+run('python3', ['scripts/blood-native.py', out, '--collect', native]);
+const { rid, cpu, source } = JSON.parse(await readFile(join(out, 'native.json'), 'utf8'));
+const runtimes = (await readdir(native)).sort();
+for (const target of runtimes) {
+  if (target !== rid) await copy(native, target + '/welltaut.native', 'native/' + target + '/welltaut.native');
+}
 run('dotnet', [
   'pack',
   'bindings/dotnet/WellTaut.Blood.csproj',
   '-c',
   'Release',
   '--disable-build-servers',
+  '-m:1',
   '--artifacts-path',
   managed,
   '-o',
@@ -102,10 +110,21 @@ run('dotnet', [
   '-p:ContinuousIntegrationBuild=true',
   '-p:EnableSourceLink=false',
   '-p:PackageVersion=' + version,
+  '-p:BloodNativeAssets=' + native,
   '-v:q',
 ]);
 
-const metadata = { version, abi: 1, snapshot: 2, platform: process.platform, architecture: process.arch };
+const metadata = {
+  version,
+  abi: 1,
+  snapshot: 2,
+  rid,
+  runtimes,
+  cpu,
+  source,
+  platform: process.platform,
+  architecture: process.arch,
+};
 await writeFile(join(sdk, 'manifest.json'), JSON.stringify(metadata, null, 2) + '\n');
 const archive = 'welltaut-blood-' + version + '-' + process.platform + '-' + process.arch + '.tar.gz';
 run('python3', ['scripts/archive-blood-sdk.py', sdk, join(out, archive)]);

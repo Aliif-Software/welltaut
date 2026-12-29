@@ -3,6 +3,7 @@
 from .contracts import (
     Arity,
     AsyncValidator,
+    Cell,
     ChangeSet,
     CollectionRow,
     Command,
@@ -20,6 +21,12 @@ from .contracts import (
     ValidatorRegistry,
     Value,
     WellTautError,
+    append_item,
+    delete,
+    move_item,
+    patch_metadata,
+    remove_item,
+    reset,
     set_value,
 )
 from .engine import WtEngine
@@ -28,6 +35,7 @@ from .runtime import Runtime
 __all__ = [
     "Arity",
     "AsyncValidator",
+    "Cell",
     "ChangeSet",
     "CollectionRow",
     "Command",
@@ -47,5 +55,11 @@ __all__ = [
     "Value",
     "WellTautError",
     "WtEngine",
+    "append_item",
+    "delete",
+    "move_item",
+    "patch_metadata",
+    "remove_item",
+    "reset",
     "set_value",
 ]

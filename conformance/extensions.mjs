@@ -147,7 +147,10 @@ export function checkCBindings({ run, origin, trace }) {
       ...flags,
       source,
       'bindings/c/async_validation.c',
+      'bindings/c/commands.c',
       'bindings/c/engine.c',
+      'bindings/c/json.c',
+      'bindings/c/transactions.c',
       'bindings/c/transport.c',
       'bindings/c/validation.c',
       '-ljson-c',
@@ -160,4 +163,19 @@ export function checkCBindings({ run, origin, trace }) {
   assert.deepEqual(JSON.parse(run('./extensions', ['examples/blood/extensions.json'])), trace);
   compile(fileURLToPath(new URL('./extensions-c.c', import.meta.url)), 'extension-guards');
   run('./extension-guards', []);
+  // The opaque value API must compile with no json-c headers on the include path.
+  run(process.env.CC || 'cc', [
+    '-std=c11',
+    '-Wall',
+    '-Wextra',
+    '-Wpedantic',
+    '-Werror',
+    '-Ibindings/c',
+    '-c',
+    fileURLToPath(new URL('./opaque-c.c', import.meta.url)),
+    '-o',
+    'opaque.o',
+  ]);
+  compile('opaque.o', 'opaque');
+  run('./opaque', []);
 }

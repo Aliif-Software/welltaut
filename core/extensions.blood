@@ -17,6 +17,16 @@ priv fn check_function(live: LiveSession, request: std.json.Value) -> str fails 
     staged_ok(live)
 }
 
+// The callback registry uses the same whitespace as validation rule binding.
+priv fn validator_name(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(value) = request.as_str() else { fail bad_request("name") }
+    let name = trim_space(value)
+    if name.is_empty() { fail SessionIssue { code: "WT_INVALID_VALIDATOR_NAME", path: "" } }
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"name\":${std.json.encode(name)}${live_status(live)}}")?
+}
+
+priv const MAX_DERIVED_COMMANDS: u64 = 256
+
 // Each plugin receives the applied command and reads the same staged state.
 // Visit a child and all of its descendants before its next sibling. Every
 // root in a batch shares the count limit, but has its own depth budget.
@@ -37,7 +47,7 @@ priv fn derive_next(mut live: LiveSession, index: u64, commands: std.json.Value)
     let waiting = live.stages[index].derived.pending.len()
     let depth = live.stages[index].derived.depth + 1
     let count = live.stages[index].derived.count
-    if count + items.len() > 256 {
+    if count + items.len() > MAX_DERIVED_COMMANDS {
         fail SessionIssue { code: "WT_MAX_DERIVED_COMMANDS_EXCEEDED", path: "" }
     }
     if waiting == 0 && items.len() == 0 {

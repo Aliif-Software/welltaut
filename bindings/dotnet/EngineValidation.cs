@@ -7,13 +7,16 @@ public sealed partial class WtEngine
     private readonly Dictionary<string, Validator> validators = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AsyncValidator[]> remote = new(StringComparer.Ordinal);
 
+    /// <inheritdoc/>
     public void RegisterValidator(string name, Validator validate) => Operation(() =>
     {
         ArgumentNullException.ThrowIfNull(validate);
-        if (string.IsNullOrWhiteSpace(name)) throw new WellTautException("WT_INVALID_VALIDATOR_NAME");
-        validators[name.Trim()] = validate;
+        ArgumentNullException.ThrowIfNull(name);
+        var normalized = Request(new("validatorName", name), false).GetProperty("name").GetString()!;
+        validators[normalized] = validate;
     });
 
+    /// <inheritdoc/>
     public void RegisterAsyncValidator(string path, AsyncValidator validate) => Operation(() =>
     {
         ArgumentNullException.ThrowIfNull(validate);
@@ -21,19 +24,21 @@ public sealed partial class WtEngine
         remote[path] = [..remote.GetValueOrDefault(path, []), validate];
     });
 
+    /// <inheritdoc/>
     public void UnregisterAsyncValidator(string path) => Operation(() =>
     {
         session.SetAsyncValidation(path, false);
         remote.Remove(path);
     });
 
-    private object Context(string? path, JsonElement value = default, object? query = null)
+    private Message Context(string? path, JsonElement value = default, object? query = null)
     {
-        if (validators.Count == 0) return new { };
-        var names = validators.Keys;
-        object selection = path == null ? new { names, query }
-            : value.ValueKind == JsonValueKind.Undefined ? new { names, path } : new { names, path, value };
-        var inputs = Request(new { validationInputs = selection }, false).GetProperty("inputs");
+        if (validators.Count == 0) return new();
+        var selection = new Message("names", validators.Keys.ToArray());
+        if (path == null) selection.Add("query", query);
+        else selection.Add("path", path);
+        if (value.ValueKind != JsonValueKind.Undefined) selection.Add("value", value);
+        var inputs = Request(new("validationInputs", selection), false).GetProperty("inputs");
         var outcomes = new Dictionary<string, Dictionary<string, bool?>>(StringComparer.Ordinal);
         foreach (var input in inputs.EnumerateArray())
         {
@@ -52,38 +57,45 @@ public sealed partial class WtEngine
                 }
             }
         }
-        return new { validators = outcomes };
+        return new("validators", outcomes);
     }
 
+    /// <summary>Check a stored field against its rules.</summary>
     public ValidationResult Validate(string path) => ValidateField(path, default);
 
+    /// <summary>Check an explicit candidate value, including null.</summary>
     public ValidationResult Validate(string path, object? value) =>
-        ValidateField(path, JsonSerializer.SerializeToElement(value, Calculator.ProtocolJson));
+        ValidateField(path, Protocol.Element(value));
 
     private ValidationResult ValidateField(string path, JsonElement value) => Operation(() =>
     {
         var context = Context(path, value);
-        object validate = value.ValueKind == JsonValueKind.Undefined ? new { path, context } : new { path, value, context };
-        return ValidationResult.Read(Request(new { validate }));
+        var validate = new Message { ["path"] = path, ["context"] = context };
+        if (value.ValueKind != JsonValueKind.Undefined) validate.Add("value", value);
+        return ValidationResult.Read(Request(new("validate", validate)));
     });
 
+    /// <summary>Return validation evidence for the document or a path or scope selection.</summary>
     public JsonElement ValidationStatus(object? query = null) => Operation(() =>
     {
-        var context = Context(null, query: query);
-        return Request(new { validationView = new { query, context } }).GetProperty("status");
+        var selection = Protocol.Element(query);
+        var context = Context(null, query: selection);
+        return Request(new("validationView", new Message { ["query"] = selection, ["context"] = context }))
+            .GetProperty("status");
     });
 
     private bool IsPending(string path, long ticket)
     {
-        var pending = Request(new { asyncValidation = new { type = "inspect" } }, false).GetProperty("pending");
-        return pending.TryGetProperty(path, out var current) && current.GetInt64() == ticket;
+        var query = new Message { ["type"] = "pending", ["path"] = path, ["ticket"] = ticket };
+        return Request(new("asyncValidation", query), false).GetProperty("pending").GetBoolean();
     }
 
+    /// <summary>Run field checks in order. Superseded or hidden checks do not publish evidence.</summary>
     public async Task<ValidationResult> ValidateAsync(
         string path, object? value, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var candidate = JsonSerializer.SerializeToElement(value, Calculator.ProtocolJson);
+        var candidate = Protocol.Element(value);
         var (handlers, ticket) = Operation<(AsyncValidator[]?, long?)>(() =>
         {
             if (!remote.TryGetValue(path, out var validator)) return (null, (long?)null);
@@ -100,7 +112,7 @@ public sealed partial class WtEngine
             {
                 if (i != 0)
                 {
-                    lock (gate) if (disposed || !IsPending(path, ticket.Value)) return ValidationResult.Ignored(path);
+                    lock (gate) if (Closed || !IsPending(path, ticket.Value)) return ValidationResult.Ignored(path);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 var handler = handlers[i];
@@ -110,20 +122,24 @@ public sealed partial class WtEngine
             }
             lock (gate)
             {
-                if (disposed) return ValidationResult.Ignored(path);
+                if (Closed) return ValidationResult.Ignored(path);
                 return Operation(() =>
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!IsPending(path, ticket.Value)) return ValidationResult.Ignored(path);
                     var context = Context(path, candidate);
-                    var result = Request(new { asyncValidation = new { type = "resolve", path, ticket, errors, context } });
+                    var result = Request(new("asyncValidation", new Message
+                    {
+                        ["type"] = "resolve", ["path"] = path, ["ticket"] = ticket,
+                        ["errors"] = errors.ToArray(), ["context"] = context
+                    }));
                     return ValidationResult.Resolved(path, result);
                 });
             }
         }
-        catch
+        catch (Exception error)
         {
-            lock (gate) if (!disposed) session.CancelValidation(path, ticket.Value);
+            lock (gate) if (!Closed) session.CancelValidation(path, ticket.Value, error);
             throw;
         }
     }

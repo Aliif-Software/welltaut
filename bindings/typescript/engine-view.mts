@@ -76,7 +76,7 @@ export function previewView(engine: Engine, check: () => void, staged?: Session)
       return fieldNode(response, path);
     },
     isFieldVisible(path: string) {
-      return explain(path).visible;
+      return request(source(), { lookup: path }).field?.visible ?? true;
     },
     explain,
     getCollectionRows(path: string) {

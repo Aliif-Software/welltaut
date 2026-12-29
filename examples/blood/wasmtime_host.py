@@ -15,14 +15,14 @@ def main() -> None:
     parser.add_argument("module", type=Path)
     parser.add_argument("inputs", type=Path, nargs="+")
     args = parser.parse_args()
-    runtime = Runtime(args.module)
-    if args.calculate:
-        for path in args.inputs:
-            print(json.dumps(runtime.calculate(path.read_bytes())))
-    else:
-        with runtime.session() as execute:
+    with Runtime(args.module) as runtime:
+        if args.calculate:
             for path in args.inputs:
-                print(json.dumps(execute(path.read_bytes())))
+                print(json.dumps(runtime.calculate(path.read_bytes())))
+        else:
+            with runtime.session() as execute:
+                for path in args.inputs:
+                    print(json.dumps(execute(path.read_bytes())))
 
 
 if __name__ == "__main__":

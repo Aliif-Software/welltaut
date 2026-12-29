@@ -1,22 +1,28 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace WellTaut.Blood;
 
+/// <summary>Owns the native library. Different documents and stateless calls may run concurrently.</summary>
 public sealed unsafe partial class Calculator : IDisposable
 {
-    // Array inputs can occupy 64 levels before the response envelope.
-    internal static readonly JsonSerializerOptions ProtocolJson = new() { MaxDepth = 256 };
-
     private readonly nint library;
     private readonly delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, int> calculate;
     private readonly delegate* unmanaged[Cdecl]<int> lastTrap;
-    private readonly object gate = new();
-    private bool disposed;
+    private readonly ReaderWriterLockSlim lifetime = new();
+    private volatile bool disposed;
 
-    public Calculator(string libraryPath)
+    /// <summary>Load the native asset supplied by the NuGet package for the current runtime.</summary>
+    public Calculator() : this(NativeLibrary.Load("welltaut.native", typeof(Calculator).Assembly,
+        DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)) { }
+
+    /// <summary>Load the native library from an explicit path, for example a local build.</summary>
+    public Calculator(string libraryPath) : this(NativeLibrary.Load(Path.GetFullPath(libraryPath))) { }
+
+    private Calculator(nint handle)
     {
-        library = NativeLibrary.Load(Path.GetFullPath(libraryPath));
+        library = handle;
         try
         {
             calculate = (delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, int>)
@@ -36,16 +42,39 @@ public sealed unsafe partial class Calculator : IDisposable
         }
     }
 
+    internal bool IsDisposed => disposed;
+
+    // The only exclusive operation is unload. Never hold this lease across
+    // user callbacks, waits for remote validators, or another document's gate.
+    private readonly ref struct NativeCall
+    {
+        private readonly ReaderWriterLockSlim lifetime;
+
+        public NativeCall(Calculator owner)
+        {
+            lifetime = owner.lifetime;
+            lifetime.EnterReadLock();
+            if (owner.disposed)
+            {
+                lifetime.ExitReadLock();
+                throw new ObjectDisposedException(nameof(Calculator));
+            }
+        }
+
+        public void Dispose() => lifetime.ExitReadLock();
+    }
+
+    /// <summary>Evaluate an independent UTF-8 JSON request, returning a detached response.</summary>
     public JsonElement Calculate(ReadOnlySpan<byte> request)
     {
-        lock (gate)
+        if (request.Length > 1_048_576) throw new ArgumentOutOfRangeException(nameof(request));
+        using var call = new NativeCall(this);
+        var capacity = Math.Max(request.Length, 4096);
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            if (request.Length > 1_048_576) throw new ArgumentOutOfRangeException(nameof(request));
-            var capacity = Math.Max(request.Length, 4096);
-            for (var attempt = 0; attempt < 2; attempt++)
+            var output = ArrayPool<byte>.Shared.Rent(capacity);
+            try
             {
-                var output = new byte[capacity];
                 int length;
                 fixed (byte* source = request)
                 fixed (byte* target = output)
@@ -58,21 +87,25 @@ public sealed unsafe partial class Calculator : IDisposable
                     continue;
                 }
                 if (length <= 0 || length > capacity) throw new InvalidDataException("Invalid response length.");
-                return JsonSerializer.Deserialize<JsonElement>(output.AsSpan(0, length), ProtocolJson);
+                return Protocol.Read(output.AsSpan(0, length));
             }
-            throw new InvalidDataException("Response size changed during retry.");
+            finally { ArrayPool<byte>.Shared.Return(output, clearArray: true); }
         }
+        throw new InvalidDataException("Response size changed during retry.");
     }
 
+    /// <summary>Wait for active native calls, release remaining sessions and unload the library.</summary>
     public void Dispose()
     {
-        lock (gate)
+        lifetime.EnterWriteLock();
+        try
         {
             if (disposed) return;
             disposed = true;
-            foreach (var handle in sessions) release(handle);
+            foreach (var handle in sessions.Keys) release(handle);
             sessions.Clear();
             NativeLibrary.Free(library);
         }
+        finally { lifetime.ExitWriteLock(); }
     }
 }

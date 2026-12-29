@@ -1,0 +1,165 @@
+using System.Text.Json;
+
+namespace WellTaut.Blood;
+
+public sealed partial class WtEngine
+{
+    private int remaining;
+
+    private JsonElement Stage(string kind, object? payload = null) =>
+        Request(new("stage", new Message(kind, payload)));
+
+    private void Derive(EngineCommand command)
+    {
+        while (plugins.Count != 0)
+        {
+            var derived = new List<EngineCommand>();
+            foreach (var plugin in plugins)
+            {
+                foreach (var action in plugin.DeriveCommands(command, View))
+                {
+                    if (remaining == 0) throw new WellTautException("WT_MAX_DERIVED_COMMANDS_EXCEEDED");
+                    --remaining;
+                    derived.Add(action);
+                }
+            }
+            var next = Stage("derive", derived.ToArray()).GetProperty("action");
+            if (next.ValueKind == JsonValueKind.Null) return;
+            command = next.Deserialize(WireJson.Default.EngineCommand)!;
+        }
+    }
+
+    private ChangeSet Staged(Action apply, bool preview, Action<IReadOnlyEngineView, ChangeSet>? read = null)
+    {
+        var started = Request(new("stage", new Message("begin")), false);
+        var pending = true;
+        Exception? failure = null;
+        try
+        {
+            remaining = started.GetProperty("maxDerivedCommands").GetInt32();
+            staged = true;
+            apply();
+            var reply = Stage(preview ? "seal" : "finish");
+            pending = preview;
+            staged = false;
+            if (!preview) return Publish(reply);
+
+            var change = new ChangeSet(reply);
+            if (read != null)
+            {
+                var view = new EngineView(this, preview: true);
+                try { read(view, change); }
+                finally { view.Expire(); }
+            }
+            return change;
+        }
+        catch (Exception error)
+        {
+            failure = error;
+            throw;
+        }
+        finally
+        {
+            staged = false;
+            if (pending && !Closed)
+            {
+                try { Request(new("stage", new Message("discard")), false); }
+                catch (Exception cleanup) when (failure != null) { failure.Data["WellTaut.Discard"] = cleanup; }
+            }
+        }
+    }
+
+    private ChangeSet Apply(IEnumerable<EngineCommand> commands, bool preview,
+        Action<IReadOnlyEngineView, ChangeSet>? read = null) => Operation(() =>
+    {
+        var batch = commands.ToArray();
+        if (plugins.Count == 0 && read == null)
+        {
+            var reply = Request(new(preview ? "preview" : "batch", batch));
+            return preview ? new ChangeSet(reply) : Publish(reply);
+        }
+        return Staged(() =>
+        {
+            foreach (var command in batch)
+            {
+                Stage("apply", command);
+                Derive(command);
+            }
+        }, preview, read);
+    });
+
+    /// <summary>Apply commands and plugin derivations as one atomic transaction.</summary>
+    public ChangeSet Execute(IEnumerable<EngineCommand> commands) => Apply(commands, false);
+
+    /// <summary>Return the changes a batch would cause without publishing them.</summary>
+    public ChangeSet Preview(IEnumerable<EngineCommand> commands) => Apply(commands, true);
+
+    /// <summary>Read the tentative document synchronously. The supplied view expires after the callback.</summary>
+    public T WithPreview<T>(IEnumerable<EngineCommand> commands, Func<IReadOnlyEngineView, ChangeSet, T> project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        T result = default!;
+        Apply(commands, true, (view, change) =>
+        {
+            result = project(view, change);
+            if (result is Task or ValueTask || result?.GetType() is { IsGenericType: true } type
+                && type.GetGenericTypeDefinition() == typeof(ValueTask<>))
+                throw new ArgumentException("A preview callback must be synchronous.", nameof(project));
+        });
+        return result;
+    }
+
+    /// <summary>Commit a single command and any plugin derivations.</summary>
+    public ChangeSet Dispatch(EngineCommand command) => Execute([command]);
+
+    /// <summary>Assign a field value, including an explicit null.</summary>
+    public ChangeSet SetValue(string path, object? value) => Dispatch(EngineCommand.SetValue(path, value));
+
+    /// <summary>Restore the previous committed state when history is enabled.</summary>
+    public ChangeSet Undo() => Operation(() => Publish(Request(new("undo"))));
+
+    /// <summary>Reapply an undone change.</summary>
+    public ChangeSet Redo() => Operation(() => Publish(Request(new("redo"))));
+
+    /// <summary>Return a V2 document snapshot, including stable row identities and order.</summary>
+    public JsonElement ExportState() => Operation(() => Request(new("export")).GetProperty("state"));
+
+    /// <summary>Restore a snapshot. Options include applyDefaults and allowSchemaVersionMismatch.</summary>
+    public ChangeSet ImportState(JsonElement state, object? options = null) => Operation(() =>
+        Publish(Request(new("import", new Message { ["state"] = state, ["options"] = Protocol.Options(options) }))));
+
+    /// <summary>Check declarations against the registered functions without replacing the current schema.</summary>
+    public JsonElement Lint(object schema, object? options = null) => Operation(() =>
+        Request(new("lint", new Message
+        {
+            ["schema"] = Protocol.Element(schema), ["options"] = Protocol.Options(options),
+            ["custom"] = functions.Keys.ToArray()
+        }), false).GetProperty("lint"));
+
+    /// <summary>Apply rename and default steps to a snapshot without changing the live document.</summary>
+    public JsonElement Migrate(JsonElement state, object steps) => Operation(() =>
+        Request(new("migrate", new Message { ["state"] = state, ["steps"] = Protocol.Element(steps) }), false)
+            .GetProperty("state"));
+
+    /// <summary>Project nested data in presentation order, optionally replacing values with their field paths.</summary>
+    public JsonElement ExportStructuredData(bool includeComputed = true, bool leafPaths = false) => Operation(() =>
+        Request(new("structuredExport", new Message { ["includeComputed"] = includeComputed, ["leafPaths"] = leafPaths }),
+            false).GetProperty("data"));
+
+    /// <summary>Import nested data using patch or replace mode. Derivations run as part of this transaction.</summary>
+    public ChangeSet ImportStructuredData(object data, string mode, bool applyDefaults = false) => Operation(() =>
+    {
+        var input = new Message { ["data"] = Protocol.Element(data), ["mode"] = mode, ["applyDefaults"] = applyDefaults };
+        if (plugins.Count == 0) return Publish(Request(new("structuredImport", input)));
+        return Staged(() =>
+        {
+            Stage("structuredBegin", input);
+            while (true)
+            {
+                var action = Stage("structuredNext").GetProperty("action");
+                if (action.ValueKind == JsonValueKind.Null) return;
+                Derive(action.Deserialize(WireJson.Default.EngineCommand)! with { Origin = "SYSTEM" });
+            }
+        }, preview: false);
+    });
+}

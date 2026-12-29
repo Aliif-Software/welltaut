@@ -3,11 +3,25 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, Literal, NotRequired, Protocol, TypedDict
+from dataclasses import dataclass, replace
+from typing import Any, Literal, NotRequired, Protocol, TypedDict, TypeVar, cast
 
 Value = bool | float | int | str | None | list["Value"]
 Record = dict[str, Any]
+
+
+_T = TypeVar("_T")
+
+
+def _snapshot(value: _T) -> _T:
+    """Copy mutable JSON containers. Numbers, strings and null can be shared."""
+    if isinstance(value, dict):
+        return cast(_T, {k: _snapshot(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return cast(_T, [_snapshot(item) for item in value])
+    if isinstance(value, tuple):
+        return cast(_T, tuple(_snapshot(item) for item in value))
+    return value
 
 
 class Command(TypedDict):
@@ -23,6 +37,40 @@ class Command(TypedDict):
 
 def set_value(path: str, value: Value) -> Command:
     return {"type": "SET_VALUE", "path": path, "payload": value}
+
+
+def delete(path: str) -> Command:
+    return {"type": "DELETE", "path": path}
+
+
+def reset(
+    path: str,
+    *,
+    mode: Literal["TO_SCHEMA_DEFAULT", "DELETE"] = "TO_SCHEMA_DEFAULT",
+    scope: Literal["PATH", "SUBTREE"] = "PATH",
+) -> Command:
+    return {"type": "RESET", "path": path, "payload": {"mode": mode, "scope": scope}}
+
+
+def patch_metadata(path: str, patch: Record, *, unset: Sequence[str] = ()) -> Command:
+    return {"type": "PATCH_METADATA", "path": path, "payload": patch, "unset": tuple(unset)}
+
+
+def append_item(path: str, fields: Mapping[str, Value] | None = None) -> Command:
+    return {"type": "APPEND_ITEM", "path": path, "payload": dict(fields or {})}
+
+
+def remove_item(path: str, row: int | str) -> Command:
+    """Remove by numeric slot or stable key."""
+    if isinstance(row, str):
+        return {"type": "REMOVE_ITEM", "path": path, "rowKey": row}
+    if type(row) is not int:
+        raise TypeError("Expected a row index or stable key")
+    return {"type": "REMOVE_ITEM", "path": path, "index": row}
+
+
+def move_item(path: str, row_key: str, to_position: int) -> Command:
+    return {"type": "MOVE_ITEM", "path": path, "rowKey": row_key, "toPosition": to_position}
 
 
 class WellTautError(RuntimeError):
@@ -59,9 +107,22 @@ class CollectionRow:
     index: int
 
 
+@dataclass(frozen=True)
+class Cell:
+    """An explicit null sets has_value=True. Absent fields have exists=False."""
+
+    exists: bool
+    visible: bool
+    has_value: bool
+    value: Value = None
+    error: Record | None = None
+
+
 class ReadonlyEngineView(Protocol):
     @property
     def is_compiled(self) -> bool: ...
+
+    def get_cell(self, path: str) -> Cell: ...
 
     def get_value(self, path: str) -> Value: ...
 
@@ -91,6 +152,17 @@ class ChangeSet:
     metadata_changed_paths: tuple[str, ...]
     diagnostics: Mapping[str, Record]
     visibility_error_changes: Mapping[str, Record | None]
+
+    def _for_listener(self) -> ChangeSet:
+        # The frozen path tuples are safe to share with every observer.
+        return replace(
+            self,
+            changes=_snapshot(self.changes),
+            errors=dict(self.errors),
+            visibility_changes=dict(self.visibility_changes),
+            diagnostics=_snapshot(self.diagnostics),
+            visibility_error_changes=_snapshot(self.visibility_error_changes),
+        )
 
     @classmethod
     def from_reply(cls, reply: Record) -> ChangeSet:

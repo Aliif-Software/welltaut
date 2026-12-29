@@ -22,6 +22,7 @@ public sealed partial class WtEngine : IFunctionRegistry, IValidatorRegistry, ID
     private bool staged;
     private bool executing;
     private bool disposed;
+    private bool Closed => disposed || session.IsClosed;
 
     internal WtEngine(Session session, Action<Exception>? onError)
     {
@@ -30,14 +31,16 @@ public sealed partial class WtEngine : IFunctionRegistry, IValidatorRegistry, ID
         View = new EngineView(this);
     }
 
+    /// <summary>Read the current document. Plugin derivations see tentative writes.</summary>
     public IReadOnlyEngineView View { get; }
+    /// <summary>Latest published revision, or zero before compilation.</summary>
     public ulong Revision { get; private set; }
 
     private T Operation<T>(Func<T> operation)
     {
         lock (gate)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
+            ObjectDisposedException.ThrowIf(Closed, this);
             if (active) throw new WellTautException("REENTRANT_TRANSACTION");
             active = true;
             try { return operation(); }
@@ -47,58 +50,89 @@ public sealed partial class WtEngine : IFunctionRegistry, IValidatorRegistry, ID
 
     private void Operation(Action operation) => Operation(() => { operation(); return true; });
 
-    private JsonElement Request(object command, bool evaluate = true)
+    private JsonElement Request(Message command, bool evaluate = true)
     {
         if (executing) throw new WellTautException("REENTRANT_TRANSACTION");
         executing = true;
         try
         {
-            var json = JsonSerializer.SerializeToUtf8Bytes(command, Calculator.ProtocolJson);
-            var reply = evaluate ? session.Execute(json, functions) : session.Execute(json);
-            if (reply.GetProperty("ok").GetBoolean()) return reply;
-            throw new WellTautException(reply.GetProperty("code").GetString()!,
-                reply.TryGetProperty("path", out var path) ? path.GetString() ?? "" : "",
-                reply.TryGetProperty("message", out var message) ? message.GetString() : null);
+            var reply = evaluate && functions.Count > 0 ? session.ExecuteWithFunctions(command, functions)
+                : session.Execute(Protocol.Encode(command));
+            return Protocol.Check(reply);
         }
         finally { executing = false; }
     }
 
-    private sealed class EngineView(WtEngine engine) : IReadOnlyEngineView
+    private sealed class EngineView(WtEngine engine, bool preview = false) : IReadOnlyEngineView
     {
-        public bool IsCompiled { get { lock (engine.gate) return !engine.disposed && engine.Revision > 0; } }
+        private bool expired;
 
-        private JsonElement Read(object query)
+        internal void Expire() => expired = true;
+
+        private void CheckScope()
         {
-            lock (engine.gate)
+            if (expired) throw new WellTautException("WT_NO_ACTIVE_TRANSACTION");
+        }
+
+        public bool IsCompiled
+        {
+            get
             {
-                ObjectDisposedException.ThrowIf(engine.disposed, engine);
-                return engine.Request(engine.staged ? new { stage = new { read = query } } : query);
+                lock (engine.gate)
+                {
+                    CheckScope();
+                    return !engine.Closed && engine.Revision > 0;
+                }
             }
         }
 
-        public JsonElement Explain(string path) => Read(new { explain = path }).GetProperty("explanation");
+        private JsonElement Read(string operation, string path)
+        {
+            lock (engine.gate)
+            {
+                CheckScope();
+                ObjectDisposedException.ThrowIf(engine.Closed, engine);
+                var query = new Message(operation, path);
+                return engine.staged || preview ? engine.Stage("read", query) : engine.Request(query, evaluate: false);
+            }
+        }
+
+        public JsonElement Explain(string path) => Read("explain", path).GetProperty("explanation");
 
         private IReadOnlyList<CollectionRow> Rows(string path, string order) =>
-            Read(new { rows = path }).GetProperty("rows").GetProperty(order)
-                .Deserialize<CollectionRow[]>(JsonSerializerOptions.Web)!;
+            Read("rows", path).GetProperty("rows").GetProperty(order)
+                .Deserialize(WireJson.Default.CollectionRowArray)!;
 
         public IReadOnlyList<CollectionRow> GetCollectionRows(string path) => Rows(path, "numeric");
         public IReadOnlyList<CollectionRow> GetPresentationRows(string path) => Rows(path, "presentation");
 
-        public JsonElement GetValue(string path) =>
-            IsCompiled && Explain(path).TryGetProperty("value", out var value) ? value : default;
+        public Cell GetCell(string path)
+        {
+            var cell = Read("cell", path).GetProperty("cell");
+            cell.TryGetProperty("value", out var value);
+            cell.TryGetProperty("error", out var error);
+            return new(cell.GetProperty("exists").GetBoolean(), cell.GetProperty("visible").GetBoolean(), value, error);
+        }
 
-        public bool IsFieldVisible(string path) => Explain(path).GetProperty("visible").GetBoolean();
+        public JsonElement GetValue(string path) => IsCompiled ? GetCell(path).Value : default;
+
+        public bool IsFieldVisible(string path)
+        {
+            var field = Read("lookup", path).GetProperty("field");
+            return field.ValueKind == JsonValueKind.Null || field.GetProperty("visible").GetBoolean();
+        }
     }
 
+    /// <inheritdoc/>
     public void RegisterFunction(string name, HostFunction function) => Operation(() =>
     {
         ArgumentNullException.ThrowIfNull(function);
         ArgumentNullException.ThrowIfNull(function.Evaluate);
-        Request(new { checkFunction = new { name, arity = function.Arity } }, false);
+        Request(new("checkFunction", new Message { ["name"] = name, ["arity"] = function.Arity }), false);
         if (!functions.TryAdd(name, function)) throw new WellTautException("WT_DUPLICATE_FUNCTION", name);
     });
 
+    /// <summary>Install an extension once per object identity.</summary>
     public void RegisterPlugin(IWtPlugin plugin) => Operation(() =>
     {
         ArgumentNullException.ThrowIfNull(plugin);
@@ -115,12 +149,13 @@ public sealed partial class WtEngine : IFunctionRegistry, IValidatorRegistry, ID
         }
     }
 
+    /// <summary>Observe effective commits until the subscription is disposed.</summary>
     public IDisposable Subscribe(Action<ChangeSet> listener)
     {
         ArgumentNullException.ThrowIfNull(listener);
         lock (gate)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
+            ObjectDisposedException.ThrowIf(Closed, this);
             var subscription = new Subscription(this);
             listeners.Add(subscription, listener);
             return subscription;
@@ -143,10 +178,11 @@ public sealed partial class WtEngine : IFunctionRegistry, IValidatorRegistry, ID
         catch (Exception error) { Report(error); }
     }
 
+    /// <summary>Compile a new schema, replacing the document only on success.</summary>
     public JsonElement Compile(object schema, object? options = null) => Operation(() =>
     {
-        var declarations = JsonSerializer.SerializeToElement(schema, Calculator.ProtocolJson);
-        var reply = Request(new { compile = new { schema = declarations, options = options ?? new { } } });
+        var declarations = Protocol.Element(schema);
+        var reply = Request(new("compile", new Message { ["schema"] = declarations, ["options"] = Protocol.Options(options) }));
         Revision = reply.GetProperty("revision").GetUInt64();
         foreach (var plugin in plugins) Notify(() => plugin.OnCompile(declarations, View));
         return reply;
@@ -162,66 +198,7 @@ public sealed partial class WtEngine : IFunctionRegistry, IValidatorRegistry, ID
         return change;
     }
 
-    private void Derive(EngineCommand command)
-    {
-        Request(new { stage = new { apply = command } });
-        while (true)
-        {
-            var derived = new List<EngineCommand>();
-            foreach (var plugin in plugins)
-            {
-                foreach (var action in plugin.DeriveCommands(command, View))
-                {
-                    if (derived.Count == 256) throw new WellTautException("WT_MAX_DERIVED_COMMANDS_EXCEEDED");
-                    derived.Add(action);
-                }
-            }
-            var next = Request(new { stage = new { derive = derived } }).GetProperty("action");
-            if (next.ValueKind == JsonValueKind.Null) return;
-            command = next.Deserialize<EngineCommand>(Calculator.ProtocolJson)!;
-        }
-    }
-
-    private ChangeSet Apply(IEnumerable<EngineCommand> commands, bool preview) => Operation(() =>
-    {
-        var batch = commands.ToArray();
-        JsonElement reply;
-        if (plugins.Count == 0)
-        {
-            reply = preview ? Request(new { preview = batch }) : Request(new { batch });
-        }
-        else
-        {
-            Request(new { stage = new { begin = (object?)null } }, false);
-            staged = true;
-            try
-            {
-                foreach (var command in batch) Derive(command);
-                reply = preview ? Request(new { stage = new { seal = (object?)null } })
-                    : Request(new { stage = new { finish = (object?)null } });
-                staged = preview;
-            }
-            finally
-            {
-                if (staged)
-                {
-                    staged = false;
-                    Request(new { stage = new { discard = (object?)null } }, false);
-                }
-            }
-        }
-        return preview ? new ChangeSet(reply) : Publish(reply);
-    });
-
-    public ChangeSet Execute(IEnumerable<EngineCommand> commands) => Apply(commands, false);
-    public ChangeSet Preview(IEnumerable<EngineCommand> commands) => Apply(commands, true);
-    public ChangeSet Dispatch(EngineCommand command) => Execute([command]);
-    public ChangeSet SetValue(string path, object? value) => Dispatch(EngineCommand.SetValue(path, value));
-    public ChangeSet Undo() => Operation(() => Publish(Request(new { undo = (object?)null })));
-    public ChangeSet Redo() => Operation(() => Publish(Request(new { redo = (object?)null })));
-    public JsonElement ExportState() => Operation(() => Request(new { export = (object?)null }).GetProperty("state"));
-    public ChangeSet ImportState(JsonElement state) => Operation(() => Publish(Request(new { import = new { state } })));
-
+    /// <summary>Tear down plugins, clear subscriptions and release the session.</summary>
     public void Dispose()
     {
         lock (gate)

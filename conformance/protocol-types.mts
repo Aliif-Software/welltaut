@@ -63,3 +63,14 @@ const derived = session.execute({ stage: { derive: [{ path: 'n', value: 1 }] } }
 if (derived.ok && derived.action) derived.action.path satisfies string;
 const predicates = session.execute({ validationInputs: { names: ['allowed'], query: null } });
 if (predicates.ok) predicates.inputs[0].rules satisfies string[];
+
+const name = session.execute({ validatorName: ' check ' });
+if (name.ok) name.name satisfies string;
+const opened = session.execute({ stage: { begin: null } });
+if (opened.ok) opened.maxDerivedCommands satisfies number;
+const cell = session.execute({ stage: { read: { cell: 'x' } } });
+if (cell.ok) {
+  cell.cell.exists satisfies boolean;
+  // @ts-expect-error Only an explanation includes graph edges.
+  void cell.cell.dependents;
+}

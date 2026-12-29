@@ -62,7 +62,7 @@ priv fn read_pending_row(mut live: LiveSession, index: u64, request: std.json.Va
     let .Object { keys, values } = request else { return .None }
     if keys.len() != 1 { return .None }
     let kind = keys.get(0)
-    if kind != "explain" && kind != "lookup" { return .None }
+    if kind != "cell" && kind != "explain" && kind != "lookup" { return .None }
     let .Some(path) = values.get(0).as_str() else { return .None }
     let .Some(row) = pending_row(mut live.stages[index], path) else { return .None }
     flush_path(mut row, path)?

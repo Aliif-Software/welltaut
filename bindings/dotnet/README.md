@@ -1,6 +1,6 @@
 # WellTaut.Blood
 
-This .NET 9 package calls the WellTaut native calculation library. Install the package from the extracted SDK's `nuget` directory. Pass the path to the matching `welltaut.native` for the operating system and architecture of your process.
+The package includes .NET 8 and .NET 9 assemblies, XML documentation and native binaries for the runtime identifiers listed in the SDK's `manifest.json`. Install from the extracted SDK's `nuget` directory. `new Calculator()` resolves the packaged library. Use `new Calculator(path)` to load a matching local build explicitly.
 
 ```sh
 dotnet add package WellTaut.Blood --version 0.0.1 --source /path/to/sdk/nuget
@@ -13,7 +13,7 @@ dotnet add package WellTaut.Blood --version 0.0.1 --source /path/to/sdk/nuget
 ```cs
 using WellTaut.Blood;
 
-using var calculator = new Calculator("welltaut.native");
+using var calculator = new Calculator();
 using var engine = calculator.CreateEngine(error => Console.Error.WriteLine(error));
 engine.RegisterFunction("TWICE", HostFunction.Exact(1,
     values => FunctionAnswer.Value(2 * values[0].GetDouble())));
@@ -48,6 +48,30 @@ sealed class HandlingFee : IWtPlugin
 - `Subscribe` returns an `IDisposable`. The detached `ChangeSet` includes `Changes`, `Errors`, `Diagnostics` and collection and metadata changes. `Undo`, `Redo` and `ImportState` can publish changes too. `ExportState` saves a V2 snapshot. Install callbacks separately for each engine.
 - A `WellTautException` carries `Code` and `Path`. Pass an error callback to `CreateEngine` to receive named validator and notification failures. A listener exception leaves the committed edit intact.
 
+## Read and exchange data
+
+- `View.GetCell(path)` returns `Exists`, `Visible`, `HasValue`, `Value` and `Error` in a single point query. Missing paths have `Exists == false` and default to visible. A missing value is `JsonValueKind.Undefined`. An explicit null is `JsonValueKind.Null`. Use `Explain` for rules and graph details.
+- Build batches with `EngineCommand.SetValue`, `Delete`, `Reset`, `PatchMetadata`, `AppendItem`, `RemoveItem` and `MoveItem`. Remove a row by numeric index or stable key. Use `change.TryGetValue` and `change.GetError` for individual fields. Path lists are cached.
+- `WithPreview` projects a proposed change using a temporary view. The callback must finish synchronously. Its view expires on return, including when it throws. The regular view keeps reading the committed document.
+- Use `Lint(schema)` to check declarations and `Migrate(snapshot, steps)` to apply rename and default operations. Both leave the live document unchanged. `ImportState(snapshot, options)` accepts `applyDefaults` and `allowSchemaVersionMismatch`.
+- `ImportStructuredData(data, "patch")` and `ImportStructuredData(data, "replace", applyDefaults: true)` apply nested changes and plugin derivations atomically. `ExportStructuredData(includeComputed: false)` projects inputs. Specify `leafPaths: true` to locate the fields.
+
+```cs
+var proposedTotal = engine.WithPreview([EngineCommand.SetValue("qty", 3)],
+    (view, changes) => view.GetValue("total").GetDouble());
+```
+
+## NativeAOT and trimming
+
+The protocol uses generated JSON metadata. Applications with JSON reflection disabled can pass scalars, null and `JsonElement` values. Convert application types using `JsonSerializer.SerializeToElement(value, yourContext.YourType)`. Anonymous objects in the first example require a reflection-enabled runtime. To compile its schema without reflection, use a JSON document.
+
+```cs
+using var schema = System.Text.Json.JsonDocument.Parse("""
+    {"qty":{"value":2},"line":{"rule":"TWICE(qty)"},"fee":{"value":0},"total":{"rule":"line + fee"}}
+    """);
+engine.Compile(schema.RootElement);
+```
+
 ## Async validators
 
 ```cs
@@ -58,7 +82,7 @@ if (result.Accepted && !result.Valid)
     Console.WriteLine(result.Errors[0].Message);
 ```
 
-Use this fragment with a compiled `code` field. Multiple checks on one path run in registration order and receive a `CancellationToken`. Returning an empty list means success. Hidden fields skip the callbacks. A newer request, an invalidating edit, disposal or `UnregisterAsyncValidator(path)` can cause a late response to return `Accepted == false`. Cancelling the caller's token retires the pending ticket.
+Use this fragment with a compiled `code` field. Multiple checks on one path run in registration order and receive a `CancellationToken`. Returning an empty list means success. Hidden fields skip the callbacks. A newer request, an invalidating edit, disposal or `UnregisterAsyncValidator(path)` can cause a late response to return `Accepted == false`. On cancellation the engine attempts to retire the ticket. Cleanup failures are available in the original exception's `Data` dictionary.
 
 The SDK example in `examples/blood/ExtensionCheck.cs` exercises the full sequence. Run it from the extracted SDK.
 
@@ -74,7 +98,7 @@ dotnet examples/blood/bin/Debug/net9.0/Invoice.dll ./welltaut.native --extension
 ```cs
 using WellTaut.Blood;
 
-using var calculator = new Calculator("welltaut.native");
+using var calculator = new Calculator();
 using var session = calculator.CreateSession();
 var compiled = session.Execute("""
     {"compile":{"inputs":{"qty":2,"price":5},"rules":{"total":"qty * price"}}}
@@ -85,4 +109,4 @@ var result = session.Execute("""{"batch":[{"path":"qty","value":4}]}"""u8);
 Console.WriteLine(result.GetProperty("values").GetProperty("total")); // 20
 ```
 
-Check `ok` before accessing a protocol result. Successful calculations can still contain field errors. A calculator serializes calls to its native library. Keep one logical owner per engine or session and dispose it before disposing the calculator.
+Check `ok` before accessing a protocol result. Successful calculations can still contain field errors. Share one calculator across independent documents. Each session serializes its own submit and take calls. Stateless calculations and different sessions can run concurrently. Calculator disposal waits for active native calls and releases outstanding handles. A failed response closes its session and invalidates `View.IsCompiled`. Keep one logical owner per engine and dispose engines before their calculator.

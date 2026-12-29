@@ -63,16 +63,8 @@ priv fn render_dependencies(live: LiveSession, request: std.json.Value) -> str f
     check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"dependencies\":${std.json.encode(paths)}${live_status(live)}}")?
 }
 
-priv fn render_explanation(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
-    let .Some(path) = request.as_str() else { fail bad_request("path") }
-    let s = live.engine
-    let field = s.layout.fields.lookup(path) ?? Declaration {}
-    let deps = s.graph.declarations.lookup(path) ?? []
-    let data = "{\"path\":${std.json.encode(path)},\"exists\":${s.layout.fields.contains(path)}"
-    data.push(",\"dependencies\":${std.json.encode(deps)},\"dependents\":${std.json.encode(s.graph.consumers(path))}")
-    data.push(",\"visible\":${s.is_visible(path)},\"validations\":${check_records(field).encode()}")
-    if field.rule is .Some(rule) { data.push(",\"rule\":${std.json.encode(rule)}") }
-    if field.visibility is .Some(rule) { data.push(",\"visibilityRule\":${std.json.encode(rule.source)}") }
+// Share value and failure encoding without walking the graph for a cell read.
+priv fn append_cell(mut data: str, s: Session, path: str) fails { SessionIssue } {
     if s.layout.fields.contains(path) {
         if s.cells.get_view(path) is .Some(cell) {
             if cell is Cell.Ready { value } {
@@ -85,6 +77,27 @@ priv fn render_explanation(live: LiveSession, request: std.json.Value) -> str fa
             }
         }
     }
+}
+
+priv fn render_cell(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(path) = request.as_str() else { fail bad_request("path") }
+    let s = live.engine
+    let data = "{\"exists\":${s.layout.fields.contains(path)},\"visible\":${s.is_visible(path)}"
+    append_cell(mut data, s, path)?
+    check_reply(s.layout.reply_limit, "{\"ok\":true,\"cell\":${data}}${live_status(live)}}")?
+}
+
+priv fn render_explanation(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(path) = request.as_str() else { fail bad_request("path") }
+    let s = live.engine
+    let field = s.layout.fields.lookup(path) ?? Declaration {}
+    let deps = s.graph.declarations.lookup(path) ?? []
+    let data = "{\"path\":${std.json.encode(path)},\"exists\":${s.layout.fields.contains(path)}"
+    data.push(",\"dependencies\":${std.json.encode(deps)},\"dependents\":${std.json.encode(s.graph.consumers(path))}")
+    data.push(",\"visible\":${s.is_visible(path)},\"validations\":${check_records(field).encode()}")
+    if field.rule is .Some(rule) { data.push(",\"rule\":${std.json.encode(rule)}") }
+    if field.visibility is .Some(rule) { data.push(",\"visibilityRule\":${std.json.encode(rule.source)}") }
+    append_cell(mut data, s, path)?
     data.push("}")
     check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"explanation\":${data}${live_status(live)}}")?
 }

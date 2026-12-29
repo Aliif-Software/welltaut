@@ -1,6 +1,8 @@
 /* Exercise the exported interface only. This program links against the extracted SDK. */
 #include "welltaut_extensions.h"
+#include <json-c/json.h>
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 
 typedef struct {
@@ -54,6 +56,10 @@ static bool derive(void *user, const wt_view *view, json_object *command, wt_com
     switch (json_object_get_int(get(command, "payload"))) {
         case 10:
             assert(!set(engine, 3));
+            error_is(engine, "REENTRANT_TRANSACTION");
+            assert(!wt_engine_set(engine, NULL, NULL));
+            error_is(engine, "REENTRANT_TRANSACTION");
+            assert(!wt_engine_register_async_validator(engine, NULL, NULL, NULL));
             error_is(engine, "REENTRANT_TRANSACTION");
             assert(!wt_engine_destroy(engine));
             return false;
@@ -115,7 +121,11 @@ static void async_checks(wt_engine *engine) {
     stale(engine, old, a);
     assert(!second);
     assert(!wt_engine_resolve_async(engine, first, value));
-    error_is(engine, "WT_INVALID_COMMAND");
+    error_is(engine, "WT_INVALID_VALIDATION_MESSAGES");
+    json_object *bad = json_tokener_parse("[42]");
+    assert(!wt_engine_resolve_async(engine, first, bad));
+    json_object_put(bad);
+    error_is(engine, "WT_INVALID_VALIDATION_MESSAGES");
     json_object *reply = wt_engine_resolve_async(engine, first, a);
     assert(json_object_get_boolean(get(reply, "pending")) && second && second != first);
     json_object_put(reply);
@@ -194,8 +204,145 @@ static void check_rows(void) {
     assert(wt_engine_destroy(engine));
 }
 
+static void report(void *user, const char *code, const char *path) {
+    probe *state = user;
+    ++state->events;
+    if (strcmp(code, "WT_VALIDATOR_ERROR") == 0) assert(strcmp(path, "qty") == 0);
+    else assert(strcmp(code, "WT_INVALID_BATCH") == 0);
+    assert(!wt_engine_set(state->engine, NULL, NULL));
+    assert(strncmp(code, "WT_", 3) == 0);
+}
+
+static void check_errors(void) {
+    assert(!wt_engine_view(NULL) && !wt_view_is_compiled(NULL) && !wt_view_cell(NULL, "x"));
+    assert(!wt_view_value(NULL, NULL) && !wt_view_is_visible(NULL, NULL) && !wt_view_explain(NULL, NULL));
+    assert(!wt_engine_error_code(NULL) && !wt_engine_error(NULL) && !wt_engine_revision(NULL));
+    assert(!wt_engine_subscribe(NULL, NULL, NULL) && !wt_engine_unsubscribe(NULL, 42));
+    assert(!wt_engine_execute(NULL, NULL) && !wt_engine_set(NULL, NULL, NULL) && !wt_derive(NULL, NULL));
+    assert(!wt_engine_validate_async(NULL, NULL, NULL, NULL) && wt_engine_destroy(NULL));
+    wt_engine *engine = wt_engine_create();
+    assert(engine && !wt_engine_register_function(engine, "TEST", 2, 1, twice, NULL));
+    error_is(engine, "WT_INVALID_ARITY");
+    assert(!wt_engine_set(engine, NULL, NULL));
+    error_is(engine, "WT_INVALID_PATH");
+    assert(!wt_engine_validate(engine, NULL));
+    error_is(engine, "WT_INVALID_PATH");
+    assert(!wt_engine_validate_value(engine, NULL, NULL));
+    error_is(engine, "WT_INVALID_PATH");
+    assert(!wt_engine_register_plugin(engine, NULL));
+    error_is(engine, "WT_INVALID_PLUGIN");
+    assert(!wt_engine_register_async_validator(engine, "x", NULL, NULL));
+    error_is(engine, "WT_INVALID_CALLBACK");
+    assert(!wt_engine_register_validator(engine, "\uFEFF\u2003", check, NULL));
+    error_is(engine, "WT_INVALID_VALIDATOR_NAME");
+    probe state = { .engine = engine };
+    assert(wt_engine_set_error_handler(engine, report, &state));
+    assert(!wt_engine_execute(engine, NULL));
+    error_is(engine, "WT_INVALID_BATCH");
+    assert(wt_engine_register_validator(engine, "\uFEFF\u2003underLimit\u00A0", check, &state));
+    json_object *schema = json_object_from_file("examples/blood/extensions.json");
+    json_object *reply = wt_engine_compile(engine, schema, NULL);
+    assert(reply);
+    json_object_put(reply);
+    json_object_put(schema);
+    reply = wt_engine_validate_value(engine, "qty", NULL);
+    assert(reply && state.events == 2 && state.checks == 1 && !wt_engine_error_code(engine));
+    json_object_put(reply);
+    assert(wt_engine_destroy(engine));
+}
+
+enum { FIELD_COUNT = 64, LISTENER_COUNT = 256 };
+
+typedef struct {
+    wt_engine *engine;
+    uint64_t self, next, ids[LISTENER_COUNT];
+    int calls;
+} listeners;
+
+static void count_change(void *user, json_object *change) {
+    (void)change;
+    ++((listeners *)user)->calls;
+}
+
+static void replace_listeners(void *user, json_object *change) {
+    (void)change;
+    listeners *state = user;
+    assert(wt_engine_unsubscribe(state->engine, state->self));
+    assert(wt_engine_unsubscribe(state->engine, state->next));
+    // Force growth from inside notification. Added listeners start next time.
+    for (int i = 0; i < LISTENER_COUNT; ++i) {
+        state->ids[i] = wt_engine_subscribe(state->engine, count_change, state);
+        assert(state->ids[i] > (i ? state->ids[i - 1] : state->next));
+    }
+}
+
+static bool record_ticket(void *user, const wt_view *view, const char *path, json_object *value, uint64_t ticket) {
+    (void)view;
+    (void)path;
+    (void)value;
+    *(uint64_t *)user = ticket;
+    return true;
+}
+
+static void check_many_callbacks(void) {
+    wt_engine *engine = wt_engine_create();
+    json_object *schema = json_object_new_object();
+    char paths[FIELD_COUNT][12];
+    uint64_t tickets[FIELD_COUNT];
+    for (int i = 0; i < FIELD_COUNT; ++i) {
+        snprintf(paths[i], sizeof(paths[i]), "field%d", i);
+        json_object_object_add(schema, paths[i], json_object_new_object());
+    }
+    json_object *reply = wt_engine_compile(engine, schema, NULL);
+    assert(reply);
+    json_object_put(reply);
+    json_object_put(schema);
+
+    listeners state = { .engine = engine };
+    state.self = wt_engine_subscribe(engine, replace_listeners, &state);
+    state.next = wt_engine_subscribe(engine, count_change, &state);
+    for (int i = 1; i <= 3; ++i) {
+        json_object *value = json_object_new_int(i);
+        reply = wt_engine_set(engine, paths[0], value);
+        assert(reply);
+        json_object_put(reply);
+        json_object_put(value);
+        if (i == 1) assert(state.calls == 0);
+        if (i == 2) {
+            assert(state.calls == LISTENER_COUNT);
+            for (int j = LISTENER_COUNT - 1; j >= 0; j -= 2) {
+                assert(wt_engine_unsubscribe(engine, state.ids[j]));
+                assert(!wt_engine_unsubscribe(engine, state.ids[j]));
+            }
+        }
+    }
+    assert(state.calls == LISTENER_COUNT + LISTENER_COUNT / 2);
+
+    for (int i = 0; i < FIELD_COUNT; ++i) {
+        assert(wt_engine_register_async_validator(engine, paths[i], record_ticket, &tickets[i]));
+        uint64_t ticket;
+        assert(wt_engine_validate_async(engine, paths[i], NULL, &ticket));
+        assert(ticket && ticket == tickets[i]);
+    }
+    json_object *errors = json_object_new_array();
+    for (int i = FIELD_COUNT - 1; i >= 0; --i) {
+        if (i % 3 == 0) assert(wt_engine_unregister_async_validator(engine, paths[i]));
+        else if (i % 3 == 1) assert(wt_engine_cancel_async(engine, tickets[i]));
+        else {
+            reply = wt_engine_resolve_async(engine, tickets[i], errors);
+            assert(reply && json_object_get_boolean(get(reply, "accepted")));
+            json_object_put(reply);
+        }
+        stale(engine, tickets[i], errors);
+    }
+    json_object_put(errors);
+    assert(wt_engine_destroy(engine));
+}
+
 int main(void) {
+    check_many_callbacks();
     check_rows();
+    check_errors();
     wt_engine *engine = wt_engine_create();
     assert(engine);
     probe state = { .engine = engine };

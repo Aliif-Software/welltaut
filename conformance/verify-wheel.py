@@ -13,7 +13,9 @@ with ZipFile(Path("python") / f"{stem}-py3-none-any.whl") as wheel:
     metadata = message_from_bytes(wheel.read(f"{dist}/METADATA"))
     assert metadata["Name"] == "welltaut-blood"
     assert metadata["Version"] == version
-    assert metadata["Requires-Dist"] == Path("examples/blood/requirements.txt").read_text().strip()
+    assert metadata.get_all("Requires-Dist") == ["wasmtime>=49,<52"]
+    # Reproducible CLI tests use a pinned member of the library's supported range.
+    assert Path("examples/blood/requirements.txt").read_text().strip() == "wasmtime==51.0.0"
     assert wheel.read(f"{dist}/licenses/LICENSE") == Path("LICENSE").read_bytes()
     assert wheel.read("welltaut_blood/welltaut.wasm") == Path("welltaut.wasm").read_bytes()
     source = Path("bindings/python/src/welltaut_blood")

@@ -73,3 +73,35 @@ test "validator requests select registered predicates once and skip hidden store
     let _ = execute_command(mut s, "{\"stage\":{\"discard\":null}}")?
     assert !execute_command(mut s, query)?.contains("\"path\":\"other\"")
 }
+
+test "host registration and compact reads share the live and staged rules" {
+    let s = new_live_session()
+    assert execute_command(mut s, "{\"validatorName\":\"\\ufeff\\u2003okay\\u00a0\"}")?.contains("\"name\":\"okay\"")
+    assert issue_code(mut s, "{\"validatorName\":\"\\ufeff\\u2029\"}") == "WT_INVALID_VALIDATOR_NAME"
+    let schema = "{\"n\":{\"value\":null},\"twice\":{\"rule\":\"n*2\"},\"bad\":{\"rule\":\"1/0\"}}"
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":$schema}}")?
+    let missing = execute_command(mut s, "{\"cell\":\"missing\"}")?
+    assert missing.contains("\"exists\":false,\"visible\":true") && !missing.contains("\"value\"")
+    let declared = execute_command(mut s, "{\"cell\":\"n\"}")?
+    assert declared.contains("\"value\":null") && !declared.contains("dependents")
+    assert execute_command(mut s, "{\"cell\":\"bad\"}")?.contains("\"error\":")
+    assert execute_command(mut s, "{\"stage\":{\"begin\":null}}")?.contains("\"maxDerivedCommands\":256")
+    let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"n\",\"value\":4}}}")?
+    assert execute_command(mut s, "{\"stage\":{\"read\":{\"cell\":\"twice\"}}}")?.contains("\"value\":8")
+    let _ = execute_command(mut s, "{\"stage\":{\"discard\":null}}")?
+    assert execute_command(mut s, "{\"cell\":\"n\"}")? == declared
+}
+
+test "a pending-ticket query checks one path and returns no other evidence" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"qty\":{\"value\":2}}}}")?
+    let _ = execute_command(mut s, "{\"asyncValidation\":{\"type\":\"register\",\"path\":\"qty\"}}")?
+    let started = execute_command(mut s, "{\"asyncValidation\":{\"type\":\"begin\",\"path\":\"qty\",\"value\":4}}")?
+    assert started.contains("\"ticket\":1")
+    let query = "{\"asyncValidation\":{\"type\":\"pending\",\"path\":\"qty\",\"ticket\":1}}"
+    let reply = execute_command(mut s, query)?
+    assert reply.contains("\"pending\":true") && !reply.contains("resolved")
+    assert issue_code(mut s, "{\"asyncValidation\":{\"type\":\"pending\",\"path\":\"qty\",\"ticket\":0}}") == "WT_INVALID_COMMAND"
+    let _ = execute_command(mut s, "{\"asyncValidation\":{\"type\":\"cancel\",\"path\":\"qty\",\"ticket\":1}}")?
+    assert execute_command(mut s, query)?.contains("\"pending\":false")
+}

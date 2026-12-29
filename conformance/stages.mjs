@@ -17,6 +17,8 @@ export async function checkStages({ runtime, nativeFile, example, directory }) {
   const stage = (operation, code) => run({ stage: operation }, code);
   const read = (path) => stage({ read: { explain: path } }).explanation;
   try {
+    assert.equal(run({ validatorName: '\u00a0\ufeffallowed\u2029' }).name, 'allowed');
+    run({ validatorName: '\u2003\u3000' }, 'WT_INVALID_VALIDATOR_NAME');
     const initial = run({
       compile: {
         schema: {
@@ -28,12 +30,14 @@ export async function checkStages({ runtime, nativeFile, example, directory }) {
         },
       },
     });
-    stage({ begin: true });
+    assert.equal(stage({ begin: true }).maxDerivedCommands, 256);
     stage({ apply: { path: 'n', value: 4 } });
     stage({ begin: null });
     stage({ apply: { path: 'n', value: -1 } });
     assert.equal(read('detail').visible, false);
     assert.equal(read('detail').value, 'retained');
+    assert.deepEqual(stage({ read: { cell: 'detail' } }).cell, { exists: true, visible: false, value: 'retained' });
+    assert.deepEqual(run({ cell: 'absent' }).cell, { exists: false, visible: true });
     stage({ discard: null });
     assert.equal(read('amount').value, 8);
     assert.deepEqual(run({ read: null }), initial);

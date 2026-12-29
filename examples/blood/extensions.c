@@ -1,5 +1,6 @@
 /* Compile this file with the C sources in bindings/c and link json-c and welltaut.native. */
 #include "welltaut_extensions.h"
+#include <json-c/json.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

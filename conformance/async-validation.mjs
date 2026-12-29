@@ -164,6 +164,11 @@ async function hostScheduling(session, execute) {
 }
 
 function tickets(execute) {
+  const pending = (path, ticket) => {
+    const result = execute({ asyncValidation: { type: 'pending', path, ticket } });
+    assert.ok(!Object.hasOwn(result, 'resolved'));
+    return result.pending;
+  };
   const request = { schema: { x: { value: 1 }, rows: { collection: { itemSchema: { y: { value: 2 } } } } } };
   const append = { type: 'APPEND_ITEM', path: 'rows' };
   execute({ compile: request });
@@ -174,7 +179,10 @@ function tickets(execute) {
   const path = 'rows[0].y';
   execute(register(path));
   const y = execute(begin(path, 2)).ticket;
+  assert.equal(pending(path, y), true);
+  assert.equal(pending('x', y), false);
   execute({ batch: [{ type: 'REMOVE_ITEM', path: 'rows', index: 0 }, append] });
+  assert.equal(pending(path, y), false);
   assert.equal(execute(resolve(path, y, 'retired')).accepted, false);
   execute({ undo: null });
   assert.equal(execute(resolve(path, y, 'restored')).accepted, false);
@@ -183,10 +191,13 @@ function tickets(execute) {
   execute({ compile: request });
   const current = execute(begin('x', 1)).ticket;
   assert.ok(current > old);
+  assert.equal(pending('x', old), false);
+  assert.equal(pending('x', current), true);
   assert.equal(execute(resolve('x', old, 'late')).accepted, false);
   execute({ asyncValidation: { type: 'cancel', path: 'x', ticket: old } });
   assert.equal(execute(inspect).pending.x, current);
   assert.equal(execute(resolve('x', current)).accepted, true);
+  assert.equal(pending('x', current), false);
   assert.equal(execute(resolve('x', current, 'duplicate')).accepted, false);
   assert.deepEqual(execute(inspect).resolved, [valid('x')]);
 }

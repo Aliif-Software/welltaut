@@ -46,7 +46,20 @@ try {
   assert.equal(expected.size, 0, 'Missing files in the SDK archive');
   assert.deepEqual((await readdir(join(sdk, 'npm'))).sort(), [...tarballs].sort());
   assert.deepEqual(await readdir(join(sdk, 'nuget')), ['WellTaut.Blood.' + version + '.nupkg']);
-  assert.equal(JSON.parse(await readFile(join(sdk, 'manifest.json'), 'utf8')).version, version);
+  const metadata = JSON.parse(await readFile(join(sdk, 'manifest.json'), 'utf8'));
+  const host = JSON.parse(await readFile(join(out, 'native.json'), 'utf8'));
+  assert.equal(metadata.version, version);
+  assert.equal(metadata.rid, host.rid);
+  assert.equal(metadata.source, host.source);
+  assert.equal(metadata.cpu, 'generic');
+  assert.equal(
+    createHash('sha256')
+      .update(await readFile(join(sdk, 'welltaut.native')))
+      .digest('hex'),
+    host.sha256,
+  );
+  const others = metadata.runtimes.filter((rid) => rid !== host.rid);
+  if (others.length) assert.deepEqual((await readdir(join(sdk, 'native'))).sort(), others);
 
   // Repack a separate copy so consumer checks still use the original files.
   const copy = join(dir, 'copy');
@@ -124,7 +137,7 @@ try {
     );
   }
   const build = join(dir, 'managed');
-  const buildConsumer = (file) =>
+  const buildConsumer = (file, ...options) =>
     run('dotnet', [
       'build',
       file,
@@ -133,8 +146,10 @@ try {
       '--artifacts-path',
       build,
       '--disable-build-servers',
+      '-m:1',
       '-p:NuGetAudit=false',
       '-p:RestorePackagesPath=' + join(dir, 'cache'),
+      ...options,
       '-v:q',
     ]);
   buildConsumer(project);
@@ -149,7 +164,31 @@ try {
   await cp(join(root, 'conformance/ExtensionGuards.cs'), join(guards, 'Program.cs'));
   await writeFile(join(guards, 'Guards.csproj'), consumer);
   buildConsumer(join(guards, 'Guards.csproj'));
-  run('dotnet', [join(build, 'bin/Guards/debug/Guards.dll'), './welltaut.native']);
+  const transport = join(dir, 'managed-transport.native');
+  run(process.env.CC || 'cc', [
+    '-std=c11',
+    '-Wall',
+    '-Wextra',
+    '-Werror',
+    '-Wpedantic',
+    '-I.',
+    '-fPIC',
+    process.platform === 'darwin' ? '-dynamiclib' : '-shared',
+    join(root, 'conformance/managed-transport.c'),
+    '-o',
+    transport,
+  ]);
+  run('dotnet', [join(build, 'bin/Guards/debug/Guards.dll'), './welltaut.native', transport]);
+  const direct = join(dir, 'direct');
+  await mkdir(direct);
+  for (const name of ['NativeConsumer.cs', 'NativeConsumer.csproj']) {
+    await cp(join(root, 'conformance', name), join(direct, name));
+  }
+  buildConsumer(join(direct, 'NativeConsumer.csproj'), '-p:ConsumerTarget=net9.0');
+  const managedOnly = join(build, 'bin/NativeConsumer/debug/NativeConsumer.dll');
+  // Run outside the extracted SDK. Native asset discovery must use NuGet.
+  assert.match(execFileSync('dotnet', [managedOnly], { cwd: direct, env, encoding: 'utf8' }), /consumer passed/);
+  console.log('Installed .NET consumer passed without JSON reflection or a library path.');
   console.log('Plugin lifecycle, staged edits, validation, history, subscriptions and failure paths passed.');
 
   // Type-check with library checks enabled so dangling declaration imports fail.

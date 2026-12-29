@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework Condition="'$(ConsumerTarget)' == ''">net8.0</TargetFramework>
+    <TargetFramework Condition="'$(ConsumerTarget)' != ''">$(ConsumerTarget)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WellTaut.Blood" Version="0.0.1" />
+    <Compile Include="NativeConsumer.cs" />
+  </ItemGroup>
+</Project>

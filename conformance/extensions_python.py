@@ -16,6 +16,12 @@ from welltaut_blood import (
     ValidatorRegistry,
     WellTautError,
     WtEngine,
+    append_item,
+    delete,
+    move_item,
+    patch_metadata,
+    remove_item,
+    reset,
     set_value,
 )
 
@@ -38,12 +44,182 @@ class Extensions(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         cls.runtime = Runtime()
+        cls.addClassCleanup(cls.runtime.close)
 
     def setUp(self):
         self.errors = []
         self.engine = WtEngine(self.runtime, on_error=lambda error: self.errors.append(str(error)))
         self.addCleanup(self.engine.close)
         install(self.engine, self.engine)
+
+    def test_runtime_ownership(self):
+        with Runtime() as runtime:
+            with WtEngine(runtime) as engine:
+                engine.compile(SCHEMA)
+            self.assertFalse(runtime.closed)
+            with runtime.session() as execute:
+                self.assertTrue(execute(b'{"compile":{"schema":{}}}')["ok"])
+            with self.assertRaises(RuntimeError):
+                execute(b'{"read":null}')
+            with WtEngine(runtime) as engine:
+                engine.compile(SCHEMA)
+                runtime.close()
+                self.assertFalse(engine.view.is_compiled)
+                with self.assertRaises(RuntimeError):
+                    engine.set_value("qty", 3)
+        runtime.close()
+        with self.assertRaises(RuntimeError):
+            runtime.calculate(b"{}")
+        with self.assertRaises(RuntimeError):
+            WtEngine(runtime)
+
+    def test_lost_reply_retires_only_that_session(self):
+        from unittest.mock import patch
+
+        engine = self.engine
+        engine.compile(SCHEMA)
+        with patch.object(self.runtime, "_take", return_value=-3):
+            with self.assertRaisesRegex(RuntimeError, "retrieve session"):
+                engine.set_value("qty", 5)
+        self.assertFalse(engine.view.is_compiled)
+        with self.assertRaises(RuntimeError):
+            engine.export_state()
+        with WtEngine(self.runtime) as another:
+            another.compile({"ok": {"value": True}})
+            self.assertTrue(another.view.is_compiled)
+
+    def test_cell_and_helpers(self):
+        engine = self.engine
+        for arity in (True, Arity(False), Arity(1, True), 1.25):
+            with self.assertRaises(TypeError):
+                engine.register_function("INVALID", arity, abs)
+        engine.compile(
+            {
+                "x": {"value": 2},
+                "n": {"value": None},
+                "bad": {"rule": "1/0"},
+                "items": {"collection": {"itemSchema": {"a": {"value": 1}}}},
+            }
+        )
+        view = engine.view
+        self.assertTrue(view.get_cell("n").has_value)
+        self.assertIsNone(view.get_value("n"))
+        self.assertFalse(view.get_cell("unknown").exists)
+        self.assertTrue(view.is_field_visible("unknown"))
+        self.assertEqual(view.get_cell("bad").error["code"], "EVAL_DIVISION_BY_ZERO")
+        engine.dispatch(delete("x"))
+        self.assertTrue(view.get_cell("x").exists)
+        self.assertFalse(view.get_cell("x").has_value)
+        self.assertEqual(engine.dispatch(reset("x")).changes["x"], 2)
+        self.assertEqual(engine.dispatch(patch_metadata("x", {"value": 9})).metadata_changed_paths, ("x",))
+        engine.execute([append_item("items", {"a": 4}), append_item("items")])
+        a, b = view.get_collection_rows("items")
+        engine.dispatch(move_item("items", b.key, 0))
+        self.assertEqual(view.get_presentation_rows("items"), (b, a))
+        engine.execute([remove_item("items", b.key), remove_item("items", a.index)])
+        self.assertEqual(view.get_collection_rows("items"), ())
+
+    def test_import_and_scoped_preview(self):
+        engine = self.engine
+        seen = []
+
+        class Fee(Plugin):
+            def derive_commands(self, command, view):
+                if command["path"] == "qty" and command["type"] == "SET_VALUE":
+                    seen.append(command.get("origin"))
+                    return [set_value("fee", view.get_value("line") + 1)]
+                return []
+
+        engine.register_plugin(Fee())
+        self.assertTrue(engine.lint(SCHEMA)["ok"])
+        self.assertFalse(engine.lint({"bad": {"rule": "1+"}})["ok"])
+        engine.compile(SCHEMA, options={"schemaVersion": "old"})
+        before = engine.export_state()
+        moved = engine.migrate(before, [{"type": "rename", "from": "qty", "to": "newQty"}])
+        self.assertEqual(moved["values"]["newQty"], 2)
+        self.assertNotIn("newQty", before["values"])
+
+        def project(view, change):
+            self.assertEqual(change.changes["total"], view.get_value("total"))
+            self.assertEqual(engine.view.get_value("total"), 4)
+            return view, view.get_value("total")
+
+        stale, total = engine.with_preview([set_value("qty", 4)], project)
+        self.assertEqual(total, 17)
+        with self.assertRaisesRegex(WellTautError, "WT_NO_ACTIVE_TRANSACTION"):
+            stale.get_value("qty")
+        with self.assertRaisesRegex(WellTautError, "REENTRANT_TRANSACTION"):
+            engine.with_preview([set_value("qty", 4)], lambda v, c: engine.set_value("qty", 2))
+        self.assertEqual(engine.export_state(), before)
+        engine.import_structured_data({"qty": 5}, mode="patch")
+        self.assertEqual(seen[-1], "SYSTEM")
+        self.assertEqual(engine.export_structured_data()["total"], 21)
+        self.assertNotIn("total", engine.export_structured_data(include_computed=False))
+        with self.assertRaises(WellTautError):
+            engine.import_structured_data({"qty": 4, "fee": 2}, mode="patch")
+        self.assertEqual(engine.view.get_value("total"), 21)
+        engine.compile(SCHEMA, options={"schemaVersion": "new"})
+        with self.assertRaisesRegex(WellTautError, "WT_SCHEMA_VERSION_MISMATCH"):
+            engine.import_state(before)
+        engine.import_state(before, options={"allowSchemaVersionMismatch": True, "applyDefaults": True})
+        self.assertEqual(engine.view.get_value("qty"), 2)
+
+    def test_function_replay_uses_original_input(self):
+        engine = self.engine
+        schema = {"qty": {"value": 2}, "total": {"rule": "CHANGE(qty)"}}
+
+        def change(value):
+            schema["qty"]["value"] = 10
+            return value * 2
+
+        engine.register_function("CHANGE", 1, change)
+        engine.compile(schema)
+        self.assertEqual(schema["qty"]["value"], 10)
+        self.assertEqual(engine.view.get_value("qty"), 2)
+        self.assertEqual(engine.view.get_value("total"), 4)
+
+    def test_mutable_boundaries(self):
+        engine = self.engine
+
+        class Mutator(Plugin):
+            def derive_commands(self, command, view):
+                command["payload"][0].clear()
+                return []
+
+            def after_transaction(self, change, view):
+                change.changes["items"].clear()
+
+        engine.register_plugin(Mutator())
+        engine.compile({"items": {"value": []}})
+        data = [[1, 2]]
+        observed = []
+        with engine.subscribe(lambda c: c.changes["items"][0].clear()), engine.subscribe(observed.append):
+            change = engine.set_value("items", data)
+        self.assertEqual(data, [[1, 2]])
+        self.assertEqual(engine.view.get_value("items"), data)
+        self.assertEqual(observed[0].changes["items"], data)
+        self.assertEqual(change.changes["items"], data)
+
+    async def test_cleanup_cannot_mask_cancellation(self):
+        from unittest.mock import patch
+
+        engine = self.engine
+        engine.compile(SCHEMA)
+        started = asyncio.Event()
+
+        async def wait(value, context):
+            started.set()
+            await asyncio.Event().wait()
+
+        engine.register_async_validator("qty", wait)
+        task = asyncio.create_task(engine.validate_async("qty", 2))
+        await started.wait()
+        with patch.object(self.runtime, "_take", return_value=-3):
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError) as caught:
+                await task
+        self.assertIn("Could not cancel validation", caught.exception.__notes__[0])
+        self.assertFalse(engine.view.is_compiled)
 
     def test_registry_and_rollback(self):
         engine = self.engine
@@ -192,7 +368,9 @@ class Extensions(unittest.IsolatedAsyncioTestCase):
                 raise ValueError("missing candidate")
             return value <= 3
 
-        engine.register_validator(" underLimit ", check)
+        with self.assertRaisesRegex(WellTautError, "WT_INVALID_VALIDATOR_NAME"):
+            engine.register_validator("\u2003\ufeff", check)
+        engine.register_validator("\ufeff\u2003 underLimit \u00a0", check)
         engine.compile(SCHEMA)
         self.assertTrue(engine.validation_status(["fee"])["valid"])
         self.assertEqual(calls, [])

@@ -1,7 +1,9 @@
 """Run WellTaut's standalone WebAssembly binary with Python and Wasmtime."""
 
+from __future__ import annotations
+
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -15,8 +17,16 @@ class Runtime:
 
     def __init__(self, path: Path | str | None = None):
         self.store = Store()
-        module = Module.from_file(self.store.engine, str(path or Path(__file__).with_name("welltaut.wasm")))
-        self.exports = Instance(self.store, module, []).exports(self.store)
+        self._closed = False
+        try:
+            self._load(path or Path(__file__).with_name("welltaut.wasm"))
+        except BaseException:
+            self.close()
+            raise
+
+    def _load(self, path: Path | str) -> None:
+        with Module.from_file(self.store.engine, str(path)) as module:
+            self.exports = Instance(self.store, module, []).exports(self.store)
         memory = self.exports["memory"]
         if not isinstance(memory, Memory):
             raise TypeError("Expected a WASM linear memory")
@@ -30,6 +40,28 @@ class Runtime:
         self._submit = self._function("wt_session_submit_v1")
         self._take = self._function("wt_session_take_v1")
         self._dispose = self._function("wt_session_dispose_v1")
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def _ensure_open(self) -> None:
+        if self.closed:
+            raise RuntimeError("The runtime is closed")
+
+    def __enter__(self) -> Runtime:
+        self._ensure_open()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Release the instance and all its sessions. Repeated calls are safe."""
+        if not self._closed:
+            self._closed = True
+            self.store.close()
+            self.store.engine.close()
 
     def _function(self, name: str) -> Func:
         export = self.exports[name]
@@ -60,6 +92,7 @@ class Runtime:
         return reply
 
     def calculate(self, request: bytes) -> Record:
+        self._ensure_open()
         if len(request) > 1_048_576:
             raise ValueError("Calculation input exceeds 1 MiB")
         size = 4096
@@ -75,34 +108,61 @@ class Runtime:
                     size = -count
         raise RuntimeError("Calculation size changed on retry")
 
-    @contextmanager
-    def session(self) -> Iterator[Callable[[bytes], Record]]:
-        handle = self._create(self.store)
-        if not handle:
+    def session(self) -> _Session:
+        """Open one document with `with runtime.session() as execute`."""
+        self._ensure_open()
+        return _Session(self)
+
+    def _execute(self, handle: int, command: bytes) -> Record:
+        with self._buffer(len(command)) as src:
+            self.memory.write(self.store, command, src)
+            size = self._submit(self.store, handle, src, len(command))
+        # A write may already have committed. Never resubmit to resize the reply.
+        if not 0 < size <= 134_217_728:
+            raise RuntimeError(f"Session submission failed ({size})")
+        with self._buffer(size) as dst:
+            count = self._take(self.store, handle, dst, size)
+            if count != size:
+                raise RuntimeError("Cannot retrieve session result")
+            return self._reply(dst, count)
+
+
+class _Session:
+    def __init__(self, runtime: Runtime):
+        self.runtime = runtime
+        self._handle = 0
+
+    @property
+    def closed(self) -> bool:
+        return not self._handle or self.runtime.closed
+
+    def __enter__(self) -> _Session:
+        self.runtime._ensure_open()
+        if self._handle:
+            raise RuntimeError("The session is already open")
+        self._handle = self.runtime._create(self.runtime.store)
+        if not self._handle:
             raise RuntimeError("Cannot create session")
+        return self
 
-        closed = False
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 
-        def execute(command: bytes) -> Record:
-            if closed:
-                raise RuntimeError("The session is closed")
-            if len(command) > 134_217_728:
-                raise ValueError("Session input exceeds 128 MiB")
-            with self._buffer(len(command)) as src:
-                self.memory.write(self.store, command, src)
-                size = self._submit(self.store, handle, src, len(command))
-            # The edit may already have committed. Never resubmit to resize the reply.
-            if not 0 < size <= 134_217_728:
-                raise RuntimeError(f"Session submission failed ({size})")
-            with self._buffer(size) as dst:
-                count = self._take(self.store, handle, dst, size)
-                if count != size:
-                    raise RuntimeError("Cannot retrieve session result")
-                return self._reply(dst, count)
+    def close(self) -> None:
+        handle, self._handle = self._handle, 0
+        if handle and not self.runtime.closed and self.runtime._dispose(self.runtime.store, handle) != 1:
+            raise RuntimeError("Cannot dispose session")
 
+    def __call__(self, command: bytes) -> Record:
+        if self.closed:
+            raise RuntimeError("The session is closed")
+        if len(command) > 134_217_728:
+            raise ValueError("Session input exceeds 128 MiB")
         try:
-            yield execute
-        finally:
-            closed = True
-            if self._dispose(self.store, handle) != 1:
-                raise RuntimeError("Cannot dispose session")
+            return self.runtime._execute(self._handle, command)
+        except BaseException as error:
+            try:
+                self.close()
+            except Exception as cleanup:
+                error.add_note(f"Could not dispose failed session: {cleanup}")
+            raise

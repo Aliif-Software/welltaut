@@ -46,6 +46,10 @@ priv fn async_command(mut live: LiveSession, request: std.json.Value) -> str fai
         live.engine.cancel_validation(path)
         return "{\"ok\":true${status}}"
     }
+    if kind == "pending" {
+        let current = live.engine.validation.pending.lookup(path) == .Some(validation_ticket(request)?)
+        return "{\"ok\":true,\"pending\":${current}${status}}"
+    }
     if kind == "cancel" {
         if request.get_view("ticket").is_none() || live.engine.validation.pending.lookup(path) == .Some(validation_ticket(request)?) {
             live.engine.cancel_validation(path)

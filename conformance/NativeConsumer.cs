@@ -1,0 +1,85 @@
+using System.Text.Json;
+using WellTaut.Blood;
+
+// This consumer runs with reflection disabled and no native library path.
+// It also serves as the installed NativeAOT smoke test.
+static void Check(bool success, string message)
+{
+    if (!success) throw new InvalidOperationException(message);
+}
+
+static JsonElement Json(string source)
+{
+    using var doc = JsonDocument.Parse(source);
+    return doc.RootElement.Clone();
+}
+
+using var calculator = new Calculator();
+using var engine = calculator.CreateEngine();
+var schema = Json("""
+    {
+      "qty":{"value":2,"validations":[{"rule":"small","message":"At most three"}]},
+      "line":{"rule":"TWICE(qty)"},
+      "fee":{"value":0},
+      "total":{"rule":"line + fee"},
+      "items":{"collection":{"itemSchema":{"n":{"value":1}}}}
+    }
+    """);
+engine.RegisterFunction("TWICE", HostFunction.Exact(1, values => FunctionAnswer.Value(2 * values[0].GetDouble())));
+engine.RegisterValidator("\uFEFF\u2003small\u00A0", (value, context) => value.GetDouble() <= 3);
+engine.RegisterAsyncValidator("qty", (_, _, _) => Task.FromResult<IReadOnlyList<string>>(["remote"]));
+engine.RegisterPlugin(new Fee());
+Check(engine.Lint(schema).GetProperty("ok").GetBoolean(), "lint");
+engine.Compile(schema, Json("""{"schemaVersion":"new"}"""));
+Check(engine.View.GetValue("line").GetDouble() == 4, "calculation");
+Check(!engine.View.GetCell("missing").Exists && engine.View.IsFieldVisible("missing"), "missing field");
+var initial = engine.ExportState();
+var migrated = engine.Migrate(initial, Json("""[{"type":"rename","from":"qty","to":"count"}]"""));
+Check(migrated.GetProperty("values").GetProperty("count").GetDouble() == 2, "migration");
+var preview = engine.WithPreview([EngineCommand.SetValue("qty", 4)], (view, change) =>
+{
+    Check(view.IsCompiled && view.GetValue("total").GetDouble() == 17, "preview read");
+    Check(engine.View.GetValue("total").GetDouble() == 4, "preview leaked");
+    return (view, change);
+});
+Check(preview.change.TryGetValue("total", out var total) && total.GetDouble() == 17, "preview changes");
+try
+{
+    preview.view.GetValue("qty");
+    throw new InvalidOperationException("preview view retained after callback");
+}
+catch (WellTautException ex) when (ex.Code == "WT_NO_ACTIVE_TRANSACTION") { }
+var updated = engine.ImportStructuredData(Json("""{"qty":5}"""), "patch");
+Check(updated.Changes.GetProperty("total").GetDouble() == 21, "import derivation");
+Check(engine.ExportStructuredData().GetProperty("total").GetDouble() == 21, "export");
+Check(!engine.ExportStructuredData(includeComputed: false).TryGetProperty("total", out _), "input projection");
+Check(!engine.Validate("qty").Valid && !engine.ValidationStatus().GetProperty("valid").GetBoolean(), "predicate");
+var result = await engine.ValidateAsync("qty", 5);
+Check(result.Accepted && result.Errors.Select(x => x.Message).SequenceEqual(["At most three", "remote"]), "evidence");
+engine.ImportState(initial, Json("""{"applyDefaults":true}"""));
+Check(engine.View.GetValue("qty").GetDouble() == 2, "snapshot");
+engine.Dispatch(EngineCommand.PatchMetadata("fee", Json("""{"value":10}""")));
+engine.Dispatch(EngineCommand.Delete("fee"));
+Check(!engine.View.GetCell("fee").HasValue && engine.View.GetValue("fee").ValueKind == JsonValueKind.Undefined, "deleted input");
+engine.Dispatch(EngineCommand.Reset("fee"));
+Check(engine.View.GetValue("fee").GetDouble() == 10, "reset");
+engine.SetValue("fee", null);
+var cleared = engine.View.GetCell("fee");
+Check(cleared.HasValue && cleared.Value.ValueKind == JsonValueKind.Null, "explicit null");
+var rows = engine.Execute([EngineCommand.AppendItem("items"), EngineCommand.AppendItem("items", Json("""{"n":3}"""))]);
+Check(ReferenceEquals(rows.MembershipChangedPaths, rows.MembershipChangedPaths), "uncached paths");
+var numeric = engine.View.GetCollectionRows("items");
+engine.Dispatch(EngineCommand.MoveItem("items", numeric[1].Key, 0));
+Check(engine.View.GetPresentationRows("items")[0] == numeric[1], "row movement");
+engine.Execute([EngineCommand.RemoveItem("items", numeric[0].Key), EngineCommand.RemoveItem("items", numeric[1].Index)]);
+Check(engine.View.GetCollectionRows("items").Count == 0, "row removal");
+Console.WriteLine("Reflection-free consumer passed.");
+
+sealed class Fee : IWtPlugin
+{
+    public IEnumerable<EngineCommand> DeriveCommands(EngineCommand command, IReadOnlyEngineView view)
+    {
+        if (command.Path == "qty" && command.Type == "SET_VALUE")
+            yield return EngineCommand.SetValue("fee", view.GetValue("line").GetDouble() + 1);
+    }
+}

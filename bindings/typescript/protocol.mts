@@ -306,6 +306,7 @@ type Queries = {
     { ok: true; row: Row | null; position?: number }
   >;
   rows: Method<string, Fields & { rows: { numeric: Row[]; presentation: Row[] } }>;
+  cell: Method<string, { ok: true; cell: Pick<Explanation, 'exists' | 'visible' | 'value' | 'error'> }>;
   lookup: Method<string, { ok: true; field: FieldLookup | null }>;
   precision: Method<readonly string[], { ok: true; exact: string[] }>;
   fieldExpression: Method<{ path: string; source: string; value?: Input }, { ok: true; result: EvaluationResult }>;
@@ -344,6 +345,7 @@ type Operations = Queries & {
   discover: Method<Calculation, { ok: true; functionNames: string[] }>;
   preflight: Method<Calculation, { ok: true; functionNames: string[] }>;
   lint: Method<LintRequest, { ok: true; lint: SchemaLintResult; functionNames: string[] }>;
+  validatorName: Method<string, { ok: true; name: string }>;
   checkFunction: Method<{ name: string; arity: FunctionArity }>;
   compile: Method<Calculation, Fields>;
   validationStatus: Method<ValidationQuery, StatusReply>;
@@ -361,7 +363,7 @@ type Operations = Queries & {
 
 type StageOperations = {
   project: Method<readonly Extract<Mutation, Edit | { type: 'SET_VALUE' }>[], Updates>;
-  begin: Method<null | boolean>;
+  begin: Method<null | boolean, { ok: true; maxDerivedCommands: number }>;
   apply: Method<Mutation>;
   derive: Method<readonly Mutation[], { ok: true; action: Mutation | null }>;
   structuredImport: Method<StructuredImport>;
@@ -379,6 +381,7 @@ type AsyncOperations = {
   register: Method<{ path: string }>;
   unregister: Method<{ path: string }>;
   cancel: Method<{ path: string; ticket?: number }>;
+  pending: Method<{ path: string; ticket: number }, { ok: true; pending: boolean }>;
   begin: Method<{ path: string; value: Input }, { ok: true; ticket: number | null }>;
   resolve: Method<
     { path: string; ticket: number; errors: readonly string[]; context?: ValidationContext },

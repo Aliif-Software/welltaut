@@ -75,13 +75,17 @@ try {
 | Task             | Commands and behavior                                                                                                                                                                                                      |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Check or compile | `discover`, `preflight`, `lint` and `compile` accept core declarations. Transform higher-level authoring schemas in the host.                                                                                              |
-| Query            | `read`, `schema` and `visibility` accept a path array or null. Use `lookup`, `explain`, `dependencies` and `precision` for metadata and graph inspection.                                                                  |
+| Query            | `read`, `schema` and `visibility` accept a path array or null. Use `cell` for a single value or error, `lookup` for metadata and `explain`, `dependencies` or `precision` for detailed queries.                            |
 | Edit             | `batch` and `preview` accept ordered commands. The compact value form is `{"path":"qty","value":4}`. Full commands include `SET_VALUE`, `DELETE`, `RESET`, `PATCH_METADATA`, `APPEND_ITEM`, `REMOVE_ITEM` and `MOVE_ITEM`. |
 | Collections      | `rows` returns numeric and presentation order. Use the stable row key across moves. A numeric path identifies a slot which can later be reused.                                                                            |
 | Data exchange    | `export` produces a V2 snapshot. `import` validates and restores one against the live schema. `structuredImport` and `structuredExport` exchange business data. `migrate` supports rename and default steps.               |
 | History          | `undo` and `redo` take null. `restore` accepts a trusted checkpoint with declaration and row information.                                                                                                                  |
 | Validation       | `validate` tests a field or candidate. `validationStatus` supports exact and scoped checks. `asyncValidation` issues and resolves tickets. Run I/O in the host only when a ticket was issued.                              |
 | Tools            | `parse`, `evaluate`, `fieldExpression`, `graph` and `pattern` expose expression, dependency and bounded matching tools.                                                                                                    |
+
+### Read one field
+
+Send `{"cell":"qty"}` for a compact response. A present null is encoded as `{"exists":true,"visible":true,"value":null}` in `cell`. An unset field omits `value`. Evaluation failures supply `error`. Unknown paths return `exists:false` and default to visible. Use `lookup` to inspect visibility and row ancestry without serializing the value. An unknown path returns `field:null`. Both queries work inside `stage.read`.
 
 ## Host extensions
 
@@ -96,13 +100,15 @@ For each original command, send `stage.apply`, then ask the installed plugins fo
 ```jsonl
 {"stage":{"begin":null}}
 {"stage":{"apply":{"type":"SET_VALUE","path":"qty","payload":4}}}
-{"stage":{"read":{"explain":"line"}}}
+{"stage":{"read":{"cell":"line"}}}
 {"stage":{"derive":[{"type":"SET_VALUE","path":"fee","payload":9}]}}
 {"stage":{"derive":[]}}
 {"stage":{"finish":null}}
 ```
 
-Descendants run before siblings. A batch can add at most 256 commands across all roots, up to 10 levels below any root. While a traversal is active the host can read, derive or discard. A rejection requires discarding the stage. For previews, use `seal` followed by `discard`. Only a changed committed revision triggers transaction notifications.
+Descendants run before siblings. The `stage.begin` reply exposes `maxDerivedCommands`. Use it to bound lazy host generators across all roots. Blood enforces the same limit of 256 commands and a maximum depth of 10 below each root. While a traversal is active the host can read, derive or discard. A rejection requires discarding the stage. For previews, use `seal` followed by `discard`. Only a changed committed revision triggers transaction notifications.
+
+For a structured import with callbacks, send `stage.structuredBegin` with the same input as `structuredImport`. Request `stage.structuredNext` until its `action` is null. Treat each non-null action as an already applied system command, finishing its derivation before requesting the next action. Discard the entire stage on failure.
 
 ### Functions
 
@@ -111,6 +117,8 @@ Send `{"checkFunction":{"name":"TWICE","arity":{"kind":"exact","count":1}}}` bef
 For eager custom functions, `withFunctions` wraps a command, function definitions and answers grouped by opaque scope. A reply with `calls` is provisional. Return answers in request order and resubmit the wrapper with the same revision and the accumulated answers. Answer each call with `{"value":8}` or a field diagnostic such as `{"error":{"code":"OUT_OF_RANGE","message":"Too large"}}`. Discard the stage if a callback aborts. Keep calculations free of external side effects because a preview or failed transaction can evaluate them too.
 
 ### Named and asynchronous checks
+
+Normalize the registration key with `{"validatorName":" underLimit "}`. The reply's `name` follows ECMAScript whitespace trimming, including the byte order mark. Empty names are rejected.
 
 Request `{"validationInputs":{"path":"qty","value":4,"names":["underLimit"]}}` to select callbacks for a candidate. Omitting `value` selects the stored field. An explicit null is a candidate. To inspect a group, replace `path` and `value` with `query` set to null, a path array or an object with `scopes`. A scope identifies a `field`, `object`, `collection` or `row` by `kind` and `path`. A row also requires `rowKey`.
 
@@ -122,7 +130,7 @@ The `inputs` array contains paths, applicable rule names and available values. H
 {"asyncValidation":{"type":"begin","path":"code","value":"taken"}}
 ```
 
-A null ticket starts no work. For an issued ticket, collect messages from registered checks in order. Resolve with `type` set to `resolve`, the original `path` and `ticket`, an `errors` array of strings and any named predicate `context` for that candidate. A result with `accepted` set to false is stale. Cancel by ticket or unregister the path to invalidate pending work. The C facade uses a separate host ticket for each callback in a chain.
+A null ticket starts no work. For an issued ticket, collect messages from registered checks in order. Between callbacks send `{"asyncValidation":{"type":"pending","path":"code","ticket":1}}` with the issued path and ticket. The `pending` boolean answers that one query without listing other fields. Use `inspect` for a document-wide view. Resolve with `type` set to `resolve`, the original `path` and `ticket`, an `errors` array of strings and any named predicate `context` for that candidate. A result with `accepted` set to false is stale. Cancel by ticket or unregister the path to invalidate pending work. The C facade uses a separate host ticket for each callback in a chain.
 
 ### Arrays
 

@@ -6,17 +6,18 @@ static void set_error(wt_engine *engine, json_object *error) {
 }
 
 bool wt_fail(wt_engine *engine, const char *code) {
-    set_error(engine, wt_pair("code", json_object_new_string(code)));
+    if (engine) set_error(engine, wt_pair("code", json_object_new_string(code)));
     return false;
 }
 
 const char *wt_engine_error_code(const wt_engine *engine) {
-    return json_object_get_string(wt_get(engine->error, "code"));
+    return engine ? json_object_get_string(wt_get(engine->error, "code")) : NULL;
 }
 
-const json_object *wt_engine_error(const wt_engine *engine) { return engine->error; }
+const json_object *wt_engine_error(const wt_engine *engine) { return engine ? engine->error : NULL; }
 
 bool wt_enter(wt_engine *engine) {
+    if (!engine) return false;
     if (engine->active) return wt_fail(engine, "REENTRANT_TRANSACTION");
     if (!engine->handle) return wt_fail(engine, "WT_SESSION_CLOSED");
     set_error(engine, NULL);
@@ -24,43 +25,64 @@ bool wt_enter(wt_engine *engine) {
     return true;
 }
 
+bool wt_engine_set_error_handler(wt_engine *engine, wt_error_handler report, void *user) {
+    if (!wt_enter(engine)) return false;
+    engine->report = report;
+    engine->report_user = user;
+    wt_leave(engine, true);
+    return true;
+}
+
+void wt_report(wt_engine *engine, const char *code, const char *path) {
+    if (!engine->report) return;
+    // Nested calls can fail. Keep the original error and its strings alive.
+    json_object *original = json_object_get(engine->error);
+    engine->report(engine->report_user, code, path ? path : "");
+    set_error(engine, original);
+}
+
 void wt_leave(wt_engine *engine, bool success) {
-    engine->active = false;
     if (success) set_error(engine, NULL);
-    else if (!engine->error) wt_fail(engine, "WT_INVALID_COMMAND");
-}
-
-wt_callback *wt_find(wt_callback *list, const char *name) {
-    for (; list; list = list->next) if (strcmp(list->name, name) == 0) return list;
-    return NULL;
-}
-
-wt_callback *wt_bind(wt_callback **list, const char *name, void *user) {
-    wt_callback *entry = wt_find(*list, name);
-    if (!entry) {
-        entry = calloc(1, sizeof(*entry));
-        if (!entry) return NULL;
-        const size_t size = strlen(name) + 1;
-        entry->name = malloc(size);
-        if (!entry->name) {
-            free(entry);
-            return NULL;
-        }
-        memcpy(entry->name, name, size);
-        entry->next = *list;
-        *list = entry;
+    else {
+        if (!engine->error) wt_fail(engine, "WT_INVALID_COMMAND");
+        wt_report(engine, wt_engine_error_code(engine), json_object_get_string(wt_get(engine->error, "path")));
     }
+    engine->active = false;
+}
+
+bool wt_reject(wt_engine *engine, const char *code) {
+    wt_fail(engine, code);
+    wt_leave(engine, false);
+    return false;
+}
+
+/* Each JSON definition owns a host-only callback. JSON serialization sends
+ * only the definition. The same hash table serves registration and lookup. */
+wt_callback *wt_find(json_object *registry, const char *name) {
+    json_object *value = wt_get(registry, name);
+    return value ? json_object_get_userdata(value) : NULL;
+}
+
+wt_callback *wt_bind(json_object *registry, const char *name, json_object *definition, void *user) {
+    if (!definition) return NULL;
+    wt_callback *entry = calloc(1, sizeof(*entry));
+    if (!entry) return NULL;
     entry->user = user;
+    json_object_set_userdata(definition, entry, json_object_free_userdata);
+    if (json_object_object_add(registry, name, json_object_get(definition)) != 0) {
+        json_object_put(definition);
+        return NULL;
+    }
     return entry;
 }
 
-void wt_release_callbacks(wt_callback *list) {
-    while (list) {
-        wt_callback *next = list->next;
-        free(list->name);
-        free(list);
-        list = next;
+json_object *wt_names(json_object *registry) {
+    json_object *names = json_object_new_array();
+    json_object_iter item;
+    json_object_object_foreachC(registry, item) {
+        json_object_array_add(names, json_object_new_string(item.key));
     }
+    return names;
 }
 
 static json_object *receive(uint64_t handle, int32_t size) {
@@ -107,10 +129,10 @@ json_object *wt_send(wt_engine *engine, json_object *command) {
 bool wt_engine_register_function(wt_engine *engine, const char *name, int minimum, int maximum,
                                  wt_function evaluate, void *user) {
     if (!wt_enter(engine)) return false;
-    if (!name || !evaluate || minimum < 0 || (maximum != -1 && maximum < minimum)) {
-        wt_leave(engine, false);
-        return false;
-    }
+    if (!name || !*name) return wt_reject(engine, "WT_INVALID_FUNCTION_NAME");
+    if (!evaluate) return wt_reject(engine, "WT_INVALID_CALLBACK");
+    if (minimum < 0 || (maximum != -1 && maximum < minimum))
+        return wt_reject(engine, "WT_INVALID_ARITY");
     json_object *arity = wt_pair("kind", json_object_new_string(maximum == -1 ? "variadic" : "range"));
     json_object_object_add(arity, "min", json_object_new_int(minimum));
     if (maximum >= 0) json_object_object_add(arity, "max", json_object_new_int(maximum));
@@ -120,12 +142,11 @@ bool wt_engine_register_function(wt_engine *engine, const char *name, int minimu
     bool ok = false;
     if (reply && wt_find(engine->functions, name)) wt_fail(engine, "WT_DUPLICATE_FUNCTION");
     else if (reply) {
-        wt_callback *entry = wt_bind(&engine->functions, name, user);
+        wt_callback *entry = wt_bind(engine->functions, name, arity, user);
         if (entry) {
             entry->call.function = evaluate;
-            json_object_object_add(engine->definitions, name, json_object_get(arity));
             ok = true;
-        }
+        } else wt_fail(engine, "WT_ALLOCATION_FAILED");
     }
     json_object_put(reply);
     json_object_put(arity);
@@ -164,10 +185,10 @@ json_object *wt_request(wt_engine *engine, json_object *command) {
         wt_fail(engine, "REENTRANT_TRANSACTION");
         return NULL;
     }
-    if (!engine->functions) return wt_send(engine, command);
+    if (!json_object_object_length(engine->functions)) return wt_send(engine, command);
     json_object *answers = json_object_new_object();
     json_object *body = wt_pair("command", command);
-    json_object_object_add(body, "functions", json_object_get(engine->definitions));
+    json_object_object_add(body, "functions", json_object_get(engine->functions));
     json_object_object_add(body, "answers", answers);
     json_object *reply;
     for (;;) {

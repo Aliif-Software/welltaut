@@ -1,6 +1,6 @@
 # WellTaut C extensions
 
-Use `welltaut_extensions.h` to add functions, validators, plugins and listeners to a native engine. This optional C11 layer uses json-c for values and calls the versioned `welltaut.h` interface. Programs using the raw ABI can continue to link only `welltaut.native`.
+Use `welltaut_extensions.h` to add functions, validators, plugins and listeners to a native engine. The C11 header uses opaque `wt_json *` values and requires only standard headers. The implementation links json-c and the versioned `welltaut.h` interface. Include `<json-c/json.h>` if you want direct access to the backend's constructors and accessors. Programs using the raw ABI can continue to link only `welltaut.native`.
 
 ## Build the example
 
@@ -29,10 +29,15 @@ The example starts at 4, previews 23, commits 19 and rejects a derived write to 
 ```c
 #include "welltaut_extensions.h"
 
-static wt_answer twice(void *user, json_object *args) {
+static wt_answer twice(void *user, wt_json *args) {
     (void)user;
-    double n = json_object_get_double(json_object_array_get_idx(args, 0));
-    return (wt_answer){ .kind = WT_VALUE, .value = json_object_new_double(n * 2) };
+    wt_json *arg;
+    double n;
+    if (!wt_json_item(args, 0, &arg) || !wt_json_get_number(arg, &n))
+        return (wt_answer){ .kind = WT_DIAGNOSTIC, .code = "NUMBER", .message = "Expected a number" };
+    wt_json *result = wt_json_new_number(n * 2);
+    if (!result) return (wt_answer){ .kind = WT_ABORT };
+    return (wt_answer){ .kind = WT_VALUE, .value = result };
 }
 
 bool install(wt_engine *engine) {
@@ -50,6 +55,13 @@ Create the engine with `wt_engine_create`. Register calculation functions before
 - `wt_engine_subscribe` returns a nonzero subscription ID on success. `wt_engine_unsubscribe` is safe inside a listener. A listener attached during notification starts receiving changes at the next publication. Avoid nested writes and destruction from callbacks.
 - Use `wt_engine_export` and `wt_engine_import` for V2 snapshots. `wt_engine_undo` and `wt_engine_redo` use the live session history. The application owns callback code and user data.
 
+## Inspect and exchange data
+
+- `wt_view_cell` returns `exists` and `visible` with an optional `value` or `error`. An unknown path defaults to visible. Test `exists` before treating the path as a declaration. `wt_json_member(cell, "value", &value)` returns true for an explicit null even though `value` is `NULL`. Use `wt_view_explain` for dependency details.
+- The `wt_command_*` helpers build set, delete, reset, metadata and row commands. Use `wt_engine_dispatch` for a single command. `wt_engine_with_preview` calls a synchronous projection with a temporary view and proposed changes. Keep the projection's result in user data. The engine discards the stage when the projection returns.
+- `wt_engine_lint` checks declarations and `wt_engine_migrate` transforms snapshots. `wt_engine_import_with_options` accepts `applyDefaults` and `allowSchemaVersionMismatch`. `wt_engine_import_structured` accepts `"patch"` or `"replace"` and applies plugin derivations in the same transaction. For `wt_engine_export_structured` use `includeComputed` and `leafPaths` to control projection.
+- Install a `wt_error_handler` with `wt_engine_set_error_handler` to observe operation failures and `WT_VALIDATOR_ERROR`. Copy the supplied code and path if needed after the callback. Keep the handler free of engine writes.
+
 ## Schedule remote work
 
 Call `wt_engine_register_async_validator` for each check on a path. Checks run in registration order. `wt_engine_validate_async` returns false on failure. A successful call with ticket zero means no work started. Each start callback must schedule its work, retain the ticket and return. Returning false aborts the chain.
@@ -60,4 +72,4 @@ On the engine's owner thread, call `wt_engine_resolve_async` with the callback's
 
 Keep the engine on one thread. Stop or detach outstanding application work before `wt_engine_destroy`. After destruction no callback, view or ticket may be used with the engine.
 
-JSON arguments and callback inputs are borrowed and read-only. Retain a reference with `json_object_get` to use an input after return. Release each owned JSON result with `json_object_put`. `wt_view_value` can return `NULL` for a missing or null field. Use `wt_view_explain` to distinguish these cases. `wt_engine_error` and `wt_engine_error_code` are borrowed. Read them immediately after a failure. A transport failure closes the session because a write may already have committed.
+JSON arguments and callback inputs are borrowed and read-only. Use `wt_json_parse` for input and `wt_json_text` for a borrowed serialization. Retain a reference with `wt_json_retain` to use an input after return. Release each owned JSON result with `wt_json_release`. `wt_view_value` can return `NULL` for a missing or null field. Use `wt_view_cell` to distinguish these cases. `wt_engine_error` and `wt_engine_error_code` are borrowed. Read them immediately after a failure. A transport failure closes the session because a write may already have committed.
