@@ -50,7 +50,7 @@ class Functions:
         self._handlers.clear()
         self._definitions.clear()
 
-    def execute(self, command: Record, *, evaluate: bool = True) -> Record:
+    def execute(self, command: Record, *, evaluate: bool = True, owned: bool = False) -> Record:
         if self._calling:
             raise WellTautError("REENTRANT_TRANSACTION")
         if not evaluate or not self._handlers:
@@ -65,7 +65,7 @@ class Functions:
                 raise RuntimeError("Empty function request")
             # Freeze the original input before a callback can mutate a shared
             # schema or snapshot. Replies without callbacks need no copy.
-            if not answers:
+            if not owned and not answers:
                 body["command"] = _snapshot(command)
             body["revision"] = result["revision"]
             for call in result["calls"]:
@@ -102,6 +102,13 @@ class Validators:
     def clear(self) -> None:
         self._handlers.clear()
 
+    def prepare(self, selection: Record) -> Record:
+        # A validator may hold a reference to the caller's candidate or path
+        # list. Both requests must see the selection used to choose the rules.
+        if self._handlers:
+            selection = _snapshot(selection)
+        return {**selection, "context": self.context(selection)}
+
     def context(self, selection: Record) -> Record:
         if not self._handlers:
             return {}
@@ -118,7 +125,7 @@ class Validators:
                     if not isinstance(passed, bool):
                         raise TypeError("A validator must return a boolean")
                     results[name] = passed
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - a failed plugin becomes a validation issue
                     self._report(error)
                     results[name] = None
         return {"validators": outcomes}

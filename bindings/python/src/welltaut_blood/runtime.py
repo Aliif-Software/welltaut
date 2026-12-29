@@ -6,6 +6,7 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Self
 
 from wasmtime import Func, Instance, Memory, Module, Store
 
@@ -49,7 +50,7 @@ class Runtime:
         if self.closed:
             raise RuntimeError("The runtime is closed")
 
-    def __enter__(self) -> Runtime:
+    def __enter__(self) -> Self:
         self._ensure_open()
         return self
 
@@ -88,7 +89,7 @@ class Runtime:
             raise RuntimeError("Incomplete WASM reply")
         reply = json.loads(data)
         if not isinstance(reply, dict):
-            raise ValueError("Expected a WASM response object")
+            raise TypeError("Expected a WASM response object")
         return reply
 
     def calculate(self, request: bytes) -> Record:
@@ -136,7 +137,7 @@ class _Session:
     def closed(self) -> bool:
         return not self._handle or self.runtime.closed
 
-    def __enter__(self) -> _Session:
+    def __enter__(self) -> Self:
         self.runtime._ensure_open()
         if self._handle:
             raise RuntimeError("The session is already open")
@@ -163,6 +164,6 @@ class _Session:
         except BaseException as error:
             try:
                 self.close()
-            except Exception as cleanup:
+            except Exception as cleanup:  # noqa: BLE001 - preserve the original transport error
                 error.add_note(f"Could not dispose failed session: {cleanup}")
             raise

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Literal, NotRequired, Protocol, TypedDict, TypeVar, cast
+from typing import Any, Literal, NotRequired, Protocol, Self, TypedDict, TypeVar, cast
 
 Value = bool | float | int | str | None | list["Value"]
 Record = dict[str, Any]
@@ -264,7 +264,7 @@ class EventSubscription:
             callback, self._cancel = self._cancel, None
             callback()
 
-    def __enter__(self) -> EventSubscription:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc: object) -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from types import TracebackType
-from typing import Any
+from typing import Any, Self
 
 from .contracts import (
     Command,
@@ -29,7 +29,7 @@ class Stage:
     def _send(self, kind: str, body: Any = None) -> Record:
         return self._request({"stage": {kind: body}})
 
-    def __enter__(self) -> Stage:
+    def __enter__(self) -> Self:
         started = self._send("begin")
         self._open = True
         self._remaining = started["maxDerivedCommands"]

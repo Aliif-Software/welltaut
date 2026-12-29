@@ -8,7 +8,7 @@ import logging
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, Literal, TypeVar, cast
+from typing import Any, Literal, Self, TypeVar, cast
 
 from .contracts import (
     Arity,
@@ -107,7 +107,7 @@ class WtEngine:
         self._plugins: list[Plugin] = []
         self._listeners: dict[object, Listener] = {}
 
-    def __enter__(self) -> WtEngine:
+    def __enter__(self) -> Self:
         self._ensure_open()
         return self
 
@@ -155,7 +155,7 @@ class WtEngine:
     def _notify(self, callback: Callable[..., None], *args: Any) -> None:
         try:
             callback(*args)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - observers cannot roll back a published change
             self._report(error)
 
     @property
@@ -207,11 +207,19 @@ class WtEngine:
 
     def compile(self, schema: Record, *, options: Record | None = None) -> Record:
         with self._operation():
-            reply = self._request({"compile": {"schema": schema, "options": options or {}}})
+            observers = [p.on_compile for p in self._plugins if type(p).on_compile is not Plugin.on_compile]
+            request = {"schema": schema, "options": options or {}}
+            # Capture once before a host function or observer can change the
+            # caller's schema. The last observer can keep the private copy.
+            if observers:
+                request = _snapshot(request)
+            reply = self._functions.execute({"compile": request}, owned=bool(observers))
             self._revision = reply["revision"]
-            for plugin in self._plugins:
-                if type(plugin).on_compile is not Plugin.on_compile:
-                    self._notify(plugin.on_compile, _snapshot(schema), self._view)
+            for index, observer in enumerate(observers, 1):
+                declarations = request["schema"]
+                if index < len(observers):
+                    declarations = _snapshot(declarations)
+                self._notify(observer, declarations, self._view)
             return reply
 
     def _publish(self, reply: Record) -> ChangeSet:
@@ -331,16 +339,14 @@ class WtEngine:
             check: Record = {"path": path}
             if value is not _MISSING:
                 check["value"] = value
-            check["context"] = self._validators.context(check)
-            return ValidationResult.from_reply(self._request({"validate": check})["result"])
+            return ValidationResult.from_reply(
+                self._request({"validate": self._validators.prepare(check)})["result"]
+            )
 
     def validation_status(self, query: Record | Sequence[str] | None = None) -> Record:
         with self._operation():
-            selection = {"query": query}
-            context = self._validators.context(selection)
-            return cast(
-                Record, self._request({"validationView": {**selection, "context": context}})["status"]
-            )
+            selection = self._validators.prepare({"query": query})
+            return cast(Record, self._request({"validationView": selection})["status"])
 
     async def validate_async(self, path: str, value: Value) -> ValidationResult:
         """Run registered checks in order. Blood rejects obsolete tickets."""
@@ -366,7 +372,7 @@ class WtEngine:
                     ):
                         raise TypeError("An async validator must return a sequence of messages")
                     errors.extend(messages)
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - report user errors, propagate cancellation
                     errors.append(f"Async validation error: {error}")
                 if self._session.closed:
                     return ignored
@@ -389,7 +395,7 @@ class WtEngine:
                 try:
                     with self._operation():
                         self._send({"asyncValidation": {"type": "cancel", "path": path, "ticket": ticket}})
-                except Exception as cleanup:
+                except Exception as cleanup:  # noqa: BLE001 - preserve the original cancellation
                     error.add_note(f"Could not cancel validation: {cleanup}")
             raise
 

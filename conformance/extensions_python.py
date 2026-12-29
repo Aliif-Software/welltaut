@@ -78,9 +78,11 @@ class Extensions(unittest.IsolatedAsyncioTestCase):
 
         engine = self.engine
         engine.compile(SCHEMA)
-        with patch.object(self.runtime, "_take", return_value=-3):
-            with self.assertRaisesRegex(RuntimeError, "retrieve session"):
-                engine.set_value("qty", 5)
+        with (
+            patch.object(self.runtime, "_take", return_value=-3),
+            self.assertRaisesRegex(RuntimeError, "retrieve session"),
+        ):
+            engine.set_value("qty", 5)
         self.assertFalse(engine.view.is_compiled)
         with self.assertRaises(RuntimeError):
             engine.export_state()
@@ -177,6 +179,50 @@ class Extensions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(schema["qty"]["value"], 10)
         self.assertEqual(engine.view.get_value("qty"), 2)
         self.assertEqual(engine.view.get_value("total"), 4)
+
+    def test_compile_hooks_observe_the_submitted_schema(self):
+        schema = {"qty": {"value": 2}, "total": {"rule": "CHANGE(qty)"}}
+        seen = []
+
+        def change(value):
+            schema["qty"]["value"] = 10
+            return value * 2
+
+        class Observer(Plugin):
+            def on_compile(self, declarations, view):
+                seen.append((declarations["qty"]["value"], view.get_value("qty")))
+                declarations["qty"]["value"] = 11
+                schema["qty"]["value"] = 12
+
+        self.engine.register_function("CHANGE", 1, change)
+        self.engine.register_plugin(Observer())
+        self.engine.register_plugin(Observer())
+        self.engine.compile(schema)
+        self.assertEqual(seen, [(2, 2), (2, 2)])
+        self.assertEqual(schema["qty"]["value"], 12)
+        self.assertEqual(self.engine.view.get_value("total"), 4)
+
+    def test_named_check_cannot_redirect_a_pending_query(self):
+        candidate = [2]
+        paths = ["items"]
+
+        def check(value, context):
+            candidate.clear()
+            paths[0] = "other"
+            return True
+
+        self.engine.register_validator("checkItems", check)
+        rules = [
+            {"rule": "checkItems", "message": "Invalid"},
+            {"rule": "SUM(items) > 0", "message": "Expected positive items"},
+        ]
+        self.engine.compile({"items": {"value": [1], "validations": rules}, "other": {"value": 4}})
+        self.assertTrue(self.engine.validate("items", candidate).valid)
+        self.assertEqual(candidate, [])
+        paths[0] = "items"
+        status = self.engine.validation_status(paths)
+        self.assertEqual(paths, ["other"])
+        self.assertEqual([item["path"] for item in status["results"]], ["items"])
 
     def test_mutable_boundaries(self):
         engine = self.engine

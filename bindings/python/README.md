@@ -104,4 +104,6 @@ Register multiple checks on the same path to run them in order. Each returns a s
 
 ## Ownership
 
+Each `on_compile` observer receives its own copy of the submitted schema. A host function that changes the original input cannot change what observers see. Named validators use a stable candidate and path selection throughout each check. Plugins and listeners may retain their detached changes.
+
 Use one owner and event loop for an engine. Close engines when finished. For several independent documents, use `with Runtime() as runtime` and pass it to `WtEngine(runtime)`. Each engine closes its own session. Only the owner closes a shared runtime. `Runtime.close()` releases the store and invalidates all its sessions. A transport failure closes the affected session because the write may already have committed. To run from the source tree, set `PYTHONPATH=bindings/python/src` and pass `WtEngine("build/blood/welltaut.wasm")`. `Runtime.calculate` and `Runtime.session` remain available for direct UTF-8 JSON requests.
