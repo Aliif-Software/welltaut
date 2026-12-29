@@ -20,6 +20,7 @@ async function stageAdapter(name) {
   const manifest = JSON.parse(await readFile(join(src, 'package.json'), 'utf8'));
   if (manifest.dependencies?.['@welltaut/core'] !== 'workspace:^')
     throw new Error('Unexpected Core dependency in ' + name);
+  const referenceVersion = manifest.version;
   manifest.version = version;
   manifest.dependencies['@welltaut/core'] = '^' + version;
   delete manifest.scripts;
@@ -29,7 +30,13 @@ async function stageAdapter(name) {
   await mkdir(dir);
   for (const file of manifest.files) {
     const source = file === 'CHANGELOG.md' ? core : src;
-    await cp(join(source, file), join(dir, file), { recursive: true });
+    if (file === 'README.md') {
+      const readme = await readFile(join(source, file), 'utf8');
+      // Keep links to the reference API while describing the staged dependency.
+      await writeFile(join(dir, file), readme.replaceAll('^' + referenceVersion, '^' + version));
+    } else {
+      await cp(join(source, file), join(dir, file), { recursive: true });
+    }
   }
   await writeFile(join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
 }

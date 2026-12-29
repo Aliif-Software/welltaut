@@ -1,0 +1,199 @@
+"""Public callback contracts. Host code never receives the writable session."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal, NotRequired, Protocol, TypedDict
+
+Value = bool | float | int | str | None | list["Value"]
+Record = dict[str, Any]
+
+
+class Command(TypedDict):
+    type: Literal["SET_VALUE", "DELETE", "RESET", "PATCH_METADATA", "APPEND_ITEM", "REMOVE_ITEM", "MOVE_ITEM"]
+    path: str
+    payload: NotRequired[Value | Record]
+    unset: NotRequired[Sequence[str]]
+    index: NotRequired[int]
+    rowKey: NotRequired[str]
+    toPosition: NotRequired[int]
+    origin: NotRequired[Literal["USER", "SYSTEM", "AI"]]
+
+
+def set_value(path: str, value: Value) -> Command:
+    return {"type": "SET_VALUE", "path": path, "payload": value}
+
+
+class WellTautError(RuntimeError):
+    """A rejected command. The code and path are independent of the message."""
+
+    def __init__(self, code: str, path: str = "", message: str = ""):
+        super().__init__(message or (f"{code} at {path}" if path else code))
+        self.code = code
+        self.path = path
+
+
+@dataclass(frozen=True)
+class FunctionError:
+    """Return a field diagnostic. Raising an exception aborts the transaction."""
+
+    code: str
+    message: str
+
+
+@dataclass(frozen=True)
+class Arity:
+    minimum: int
+    maximum: int | None = None
+
+    def definition(self) -> Record:
+        if self.maximum is None:
+            return {"kind": "variadic", "min": self.minimum}
+        return {"kind": "range", "min": self.minimum, "max": self.maximum}
+
+
+@dataclass(frozen=True)
+class CollectionRow:
+    key: str
+    index: int
+
+
+class ReadonlyEngineView(Protocol):
+    @property
+    def is_compiled(self) -> bool: ...
+
+    def get_value(self, path: str) -> Value: ...
+
+    def is_field_visible(self, path: str) -> bool: ...
+
+    def explain(self, path: str) -> Record: ...
+
+    def get_collection_rows(self, path: str) -> tuple[CollectionRow, ...]: ...
+
+    def get_presentation_rows(self, path: str) -> tuple[CollectionRow, ...]: ...
+
+
+@dataclass(frozen=True)
+class ChangeSet:
+    revision: int
+    changes: Mapping[str, Value]
+    errors: Mapping[str, str]
+    decimals: tuple[str, ...]
+    removed_fields: tuple[str, ...]
+    replaced_fields: tuple[str, ...]
+    membership_changed_paths: tuple[str, ...]
+    validation_changed_paths: tuple[str, ...]
+    deleted_paths: tuple[str, ...]
+    visibility_changes: Mapping[str, bool]
+    order_changed_paths: tuple[str, ...]
+    presence_changed_paths: tuple[str, ...]
+    metadata_changed_paths: tuple[str, ...]
+    diagnostics: Mapping[str, Record]
+    visibility_error_changes: Mapping[str, Record | None]
+
+    @classmethod
+    def from_reply(cls, reply: Record) -> ChangeSet:
+        return cls(
+            revision=reply["revision"],
+            changes=reply["values"],
+            errors=reply["errors"],
+            decimals=tuple(reply["decimals"]),
+            removed_fields=tuple(reply.get("removedFields", ())),
+            replaced_fields=tuple(reply.get("replacedFields", ())),
+            membership_changed_paths=tuple(reply.get("membershipChangedPaths", ())),
+            validation_changed_paths=tuple(reply.get("validationChangedPaths", ())),
+            deleted_paths=tuple(reply.get("deletedPaths", ())),
+            visibility_changes=reply.get("visibilityChanges", {}),
+            order_changed_paths=tuple(reply.get("orderChangedPaths", ())),
+            presence_changed_paths=tuple(reply.get("presenceChangedPaths", ())),
+            metadata_changed_paths=tuple(reply.get("metadataChangedPaths", ())),
+            diagnostics=reply.get("diagnostics", {}),
+            visibility_error_changes=reply.get("visibilityErrorChanges", {}),
+        )
+
+
+class Plugin:
+    """Override the hooks you use. Read the staged view when deriving edits."""
+
+    def init(self, view: ReadonlyEngineView) -> None:
+        pass
+
+    def on_compile(self, schema: Record, view: ReadonlyEngineView) -> None:
+        pass
+
+    def derive_commands(self, command: Command, view: ReadonlyEngineView) -> Iterable[Command]:
+        return ()
+
+    def after_transaction(self, change: ChangeSet, view: ReadonlyEngineView) -> None:
+        pass
+
+    def on_destroy(self) -> None:
+        pass
+
+
+@dataclass(frozen=True)
+class ValidatorContext:
+    path: str
+    engine: ReadonlyEngineView
+
+
+@dataclass(frozen=True)
+class ValidationMessage:
+    rule: str
+    message: str
+    code: str | None = None
+
+
+@dataclass(frozen=True)
+class ValidationResult:
+    path: str
+    valid: bool
+    errors: tuple[ValidationMessage, ...] = ()
+    warnings: tuple[ValidationMessage, ...] = ()
+    accepted: bool = True
+
+    @classmethod
+    def from_reply(cls, result: Record) -> ValidationResult:
+        return cls(
+            result["path"],
+            result["valid"],
+            tuple(ValidationMessage(**entry) for entry in result["errors"]),
+            tuple(ValidationMessage(**entry) for entry in result["warnings"]),
+        )
+
+
+Function = Callable[..., Value | FunctionError]
+Validator = Callable[[Value, ValidatorContext], bool]
+AsyncValidator = Callable[[Value, ValidatorContext], Awaitable[Sequence[str]]]
+Listener = Callable[[ChangeSet], None]
+
+
+class FunctionRegistry(Protocol):
+    def register_function(self, name: str, arity: int | Arity, function: Function) -> None: ...
+
+
+class ValidatorRegistry(Protocol):
+    def register_validator(self, name: str, validate: Validator) -> None: ...
+
+    def register_async_validator(self, path: str, validate: AsyncValidator) -> None: ...
+
+    def unregister_async_validator(self, path: str) -> None: ...
+
+
+class EventSubscription:
+    """Unsubscribe explicitly or use a with block. Closing twice is safe."""
+
+    def __init__(self, cancel: Callable[[], None]):
+        self._cancel: Callable[[], None] | None = cancel
+
+    def close(self) -> None:
+        if self._cancel is not None:
+            callback, self._cancel = self._cancel, None
+            callback()
+
+    def __enter__(self) -> EventSubscription:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()

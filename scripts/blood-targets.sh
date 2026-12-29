@@ -21,6 +21,7 @@ PATH="$PWD/node_modules/.bin:$PATH" wasm-opt --enable-simd --enable-bulk-memory 
     --remove-unused-module-elements --vacuum --rse --code-folding --merge-blocks \
     --remove-unused-brs --vacuum --optimize-instructions --duplicate-function-elimination \
     --merge-similar-functions --remove-unused-module-elements --vacuum --reorder-locals \
+    --merge-blocks --remove-unused-brs --optimize-instructions --vacuum \
     "$out/welltaut.raw.wasm" -o "$out/welltaut.wasm"
 # An older build may have left the module executable. npm retains that bit.
 chmod 644 "$out/welltaut.wasm"

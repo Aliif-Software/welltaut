@@ -17,7 +17,8 @@ async function copy(from, file, destination = file) {
 // A cached MSBuild output can retain an earlier commit or absolute PDB
 // path even after the pack flags change. Only clear the SDK's build outputs.
 const managed = join(out, 'managed');
-await Promise.all([sdk, managed].map((path) => rm(path, { force: true, recursive: true })));
+const python = join(out, 'python');
+await Promise.all([sdk, managed, python].map((path) => rm(path, { force: true, recursive: true })));
 await mkdir(sdk, { recursive: true });
 for (const name of ['welltaut.wasm', 'welltaut.native', 'welltaut.h']) await copy(out, name);
 for (const name of tarballs) await copy(out, 'packages/' + name, 'npm/' + name);
@@ -26,6 +27,25 @@ await copy(root, 'bindings/SDK.md', 'README.md');
 await copy(root, 'docs/BLOOD-ABI.md');
 await copy(root, 'examples/blood/commands');
 await copy(root, 'examples/blood/invoice.json');
+await copy(root, 'examples/blood/extensions.json');
+await copy(root, 'examples/blood/extensions.py');
+await copy(root, 'LICENSE', 'bindings/python/LICENSE');
+for (const name of await readdir(join(root, 'bindings/c'))) {
+  if (/\.(?:c|h|md)$/.test(name)) await copy(root, 'bindings/c/' + name);
+}
+
+// Keep the source example importable with just Wasmtime. The wheel additionally
+// embeds the same module, so an installed application needs no filesystem path.
+const moduleDir = 'src/welltaut_blood';
+for (const name of ['pyproject.toml', 'README.md']) await copy(root, 'bindings/python/' + name);
+for (const name of await readdir(join(root, 'bindings/python', moduleDir))) {
+  if (name.endsWith('.py') || name === 'py.typed') await copy(root, 'bindings/python/' + moduleDir + '/' + name);
+}
+await cp(join(sdk, 'bindings/python'), python, { recursive: true });
+await cp(join(sdk, 'welltaut.wasm'), join(python, moduleDir, 'welltaut.wasm'));
+run('uv', ['build', '--wheel', '--offline', '--no-cache', python]);
+const wheel = 'welltaut_blood-' + version + '-py3-none-any.whl';
+await copy(python, 'dist/' + wheel, 'python/' + wheel);
 await copy(root, 'examples/blood/wasmtime_host.py');
 await copy(root, 'examples/blood/requirements.txt');
 for (const folder of ['bindings/dotnet', 'examples/blood']) {

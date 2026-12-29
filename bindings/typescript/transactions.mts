@@ -160,48 +160,60 @@ export class Transactions {
       imported: true,
     });
   }
+  #applyOne(frame: Frame, action: Action, alreadyApplied: boolean) {
+    const isolated = captureAction(action);
+    this.#trackDate(isolated);
+    if (isolated.type === 'MOVE_ITEM' && this.#events.lifecycle.recordMoves) {
+      const { path, rowKey, toPosition } = isolated;
+      const { position: from } = request(this.readSession, { row: { path, rowKey } });
+      if (from !== undefined && from !== toPosition)
+        frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
+    }
+    if (!alreadyApplied) request(this.#owner.session, { stage: { apply: encodeAction(isolated) } });
+    frame.rows.stage(isolated);
+    if (['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type)) {
+      frame.rowIndex?.clear();
+      frame.schemaEdits++;
+    }
+    frame.commands.push(isolated);
+    return isolated;
+  }
+
+  #derive(frame: Frame, command: Action): Action[] {
+    const next: Action[] = [];
+    const prior = this.#deriving;
+    this.#deriving = true;
+    try {
+      this.#events.plugins.derive(command, (derived) => {
+        if (++frame.derived > this.#limits.maxDerivedCommands)
+          throw new WtProtocolError('WT_MAX_DERIVED_COMMANDS_EXCEEDED');
+        next.push(derived);
+      });
+    } finally {
+      this.#deriving = prior;
+    }
+    return next;
+  }
+
   #apply(frame: Frame, command: Action, alreadyApplied = false) {
     if (frame !== this.#frame) throw new WtProtocolError('WT_NO_ACTIVE_TRANSACTION');
     frame.check();
     try {
-      let pass = 0;
-      let commands = [command];
-      while (commands.length) {
-        const next: Action[] = [];
-        for (const action of commands) {
-          const isolated = captureAction(action);
-          this.#trackDate(isolated);
-          if (isolated.type === 'MOVE_ITEM' && this.#events.lifecycle.recordMoves) {
-            const { path, rowKey, toPosition } = isolated;
-            const { position: from } = request(this.readSession, { row: { path, rowKey } });
-            if (from !== undefined && from !== toPosition)
-              frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
-          }
-          if (alreadyApplied) alreadyApplied = false;
-          else request(this.#owner.session, { stage: { apply: encodeAction(isolated) } });
-          frame.rows.stage(isolated);
-          if (['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type)) {
-            frame.rowIndex?.clear();
-            frame.schemaEdits++;
-          }
-          frame.commands.push(isolated);
-          if (this.#events.plugins.derives) {
-            const prior = this.#deriving;
-            this.#deriving = true;
-            try {
-              this.#events.plugins.derive(isolated, (derived) => {
-                if (++frame.derived > this.#limits.maxDerivedCommands)
-                  throw new WtProtocolError('WT_MAX_DERIVED_COMMANDS_EXCEEDED');
-                next.push(derived);
-              });
-            } finally {
-              this.#deriving = prior;
-            }
-          }
-        }
-        if (next.length && ++pass > this.#limits.maxDerivationPasses)
+      let current = this.#applyOne(frame, command, alreadyApplied);
+      if (!this.#events.plugins.derives) return;
+      // Keep public commands in the host for metadata removal and pre-move
+      // history. Visit each subtree before its siblings, as stage.derive does.
+      const pending: { action: Action; depth: number }[] = [];
+      let depth = 0;
+      for (;;) {
+        const next = this.#derive(frame, current);
+        if (next.length && depth >= this.#limits.maxDerivationPasses)
           throw new WtProtocolError('MAX_DERIVATION_PASSES_EXCEEDED');
-        commands = next;
+        for (let i = next.length - 1; i >= 0; i--) pending.push({ action: next[i], depth: depth + 1 });
+        const child = pending.pop();
+        if (!child) return;
+        depth = child.depth;
+        current = this.#applyOne(frame, child.action, false);
       }
     } catch (error) {
       frame.failed ??= { error };

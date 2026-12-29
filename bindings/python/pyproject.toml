@@ -1,0 +1,13 @@
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "welltaut-blood"
+version = "0.0.1"
+description = "WellTaut rules, validation and plugins on WebAssembly"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["wasmtime==51.0.0"]
+license = "MIT"
+license-files = ["LICENSE"]

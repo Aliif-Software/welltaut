@@ -31,6 +31,7 @@ priv struct Stage {
     local_reads: Option<bool> = .None
     plan: Option<RecordPlan> = .None
     cursor: u64 = 0
+    derived: Derivations = Derivations {}
     sealed: bool = false
     imported: bool = false
 }
@@ -166,6 +167,7 @@ priv fn stage_query(live: LiveSession, kind: str, query: std.json.Value) -> str 
         "visibility" => render_visibility(live, query)?,
         "validate" => validate_request(live, query)?,
         "validationFunctions" => validation_functions(live, query)?,
+        "validationInputs" => validation_inputs(live, query)?,
         "validationPaths" => validation_paths(live, query)?,
         "validationView" => {
             let .Some(selection) = query.get_view("query") else { fail bad_request("query") }
@@ -309,6 +311,14 @@ priv fn stage_command(mut live: LiveSession, request: std.json.Value) -> str fai
     if kind == "project" {
         if !live.stages.is_empty() { fail SessionIssue { code: "WT_TRANSACTION_ALREADY_ACTIVE", path: kind.clone() } }
         return apply_commands(mut live, values.get(0), EditMode.Project)?
+    }
+    if kind == "derive" {
+        if live.stages.is_empty() { fail no_transaction() }
+        let index = live.stages.len() - 1
+        return derive_next(mut live, index, values.get(0))?
+    }
+    if !live.stages.is_empty() && live.stages[live.stages.len() - 1].derived.depth > 0 && kind != "read" && kind != "discard" {
+        fail bad_request("derive")
     }
     if kind == "apply" || kind == "read" || kind == "import" || kind == "planImport" ||
         kind == "structuredBegin" || kind == "structuredNext" || kind == "structuredImport" {

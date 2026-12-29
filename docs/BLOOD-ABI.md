@@ -83,8 +83,47 @@ try {
 | Validation       | `validate` tests a field or candidate. `validationStatus` supports exact and scoped checks. `asyncValidation` issues and resolves tickets. Run I/O in the host only when a ticket was issued.                              |
 | Tools            | `parse`, `evaluate`, `fieldExpression`, `graph` and `pattern` expose expression, dependency and bounded matching tools.                                                                                                    |
 
+## Host extensions
+
+The high-level SDKs handle the exchanges below. A direct host keeps callback identities, resources and subscription handles in its process. Use the same session for the complete exchange. Never put executable code in a snapshot.
+
+### Staged derivation
+
 A callback batch uses `stage` with `begin`, repeated `apply` or `read` operations, `seal` and `commit`. If the host has no need to inspect the prepared result, it can send `{"stage":{"finish":null}}` on the outer stage in place of `seal` followed by `commit`. The engine validates the complete reply before publishing. On a callback error, discard the active stage. Nested stages are savepoints. Commit a nested stage into its parent before sealing the outer stage. For a read-only value projection, send `stage.project` with the writes, use `stage.read`, then `stage.discard`.
 
-For eager custom functions, `withFunctions` wraps a command, function definitions and answers grouped by opaque scope. A reply with `calls` is provisional. Return answers in request order and resubmit the wrapper with the same revision and the accumulated answers. The .NET binding includes this loop and examples of synchronous callbacks and asynchronous validation.
+For each original command, send `stage.apply`, then ask the installed plugins for derived commands in registration order. Use `stage.read` inside a hook to inspect the current tentative state. Submit the ordered array with `stage.derive`, including an empty array when there are no children. The reply's `action` is the next command, already applied. Derive its children in turn. An `action` of null ends the traversal for this root. Do not reapply the returned action.
+
+```jsonl
+{"stage":{"begin":null}}
+{"stage":{"apply":{"type":"SET_VALUE","path":"qty","payload":4}}}
+{"stage":{"read":{"explain":"line"}}}
+{"stage":{"derive":[{"type":"SET_VALUE","path":"fee","payload":9}]}}
+{"stage":{"derive":[]}}
+{"stage":{"finish":null}}
+```
+
+Descendants run before siblings. A batch can add at most 256 commands across all roots, up to 10 levels below any root. While a traversal is active the host can read, derive or discard. A rejection requires discarding the stage. For previews, use `seal` followed by `discard`. Only a changed committed revision triggers transaction notifications.
+
+### Functions
+
+Send `{"checkFunction":{"name":"TWICE","arity":{"kind":"exact","count":1}}}` before recording the callback. It checks identifier syntax, arity, built-in name collisions and registry lifetime. The host checks duplicates in its own registry. A range uses `{"kind":"range","min":1,"max":3}` and a variadic function uses `{"kind":"variadic","min":1}`. The registry freezes at the first successful compilation.
+
+For eager custom functions, `withFunctions` wraps a command, function definitions and answers grouped by opaque scope. A reply with `calls` is provisional. Return answers in request order and resubmit the wrapper with the same revision and the accumulated answers. Answer each call with `{"value":8}` or a field diagnostic such as `{"error":{"code":"OUT_OF_RANGE","message":"Too large"}}`. Discard the stage if a callback aborts. Keep calculations free of external side effects because a preview or failed transaction can evaluate them too.
+
+### Named and asynchronous checks
+
+Request `{"validationInputs":{"path":"qty","value":4,"names":["underLimit"]}}` to select callbacks for a candidate. Omitting `value` selects the stored field. An explicit null is a candidate. To inspect a group, replace `path` and `value` with `query` set to null, a path array or an object with `scopes`. A scope identifies a `field`, `object`, `collection` or `row` by `kind` and `path`. A row also requires `rowKey`.
+
+The `inputs` array contains paths, applicable rule names and available values. Hidden stored fields are skipped. Run the requested predicates and send their outcomes in the context of `validate` or `validationView`. Each named outcome is true, false or null for a callback failure. Blood owns rule ordering, severity and diagnostics.
+
+```jsonl
+{"validate":{"path":"qty","value":4,"context":{"validators":{"qty":{"underLimit":false}}}}}
+{"asyncValidation":{"type":"register","path":"code"}}
+{"asyncValidation":{"type":"begin","path":"code","value":"taken"}}
+```
+
+A null ticket starts no work. For an issued ticket, collect messages from registered checks in order. Resolve with `type` set to `resolve`, the original `path` and `ticket`, an `errors` array of strings and any named predicate `context` for that candidate. A result with `accepted` set to false is stale. Cancel by ticket or unregister the path to invalidate pending work. The C facade uses a separate host ticket for each callback in a chain.
+
+### Arrays
 
 Plain JSON arrays carry indexed values. The TypeScript transport also encodes deep or shared arrays in a `$wtArray` table with backward `$ref` links. Keep this reserved representation for the transport. Ordinary interoperable documents should use plain arrays. The JSON decoder caps nesting at 128 levels.

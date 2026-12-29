@@ -127,6 +127,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
     if op == "pattern" { return pattern_request(live, values.get(0))? }
     if op == "parse" { return parse_request(live, values.get(0))? }
     if op == "evaluate" { return evaluate_request_json(live, values.get(0))? }
+    if op == "checkFunction" { return check_function(live, values.get(0))? }
     if op == "compile" { return replace_session(mut live, values.get(0))? }
     if op == "preflight" || op == "discover" {
         let host = live.engine.host.clone()
@@ -158,6 +159,7 @@ priv fn dispatch_command(mut live: LiveSession, request: std.json.Value, extensi
         },
         "validate" => validate_request(live, values.get(0))?,
         "validationFunctions" => validation_functions(live, values.get(0))?,
+        "validationInputs" => validation_inputs(live, values.get(0))?,
         "validationPaths" => validation_paths(live, values.get(0))?,
         "validationStatus" => validation_status(live, values.get(0), ValidationContext {})?,
         "validationView" => {

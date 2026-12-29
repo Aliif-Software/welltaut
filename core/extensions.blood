@@ -1,0 +1,112 @@
+namespace welltaut
+
+// A host owns its functions. Check names against the actual parser and builtin
+// table before the host stores a callback. A failed compile leaves this open.
+priv fn check_function(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let name = scope_text(request, "name")?
+    if live.revision != 0 { fail SessionIssue { code: "WT_REGISTRY_FROZEN", path: move name } }
+    if name.is_empty() || !identifier_start(name.byte(0)) { fail bad_request("name") }
+    for i in 1..name.len() {
+        if !identifier_start(name.byte(i)) && !digit(name.byte(i)) { fail bad_request("name") }
+    }
+    if builtin_accepts(name, 0).is_some() {
+        fail SessionIssue { code: "WT_DUPLICATE_FUNCTION", path: move name }
+    }
+    let .Some(arity) = request.get_view("arity") else { fail bad_request("arity") }
+    let _ = function_arity(arity)?
+    staged_ok(live)
+}
+
+// Each plugin receives the applied command and reads the same staged state.
+// Visit a child and all of its descendants before its next sibling. Every
+// root in a batch shares the count limit, but has its own depth budget.
+priv struct DerivedCommand {
+    action: std.json.Value
+    depth: u64
+}
+
+priv struct Derivations {
+    pending: Vec<DerivedCommand> = []
+    count: u64 = 0
+    depth: u64 = 0
+}
+
+priv fn derive_next(mut live: LiveSession, index: u64, commands: std.json.Value) -> str fails { SessionIssue } {
+    let .List { items } = commands else { fail bad_request("derive") }
+    if live.stages[index].sealed { fail bad_request("derive") }
+    let waiting = live.stages[index].derived.pending.len()
+    let depth = live.stages[index].derived.depth + 1
+    let count = live.stages[index].derived.count
+    if count + items.len() > 256 {
+        fail SessionIssue { code: "WT_MAX_DERIVED_COMMANDS_EXCEEDED", path: "" }
+    }
+    if waiting == 0 && items.len() == 0 {
+        live.stages[index].derived = Derivations { count }
+        return "{\"ok\":true,\"action\":null${live_status(live)}}"
+    }
+    let next = if items.len() > 0 { DerivedCommand { action: items.get(0).clone(), depth } }
+               else { live.stages[index].derived.pending[waiting - 1].clone() }
+    if next.depth > 10 { fail SessionIssue { code: "MAX_DERIVATION_PASSES_EXCEEDED", path: "" } }
+    // Do not advance the queue before the write succeeds. An eager callback
+    // may suspend evaluation and ask the host to retry the same operation.
+    let reply = check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"action\":${next.action.encode()}${live_status(live)}}")?
+    let _ = read_or_write_stage(mut live, index, "apply", next.action)?
+    if items.len() == 0 { let _ = live.stages[index].derived.pending.try_pop() }
+    else {
+        for i in 1..items.len() {
+            let action = items.get(items.len() - i).clone()
+            live.stages[index].derived.pending.push(DerivedCommand { action: move action, depth })
+        }
+    }
+    live.stages[index].derived.count += items.len()
+    live.stages[index].derived.depth = next.depth
+    reply
+}
+
+// Resolve a whole selection before issuing any host work. A candidate is
+// distinct from a stored value, including when the candidate is JSON null.
+priv fn validation_inputs(live: LiveSession, request: std.json.Value) -> str fails { SessionIssue } {
+    let .Some(raw) = request.get_view("names") else { fail bad_request("names") }
+    let names = Set.new<str>()
+    for name in json_strings(raw, "names")? { let _ = names.insert(name.clone()) }
+    let entries = Vec.new<Selected>()
+    let candidate = request.get_view("value")
+    if request.get_view("query") is .Some(query) {
+        if request.get_view("path").is_some() || candidate.is_some() { fail bad_request("query") }
+        if query is std.json.Value.Null {
+            for path in live.engine.validation.checks.keys_view() { entries.push(Selected { path: path.clone() }) }
+        } else if query is std.json.Value.List { .. } { entries = exact_selection(query)? }
+        else { entries = scope_query(live.engine, query)? }
+    } else {
+        let path = scope_text(request, "path")?
+        if candidate is .Some(value) { let _ = decode_input(value, path)? }
+        entries.push(Selected { path: move path })
+    }
+    let inputs = std.buf.new<std.json.Value>()
+    for entry in entries {
+        let path = entry.path
+        if entry.missing_key.is_some() || candidate.is_none() && !live.engine.is_visible(path) { continue }
+        let .Some(field) = live.engine.layout.fields.get_view(path) else { continue }
+        let rules = Set.new<str>()
+        for check in field.checks {
+            let name = trim_space(check.source)
+            if names.contains(name) { let _ = rules.insert(name.clone()) }
+        }
+        if rules.is_empty() { continue }
+        let input = std.json.object()
+        input.push("path", string_value(path))
+        let matches = std.buf.new<std.json.Value>()
+        for name in rules.items_view() { matches.push(string_value(name)) }
+        input.push("rules", std.json.Value.List { items: move matches })
+        if candidate is .Some(value) { input.push("value", value.to_owned()) }
+        else if live.engine.cells.get_view(path) is .Some(cell) {
+            if cell is Cell.Ready { value } {
+                let encoded = try { encode_result(value)? } catch { EvalIssue { .. } => fail bad_request(path) }
+                input.push("value", encoded)
+            }
+        }
+        inputs.push(input.finish())
+    }
+    let data = std.json.Value.List { items: move inputs }
+    check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"inputs\":${data.encode()}${live_status(live)}}")?
+}

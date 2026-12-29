@@ -1,0 +1,75 @@
+namespace welltaut
+
+test "host function registration follows builtin names, arity and compile lifetime" {
+    let s = new_live_session()
+    let arity = "{\"kind\":\"exact\",\"count\":1}"
+    let custom = "{\"checkFunction\":{\"name\":\"TWICE\",\"arity\":$arity}}"
+    let _ = execute_command(mut s, custom)?
+    for name in ["TODAY", "IF", "SUM", "UPPER", "MATCH"] {
+        assert issue_code(mut s, "{\"checkFunction\":{\"name\":\"$name\",\"arity\":$arity}}") == "WT_DUPLICATE_FUNCTION"
+    }
+    assert issue_code(mut s, "{\"checkFunction\":{\"name\":\"bad key\",\"arity\":$arity}}") == "WT_INVALID_COMMAND"
+    assert issue_code(mut s, "{\"checkFunction\":{\"name\":\"OK\",\"arity\":{\"kind\":\"range\",\"min\":3,\"max\":2}}}") == "WT_INVALID_COMMAND"
+    let _ = execute_command(mut s, "{\"compile\":{\"rules\":{}}}")?
+    assert issue_code(mut s, custom) == "WT_REGISTRY_FROZEN"
+}
+
+test "the derivation stack is depth first, reads staged fields and publishes one edit" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"inputs\":{\"n\":1},\"rules\":{\"twice\":\"n*2\"}}}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"begin\":null}}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"n\",\"value\":2}}}")?
+    let first = "{\"path\":\"n\",\"value\":3}"
+    let sibling = "{\"path\":\"n\",\"value\":4}"
+    let child = "{\"path\":\"n\",\"value\":5}"
+    let advance = "{\"stage\":{\"derive\":[]}}"
+    assert execute_command(mut s, "{\"stage\":{\"derive\":[$first,$sibling]}}")?.contains(first)
+    assert issue_code(mut s, "{\"stage\":{\"finish\":null}}") == "WT_INVALID_COMMAND"
+    let read = "{\"stage\":{\"read\":{\"read\":[\"twice\"]}}}"
+    assert execute_command(mut s, read)?.contains("\"twice\":6")
+    assert execute_command(mut s, "{\"stage\":{\"derive\":[$child]}}")?.contains(child)
+    assert execute_command(mut s, read)?.contains("\"twice\":10")
+    assert execute_command(mut s, advance)?.contains(sibling)
+    assert execute_command(mut s, advance)?.contains("\"action\":null")
+    assert as_number(s.engine.read("n")?)? == 1.0
+    assert execute_command(mut s, "{\"stage\":{\"finish\":null}}")?.contains("\"twice\":8")
+    assert s.past.len() == 1 && s.revision == 2
+    let _ = execute_command(mut s, "{\"undo\":null}")?
+    assert as_number(s.engine.read("n")?)? == 1.0
+}
+
+test "derived command and depth limits discard without advancing history" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"inputs\":{\"n\":0},\"rules\":{}}}")?
+    let push = "{\"stage\":{\"derive\":[{\"path\":\"n\",\"value\":1}]}}"
+    let begin = "{\"stage\":{\"begin\":null}}"
+    let discard = "{\"stage\":{\"discard\":null}}"
+    let _ = execute_command(mut s, begin)?
+    for _ in 0..10 { let _ = execute_command(mut s, push)? }
+    assert issue_code(mut s, push) == "MAX_DERIVATION_PASSES_EXCEEDED"
+    let _ = execute_command(mut s, discard)?
+    let _ = execute_command(mut s, begin)?
+    for _ in 0..256 {
+        let _ = execute_command(mut s, push)?
+        let _ = execute_command(mut s, "{\"stage\":{\"derive\":[]}}")?
+    }
+    assert issue_code(mut s, push) == "WT_MAX_DERIVED_COMMANDS_EXCEEDED"
+    let _ = execute_command(mut s, discard)?
+    assert s.revision == 1 && s.past.is_empty() && as_number(s.engine.read("n")?)? == 0.0
+}
+
+test "validator requests select registered predicates once and skip hidden stored fields" {
+    let s = new_live_session()
+    let checks = "[{\"rule\":\"allowed\",\"message\":\"first\"},{\"rule\":\" allowed \",\"message\":\"second\"},{\"rule\":\"required\",\"message\":\"required\"}]"
+    let schema = "{\"show\":{\"value\":false},\"name\":{\"value\":\"A\",\"validations\":$checks},\"other\":{\"value\":\"B\",\"visibility\":{\"rule\":\"show\",\"onHide\":\"preserve\"},\"validations\":$checks}}"
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":$schema}}")?
+    let query = "{\"validationInputs\":{\"names\":[\"allowed\"],\"query\":null}}"
+    assert execute_command(mut s, query)?.contains("\"inputs\":[{\"path\":\"name\",\"rules\":[\"allowed\"],\"value\":\"A\"}]")
+    let candidate = "{\"validationInputs\":{\"names\":[\"allowed\"],\"path\":\"name\",\"value\":null}}"
+    assert execute_command(mut s, candidate)?.contains("\"value\":null")
+    let _ = execute_command(mut s, "{\"stage\":{\"begin\":null}}")?
+    let _ = execute_command(mut s, "{\"stage\":{\"apply\":{\"path\":\"show\",\"value\":true}}}")?
+    assert execute_command(mut s, "{\"stage\":{\"read\":$query}}")?.contains("\"path\":\"other\"")
+    let _ = execute_command(mut s, "{\"stage\":{\"discard\":null}}")?
+    assert !execute_command(mut s, query)?.contains("\"path\":\"other\"")
+}

@@ -136,6 +136,7 @@ function evaluates(command: Command) {
   return (
     ('stage' in command &&
       ('apply' in command.stage ||
+        'derive' in command.stage ||
         'project' in command.stage ||
         'read' in command.stage ||
         'seal' in command.stage ||

@@ -317,6 +317,10 @@ type Queries = {
     { ok: true; result: ValidationResult }
   >;
   validationFunctions: Method<null, { ok: true; functions: Record<string, string[]> }>;
+  validationInputs: Method<
+    { names: readonly string[] } & ({ path: string; value?: Input } | { query: ValidationQuery }),
+    { ok: true; inputs: { path: string; rules: string[]; value?: Input }[] }
+  >;
   validationPaths: Method<ValidationQuery, { ok: true; paths: string[] }>;
   validationView: Method<{ query: ValidationQuery; context: ValidationContext }, StatusReply>;
 };
@@ -340,6 +344,7 @@ type Operations = Queries & {
   discover: Method<Calculation, { ok: true; functionNames: string[] }>;
   preflight: Method<Calculation, { ok: true; functionNames: string[] }>;
   lint: Method<LintRequest, { ok: true; lint: SchemaLintResult; functionNames: string[] }>;
+  checkFunction: Method<{ name: string; arity: FunctionArity }>;
   compile: Method<Calculation, Fields>;
   validationStatus: Method<ValidationQuery, StatusReply>;
   structuredExport: Method<{ includeComputed?: boolean; leafPaths?: boolean }, { ok: true; data: StructuredData }>;
@@ -358,6 +363,7 @@ type StageOperations = {
   project: Method<readonly Extract<Mutation, Edit | { type: 'SET_VALUE' }>[], Updates>;
   begin: Method<null | boolean>;
   apply: Method<Mutation>;
+  derive: Method<readonly Mutation[], { ok: true; action: Mutation | null }>;
   structuredImport: Method<StructuredImport>;
   structuredBegin: Method<StructuredImport>;
   structuredNext: Method<null, { ok: true; action: StructuredAction | null }>;

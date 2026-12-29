@@ -1,6 +1,6 @@
 # WellTaut Blood 0.0.1
 
-This branch implements the WellTaut 0.3.0 calculation and rules engine in Blood. It uses the same source for a native shared library and a standalone WebAssembly module. The build produces five local npm packages, a .NET binding and an SDK with runnable examples. Existing workspace packages stay at 0.3.0 for comparison.
+This branch implements the WellTaut 0.3.0 calculation and rules engine in Blood, including the 0.3.1 fixes. It uses the same source for a native shared library and a standalone WebAssembly module. The SDK includes five local npm packages, a Python wheel, a .NET package, a C extension layer and runnable examples. The workspace retains the 0.3.1 packages for comparison.
 
 ## Run an invoice
 
@@ -20,15 +20,21 @@ node examples/blood/session.mjs build/blood/welltaut.wasm examples/blood/command
 
 ## Choose a host
 
-| Host                            | Build output under `build/blood/`      | How to use it                                                                                                                                     |
-| ------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| JavaScript and TypeScript       | `core/`, `packages/*.tgz`              | Use the [WellTaut API](../API.md) from ESM or CommonJS.                                                                                           |
-| Browser                         | `core/`                                | Bundle the ESM entry. Allow WebAssembly compilation in the page's content security policy.                                                        |
-| Worker with static WASM imports | `core/dist/worker.mjs`                 | Resolve the `workerd` export condition and let the runtime load `welltaut.wasm` as a compiled module.                                             |
-| Python                          | `welltaut.wasm`                        | Run the [Wasmtime example](../examples/blood/wasmtime_host.py) with the pinned runtime in [requirements.txt](../examples/blood/requirements.txt). |
-| Other WebAssembly hosts         | `welltaut.wasm`                        | Implement the [versioned ABI](BLOOD-ABI.md) or use the SDK's standalone JavaScript transport.                                                     |
-| C or native FFI                 | `welltaut.h` and `welltaut.native`     | Link the library built for the host OS and CPU. See the [C example](../examples/blood/session.c).                                                 |
-| .NET 9                          | `sdk/nuget/WellTaut.Blood.0.0.1.nupkg` | Reference the [managed package](../bindings/dotnet/README.md) and supply the path to the matching native library.                                 |
+| Host                            | Build output under `build/blood/`                  | How to use it                                                                                                                            |
+| ------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| JavaScript and TypeScript       | `core/`, `packages/*.tgz`                          | Use the [WellTaut API](../API.md) from ESM or CommonJS.                                                                                  |
+| Browser                         | `core/`                                            | Bundle the ESM entry. Allow WebAssembly compilation in the page's content security policy.                                               |
+| Worker with static WASM imports | `core/dist/worker.mjs`                             | Resolve the `workerd` export condition and let the runtime load `welltaut.wasm` as a compiled module.                                    |
+| Python 3.11+                    | `sdk/python/welltaut_blood-0.0.1-py3-none-any.whl` | Install the [typed package](../bindings/python/README.md) with Wasmtime or run the [direct example](../examples/blood/wasmtime_host.py). |
+| Other WebAssembly hosts         | `welltaut.wasm`                                    | Implement the [versioned ABI](BLOOD-ABI.md) or use the SDK's standalone JavaScript transport.                                            |
+| C or native FFI                 | `welltaut.h` and `welltaut.native`                 | Link the native library for the host. Add the [C extension layer](../bindings/c/README.md) and json-c to install callbacks.              |
+| .NET 9                          | `sdk/nuget/WellTaut.Blood.0.0.1.nupkg`             | Reference the [managed package](../bindings/dotnet/README.md) and supply the path to the matching native library.                        |
+
+### Extend the engine
+
+Register calculation functions before the first successful compilation. Attach named validators to declarations and async checks to paths. Plugins read the staged document through a restricted view and return commands. Blood applies the entire edit atomically. A preview discards its changes and a committed edit notifies subscribers once. Each host keeps its own callback code and schedules asynchronous I/O.
+
+Compare the [Python](../examples/blood/extensions.py), [.NET](../examples/blood/ExtensionCheck.cs) and [C](../examples/blood/extensions.c) examples with the [TypeScript API comparison](../conformance/extensions.mjs). All use the same [pricing schema](../examples/blood/extensions.json). The examples cover callback errors, field visibility, history and cleanup. See the [SDK instructions](../bindings/SDK.md) to run them.
 
 ### Install the JavaScript build
 
@@ -56,7 +62,7 @@ The standard entry compiles the embedded bytes synchronously on first use. Each 
 
 Blood 0.0.1, ABI v1 and snapshot V2 are separate version numbers. Continue writing V2 snapshots. The existing V1 reader and migration helpers remain available. Use structured import and export for application documents that omit internal row identifiers. See the [0.3 migration guide](MIGRATION-0.3.md) for row order and container presence.
 
-The behavior baseline is commit `a1af808`. It includes the fixes after the 0.3.0 tag for hidden asynchronous checks, conflicting V1 migration paths and clearing dynamic dependencies by prefix. The framework source, demos and playground include the styling and navigation changes from that interval.
+The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes the fixes after the 0.3.0 tag for hidden asynchronous checks, conflicting V1 migration paths and clearing dynamic dependencies by prefix. The framework source, demos and playground include the styling and navigation changes from that interval.
 
 ## Understand the boundary
 
@@ -67,13 +73,13 @@ The behavior baseline is commit `a1af808`. It includes the fixes after the 0.3.0
 
 ## Build and verify the SDK
 
-The full check also requires Python 3, Node C headers and a .NET 9 SDK and runtime. Set `NODE_INCLUDE_DIR` if the Node headers live outside the installation prefix. The native test adapter supports macOS and Linux. The native SDK is specific to the machine it was built for.
+The full check also requires Python 3.11 or newer, uv 0.13.6 with its built-in wheel backend, json-c development files, Node C headers and a .NET 9 SDK and runtime. Set `JSON_C_PREFIX` to the directory containing `include` and `lib` if json-c is outside the compiler search paths or standard Homebrew locations. Set `NODE_INCLUDE_DIR` if the Node headers live outside the installation prefix. The native test adapter supports macOS and Linux. The native SDK is specific to the machine it was built for.
 
 ```sh
 pnpm run check:blood
 ```
 
-This command checks the sources, runs the native and WASM conformance suites, packs the SDK, compares C, .NET and JavaScript replies, runs the adapter and application tests and installs the five archives in an isolated consumer. To build just the SDK and check its extracted contents, use `pnpm run sdk:blood`. The packer uses Python 3’s standard library to normalize archive metadata. The .NET library records the source commit and omits checkout-specific paths. Both commands write `build/blood/welltaut-blood-0.0.1-<platform>-<arch>.tar.gz` and a directory with [instructions and checksums](../bindings/SDK.md). Neither command publishes packages.
+This command checks the sources, runs the native and WASM conformance suites, packs the SDK, verifies the Python wheel, compares C, .NET and JavaScript replies, runs the adapter and application tests and installs the five archives in an isolated consumer. To build just the SDK and check its extracted contents, use `pnpm run sdk:blood`. The packer uses Python 3’s standard library to normalize archive metadata. The .NET library records the source commit and omits checkout-specific paths. Both commands write `build/blood/welltaut-blood-0.0.1-<platform>-<arch>.tar.gz` and a directory with [instructions and checksums](../bindings/SDK.md). Neither command publishes packages.
 
 | Additional check                                            | Command                            |
 | ----------------------------------------------------------- | ---------------------------------- |
@@ -84,7 +90,7 @@ This command checks the sources, runs the native and WASM conformance suites, pa
 | Core and JSON Schema timings                                | `pnpm run benchmark:blood:report`  |
 | TypeScript reference timings                                | `pnpm run benchmark:report`        |
 
-To compare Python and JavaScript with the same extracted module, install the optional Wasmtime dependency in a virtual environment. Supply the absolute path to its Python interpreter when running the SDK check.
+To run the Python integration tests, install the pinned Wasmtime dependency in a virtual environment. Supply the absolute path to its interpreter. The check installs the extracted wheel into a temporary directory offline, then exercises the public API and the standalone module.
 
 ```sh
 python3 -m venv build/wasmtime

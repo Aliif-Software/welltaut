@@ -1,8 +1,20 @@
 # WellTaut Blood SDK
 
-The SDK contains a portable WebAssembly module and a native shared library for the host identified in [manifest.json](manifest.json). The JavaScript and .NET examples accept UTF-8 JSON files. The C example demonstrates the native session ABI.
+The SDK contains a portable WebAssembly module and a native shared library for the host identified in [manifest.json](manifest.json). The SDK includes five npm archives, a Python wheel, a .NET package and a C extension library distributed as source. All four hosts support synchronous functions, named validators, asynchronous checks, plugin hooks, derived commands and subscriptions. The [ABI guide](docs/BLOOD-ABI.md) covers direct JSON calls.
 
 Use this directory as the working directory. Verify the extracted files with `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`.
+
+## Try an extension
+
+The Python, .NET and C examples use the same [pricing schema](examples/blood/extensions.json). Each installs `TWICE` and a validator named `underLimit`. A plugin calculates the fee from the staged line total and adds a discount and tax. A subscriber sees one committed total of 19. The preview returns 23 without updating the document. A later rejected edit leaves the total at 19.
+
+| Host                 | Start here                                 | Example                                            |
+| -------------------- | ------------------------------------------ | -------------------------------------------------- |
+| Python with Wasmtime | [Python guide](bindings/python/README.md)  | [Pricing plugin](examples/blood/extensions.py)     |
+| .NET 9               | [Managed guide](bindings/dotnet/README.md) | [Pricing plugin](examples/blood/ExtensionCheck.cs) |
+| C11 with json-c      | [C guide](bindings/c/README.md)            | [Pricing plugin](examples/blood/extensions.c)      |
+
+Install callback code on each engine. V2 snapshots contain document state. Keep subscriptions, validators and functions in the host process. Use a separate engine per document and release it when the owner finishes.
 
 ## WebAssembly
 
@@ -17,11 +29,12 @@ The low-level ESM client in `bindings/typescript/calculate.mjs` also accepts a p
 
 ## Python and Wasmtime
 
-Python can run the same module without a JavaScript runtime or a native WellTaut library. The example reads binary UTF-8 input, checks byte counts and releases the session on exit. Install the pinned runtime in a virtual environment.
+Python 3.11 or newer can run the same module without a JavaScript runtime or a native WellTaut library. The wheel embeds the module. The direct request example below uses the standalone file.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -r examples/blood/requirements.txt
+.venv/bin/python -m pip install python/welltaut_blood-0.0.1-py3-none-any.whl
+.venv/bin/python examples/blood/extensions.py
 .venv/bin/python examples/blood/wasmtime_host.py --calculate welltaut.wasm examples/blood/invoice.json
 .venv/bin/python examples/blood/wasmtime_host.py welltaut.wasm examples/blood/commands/*.json
 ```
@@ -34,12 +47,13 @@ A .NET 9 runtime and a compatible SDK can build the example from the included pr
 
 ```sh
 dotnet build examples/blood/Invoice.csproj -p:NuGetAudit=false
+dotnet examples/blood/bin/Debug/net9.0/Invoice.dll ./welltaut.native --extensions examples/blood/extensions.json
 dotnet examples/blood/bin/Debug/net9.0/Invoice.dll ./welltaut.native --session examples/blood/commands/*.json
 ```
 
 ## C
 
-On macOS, compile the example and keep the executable next to the library. On Linux replace `@loader_path` with the single-quoted literal `'$ORIGIN'`.
+The [C extension API](bindings/c/welltaut_extensions.h) uses json-c. For direct protocol calls the raw header only needs the native library. On macOS, compile the following example and keep the executable next to the library. On Linux replace `@loader_path` with the single-quoted literal `'$ORIGIN'`.
 
 ```sh
 cc -std=c11 -I. examples/blood/session.c ./welltaut.native -Wl,-rpath,@loader_path -o session

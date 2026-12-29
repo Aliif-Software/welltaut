@@ -57,3 +57,9 @@ void ({ stage: { read: { batch: [] } } } satisfies Command);
 session.execute({ rows: null });
 // @ts-expect-error Async completion requires the original ticket.
 session.execute({ asyncValidation: { type: 'resolve', path: 'x', errors: [] } });
+
+session.execute({ checkFunction: { name: 'DOUBLE', arity: { kind: 'exact', count: 1 } } });
+const derived = session.execute({ stage: { derive: [{ path: 'n', value: 1 }] } });
+if (derived.ok && derived.action) derived.action.path satisfies string;
+const predicates = session.execute({ validationInputs: { names: ['allowed'], query: null } });
+if (predicates.ok) predicates.inputs[0].rules satisfies string[];

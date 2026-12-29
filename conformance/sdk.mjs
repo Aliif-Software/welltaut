@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { extensionTrace, checkCBindings, checkPythonBindings } from './extensions.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = join(root, 'build/blood');
@@ -66,6 +68,8 @@ try {
   );
   assert.equal(session[3].state.version, 2);
   assert.equal(session[7].revision, 4);
+  const trace = await extensionTrace(join(sdk, 'examples/blood/extensions.json'));
+  run('python3', [join(root, 'conformance/verify-wheel.py'), version]);
   if (process.env.WT_WASMTIME_PYTHON) {
     const python = process.env.WT_WASMTIME_PYTHON;
     const host = 'examples/blood/wasmtime_host.py';
@@ -77,7 +81,10 @@ try {
     assert.equal(largeReply.values.again, label);
     assert.deepEqual(replies(python, [host, '--calculate', 'welltaut.wasm', sample, large]), [...invoice, largeReply]);
     assert.deepEqual(replies(python, [host, 'welltaut.wasm', ...commands]), session);
+    checkPythonBindings({ python, sdk, dir, env, trace, version });
     console.log('Python and JavaScript agreed on the invoice and all session replies using the same WASM file.');
+  } else {
+    console.log('Verified the Python wheel. Set WT_WASMTIME_PYTHON to run the Python integration tests.');
   }
 
   const origin = process.platform === 'darwin' ? '@loader_path' : '$ORIGIN';
@@ -94,6 +101,7 @@ try {
     'session',
   ]);
   assert.deepEqual(replies('./session', commands), session);
+  checkCBindings({ run, origin, trace });
 
   // Build the same consumer using just the extracted NuGet package, with a
   // clean package cache and no project reference or network package feed.
@@ -116,23 +124,33 @@ try {
     );
   }
   const build = join(dir, 'managed');
-  run('dotnet', [
-    'build',
-    project,
-    '--source',
-    join(sdk, 'nuget'),
-    '--artifacts-path',
-    build,
-    '--disable-build-servers',
-    '-p:NuGetAudit=false',
-    '-p:RestorePackagesPath=' + join(dir, 'cache'),
-    '-v:q',
-  ]);
+  const buildConsumer = (file) =>
+    run('dotnet', [
+      'build',
+      file,
+      '--source',
+      join(sdk, 'nuget'),
+      '--artifacts-path',
+      build,
+      '--disable-build-servers',
+      '-p:NuGetAudit=false',
+      '-p:RestorePackagesPath=' + join(dir, 'cache'),
+      '-v:q',
+    ]);
+  buildConsumer(project);
   const app = [join(build, 'bin/Invoice/debug/Invoice.dll'), './welltaut.native'];
   assert.deepEqual(replies('dotnet', [...app, sample]), invoice);
   assert.deepEqual(replies('dotnet', [...app, '--session', ...commands]), session);
   run('dotnet', [...app, '--functions']);
   run('dotnet', [...app, '--async']);
+  assert.deepEqual(replies('dotnet', [...app, '--extensions', 'examples/blood/extensions.json']), [trace]);
+  const guards = join(dir, 'guards');
+  await mkdir(guards);
+  await cp(join(root, 'conformance/ExtensionGuards.cs'), join(guards, 'Program.cs'));
+  await writeFile(join(guards, 'Guards.csproj'), consumer);
+  buildConsumer(join(guards, 'Guards.csproj'));
+  run('dotnet', [join(build, 'bin/Guards/debug/Guards.dll'), './welltaut.native']);
+  console.log('Plugin lifecycle, staged edits, validation, history, subscriptions and failure paths passed.');
 
   // Type-check with library checks enabled so dangling declaration imports fail.
   await writeFile(

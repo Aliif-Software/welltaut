@@ -7,6 +7,11 @@ if (args.Length < 2)
 }
 
 using var engine = new Calculator(args[0]);
+if (args[1] == "--extensions" && args.Length == 3)
+{
+    await ExtensionCheck.Run(engine, args[2]);
+    return 0;
+}
 if (args[1] == "--functions")
 {
     FunctionCheck.Run(engine);

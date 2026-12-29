@@ -1,7 +1,6 @@
 namespace welltaut
 
-// Check before evaluating any argument, including branches of lazy calls.
-priv fn check_arity(name: str, n: u64) fails { EvalIssue } {
+priv fn builtin_accepts(name: str, n: u64) -> Option<bool> {
     let ok = match name {
         "TODAY" => n == 0,
         "ABS" | "CEIL" | "FLOOR" | "SQRT" | "DECIMAL" | "TO_NUMBER" |
@@ -11,7 +10,15 @@ priv fn check_arity(name: str, n: u64) fails { EvalIssue } {
         "IF" => n == 3,
         "ROUND" | "SUM_IF" => n == 2 || n == 3,
         "COALESCE" | "CONCAT" | "SUM" | "COUNT" | "MIN" | "MAX" | "AVG" => n >= 1,
-        _ => fail EvalIssue { code: "EVAL_UNKNOWN_FUNCTION", message: "Unknown function: $name", dependency: name.clone() },
+        _ => return .None,
+    }
+    .Some(ok)
+}
+
+// Check before evaluating any argument, including branches of lazy calls.
+priv fn check_arity(name: str, n: u64) fails { EvalIssue } {
+    let .Some(ok) = builtin_accepts(name, n) else {
+        fail EvalIssue { code: "EVAL_UNKNOWN_FUNCTION", message: "Unknown function: $name", dependency: name.clone() }
     }
     if !ok {
         fail EvalIssue {
