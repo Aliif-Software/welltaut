@@ -206,25 +206,33 @@ function validateBoundedString(rawValue: unknown, fieldName: string, allowEmpty 
   return { ok: true, value: rawValue };
 }
 
-function resolveAuthoringField(
+export function resolveAuthoringField(
   fieldPath: string,
   rootFields: Readonly<Record<string, AuthoringField>>,
 ): AuthoringField | undefined {
-  const segments = fieldPath.split(/\[(?:0|[1-9]\d*)\]\./);
-  if (segments.length === 0 || segments.some((segment) => segment.length === 0)) {
-    return undefined;
-  }
+  if (fieldPath.length === 0) return undefined;
+  const segments = fieldPath.split('.');
   let currentFields: Readonly<Record<string, AuthoringField>> | undefined = rootFields;
   let current: AuthoringField | undefined;
   for (let i = 0; i < segments.length; i += 1) {
     const segment = segments[i];
-    if (!segment || !currentFields || !Object.hasOwn(currentFields, segment)) {
-      return undefined;
-    }
-    current = currentFields[segment];
-    if (i < segments.length - 1) {
-      const itemSchema: AuthoringSchema | string | undefined = current?.collection?.itemSchema;
+    if (!segment || !currentFields) return undefined;
+    const isLast = i === segments.length - 1;
+    if (segment.includes('[') || segment.includes(']')) {
+      if (isLast) return undefined;
+      const match = /^([^[\]]+)\[(?:0|[1-9]\d*)\]$/.exec(segment);
+      const collectionName = match?.[1];
+      if (!collectionName || !Object.hasOwn(currentFields, collectionName)) return undefined;
+      const itemSchema: AuthoringSchema | string | undefined = currentFields[collectionName]?.collection?.itemSchema;
       currentFields = itemSchema && typeof itemSchema === 'object' ? itemSchema.fields : undefined;
+      current = undefined;
+      continue;
+    }
+    if (!Object.hasOwn(currentFields, segment)) return undefined;
+    current = currentFields[segment];
+    if (!isLast) {
+      currentFields = current?.collection ? undefined : current?.fields;
+      current = undefined;
     }
   }
   return current;
