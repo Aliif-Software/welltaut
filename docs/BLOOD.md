@@ -28,7 +28,7 @@ node examples/blood/session.mjs build/blood/welltaut.wasm examples/blood/command
 | Python 3.11+                    | `sdk/python/welltaut_blood-0.0.1-py3-none-any.whl` | Install the [typed package](../bindings/python/README.md) with Wasmtime or run the [direct example](../examples/blood/wasmtime_host.py). |
 | Other WebAssembly hosts         | `welltaut.wasm`                                    | Implement the [versioned ABI](BLOOD-ABI.md) or use the SDK's standalone JavaScript transport.                                            |
 | C or native FFI                 | `welltaut.h` and `welltaut.native`                 | Link the native library for the host. Add the [C extension layer](../bindings/c/README.md) and json-c to install callbacks.              |
-| .NET 8 and 9                    | `sdk/nuget/WellTaut.Blood.0.0.1.nupkg`             | Reference the [managed package](../bindings/dotnet/README.md) and use `new Calculator()` to load the packaged library.                   |
+| .NET 8, 9, 10 and 11            | `sdk/nuget/WellTaut.Blood.0.0.1.nupkg`             | See [supported .NET versions](../bindings/dotnet/README.md#supported-net-versions). Use `new Calculator()` to load the packaged library. |
 
 ### Extend the engine
 
@@ -73,7 +73,7 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 ## Build and verify the SDK
 
-The full check also requires uv 0.13.6 with its built-in wheel backend, json-c development files, Node C headers and a .NET 9 SDK and runtime with the .NET 8 targeting pack. The first restore may also need the .NET trimming analyzers. Set `JSON_C_PREFIX` to the directory containing `include` and `lib` if json-c is outside the compiler search paths or standard Homebrew locations. Set `NODE_INCLUDE_DIR` if the Node headers live outside the installation prefix. The native test adapter supports macOS and Linux. The SDK includes the host native library by default. See below to include more platforms.
+The full repository check also requires uv 0.13.6 with its built-in wheel backend, json-c development files, Node C headers and a .NET 9 SDK and runtime with the .NET 8 targeting pack. The first restore may also need the .NET trimming analyzers. Set `JSON_C_PREFIX` to the directory containing `include` and `lib` if json-c is outside the compiler search paths or standard Homebrew locations. Set `NODE_INCLUDE_DIR` if the Node headers live outside the installation prefix. The native test adapter supports macOS and Linux. The SDK includes the host native library by default. See below to include more platforms.
 
 ```sh
 pnpm run check:blood
@@ -82,6 +82,8 @@ pnpm run check:blood
 This command checks the sources, runs the native and WASM conformance suites, packs the SDK, verifies the Python wheel, compares C, .NET and JavaScript replies, runs the adapter and application tests and installs the five archives in an isolated consumer. To build just the SDK and check its extracted contents, use `pnpm run sdk:blood`. The packer uses Python 3’s standard library to normalize archive metadata. The .NET library records the source commit and omits checkout-specific paths. Both commands write `build/blood/welltaut-blood-0.0.1-<platform>-<arch>.tar.gz` and a directory with [instructions and checksums](../bindings/SDK.md). Neither command publishes packages.
 
 ### Build for additional native runtimes
+
+The [NuGet release guide](BLOOD-NUGET.md) covers the Linux, macOS and Windows matrix, package validation, signing and opt-in publishing. `WellTaut.Blood` follows the Blood SDK version, currently 0.0.1. The 0.3.1 release defines compatibility with the original engine.
 
 The native driver runs Blood checks and tests, builds with `BLOOD_CPU=generic`, and writes the binary, generated header and `native.json`. Use the same source tree and compiler for each runtime. For example, run the first command on Linux x64 and copy its output directory into `build/blood/extra` on the packaging machine. On an arm64 Mac with an x64-capable SDK, the second command can build an additional macOS slice.
 
@@ -125,5 +127,7 @@ python3 -m venv build/wasmtime
 build/wasmtime/bin/python -m pip install -r examples/blood/requirements.txt
 WT_WASMTIME_PYTHON="$PWD/build/wasmtime/bin/python" pnpm run sdk:blood
 ```
+
+After building the SDK, run `python3 conformance/verify-wheel.py --test-wasmtime` from the checkout. It reads the supported range from the packaged project, installs the wheel with each supported Wasmtime major in a fresh uv environment and runs the host tests and extension example. Once version 52 is available, run `python3 conformance/verify-wheel.py --candidate 52` before raising the upper bound. Only that probe bypasses the wheel's declared range. After updating `bindings/python/pyproject.toml`, rebuild the SDK and rerun the supported matrix.
 
 The synchronous entry adds a substantial download and first-use cost. The build checks a separate 384 KiB gzip limit for the standalone module. The engine-loading bundle budgets include an additional 544 KiB for the embedded module. Helper-only bundles retain their existing limits. Compare representative workloads on the deployment hardware. V8 heap measurements alone exclude WASM linear memory.

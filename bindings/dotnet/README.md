@@ -1,6 +1,21 @@
 # WellTaut.Blood
 
-WellTaut.Blood 0.0.1 targets .NET 8 and .NET 9 and includes XML documentation. The release workflow builds native libraries for Linux with glibc, macOS and Windows on x64 and arm64. A local SDK can contain a subset. Check its `manifest.json` and install from its `nuget` directory. `new Calculator()` resolves the packaged library. Use `new Calculator(path)` to load a matching local build explicitly.
+WellTaut.Blood 0.0.1 supports **.NET 10 (LTS)** and **.NET 11 (STS)**. Existing .NET 8 and 9 applications remain compatible. [Microsoft support for .NET 8 and 9](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) ended on November 10, 2026.
+
+## Supported .NET versions
+
+| Application | Assembly selected by NuGet | Verified with the installed package |
+| ----------- | -------------------------- | ----------------------------------- |
+| .NET 11     | `net9.0`                   | 11.0.1 on macOS arm64               |
+| .NET 10     | `net9.0`                   | 10.0.16 on macOS arm64              |
+| .NET 9      | `net9.0`                   | macOS arm64                         |
+| .NET 8      | `net8.0`                   | macOS and Linux on x64 and arm64    |
+
+The .NET 10 and 11 checks covered framework-dependent applications with JSON reflection disabled, extension callbacks and concurrent use. These applications run on their own .NET runtime and do not require the .NET 9 runtime. NativeAOT was tested separately on .NET 8 for macOS arm64.
+
+## Install from the SDK
+
+The release workflow targets Linux with glibc, macOS and Windows on x64 and arm64. A local SDK can contain a subset. Check that `manifest.json` lists your operating system and architecture. The package includes the matching native libraries, managed assemblies and XML documentation. Install it from the extracted SDK's `nuget` directory. `new Calculator()` resolves the packaged library. Use `new Calculator(path)` to load a matching local build explicitly.
 
 ```sh
 dotnet add package WellTaut.Blood --version 0.0.1 --source /path/to/sdk/nuget
@@ -84,7 +99,7 @@ if (result.Accepted && !result.Valid)
 
 Use this fragment with a compiled `code` field. Multiple checks on one path run in registration order and receive a `CancellationToken`. Returning an empty list means success. Hidden fields skip the callbacks. A newer request, an invalidating edit, disposal or `UnregisterAsyncValidator(path)` can cause a late response to return `Accepted == false`. On cancellation the engine attempts to retire the ticket. Cleanup failures are available in the original exception's `Data` dictionary.
 
-The SDK example in `examples/blood/ExtensionCheck.cs` exercises the full sequence. Run it from the extracted SDK.
+The SDK example in `examples/blood/ExtensionCheck.cs` exercises the full sequence. Its project targets `net9.0`, so running these commands from the extracted SDK requires the .NET 9 runtime.
 
 ```sh
 dotnet build examples/blood/Invoice.csproj -p:NuGetAudit=false

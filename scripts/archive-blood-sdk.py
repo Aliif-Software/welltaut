@@ -2,48 +2,24 @@
 
 import gzip
 import hashlib
-import io
 import json
 import sys
 import tarfile
-import zipfile
 from pathlib import Path
 
-
-def normalize_package(path: Path) -> None:
-    """Preserve dotnet pack's files, including the assembly and commit metadata."""
-    data = io.BytesIO()
-    with zipfile.ZipFile(path) as source, zipfile.ZipFile(data, "w") as output:
-        if ".signature.p7s" in source.namelist():
-            raise ValueError("Normalize a local NuGet package before signing it")
-        for name in sorted(source.namelist()):
-            entry = zipfile.ZipInfo(name)  # Fixed ZIP epoch of 1980-01-01.
-            entry.create_system = 3
-            entry.external_attr = 0o100644 << 16
-            output.writestr(entry, source.read(name), compress_type=zipfile.ZIP_DEFLATED)
-    path.write_bytes(data.getvalue())
+from blood_nuget import verify_package
 
 
 def pack(sdk: Path, destination: Path) -> None:
     (package,) = (sdk / "nuget").glob("*.nupkg")
-    normalize_package(package)
     metadata = json.loads((sdk / "manifest.json").read_bytes())
-    with zipfile.ZipFile(package) as managed:
-        for framework in ("net8.0", "net9.0"):
-            for ext in ("dll", "xml"):
-                if not managed.read(f"lib/{framework}/WellTaut.Blood.{ext}"):
-                    raise ValueError(f"Missing {framework} assembly or documentation")
-        expected = {f"runtimes/{rid}/native/welltaut.native" for rid in metadata["runtimes"]}
-        packaged = {name for name in managed.namelist() if name.startswith("runtimes/")}
-        if expected != packaged or metadata["rid"] not in metadata["runtimes"]:
-            raise ValueError("Inconsistent runtime list in SDK and NuGet package")
-        for rid in metadata["runtimes"]:
-            folder = sdk if rid == metadata["rid"] else sdk / "native" / rid
-            if (
-                managed.read(f"runtimes/{rid}/native/welltaut.native")
-                != (folder / "welltaut.native").read_bytes()
-            ):
-                raise ValueError(f"NuGet binary differs from SDK for {rid}")
+    if metadata["rid"] not in metadata["runtimes"]:
+        raise ValueError("The SDK is missing its host runtime")
+    assets = {
+        rid: (sdk if rid == metadata["rid"] else sdk / "native" / rid) / "welltaut.native"
+        for rid in metadata["runtimes"]
+    }
+    verify_package(package, metadata["version"], assets)
     manifest = sdk / "SHA256SUMS"
     paths = sorted(p for p in sdk.rglob("*") if p.is_file() and p != manifest)
     lines = [

@@ -11,7 +11,7 @@ The Python, .NET and C examples use the same [pricing schema](examples/blood/ext
 | Host                 | Start here                                 | Example                                            |
 | -------------------- | ------------------------------------------ | -------------------------------------------------- |
 | Python with Wasmtime | [Python guide](bindings/python/README.md)  | [Pricing plugin](examples/blood/extensions.py)     |
-| .NET 8 and 9         | [Managed guide](bindings/dotnet/README.md) | [Pricing plugin](examples/blood/ExtensionCheck.cs) |
+| .NET 8, 9, 10 and 11 | [Managed guide](bindings/dotnet/README.md) | [Pricing plugin](examples/blood/ExtensionCheck.cs) |
 | C11 with json-c      | [C guide](bindings/c/README.md)            | [Pricing plugin](examples/blood/extensions.c)      |
 
 Install callback code on each engine. V2 snapshots contain document state. Keep subscriptions, validators and functions in the host process. Use a separate engine per document and release it when the owner finishes.
@@ -43,7 +43,9 @@ To reuse a compiled module, use `with Runtime(Path("welltaut.wasm")) as runtime`
 
 ## .NET
 
-A .NET 9 runtime and a compatible SDK can build the example from the included project. The [managed binding guide](bindings/dotnet/README.md) shows the client API. To reference the prebuilt binding in another project, install the local `WellTaut.Blood` package from the `nuget` folder. The package includes .NET 8 and 9 assemblies, XML documentation and all listed runtimes. `new Calculator()` selects the packaged library. The sample project uses a source reference and loads the specified path.
+For .NET 10 (LTS) and .NET 11 (STS), install `WellTaut.Blood` from the `nuget` folder into your application. NuGet selects the `net9.0` assembly automatically. Your application runs on its own runtime. `new Calculator()` selects the native library for your platform. See the [supported versions and tested platforms](bindings/dotnet/README.md#supported-net-versions) for details, including .NET 8 and 9 compatibility.
+
+The bundled example targets `net9.0` and requires the .NET 9 runtime. It references the binding source and loads the native library at the specified path.
 
 ```sh
 dotnet build examples/blood/Invoice.csproj -p:NuGetAudit=false

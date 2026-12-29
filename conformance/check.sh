@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
+python3 -B conformance/native-assets.py
 sh scripts/blood-targets.sh "$out"
 packages/core/node_modules/.bin/tsc --ignoreConfig --strict --noEmit --target es2022 \
     --module nodenext --noUnusedLocals --skipLibCheck --allowImportingTsExtensions bindings/typescript/*.mts conformance/protocol-types.mts

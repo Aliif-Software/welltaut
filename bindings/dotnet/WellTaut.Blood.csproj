@@ -5,6 +5,11 @@
     <IsAotCompatible>true</IsAotCompatible>
     <PackageId>WellTaut.Blood</PackageId>
     <Version>0.0.1</Version>
+    <Authors>Aliif Software (Waanfeetan LLC)</Authors>
+    <PackageProjectUrl>https://github.com/aliif-software/welltaut</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/aliif-software/welltaut</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>welltaut;blood;rules-engine;calculation;validation;forms</PackageTags>
     <Description>Managed host for the WellTaut Blood native calculation and session API.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>

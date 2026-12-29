@@ -65,7 +65,7 @@ try {
   const copy = join(dir, 'copy');
   const repacked = join(dir, 'repacked.tar.gz');
   await cp(sdk, copy, { recursive: true });
-  run('python3', [join(root, 'scripts/archive-blood-sdk.py'), copy, repacked]);
+  run('python3', ['-B', join(root, 'scripts/archive-blood-sdk.py'), copy, repacked]);
   assert.ok((await readFile(repacked)).equals(await readFile(join(out, filename))), 'SDK archive changed on repack');
 
   const commands = (await readdir(join(sdk, 'examples/blood/commands')))
@@ -82,7 +82,7 @@ try {
   assert.equal(session[3].state.version, 2);
   assert.equal(session[7].revision, 4);
   const trace = await extensionTrace(join(sdk, 'examples/blood/extensions.json'));
-  run('python3', [join(root, 'conformance/verify-wheel.py'), version]);
+  run('python3', [join(root, 'conformance/verify-wheel.py'), sdk]);
   if (process.env.WT_WASMTIME_PYTHON) {
     const python = process.env.WT_WASMTIME_PYTHON;
     const host = 'examples/blood/wasmtime_host.py';
