@@ -94,16 +94,23 @@ public sealed partial class WtEngine
     /// <summary>Return the changes a batch would cause without publishing them.</summary>
     public ChangeSet Preview(IEnumerable<EngineCommand> commands) => Apply(commands, true);
 
+    private static bool IsAsyncResult(Type type) =>
+        typeof(Task).IsAssignableFrom(type) || type == typeof(ValueTask) ||
+        (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ValueTask<>));
+
     /// <summary>Read the tentative document synchronously. The supplied view expires after the callback.</summary>
+    /// <exception cref="ArgumentException">The projection returns a Task or ValueTask.</exception>
     public T WithPreview<T>(IEnumerable<EngineCommand> commands, Func<IReadOnlyEngineView, ChangeSet, T> project)
     {
         ArgumentNullException.ThrowIfNull(project);
+        if (IsAsyncResult(typeof(T)))
+            throw new ArgumentException("A preview callback must be synchronous.", nameof(project));
         T result = default!;
         Apply(commands, true, (view, change) =>
         {
             result = project(view, change);
-            if (result is Task or ValueTask || result?.GetType() is { IsGenericType: true } type
-                && type.GetGenericTypeDefinition() == typeof(ValueTask<>))
+            // A projection returning object or an interface can still box an awaitable.
+            if (result != null && IsAsyncResult(result.GetType()))
                 throw new ArgumentException("A preview callback must be synchronous.", nameof(project));
         });
         return result;

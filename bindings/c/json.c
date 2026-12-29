@@ -62,5 +62,46 @@ json_object *wt_json_new_number(double number) {
     return isfinite(number) ? json_object_new_double(number) : NULL;
 }
 
+json_object *wt_json_new_boolean(bool value) { return json_object_new_boolean(value); }
+
+json_object *wt_json_new_string_len(const char *text, size_t length) {
+    if (!text || length >= INT_MAX) return NULL;
+    return json_object_new_string_len(text, (int)length);
+}
+
+json_object *wt_json_new_string(const char *text) {
+    return text ? wt_json_new_string_len(text, strlen(text)) : NULL;
+}
+
+json_object *wt_json_new_array(json_object *const *items, size_t count) {
+    if ((!items && count) || count > INT_MAX) return NULL;
+    json_object *array = json_object_new_array_ext((int)count);
+    if (!array) return NULL;
+    for (size_t i = 0; i < count; ++i) {
+        json_object *item = json_object_get(items[i]);
+        if (json_object_array_add(array, item) != 0) {
+            json_object_put(item);
+            json_object_put(array);
+            return NULL;
+        }
+    }
+    return array;
+}
+
+json_object *wt_json_new_object(const wt_json_entry *entries, size_t count) {
+    if ((!entries && count) || count > INT_MAX) return NULL;
+    json_object *object = json_object_new_object();
+    if (!object) return NULL;
+    for (size_t i = 0; i < count; ++i) {
+        json_object *value = json_object_get(entries[i].value);
+        if (!entries[i].key || json_object_object_add(object, entries[i].key, value) != 0) {
+            json_object_put(value);
+            json_object_put(object);
+            return NULL;
+        }
+    }
+    return object;
+}
+
 json_object *wt_json_retain(json_object *value) { return json_object_get(value); }
 void wt_json_release(json_object *value) { json_object_put(value); }

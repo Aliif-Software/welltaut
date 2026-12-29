@@ -164,39 +164,39 @@ public sealed class ChangeSet
 
     private IReadOnlyList<string>? decimals;
     /// <summary>Paths of changed values serialized as exact decimal strings.</summary>
-    public IReadOnlyList<string> Decimals => decimals ??= Paths("decimals");
+    public IReadOnlyList<string> Decimals => Paths(ref decimals, "decimals");
 
     private IReadOnlyList<string>? removedFields;
     /// <summary>Declarations removed by this transaction.</summary>
-    public IReadOnlyList<string> RemovedFields => removedFields ??= Paths("removedFields");
+    public IReadOnlyList<string> RemovedFields => Paths(ref removedFields, "removedFields");
 
     private IReadOnlyList<string>? replacedFields;
     /// <summary>Declarations replaced at their existing paths.</summary>
-    public IReadOnlyList<string> ReplacedFields => replacedFields ??= Paths("replacedFields");
+    public IReadOnlyList<string> ReplacedFields => Paths(ref replacedFields, "replacedFields");
 
     private IReadOnlyList<string>? membershipChangedPaths;
     /// <summary>Collections whose row membership changed.</summary>
-    public IReadOnlyList<string> MembershipChangedPaths => membershipChangedPaths ??= Paths("membershipChangedPaths");
+    public IReadOnlyList<string> MembershipChangedPaths => Paths(ref membershipChangedPaths, "membershipChangedPaths");
 
     private IReadOnlyList<string>? validationChangedPaths;
     /// <summary>Paths with changed validation inputs.</summary>
-    public IReadOnlyList<string> ValidationChangedPaths => validationChangedPaths ??= Paths("validationChangedPaths");
+    public IReadOnlyList<string> ValidationChangedPaths => Paths(ref validationChangedPaths, "validationChangedPaths");
 
     private IReadOnlyList<string>? deletedPaths;
     /// <summary>Input values that were deleted.</summary>
-    public IReadOnlyList<string> DeletedPaths => deletedPaths ??= Paths("deletedPaths");
+    public IReadOnlyList<string> DeletedPaths => Paths(ref deletedPaths, "deletedPaths");
 
     private IReadOnlyList<string>? orderChangedPaths;
     /// <summary>Collections whose presentation order changed.</summary>
-    public IReadOnlyList<string> OrderChangedPaths => orderChangedPaths ??= Paths("orderChangedPaths");
+    public IReadOnlyList<string> OrderChangedPaths => Paths(ref orderChangedPaths, "orderChangedPaths");
 
     private IReadOnlyList<string>? presenceChangedPaths;
     /// <summary>Containers that became present or absent.</summary>
-    public IReadOnlyList<string> PresenceChangedPaths => presenceChangedPaths ??= Paths("presenceChangedPaths");
+    public IReadOnlyList<string> PresenceChangedPaths => Paths(ref presenceChangedPaths, "presenceChangedPaths");
 
     private IReadOnlyList<string>? metadataChangedPaths;
     /// <summary>Paths with changed declaration metadata.</summary>
-    public IReadOnlyList<string> MetadataChangedPaths => metadataChangedPaths ??= Paths("metadataChangedPaths");
+    public IReadOnlyList<string> MetadataChangedPaths => Paths(ref metadataChangedPaths, "metadataChangedPaths");
 
     /// <summary>Look up one changed value. Returns false for an unchanged path and true for an explicit null.</summary>
     public bool TryGetValue(string path, out JsonElement value) => Changes.TryGetProperty(path, out value);
@@ -206,7 +206,14 @@ public sealed class ChangeSet
 
     private JsonElement Optional(string name) => Raw.TryGetProperty(name, out var value) ? value : default;
 
-    private IReadOnlyList<string> Paths(string name)
+    private IReadOnlyList<string> Paths(ref IReadOnlyList<string>? cache, string name)
+    {
+        if (Volatile.Read(ref cache) is { } ready) return ready;
+        var paths = ReadPaths(name);
+        return Interlocked.CompareExchange(ref cache, paths, null) ?? paths;
+    }
+
+    private IReadOnlyList<string> ReadPaths(string name)
     {
         var paths = Optional(name);
         if (paths.ValueKind == JsonValueKind.Undefined || paths.GetArrayLength() == 0) return [];

@@ -26,8 +26,21 @@ bool wt_json_item(const wt_json *array, size_t index, wt_json **out);
 const char *wt_json_get_string(wt_json *value, size_t *length);
 bool wt_json_get_number(const wt_json *value, double *out);
 bool wt_json_get_boolean(const wt_json *value, bool *out);
-/* Returns an owned number. A non-finite input or allocation failure returns NULL. */
+/* Constructors return an owned value, or NULL on failure. Use NULL directly
+ * for JSON null. Numbers must be finite. The length form copies UTF-8 bytes
+ * including embedded zeros. The other string form expects a C string. */
 wt_json *wt_json_new_number(double number);
+wt_json *wt_json_new_boolean(bool value);
+wt_json *wt_json_new_string(const char *text);
+wt_json *wt_json_new_string_len(const char *text, size_t length);
+
+/* Containers retain their elements, including nested arrays and objects.
+ * The input array is borrowed for the call. Use (NULL, 0) for an empty
+ * container. Keys are copied C strings. The last value for a key wins. */
+typedef struct { const char *key; wt_json *value; } wt_json_entry;
+wt_json *wt_json_new_array(wt_json *const *items, size_t count);
+wt_json *wt_json_new_object(const wt_json_entry *entries, size_t count);
+
 wt_json *wt_json_retain(wt_json *value);
 void wt_json_release(wt_json *value);
 

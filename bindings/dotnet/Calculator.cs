@@ -10,8 +10,10 @@ public sealed unsafe partial class Calculator : IDisposable
     private readonly nint library;
     private readonly delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, int> calculate;
     private readonly delegate* unmanaged[Cdecl]<int> lastTrap;
-    private readonly ReaderWriterLockSlim lifetime = new();
-    private volatile bool disposed;
+    private readonly object lifetime = new();
+    private int activeCalls;
+    private volatile bool closing;
+    private bool unloaded;
 
     /// <summary>Load the native asset supplied by the NuGet package for the current runtime.</summary>
     public Calculator() : this(NativeLibrary.Load("welltaut.native", typeof(Calculator).Assembly,
@@ -42,26 +44,39 @@ public sealed unsafe partial class Calculator : IDisposable
         }
     }
 
-    internal bool IsDisposed => disposed;
+    internal bool IsDisposed => closing;
 
-    // The only exclusive operation is unload. Never hold this lease across
-    // user callbacks, waits for remote validators, or another document's gate.
+    // Protect admission and unloading only. No monitor is held while a
+    // document runs, and late Session.Dispose calls need no live wait handle.
+    private bool TryEnterCall()
+    {
+        lock (lifetime)
+        {
+            if (closing) return false;
+            ++activeCalls;
+            return true;
+        }
+    }
+
+    private void ExitCall()
+    {
+        lock (lifetime)
+        {
+            if (--activeCalls == 0 && closing) Monitor.PulseAll(lifetime);
+        }
+    }
+
     private readonly ref struct NativeCall
     {
-        private readonly ReaderWriterLockSlim lifetime;
+        private readonly Calculator owner;
 
         public NativeCall(Calculator owner)
         {
-            lifetime = owner.lifetime;
-            lifetime.EnterReadLock();
-            if (owner.disposed)
-            {
-                lifetime.ExitReadLock();
-                throw new ObjectDisposedException(nameof(Calculator));
-            }
+            ObjectDisposedException.ThrowIf(!owner.TryEnterCall(), owner);
+            this.owner = owner;
         }
 
-        public void Dispose() => lifetime.ExitReadLock();
+        public void Dispose() => owner.ExitCall();
     }
 
     /// <summary>Evaluate an independent UTF-8 JSON request, returning a detached response.</summary>
@@ -97,15 +112,15 @@ public sealed unsafe partial class Calculator : IDisposable
     /// <summary>Wait for active native calls, release remaining sessions and unload the library.</summary>
     public void Dispose()
     {
-        lifetime.EnterWriteLock();
-        try
+        lock (lifetime)
         {
-            if (disposed) return;
-            disposed = true;
+            closing = true;
+            while (activeCalls != 0) Monitor.Wait(lifetime);
+            if (unloaded) return;
             foreach (var handle in sessions.Keys) release(handle);
             sessions.Clear();
             NativeLibrary.Free(library);
+            unloaded = true;
         }
-        finally { lifetime.ExitWriteLock(); }
     }
 }

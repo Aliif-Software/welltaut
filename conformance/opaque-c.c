@@ -65,7 +65,52 @@ static bool derive(void *user, const wt_view *view, wt_json *command, wt_command
     return true;
 }
 
+static void constructed_values(void) {
+    wt_json *flag = wt_json_new_boolean(false);
+    wt_json *text = wt_json_new_string_len("x\0z", 3);
+    wt_json *label = wt_json_new_string("İstanbul");
+    assert(flag && text && label);
+    wt_json *items[] = {flag, NULL, text, label};
+    wt_json *array = wt_json_new_array(items, 4);
+    assert(array);
+    char key[] = "data";
+    const wt_json_entry entries[] = {{key, flag}, {"nil", NULL}, {key, array}};
+    wt_json *object = wt_json_new_object(entries, 3);
+    assert(object);
+    key[0] = 'x';
+    assert(!wt_json_new_object((wt_json_entry[]){{"ok", text}, {NULL, flag}}, 2));
+    wt_json_release(flag);
+    wt_json_release(text);
+    wt_json_release(label);
+    wt_json_release(array);
+
+    assert(member(object, "nil") == NULL);
+    wt_json *nested = member(object, "data");
+    wt_json *item;
+    bool value = true;
+    size_t length;
+    assert(wt_json_item(nested, 0, &item) && wt_json_get_boolean(item, &value) && !value);
+    assert(wt_json_item(nested, 1, &item) && item == NULL);
+    assert(wt_json_item(nested, 2, &item));
+    const char *bytes = wt_json_get_string(item, &length);
+    assert(bytes && length == 3 && memcmp(bytes, "x\0z", 3) == 0);
+    assert(wt_json_item(nested, 3, &item) && strcmp(wt_json_get_string(item, NULL), "İstanbul") == 0);
+    wt_json_release(object);
+
+    array = wt_json_new_array(NULL, 0);
+    object = wt_json_new_object(NULL, 0);
+    assert(array && strcmp(wt_json_text(array), "[]") == 0);
+    assert(object && strcmp(wt_json_text(object), "{}") == 0);
+    wt_json_release(object);
+    wt_json_release(array);
+    assert(!wt_json_new_string(NULL) && !wt_json_new_string_len(NULL, 0));
+    assert(!wt_json_new_string_len("x", SIZE_MAX));
+    assert(!wt_json_new_array(NULL, 1) && !wt_json_new_object(NULL, 1));
+    assert(!wt_json_new_array(items, SIZE_MAX) && !wt_json_new_object(entries, SIZE_MAX));
+}
+
 int main(void) {
+    constructed_values();
     wt_json *invalid;
     assert(!wt_json_parse("{", &invalid) && !invalid);
     assert(!wt_json_parse("{} false", &invalid) && !invalid);
@@ -115,7 +160,11 @@ int main(void) {
     expect_number(member(moved, "values"), "count", 2);
     wt_json_release(moved);
     wt_json_release(steps);
-    wt_json *batch = parse("[{\"type\":\"SET_VALUE\",\"path\":\"qty\",\"payload\":4}]");
+    wt_json *four = wt_json_new_number(4);
+    wt_json *command = wt_command_set("qty", four);
+    wt_json_release(four);
+    wt_json *batch = wt_json_new_array(&command, 1);
+    wt_json_release(command);
     assert(wt_engine_with_preview(engine, batch, preview, engine));
     wt_json_release(batch);
     wt_json *data = parse("{\"qty\":5}");

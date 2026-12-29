@@ -45,14 +45,14 @@ public sealed unsafe partial class Calculator
 
     internal void Close(ulong handle)
     {
-        lifetime.EnterReadLock();
+        if (!TryEnterCall()) return;
         try
         {
-            if (disposed || !sessions.TryRemove(handle, out _)) return;
+            if (!sessions.TryRemove(handle, out _)) return;
             var result = release(handle);
             if (lastTrap() != 0 || result != 1) throw new InvalidOperationException("Cannot dispose session.");
         }
-        finally { lifetime.ExitReadLock(); }
+        finally { ExitCall(); }
     }
 }
 

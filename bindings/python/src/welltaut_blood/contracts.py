@@ -53,7 +53,10 @@ def reset(
 
 
 def patch_metadata(path: str, patch: Record, *, unset: Sequence[str] = ()) -> Command:
-    return {"type": "PATCH_METADATA", "path": path, "payload": patch, "unset": tuple(unset)}
+    command: Command = {"type": "PATCH_METADATA", "path": path, "payload": patch}
+    if unset:
+        command["unset"] = tuple(unset)
+    return command
 
 
 def append_item(path: str, fields: Mapping[str, Value] | None = None) -> Command:

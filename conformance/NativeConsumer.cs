@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using WellTaut.Blood;
 
@@ -13,6 +14,10 @@ static JsonElement Json(string source)
     using var doc = JsonDocument.Parse(source);
     return doc.RootElement.Clone();
 }
+
+if (args.Length > 0)
+    Check(RuntimeInformation.RuntimeIdentifier == args[0],
+        $"Expected {args[0]}, running on {RuntimeInformation.RuntimeIdentifier}");
 
 using var calculator = new Calculator();
 using var engine = calculator.CreateEngine();
@@ -36,6 +41,36 @@ Check(!engine.View.GetCell("missing").Exists && engine.View.IsFieldVisible("miss
 var initial = engine.ExportState();
 var migrated = engine.Migrate(initial, Json("""[{"type":"rename","from":"qty","to":"count"}]"""));
 Check(migrated.GetProperty("values").GetProperty("count").GetDouble() == 2, "migration");
+// Reject statically known asynchronous projections before enumerating the
+// commands or starting a projection, even without reflection metadata.
+void RejectAsync<T>(T result)
+{
+    bool enumerated = false, called = false;
+    IEnumerable<EngineCommand> Commands()
+    {
+        enumerated = true;
+        yield return EngineCommand.SetValue("qty", 4);
+    }
+    try
+    {
+        engine.WithPreview(Commands(), (_, _) => { called = true; return result; });
+        throw new InvalidOperationException("async preview accepted");
+    }
+    catch (ArgumentException ex) when (ex.ParamName == "project") { }
+    Check(!enumerated && !called, "async preview had side effects");
+}
+RejectAsync(Task.CompletedTask);
+RejectAsync(Task.FromResult(42));
+RejectAsync(ValueTask.CompletedTask);
+RejectAsync(ValueTask.FromResult(42));
+try
+{
+    engine.WithPreview<object>([EngineCommand.SetValue("qty", 4)], (_, _) => ValueTask.FromResult(42));
+    throw new InvalidOperationException("boxed async preview accepted");
+}
+catch (ArgumentException ex) when (ex.ParamName == "project") { }
+Check(engine.View.GetValue("qty").GetDouble() == 2, "boxed async preview leaked");
+
 var preview = engine.WithPreview([EngineCommand.SetValue("qty", 4)], (view, change) =>
 {
     Check(view.IsCompiled && view.GetValue("total").GetDouble() == 17, "preview read");

@@ -1,6 +1,6 @@
 # WellTaut.Blood
 
-The package includes .NET 8 and .NET 9 assemblies, XML documentation and native binaries for the runtime identifiers listed in the SDK's `manifest.json`. Install from the extracted SDK's `nuget` directory. `new Calculator()` resolves the packaged library. Use `new Calculator(path)` to load a matching local build explicitly.
+WellTaut.Blood 0.0.1 targets .NET 8 and .NET 9 and includes XML documentation. The release workflow builds native libraries for Linux with glibc, macOS and Windows on x64 and arm64. A local SDK can contain a subset. Check its `manifest.json` and install from its `nuget` directory. `new Calculator()` resolves the packaged library. Use `new Calculator(path)` to load a matching local build explicitly.
 
 ```sh
 dotnet add package WellTaut.Blood --version 0.0.1 --source /path/to/sdk/nuget
@@ -51,8 +51,8 @@ sealed class HandlingFee : IWtPlugin
 ## Read and exchange data
 
 - `View.GetCell(path)` returns `Exists`, `Visible`, `HasValue`, `Value` and `Error` in a single point query. Missing paths have `Exists == false` and default to visible. A missing value is `JsonValueKind.Undefined`. An explicit null is `JsonValueKind.Null`. Use `Explain` for rules and graph details.
-- Build batches with `EngineCommand.SetValue`, `Delete`, `Reset`, `PatchMetadata`, `AppendItem`, `RemoveItem` and `MoveItem`. Remove a row by numeric index or stable key. Use `change.TryGetValue` and `change.GetError` for individual fields. Path lists are cached.
-- `WithPreview` projects a proposed change using a temporary view. The callback must finish synchronously. Its view expires on return, including when it throws. The regular view keeps reading the committed document.
+- Build batches with `EngineCommand.SetValue`, `Delete`, `Reset`, `PatchMetadata`, `AppendItem`, `RemoveItem` and `MoveItem`. Remove a row by numeric index or stable key. Use `change.TryGetValue` and `change.GetError` for individual fields. Concurrent readers of a detached change share the same read-only path lists.
+- `WithPreview` projects a proposed change using a temporary view. The callback must finish synchronously. A declared `Task` or `ValueTask` result, including generic forms, is rejected before enumerating commands or invoking the callback. A boxed task can only be detected after the callback runs. The temporary view expires and the stage is discarded even when the callback fails. The regular view keeps reading the committed document.
 - Use `Lint(schema)` to check declarations and `Migrate(snapshot, steps)` to apply rename and default operations. Both leave the live document unchanged. `ImportState(snapshot, options)` accepts `applyDefaults` and `allowSchemaVersionMismatch`.
 - `ImportStructuredData(data, "patch")` and `ImportStructuredData(data, "replace", applyDefaults: true)` apply nested changes and plugin derivations atomically. `ExportStructuredData(includeComputed: false)` projects inputs. Specify `leafPaths: true` to locate the fields.
 
@@ -109,4 +109,4 @@ var result = session.Execute("""{"batch":[{"path":"qty","value":4}]}"""u8);
 Console.WriteLine(result.GetProperty("values").GetProperty("total")); // 20
 ```
 
-Check `ok` before accessing a protocol result. Successful calculations can still contain field errors. Share one calculator across independent documents. Each session serializes its own submit and take calls. Stateless calculations and different sessions can run concurrently. Calculator disposal waits for active native calls and releases outstanding handles. A failed response closes its session and invalidates `View.IsCompiled`. Keep one logical owner per engine and dispose engines before their calculator.
+Check `ok` before accessing a protocol result. Successful calculations can still contain field errors. Share one calculator across independent documents. Each session serializes its own submit and take calls. Stateless calculations and different sessions can run concurrently. Calculator disposal stops new calls, waits for active calls, releases outstanding handles and unloads the library once. Concurrent or repeated disposal is safe. A failed response closes its session and invalidates `View.IsCompiled`. Keep one logical owner per engine and dispose engines before their calculator.

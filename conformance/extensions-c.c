@@ -86,12 +86,17 @@ static void unsubscribe(void *user, json_object *change) {
 }
 
 static void destroy(void *user) {
-    assert(user);
-    assert(++((probe *)user)->destroys == 2);
+    probe *state = user;
+    assert(state);
+    ++state->destroys;
+    assert(state->destroys == 2);
 }
 
 static void destroy_last(void *user) {
-    assert(++((probe *)user)->destroys == 1);
+    probe *state = user;
+    assert(state);
+    ++state->destroys;
+    assert(state->destroys == 1);
 }
 
 static bool remote(void *user, const wt_view *view, const char *path, json_object *value, uint64_t ticket) {

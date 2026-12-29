@@ -147,6 +147,9 @@ using (var rows = calculator.CreateEngine())
     rows.Preview([append, append]);
     Check(rows.View.GetCollectionRows("rows").Count == 0, "preview published rows");
     var changes = rows.Execute([append, append]);
+    var observed = new IReadOnlyList<string>[64];
+    Parallel.For(0, observed.Length, i => observed[i] = changes.MembershipChangedPaths);
+    Check(observed.All(paths => ReferenceEquals(paths, changes.MembershipChangedPaths)), "path cache race");
     Check(changes.MembershipChangedPaths.SequenceEqual(["rows"]), "missing membership change");
     var numeric = rows.View.GetCollectionRows("rows");
     Check(numeric.Select(row => row.Index).SequenceEqual([0, 1]), "numeric row order");
@@ -231,8 +234,17 @@ using (var concurrent = new Calculator(args[0]))
         }
     });
     await running.Task;
-    concurrent.Dispose();
-    await reads;
+    var sessions = Enumerable.Range(0, 16).Select(_ => concurrent.CreateSession()).ToArray();
+    var disposals = sessions.Select(session => Task.Run(session.Dispose))
+        .Concat(Enumerable.Range(0, 8).Select(_ => Task.Run(concurrent.Dispose)));
+    await Task.WhenAll(disposals.Append(reads)).WaitAsync(TimeSpan.FromSeconds(10));
+    Check(sessions.All(session => session.IsClosed), "racing session disposal");
+    try
+    {
+        concurrent.CreateSession();
+        throw new InvalidOperationException("calculator reopened after disposal");
+    }
+    catch (ObjectDisposedException) { }
     Check(!live.View.IsCompiled, "engine retained disposed owner");
     live.Dispose();
 }

@@ -47,6 +47,26 @@ bool install(wt_engine *engine) {
 
 Create the engine with `wt_engine_create`. Register calculation functions before the first successful `wt_engine_compile`. Specify minimum and maximum argument counts or use `-1` for an unbounded maximum. A `WT_VALUE` answer transfers one reference to the engine. A `WT_DIAGNOSTIC` answer includes a code and message for the field. `WT_ABORT` rejects the operation.
 
+## Construct JSON values
+
+Use `wt_json_new_number`, `wt_json_new_boolean` and `wt_json_new_string` for scalars. Use `wt_json_new_string_len` to include embedded zero bytes. Pass `NULL` for a JSON null. Check constructor results first so an allocation failure cannot silently become a null member.
+
+```c
+#include "welltaut_extensions.h"
+
+wt_json *make_options(void) {
+    wt_json *mode = wt_json_new_string("patch");
+    wt_json *defaults = wt_json_new_boolean(true);
+    wt_json_entry fields[] = {{"mode", mode}, {"applyDefaults", defaults}};
+    wt_json *options = mode && defaults ? wt_json_new_object(fields, 2) : NULL;
+    wt_json_release(mode);
+    wt_json_release(defaults);
+    return options;
+}
+```
+
+The caller owns the returned reference. `wt_json_new_object` copies keys and retains values. Duplicate keys take the last value. `wt_json_new_array(items, count)` retains its elements in order. Both constructors accept `(NULL, 0)` for an empty container. The caller keeps ownership of every supplied reference, even if construction fails.
+
 ## Attach callbacks
 
 - `wt_engine_register_validator` installs a predicate by rule name. Return `WT_VALID`, `WT_INVALID` or `WT_VALIDATOR_ERROR`. Use `wt_engine_validate` for a stored field or `wt_engine_validate_value` for an explicit candidate. `wt_engine_validation_status` includes pending and resolved remote checks.

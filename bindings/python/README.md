@@ -57,7 +57,7 @@ with WtEngine() as engine:
 
 `view.get_cell(path)` reads a single cell without enumerating its graph. Check `view.is_compiled` before using the view. A missing path has `exists=False`. Visibility defaults to true for unknown paths, matching WellTaut 0.3.1. An explicit null has `has_value=True` and `value=None`. An unset field has no value or error, and a failed field carries an `error`. For simple reads use `view.get_value(path)`. For dependencies and rules use `view.explain(path)`.
 
-The package exports `set_value`, `delete`, `reset`, `patch_metadata`, `append_item`, `remove_item` and `move_item`. Remove a row by its stable key or numeric index. `with_preview` passes a temporary view and proposed changes to a synchronous callback. Capture the result before the callback returns. The regular view continues to show the committed state.
+The package exports `set_value`, `delete`, `reset`, `patch_metadata`, `append_item`, `remove_item` and `move_item`. Remove a row by its stable key or numeric index. `patch_metadata("qty", {"value": 3})` leaves other keys alone. Pass `unset=["value"]` to remove a key. The helper copies nonempty removal lists and omits `unset` when empty. `with_preview` passes a temporary view and proposed changes to a synchronous callback. Capture the result before the callback returns. The regular view continues to show the committed state.
 
 ```python
 from welltaut_blood import Runtime, WtEngine, set_value

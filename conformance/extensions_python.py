@@ -121,6 +121,22 @@ class Extensions(unittest.IsolatedAsyncioTestCase):
         engine.execute([remove_item("items", b.key), remove_item("items", a.index)])
         self.assertEqual(view.get_collection_rows("items"), ())
 
+    def test_metadata_unset(self):
+        command = patch_metadata("qty", {"value": 2})
+        self.assertNotIn("unset", command)
+        self.assertEqual(command, patch_metadata("qty", {"value": 2}, unset=[]))
+        keys = ["value"]
+        clear = patch_metadata("qty", {}, unset=keys)
+        keys.clear()
+        self.assertEqual(clear["unset"], ("value",))
+        self.engine.compile({"qty": {"value": 1}})
+        self.engine.dispatch(command)
+        self.engine.dispatch(reset("qty"))
+        self.assertEqual(self.engine.view.get_value("qty"), 2)
+        self.engine.dispatch(clear)
+        self.engine.dispatch(reset("qty"))
+        self.assertFalse(self.engine.view.get_cell("qty").has_value)
+
     def test_import_and_scoped_preview(self):
         engine = self.engine
         seen = []
