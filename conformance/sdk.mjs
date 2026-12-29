@@ -48,7 +48,14 @@ try {
   assert.deepEqual(await readdir(join(sdk, 'python')), ['welltaut-' + version + '-py3-none-any.whl']);
   assert.deepEqual(await readdir(join(sdk, 'nuget')), ['WellTaut.' + version + '.nupkg']);
   const metadata = JSON.parse(await readFile(join(sdk, 'manifest.json'), 'utf8'));
-  const host = JSON.parse(await readFile(join(out, 'native.json'), 'utf8'));
+  const local = JSON.parse(await readFile(join(out, 'native.json'), 'utf8'));
+  const matrix = process.env.WT_NATIVE_MATRIX;
+  const hostDir = matrix ? join(matrix, local.rid) : out;
+  const host = JSON.parse(await readFile(join(hostDir, 'native.json'), 'utf8'));
+  assert.equal(host.rid, local.rid);
+  assert.equal(host.source, local.source);
+  assert.deepEqual(await readFile(join(sdk, 'welltaut.h')), await readFile(join(hostDir, 'welltaut.h')));
+  if (matrix) assert.deepEqual(metadata.runtimes, (await readdir(matrix)).sort());
   assert.equal(metadata.version, version);
   assert.equal(metadata.rid, host.rid);
   assert.equal(metadata.source, host.source);

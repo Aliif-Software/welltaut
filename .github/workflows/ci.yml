@@ -72,30 +72,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 11.0.9
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: pnpm
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
-            10.0.x
-      - name: Install the compiler, native dependencies and Python host
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends clang lld libjson-c-dev
-          python scripts/setup-blood-ci.py
-          python -m pip install uv==0.13.6 -r examples/blood/requirements.txt
-          echo "WT_WASMTIME_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup-sdk
       - run: pnpm run sdk:blood
       - run: pnpm run docs:test:sdk
 

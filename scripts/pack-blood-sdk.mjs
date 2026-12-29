@@ -20,7 +20,7 @@ const managed = join(out, 'managed');
 const python = join(out, 'python');
 await Promise.all([sdk, managed, python].map((path) => rm(path, { force: true, recursive: true })));
 await mkdir(sdk, { recursive: true });
-for (const name of ['welltaut.wasm', 'welltaut.native', 'welltaut.h']) await copy(out, name);
+await copy(out, 'welltaut.wasm');
 for (const name of tarballs) await copy(out, 'packages/' + name, 'npm/' + name);
 await copy(root, 'LICENSE');
 // The guide moves from bindings/ to the root of the archive.
@@ -90,11 +90,17 @@ run('packages/core/node_modules/.bin/tsc', [
 ]);
 
 const native = join(managed, 'native');
-run('python3', ['-B', 'scripts/blood-native.py', out, '--collect', native, '--nuget', join(sdk, 'nuget')]);
+// On CI, use the exact six inspected builds in both the SDK and NuGet.
+// In particular the Linux host must come from the glibc baseline builder.
+const matrix = process.env.WT_NATIVE_MATRIX;
+const inputs = matrix ? [matrix, '--matrix'] : [out];
+run('python3', ['-B', 'scripts/blood-native.py', ...inputs, '--collect', native, '--nuget', join(sdk, 'nuget')]);
 const { rid, cpu, source } = JSON.parse(await readFile(join(out, 'native.json'), 'utf8'));
+await copy(matrix ? join(matrix, rid) : out, 'welltaut.h');
 const runtimes = (await readdir(native)).sort();
 for (const target of runtimes) {
-  if (target !== rid) await copy(native, target + '/welltaut.native', 'native/' + target + '/welltaut.native');
+  const file = target + '/welltaut.native';
+  await copy(native, file, target === rid ? 'welltaut.native' : 'native/' + file);
 }
 const metadata = {
   version,

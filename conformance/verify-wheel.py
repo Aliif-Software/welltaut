@@ -28,6 +28,11 @@ def verify(sdk: Path) -> tuple[Path, range]:
         assert metadata["Name"] == project["name"] == "welltaut"
         assert metadata["Version"] == project["version"] == version
         assert metadata.get_all("Requires-Dist") == project["dependencies"]
+        assert metadata["License-Expression"] == "MIT"
+        assert metadata["Description-Content-Type"] == "text/markdown"
+        assert set(metadata.get_all("Project-URL", [])) == {
+            f"{label}, {url}" for label, url in project["urls"].items()
+        }, "Wheel project links differ from pyproject.toml"
         (requirement,) = project["dependencies"]
         match = re.fullmatch(r"wasmtime>=(\d+),<(\d+)", requirement)
         assert match, requirement

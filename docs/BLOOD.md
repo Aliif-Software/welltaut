@@ -93,7 +93,7 @@ After building the SDK, run `pnpm run docs:test:sdk` with `WT_WASMTIME_PYTHON` s
 
 ### Build for additional native runtimes
 
-The [NuGet release guide](BLOOD-NUGET.md) covers the Linux, macOS and Windows matrix, package validation, signing and opt-in publishing. The `WellTaut` NuGet package follows the SDK version, currently 0.0.1. The 0.3.1 release defines compatibility with the original engine.
+Use the [SDK release guide](BLOOD-RELEASE.md) to verify and select the SDK with GitHub CLI. The [NuGet release guide](BLOOD-NUGET.md) covers the Linux, macOS and Windows matrix, package validation, signing and opt-in publishing. The `WellTaut` NuGet package follows the SDK version, currently 0.0.1. The 0.3.1 release defines compatibility with the original engine.
 
 The native driver runs Blood checks and tests, builds with `BLOOD_CPU=generic`, and writes the binary, generated header and `native.json`. Use the same source tree and compiler for each runtime. For example, run the first command on Linux x64 and copy its output directory into `build/blood/extra` on the packaging machine. On an arm64 Mac with an x64-capable SDK, the second command can build an additional macOS slice.
 

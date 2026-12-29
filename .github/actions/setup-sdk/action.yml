@@ -1,0 +1,31 @@
+name: Install the WellTaut SDK toolchain
+description: Provision a Linux builder for the SDK and its installed-package checks
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      with:
+        version: 11.0.9
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      with:
+        node-version: '24'
+        cache: pnpm
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.13'
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: |
+          8.0.x
+          9.0.x
+          10.0.x
+    - name: Install the compiler, native dependencies and Python host
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -qy --no-install-recommends clang lld libjson-c-dev
+        python scripts/setup-blood-ci.py
+        python -m pip install uv==0.13.6 -r examples/blood/requirements.txt
+        echo "WT_WASMTIME_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+    - shell: bash
+      run: pnpm install --frozen-lockfile
