@@ -28,7 +28,7 @@ node examples/blood/session.mjs build/blood/welltaut.wasm examples/blood/command
 | Python 3.11+                    | `sdk/python/welltaut-0.0.1-py3-none-any.whl` | Install the [typed package](../bindings/python/README.md) with Wasmtime or run the [direct example](../examples/blood/wasmtime_host.py). |
 | Other WebAssembly hosts         | `welltaut.wasm`                              | Implement the [versioned ABI](BLOOD-ABI.md) or use the SDK's standalone JavaScript transport.                                            |
 | C or native FFI                 | `welltaut.h` and `welltaut.native`           | Link the native library for the host. Add the [C extension layer](../bindings/c/README.md) and json-c to install callbacks.              |
-| .NET 8, 9, 10 and 11            | `sdk/nuget/WellTaut.0.0.1.nupkg`             | See [supported .NET versions](../bindings/dotnet/README.md#supported-net-versions). Use `new Calculator()` to load the packaged library. |
+| .NET 8, 9, 10 and 11            | `sdk/nuget/WellTaut.0.0.1.nupkg`             | See [supported .NET versions](../bindings/dotnet/README.md#supported-net-versions). Use `new WtEngine()` to open a document.             |
 
 ### Extend the engine
 

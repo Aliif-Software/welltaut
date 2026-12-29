@@ -21,7 +21,7 @@ The workflow pins the [Blood compiler](https://github.com/anomalyco/blood/releas
 
 The packaging job requires exactly the six directories in the table. It checks the source fingerprint, CPU setting, runtime ID, shared library format, architecture, hash and common ABI header. It then packs once and verifies both assemblies, XML docs, MIT license, README, package version, tags, source URL, commit and native payloads. The output is the unsigned `nuget-unsigned` artifact.
 
-Each consumer checks the package digest, restores with a fresh cache and a [source mapping](../conformance/NativeConsumer.nuget.config) that reserves `WellTaut` for the artifact, and publishes a self-contained test program. The job compares the selected native asset with the runtime file in the restored package. The [consumer](../conformance/NativeConsumer.cs) runs outside the checkout with JSON reflection disabled. It verifies the process runtime, automatic native loading, callbacks, transactions, preview lifetime, validation and state operations. A failed or skipped target blocks signing.
+Each consumer checks the package digest, restores with a fresh cache and a [source mapping](../conformance/NativeConsumer.nuget.config) that reserves `WellTaut` for the artifact, and publishes a self-contained test program. The job compares the selected native asset with the runtime file in the restored package. The [consumer](../conformance/NativeConsumer.cs) runs outside the checkout with JSON reflection disabled. It verifies the process runtime, automatic native loading, stateless calculations, independent document lifetimes, callbacks, transactions, previews, validation and state operations. A failed or skipped target blocks signing.
 
 ## Reproduce packaging locally
 

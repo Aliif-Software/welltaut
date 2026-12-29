@@ -6,27 +6,27 @@ if (args.Length < 2)
     return 1;
 }
 
-using var engine = new Calculator(args[0]);
+using var runtime = new WtRuntime(args[0]);
 if (args[1] == "--extensions" && args.Length == 3)
 {
-    await ExtensionCheck.Run(engine, args[2]);
+    await ExtensionCheck.Run(runtime, args[2]);
     return 0;
 }
 if (args[1] == "--functions")
 {
-    FunctionCheck.Run(engine);
+    FunctionCheck.Run(runtime);
     return 0;
 }
 if (args[1] == "--async")
 {
-    await AsyncCheck.Run(engine);
+    await AsyncCheck.Run(runtime);
     return 0;
 }
-using var session = args[1] == "--session" ? engine.CreateSession() : null;
+using var session = args[1] == "--session" ? runtime.CreateSession() : null;
 foreach (var file in args.Skip(session is null ? 1 : 2))
 {
     var request = File.ReadAllBytes(file);
-    var result = session is null ? engine.Calculate(request) : session.Execute(request);
+    var result = session is null ? runtime.Calculate(request) : session.Execute(request);
     Console.WriteLine(result.GetRawText());
 }
 return 0;

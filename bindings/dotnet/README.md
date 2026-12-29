@@ -15,7 +15,7 @@ The .NET 10 and 11 checks covered framework-dependent applications with JSON ref
 
 ## Install from the SDK
 
-The release workflow targets Linux with glibc, macOS and Windows on x64 and arm64. A local SDK can contain a subset. Check that `manifest.json` lists your operating system and architecture. The package includes the matching native libraries, managed assemblies and XML documentation. Install it from the extracted SDK's `nuget` directory. `new Calculator()` resolves the packaged library. Use `new Calculator(path)` to load a matching local build explicitly.
+The release workflow targets Linux with glibc, macOS and Windows on x64 and arm64. A local SDK can contain a subset. Check that `manifest.json` lists your operating system and architecture. The package includes the matching native libraries, managed assemblies and XML documentation. Install it from the extracted SDK's `nuget` directory. `new WtEngine()` loads the packaged library automatically.
 
 ```sh
 dotnet add package WellTaut --version 0.0.1 --source /path/to/sdk/nuget
@@ -23,13 +23,12 @@ dotnet add package WellTaut --version 0.0.1 --source /path/to/sdk/nuget
 
 ## Register an extension
 
-`Calculator.CreateEngine()` creates an independent document. Its `WtEngine` implements `IFunctionRegistry` and `IValidatorRegistry`. A plugin can read calculated fields inside an edit and derive more commands. This console example uses one transaction and one subscription.
+Each `WtEngine` owns one document and implements `IFunctionRegistry` and `IValidatorRegistry`. Independent engines share the packaged library. Disposing an engine closes only its own session. A plugin can read calculated fields inside an edit and derive more commands. This console example uses one transaction and one subscription.
 
 ```cs
 using WellTaut;
 
-using var calculator = new Calculator();
-using var engine = calculator.CreateEngine(error => Console.Error.WriteLine(error));
+using var engine = new WtEngine();
 engine.RegisterFunction("TWICE", HostFunction.Exact(1,
     values => FunctionAnswer.Value(2 * values[0].GetDouble())));
 engine.RegisterValidator("small", (value, context) => value.GetDouble() <= 3);
@@ -43,7 +42,7 @@ engine.Compile(new
 });
 
 using var events = engine.Subscribe(change => Console.WriteLine(change.Changes.GetProperty("total")));
-engine.SetValue("qty", 4); // prints 17
+engine.SetValue("qty", 4); // prints 17.0
 Console.WriteLine(engine.Validate("qty").Valid); // False
 
 sealed class HandlingFee : IWtPlugin
@@ -59,7 +58,7 @@ sealed class HandlingFee : IWtPlugin
 - Install synchronous functions before the first successful compile. Use `new HostFunction(minimum, maximum, evaluate)` for a range. A null maximum allows additional arguments. The delegate receives a JSON array of evaluated arguments. Return `FunctionAnswer.Value` for a value or `FunctionAnswer.Failure` for a field diagnostic. A thrown exception aborts the edit.
 - Named validators receive a `JsonElement` and a `ValidatorContext` containing the path and read-only view. Re-registering a name replaces its predicate. `Validate(path)` checks the stored field. `Validate(path, candidate)` also accepts an explicit null. `ValidationStatus(new[] { "qty" })` includes pending and resolved remote checks.
 - Implement the hooks you need from `IWtPlugin`. `Init` runs once per instance. `OnCompile` runs after a successful compile. `DeriveCommands` receives an `IReadOnlyEngineView` of the staged edit. `GetCollectionRows` and `GetPresentationRows` expose stable row keys with their numeric indices in either order. `AfterTransaction` observes a published revision. `OnDestroy` runs in reverse registration order at disposal.
-- `Execute` and `Preview` accept a sequence of `EngineCommand` values. `Dispatch` takes one command. Use derived commands for writes during a plugin callback. Blood applies them depth first with limits of 10 levels and 256 additional commands per batch. A rejected stage leaves state and history unchanged. A preview always discards the stage.
+- `Execute` and `Preview` accept a sequence of `EngineCommand` values. `Dispatch` takes one command. Use derived commands for writes during a plugin callback. The engine applies them depth first with limits of 10 levels and 256 additional commands per batch. A rejected stage leaves state and history unchanged. A preview always discards the stage.
 - `Subscribe` returns an `IDisposable`. The detached `ChangeSet` includes `Changes`, `Errors`, `Diagnostics` and collection and metadata changes. `Undo`, `Redo` and `ImportState` can publish changes too. `ExportState` saves a V2 snapshot. Install callbacks separately for each engine.
 - A `WellTautException` carries `Code` and `Path`. Pass an error callback to `CreateEngine` to receive named validator and notification failures. A listener exception leaves the committed edit intact.
 
@@ -106,22 +105,57 @@ dotnet build examples/blood/Invoice.csproj -p:NuGetAudit=false
 dotnet examples/blood/bin/Debug/net9.0/Invoice.dll ./welltaut.native --extensions examples/blood/extensions.json
 ```
 
-## Direct requests
+## Stateless calculations
 
-`Calculator.Calculate` accepts an independent UTF-8 calculation request. `CreateSession()` provides lower-level access to the command protocol.
+`WtEngine.Calculate` accepts a UTF-8 JSON request and returns a detached `JsonElement`. It uses the same lazily loaded default runtime as `new WtEngine()` and opens no document session. Include both `inputs` and `rules` in the request.
 
 ```cs
 using WellTaut;
 
-using var calculator = new Calculator();
-using var session = calculator.CreateSession();
+var result = WtEngine.Calculate("""{"inputs":{"qty":2},"rules":{"total":"qty * 5"}}"""u8);
+if (!result.GetProperty("ok").GetBoolean())
+    throw new InvalidOperationException(result.GetRawText());
+Console.WriteLine(result.GetProperty("values").GetProperty("total")); // 10
+```
+
+## When to use WtRuntime
+
+Use `WtRuntime` when your application controls library lifetime, needs a specific library path or sends raw commands. The default runtime normally lives for the life of the process. For deterministic release of your library reference, create an explicit runtime and use it for every operation. Pass a matching native file to `new WtRuntime(libraryPath)` to select a custom build.
+
+```cs
+using WellTaut;
+
+using var runtime = new WtRuntime();
+using var first = new WtEngine(runtime);
+using var second = new WtEngine(runtime);
+var result = runtime.Calculate("""{"inputs":{"qty":3},"rules":{"total":"qty * 5"}}"""u8);
+if (!result.GetProperty("ok").GetBoolean())
+    throw new InvalidOperationException(result.GetRawText());
+Console.WriteLine(result.GetProperty("values").GetProperty("total")); // 15
+```
+
+The runtime owner disposes it after the engines and sessions. Engines borrow the runtime. When a container supplies it, let the container manage its lifetime. Call `runtime.Calculate(request)` and `runtime.CreateSession()` to stay on that runtime. The static `WtEngine.Calculate(request)` always uses the default.
+
+Each engine keeps its own document, callbacks and history. For callback error reporting, pass `onError` to `new WtEngine(onError: handler)` or `new WtEngine(runtime, handler)`. The default .NET library is shared across engines. Python's `WtEngine()` owns a separate Wasmtime store and linear memory unless given an explicit `Runtime`.
+
+## Direct session requests
+
+`CreateSession()` provides lower-level access to the JSON command protocol.
+
+```cs
+using WellTaut;
+
+using var runtime = new WtRuntime();
+using var session = runtime.CreateSession();
 var compiled = session.Execute("""
     {"compile":{"inputs":{"qty":2,"price":5},"rules":{"total":"qty * price"}}}
     """u8);
 if (!compiled.GetProperty("ok").GetBoolean())
     throw new InvalidOperationException(compiled.GetRawText());
 var result = session.Execute("""{"batch":[{"path":"qty","value":4}]}"""u8);
-Console.WriteLine(result.GetProperty("values").GetProperty("total")); // 20
+Console.WriteLine(result.GetProperty("values").GetProperty("total")); // 20.0
 ```
 
-Check `ok` before accessing a protocol result. Successful calculations can still contain field errors. Share one calculator across independent documents. Each session serializes its own submit and take calls. Stateless calculations and different sessions can run concurrently. Calculator disposal stops new calls, waits for active calls, releases outstanding handles and unloads the library once. Concurrent or repeated disposal is safe. A failed response closes its session and invalidates `View.IsCompiled`. Keep one logical owner per engine and dispose engines before their calculator.
+Check `ok` before accessing a protocol result. Successful calculations can still contain field errors. Keep one logical owner per engine. Each session serializes its own submit and take calls. Stateless calculations and different sessions can run concurrently. A failed response closes its session and invalidates `View.IsCompiled`.
+
+Disposing an explicit runtime stops new calls, waits for active native calls, closes its remaining sessions and releases its library reference. Other runtimes can keep the same library loaded. Concurrent or repeated disposal is safe.

@@ -30,7 +30,7 @@ internal static class ExtensionCheck
         }
     }
 
-    public static async Task Run(Calculator calculator, string schemaFile)
+    public static async Task Run(WtRuntime runtime, string schemaFile)
     {
         var plugin = new Pricing();
         var events = new List<double>();
@@ -40,7 +40,7 @@ internal static class ExtensionCheck
             ["events"] = events, ["checks"] = checks, ["lifecycle"] = plugin.Lifecycle
         };
 
-        using (var engine = calculator.CreateEngine())
+        using (var engine = new WtEngine(runtime))
         {
             engine.RegisterFunction("TWICE", HostFunction.Exact(1, args => FunctionAnswer.Value(2 * args[0].GetDouble())));
             engine.RegisterValidator("underLimit", (value, _) => value.GetDouble() <= 3);

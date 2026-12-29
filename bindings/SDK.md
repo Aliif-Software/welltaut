@@ -43,7 +43,7 @@ To reuse a compiled module, use `with Runtime(Path("welltaut.wasm")) as runtime`
 
 ## .NET
 
-For .NET 10 (LTS) and .NET 11 (STS), install `WellTaut` from the `nuget` folder into your application. NuGet selects the `net9.0` assembly automatically. Your application runs on its own runtime. `new Calculator()` selects the native library for your platform. See the [supported versions and tested platforms](bindings/dotnet/README.md#supported-net-versions) for details, including .NET 8 and 9 compatibility.
+For .NET 10 (LTS) and .NET 11 (STS), install `WellTaut` from the `nuget` folder into your application. NuGet selects the `net9.0` assembly automatically. Your application runs on its own runtime. `new WtEngine()` opens a document. `WtEngine.Calculate(request)` runs a stateless calculation. Both share the packaged library. Use [an explicit runtime](bindings/dotnet/README.md#when-to-use-wtruntime) for custom library paths, raw sessions or control over unloading. See the [supported versions and tested platforms](bindings/dotnet/README.md#supported-net-versions) for details, including .NET 8 and 9 compatibility.
 
 The bundled example targets `net9.0` and requires the .NET 9 runtime. It references the binding source and loads the native library at the specified path.
 

@@ -3,9 +3,9 @@ using WellTaut;
 
 internal static class FunctionCheck
 {
-    public static void Run(Calculator engine)
+    public static void Run(WtRuntime runtime)
     {
-        using var session = engine.CreateSession();
+        using var session = runtime.CreateSession();
         var inputs = new List<double>();
         var callbacks = new Dictionary<string, HostFunction>
         {

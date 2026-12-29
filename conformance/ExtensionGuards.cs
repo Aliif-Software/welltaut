@@ -1,10 +1,10 @@
 using System.Text.Json;
 using WellTaut;
 
-using var calculator = new Calculator(args[0]);
+using var runtime = new WtRuntime(args[0]);
 var schema = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes("examples/blood/extensions.json"));
 var errors = new List<string>();
-using var engine = calculator.CreateEngine(error => errors.Add(error.Message));
+using var engine = new WtEngine(runtime, error => errors.Add(error.Message));
 
 static void Check(bool condition, string name)
 {
@@ -139,7 +139,7 @@ release.SetResult(["disposed"]);
 Check(!(await closing).Accepted && destroyed.SequenceEqual(["b", "a"]), "teardown");
 Check(!engine.View.IsCompiled, "disposed view");
 
-using (var rows = calculator.CreateEngine())
+using (var rows = new WtEngine(runtime))
 {
     rows.RegisterPlugin(new NewestFirst());
     rows.Compile(new { rows = new { collection = new { itemSchema = new { } } } });
@@ -162,7 +162,7 @@ using (var rows = calculator.CreateEngine())
 
 // Independent sessions and a stateless calculation must all be able to
 // enter the native runtime together. A global lock fails this rendezvous.
-using (var transport = new Calculator(args[1]))
+using (var transport = new WtRuntime(args[1]))
 using (var left = transport.CreateSession())
 using (var right = transport.CreateSession())
 {
@@ -173,7 +173,7 @@ using (var right = transport.CreateSession())
         Worker(() => right.Execute("""{"meet":null}"""u8)),
         Worker(() => transport.Calculate("""{"meet":null}"""u8)));
     Check(replies.All(reply => reply.GetProperty("ok").GetBoolean()), "native calls were serialized globally");
-    using var failed = transport.CreateEngine();
+    using var failed = new WtEngine(transport);
     failed.Compile(new { });
     Check(failed.View.IsCompiled, "test transport did not compile");
     try
@@ -184,7 +184,7 @@ using (var right = transport.CreateSession())
     catch (InvalidDataException) { }
     Check(!failed.View.IsCompiled && !left.IsClosed, "transport failure lifetime");
 
-    using var checking = transport.CreateEngine();
+    using var checking = new WtEngine(transport);
     checking.RegisterAsyncValidator("qty", async (_, _, token) =>
     {
         await Task.Delay(Timeout.Infinite, token);
@@ -207,10 +207,48 @@ using (var right = transport.CreateSession())
     Check(left.IsClosed && right.IsClosed, "owner disposal left sessions open");
 }
 
+// First use of the packaged runtime can come from either entry point.
+// This process has only used explicit library paths so far.
+Parallel.For(0, 32, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
+{
+    if (i % 2 == 0)
+    {
+        var response = WtEngine.Calculate("""{"inputs":{"x":2},"rules":{"y":"x+1"}}"""u8);
+        Check(response.GetProperty("values").GetProperty("y").GetDouble() == 3, "stateless calculation");
+        return;
+    }
+    using var document = new WtEngine();
+    document.Compile(new { n = new { value = i } });
+    Check(document.View.GetValue("n").GetDouble() == i, "default document isolation");
+});
+
+var reported = new List<string>();
+using (var independent = new WtEngine(error => reported.Add(error.Message)))
+{
+    independent.Compile(new { n = new { value = 1 } });
+    using var subscription = independent.Subscribe(_ => throw new ArgumentException("default listener"));
+    using var shared = new WtRuntime();
+    using var sibling = new WtEngine(shared);
+    sibling.Compile(new { n = new { value = 2 } });
+    using (var peer = new WtEngine(shared))
+    {
+        peer.Compile(new { n = new { value = 3 } });
+        peer.SetValue("n", 4);
+    }
+    Check(sibling.View.GetValue("n").GetDouble() == 2, "sibling disposal closed shared runtime");
+    var detached = shared.Calculate("""{"inputs":{"n":5},"rules":{}}"""u8);
+    using var direct = shared.CreateSession();
+    shared.Dispose();
+    Check(!sibling.View.IsCompiled && direct.IsClosed, "explicit runtime retained live sessions");
+    Check(detached.GetProperty("values").GetProperty("n").GetDouble() == 5, "stateless response lifetime");
+    independent.SetValue("n", 6);
+    Check(reported.SequenceEqual(["default listener"]), "default runtime lifetime or error callback");
+}
+
 // Exercise the real Blood library concurrently, including creation and disposal.
 Parallel.For(0, 64, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
 {
-    using var live = calculator.CreateEngine();
+    using var live = new WtEngine(runtime);
     live.Compile(new { n = new { value = i }, total = new { rule = "n * 2" } });
     for (var edit = 1; edit <= 16; ++edit)
     {
@@ -219,9 +257,9 @@ Parallel.For(0, 64, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
     }
 });
 
-using (var concurrent = new Calculator(args[0]))
+using (var concurrent = new WtRuntime(args[0]))
 {
-    var live = concurrent.CreateEngine();
+    var live = new WtEngine(concurrent);
     live.Compile(new { value = new { value = 1 } });
     var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var reads = Task.Run(() =>
@@ -242,7 +280,13 @@ using (var concurrent = new Calculator(args[0]))
     try
     {
         concurrent.CreateSession();
-        throw new InvalidOperationException("calculator reopened after disposal");
+        throw new InvalidOperationException("runtime reopened after disposal");
+    }
+    catch (ObjectDisposedException) { }
+    try
+    {
+        using var invalid = new WtEngine(concurrent);
+        throw new InvalidOperationException("engine opened on a disposed runtime");
     }
     catch (ObjectDisposedException) { }
     Check(!live.View.IsCompiled, "engine retained disposed owner");

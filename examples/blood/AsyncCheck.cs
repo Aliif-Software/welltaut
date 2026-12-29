@@ -8,9 +8,9 @@ internal static class AsyncCheck
         if (!response.GetProperty("ok").GetBoolean()) throw new InvalidOperationException(response.GetRawText());
     }
 
-    public static async Task Run(Calculator engine)
+    public static async Task Run(WtRuntime runtime)
     {
-        using var session = engine.CreateSession();
+        using var session = runtime.CreateSession();
         CheckCommand(session.Execute("""{"compile":{"schema":{"show":{"value":false},"name":{"value":"good","visibility":{"rule":"show == true","onHide":"preserve"}}}}}"""u8));
         session.SetAsyncValidation("name", true);
         var calls = 0;

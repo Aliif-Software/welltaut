@@ -3,15 +3,13 @@ using System.Text.Json;
 
 namespace WellTaut;
 
-public sealed unsafe partial class Calculator
-{
-    /// <summary>Keep the calculator alive until its engines have been disposed.</summary>
-    public WtEngine CreateEngine(Action<Exception>? onError = null) => new(CreateSession(), onError);
-}
-
-/// <summary>A single logical owner serializes commands. Remote validation releases the gate during I/O.</summary>
+/// <summary>One document with its own rules, callbacks, history and native session.</summary>
+/// <remarks>Dispose the engine to close its session. The runtime can serve other engines.</remarks>
 public sealed partial class WtEngine : IFunctionRegistry, IValidatorRegistry, IDisposable
 {
+    // Explicit library paths must work even when the packaged asset is absent.
+    private static readonly Lazy<WtRuntime> DefaultRuntime = new(static () => new WtRuntime());
+
     private readonly object gate = new();
     private readonly Session session;
     private Action<Exception>? onError;
@@ -24,12 +22,23 @@ public sealed partial class WtEngine : IFunctionRegistry, IValidatorRegistry, ID
     private bool disposed;
     private bool Closed => disposed || session.IsClosed;
 
-    internal WtEngine(Session session, Action<Exception>? onError)
+    /// <summary>Open a document on the shared, lazily loaded default runtime.</summary>
+    public WtEngine() : this(DefaultRuntime.Value) { }
+
+    /// <summary>Open a document and report callback errors to the supplied handler.</summary>
+    public WtEngine(Action<Exception>? onError) : this(DefaultRuntime.Value, onError) { }
+
+    /// <summary>Open a document on a caller-owned runtime. Disposing the engine leaves the runtime open.</summary>
+    public WtEngine(WtRuntime runtime, Action<Exception>? onError = null)
     {
-        this.session = session;
+        ArgumentNullException.ThrowIfNull(runtime);
         this.onError = onError;
         View = new EngineView(this);
+        session = runtime.CreateSession();
     }
+
+    /// <summary>Evaluate an independent UTF-8 JSON request on the default runtime without opening a document.</summary>
+    public static JsonElement Calculate(ReadOnlySpan<byte> request) => DefaultRuntime.Value.Calculate(request);
 
     /// <summary>Read the current document. Plugin derivations see tentative writes.</summary>
     public IReadOnlyEngineView View { get; }

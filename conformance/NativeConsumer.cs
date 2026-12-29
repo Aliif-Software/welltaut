@@ -19,8 +19,10 @@ if (args.Length > 0)
     Check(RuntimeInformation.RuntimeIdentifier == args[0],
         $"Expected {args[0]}, running on {RuntimeInformation.RuntimeIdentifier}");
 
-using var calculator = new Calculator();
-using var engine = calculator.CreateEngine();
+var calculation = WtEngine.Calculate("""{"inputs":{"qty":2},"rules":{"total":"qty * 5"}}"""u8);
+Check(calculation.GetProperty("values").GetProperty("total").GetDouble() == 10, "stateless request");
+
+using var engine = new WtEngine();
 var schema = Json("""
     {
       "qty":{"value":2,"validations":[{"rule":"small","message":"At most three"}]},
@@ -38,6 +40,21 @@ Check(engine.Lint(schema).GetProperty("ok").GetBoolean(), "lint");
 engine.Compile(schema, Json("""{"schemaVersion":"new"}"""));
 Check(engine.View.GetValue("line").GetDouble() == 4, "calculation");
 Check(!engine.View.GetCell("missing").Exists && engine.View.IsFieldVisible("missing"), "missing field");
+using (var other = new WtEngine(onError: null))
+{
+    other.Compile(Json("""{"qty":{"value":7}}"""));
+    Check(other.View.GetValue("qty").GetDouble() == 7, "independent default document");
+}
+using (var runtime = new WtRuntime())
+{
+    using (var peer = new WtEngine(runtime))
+        peer.Compile(Json("""{"qty":{"value":8}}"""));
+    var reply = runtime.Calculate("""{"inputs":{"qty":3},"rules":{"total":"qty * 5"}}"""u8);
+    Check(reply.GetProperty("values").GetProperty("total").GetDouble() == 15, "borrowed runtime");
+    using var session = runtime.CreateSession();
+    Check(!session.IsClosed, "raw session after engine disposal");
+}
+Check(engine.View.GetValue("qty").GetDouble() == 2, "default document lifetime");
 var initial = engine.ExportState();
 var migrated = engine.Migrate(initial, Json("""[{"type":"rename","from":"qty","to":"count"}]"""));
 Check(migrated.GetProperty("values").GetProperty("count").GetDouble() == 2, "migration");
