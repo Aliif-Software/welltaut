@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace WellTaut.Blood;
+namespace WellTaut;
 
 // Every envelope belongs to this closed set of types. Application values cross
 // the boundary as JsonElements, including when reflection is disabled.

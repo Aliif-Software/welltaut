@@ -114,7 +114,7 @@ export async function extensionTrace(schemaFile) {
 
 export function checkPythonBindings({ python, sdk, dir, env, trace, version }) {
   const target = join(dir, 'site-packages');
-  const wheel = join(sdk, 'python', 'welltaut_blood-' + version + '-py3-none-any.whl');
+  const wheel = join(sdk, 'python', 'welltaut-' + version + '-py3-none-any.whl');
   execFileSync(
     'uv',
     ['pip', 'install', '--python', python, '--no-cache', '--offline', '--no-deps', '--target', target, wheel],
@@ -124,7 +124,7 @@ export function checkPythonBindings({ python, sdk, dir, env, trace, version }) {
       stdio: 'pipe',
     },
   );
-  const binary = readFileSync(join(target, 'welltaut_blood/welltaut.wasm'));
+  const binary = readFileSync(join(target, 'welltaut/welltaut.wasm'));
   assert.ok(binary.equals(readFileSync(join(sdk, 'welltaut.wasm'))), 'Wheel uses a different engine');
   const options = { env: { ...env, PYTHONPATH: target }, cwd: sdk, encoding: 'utf8' };
   const output = execFileSync(python, ['-B', 'examples/blood/extensions.py'], options);

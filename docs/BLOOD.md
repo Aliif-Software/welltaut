@@ -1,4 +1,4 @@
-# WellTaut Blood 0.0.1
+# WellTaut SDK 0.0.1
 
 This branch implements the WellTaut 0.3.0 calculation and rules engine in Blood, including the 0.3.1 fixes. It uses the same source for a native shared library and a standalone WebAssembly module. The SDK includes five local npm packages, a Python wheel, a .NET package, a C extension layer and runnable examples. The workspace retains the 0.3.1 packages for comparison.
 
@@ -20,15 +20,15 @@ node examples/blood/session.mjs build/blood/welltaut.wasm examples/blood/command
 
 ## Choose a host
 
-| Host                            | Build output under `build/blood/`                  | How to use it                                                                                                                            |
-| ------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| JavaScript and TypeScript       | `core/`, `packages/*.tgz`                          | Use the [WellTaut API](../API.md) from ESM or CommonJS.                                                                                  |
-| Browser                         | `core/`                                            | Bundle the ESM entry. Allow WebAssembly compilation in the page's content security policy.                                               |
-| Worker with static WASM imports | `core/dist/worker.mjs`                             | Resolve the `workerd` export condition and let the runtime load `welltaut.wasm` as a compiled module.                                    |
-| Python 3.11+                    | `sdk/python/welltaut_blood-0.0.1-py3-none-any.whl` | Install the [typed package](../bindings/python/README.md) with Wasmtime or run the [direct example](../examples/blood/wasmtime_host.py). |
-| Other WebAssembly hosts         | `welltaut.wasm`                                    | Implement the [versioned ABI](BLOOD-ABI.md) or use the SDK's standalone JavaScript transport.                                            |
-| C or native FFI                 | `welltaut.h` and `welltaut.native`                 | Link the native library for the host. Add the [C extension layer](../bindings/c/README.md) and json-c to install callbacks.              |
-| .NET 8, 9, 10 and 11            | `sdk/nuget/WellTaut.Blood.0.0.1.nupkg`             | See [supported .NET versions](../bindings/dotnet/README.md#supported-net-versions). Use `new Calculator()` to load the packaged library. |
+| Host                            | Build output under `build/blood/`            | How to use it                                                                                                                            |
+| ------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| JavaScript and TypeScript       | `core/`, `packages/*.tgz`                    | Use the [WellTaut API](../API.md) from ESM or CommonJS.                                                                                  |
+| Browser                         | `core/`                                      | Bundle the ESM entry. Allow WebAssembly compilation in the page's content security policy.                                               |
+| Worker with static WASM imports | `core/dist/worker.mjs`                       | Resolve the `workerd` export condition and let the runtime load `welltaut.wasm` as a compiled module.                                    |
+| Python 3.11+                    | `sdk/python/welltaut-0.0.1-py3-none-any.whl` | Install the [typed package](../bindings/python/README.md) with Wasmtime or run the [direct example](../examples/blood/wasmtime_host.py). |
+| Other WebAssembly hosts         | `welltaut.wasm`                              | Implement the [versioned ABI](BLOOD-ABI.md) or use the SDK's standalone JavaScript transport.                                            |
+| C or native FFI                 | `welltaut.h` and `welltaut.native`           | Link the native library for the host. Add the [C extension layer](../bindings/c/README.md) and json-c to install callbacks.              |
+| .NET 8, 9, 10 and 11            | `sdk/nuget/WellTaut.0.0.1.nupkg`             | See [supported .NET versions](../bindings/dotnet/README.md#supported-net-versions). Use `new Calculator()` to load the packaged library. |
 
 ### Extend the engine
 
@@ -79,11 +79,11 @@ The full repository check also requires uv 0.13.6 with its built-in wheel backen
 pnpm run check:blood
 ```
 
-This command checks the sources, runs the native and WASM conformance suites, packs the SDK, verifies the Python wheel, compares C, .NET and JavaScript replies, runs the adapter and application tests and installs the five archives in an isolated consumer. To build just the SDK and check its extracted contents, use `pnpm run sdk:blood`. The packer uses Python 3’s standard library to normalize archive metadata. The .NET library records the source commit and omits checkout-specific paths. Both commands write `build/blood/welltaut-blood-0.0.1-<platform>-<arch>.tar.gz` and a directory with [instructions and checksums](../bindings/SDK.md). Neither command publishes packages.
+This command checks the sources, runs the native and WASM conformance suites, packs the SDK, verifies the Python wheel, compares C, .NET and JavaScript replies, runs the adapter and application tests and installs the five archives in an isolated consumer. To build just the SDK and check its extracted contents, use `pnpm run sdk:blood`. The packer uses Python 3’s standard library to normalize archive metadata. The .NET library records the source commit and omits checkout-specific paths. Both commands write `build/blood/welltaut-sdk-0.0.1-<platform>-<arch>.tar.gz` and a directory with [instructions and checksums](../bindings/SDK.md). Neither command publishes packages.
 
 ### Build for additional native runtimes
 
-The [NuGet release guide](BLOOD-NUGET.md) covers the Linux, macOS and Windows matrix, package validation, signing and opt-in publishing. `WellTaut.Blood` follows the Blood SDK version, currently 0.0.1. The 0.3.1 release defines compatibility with the original engine.
+The [NuGet release guide](BLOOD-NUGET.md) covers the Linux, macOS and Windows matrix, package validation, signing and opt-in publishing. The `WellTaut` NuGet package follows the SDK version, currently 0.0.1. The 0.3.1 release defines compatibility with the original engine.
 
 The native driver runs Blood checks and tests, builds with `BLOOD_CPU=generic`, and writes the binary, generated header and `native.json`. Use the same source tree and compiler for each runtime. For example, run the first command on Linux x64 and copy its output directory into `build/blood/extra` on the packaging machine. On an arm64 Mac with an x64-capable SDK, the second command can build an additional macOS slice.
 

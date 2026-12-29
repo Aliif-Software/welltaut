@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace WellTaut.Blood;
+namespace WellTaut;
 
 /// <summary>One error or warning produced by a validation rule.</summary>
 public sealed record ValidationMessage(string Rule, string Message, string? Code = null);

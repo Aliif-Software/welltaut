@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Text.Json;
 
-namespace WellTaut.Blood;
+namespace WellTaut;
 
 public sealed unsafe partial class Calculator
 {

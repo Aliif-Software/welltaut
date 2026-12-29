@@ -1,6 +1,6 @@
-# Releasing WellTaut.Blood
+# Releasing WellTaut on NuGet
 
-`WellTaut.Blood` follows the **Blood SDK version, 0.0.1**. WellTaut 0.3.1 is the compatibility reference. The package supports .NET 10 (LTS) and .NET 11 (STS) applications and retains .NET 8 and 9 compatibility. It ships `net8.0` and `net9.0` assemblies. NuGet selects `net9.0` for both newer versions. See the [runtime verification table](../bindings/dotnet/README.md#supported-net-versions) for tested versions and platforms.
+The `WellTaut` NuGet package follows the **SDK version, 0.0.1**. WellTaut 0.3.1 is the compatibility reference. The package supports .NET 10 (LTS) and .NET 11 (STS) applications and retains .NET 8 and 9 compatibility. It ships `net8.0` and `net9.0` assemblies. NuGet selects `net9.0` for both newer versions. See the [runtime verification table](../bindings/dotnet/README.md#supported-net-versions) for tested versions and platforms.
 
 ## Verify a candidate
 
@@ -21,7 +21,7 @@ The workflow pins the [Blood compiler](https://github.com/anomalyco/blood/releas
 
 The packaging job requires exactly the six directories in the table. It checks the source fingerprint, CPU setting, runtime ID, shared library format, architecture, hash and common ABI header. It then packs once and verifies both assemblies, XML docs, MIT license, README, package version, tags, source URL, commit and native payloads. The output is the unsigned `nuget-unsigned` artifact.
 
-Each consumer checks the package digest, restores with a fresh cache and a [source mapping](../conformance/NativeConsumer.nuget.config) that reserves `WellTaut.Blood` for the artifact, and publishes a self-contained test program. The job compares the selected native asset with the runtime file in the restored package. The [consumer](../conformance/NativeConsumer.cs) runs outside the checkout with JSON reflection disabled. It verifies the process runtime, automatic native loading, callbacks, transactions, preview lifetime, validation and state operations. A failed or skipped target blocks signing.
+Each consumer checks the package digest, restores with a fresh cache and a [source mapping](../conformance/NativeConsumer.nuget.config) that reserves `WellTaut` for the artifact, and publishes a self-contained test program. The job compares the selected native asset with the runtime file in the restored package. The [consumer](../conformance/NativeConsumer.cs) runs outside the checkout with JSON reflection disabled. It verifies the process runtime, automatic native loading, callbacks, transactions, preview lifetime, validation and state operations. A failed or skipped target blocks signing.
 
 ## Reproduce packaging locally
 

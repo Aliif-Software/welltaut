@@ -1,10 +1,10 @@
-"""Run with the installed welltaut-blood wheel and the supplied extensions.json."""
+"""Run with the installed welltaut wheel and the supplied extensions.json."""
 
 import asyncio
 import json
 from pathlib import Path
 
-from welltaut_blood import Plugin, WellTautError, WtEngine, set_value
+from welltaut import Plugin, WellTautError, WtEngine, set_value
 
 
 class Pricing(Plugin):

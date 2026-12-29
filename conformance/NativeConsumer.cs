@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using WellTaut.Blood;
+using WellTaut;
 
 // This consumer runs with reflection disabled and no native library path.
 // It also serves as the installed NativeAOT smoke test.

@@ -349,7 +349,7 @@ class WtEngine:
             return cast(Record, self._request({"validationView": selection})["status"])
 
     async def validate_async(self, path: str, value: Value) -> ValidationResult:
-        """Run registered checks in order. Blood rejects obsolete tickets."""
+        """Run registered checks in order. The engine rejects obsolete tickets."""
         handlers = self._async.get(path)
         if not handlers:
             return self.validate(path, value)

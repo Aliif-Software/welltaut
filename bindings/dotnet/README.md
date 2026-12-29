@@ -1,6 +1,6 @@
-# WellTaut.Blood
+# WellTaut for .NET
 
-WellTaut.Blood 0.0.1 supports **.NET 10 (LTS)** and **.NET 11 (STS)**. Existing .NET 8 and 9 applications remain compatible. [Microsoft support for .NET 8 and 9](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) ended on November 10, 2026.
+WellTaut 0.0.1 supports **.NET 10 (LTS)** and **.NET 11 (STS)**. Existing .NET 8 and 9 applications remain compatible. [Microsoft support for .NET 8 and 9](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) ended on November 10, 2026.
 
 ## Supported .NET versions
 
@@ -18,7 +18,7 @@ The .NET 10 and 11 checks covered framework-dependent applications with JSON ref
 The release workflow targets Linux with glibc, macOS and Windows on x64 and arm64. A local SDK can contain a subset. Check that `manifest.json` lists your operating system and architecture. The package includes the matching native libraries, managed assemblies and XML documentation. Install it from the extracted SDK's `nuget` directory. `new Calculator()` resolves the packaged library. Use `new Calculator(path)` to load a matching local build explicitly.
 
 ```sh
-dotnet add package WellTaut.Blood --version 0.0.1 --source /path/to/sdk/nuget
+dotnet add package WellTaut --version 0.0.1 --source /path/to/sdk/nuget
 ```
 
 ## Register an extension
@@ -26,7 +26,7 @@ dotnet add package WellTaut.Blood --version 0.0.1 --source /path/to/sdk/nuget
 `Calculator.CreateEngine()` creates an independent document. Its `WtEngine` implements `IFunctionRegistry` and `IValidatorRegistry`. A plugin can read calculated fields inside an edit and derive more commands. This console example uses one transaction and one subscription.
 
 ```cs
-using WellTaut.Blood;
+using WellTaut;
 
 using var calculator = new Calculator();
 using var engine = calculator.CreateEngine(error => Console.Error.WriteLine(error));
@@ -111,7 +111,7 @@ dotnet examples/blood/bin/Debug/net9.0/Invoice.dll ./welltaut.native --extension
 `Calculator.Calculate` accepts an independent UTF-8 calculation request. `CreateSession()` provides lower-level access to the command protocol.
 
 ```cs
-using WellTaut.Blood;
+using WellTaut;
 
 using var calculator = new Calculator();
 using var session = calculator.CreateSession();

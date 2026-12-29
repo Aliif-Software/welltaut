@@ -165,7 +165,7 @@ jobs:
             -p:PublishAot=$aot -p:RestoreConfigFile="$PWD/conformance/NativeConsumer.nuget.config" `
             -p:RestorePackagesPath="$work/cache" --disable-build-servers --artifacts-path "$work/artifacts" -o "$work/client"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $asset = Get-Item "$work/cache/welltaut.blood/*/runtimes/$env:RID/native/welltaut.native"
+          $asset = Get-Item "$work/cache/welltaut/*/runtimes/$env:RID/native/welltaut.native"
           if ((Get-FileHash $asset).Hash -ne (Get-FileHash "$work/client/welltaut.native").Hash) {
             throw 'Published application selected the wrong native asset'
           }
@@ -250,7 +250,7 @@ jobs:
         id: login
         with:
           user: ${{ vars.NUGET_USER }}
-      - name: Publish WellTaut.Blood
+      - name: Publish WellTaut
         shell: pwsh
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}

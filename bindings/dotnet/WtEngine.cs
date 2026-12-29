@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-namespace WellTaut.Blood;
+namespace WellTaut;
 
 public sealed unsafe partial class Calculator
 {

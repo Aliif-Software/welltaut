@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace WellTaut.Blood;
+namespace WellTaut;
 
 public sealed partial class WtEngine
 {

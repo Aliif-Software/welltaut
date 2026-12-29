@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = ROOT / "bindings/dotnet/WellTaut.Blood.csproj"
+PROJECT = ROOT / "bindings/dotnet/WellTaut.csproj"
 REPOSITORY = "https://github.com/aliif-software/welltaut"
 
 
@@ -37,23 +37,21 @@ def normalize_package(path: Path) -> None:
 
 def verify_package(package: Path, version: str, binaries: dict[str, Path], commit: str | None = None) -> None:
     """Require a single, versioned package whose runtime files are exactly the verified inputs."""
+    if package.name != f"WellTaut.{version}.nupkg":
+        raise ValueError(f"Unexpected NuGet package filename: {package.name}")
     with zipfile.ZipFile(package) as managed:
         names = unsigned_entries(managed)
-        spec = et.fromstring(managed.read("WellTaut.Blood.nuspec"))
+        spec = et.fromstring(managed.read("WellTaut.nuspec"))
         info = spec.find("{*}metadata")
-        if (
-            info is None
-            or info.findtext("{*}id") != "WellTaut.Blood"
-            or info.findtext("{*}version") != version
-        ):
-            raise ValueError(f"Expected WellTaut.Blood {version}")
+        if info is None or info.findtext("{*}id") != "WellTaut" or info.findtext("{*}version") != version:
+            raise ValueError(f"Expected WellTaut {version}")
         repo = info.find("{*}repository")
         if repo is None or repo.get("type") != "git" or repo.get("url") != REPOSITORY:
             raise ValueError("Invalid NuGet source repository")
         if commit and repo.get("commit") != commit:
             raise ValueError("NuGet package records a different source revision")
         tags = (info.findtext("{*}tags") or "").split()
-        if info.findtext("{*}projectUrl") != REPOSITORY or not {"blood", "welltaut"}.issubset(tags):
+        if info.findtext("{*}projectUrl") != REPOSITORY or not {"welltaut", "rules-engine"}.issubset(tags):
             raise ValueError("Missing NuGet project URL or tags")
         license = info.find("{*}license")
         if license is None or license.get("type") != "expression" or license.text != "MIT":
@@ -65,11 +63,12 @@ def verify_package(package: Path, version: str, binaries: dict[str, Path], commi
         ):
             raise ValueError("Missing NuGet readme")
         for framework in ("net8.0", "net9.0"):
-            prefix = f"lib/{framework}/WellTaut.Blood"
+            prefix = f"lib/{framework}/WellTaut"
             if not {f"{prefix}.dll", f"{prefix}.xml"} <= names or not managed.read(f"{prefix}.dll"):
                 raise ValueError(f"Missing {framework} assembly or documentation")
             docs = et.fromstring(managed.read(f"{prefix}.xml"))
-            if docs.findtext("assembly/name") != "WellTaut.Blood" or docs.find("members/member") is None:
+            engine = docs.find("members/member[@name='T:WellTaut.WtEngine']")
+            if docs.findtext("assembly/name") != "WellTaut" or engine is None:
                 raise ValueError(f"Invalid {framework} XML documentation")
         expected = {f"runtimes/{rid}/native/welltaut.native": path for rid, path in binaries.items()}
         if not expected or set(expected) != {name for name in names if name.startswith("runtimes/")}:

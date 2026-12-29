@@ -36,7 +36,7 @@ for (const name of await readdir(join(root, 'bindings/c'))) {
 
 // Keep the source example importable with just Wasmtime. The wheel additionally
 // embeds the same module, so an installed application needs no filesystem path.
-const moduleDir = 'src/welltaut_blood';
+const moduleDir = 'src/welltaut';
 for (const name of ['pyproject.toml', 'README.md']) await copy(root, 'bindings/python/' + name);
 for (const name of await readdir(join(root, 'bindings/python', moduleDir))) {
   if (name.endsWith('.py') || name === 'py.typed') await copy(root, 'bindings/python/' + moduleDir + '/' + name);
@@ -44,7 +44,7 @@ for (const name of await readdir(join(root, 'bindings/python', moduleDir))) {
 await cp(join(sdk, 'bindings/python'), python, { recursive: true });
 await cp(join(sdk, 'welltaut.wasm'), join(python, moduleDir, 'welltaut.wasm'));
 run('uv', ['build', '--wheel', '--offline', '--no-cache', python]);
-const wheel = 'welltaut_blood-' + version + '-py3-none-any.whl';
+const wheel = 'welltaut-' + version + '-py3-none-any.whl';
 await copy(python, 'dist/' + wheel, 'python/' + wheel);
 await copy(root, 'examples/blood/wasmtime_host.py');
 await copy(root, 'examples/blood/requirements.txt');
@@ -105,5 +105,5 @@ const metadata = {
   architecture: process.arch,
 };
 await writeFile(join(sdk, 'manifest.json'), JSON.stringify(metadata, null, 2) + '\n');
-const archive = 'welltaut-blood-' + version + '-' + process.platform + '-' + process.arch + '.tar.gz';
+const archive = 'welltaut-sdk-' + version + '-' + process.platform + '-' + process.arch + '.tar.gz';
 run('python3', ['-B', 'scripts/archive-blood-sdk.py', sdk, join(out, archive)]);

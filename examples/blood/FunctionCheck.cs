@@ -1,5 +1,5 @@
 using System.Text.Json;
-using WellTaut.Blood;
+using WellTaut;
 
 internal static class FunctionCheck
 {

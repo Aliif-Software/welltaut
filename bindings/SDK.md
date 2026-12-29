@@ -1,4 +1,4 @@
-# WellTaut Blood SDK
+# WellTaut SDK
 
 The SDK contains a portable WebAssembly module and native shared libraries for the runtime identifiers in [manifest.json](manifest.json). The root `welltaut.native` matches `rid`. Additional libraries, when included, are in `native/<rid>/welltaut.native`. Select the library for your process before running a native example. The archive filename identifies the packaging host. The complete list is in `runtimes`. The SDK includes five npm archives, a Python wheel, a .NET package and a C extension library distributed as source. All four hosts support synchronous functions, named validators, asynchronous checks, plugin hooks, derived commands and subscriptions. The [ABI guide](docs/BLOOD-ABI.md) covers direct JSON calls.
 
@@ -33,7 +33,7 @@ Python 3.11 or newer can run the same module without a JavaScript runtime or a n
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install python/welltaut_blood-0.0.1-py3-none-any.whl
+.venv/bin/python -m pip install python/welltaut-0.0.1-py3-none-any.whl
 .venv/bin/python examples/blood/extensions.py
 .venv/bin/python examples/blood/wasmtime_host.py --calculate welltaut.wasm examples/blood/invoice.json
 .venv/bin/python examples/blood/wasmtime_host.py welltaut.wasm examples/blood/commands/*.json
@@ -43,7 +43,7 @@ To reuse a compiled module, use `with Runtime(Path("welltaut.wasm")) as runtime`
 
 ## .NET
 
-For .NET 10 (LTS) and .NET 11 (STS), install `WellTaut.Blood` from the `nuget` folder into your application. NuGet selects the `net9.0` assembly automatically. Your application runs on its own runtime. `new Calculator()` selects the native library for your platform. See the [supported versions and tested platforms](bindings/dotnet/README.md#supported-net-versions) for details, including .NET 8 and 9 compatibility.
+For .NET 10 (LTS) and .NET 11 (STS), install `WellTaut` from the `nuget` folder into your application. NuGet selects the `net9.0` assembly automatically. Your application runs on its own runtime. `new Calculator()` selects the native library for your platform. See the [supported versions and tested platforms](bindings/dotnet/README.md#supported-net-versions) for details, including .NET 8 and 9 compatibility.
 
 The bundled example targets `net9.0` and requires the .NET 9 runtime. It references the binding source and loads the native library at the specified path.
 

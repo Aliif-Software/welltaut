@@ -9,7 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="WellTaut.Blood" Version="0.0.1" />
+    <PackageReference Include="WellTaut" Version="0.0.1" />
     <Compile Include="NativeConsumer.cs" />
   </ItemGroup>
 </Project>

@@ -7,7 +7,7 @@ import unittest
 import weakref
 from pathlib import Path
 
-from welltaut_blood import (
+from welltaut import (
     Arity,
     FunctionError,
     FunctionRegistry,

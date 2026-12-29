@@ -8,7 +8,7 @@ from pathlib import Path
 
 def main() -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bindings/python/src"))
-    from welltaut_blood import Runtime
+    from welltaut import Runtime
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--calculate", action="store_true", help="Run independent calculations")

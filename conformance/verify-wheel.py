@@ -17,14 +17,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def verify(sdk: Path) -> tuple[Path, range]:
     version = json.loads((sdk / "manifest.json").read_bytes())["version"]
-    stem = f"welltaut_blood-{version}"
+    stem = f"welltaut-{version}"
     dist = f"{stem}.dist-info"
     path = sdk / "python" / f"{stem}-py3-none-any.whl"
     project = tomllib.loads((sdk / "bindings/python/pyproject.toml").read_text(encoding="utf-8"))["project"]
     with ZipFile(path) as wheel:
         assert wheel.testzip() is None
+        assert {entry.partition("/")[0] for entry in wheel.namelist()} == {"welltaut", dist}
         metadata = message_from_bytes(wheel.read(f"{dist}/METADATA"))
-        assert metadata["Name"] == project["name"] == "welltaut-blood"
+        assert metadata["Name"] == project["name"] == "welltaut"
         assert metadata["Version"] == project["version"] == version
         assert metadata.get_all("Requires-Dist") == project["dependencies"]
         (requirement,) = project["dependencies"]
@@ -36,10 +37,10 @@ def verify(sdk: Path) -> tuple[Path, range]:
         match = re.fullmatch(r"wasmtime==(\d+)\.\d+\.\d+", pin)
         assert match and int(match[1]) in majors, pin
         assert wheel.read(f"{dist}/licenses/LICENSE") == (sdk / "LICENSE").read_bytes()
-        assert wheel.read("welltaut_blood/welltaut.wasm") == (sdk / "welltaut.wasm").read_bytes()
-        source = sdk / "bindings/python/src/welltaut_blood"
+        assert wheel.read("welltaut/welltaut.wasm") == (sdk / "welltaut.wasm").read_bytes()
+        source = sdk / "bindings/python/src/welltaut"
         for name in [*source.glob("*.py"), source / "py.typed"]:
-            data = wheel.read(f"welltaut_blood/{name.name}")
+            data = wheel.read(f"welltaut/{name.name}")
             assert data == name.read_bytes(), name
             if name.suffix == ".py":
                 compile(data, name.name, "exec")

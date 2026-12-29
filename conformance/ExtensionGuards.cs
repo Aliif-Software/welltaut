@@ -1,5 +1,5 @@
 using System.Text.Json;
-using WellTaut.Blood;
+using WellTaut;
 
 using var calculator = new Calculator(args[0]);
 var schema = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes("examples/blood/extensions.json"));

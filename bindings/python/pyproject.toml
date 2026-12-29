@@ -3,7 +3,7 @@ requires = ["uv_build>=0.13.6,<0.14"]
 build-backend = "uv_build"
 
 [project]
-name = "welltaut-blood"
+name = "welltaut"
 version = "0.0.1"
 description = "WellTaut rules, validation and plugins on WebAssembly"
 readme = "README.md"

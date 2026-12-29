@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-namespace WellTaut.Blood;
+namespace WellTaut;
 
 /// <summary>Owns the native library. Different documents and stateless calls may run concurrently.</summary>
 public sealed unsafe partial class Calculator : IDisposable

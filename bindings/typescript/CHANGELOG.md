@@ -1,4 +1,4 @@
-# WellTaut Blood release notes
+# WellTaut release notes
 
 ## 0.0.1
 

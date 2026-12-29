@@ -1,4 +1,4 @@
-# WellTaut Blood
+# WellTaut
 
 The 0.0.1 preview exposes the WellTaut 0.3.0 API through a Blood engine compiled to WebAssembly. The JavaScript package supports synchronous ESM and CommonJS consumers. It compiles the embedded module on first use. The workerd export imports the compiled WebAssembly asset directly.
 

@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace WellTaut.Blood;
+namespace WellTaut;
 
 /// <summary>Failure before publication. Field diagnostics are returned with a successful change.</summary>
 public sealed class WellTautException(string code, string path = "", string? message = null)

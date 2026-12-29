@@ -1,10 +1,10 @@
 # WellTaut for Python
 
-Use Python 3.11 or newer. The `welltaut-blood` wheel includes the portable engine and accepts `wasmtime>=49,<52`. The direct example pins 51.0.0 for repeatable tests. Run these commands from the extracted SDK.
+Use Python 3.11 or newer. The `welltaut` wheel includes the portable engine and accepts `wasmtime>=49,<52`. The direct example pins 51.0.0 for repeatable tests. Run these commands from the extracted SDK.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install python/welltaut_blood-0.0.1-py3-none-any.whl
+.venv/bin/python -m pip install python/welltaut-0.0.1-py3-none-any.whl
 .venv/bin/python examples/blood/extensions.py
 ```
 
@@ -13,7 +13,7 @@ python3 -m venv .venv
 A plugin can read values calculated earlier in the same transaction. Return additional commands from `derive_commands`. A preview runs the same derivations and discards the result.
 
 ```python
-from welltaut_blood import Plugin, WtEngine, set_value
+from welltaut import Plugin, WtEngine, set_value
 
 
 class HandlingFee(Plugin):
@@ -60,7 +60,7 @@ with WtEngine() as engine:
 The package exports `set_value`, `delete`, `reset`, `patch_metadata`, `append_item`, `remove_item` and `move_item`. Remove a row by its stable key or numeric index. `patch_metadata("qty", {"value": 3})` leaves other keys alone. Pass `unset=["value"]` to remove a key. The helper copies nonempty removal lists and omits `unset` when empty. `with_preview` passes a temporary view and proposed changes to a synchronous callback. Capture the result before the callback returns. The regular view continues to show the committed state.
 
 ```python
-from welltaut_blood import Runtime, WtEngine, set_value
+from welltaut import Runtime, WtEngine, set_value
 
 with Runtime() as runtime, WtEngine(runtime) as engine:
     schema = {"qty": {"value": 2}, "line": {"rule": "qty * 3"}}
@@ -82,7 +82,7 @@ Use `mode="replace"` for a full replacement and `apply_defaults=True` to fill de
 
 ```python
 import asyncio
-from welltaut_blood import WtEngine
+from welltaut import WtEngine
 
 
 async def available(value, context):

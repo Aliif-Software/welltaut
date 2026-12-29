@@ -13,7 +13,7 @@ const out = join(root, 'build/blood');
 const dir = await mkdtemp(join(tmpdir(), 'welltaut SDK '));
 const sdk = join(dir, 'sdk');
 const { version, tarballs } = JSON.parse(await readFile(join(out, 'packages/manifest.json'), 'utf8'));
-const filename = 'welltaut-blood-' + version + '-' + process.platform + '-' + process.arch + '.tar.gz';
+const filename = 'welltaut-sdk-' + version + '-' + process.platform + '-' + process.arch + '.tar.gz';
 const env = {
   ...process.env,
   DOTNET_CLI_HOME: join(dir, 'dotnet'),
@@ -45,7 +45,8 @@ try {
   }
   assert.equal(expected.size, 0, 'Missing files in the SDK archive');
   assert.deepEqual((await readdir(join(sdk, 'npm'))).sort(), [...tarballs].sort());
-  assert.deepEqual(await readdir(join(sdk, 'nuget')), ['WellTaut.Blood.' + version + '.nupkg']);
+  assert.deepEqual(await readdir(join(sdk, 'python')), ['welltaut-' + version + '-py3-none-any.whl']);
+  assert.deepEqual(await readdir(join(sdk, 'nuget')), ['WellTaut.' + version + '.nupkg']);
   const metadata = JSON.parse(await readFile(join(sdk, 'manifest.json'), 'utf8'));
   const host = JSON.parse(await readFile(join(out, 'native.json'), 'utf8'));
   assert.equal(metadata.version, version);
@@ -123,7 +124,7 @@ try {
   const source = await readFile(project, 'utf8');
   const consumer = source.replace(
     /<ProjectReference [^>]+\/>/,
-    '<PackageReference Include="WellTaut.Blood" Version="' + version + '" />',
+    '<PackageReference Include="WellTaut" Version="' + version + '" />',
   );
   assert.notEqual(consumer, source);
   await writeFile(project, consumer);

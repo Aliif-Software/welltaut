@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace WellTaut.Blood;
+namespace WellTaut;
 
 /// <summary>A synchronous eager callback. Field diagnostics are returned. Exceptions abort the command.</summary>
 public sealed record HostFunction(int Minimum, int? Maximum, Func<JsonElement, FunctionAnswer> Evaluate)
