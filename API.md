@@ -547,8 +547,16 @@ validation expression even on a default engine. An explicit
 `precision: PrecisionMode.Standard` disables promotion by the call itself.
 Visibility and validation still use exact arithmetic when they depend on a
 Decimal field. For example, a Standard text field can use
-`price >= DECIMAL("100")` when `price` is Decimal. Evaluating `DECIMAL` in
-Standard arithmetic fails with `EVAL_TYPE_MISMATCH`.
+`price >= DECIMAL("100")` when `price` is Decimal. Evaluating `DECIMAL` in Standard arithmetic fails with `EVAL_TYPE_MISMATCH`.
+
+Additional precision, parser, and draft exports from `@welltaut/core`:
+
+- `IPrecisionPolicy`: interface implemented by `PrecisionPolicy`.
+- `IEvaluator`: interface implemented by `Evaluator`.
+- `ParserOptions`, `ParserBinaryOperator`, `BinaryOperatorConfig`, `Associativity`: parser configuration types exported alongside `Parser`.
+- `RoundingMode`: `RoundingMode.HalfUp` (`'half-up'`), `RoundingMode.HalfEven` (`'half-even'`), `RoundingMode.Floor` (`'floor'`), and `RoundingMode.Ceil` (`'ceil'`).
+- `roundFixed` and `roundSignificant`: deterministic decimal rounding helpers accepting a `RoundingMode`.
+- `normalizeNumericText`, `parseNumericDraft`, `NumericDraftOptions`, and `NumericDraftResult`: shared numeric draft parsing helpers used by framework controls.
 
 ### `compareDecimal`
 
@@ -629,6 +637,7 @@ to calculation readiness with `validation.subscribeToValidationStatus(listener)`
 A field slice can expose an `evaluationError` alongside its validation result. Recompiling a schema
 resets validation state and notifies status, draft, and adapter listeners; it does not notify
 `subscribeToValidations()` listeners.
+`ValidationMessage` types the user-facing message entries carried by validation results and summaries.
 
 #### Scoped validation
 
@@ -902,6 +911,7 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 - Patching a nested collection or group materializes missing parent rows and their sibling
   fields from the template. A container cannot accept a value or calculation.
 - Regression coverage lives in `packages/core/tests/schema-transform.spec.ts`, `packages/core/tests/nested-collections.spec.ts`, and `packages/core/tests/visibility-runtime.spec.ts`.
+- Additional schema helpers and types exported from `@welltaut/core`: `isAuthoringSchema`, `freezeSchemaSnapshot`, `resolveAuthoringUiField`, `UiMetadata`, `CollectionMetadata`, `VisibilityRule`, and `SchemaTransformResult`.
 
 ### Offline and external row IDs
 
@@ -948,6 +958,7 @@ to history checkpoints. Persist the map alongside the state for offline use.
 - Retains the latest resolved result per path until that path is edited again so submit gating sees async failures.
 - `createRemoteValidator(apiUrl, options?)` accepts `{ timeoutMs?: number; maxBodyBytes?: number }`. `timeoutMs` must be a non-negative finite number (default `EngineLimit.AsyncValidationTimeoutMs`; `0` disables the timer). `maxBodyBytes` must be a positive safe integer (default `EngineLimit.MaxRemoteValidationBodyBytes`, 1 MiB) and bounds the UTF-8 JSON body before `fetch()` is called, including shared or cyclic arrays and long strings. Non-object JSON responses fail closed.
 - `createUniqueValidator(existingValues, options?)` accepts `{ caseSensitive?: boolean }`. It compares values structurally with `valuesEqual()` when `caseSensitive` is `true`, and with bounded iterative case-insensitive array comparison by default (Unicode folding `ß` to `ss`, `İ` to `i`, and `ς` to `σ`, falling back to `valuesEqual()` for non-array objects).
+- Async validator contract types exported from `@welltaut/core`: `AsyncValidator`, `AsyncValidationRequest`, and `AsyncValidationResponse`.
 
 ### `lintSchema(schema, options?)`
 
@@ -985,6 +996,33 @@ function lintSchema(schema: WtSchema, options?: SchemaLintOptions): SchemaLintRe
   `CONTAINS` and `IS_NULL` can inspect exact fractions. A custom callback receives
   materialized arguments even when it shares a built-in name.
 - When `options.registry` is omitted, resolves functions against `FunctionRegistry.createWithBuiltins()` and does not see custom engine functions.
+- `SchemaLintResult.issues` holds `SchemaLintIssue` entries whose `severity` is `SchemaLintSeverity` (`'error' | 'warning' | 'info'`). All 23 canonical codes live in `SchemaLintCode`:
+
+| `SchemaLintCode` | Value | Severity | Condition |
+| --- | --- | --- | --- |
+| `SchemaLintCode.CycleDetected` | `CYCLE_DETECTED` | `error` | Circular dependency across rules or visibility expressions. |
+| `SchemaLintCode.UnusedComputed` | `UNUSED_COMPUTED` | `info` | Top-level computed field is not referenced by other rules. |
+| `SchemaLintCode.EmptyRule` | `EMPTY_RULE` | `error` | Field `rule` expression is blank. |
+| `SchemaLintCode.PatternInvalid` | `PATTERN_INVALID` | `error` | `MATCH` pattern has invalid or unsupported syntax. |
+| `SchemaLintCode.PatternLimit` | `PATTERN_LIMIT` | `error` | `MATCH` pattern exceeds bounded pattern limits. |
+| `SchemaLintCode.InvalidRuleSyntax` | `INVALID_RULE_SYNTAX` | `error` | Field `rule` expression fails to parse. |
+| `SchemaLintCode.UndefinedDependency` | `UNDEFINED_DEPENDENCY` | `error` | Expression references an undefined field or out-of-scope row binding. |
+| `SchemaLintCode.EmptyVisibility` | `EMPTY_VISIBILITY` | `error` | Field `visibility.rule` expression is blank. |
+| `SchemaLintCode.InvalidVisibilitySyntax` | `INVALID_VISIBILITY_SYNTAX` | `error` | Field `visibility.rule` expression fails to parse. |
+| `SchemaLintCode.EmptyValidation` | `EMPTY_VALIDATION` | `error` | Expression validation rule is blank. |
+| `SchemaLintCode.InvalidValidationSyntax` | `INVALID_VALIDATION_SYNTAX` | `error` | Expression validation rule fails to parse. |
+| `SchemaLintCode.ImpureFunctionCall` | `IMPURE_FUNCTION_CALL` | `warning` | Expression calls a function marked `pure: false` (deduplicated per AST). |
+| `SchemaLintCode.NonDecimalRound` | `NON_DECIMAL_ROUND` | `warning` | Built-in `ROUND` runs without `PrecisionMode.Decimal`. |
+| `SchemaLintCode.UnroundedDecimalDivision` | `UNROUNDED_DECIMAL_DIVISION` | `warning` | Exact expression depends on configured division scale without explicit rounding. |
+| `SchemaLintCode.InvalidCollectionField` | `INVALID_COLLECTION_FIELD` | `error` | Collection declaration has invalid or circular `itemSchema`, exceeds limits, or defines `value` or `rule`. |
+| `SchemaLintCode.InvalidGroupField` | `INVALID_GROUP_FIELD` | `error` | Group declaration has an invalid `group` flag or defines `value` or `rule`. |
+| `SchemaLintCode.InvalidFieldMetadata` | `INVALID_FIELD_METADATA` | `error` | Malformed field declaration, validation entry, or invalid position binding. |
+| `SchemaLintCode.InvalidDefaultValue` | `INVALID_DEFAULT_VALUE` | `error` | Invalid default `value`, including non-finite numbers, sparse or circular arrays, or invalid decimal strings. |
+| `SchemaLintCode.InvalidPrecision` | `INVALID_PRECISION` | `error` | Unsupported `precision` mode on a field declaration. |
+| `SchemaLintCode.InvalidVisibilityBehavior` | `INVALID_VISIBILITY_BEHAVIOR` | `error` | Missing or unsupported `visibility.onHide` value. |
+| `SchemaLintCode.InvalidPath` | `INVALID_PATH` | `error` | Malformed or ambiguous field declaration path. |
+| `SchemaLintCode.ForbiddenProtoSegment` | `FORBIDDEN_PROTO_SEGMENT` | `error` | Field path contains a forbidden `__proto__` segment. |
+| `SchemaLintCode.RedundantFieldValue` | `REDUNDANT_FIELD_VALUE` | `warning` | Non-container field defines both `value` and `rule`. |
 
 ```typescript
 import { ArityKind, WtEngine, lintSchema } from '@welltaut/core';
@@ -1014,6 +1052,13 @@ interface IDependencyGraph {
 
 `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and executes index-pointer Kahn topological sorting over only affected nodes and edges. `WtEngine.explain(path)` reads `getDependents(path)` directly.
 
+Additional graph and core exports from `@welltaut/core`:
+
+- `extractDependencies(ast)` and `extractCalledFunctions(ast)`: AST inspection helpers used by schema analysis and linting.
+- `ITransactionCoordinator`: interface implemented by `TransactionCoordinator`.
+- `allBuiltins`: readonly list of built-in `FunctionDefinition` entries registered by `FunctionRegistry.createWithBuiltins()`.
+- `EngineErrorCode`: alias for the canonical `ErrorCode` union.
+
 ### `EngineHistory` & Migrations
 
 Automatic history records value edits and moves as compact deltas. It stores the
@@ -1041,6 +1086,7 @@ Use `history.migrate(policy, recompile?)` to keep undo and redo across a schema 
 `new EngineHistory(engine, options?)` validates `maxDepth` as a non-negative safe integer and throws
 `WT_INVALID_COMMAND` otherwise. `EngineHistory.getSnapshot()` returns the current undo/redo
 availability and depth without mutating history.
+Related exported types are `EngineHistoryOptions`, `HistorySnapshot`, `SchemaMigration`, and `MigrationResult`.
 The optional callback must compile the new schema synchronously. Application code
 can use this callback without tracking compilation counters.
 A failed compile leaves the prior checkpoints and subscriptions intact. A plain compile
@@ -1437,6 +1483,7 @@ interface MoveItemCommand extends BaseCommand {
 ```
 
 - Every command entering `dispatch()`, `execute()`, `batch()`, `preview()`, `withPreview()`, or plugin `deriveCommands` is validated at runtime.
+- `CommandOrigin` defines `CommandOrigin.User` (`'USER'`), `CommandOrigin.System` (`'SYSTEM'`), and `CommandOrigin.Ai` (`'AI'`).
 - `WtProtocolError` with `ErrorCode.InvalidCommand` is thrown for unknown command types, blank paths, invalid origins, non-finite numbers, sparse arrays, non-`EngineValue` payloads, invalid `RESET` or `REMOVE_ITEM` arguments, undeclared paths or collection roots targeted by `SET_VALUE`/`DELETE`/path `RESET`, or `PATCH_METADATA` adding `value` or `rule` to a collection root.
 - Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a rule-bearing computed field throw `ErrorCode.ReadOnlyComputedField`.
 - Update computed fields through their inputs, reset an enclosing subtree with `ResetScope.Subtree`, or update/clear the rule with `PATCH_METADATA`.
@@ -2106,6 +2153,14 @@ import { WtCollection, WtField, WtForm, useWtEngine, useWtField } from '@welltau
 - `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`).
 - `useWtCollection(engineOrApi, path, order?)` returns `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }`. The default is `'numeric'`. Pass `'presentation'` for display order. Use `engine.moveItemByKey(path, key, toPosition)` to move a row. Each `index`, field path and `removeAt(index)` stays numeric.
 - `useWtHistory(engine?)` wraps a shared per-engine `EngineHistory` via `useSyncExternalStore` with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
+
+### Additional Exports
+
+Besides the primary hooks and components above, `@welltaut/react` exports these contexts, hooks, and types from `packages/react/src/index.ts`:
+
+- Contexts and context hooks: `WtEngineContext`, `WtTextResolverContext`, `useWtEngineContext`, `useWtTextResolver`.
+- Hook and collection types: `UseWtHistoryResult`, `WtEngineSource`, `UseWtFieldResult`, `WtCollectionRow`, `UseWtCollectionResult`.
+- UI and context types: `WtEngineContextValue`, `WtFieldProps`, `WtFieldType`, `WtSelectOption`, `WtFormProps`, `WtFormContextValue`, `WtCustomFieldRendererProps`, `WtFieldRendererMap`, `WtCollectionProps`, `WtCollectionRenderProps`, `WtNodeProps`, `WtNodeLabels`.
 
 ---
 

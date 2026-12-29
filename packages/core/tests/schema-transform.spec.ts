@@ -12,7 +12,9 @@ import {
 
 describe('SchemaTransform nested collection fields', () => {
   it('rejects missing and malformed validations before cloning them', () => {
-    for (const validations of [[null], [undefined], [0], ['rule'], [[]], new Array(1)]) {
+    const sparse: unknown[] = [];
+    sparse.length = 1;
+    for (const validations of [[null], [undefined], [0], ['rule'], [[]], sparse]) {
       const fields = { x: { type: 'text', validations } };
       expect(() => new SchemaTransform().transform({ version: '1', fields } as AuthoringSchema)).toThrow(
         expect.objectContaining({ code: ErrorCode.CompileInvalidMetadata }),

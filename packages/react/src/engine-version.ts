@@ -135,7 +135,7 @@ export function getRegisteredValidation(engine: WtEngine): WtValidation | undefi
 function bareValuesEqual(left: EngineValue | undefined, right: EngineValue | undefined): boolean {
   if (Object.is(left, right)) return true;
   if (!Array.isArray(left) || !Array.isArray(right)) return false;
-  const seen = new Map<EngineValue[], Set<EngineValue[]>>();
+  const seen = new WeakMap<EngineValue[], Set<EngineValue[]>>();
   const stack: [EngineValue[], EngineValue[]][] = [[left, right]];
   while (stack.length) {
     const pair = stack.pop();
@@ -148,6 +148,7 @@ function bareValuesEqual(left: EngineValue | undefined, right: EngineValue | und
     if (!matches) seen.set(a, (matches = new Set()));
     matches.add(b);
     for (let i = 0; i < a.length; i++) {
+      if (Object.hasOwn(a, i) !== Object.hasOwn(b, i)) return false;
       const x = a[i];
       const y = b[i];
       if (Object.is(x, y)) continue;

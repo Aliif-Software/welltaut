@@ -1,7 +1,8 @@
-import { WtEngine, ErrorCode, PrecisionMode, TimeZone } from '@welltaut/core';
+import { type AuthoringField, WtEngine, ErrorCode, PrecisionMode, TimeZone } from '@welltaut/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiErrorCode, HttpStatus, RequestLimit, app } from '../src/index';
+import { resolveAuthoringField } from '../src/request';
 
 const FIXED_CLOCK_MS = Date.UTC(2026, 2, 15, 12, 0, 0);
 async function postJson(path: string, body: unknown): Promise<Response> {
@@ -590,5 +591,65 @@ describe('Cloudflare Workers Hono rules API', () => {
       clock: 1e20,
     });
     expect(clockRes.status).toBe(HttpStatus.BadRequest);
+  });
+
+  it('resolves nested object groups and collections while rejecting malformed paths', () => {
+    const fields: Record<string, AuthoringField> = {
+      billing: {
+        type: 'object',
+        fields: {
+          address: {
+            type: 'object',
+            fields: {
+              city: { type: 'text' },
+            },
+          },
+        },
+      },
+      orders: {
+        type: 'collection',
+        collection: {
+          itemSchema: {
+            version: '1.0',
+            fields: {
+              meta: {
+                type: 'object',
+                fields: {
+                  note: { type: 'text' },
+                },
+              },
+              lines: {
+                type: 'collection',
+                collection: {
+                  itemSchema: {
+                    version: '1.0',
+                    fields: {
+                      amount: { type: 'number' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    expect(resolveAuthoringField('billing.address.city', fields)).toEqual({ type: 'text' });
+    expect(resolveAuthoringField('orders[0].meta.note', fields)).toEqual({ type: 'text' });
+    expect(resolveAuthoringField('orders[0].lines[2].amount', fields)).toEqual({ type: 'number' });
+
+    expect(resolveAuthoringField('', fields)).toBeUndefined();
+    expect(resolveAuthoringField('billing..address.city', fields)).toBeUndefined();
+    expect(resolveAuthoringField('.billing.address.city', fields)).toBeUndefined();
+    expect(resolveAuthoringField('billing.address.city.', fields)).toBeUndefined();
+    expect(resolveAuthoringField('orders[0]', fields)).toBeUndefined();
+    expect(resolveAuthoringField('orders[01].meta.note', fields)).toBeUndefined();
+    expect(resolveAuthoringField('orders[*].meta.note', fields)).toBeUndefined();
+    expect(resolveAuthoringField('orders[-1].meta.note', fields)).toBeUndefined();
+    expect(resolveAuthoringField('orders[0][1].meta.note', fields)).toBeUndefined();
+    expect(resolveAuthoringField('orders.meta.note', fields)).toBeUndefined();
+    expect(resolveAuthoringField('billing[0].address.city', fields)).toBeUndefined();
+    expect(resolveAuthoringField('__proto__.toString', fields)).toBeUndefined();
   });
 });

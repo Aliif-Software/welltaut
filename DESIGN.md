@@ -110,7 +110,8 @@ type FunctionDefinition =
   to `FunctionRegistry.createWithBuiltins()`), walks every parsed expression AST across rules,
   visibility, validations, and nested `collection.itemSchema` definitions (including lazy branches),
   and emits a warning with `SchemaLintCode.ImpureFunctionCall` (`IMPURE_FUNCTION_CALL`) per distinct
-  impure callee in each expression.
+  impure callee in each expression. All 23 `SchemaLintCode` entries live in
+  `packages/core/src/constants.ts` and are documented in `API.md`.
 - `ROUND` takes two or three arguments and requires an integer `digits` argument. Standard precision uses
   `|digits| <= 15`. Out-of-range or non-integer `digits` fail with `EVAL_INVALID_ARGUMENT`.
 - `TODAY()` reads from the engine `clock` and formats `YYYY-MM-DD` in `timeZone` (default `TimeZone.Utc`, `'UTC'`) during evaluation, preventing drift across host time zones.
@@ -123,7 +124,9 @@ type FunctionDefinition =
   wildcards such as `items[*]` read ordered keys from the row registry. Membership changes
   invalidate calculations, visibility and validation even for rows with no fields.
 - The evaluator checks arity once before dispatch, then branches on `mode`.
-- `ROUND` defaults to rounding halves away from zero. Decimal rules can choose an explicit rounding mode.
+- `ROUND` defaults to rounding halves away from zero. Decimal rules can choose an explicit rounding mode
+  from `RoundingMode`: `RoundingMode.HalfUp` (`'half-up'`), `RoundingMode.HalfEven` (`'half-even'`),
+  `RoundingMode.Floor` (`'floor'`), or `RoundingMode.Ceil` (`'ceil'`).
   Exact `SUM`, `AVG`, and `SUM_IF` accumulate with bounded intermediate headroom.
   Explicit rounding acts on exact quotients and directly rounded square roots. Other square roots
   use the configured division scale.
@@ -230,6 +233,8 @@ interface WtPlugin {
   after each applied command, including equal-value writes, and read the staged result.
   The view supplies no pre-command snapshot. Derivation stops with
   `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes by default.
+- `CommandOrigin` defines `CommandOrigin.User` (`'USER'`), `CommandOrigin.System` (`'SYSTEM'`), and
+  `CommandOrigin.Ai` (`'AI'`).
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
 - When a commit has no value, deletion or error delta, `EngineHistory` checks row identities
   and changed schema declarations. A visibility or validation edit can be reversible even when
@@ -496,6 +501,9 @@ plugins and deliver the current schema to that set alone.
   function registration waits for activation or the first child layout compile.
   Either path defers freezing the supplied registry until activation succeeds.
   A failed activation rolls back registrations when the registry supports it.
+- Explicit `useEffect` exception: `useWtEngineLifecycle()` in `packages/react/src/use-wt-engine.ts`
+  uses one `useEffect` hook to call `owner.update(initialSchema, options, ...)` after commit so
+  declarative prop changes synchronize without mutating owner state during render.
 - Layout cleanup marks a hidden Activity. Insertion effect cleanup marks actual unmount.
   A deferred teardown skips immediate reconnections. A retained owner restores its
   engine and requests a render before layout effects reconnect. Stale compile and
@@ -838,7 +846,7 @@ pays for that traversal.
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
   field with the same name exists. Append inserts every sibling into the schema before compiling
   any of them so the check sees the full item.
-- Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, `TEXT`, `UPPER`, `LOWER`, `DATE_ADD`, and string and date helpers. `CONCAT` stays strict on strings so callers convert explicitly with `TEXT(...)`, and both `IF(cond, a, b)` and ternary `cond ? a : b` require a boolean condition (`ErrorCode.EvalTypeMismatch` otherwise).
+- Built ins include `TO_NUMBER`, `SQRT`, `POWER`, `MOD`, `CEIL`, `FLOOR`, `LEN`, `TRIM`, `DATE_DIFF`, `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, `TEXT`, `UPPER`, `LOWER`, `DATE_ADD`, and string and date helpers. `CONCAT` stays strict on strings so callers convert explicitly with `TEXT(...)`, and both `IF(cond, a, b)` and ternary `cond ? a : b` require a boolean condition (`ErrorCode.EvalTypeMismatch` otherwise).
 - `validateSchemaDefinition()` rejects `collection` fields that also define `value` or `rule` (`ErrorCode.CompileInvalidMetadata`), including nested `itemSchema` fields, and `lintSchema()` emits `SchemaLintCode.InvalidCollectionField` errors and `SchemaLintCode.RedundantFieldValue` warnings.
 - `validateCommand()` rejects `SetValue`, `Delete`, and path-scoped `Reset` on undeclared paths (`!Object.hasOwn(schema, path)`) and collection roots with `ErrorCode.InvalidCommand`, while keeping `ResetScope.Subtree` working across dotted prefixes.
 

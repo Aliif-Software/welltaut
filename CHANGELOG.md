@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `apps/edge/rules-api` `resolveAuthoringField()` traverses nested object group
+  `fields` as well as canonical collection row segments while rejecting empty
+  segments, trailing `[0]`, non-canonical indices, wildcards, and `__proto__`.
+- `packages/react` `bareValuesEqual()` uses a `WeakMap` for cycle tracking and
+  compares `Object.hasOwn()` at each array index to distinguish sparse holes
+  from explicit `undefined` elements.
+- `packages/core/tests/schema-transform.spec.ts` builds its sparse validation
+  fixture without `new Array(1)` to clear the `unicorn(no-new-array)` lint
+  warning.
+
+### Documentation
+
+- `API.md` documents `RoundingMode`, `CommandOrigin`, all 23 `SchemaLintCode`
+  entries with severities, `SchemaLintIssue`, `SchemaLintSeverity`, missing
+  `@welltaut/core` exports, and the 21 previously unlisted `@welltaut/react`
+  exports.
+- `DESIGN.md` records `RoundingMode` and `CommandOrigin` values, the remaining
+  built-in `FunctionName` entries, a pointer to the `SchemaLintCode` table in
+  `API.md`, and the explicit `useEffect` exception in `useWtEngineLifecycle()`.
+
 ## Releases
 
 - [0.3.1](docs/changelog/0.3.1.md) (2026-12-29). Skip hidden async checks, reject V1 migration shape collisions, and fix dynamic prefix clearing.
