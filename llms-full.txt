@@ -22,7 +22,7 @@ dependencies and parses expressions without `eval` or the `Function` constructor
 
 The `blood` branch builds the **0.0.1 SDK preview** for WebAssembly and native hosts. The SDK uses local packages and implements the 0.3.1 behavior described below. Use the [build guide](./docs/BLOOD.md#build-and-verify-the-sdk) to create an archive.
 
-Start with the same invoice in [TypeScript](./bindings/typescript/README.md), [Python](./bindings/python/README.md), [.NET](./bindings/dotnet/README.md) or [C](./bindings/c/README.md). Each program calculates two units at 12.49, then changes the quantity to three.
+Start with the same invoice in [TypeScript](./bindings/typescript/README.md), [Python](./bindings/python/README.md), [.NET](./bindings/dotnet/README.md) or [C](./bindings/c/README.md). Each program calculates two units at 12.49, then changes the quantity to three. See the [SDK guide](./bindings/SDK.md) for extracted archives, the [ABI reference](./docs/BLOOD-ABI.md) for direct JSON calls, the [NuGet release guide](./docs/BLOOD-NUGET.md) for .NET packaging, and the [SDK release guide](./docs/BLOOD-RELEASE.md) for publishing steps.
 
 To read the [documentation site](./apps/docs/README.md) locally, run the following from the repository root with Node 24.15+ or 26 and pnpm 11.0.9.
 
@@ -317,6 +317,9 @@ both module formats. Node 22 is in maintenance until
 
 ```bash
 pnpm run docs:dev          # Preview the documentation and playground on :4300
+pnpm run docs:build        # Build the static documentation site
+pnpm run docs:test         # Run documentation site tests
+pnpm run docs:test:sdk     # Verify documentation examples against the extracted SDK
 pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4201
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
@@ -324,6 +327,10 @@ pnpm run test              # Run unit and integration tests across packages, edg
 pnpm run benchmark         # Enforce Core, React and JSON Schema benchmark budgets
 pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
 pnpm run build             # Build all packages and apps
+pnpm run build:blood       # Build the Blood WebAssembly and native artifacts
+pnpm run check:blood       # Run Blood lint, conformance tests, and SDK verification
+pnpm run sdk:blood         # Pack and check the cross-language SDK archive
+pnpm run verify:blood      # Verify the SDK archive and consumer packages
 ```
 
 ## Repository Layout
@@ -335,6 +342,10 @@ apps/edge/rules-api                Cloudflare Workers + Hono stateless rules API
 apps/docs                          Static documentation and published example checks
 apps/angular/invoice-demo          Angular 22 invoice demo application
 apps/react/invoice-demo            React 19 invoice demo application
+core                               Blood implementation of the WellTaut engine and ABI
+bindings                           TypeScript, Python, .NET, and C SDK bindings
+conformance                        Cross-language conformance tests and SDK checks
+examples/blood                     Cross-language invoice and extension examples
 packages/core                      Zero-dependency deterministic computation and rules runtime
 packages/json-schema               Closed JSON Schema compiler and instance checks
 packages/welltaut                  Unscoped convenience package re-exporting @welltaut/core
@@ -345,6 +356,11 @@ packages/react                     React hooks, form context, and headless primi
 ## Documentation
 
 - [API Reference](./API.md)
+- [SDK Guide](./bindings/SDK.md)
+- [Blood SDK Guide](./docs/BLOOD.md)
+- [Blood ABI Reference](./docs/BLOOD-ABI.md)
+- [NuGet Release Guide](./docs/BLOOD-NUGET.md)
+- [SDK Release Guide](./docs/BLOOD-RELEASE.md)
 - [Design Contract](./DESIGN.md)
 - [Comparison with Alternatives](./docs/COMPARISON.md)
 - [Benchmarks](./docs/BENCHMARKS.md)
