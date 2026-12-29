@@ -7,20 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- `AsyncValidationService` skips hidden fields when the engine is compiled and
-  clears pending or resolved entries on any visibility transition, so showing a
-  field later cannot expose stale async results.
-- `renamePath()` and `ensureDefault()` reject incompatible scalar, object, and
-  collection shape collisions on `EngineStateV1` snapshots, including V1 states
-  without `rowKeys`, throwing `ErrorCode.MigrationError`.
-- `DependencyGraph.clearDynamicEdgesForPrefix()` handles concrete row prefixes,
-  returns early on empty prefixes, and enforces `.` and `[` path boundaries
-  while preserving explicit delimiter-ended prefixes such as `groups[`.
-
 ## Releases
 
+- [0.3.1](docs/changelog/0.3.1.md) (2026-12-29). Skip hidden async checks, reject V1 migration shape collisions, and fix dynamic prefix clearing.
 - [0.3.0](docs/changelog/0.3.0.md) (2026-12-24). Ordered collections, V2 snapshots, structured JSON, scoped validation, bounded patterns and the JSON Schema compiler.
 - [0.3.0-rc.4](docs/changelog/0.3.0-rc.4.md) (2026-12-24). Localized decimal replacements, class-based numeric resolvers and playground uploads during pending schema edits.
 - [0.3.0-rc.3](docs/changelog/0.3.0-rc.3.md) (2026-12-22). Deep-review fixes across Core, validation, JSON Schema, React, Angular, focus management, the playground, and the edge API.

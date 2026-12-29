@@ -111,35 +111,30 @@ export class DependencyGraph implements IDependencyGraph {
   }
 
   clearDynamicEdgesForPrefix(prefix: string): void {
-    if (prefix === '') return;
-    const isDelimited = prefix.endsWith('[') || prefix.endsWith('.');
-    const matchesPrefix = (path: string): boolean => {
-      if (isDelimited) return path.startsWith(prefix);
-      if (path === prefix) return true;
-      if (!path.startsWith(prefix)) return false;
-      const next = path[prefix.length];
-      return next === '.' || next === '[';
-    };
+    if (!prefix) return;
+    const delimited = prefix.endsWith('[') || prefix.endsWith('.');
+    const matches = (path: string): boolean =>
+      path.startsWith(prefix) &&
+      (delimited || path.length === prefix.length || path[prefix.length] === '.' || path[prefix.length] === '[');
     for (const [target, buckets] of this.dynamicEdges) {
       for (const [wildcardPath, concretePaths] of buckets) {
-        if (matchesPrefix(wildcardPath) || matchesPrefix(normalizeToWildcard(wildcardPath))) {
-          for (const concretePath of concretePaths) {
-            this.removeDynamicReverseEdge(concretePath, target);
-          }
+        if (matches(wildcardPath) || matches(normalizeToWildcard(wildcardPath))) {
+          for (const concretePath of concretePaths) this.removeDynamicReverseEdge(concretePath, target);
           buckets.delete(wildcardPath);
           continue;
         }
-        for (const concretePath of Array.from(concretePaths)) {
-          if (matchesPrefix(concretePath)) {
-            this.removeDynamicReverseEdge(concretePath, target);
-            concretePaths.delete(concretePath);
-          }
+        let removed: string[] | undefined;
+        for (const concretePath of concretePaths) {
+          if (matches(concretePath)) (removed ??= []).push(concretePath);
+        }
+        if (!removed) continue;
+        for (const concretePath of removed) {
+          this.removeDynamicReverseEdge(concretePath, target);
+          concretePaths.delete(concretePath);
         }
         if (concretePaths.size === 0) buckets.delete(wildcardPath);
       }
-      if (buckets.size === 0) {
-        this.dynamicEdges.delete(target);
-      }
+      if (buckets.size === 0) this.dynamicEdges.delete(target);
     }
   }
 
@@ -362,6 +357,7 @@ export class DependencyGraph implements IDependencyGraph {
     const index = new Map<string, number>();
     const lowlink = new Map<string, number>();
     const onStack = new Set<string>();
+    const selfLoops = new Set<string>();
     const stack: string[] = [];
     let currentIndex = 0;
 
@@ -377,31 +373,6 @@ export class DependencyGraph implements IDependencyGraph {
       }
     }
 
-    const hasSelfEdge = (node: string): boolean => {
-      if (this.staticEdges.get(node)?.has(node)) return true;
-      const buckets = this.dynamicEdges.get(node);
-      if (!buckets) return false;
-      for (const concretePaths of buckets.values()) {
-        if (concretePaths.has(node)) return true;
-      }
-      return false;
-    };
-
-    const collectDeps = (node: string): string[] => {
-      const result: string[] = [];
-      const deps = this.staticEdges.get(node);
-      if (deps) {
-        for (const dep of deps) result.push(dep);
-      }
-      const dynamicBuckets = this.dynamicEdges.get(node);
-      if (dynamicBuckets) {
-        for (const concretePaths of dynamicBuckets.values()) {
-          for (const dep of concretePaths) result.push(dep);
-        }
-      }
-      return result;
-    };
-
     const strongconnect = (startNode: string): void => {
       const frames: { readonly node: string; readonly deps: readonly string[]; index: number }[] = [];
       const pushNode = (node: string): void => {
@@ -410,7 +381,7 @@ export class DependencyGraph implements IDependencyGraph {
         currentIndex += 1;
         stack.push(node);
         onStack.add(node);
-        frames.push({ node, deps: collectDeps(node), index: 0 });
+        frames.push({ node, deps: this.getDependencies(node), index: 0 });
       };
 
       pushNode(startNode);
@@ -423,6 +394,7 @@ export class DependencyGraph implements IDependencyGraph {
           if (!index.has(dep)) {
             pushNode(dep);
           } else if (onStack.has(dep)) {
+            if (dep === frame.node) selfLoops.add(dep);
             const nodeLow = lowlink.get(frame.node);
             const depIdx = index.get(dep);
             if (nodeLow !== undefined && depIdx !== undefined && depIdx < nodeLow) {
@@ -458,7 +430,7 @@ export class DependencyGraph implements IDependencyGraph {
             cycles.push(scc);
           } else if (scc.length === 1) {
             const singleNode = scc[0];
-            if (singleNode !== undefined && hasSelfEdge(singleNode)) {
+            if (singleNode !== undefined && selfLoops.has(singleNode)) {
               cycles.push(scc);
             }
           }
@@ -579,6 +551,14 @@ function sortByInDegree(
   const result: string[] = [];
   let head = 0;
 
+  const decrement = (target: string): void => {
+    const prev = inDegree.get(target);
+    if (prev === undefined) return;
+    const next = prev - 1;
+    inDegree.set(target, next);
+    if (next === 0) queue.push(target);
+  };
+
   while (head < queue.length) {
     const current = queue[head];
     head += 1;
@@ -587,28 +567,13 @@ function sortByInDegree(
 
     const staticTargets = staticReverseEdges.get(current);
     if (staticTargets) {
-      for (const target of staticTargets) {
-        const prev = inDegree.get(target);
-        if (prev === undefined) continue;
-        const next = prev - 1;
-        inDegree.set(target, next);
-        if (next === 0) {
-          queue.push(target);
-        }
-      }
+      for (const target of staticTargets) decrement(target);
     }
 
     const dynamicTargets = dynamicReverseEdges?.get(current);
     if (dynamicTargets) {
       for (const target of dynamicTargets.keys()) {
-        if (staticTargets?.has(target)) continue;
-        const prev = inDegree.get(target);
-        if (prev === undefined) continue;
-        const next = prev - 1;
-        inDegree.set(target, next);
-        if (next === 0) {
-          queue.push(target);
-        }
+        if (!staticTargets?.has(target)) decrement(target);
       }
     }
   }

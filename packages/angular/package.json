@@ -1,6 +1,6 @@
 {
 	"name": "@welltaut/angular",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"description": "Angular Signal Forms adapter and field registry for @welltaut/core",
 	"sideEffects": [
 		"*.css"

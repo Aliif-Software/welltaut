@@ -2,7 +2,9 @@
 
 ## WellTaut `0.3.0`
 
-The [0.3.0 release](./docs/changelog/0.3.0.md) adds ordered collections,
+The [0.3.1 patch](./docs/changelog/0.3.1.md) fixes hidden async validation,
+V1 migration shape collision checks and dynamic prefix clearing on top of the
+[0.3.0 release](./docs/changelog/0.3.0.md), which adds ordered collections,
 structured data and scoped validation. CI checks
 [24 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
 from the packed packages, including full forms and structured data.
