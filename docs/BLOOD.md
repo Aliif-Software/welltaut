@@ -73,7 +73,7 @@ The full check also requires Python 3, Node C headers and a .NET 9 SDK and runti
 pnpm run check:blood
 ```
 
-This command checks the sources, runs the native and WASM conformance suites, packs the SDK, compares C, .NET and JavaScript replies, runs the adapter and application tests and installs the five archives in an isolated consumer. To build just the SDK and check its extracted contents, use `pnpm run sdk:blood`. Both commands write `build/blood/welltaut-blood-0.0.1-<platform>-<arch>.tar.gz` and a directory with [instructions and checksums](../bindings/SDK.md). Neither command publishes packages.
+This command checks the sources, runs the native and WASM conformance suites, packs the SDK, compares C, .NET and JavaScript replies, runs the adapter and application tests and installs the five archives in an isolated consumer. To build just the SDK and check its extracted contents, use `pnpm run sdk:blood`. The packer uses Python 3’s standard library to normalize archive metadata. The .NET library records the source commit and omits checkout-specific paths. Both commands write `build/blood/welltaut-blood-0.0.1-<platform>-<arch>.tar.gz` and a directory with [instructions and checksums](../bindings/SDK.md). Neither command publishes packages.
 
 | Additional check                                            | Command                            |
 | ----------------------------------------------------------- | ---------------------------------- |

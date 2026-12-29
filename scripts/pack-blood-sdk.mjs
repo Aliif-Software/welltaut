@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +14,10 @@ async function copy(from, file, destination = file) {
   await cp(join(from, file), join(sdk, destination), { recursive: true });
 }
 
-await rm(sdk, { force: true, recursive: true });
+// A cached MSBuild output can retain an earlier commit or absolute PDB
+// path even after the pack flags change. Only clear the SDK's build outputs.
+const managed = join(out, 'managed');
+await Promise.all([sdk, managed].map((path) => rm(path, { force: true, recursive: true })));
 await mkdir(sdk, { recursive: true });
 for (const name of ['welltaut.wasm', 'welltaut.native', 'welltaut.h']) await copy(out, name);
 for (const name of tarballs) await copy(out, 'packages/' + name, 'npm/' + name);
@@ -71,26 +73,19 @@ run('dotnet', [
   'Release',
   '--disable-build-servers',
   '--artifacts-path',
-  join(out, 'managed'),
+  managed,
   '-o',
   join(sdk, 'nuget'),
   '-p:NuGetAudit=false',
+  // Use stable source paths and retain the commit recorded by the SDK. A
+  // local build may have a filesystem remote or an unpublished branch.
+  '-p:ContinuousIntegrationBuild=true',
+  '-p:EnableSourceLink=false',
   '-p:PackageVersion=' + version,
   '-v:q',
 ]);
 
 const metadata = { version, abi: 1, snapshot: 2, platform: process.platform, architecture: process.arch };
 await writeFile(join(sdk, 'manifest.json'), JSON.stringify(metadata, null, 2) + '\n');
-const checksums = [];
-for (const entry of await readdir(sdk, { recursive: true, withFileTypes: true })) {
-  if (!entry.isFile()) continue;
-  const name = join(entry.parentPath, entry.name).slice(sdk.length + 1);
-  const digest = createHash('sha256')
-    .update(await readFile(join(sdk, name)))
-    .digest('hex');
-  checksums.push(digest + '  ' + name);
-}
-await writeFile(join(sdk, 'SHA256SUMS'), checksums.sort().join('\n') + '\n');
 const archive = 'welltaut-blood-' + version + '-' + process.platform + '-' + process.arch + '.tar.gz';
-execFileSync('tar', ['-czf', archive, 'sdk'], { cwd: out, env: { ...process.env, COPYFILE_DISABLE: '1' } });
-console.log('Packed', checksums.length, 'SDK files into', join(out, archive));
+run('python3', ['scripts/archive-blood-sdk.py', sdk, join(out, archive)]);

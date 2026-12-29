@@ -46,6 +46,13 @@ try {
   assert.deepEqual(await readdir(join(sdk, 'nuget')), ['WellTaut.Blood.' + version + '.nupkg']);
   assert.equal(JSON.parse(await readFile(join(sdk, 'manifest.json'), 'utf8')).version, version);
 
+  // Repack a separate copy so consumer checks still use the original files.
+  const copy = join(dir, 'copy');
+  const repacked = join(dir, 'repacked.tar.gz');
+  await cp(sdk, copy, { recursive: true });
+  run('python3', [join(root, 'scripts/archive-blood-sdk.py'), copy, repacked]);
+  assert.ok((await readFile(repacked)).equals(await readFile(join(out, filename))), 'SDK archive changed on repack');
+
   const commands = (await readdir(join(sdk, 'examples/blood/commands')))
     .sort()
     .map((name) => 'examples/blood/commands/' + name);
