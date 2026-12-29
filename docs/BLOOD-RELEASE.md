@@ -35,19 +35,19 @@ python3 -B scripts/blood_release.py --run "$RUN_ID" --version "$VERSION" \
   --output "build/review-$RUN_ID"
 ```
 
-The `sdk-candidate` archive contains the Linux x64 library at `sdk/welltaut.native`, five other builds under `sdk/native/` and the tested unsigned NuGet package. Sign a copy before publishing to NuGet.
+The `sdk-candidate` archive contains the Linux x64 library at `sdk/welltaut.native`, five other builds under `sdk/native/` and the tested unsigned NuGet package. NuGet Trusted Publishing can upload that package directly, or you can run the optional author-signing step first.
 
 ## Configure destinations
 
 Restrict each [GitHub environment](https://github.com/Aliif-Software/welltaut/settings/environments) to the `blood` branch and require a release reviewer. Check the commit, job results and digests on the selection job before approving. Keep the repository upload switches unset between releases.
 
-| Operation       | GitHub environment | Source run   | Repository switch           |
-| --------------- | ------------------ | ------------ | --------------------------- |
-| `stage-npm`     | `blood-npm`        | Verification | `BLOOD_NPM_STAGE`           |
-| `publish-pypi`  | `blood-pypi`       | Verification | `BLOOD_PYPI_PUBLISH`        |
-| `sign`          | `blood-signing`    | Verification | Requires a signing host     |
-| `publish-nuget` | `blood-nuget`      | Signing      | `BLOOD_NUGET_PUBLISH`       |
-| `draft`         | `blood-release`    | Verification | Creates a GitHub draft only |
+| Operation       | GitHub environment | Source run           | Repository switch              |
+| --------------- | ------------------ | -------------------- | ------------------------------ |
+| `stage-npm`     | `blood-npm`        | Verification         | `BLOOD_NPM_STAGE`              |
+| `publish-pypi`  | `blood-pypi`       | Verification         | `BLOOD_PYPI_PUBLISH`           |
+| `sign`          | `blood-signing`    | Verification         | Optional; needs a signing host |
+| `publish-nuget` | `blood-nuget`      | Verification or Sign | `BLOOD_NUGET_PUBLISH`          |
+| `draft`         | `blood-release`    | Verification         | Creates a GitHub draft only    |
 
 All three registry policies use owner `Aliif-Software`, repository `welltaut` and workflow filename `blood-native.yml`. Use the exact environment from the table. Only the registry upload jobs request OIDC tokens. The workflow needs no stored registry tokens.
 
@@ -72,7 +72,7 @@ For the first wheel, add a [pending publisher](https://pypi.org/manage/account/p
 
 ### NuGet
 
-Follow [the signing and account setup](BLOOD-NUGET.md#configure-a-release). The `sign` operation requires a dedicated Windows runner, certificate and timestamp service. Its `nuget-signed` artifact has its own digest. Use that signing run's ID when publishing. The job rechecks the package, signature and expected certificate before requesting a short-lived key.
+Follow [the NuGet release guide](BLOOD-NUGET.md#configure-a-release). Author signing is optional for `0.0.1` because NuGet.org applies its own repository signature on ingest. With `BLOOD_SIGNING_CERT_SHA256` unset, `publish-nuget` takes the verification run ID and uploads the tested package from `sdk-candidate`. When `BLOOD_SIGNING_CERT_SHA256` is set, run `delivery=sign` first on a dedicated Windows runner (or a cloud signer such as Azure Artifact Signing), then pass the signing run ID to `publish-nuget`. Note that `dotnet nuget sign` signs only the `.nupkg` archive, not the inner native binaries.
 
 ## Deliver one destination at a time
 
@@ -88,7 +88,7 @@ When the staging run finishes, run `gh variable delete BLOOD_NPM_STAGE`. Review 
 
 For PyPI, use `BLOOD_PYPI_PUBLISH` and `delivery=publish-pypi` with the same verification ID. This operation makes the wheel public. Check the project, version and wheel hash on PyPI after upload.
 
-For NuGet, dispatch `delivery=sign` with the verification ID. Inspect the signed package, enable `BLOOD_NUGET_PUBLISH` and use `delivery=publish-nuget` with the **signing** run ID. Wait for NuGet validation before announcing the version.
+For NuGet, enable `BLOOD_NUGET_PUBLISH` and dispatch `delivery=publish-nuget` with the verification ID (or, if `BLOOD_SIGNING_CERT_SHA256` is set, run `delivery=sign` with the verification ID first and pass the **signing** run ID to `publish-nuget`). Wait for NuGet validation before announcing the version. Clear `BLOOD_NUGET_PUBLISH` when finished.
 
 To prepare the GitHub release, dispatch `delivery=draft` with the verification ID. It attaches the SDK archive and checksum file to a draft prerelease. Verify the tag, target commit, notes, attachments and installed packages before publishing the draft separately.
 

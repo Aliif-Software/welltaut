@@ -133,9 +133,11 @@ def read_sdk(data: bytes, version: str, commit: str) -> dict[str, bytes]:
     return files
 
 
-def select(mode: str, run_id: str, version: str, commit: str) -> dict[str, bytes]:
+def select(
+    mode: str, run_id: str, version: str, commit: str, *, signed_nuget: bool = False
+) -> dict[str, bytes]:
     nuget = f"WellTaut.{version}.nupkg"
-    if mode == "publish-nuget":
+    if mode == "publish-nuget" and signed_nuget:
         signed = download(run_id, commit, "nuget-signed", nuget)
         check_nuget(signed, version, commit, signed=True)
         return {nuget: signed}
@@ -147,7 +149,10 @@ def select(mode: str, run_id: str, version: str, commit: str) -> dict[str, bytes
     if mode == "publish-pypi":
         wheel = f"welltaut-{version}-py3-none-any.whl"
         return {wheel: files["python/" + wheel]}
-    if mode == "sign":
+    # Author signing is optional for NuGet previews because NuGet.org applies
+    # its own repository signature on ingest. Pass --signed when publishing an
+    # author-signed package produced by delivery=sign.
+    if mode in ("sign", "publish-nuget"):
         return {nuget: files["nuget/" + nuget]}
     if mode in ("draft", "inspect"):
         return {archive: data, "SHA256SUMS": f"{sha256(data)}  {archive}\n".encode()}
@@ -159,8 +164,15 @@ def main() -> None:
     parser.add_argument("--run", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--mode", choices=MODES, default="inspect")
+    parser.add_argument(
+        "--signed",
+        action="store_true",
+        help="Require nuget-signed from a signing run for publish-nuget",
+    )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.signed and args.mode != "publish-nuget":
+        parser.error("--signed requires --mode publish-nuget")
     source = (ROOT / "core/package.blood").read_text()
     match = re.search(r'^\s*version: "(\d+\.\d+\.\d+)"', source, re.MULTILINE)
     if not match or match[1] != args.version:
@@ -169,7 +181,7 @@ def main() -> None:
     branch = json.loads(api("branches/blood"))
     if branch["commit"]["sha"] != commit:
         parser.error("Check out the current upstream blood commit")
-    files = select(args.mode, args.run, args.version, commit)
+    files = select(args.mode, args.run, args.version, commit, signed_nuget=args.signed)
     print(f"WellTaut {args.version} at {commit} from run {args.run}")
     if args.output:
         args.output.mkdir(parents=True)

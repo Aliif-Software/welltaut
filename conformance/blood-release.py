@@ -97,6 +97,7 @@ class Release(unittest.TestCase):
             "stage-npm": sorted((SDK / "npm").glob("*.tgz")),
             "publish-pypi": list((SDK / "python").glob("*.whl")),
             "sign": list((SDK / "nuget").glob("*.nupkg")),
+            "publish-nuget": list((SDK / "nuget").glob("*.nupkg")),
         }
         for mode, paths in expected.items():
             with self.subTest(mode=mode), patch.object(release, "download", return_value=self.archive):
@@ -118,13 +119,27 @@ class Release(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checksums"):
             release.read_sdk(data.getvalue(), VERSION, COMMIT)
 
-    def test_unsigned_package_cannot_be_published_to_nuget(self):
-        package = (SDK / f"nuget/WellTaut.{VERSION}.nupkg").read_bytes()
+    def test_signed_nuget_selection_requires_matching_signature_state(self):
+        unsigned = (SDK / f"nuget/WellTaut.{VERSION}.nupkg").read_bytes()
+        signed_buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(unsigned)) as src, zipfile.ZipFile(signed_buf, "w") as dst:
+            for name in src.namelist():
+                dst.writestr(name, src.read(name))
+            dst.writestr(".signature.p7s", b"stub signature")
+        signed = signed_buf.getvalue()
+
         with (
-            patch.object(release, "download", return_value=package),
+            patch.object(release, "download", return_value=unsigned),
             self.assertRaisesRegex(ValueError, "signature"),
         ):
-            release.select("publish-nuget", "25", VERSION, COMMIT)
+            release.select("publish-nuget", "25", VERSION, COMMIT, signed_nuget=True)
+
+        with patch.object(release, "download", return_value=signed):
+            actual = release.select("publish-nuget", "25", VERSION, COMMIT, signed_nuget=True)
+            self.assertEqual(actual, {f"WellTaut.{VERSION}.nupkg": signed})
+
+        with self.assertRaisesRegex(ValueError, "signature"):
+            release.check_nuget(signed, VERSION, COMMIT, signed=False)
 
     def test_wrong_commit_version_and_package(self):
         with self.assertRaisesRegex(ValueError, "commit"):

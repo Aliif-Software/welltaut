@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 python3 scripts/blood-native.py "$out"
 (
     cd core
+    # BLOOD_WASM_LD is read directly by Blood for wasm32-unknown linking.
     if [ -n "${WASM_CC:-}" ]; then export BLOOD_CC="$WASM_CC"; fi
     blood build welltaut --release --opt z --target wasm32-unknown --emit cdylib -o "$out/welltaut.raw.wasm"
 )

@@ -61,6 +61,7 @@ cp conformance/probes/*.blood "$out/probes/"
     blood check
     blood lint
     blood build welltaut --emit cdylib -o "$out/engine.native"
+    # BLOOD_WASM_LD is read directly by Blood for wasm32-unknown linking.
     if [ -n "${WASM_CC:-}" ]; then export BLOOD_CC="$WASM_CC"; fi
     blood build welltaut --target wasm32-unknown --emit cdylib -o "$out/engine.wasm"
 )
