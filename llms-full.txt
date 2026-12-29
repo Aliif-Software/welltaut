@@ -260,7 +260,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- All five packages use the `latest` npm tag for [`0.3.0`](./docs/changelog/0.3.0.md). Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
+- All five packages use the `latest` npm tag for [`0.3.1`](./docs/changelog/0.3.1.md). Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 
@@ -1423,7 +1423,7 @@ supplies the form's disabled state. Each adapter retains its own public
 
 # API Reference
 
-This reference covers `0.3.0`.
+This reference covers `0.3.1`.
 See the [migration guide](./docs/MIGRATION-0.3.md) before writing V2 snapshots.
 
 ## `@welltaut/core`
@@ -3586,12 +3586,12 @@ Compile a closed record schema into WellTaut declarations and a separate
 instance checker. This package implements a restricted profile of
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
 Use it when a form and a service share the same input contract. Its only
-runtime dependency is `@welltaut/core`. This release uses `^0.3.0`,
+runtime dependency is `@welltaut/core`. This release uses `^0.3.1`,
 the same range as the React and Angular adapters. Check that your app and
 the compiler resolve one copy of Core. The compiler ships without a renderer
 or Ajv runtime.
 
-[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.0/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.0/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.0/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/DESIGN.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/docs/LIMITATIONS.md)
 
 ## Installation
 
@@ -4546,7 +4546,7 @@ See [known limitations](./LIMITATIONS.md) for schema, numeric, runtime and adapt
 
 # Known Limitations
 
-These limits cover `0.3.0` and, where noted, `0.2.0`.
+These limits cover `0.3.1` and, where noted, `0.2.0`.
 See the [0.3 migration guide](./MIGRATION-0.3.md) before upgrading from 0.2, or
 the [upgrade guide](./changelog/0.2.0.md#upgrading-from-01) before loading
 saved data from 0.1.
@@ -4861,8 +4861,9 @@ if an older client may need to reopen the file.
 
 ## Upgrading from a release candidate
 
-Update every WellTaut package you use to `0.3.0` and rebuild against one
-copy of Core. The stable release keeps the [RC.4](./changelog/0.3.0-rc.4.md)
+Update every WellTaut package you use to `0.3.1` and rebuild against one
+copy of Core. The [0.3.1 patch](./changelog/0.3.1.md) keeps the `0.3.0` and
+[RC.4](./changelog/0.3.0-rc.4.md)
 runtime, public imports and V2 snapshot format. If you are upgrading from an
 earlier candidate, test a grouped paste over a restored fraction if you use
 `numericInput`. In a custom Angular control, pass the new value as both
@@ -5356,7 +5357,9 @@ Custom field wrappers that do not register a focus target should still report mo
 
 ## WellTaut `0.3.0`
 
-The [0.3.0 release](./docs/changelog/0.3.0.md) adds ordered collections,
+The [0.3.1 patch](./docs/changelog/0.3.1.md) fixes hidden async validation,
+V1 migration shape collision checks and dynamic prefix clearing on top of the
+[0.3.0 release](./docs/changelog/0.3.0.md), which adds ordered collections,
 structured data and scoped validation. CI checks
 [24 consumer bundles](./docs/BENCHMARKS.md#consumer-bundle-checks)
 from the packed packages, including full forms and structured data.
@@ -5432,6 +5435,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.3.1] - 2026-12-29
+
+WellTaut 0.3.1 is a patch release for `@welltaut/core` with three bug fixes.
+All five public packages advance to `0.3.1` in lockstep on the `latest` npm tag.
+
+### Upgrading
+
+Install the packages you use together at `0.3.1` and rebuild against one copy
+of Core.
+
+```sh
+npm install @welltaut/core@0.3.1
+```
+
+There are no API changes or snapshot format changes from `0.3.0`. Malformed
+`EngineStateV1` migrations that collide across scalar, object, and collection
+shapes now throw `ErrorCode.MigrationError`.
 
 ### Fixed
 
@@ -7286,7 +7307,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-The supported stable version is `0.3.0`.
+The supported stable version is `0.3.1`.
 We release fixes in a new version and record them in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
@@ -7340,7 +7361,7 @@ independent engine evaluations or the cost of a renderer.
 
 ## Bounded patterns
 
-The `0.3.0` matcher implements the [pattern grammar](./API.md#bounded-patterns)
+The `0.3.1` matcher implements the [pattern grammar](./API.md#bounded-patterns)
 with an iterative Thompson machine. It never gives input patterns to a
 native regex engine. Literal patterns are checked at compile, patch, lint
 and schema restore time, even inside dead branches and empty templates.

@@ -254,7 +254,7 @@ export function PriceForm() {
 
 ## API Stability and Compatibility
 
-- All five packages use the `latest` npm tag for [`0.3.0`](./docs/changelog/0.3.0.md). Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
+- All five packages use the `latest` npm tag for [`0.3.1`](./docs/changelog/0.3.1.md). Review the [0.3 migration guide](./docs/MIGRATION-0.3.md) before upgrading from 0.2, or the [0.2 upgrade guide](./docs/changelog/0.2.0.md#upgrading-from-01) before loading 0.1 snapshots.
 - We aim to keep the documented contracts below through `1.0.0`.
   The [changelog](./CHANGELOG.md) records breaking changes and migration steps.
 

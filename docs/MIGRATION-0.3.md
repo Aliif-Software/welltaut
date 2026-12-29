@@ -16,8 +16,9 @@ if an older client may need to reopen the file.
 
 ## Upgrading from a release candidate
 
-Update every WellTaut package you use to `0.3.0` and rebuild against one
-copy of Core. The stable release keeps the [RC.4](./changelog/0.3.0-rc.4.md)
+Update every WellTaut package you use to `0.3.1` and rebuild against one
+copy of Core. The [0.3.1 patch](./changelog/0.3.1.md) keeps the `0.3.0` and
+[RC.4](./changelog/0.3.0-rc.4.md)
 runtime, public imports and V2 snapshot format. If you are upgrading from an
 earlier candidate, test a grouped paste over a restored fraction if you use
 `numericInput`. In a custom Angular control, pass the new value as both
