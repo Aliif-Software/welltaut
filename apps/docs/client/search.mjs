@@ -70,7 +70,6 @@ export function enableSearch() {
   let submitted = false;
   const keys = trigger.querySelector('kbd');
   if (navigator.platform?.includes('Mac')) keys.textContent = '⌘ K';
-  trigger.setAttribute('aria-label', 'Search documentation ' + keys.textContent);
   trigger.hidden = false;
   function select(next) {
     const options = results.children;
@@ -164,7 +163,11 @@ export function enableSearch() {
   });
   input.addEventListener('keydown', (event) => {
     if (event.isComposing) return;
-    if (event.key === 'Enter') {
+    if (event.key === 'Escape') {
+      // A search input can otherwise consume Escape just to clear its value.
+      event.preventDefault();
+      dialog.close();
+    } else if (event.key === 'Enter') {
       event.preventDefault();
       // Respect a quick submission even if the first search is still downloading.
       if (!index) submitted = Boolean(loading);

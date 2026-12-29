@@ -37,6 +37,21 @@ async function audit(page, name) {
   for (const issue of violations) if (!auditFailures.has(issue.id)) auditFailures.set(issue.id, { name, ...issue });
 }
 
+async function searchLabel(context, platform, shortcut) {
+  const page = await context.newPage();
+  await page.addInitScript((value) => Object.defineProperty(navigator, 'platform', { value }), platform);
+  await page.goto('/docs');
+  const trigger = page.locator('.search-trigger');
+  const label = 'Search documentation ' + shortcut;
+  assert.equal(await trigger.locator('kbd').innerText(), shortcut);
+  assert.equal(await page.getByRole('button', { name: label, exact: true }).count(), 1);
+  await audit(page, 'search button on ' + platform);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Search documentation', exact: true }).click();
+  await page.getByRole('combobox').waitFor();
+  await page.close();
+}
+
 async function interactive(page) {
   await page.goto('/docs');
   const value = page.locator('.invoice output');
@@ -84,6 +99,7 @@ async function interactive(page) {
   await box.fill('querywhichhasnomatches');
   assert.match(await page.locator('.search-status').innerText(), /No matches/);
   await page.keyboard.press('Escape');
+  await box.waitFor({ state: 'hidden' });
   await page.keyboard.press('/');
   await box.fill('withPreview');
   await page.keyboard.press('Enter');
@@ -185,6 +201,8 @@ try {
     colorScheme: 'light',
     permissions: ['clipboard-read', 'clipboard-write'],
   });
+  await searchLabel(context, 'Linux x86_64', 'Ctrl K');
+  await searchLabel(context, 'MacIntel', '⌘ K');
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on('pageerror', (error) => errors.push(error.message));

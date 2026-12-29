@@ -29,7 +29,7 @@ function header(ctx) {
       ${editions(ctx)}
     </div>
     <button type="button" class="search-trigger" aria-keyshortcuts="Control+k Meta+k /" hidden>
-      ${icon('search')}<span>Search documentation</span><kbd aria-hidden="true">Ctrl K</kbd>
+      ${icon('search')}<span>Search documentation</span> <kbd>Ctrl K</kbd>
     </button>
     <nav class="utilities" aria-label="WellTaut">
       <a href="/playground">Playground</a>

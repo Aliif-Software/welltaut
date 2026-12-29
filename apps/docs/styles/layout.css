@@ -345,9 +345,15 @@ main footer a:hover {
     width: 20px;
     height: 20px;
   }
-  .utilities a,
-  .search-trigger span {
+  .utilities a {
     display: none;
+  }
+  .search-trigger span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
   }
   .utilities .theme {
     margin-left: 0;
