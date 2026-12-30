@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- Blood keeps the embedded module string outside the loader function so
+  Node can avoid parsing it a second time. Decoding and compilation still
+  wait until first use.
+- Blood skips dependency graph construction when linting a schema with no
+  rules. It still checks declarations, template limits and decimal defaults.
+- Blood builds field dictionaries directly and scans expression operators
+  with at most one byte of lookahead. The compiler can index input cells
+  and their terminal rules for scalar writes. Compact commits skip
+  structural checks while preserving history and listener delivery.
 - Blood evaluates short arithmetic expressions and eligible visibility
   changes without allocating a full evaluator frame. Single dispatches
   reuse captured actions. Undo and redo avoid copying the schema twice

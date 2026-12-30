@@ -11,16 +11,28 @@ priv fn conditional(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
 }
 
 priv fn operator(p: Parser) -> str {
-    let rest = p.source[p.pos..]
-    for op in ["||", "&&", "==", "!=", ">=", "<=", ">", "<", "+", "-", "*", "/"] {
-        if rest.starts_with(op) {
-            if p.options.operators.get_view(op) is .Some(config) {
-                if config.associativity == "disabled" { continue }
-            }
-            return op.clone()
+    // Only comparisons and boolean operators can take a second byte.
+    // Try the longest enabled spelling before a one-byte fallback.
+    let first = peek(p)
+    if p.pos + 1 < p.source.len() {
+        let next = p.source.byte(p.pos + 1)
+        if ((first == '|' || first == '&') && next == first) ||
+            ((first == '=' || first == '!' || first == '>' || first == '<') && next == '=') {
+            let pair = p.source[p.pos..p.pos + 2]
+            if enabled_operator(p, pair) { return pair.clone() }
         }
     }
+    if first == '+' || first == '-' || first == '*' || first == '/' || first == '>' || first == '<' {
+        let single = p.source[p.pos..p.pos + 1]
+        if enabled_operator(p, single) { return single.clone() }
+    }
     ""
+}
+
+priv fn enabled_operator(p: Parser, op: str) -> bool {
+    if p.options.operators.is_empty() { return true }
+    let .Some(config) = p.options.operators.get_view(op) else { return true }
+    config.associativity != "disabled"
 }
 
 priv fn precedence(op: str) -> u64 {
@@ -41,13 +53,14 @@ priv fn binary(mut p: Parser, depth: u64, minimum: u64) -> u64 fails { ParseIssu
     loop {
         skip_space(mut p)
         let op = operator(p)
+        if op.is_empty() { return left }
         let default_rank = precedence(op)
         let config = p.options.operators.lookup(op) ?? Operator {
             precedence: default_rank
             associativity: if default_rank == 2 { "none" } else { "left" }
         }
         let rank = config.precedence
-        if op.is_empty() || rank < minimum { return left }
+        if rank < minimum { return left }
         p.pos += op.len()
         if comparison && config.associativity == "none" { fail issue(p, "Comparison operators cannot be chained") }
         comparison = config.associativity == "none"
@@ -155,4 +168,19 @@ priv fn primary(mut p: Parser, depth: u64) -> u64 fails { ParseIssue } {
     while !p.source.is_char_boundary(end) { end += 1 }
     let unexpected = p.source[p.pos..end]
     fail issue(p, "Unexpected character: $unexpected")
+}
+
+test "operator scanning honors the longest enabled token and custom precedence" {
+    let options = ParserOptions.new()
+    options.operators.insert("+", Operator { precedence: 5, associativity: "left" })
+    let expr = parse_with_options("2 + 3 * 4", move options)?
+    assert as_number(expr.evaluate(Map.new())?)? == 20.0
+    let disabled = ParserOptions.new()
+    disabled.operators.insert(">=", Operator { precedence: 2, associativity: "disabled" })
+    let offset = try { let _ = parse_with_options("1 >= 2", move disabled)?; 0u64 } catch {
+        ParseIssue { offset, .. } => offset,
+    }
+    assert offset == 3
+    let comparisons = parse_expression("1 <= 2 && 3 >= 2 && 4 != 5 || 1 == 2")?
+    assert comparisons.evaluate(Map.new())? is Value.Boolean { value: true }
 }

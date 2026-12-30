@@ -245,6 +245,9 @@ export class FunctionHost implements Session {
   }
 
   execute<C extends Command | FunctionCommand>(command: C): SessionResult<C> {
+    // Without extensions or a calendar, even evaluating commands go
+    // directly to Blood. Avoid inspecting every command variant.
+    if (!this.#extensions.size && !this.dateForEvaluation) return this.#base.execute(command);
     if ('withFunctions' in command || !evaluates(command)) return this.#base.execute(command);
     const today = 'compile' in command ? undefined : this.dateForEvaluation?.();
     if (!this.#extensions.size && today === undefined) return this.#base.execute(command);

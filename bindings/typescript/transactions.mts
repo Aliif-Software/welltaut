@@ -9,7 +9,7 @@ import type { PreviewView } from './plugins.mjs';
 import type { Mutation, Session, Snapshot, StructuredImport, Updates } from './protocol.mjs';
 import { accepted, request } from './request.mts';
 import { RowIndex, type RowListings } from './rows.mts';
-import { executeWrite, type CapturedWrite } from './scalar.mts';
+import { executeWrite, type CapturedWrite, type ScalarPublication } from './scalar.mts';
 import { usesCalendar } from './schema-input.mts';
 import { snapshotData } from './snapshot.mts';
 import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
@@ -18,7 +18,7 @@ function writeRequest<C extends CapturedWrite>(session: Session, command: C) {
   return accepted(command, executeWrite(session, command));
 }
 
-export interface CommitOptions {
+export interface CommitOptions extends ScalarPublication {
   silent?: boolean;
   frame?: Frame;
   imported?: boolean;
@@ -305,7 +305,10 @@ export class Transactions {
         history.moveDelta = { moves: [{ collectionPath: path, rowKey, from, to }], before: new Map() };
       }
     }
-    return this.#publish(identity, writeRequest(this.#owner.session, { batch }), { frame: history, actions });
+    const options: CommitOptions = { frame: history, actions };
+    const command = { batch };
+    const result = accepted(command, executeWrite(this.#owner.session, command, options));
+    return this.#publish(identity, result, options);
   }
 
   preview(commands: readonly Action[]): ChangeSet {

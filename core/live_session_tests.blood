@@ -168,3 +168,24 @@ test "small arithmetic trees retain numeric bounds and lazy branches" {
     assert as_number(s.engine.read("a")?)? == 1000000000000003.0
     assert s.engine.read("c")? is Value.Boolean { value: true }
 }
+
+test "cached positions read current operands and never publish a preview or a partial reply" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"a\":{\"value\":2},\"b\":{\"value\":3},\"out\":{\"rule\":\"a * b\"}},\"options\":{\"retainHistory\":false}}}")?
+    let bytes = Vec.filled<u8>(256, 0)
+    let pending = ""
+    assert live.engine.scalar_slots.contains("a")
+    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 4.0 }, 0, mut bytes)? > 8
+    let _ = execute_command(mut live, "{\"batch\":[{\"path\":\"b\",\"value\":5}]}")?
+    let revision = live.revision
+    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 7.0 }, 1, mut bytes)? > 8
+    assert as_number(live.engine.read("out")?)? == 20.0
+    assert live.revision == revision
+    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 7.0 }, 0, mut bytes[0..18])? < -3
+    assert pending.contains("\"out\":35")
+    assert as_number(live.engine.read("out")?)? == 35.0
+    assert live.revision == revision + 1
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"b\":{\"value\":2},\"a\":{\"rule\":\"b * 3\"}},\"options\":{\"retainHistory\":false}}}")?
+    assert !live.engine.scalar_slots.contains("a")
+    assert issue_code(mut live, "{\"batch\":[{\"path\":\"a\",\"value\":1}]}") == "WT_READONLY_COMPUTED_FIELD"
+}

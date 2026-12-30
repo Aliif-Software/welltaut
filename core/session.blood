@@ -10,6 +10,7 @@ pub struct Session {
     priv patterns: PatternCache = PatternCache {}
     priv deletions: Set<str> = Set.new()
     priv retired_fields: Set<str> = Set.new()
+    priv scalar_slots: Map<str, ScalarSlots> = Map.new()
     priv independent_tables: Map<str, bool> = Map.new()
     priv template_inputs: Map<str, Vec<str>> = Map.new()
     priv template_decimal: Set<str> = Set.new()
@@ -177,7 +178,7 @@ priv fn scalar_node(expr: Expression, id: u64, cells: Map<str, Cell>, omitted: S
     if depth >= 4 || op == "&&" || op == "||" { return .None }
     let .Some(a) = scalar_node(expr, left, cells, omitted, input, proposed, depth + 1) else { return .None }
     let .Some(b) = scalar_node(expr, right, cells, omitted, input, proposed, depth + 1) else { return .None }
-    try { .Some(apply_binary(op, a, b, Runtime { decimal: false, today: .None })?) } catch {
+    try { .Some(standard_binary(op, a, b)?) } catch {
         EvalIssue { .. } => .None,
     }
 }

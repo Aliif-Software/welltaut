@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reduces the cost of the first engine by moving the embedded WebAssembly string out of the loader function. The loader still decodes and compiles it on demand.
+- Speeds up `lintSchema` for schemas without rules by skipping dependency analysis after declaration checks.
+- Builds large schema dictionaries directly and avoids inspecting commands for host calls when there are no extensions or calendar dependencies.
+- Reduces the work of publishing scalar changes. History, adapter updates and queued dispatches retain their delivery order.
 - Reduces startup work in Node, reuses captured actions for individual writes and avoids redundant schema copies when restoring history without rows.
 - Speeds up short numeric expressions and visibility toggles. Previews and writes that reset a hidden field still follow the configured visibility policy.
 - Speeds up appends and staged subtotal reads. Eligible callback batches can now use compact replies at the start and finish of a transaction. Earlier modules keep working over JSON.

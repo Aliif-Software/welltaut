@@ -2,6 +2,11 @@
 // instantiate a WebAssembly module. Workerd loads a static module instead.
 declare const WELLTAUT_WASM_BASE64: string;
 
+// A large literal inside a lazily parsed function can be scanned again
+// on the first call. Keep only the string at module scope. Decoding and
+// compilation still wait for the first engine or expression session.
+const encodedModule = WELLTAUT_WASM_BASE64;
+
 function decode(source: string): Uint8Array<ArrayBuffer> {
   if ('fromBase64' in Uint8Array && typeof Uint8Array.fromBase64 === 'function') {
     return Uint8Array.fromBase64(source);
@@ -17,5 +22,5 @@ function decode(source: string): Uint8Array<ArrayBuffer> {
 }
 
 export function loadModule() {
-  return new WebAssembly.Module(decode(WELLTAUT_WASM_BASE64));
+  return new WebAssembly.Module(decode(encodedModule));
 }

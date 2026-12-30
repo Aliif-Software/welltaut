@@ -91,6 +91,21 @@ Its implementation uses the following shortcuts.
   operator levels. Logical operators, errors and unsupported operands go
   through the evaluator. An isolated visibility predicate reads stored values.
   Resets, diagnostics and downstream consumers require the transaction planner.
+- While linting, Blood records whether any field or nested template
+  declares a calculation, visibility rule or validation. If none do,
+  declaration and default checks suffice. An invalid rule still counts
+  so the linter can report independent cycles in the same schema.
+- When compiling a schema without rows or visibility rules, Blood can
+  index up to 1,024 inputs with a single terminal formula. It checks that
+  the input accepts numeric writes and that the reply fits the configured
+  limit. Each entry stores the positions of the input, target and
+  expression. Every edit reads the current operands. Recompilation creates
+  a fresh session. In-place row edits are confined to collection schemas.
+- A positive compact edit reply contains only primitive values and
+  visibility flags. The JavaScript binding checks the reply identity
+  before skipping structural work. A JSON reply, including one returned
+  through the pending mailbox, goes through full publication. Each
+  notification uses the observer list in effect when it started.
 - A restored checkpoint without rows can transfer its decoded declarations
   into the new layout. Container presence comes from the snapshot. Inputs
   still pass validation, and computed fields are recalculated.

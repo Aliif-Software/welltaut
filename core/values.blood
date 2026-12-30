@@ -105,6 +105,11 @@ priv fn apply_binary(op: str, left: Value, right: Value, runtime: Runtime) -> Va
             } }
         }
     }
+    standard_binary(op, left, right)?
+}
+
+// Scalar evaluation never needs the decimal policy or the callback context.
+priv fn standard_binary(op: str, left: Value, right: Value) -> Value fails { EvalIssue } {
     if op == "==" || op == "!=" {
         let equal = try { equal_values(left, right)? } catch {
             EvalIssue { .. } => fail EvalIssue {

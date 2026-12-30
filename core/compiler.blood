@@ -227,5 +227,6 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
     recompute(mut s, plan, false)?
     reset_hidden(mut s)?
     reserve_pattern_slot(mut s.patterns)
+    if inputs.is_none() { index_scalar_slots(mut s) }
     s
 }

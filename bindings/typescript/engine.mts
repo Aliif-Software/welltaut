@@ -433,6 +433,12 @@ export class Engine {
 
   #publish(identity: TransactionIdentity, result: Updates, options: CommitOptions = {}): ChangeSet {
     const { silent = false, imported = false, frame, actions = frame?.commands ?? [] } = options;
+    if (options.scalar === result) {
+      const change = this.#events.scalarChange(identity, result);
+      this.#syncBlackboard(result, false);
+      this.#events.publishScalar(change, result, actions, !!options.effective);
+      return change;
+    }
     const change = this.#events.change(identity, result);
     this.#rows.publish(result);
     if (result.membershipChangedPaths?.length || result.removedFields?.length || imported) this.#rowIndex.clear();

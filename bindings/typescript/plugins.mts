@@ -79,6 +79,7 @@ export class Plugins {
     }
   }
   committed(change: ChangeSet) {
+    if (!this.#entries.size) return;
     const plugins = [...this.#entries];
     for (const entry of plugins)
       if (this.#entries.has(entry) && entry.afterTransaction)

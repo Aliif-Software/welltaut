@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 
+import { Engine } from '../bindings/typescript/engine.mts';
+import { internalHost } from '../bindings/typescript/lifecycle.mts';
 import { executeWrite } from '../bindings/typescript/scalar.mts';
 
 const set = (path, payload) => ({ path, origin: 'USER', type: 'SET_VALUE', payload });
@@ -43,6 +45,12 @@ export function checkScalar(runtime) {
     edit('名', true);
     assert.equal(edit('b', 2).code, 'WT_READONLY_COMPUTED_FIELD');
     assert.equal(edit('unknown', 1).code, 'WT_INVALID_COMMAND');
+    // Both endpoints can change roles while the same session stays open.
+    const patch = (path, rule) => compare({ batch: [{ type: 'PATCH_METADATA', path, payload: { rule } }] });
+    assert.equal(patch('b', 'a + 3').ok, true);
+    assert.equal(edit('a', 8).values.b, 11);
+    assert.equal(patch('a', '42').ok, true);
+    assert.equal(edit('a', 9).code, 'WT_READONLY_COMPUTED_FIELD');
     compile({
       a: { value: 1 },
       b: { rule: 'a * 2' },
@@ -137,6 +145,60 @@ export function checkScalar(runtime) {
     json.dispose();
   }
   assert.deepEqual(revisions[0], revisions[1]);
+  checkPublication(runtime);
+}
+
+// Copying the command envelope forces the same engine through JSON. Record
+// notifications outside observers because the engine isolates callback errors.
+function checkPublication(runtime) {
+  const jsonRuntime = {
+    createSession() {
+      const session = runtime.createSession();
+      return { ...session, execute: (command) => session.execute({ ...command }) };
+    },
+  };
+  function exercise(transport) {
+    const log = [];
+    const options = { clock: () => 42, idGenerator: () => 'test' };
+    const engine = new Engine(transport, options);
+    const other = new Engine(transport, options);
+    try {
+      engine.compile({ x: { value: 2 }, y: { rule: '10 / x' } }, { retainHistory: false });
+      other.compile({ z: { value: 0 } }, { retainHistory: false });
+      const host = engine[internalHost];
+      const record = (label) => ({ onBeforeEmit: () => log.push([label, host.getRawBlackboardNode('y')]) });
+      let stop;
+      let first = true;
+      host.attachLifecycleObserver({
+        onBeforeEmit() {
+          if (!first) return;
+          first = false;
+          stop();
+          host.attachLifecycleObserver(record('next'));
+        },
+      });
+      stop = host.attachLifecycleObserver(record('initial'));
+      engine.session.onRevision((revision) => {
+        if (revision !== null) log.push(['nested', other.dispatch(set('z', revision))]);
+      });
+      engine.observeUpdates(({ effective, actions }) => log.push(['update', effective, actions]));
+      engine.subscribe((change) => {
+        log.push(['change', change, Object.isFrozen(change), Object.isFrozen(change.changes)]);
+        if (change.changes.x === 5) engine.dispatch(set('x', 4));
+      });
+      for (const value of [5, 4, 0, 2]) engine.dispatch(set('x', value));
+      assert.deepEqual(
+        log.filter(([kind]) => kind === 'initial' || kind === 'next').map(([kind]) => kind),
+        ['initial', 'next', 'next', 'next'],
+      );
+      assert.equal(log.filter(([kind]) => kind === 'nested').length, 4);
+      return log;
+    } finally {
+      engine.destroy();
+      other.destroy();
+    }
+  }
+  assert.deepEqual(exercise(runtime), exercise(jsonRuntime));
 }
 
 // Exercise the actual compact bytes independently of the JS decoder. A

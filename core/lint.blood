@@ -24,6 +24,7 @@ priv struct LintRule {
 }
 
 priv struct LintReport {
+    has_rules: bool = false
     issues: Vec<LintIssue> = []
     expressions: Vec<LintRule> = []
     used: Set<str> = Set.new()
@@ -44,6 +45,7 @@ priv fn lint_warning(mut report: LintReport, path: str, code: str, message: str)
 }
 
 priv fn lint_expression(mut report: LintReport, layout: Layout, symbols: Symbols, move site: LintSite, source: str) {
+    report.has_rules = true
     let path = site.path
     if trim_space(source).is_empty() {
         lint_error(mut report, path, site.empty, "${site.label} at \"$path\" is empty")
@@ -146,9 +148,22 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
     let fields = decode_fields(raw, "", mut layout, 0)?
     layout.fields = move fields
     initialize_rows(mut layout)?
+    // decode_fields enforces the field limit and initialize_rows checks
+    // indexed paths. With no templates, only rules and decimal defaults
+    // can require further analysis. Avoid indexing every plain input.
+    if layout.templates.is_empty() {
+        let needs_analysis = for field in layout.fields.values_view() {
+            if field.rule.is_some() || field.visibility.is_some() || !field.checks.is_empty() ||
+                (field.initial.is_some() && field_decimal(layout, field)) { break true }
+        } else { false }
+        if !needs_analysis { return }
+    }
     index_position_fields(mut layout)
     let symbols = collect_symbols(layout)?
     lint_fields(mut report, layout, symbols, layout.fields, "")
+    // Declarations, defaults and template limits have already been checked.
+    // Without any rules there are no precision edges or cycles to find.
+    if !report.has_rules { return }
     lint_precision(mut report, layout)
     for rule in report.expressions {
         let path = rule.site.path

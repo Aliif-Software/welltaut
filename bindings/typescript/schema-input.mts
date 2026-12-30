@@ -61,7 +61,12 @@ function definedProperties(field: object): Record<string, unknown> {
 
 function normalizeFields(schema: Schema, reserve?: (fields: number, rules: number) => void): Schema {
   let rules = 0;
-  const fields = Object.entries(schema).map(([path, field]) => {
+  // Build a dictionary directly. Object.fromEntries creates a new object
+  // shape for each prefix of a large schema. A null prototype also keeps
+  // every supplied key, including __proto__, for declaration validation.
+  const fields: Schema = Object.create(null);
+  const entries = Object.entries(schema);
+  for (const [path, field] of entries) {
     if (!plainRecord(field)) throw new WtProtocolError('COMPILE_INVALID_METADATA', path);
     const normalized = definedProperties(field);
     if (Array.isArray(field.value)) normalized.value = cloneData(field.value);
@@ -69,8 +74,8 @@ function normalizeFields(schema: Schema, reserve?: (fields: number, rules: numbe
     if (collection?.itemSchema)
       normalized.collection = { ...collection, itemSchema: normalizeFields(collection.itemSchema) };
     if (normalized.rule) rules++;
-    return [path, normalized];
-  });
-  reserve?.(fields.length, rules);
-  return Object.fromEntries(fields);
+    fields[path] = normalized;
+  }
+  reserve?.(entries.length, rules);
+  return fields;
 }

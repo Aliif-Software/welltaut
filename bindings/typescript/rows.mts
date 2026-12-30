@@ -59,6 +59,7 @@ export class RowListings {
     }
   }
   publish(change: Updates) {
+    if (!this.#cache.size) return;
     for (const path of change.orderChangedPaths ?? []) this.#move(path);
     for (const path of change.membershipChangedPaths ?? []) this.#cache.delete(path);
     for (const path of change.removedFields ?? []) this.#cache.delete(path);

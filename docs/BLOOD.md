@@ -62,7 +62,7 @@ try {
 }
 ```
 
-The standard entry compiles the embedded bytes synchronously on first use. Each loaded entry reuses its module across engines. Create a separate engine per form or request. Keep the standalone `@welltaut/core/welltaut.wasm` asset for hosts that supply their own loader. The module has no host imports and needs SIMD, bulk memory and 64-bit integer support. The [Worker example](../conformance/worker.capnp) uses the same bytes.
+The standard entry keeps the base64 string at module scope. It decodes and compiles the bytes synchronously on first use. Each loaded entry reuses its module across engines. Create a separate engine per form or request. Keep the standalone `@welltaut/core/welltaut.wasm` asset for hosts that supply their own loader. The module has no host imports and needs SIMD, bulk memory and 64-bit integer support. The [Worker example](../conformance/worker.capnp) uses the same bytes.
 
 ### Exchange state
 
@@ -79,11 +79,15 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 ## Performance
 
-The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians in 58 of 61 Core measurements and 10 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.232 ms with Blood and 4.309 ms with TypeScript. Appending 16,000 rows with a shared sum took 116.858 ms and 142.559 ms respectively.
+The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians in 61 of 61 Core measurements and 10 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.175 ms with Blood and 3.437 ms with TypeScript. Appending 16,000 rows with a shared sum took 92.092 ms and 116.067 ms respectively.
 
-TypeScript started faster and led on the 1,000-field compile, both checkpoint recording workloads and the 4,096-string uniqueness check. Blood was faster for both undo workloads and all four visibility workloads. Compiling 256 JSON Schema source nodes tied at the reported precision.
+Blood led at both checkpoint depths for recording and undo, and on all nine JSON Schema compilation workloads. The three uniqueness checks use the same JavaScript code. At the reported precision Blood led on one, TypeScript led on one and the third tied.
+
+A fresh process imported the package and completed its first invoice in 17.794 ms with Blood and 11.350 ms with TypeScript. Reusing the loaded entry brought the average time per subsequent invoice to 0.070 ms with Blood and 0.080 ms with TypeScript. The median increase in resident memory through the first invoice was 15.453 MiB with Blood and 5.969 MiB with TypeScript.
 
 - A single edit can update a terminal visibility predicate before publication. The transaction planner handles resets, diagnostics and dependent fields. Short arithmetic expressions can run directly, with the evaluator handling short-circuit logic and failures.
+- `lintSchema` still checks declarations, template limits and decimal defaults on schemas without rules. It skips precision propagation and cycle detection only when there are no rules anywhere in the schema, including nested templates.
+- When one input drives one terminal formula, Blood can locate both fields during compilation. Subsequent edits read the current values at those positions. The binding publishes compact changes without scanning for changes to the schema or row membership. History still sees the committed values before subscribers run.
 - When restoring history without rows, Blood can reuse the decoded declarations. It validates the snapshot and recalculates computed fields before publishing the result.
 - A direct `SUM` over a numeric wildcard column can read and add values in one pass. It still scans the column. When successive rows have a regular layout, Blood checks the expected cell by name and can skip a map lookup. The general evaluator handles mixed decimal scales, large coefficients and exceptional terms.
 - For independent outputs or a linear chain, Blood can reuse the order in which it discovered affected fields. Other graphs use the general dependency planner.

@@ -132,7 +132,7 @@ For TypeScript, use `execute(commands)` when you already have the complete list.
 
 ## Observe the result
 
-Subscribe once, keep the returned subscription and release it with the document. A listener sees a published change. A listener failure cannot undo that publication. Use [derived commands](./extensions.md#derive-a-second-edit) for writes that must succeed together.
+Subscribe once, keep the returned subscription and release it with the document. A listener sees a published change. A listener failure cannot undo that publication. The Blood binding keeps the same notification order for compact edits. A listener added during a notification starts with the next delivery. Use [derived commands](./extensions.md#derive-a-second-edit) for writes that must succeed together.
 
 ## Handle a lost reply
 

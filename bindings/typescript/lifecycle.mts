@@ -109,6 +109,7 @@ export interface LifecycleQueries {
 
 export class Lifecycle {
   readonly #observers = new Set<LifecycleObserver>();
+  #snapshot?: LifecycleObserver[];
   readonly adapters?: Publisher;
   readonly #deliver: (fn: () => void) => void;
 
@@ -119,7 +120,11 @@ export class Lifecycle {
 
   attachLifecycleObserver = (observer: LifecycleObserver) => {
     this.#observers.add(observer);
-    return () => this.#observers.delete(observer);
+    this.#snapshot = undefined;
+    return () => {
+      this.#snapshot = undefined;
+      return this.#observers.delete(observer);
+    };
   };
 
   get recordMoves() {
@@ -146,7 +151,9 @@ export class Lifecycle {
     this.#committed = fields;
     this.#decimalPaths = undefined;
     try {
-      const currentObservers = [...this.#observers];
+      // A subscription change invalidates future deliveries. The current
+      // pass keeps its original list even across a nested notification.
+      const currentObservers = (this.#snapshot ??= [...this.#observers]);
       for (const observer of currentObservers) this.#deliver(() => run(observer));
     } finally {
       this.#committed = previous;
@@ -169,6 +176,7 @@ export class Lifecycle {
   destroy() {
     this.notify((o) => o.onDestroy?.());
     this.#observers.clear();
+    this.#snapshot = undefined;
     this.adapters?.destroy();
   }
 }

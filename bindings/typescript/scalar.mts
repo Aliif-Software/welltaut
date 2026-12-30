@@ -6,18 +6,33 @@ type EngineExports = typeof import('./wasm-exports.mjs') & WebAssembly.Exports;
 // envelope is eligible. Nested callbacks restore the enclosing scope and
 // a retained command goes through JSON if resubmitted by the caller.
 let captured: Command | undefined;
+let publication: ScalarPublication | undefined;
+
+// The receiving engine checks the exact reply object before using its
+// compact shape. A wrapper that replaces a reply always gets full handling.
+export interface ScalarPublication {
+  scalar?: SessionResult;
+  effective?: boolean;
+}
 export type CapturedWrite =
   | { batch: Mutation[] }
   | { preview: Mutation[] }
   | { stage: { apply: Mutation } | { begin: boolean } | { finish: null } };
 
-export function executeWrite<C extends CapturedWrite>(session: Session, command: C): SessionResult<C> {
+export function executeWrite<C extends CapturedWrite>(
+  session: Session,
+  command: C,
+  publish?: ScalarPublication,
+): SessionResult<C> {
   const previous = captured;
+  const outer = publication;
   captured = command;
+  publication = publish;
   try {
     return session.execute(command);
   } finally {
     captured = previous;
+    publication = outer;
   }
 }
 
@@ -109,7 +124,14 @@ export function scalarTransport(wasm: EngineExports) {
       bytes[position++] = byte;
     }
     const length = submit(handle, pointer, position, value, mode, pointer + prefix, capacity);
-    return readReply(length, op === 2 ? 'apply' : 'edit', path, take);
+    const reply = readReply(length, op === 2 ? 'apply' : 'edit', path, take);
+    // Only a positive compact commit has this shape. A pending JSON
+    // response can contain diagnostics, decimal tags and structural changes.
+    if (publication && op === 0 && length > 0) {
+      publication.scalar = reply;
+      publication.effective = length > 8;
+    }
+    return reply;
   };
 
   function readReply(

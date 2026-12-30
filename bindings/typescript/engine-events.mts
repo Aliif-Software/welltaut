@@ -18,6 +18,11 @@ export interface Publication {
   frame?: Frame;
 }
 
+// Match the reference transaction's shared immutable empty paths and
+// visibility map. Each commit still owns its values and diagnostics.
+const emptyPaths = immutable<string[]>([]);
+const noVisibility = immutable<Record<string, boolean>>({});
+
 function changed(cs: ChangeSet) {
   return (
     Object.keys(cs.changes).length ||
@@ -151,14 +156,26 @@ export class EngineEvents {
       : (this.#id?.() ?? `txn-${this.clock()}-${Math.random().toString(36).slice(2, 9)}`);
     return { transactionId, timestamp: this.clock() };
   }
+  // Compact records contain only primitives and optional visibility flags.
+  // The decoder has already established whether the reply has any records.
+  scalarChange(identity: TransactionIdentity, result: Updates): ChangeSet {
+    return Object.freeze({
+      transactionId: identity.transactionId,
+      timestamp: identity.timestamp,
+      changes: Object.freeze(result.values),
+      errors: Object.freeze({}),
+      deletedPaths: emptyPaths,
+      visibilityChanges: result.visibilityChanges ? Object.freeze(result.visibilityChanges) : noVisibility,
+    });
+  }
   change(identity: TransactionIdentity, result: Updates): ChangeSet {
     const change: ChangeSet = {
       transactionId: identity.transactionId,
       timestamp: identity.timestamp,
       changes: result.values,
       errors: result.diagnostics ?? {},
-      deletedPaths: result.deletedPaths ?? [],
-      visibilityChanges: result.visibilityChanges ?? {},
+      deletedPaths: result.deletedPaths ?? emptyPaths,
+      visibilityChanges: result.visibilityChanges ?? noVisibility,
     };
     if (result.visibilityErrorChanges) change.visibilityErrorChanges = result.visibilityErrorChanges;
     if (result.orderChangedPaths) change.orderChangedPaths = result.orderChangedPaths;
@@ -175,12 +192,45 @@ export class EngineEvents {
     Object.freeze(change.changes);
     if (result.diagnostics) immutable(change.errors);
     else Object.freeze(change.errors);
-    Object.freeze(change.deletedPaths);
-    Object.freeze(change.visibilityChanges);
+    if (result.deletedPaths) Object.freeze(change.deletedPaths);
+    if (result.visibilityChanges) Object.freeze(change.visibilityChanges);
     if (change.visibilityErrorChanges) immutable(change.visibilityErrorChanges);
     if (change.orderChangedPaths) Object.freeze(change.orderChangedPaths);
     if (change.presenceChangedPaths) Object.freeze(change.presenceChangedPaths);
     return Object.freeze(change);
+  }
+  // Preserve adapter preparation, history, update listeners and reentrant
+  // dispatch order. A compact commit never removes fields or changes schema.
+  publishScalar(change: ChangeSet, result: Updates, actions: readonly Action[], effective: boolean) {
+    this.emit(() => {
+      this.lifecycle.prepare(
+        effective ? change : undefined,
+        false,
+        false,
+        () => {
+          if (effective)
+            this.lifecycle.notify(
+              (o) => o.onBeforeEmit?.(change, undefined, undefined, true, { moveDelta: undefined }),
+              result,
+            );
+          if (this.#updates.size)
+            this.#update({ fields: result, imported: false, schemaChanged: false, effective, actions });
+        },
+        emptyPaths,
+      );
+      if (effective) this.#committed(change);
+    });
+  }
+  #update(event: Commit) {
+    const updateListeners = [...this.#updates];
+    for (const listener of updateListeners) this.deliver(() => listener(event));
+  }
+  #committed(change: ChangeSet) {
+    this.plugins.committed(change);
+    if (!this.#observers.size) return;
+    const currentObservers = [...this.#observers];
+    for (const observer of currentObservers)
+      if (this.#owner.isCompiled()) this.deliver(() => observer(change), 'ChangeSet listener error:');
   }
   publish({ change, result, frame, actions, imported, schemaChanged, silent }: Publication) {
     const effective = !!changed(change);
@@ -217,22 +267,14 @@ export class EngineEvents {
             this.#updates.size &&
             (effective || schemaChanged || imported || actions.length || result.writtenPaths?.length)
           ) {
-            const event = { fields: result, imported, schemaChanged, effective: !!effective && !silent, actions };
-            const updateListeners = [...this.#updates];
-            for (const listener of updateListeners) this.deliver(() => listener(event));
+            this.#update({ fields: result, imported, schemaChanged, effective: !!effective && !silent, actions });
           }
           if (frame) for (const effect of frame.effects) this.deliver(effect.commit);
         },
         imported ? 'all' : declarations,
       );
       if (this.trace && (frame || imported)) this.#emitTrace(change, result, frame ?? new Frame(change));
-      if (effective && !silent) {
-        this.plugins.committed(change);
-        if (!this.#observers.size) return;
-        const currentObservers = [...this.#observers];
-        for (const observer of currentObservers)
-          if (this.#owner.isCompiled()) this.deliver(() => observer(change), 'ChangeSet listener error:');
-      }
+      if (effective && !silent) this.#committed(change);
     });
   }
   emit(run: () => void, commit = true) {
