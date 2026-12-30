@@ -407,5 +407,42 @@ int main(void) {
     json_object_put(initial);
     async_checks(engine);
     assert(wt_engine_destroy(engine) && state.destroys == 2);
+
+    wt_engine *compact = wt_engine_create();
+    assert(compact);
+    json_object *dec_schema = json_tokener_parse(
+        "{\"price\":{\"value\":\"12.49\",\"precision\":\"DECIMAL\"},\"qty\":{\"value\":3},"
+        "\"flag\":{\"value\":true},\"note\":{\"value\":1,\"visibility\":{\"rule\":\"flag == true\",\"onHide\":\"preserve\"}},"
+        "\"total\":{\"rule\":\"price * qty\"}}");
+    reply = wt_engine_compile(compact, dec_schema, NULL);
+    assert(reply);
+    json_object_put(reply);
+    json_object_put(dec_schema);
+    json_object *two = wt_json_new_number(2);
+    reply = wt_engine_set(compact, "qty", two);
+    assert(reply && strcmp(json_object_get_string(get(get(reply, "values"), "total")), "24.98") == 0);
+    assert(json_object_get_boolean(get(reply, "canUndo")) && !json_object_get_boolean(get(reply, "canRedo")));
+    assert(json_object_array_length(get(reply, "decimals")) == 1);
+    json_object_put(reply);
+    json_object_put(two);
+    json_object *off = json_object_new_boolean(0);
+    reply = wt_engine_set(compact, "flag", off);
+    assert(reply && !json_object_get_boolean(get(get(reply, "visibilityChanges"), "note")));
+    json_object_put(reply);
+    json_object_put(off);
+    reply = wt_engine_undo(compact);
+    assert(reply);
+    json_object_put(reply);
+    json_object *again = wt_json_new_number(2);
+    reply = wt_engine_set(compact, "qty", again);
+    assert(reply && json_object_object_length(get(reply, "values")) == 0);
+    assert(json_object_get_boolean(get(reply, "canUndo")) && json_object_get_boolean(get(reply, "canRedo")));
+    json_object_put(reply);
+    json_object_put(again);
+    json_object *one = wt_json_new_number(1);
+    assert(!wt_engine_set(compact, "total", one));
+    error_is(compact, "WT_READONLY_COMPUTED_FIELD");
+    json_object_put(one);
+    assert(wt_engine_destroy(compact));
     return 0;
 }

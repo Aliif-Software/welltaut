@@ -160,6 +160,17 @@ json_object *wt_engine_set(wt_engine *engine, const char *path, json_object *val
         if (wt_enter(engine)) wt_reject(engine, "WT_INVALID_PATH");
         return NULL;
     }
+    if (engine && !engine->hooks && !engine->staged && !engine->calling) {
+        if (!wt_enter(engine)) return NULL;
+        bool declined = false;
+        json_object *reply = wt_send_scalar(engine, path, value, &declined);
+        if (!declined) {
+            if (reply) wt_publish(engine, reply);
+            wt_leave(engine, reply != NULL);
+            return reply;
+        }
+        wt_leave(engine, true);
+    }
     json_object *item = wt_command_set(path, value);
     json_object *reply = wt_engine_dispatch(engine, item);
     json_object_put(item);

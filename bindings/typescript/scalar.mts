@@ -41,7 +41,7 @@ const batchCapacity = 131072;
 const prefix = 256;
 const emptyRecord: Readonly<Record<string, never>> = Object.freeze({});
 export function scalarTransport(wasm: EngineExports) {
-  const submit = wasm.wt_session_edit_v1;
+  const submit = wasm.wt_session_edit_v2 ?? wasm.wt_session_edit_v1;
   if (typeof submit !== 'function') return;
   // One reusable scratch allocation per instance. No user code runs between
   // copying the name and consuming the reply. Memory growth detaches views.
@@ -78,7 +78,7 @@ export function scalarTransport(wasm: EngineExports) {
       if ('begin' in command.stage && command.stage.begin !== false) return;
       if (!pointer || !bytes.byteLength) refresh();
       const n = wasm.wt_session_stage_v1(handle, begin ? 0 : 1, pointer + prefix, capacity);
-      return readReply(n, begin ? 'begin' : 'finish', '', take);
+      return readReply(n, begin ? 'begin' : 'finish', '', take, undefined);
     }
     const edit =
       'batch' in command
@@ -129,14 +129,9 @@ export function scalarTransport(wasm: EngineExports) {
       bytes[position++] = byte;
     }
     const length = submit(handle, pointer, position, value, mode, pointer + prefix, capacity);
-    const reply = readReply(length, op === 2 ? 'apply' : 'edit', path, take);
     // Only a positive compact commit has this shape. A pending JSON
     // response can contain diagnostics, decimal tags and structural changes.
-    if (publication && op === 0 && length > 0) {
-      publication.scalar = reply;
-      publication.effective = length > 8;
-    }
-    return reply;
+    return readReply(length, op === 2 ? 'apply' : 'edit', path, take, op === 0 ? publication : undefined);
   };
 
   function ensureScratch(size: number): number | undefined {
@@ -184,6 +179,7 @@ export function scalarTransport(wasm: EngineExports) {
     op: 'edit' | 'apply' | 'begin' | 'finish',
     path: string,
     take: (size: number) => SessionResult,
+    target: ScalarPublication | undefined,
   ): SessionResult | undefined {
     if (length === 0) return;
     if (length < -3) return take(-length);
@@ -205,8 +201,18 @@ export function scalarTransport(wasm: EngineExports) {
       canUndo: false,
       canRedo: false,
     };
+    let hasChanges = false;
     for (let i = 8; i < length;) {
       const tag = view.getUint8(i++);
+      if (tag === 6) {
+        result.canUndo = true;
+        continue;
+      }
+      if (tag === 7) {
+        result.canRedo = true;
+        continue;
+      }
+      hasChanges = true;
       const size = view.getUint8(i++);
       let name = size ? '' : path;
       for (let j = 0; j < size; j++) name += String.fromCharCode(view.getUint8(i++));
@@ -214,7 +220,18 @@ export function scalarTransport(wasm: EngineExports) {
         values[name] = view.getFloat64(i, true);
         i += 8;
       } else if (tag <= 2) values[name] = tag === 2;
-      else (result.visibilityChanges ??= {})[name] = tag === 4;
+      else if (tag === 5) {
+        const len = view.getUint16(i, true);
+        i += 2;
+        let text = '';
+        for (let j = 0; j < len; j++) text += String.fromCharCode(view.getUint8(i++));
+        values[name] = text;
+        result.decimals.push(name);
+      } else (result.visibilityChanges ??= {})[name] = tag === 4;
+    }
+    if (target) {
+      target.scalar = result;
+      target.effective = hasChanges;
     }
     return result;
   }

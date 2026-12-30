@@ -71,6 +71,7 @@ json_object *wt_validation_context(wt_engine *engine, json_object *selection);
 
 /* Both helpers consume the request. Returns an owned success reply or NULL. */
 json_object *wt_send(wt_engine *engine, json_object *command);
+json_object *wt_send_scalar(wt_engine *engine, const char *path, json_object *value, bool *declined);
 json_object *wt_request(wt_engine *engine, json_object *command);
 json_object *wt_stage(wt_engine *engine, const char *kind, json_object *payload);
 

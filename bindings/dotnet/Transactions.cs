@@ -71,8 +71,11 @@ public sealed partial class WtEngine
 
     private ChangeSet Apply(IEnumerable<EngineCommand> commands, bool preview,
         Action<IReadOnlyEngineView, ChangeSet>? read = null) => Operation(() =>
+        ApplyCore(commands.ToArray(), preview, read));
+
+    private ChangeSet ApplyCore(EngineCommand[] batch, bool preview,
+        Action<IReadOnlyEngineView, ChangeSet>? read)
     {
-        var batch = commands.ToArray();
         if (plugins.Count == 0 && read == null)
         {
             var reply = Request(new(preview ? "preview" : "batch", batch));
@@ -86,7 +89,7 @@ public sealed partial class WtEngine
                 Derive(command);
             }
         }, preview, read);
-    });
+    }
 
     /// <summary>Apply commands and plugin derivations as one atomic transaction.</summary>
     public ChangeSet Execute(IEnumerable<EngineCommand> commands) => Apply(commands, false);
@@ -119,8 +122,67 @@ public sealed partial class WtEngine
     /// <summary>Commit a single command and any plugin derivations.</summary>
     public ChangeSet Dispatch(EngineCommand command) => Execute([command]);
 
+    private const long MaxSafeInteger = 9_007_199_254_740_991L;
+
+    private static bool TryScalarValue(object? value, out double number, out int mode)
+    {
+        switch (value)
+        {
+            case bool flag:
+                number = flag ? 1.0 : 0.0;
+                mode = 3;
+                return true;
+            case int i:
+                number = i;
+                mode = 0;
+                return true;
+            case long l when l is >= -MaxSafeInteger and <= MaxSafeInteger:
+                number = l;
+                mode = 0;
+                return true;
+            case double d when double.IsFinite(d):
+                number = d == 0.0 ? 0.0 : d;
+                mode = 0;
+                return true;
+            default:
+                number = 0;
+                mode = 0;
+                return false;
+        }
+    }
+
+    private static bool TryEncodeAsciiPath(string? path, Span<byte> target)
+    {
+        if (path is null || path.Length == 0 || path.Length > target.Length) return false;
+        for (var i = 0; i < path.Length; i++)
+        {
+            var ch = path[i];
+            if (ch >= 128) return false;
+            target[i] = (byte)ch;
+        }
+        return true;
+    }
+
     /// <summary>Assign a field value, including an explicit null.</summary>
-    public ChangeSet SetValue(string path, object? value) => Dispatch(EngineCommand.SetValue(path, value));
+    public ChangeSet SetValue(string path, object? value) => Operation(() =>
+    {
+        if (plugins.Count == 0 && functions.Count == 0 && !staged &&
+            TryScalarValue(value, out var number, out var mode))
+        {
+            Span<byte> pathBytes = stackalloc byte[255];
+            if (TryEncodeAsciiPath(path, pathBytes))
+            {
+                if (executing) throw new WellTautException("REENTRANT_TRANSACTION");
+                executing = true;
+                JsonElement reply;
+                bool handled;
+                try { handled = session.TryEditScalar(pathBytes[..path.Length], number, mode, out reply); }
+                finally { executing = false; }
+                if (handled) return Publish(Protocol.Check(reply));
+            }
+        }
+        return ApplyCore([EngineCommand.SetValue(path, value)], preview: false, read: null);
+    });
 
     /// <summary>Restore the previous committed state when history is enabled.</summary>
     public ChangeSet Undo() => Operation(() => Publish(Request(new("undo"))));

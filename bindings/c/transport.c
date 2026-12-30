@@ -1,4 +1,5 @@
 #include "internal.h"
+#include <math.h>
 
 static void set_error(wt_engine *engine, json_object *error) {
     json_object_put(engine->error);
@@ -124,6 +125,157 @@ json_object *wt_send(wt_engine *engine, json_object *command) {
     if (json_object_get_boolean(wt_get(reply, "ok"))) return reply;
     set_error(engine, reply);
     return NULL;
+}
+
+static uint64_t read_u64_le(const uint8_t *p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; ++i) v |= ((uint64_t)p[i]) << (8 * i);
+    return v;
+}
+
+static json_object *decode_scalar_reply(const char *path, const uint8_t *buf, size_t len) {
+    if (len < 8) return NULL;
+    json_object *reply = json_object_new_object();
+    json_object *values = json_object_new_object();
+    json_object *errors = json_object_new_object();
+    json_object *decimals = json_object_new_array();
+    json_object *visibility = NULL;
+    if (!reply || !values || !errors || !decimals) {
+        json_object_put(reply);
+        json_object_put(values);
+        json_object_put(errors);
+        json_object_put(decimals);
+        return NULL;
+    }
+    json_object_object_add(reply, "ok", json_object_new_boolean(1));
+    json_object_object_add(reply, "revision", json_object_new_uint64(read_u64_le(buf)));
+    json_object_object_add(reply, "values", values);
+    json_object_object_add(reply, "errors", errors);
+    json_object_object_add(reply, "decimals", decimals);
+
+    size_t i = 8;
+    char name_buf[256];
+    bool can_undo = false;
+    bool can_redo = false;
+    while (i < len) {
+        uint8_t tag = buf[i++];
+        if (tag == 6) {
+            can_undo = true;
+            continue;
+        }
+        if (tag == 7) {
+            can_redo = true;
+            continue;
+        }
+        if (i + 1 > len) goto fail;
+        uint8_t nlen = buf[i++];
+        if (i + nlen > len) goto fail;
+        const char *name = path;
+        if (nlen) {
+            memcpy(name_buf, buf + i, nlen);
+            name_buf[nlen] = '\0';
+            name = name_buf;
+            i += nlen;
+        }
+        if (tag == 0) {
+            if (i + 8 > len) goto fail;
+            uint64_t bits = read_u64_le(buf + i);
+            double d;
+            memcpy(&d, &bits, sizeof(d));
+            json_object_object_add(values, name, json_object_new_double(d));
+            i += 8;
+        } else if (tag == 1 || tag == 2) {
+            json_object_object_add(values, name, json_object_new_boolean(tag == 2));
+        } else if (tag == 5) {
+            if (i + 2 > len) goto fail;
+            uint16_t vlen = (uint16_t)(buf[i] | ((uint16_t)buf[i + 1] << 8));
+            i += 2;
+            if (i + vlen > len) goto fail;
+            json_object_object_add(values, name, json_object_new_string_len((const char *)(buf + i), vlen));
+            json_object_array_add(decimals, json_object_new_string(name));
+            i += vlen;
+        } else if (tag == 3 || tag == 4) {
+            if (!visibility) {
+                visibility = json_object_new_object();
+                if (!visibility) goto fail;
+                json_object_object_add(reply, "visibilityChanges", visibility);
+            }
+            json_object_object_add(visibility, name, json_object_new_boolean(tag == 4));
+        } else {
+            goto fail;
+        }
+    }
+    json_object_object_add(reply, "canUndo", json_object_new_boolean(can_undo));
+    json_object_object_add(reply, "canRedo", json_object_new_boolean(can_redo));
+    return reply;
+fail:
+    json_object_put(reply);
+    return NULL;
+}
+
+json_object *wt_send_scalar(wt_engine *engine, const char *path, json_object *value, bool *declined) {
+    *declined = true;
+    if (!engine || !path || !value || engine->calling || json_object_object_length(engine->functions)) return NULL;
+    size_t plen = strlen(path);
+    if (!plen || plen >= 256) return NULL;
+    for (size_t i = 0; i < plen; ++i) {
+        if ((unsigned char)path[i] >= 128) return NULL;
+    }
+    double num;
+    int32_t mode;
+    enum json_type kind = json_object_get_type(value);
+    if (kind == json_type_boolean) {
+        num = json_object_get_boolean(value) ? 1.0 : 0.0;
+        mode = 3;
+    } else if (kind == json_type_int) {
+        int64_t iv = json_object_get_int64(value);
+        if (iv < -9007199254740991LL || iv > 9007199254740991LL) return NULL;
+        num = (double)iv;
+        mode = 0;
+    } else if (kind == json_type_double) {
+        num = json_object_get_double(value);
+        if (!isfinite(num)) return NULL;
+        if (num == 0.0) num = 0.0;
+        mode = 0;
+    } else {
+        return NULL;
+    }
+    uint8_t out[4096];
+    int32_t n = wt_session_edit_v2(engine->handle, (const uint8_t *)path, plen, num, mode, out, sizeof(out));
+    if (blood_last_trap_code()) {
+        *declined = false;
+        wt_session_dispose_v1(engine->handle);
+        engine->handle = 0;
+        wt_fail(engine, "WT_TRANSPORT_ERROR");
+        return NULL;
+    }
+    if (n == 0) return NULL;
+    *declined = false;
+    if (n < -3) {
+        json_object *reply = receive(engine->handle, -n);
+        if (!reply) {
+            wt_session_dispose_v1(engine->handle);
+            engine->handle = 0;
+            wt_fail(engine, "WT_TRANSPORT_ERROR");
+            return NULL;
+        }
+        if (json_object_get_boolean(wt_get(reply, "ok"))) return reply;
+        set_error(engine, reply);
+        return NULL;
+    }
+    if (n < 8 || (size_t)n > sizeof(out)) {
+        wt_session_dispose_v1(engine->handle);
+        engine->handle = 0;
+        wt_fail(engine, "WT_TRANSPORT_ERROR");
+        return NULL;
+    }
+    json_object *reply = decode_scalar_reply(path, out, (size_t)n);
+    if (!reply) {
+        wt_session_dispose_v1(engine->handle);
+        engine->handle = 0;
+        wt_fail(engine, "WT_TRANSPORT_ERROR");
+    }
+    return reply;
 }
 
 bool wt_engine_register_function(wt_engine *engine, const char *name, int minimum, int maximum,

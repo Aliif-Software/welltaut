@@ -490,6 +490,36 @@ class Extensions(unittest.IsolatedAsyncioTestCase):
         release.set()
         self.assertFalse((await closing).accepted)
 
+    def test_compact_scalar_edits_preserve_contracts(self):
+        with WtEngine(self.runtime) as engine:
+            engine.compile(
+                {
+                    "price": {"value": "12.49", "precision": "DECIMAL"},
+                    "qty": {"value": 3},
+                    "flag": {"value": True},
+                    "note": {"value": 1, "visibility": {"rule": "flag == true", "onHide": "preserve"}},
+                    "total": {"rule": "price * qty"},
+                }
+            )
+            dec = engine.set_value("qty", 2)
+            self.assertEqual(dec.changes["total"], "24.98")
+            self.assertEqual(dec.decimals, ("total",))
+            noop = engine.set_value("qty", 2)
+            self.assertEqual(noop.changes, {})
+            self.assertEqual(noop.revision, dec.revision)
+            hidden = engine.set_value("flag", False)
+            self.assertEqual(hidden.visibility_changes, {"note": False})
+            with self.assertRaisesRegex(WellTautError, "WT_READONLY_COMPUTED_FIELD"):
+                engine.set_value("total", 1)
+            engine.undo()
+            self.assertTrue(engine.view.is_field_visible("note"))
+            engine.undo()
+            self.assertEqual(engine.view.get_value("total"), "37.47")
+            # Values outside IEEE 754 safe integer range fall back cleanly to JSON.
+            engine.compile({"n": {"value": 0}})
+            big = engine.set_value("n", 2**53)
+            self.assertEqual(big.changes["n"], 2**53)
+
 
 if __name__ == "__main__":
     unittest.main()

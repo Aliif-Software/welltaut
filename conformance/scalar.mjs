@@ -275,6 +275,50 @@ export function checkEditHandles(module) {
     assert.ok(pending > 3);
     assert.equal(stage(0), -3);
     assert.deepEqual(take(pending).values, { x: 23, y: 46 });
+
+    // Exercise wt_session_edit_v2 with exact decimals (tag 5) and retained history (tags 6 and 7).
+    const editV2 = (number, mode, size = 512) => wasm.wt_session_edit_v2(handle, ptr, 3, number, mode, output, size);
+    const compileV2 = (schema, options) =>
+      take(
+        wasm.wt_session_submit_v1(handle, ptr, write(Buffer.from(JSON.stringify({ compile: { schema, options } })))),
+      );
+    const dec = compileV2(
+      { price: { value: '12.49', precision: 'DECIMAL' }, qty: { value: 3 }, total: { rule: 'price * qty' } },
+      { retainHistory: false },
+    );
+    assert.equal(dec.ok, true);
+    write(Buffer.from('qty'));
+    const decLen = editV2(2, 0);
+    assert.ok(decLen > 8);
+    const decView = new DataView(wasm.memory.buffer, output, decLen);
+    assert.equal(decView.getUint8(8), 0);
+    assert.equal(decView.getUint8(9), 0);
+    assert.equal(decView.getFloat64(10, true), 2);
+    assert.equal(decView.getUint8(18), 5);
+    assert.equal(decView.getUint8(19), 5);
+    assert.equal(Buffer.from(wasm.memory.buffer, output + 20, 5).toString(), 'total');
+    const textLen = decView.getUint16(25, true);
+    assert.equal(Buffer.from(wasm.memory.buffer, output + 27, textLen).toString(), '24.98');
+    assert.equal(27 + textLen, decLen);
+
+    const hist = compileV2(
+      { price: { value: '12.49', precision: 'DECIMAL' }, qty: { value: 3 }, total: { rule: 'price * qty' } },
+      { retainHistory: true },
+    );
+    assert.equal(hist.ok, true);
+    write(Buffer.from('qty'));
+    const hLen = editV2(2, 0);
+    assert.ok(hLen > 8);
+    assert.equal(new DataView(wasm.memory.buffer, output, hLen).getUint8(hLen - 1), 6);
+    const undo = take(wasm.wt_session_submit_v1(handle, ptr, write(Buffer.from('{"undo":null}'))));
+    assert.equal(undo.values.total, '37.47');
+    write(Buffer.from('qty'));
+    const noopLen = editV2(3, 0);
+    assert.equal(noopLen, 9);
+    assert.equal(new DataView(wasm.memory.buffer, output, noopLen).getUint8(8), 7);
+    const previewLen = editV2(2, 1);
+    assert.ok(previewLen > 8);
+    assert.equal(new DataView(wasm.memory.buffer, output, previewLen).getUint8(previewLen - 1), 7);
   } finally {
     assert.equal(wasm.wt_session_dispose_v1(handle), 1);
     write(Buffer.from('x'));

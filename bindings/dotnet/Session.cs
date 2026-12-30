@@ -37,6 +37,21 @@ public sealed partial class Session : IDisposable
         }
     }
 
+    internal bool TryEditScalar(ReadOnlySpan<byte> path, double value, int mode, out JsonElement reply)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(IsClosed, this);
+            try { return owner.TryEditScalar(handle, path, value, mode, out reply); }
+            catch (Exception error)
+            {
+                try { Dispose(); }
+                catch (Exception cleanup) { error.Data["WellTaut.Dispose"] = cleanup; }
+                throw;
+            }
+        }
+    }
+
     /// <summary>Release this handle. Repeated calls are safe.</summary>
     public void Dispose()
     {

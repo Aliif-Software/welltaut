@@ -72,6 +72,14 @@ A positive return value is the number of bytes already written. The first eight 
 
 A return value below `-3` gives the **negative length of a pending JSON reply**. Retrieve it with `wt_session_take_v1`. This includes rejected edits, replies with diagnostics or decimal tags, and replies that did not fit the compact buffer. The compact writer uses at most 4,096 bytes and honors the configured JSON reply limit. A short compact buffer can therefore leave a successful commit awaiting take. Never submit the edit twice.
 
+`wt_session_edit_v2(handle, input, inputLength, number, mode, output, capacity)` uses the same signature and modes as `wt_session_edit_v1`, with two additions for hosts that keep history in Blood or evaluate exact decimal formulas:
+
+- It accepts sessions compiled with `retainHistory: true` for single commit and preview operations (modes 0, 1, 3, and 4) when no stage is open.
+- Tag 5 encodes an exact decimal value. After the tag, one-byte name length, and optional ASCII name, it writes a two-byte little-endian unsigned length followed by the canonical ASCII decimal bytes. Decoders add the field name to `decimals`.
+- Tag 6 is a single byte meaning `canUndo` is `true`. Tag 7 is a single byte meaning `canRedo` is `true`. Neither tag has a name length byte.
+
+The TypeScript, C, .NET, and Python bindings prefer `wt_session_edit_v2` when exported and fall back to JSON or `wt_session_edit_v1` otherwise.
+
 ### Numeric batches
 
 `wt_session_numbers_v1(handle, input, inputLength)` takes a nonempty sequence of records up to 1 MiB in total. Each contains a one-byte path length from 1 to 255, that many ASCII bytes and a finite little-endian IEEE 754 double. The engine decodes the complete sequence before running the usual atomic batch. A **positive** result is the length of a pending JSON reply. Retrieve it with take, including for rejected batches.

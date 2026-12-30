@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Buffers.Binary;
+using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -29,6 +31,7 @@ public sealed unsafe class WtRuntime : IDisposable
     private readonly delegate* unmanaged[Cdecl]<ulong> create;
     private readonly delegate* unmanaged[Cdecl]<ulong, byte*, nuint, int> submit;
     private readonly delegate* unmanaged[Cdecl]<ulong, byte*, nuint, int> take;
+    private readonly delegate* unmanaged[Cdecl]<ulong, byte*, nuint, double, int, byte*, nuint, int> editV2;
     private readonly delegate* unmanaged[Cdecl]<ulong, int> release;
     private readonly ConcurrentDictionary<ulong, byte> sessions = new();
     private readonly object lifetime = new();
@@ -54,6 +57,8 @@ public sealed unsafe class WtRuntime : IDisposable
                 NativeLibrary.GetExport(handle, "wt_session_submit_v1");
             take = (delegate* unmanaged[Cdecl]<ulong, byte*, nuint, int>)
                 NativeLibrary.GetExport(handle, "wt_session_take_v1");
+            if (NativeLibrary.TryGetExport(handle, "wt_session_edit_v2", out var editPtr))
+                editV2 = (delegate* unmanaged[Cdecl]<ulong, byte*, nuint, double, int, byte*, nuint, int>)editPtr;
             release = (delegate* unmanaged[Cdecl]<ulong, int>)NativeLibrary.GetExport(handle, "wt_session_dispose_v1");
             lastTrap = (delegate* unmanaged[Cdecl]<int>)NativeLibrary.GetExport(handle, "blood_last_trap_code");
         }
@@ -147,7 +152,42 @@ public sealed unsafe class WtRuntime : IDisposable
             size = submit(handle, source, (nuint)request.Length);
         if (lastTrap() != 0 || size is <= 0 or > 134_217_728)
             throw new InvalidDataException("Invalid session response length.");
+        return TakeLocked(handle, size);
+    }
 
+    internal bool TryEditScalar(ulong handle, ReadOnlySpan<byte> path, double value, int mode, out JsonElement reply)
+    {
+        if (editV2 == null)
+        {
+            reply = default;
+            return false;
+        }
+        using var call = new NativeCall(this);
+        Span<byte> output = stackalloc byte[4096];
+        int size;
+        fixed (byte* pathPtr = path)
+        fixed (byte* outPtr = output)
+            size = editV2(handle, pathPtr, (nuint)path.Length, value, mode, outPtr, (nuint)output.Length);
+        if (lastTrap() != 0) throw new InvalidOperationException("Native edit trapped.");
+        if (size == 0)
+        {
+            reply = default;
+            return false;
+        }
+        if (size < -3)
+        {
+            if (size < -134_217_728) throw new InvalidDataException("Invalid session response length.");
+            reply = TakeLocked(handle, -size);
+            return true;
+        }
+        if (size < 8 || size > output.Length)
+            throw new InvalidDataException("Invalid compact edit response length.");
+        reply = DecodeScalarReply(path, output[..size]);
+        return true;
+    }
+
+    private JsonElement TakeLocked(ulong handle, int size)
+    {
         var output = ArrayPool<byte>.Shared.Rent(size);
         try
         {
@@ -158,6 +198,179 @@ public sealed unsafe class WtRuntime : IDisposable
             return Protocol.Read(output.AsSpan(0, size));
         }
         finally { ArrayPool<byte>.Shared.Return(output, clearArray: true); }
+    }
+
+    private ref struct JsonSink(Span<byte> initial)
+    {
+        private Span<byte> buffer = initial;
+        private int position;
+
+        public readonly ReadOnlySpan<byte> Written => buffer[..position];
+
+        private void Ensure(int needed)
+        {
+            if (position + needed <= buffer.Length) return;
+            var next = new byte[Math.Max(buffer.Length * 2, position + needed)];
+            buffer[..position].CopyTo(next);
+            buffer = next;
+        }
+
+        public void Append(ReadOnlySpan<byte> bytes)
+        {
+            Ensure(bytes.Length);
+            bytes.CopyTo(buffer[position..]);
+            position += bytes.Length;
+        }
+
+        public void AppendQuoted(ReadOnlySpan<byte> bytes)
+        {
+            Ensure(bytes.Length + 2);
+            buffer[position++] = (byte)'"';
+            for (var j = 0; j < bytes.Length; j++)
+            {
+                var ch = bytes[j];
+                if (ch is < 32 or >= 128 or (byte)'"' or (byte)'\\')
+                    throw new InvalidDataException("Invalid ASCII byte in scalar reply.");
+                buffer[position++] = ch;
+            }
+            buffer[position++] = (byte)'"';
+        }
+
+        public void AppendUInt64(ulong value)
+        {
+            Ensure(20);
+            if (!Utf8Formatter.TryFormat(value, buffer[position..], out var written))
+                throw new InvalidDataException("Cannot format revision.");
+            position += written;
+        }
+
+        public void AppendDouble(double value)
+        {
+            Ensure(32);
+            if (value is >= -9_007_199_254_740_991.0 and <= 9_007_199_254_740_991.0)
+            {
+                var integer = (long)value;
+                if (integer == value)
+                {
+                    if (integer == 0)
+                    {
+                        buffer[position++] = (byte)'0';
+                        return;
+                    }
+                    if (Utf8Formatter.TryFormat(integer, buffer[position..], out var intWritten))
+                    {
+                        position += intWritten;
+                        return;
+                    }
+                }
+            }
+            if (!Utf8Formatter.TryFormat(value, buffer[position..], out var written, new StandardFormat('G')))
+                throw new InvalidDataException("Cannot format scalar number.");
+            position += written;
+        }
+    }
+
+    private static JsonElement DecodeScalarReply(ReadOnlySpan<byte> path, ReadOnlySpan<byte> data)
+    {
+        var revision = BinaryPrimitives.ReadUInt64LittleEndian(data);
+        Span<byte> initial = stackalloc byte[1024];
+        var json = new JsonSink(initial);
+
+        json.Append("{\"ok\":true,\"revision\":"u8);
+        json.AppendUInt64(revision);
+        json.Append(",\"values\":{"u8);
+
+        List<(int Offset, int Length)>? decimals = null;
+        List<(int Offset, int Length, bool Visible)>? visibility = null;
+        var canUndo = false;
+        var canRedo = false;
+        var first = true;
+        var i = 8;
+        while (i < data.Length)
+        {
+            var tag = data[i++];
+            if (tag == 6)
+            {
+                canUndo = true;
+                continue;
+            }
+            if (tag == 7)
+            {
+                canRedo = true;
+                continue;
+            }
+            if (i + 1 > data.Length) throw new InvalidDataException("Truncated scalar reply.");
+            var nameLength = data[i++];
+            if (i + nameLength > data.Length) throw new InvalidDataException("Truncated scalar name.");
+            var nameOffset = nameLength == 0 ? -1 : i;
+            var actualLength = nameLength == 0 ? path.Length : nameLength;
+            var name = nameLength == 0 ? path : data.Slice(i, nameLength);
+            i += nameLength;
+            if (tag == 0)
+            {
+                if (i + 8 > data.Length) throw new InvalidDataException("Truncated scalar number.");
+                var number = BinaryPrimitives.ReadDoubleLittleEndian(data.Slice(i, 8));
+                i += 8;
+                if (!first) json.Append(","u8);
+                first = false;
+                json.AppendQuoted(name);
+                json.Append(":"u8);
+                json.AppendDouble(number);
+            }
+            else if (tag is 1 or 2)
+            {
+                if (!first) json.Append(","u8);
+                first = false;
+                json.AppendQuoted(name);
+                json.Append(tag == 2 ? ":true"u8 : ":false"u8);
+            }
+            else if (tag == 5)
+            {
+                if (i + 2 > data.Length) throw new InvalidDataException("Truncated exact length.");
+                var valueLength = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(i, 2));
+                i += 2;
+                if (i + valueLength > data.Length) throw new InvalidDataException("Truncated exact value.");
+                if (!first) json.Append(","u8);
+                first = false;
+                json.AppendQuoted(name);
+                json.Append(":"u8);
+                json.AppendQuoted(data.Slice(i, valueLength));
+                (decimals ??= []).Add((nameOffset, actualLength));
+                i += valueLength;
+            }
+            else if (tag is 3 or 4)
+            {
+                (visibility ??= []).Add((nameOffset, actualLength, tag == 4));
+            }
+            else throw new InvalidDataException($"Unknown scalar reply tag {tag}.");
+        }
+
+        json.Append("},\"errors\":{},\"decimals\":["u8);
+        if (decimals != null)
+        {
+            for (var j = 0; j < decimals.Count; j++)
+            {
+                if (j > 0) json.Append(","u8);
+                var (offset, length) = decimals[j];
+                json.AppendQuoted(offset < 0 ? path : data.Slice(offset, length));
+            }
+        }
+        json.Append("]"u8);
+        if (visibility != null)
+        {
+            json.Append(",\"visibilityChanges\":{"u8);
+            for (var j = 0; j < visibility.Count; j++)
+            {
+                if (j > 0) json.Append(","u8);
+                var (offset, length, visible) = visibility[j];
+                json.AppendQuoted(offset < 0 ? path : data.Slice(offset, length));
+                json.Append(visible ? ":true"u8 : ":false"u8);
+            }
+            json.Append("}"u8);
+        }
+        json.Append(canUndo ? ",\"canUndo\":true"u8 : ",\"canUndo\":false"u8);
+        json.Append(canRedo ? ",\"canRedo\":true}"u8 : ",\"canRedo\":false}"u8);
+        return Protocol.Read(json.Written);
     }
 
     internal void Close(ulong handle)

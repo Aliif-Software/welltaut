@@ -257,6 +257,32 @@ Parallel.For(0, 64, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
     }
 });
 
+using (var compact = new WtEngine(runtime))
+{
+    compact.Compile(new
+    {
+        price = new { value = "12.49", precision = "DECIMAL" },
+        qty = new { value = 3 },
+        flag = new { value = true },
+        note = new { value = 1, visibility = new { rule = "flag == true", onHide = "preserve" } },
+        total = new { rule = "price * qty" },
+    });
+    var dec = compact.SetValue("qty", 2);
+    Check(dec.Changes.GetProperty("total").GetString() == "24.98", "compact decimal value");
+    Check(dec.Decimals.SequenceEqual(["total"]), "compact decimal tag");
+    Check(dec.Raw.GetProperty("canUndo").GetBoolean() && !dec.Raw.GetProperty("canRedo").GetBoolean(), "compact undo flags");
+    var hidden = compact.SetValue("flag", false);
+    Check(!hidden.VisibilityChanges.GetProperty("note").GetBoolean(), "compact visibility change");
+    compact.Undo();
+    var noop = compact.SetValue("qty", 2);
+    Check(noop.Changes.EnumerateObject().Count() == 0, "compact noop value");
+    Check(noop.Raw.GetProperty("canUndo").GetBoolean() && noop.Raw.GetProperty("canRedo").GetBoolean(), "compact redo flag");
+    Reject("WT_READONLY_COMPUTED_FIELD", () => compact.SetValue("total", 1));
+    compact.Compile(new { n = new { value = 0 } });
+    var big = compact.SetValue("n", 9_007_199_254_740_992L);
+    Check(big.Changes.GetProperty("n").GetDouble() == 9_007_199_254_740_992.0, "safe integer fallback");
+}
+
 using (var concurrent = new WtRuntime(args[0]))
 {
     var live = new WtEngine(concurrent);

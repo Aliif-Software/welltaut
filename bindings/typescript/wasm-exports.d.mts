@@ -20,6 +20,15 @@ export function wt_session_edit_v1(
   output: number,
   capacity: number,
 ): number;
+export function wt_session_edit_v2(
+  handle: bigint,
+  path: number,
+  length: number,
+  value: number,
+  mode: number,
+  output: number,
+  capacity: number,
+): number;
 export function wt_session_numbers_v1(handle: bigint, input: number, length: number): number;
 export function wt_session_numbers_v2(
   handle: bigint,

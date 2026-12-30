@@ -6,6 +6,15 @@ namespace welltaut
 // when a diagnostic, precision tag, or other field needs its full encoding.
 @export("wt_session_edit_v1")
 pub fn session_edit_v1(handle: u64, input: [u8], number: f64, mode: i32, mut output: [u8]) -> i32 {
+    session_edit_impl(handle, input, number, mode, false, mut output)
+}
+
+@export("wt_session_edit_v2")
+pub fn session_edit_v2(handle: u64, input: [u8], number: f64, mode: i32, mut output: [u8]) -> i32 {
+    session_edit_impl(handle, input, number, mode, true, mut output)
+}
+
+priv fn session_edit_impl(handle: u64, input: [u8], number: f64, mode: i32, allow_exact: bool, mut output: [u8]) -> i32 {
     if input.is_empty() || input.len() > 255 || output.len() < 8 || !number.is_finite() { return 0 }
     if mode < 0 || mode > 8 || (mode >= 3 && mode <= 5 && number != 0.0 && number != 1.0) { return 0 }
     if mode == 7 && (number < 0.0 || number > 9007199254740991.0 || number.to_u64().to_f64() != number) { return 0 }
@@ -47,7 +56,7 @@ pub fn session_edit_v1(handle: u64, input: [u8], number: f64, mode: i32, mut out
         if box.scratch.len() < capacity { box.scratch = Vec.filled<u8>(capacity, 0) }
         let buffer = std.mem.replace(mut box.scratch, [])
         defer std.mem.swap(mut box.scratch, mut buffer)
-        let n = try { submit_scalar(mut live[0], mut box.pending, path, move value, mode % 3, mut buffer[0..capacity])? } catch {
+        let n = try { submit_scalar(mut live[0], mut box.pending, path, move value, mode % 3, allow_exact, mut buffer[0..capacity])? } catch {
             error => {
                 box.pending = render_failure(error)
                 return -box.pending.len().to_i32()
@@ -59,8 +68,9 @@ pub fn session_edit_v1(handle: u64, input: [u8], number: f64, mode: i32, mut out
     result ?? -2
 }
 
-priv fn submit_scalar(mut live: LiveSession, mut pending: str, path: str, move value: Value, op: i32, mut output: [u8]) -> i32 fails { SessionIssue } {
-    if live.revision == 0 || live.projection.is_some() || live.engine.layout.retain_history { return 0 }
+priv fn submit_scalar(mut live: LiveSession, mut pending: str, path: str, move value: Value, op: i32, allow_exact: bool, mut output: [u8]) -> i32 fails { SessionIssue } {
+    if live.revision == 0 || live.projection.is_some() { return 0 }
+    if live.engine.layout.retain_history && (!allow_exact || op == 2 || !live.stages.is_empty()) { return 0 }
     if op == 2 {
         if live.stages.len() != 1 { return 0 }
         let stage = live.stages[0]
@@ -72,6 +82,48 @@ priv fn submit_scalar(mut live: LiveSession, mut pending: str, path: str, move v
     }
     if !live.stages.is_empty() { return 0 }
     let preview = op == 1
+    if live.engine.layout.retain_history {
+        let input = prepare_write(live.engine, path, move value)?
+        live.engine.begin()
+        try {
+            stage_input(mut live.engine, path, move input)
+            let changes = delta(mut live.engine)?
+            let publish = !preview && changed_values(changes)
+            let n = scalar_reply(live.engine, path, changes.after.keys_view(), changes, true, mut output)
+            let undo = if publish { true } else { !live.past.is_empty() }
+            let redo = if publish { false } else { !live.future.is_empty() }
+            let extra = (if undo { 1u64 } else { 0u64 }) + (if redo { 1u64 } else { 0u64 })
+            if n > 0 && n + extra <= output.len() {
+                if undo {
+                    output[n] = 6
+                    n += 1
+                }
+                if redo {
+                    output[n] = 7
+                    n += 1
+                }
+            } else {
+                n = 0
+            }
+            if n == 0 {
+                let status = if publish { committed_status(live) } else { live_status(live) }
+                pending = render_delta(live.engine, changes, true, move status)?
+            }
+            if publish {
+                publish_values(mut live, move changes)
+            } else {
+                live.engine.rollback()?
+            }
+            if n == 0 { return -pending.len().to_i32() }
+            put_word(mut output, 0, live.revision)
+            return n.to_i32()
+        } catch {
+            error => {
+                live.engine.rollback()?
+                fail error
+            },
+        }
+    }
     let size = 0u64
     if live.engine.scalar_slots.lookup(path) is .Some(slots) {
         size = edit_slots(mut live.engine, path, slots, value, preview, mut output)
@@ -91,7 +143,7 @@ priv fn submit_scalar(mut live: LiveSession, mut pending: str, path: str, move v
         stage_input(mut live.engine, path, move input)
         let paths = Vec.new<str>()
         let changes = collect_delta(mut live.engine, false, mut paths)?
-        let n = scalar_reply(live.engine, path, paths, changes, mut output)
+        let n = scalar_reply(live.engine, path, paths, changes, allow_exact, mut output)
         if n == 0 { pending = current_reply(live, paths, changes, preview)? }
         finish_current(mut live, paths, changes, preview)?
         if n == 0 { return -pending.len().to_i32() }
@@ -122,7 +174,7 @@ priv fn put_name(mut output: [u8], at: u64, name: str, input: str, tag: u8) -> u
     at + 2 + n
 }
 
-priv fn scalar_reply(s: Session, input: str, paths: [str], changes: Delta, mut output: [u8]) -> u64 {
+priv fn scalar_reply(s: Session, input: str, paths: [str], changes: Delta, allow_exact: bool, mut output: [u8]) -> u64 {
     if !s.validation.checks.is_empty() || !changes.added_containers.is_empty() { return 0 }
     // Bound the *JSON* size too, including six-byte escapes, even when the
     // caller supplied a small reply limit or the name is elided on the wire.
@@ -132,6 +184,22 @@ priv fn scalar_reply(s: Session, input: str, paths: [str], changes: Delta, mut o
         bound += 48 + 6 * path.len()
         let .Some(cell) = s.cells.get_view(path) else { return 0 }
         let Cell.Ready { value } = cell else { return 0 }
+        if allow_exact && value is Value.Exact { value: exact } {
+            let text = try { exact.canonical()? } catch { EvalIssue { .. } => return 0 }
+            if text.len() > 65535 { return 0 }
+            bound += 6 * text.len()
+            let start = put_name(mut output, at, path, input, 5)
+            if start == 0 || start + 2 + text.len() > output.len() { return 0 }
+            output[start] = (text.len() & 255).to_u8()
+            output[start + 1] = ((text.len() >> 8) & 255).to_u8()
+            for i in 0..text.len() {
+                let byte = text.byte(i)
+                if byte >= 128 { return 0 }
+                output[start + 2 + i] = byte
+            }
+            at = start + 2 + text.len()
+            continue
+        }
         at = put_value(mut output, at, path, input, value)
         if at == 0 { return 0 }
     }
@@ -286,7 +354,7 @@ pub fn session_numbers_v2(handle: u64, input: [u8], mut output: [u8]) -> i32 {
                 let buffer = std.mem.replace(mut box.scratch, [])
                 defer std.mem.swap(mut box.scratch, mut buffer)
                 let n = if changes.visibility_after.is_empty() {
-                    scalar_reply(live[0].engine, "", paths, changes, mut buffer[0..capacity])
+                    scalar_reply(live[0].engine, "", paths, changes, false, mut buffer[0..capacity])
                 } else { 0 }
                 if n == 0 { box.pending = current_reply(live[0], paths, changes, false)? }
                 finish_current(mut live[0], paths, changes, false)?

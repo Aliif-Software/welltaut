@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import math
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -43,6 +44,7 @@ class _Missing:
 
 
 _MISSING = _Missing()
+_MAX_SAFE_INT = 9_007_199_254_740_991
 _logger = logging.getLogger(__name__)
 
 
@@ -223,7 +225,9 @@ class WtEngine:
             return reply
 
     def _publish(self, reply: Record) -> ChangeSet:
-        change = ChangeSet.from_reply(reply)
+        return self._publish_change(ChangeSet.from_reply(reply))
+
+    def _publish_change(self, change: ChangeSet) -> ChangeSet:
         if change.revision != self._revision:
             self._revision = change.revision
             for plugin in self._plugins:
@@ -265,6 +269,48 @@ class WtEngine:
         return self.execute([command])
 
     def set_value(self, path: str, value: Value) -> ChangeSet:
+        if not self._plugins and not self._functions._handlers and not self._staged:
+            value_type = type(value)
+            if value_type is bool:
+                number = 1.0 if value else 0.0
+                mode = 3
+            elif value_type is int and -_MAX_SAFE_INT <= value <= _MAX_SAFE_INT:
+                number = float(value)
+                mode = 0
+            elif value_type is float and math.isfinite(value):
+                number = 0.0 if value == 0.0 else value
+                mode = 0
+            else:
+                return self.dispatch(set_value(path, value))
+            if type(path) is str and 0 < len(path) < 256 and path.isascii():
+                with self._operation():
+                    compact = self._session.edit_scalar(path, path.encode("ascii"), number, mode)
+                    if compact is not None:
+                        if isinstance(compact, dict):
+                            if not compact["ok"]:
+                                raise WellTautError(
+                                    compact["code"], compact.get("path", ""), compact.get("message", "")
+                                )
+                            return self._publish(compact)
+                        revision, values, decimals, visibility = compact
+                        change = ChangeSet(
+                            revision=revision,
+                            changes=values,
+                            errors={},
+                            decimals=decimals,
+                            removed_fields=(),
+                            replaced_fields=(),
+                            membership_changed_paths=(),
+                            validation_changed_paths=(),
+                            deleted_paths=(),
+                            visibility_changes=visibility,
+                            order_changed_paths=(),
+                            presence_changed_paths=(),
+                            metadata_changed_paths=(),
+                            diagnostics={},
+                            visibility_error_changes={},
+                        )
+                        return self._publish_change(change)
         return self.dispatch(set_value(path, value))
 
     def preview(self, commands: Iterable[Command]) -> ChangeSet:

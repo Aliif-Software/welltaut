@@ -111,11 +111,38 @@ Its implementation uses the following shortcuts.
   and skip building `Shape.children` at compile time. Callers that need
   ordered children compute them on demand.
 - Optional compact exports `wt_session_compile_v1`, `wt_session_export_v1`,
-  and `wt_session_numbers_v2` handle flat ASCII schemas, flat primitive
-  exports and numeric or boolean batch replies without JSON encoding.
-  Any unsupported input, error, non-ASCII string, precision override,
-  diagnostic or oversized reply returns zero or falls back to the pending
+  `wt_session_edit_v2`, and `wt_session_numbers_v2` handle flat ASCII schemas,
+  flat primitive exports, single edits with exact decimals or retained history,
+  and numeric or boolean batch replies without JSON encoding.
+  `wt_session_edit_v2` adds tag 5 for canonical ASCII `Value.Exact` strings
+  (recorded in `decimals`), tag 6 for `canUndo: true`, and tag 7 for
+  `canRedo: true`. The C, .NET, Python, and TypeScript bindings use
+  `wt_session_edit_v2` when exported. The Python binding caches Wasmtime's
+  unchecked call path and a reusable scratch buffer with safe fallback.
+  The .NET binding formats compact replies into UTF-8 bytes directly for
+  `Protocol.Read`, formatting exact safe integer doubles without float
+  formatting overhead. Any unsupported input, error, non-ASCII string,
+  diagnostic, or oversized reply returns zero or falls back to the pending
   JSON mailbox before mutating state.
+- The Node package also ships a slim import-free `welltaut-scalar.wasm`
+  module built from `scalar_core/`. It omits collections, visibility,
+  validation, decimals, host extensions, retained history, `std.json`,
+  `std.num.parse_f64`, `std.text`, `std.bytes`, `Map`, and nested `Vec`
+  types. Names, string values, and rule sources live in one flat byte
+  buffer indexed by `u32` offsets and an FNV-1a table with a 64-probe
+  limit. Numeric literals use exact up-to-15-digit decimal parsing.
+  Plain `WtEngine` instances in Node start on `welltaut-scalar.wasm`,
+  answer `isComputedField()` via `wt_scalar_is_rule_v1` without
+  promoting, and promote lazily to `welltaut.wasm` on any unsupported
+  schema feature, edit, error, inspection, or transaction API.
+  `dispatch()` invokes `clock` and `idGenerator` before mutating the
+  scalar session and re-checks whether a callback promoted the engine.
+  Promotion compiles the original compact schema bytes into
+  `welltaut.wasm`, reserves WebAssembly memory for large schemas, and
+  replays only edited scalar inputs so schema defaults remain intact
+  without exporting or importing the full document. If promotion fails,
+  the scalar session stays active. Browser, worker, C, Python, and .NET
+  hosts continue to load the single import-free `welltaut.wasm` module.
 - Schemas without templates reuse `layout.fields` for symbol lookups
   instead of copying all field names into a separate `Set`. Fresh compile
   registrations skip `Graph.unregister` for unseen nodes.

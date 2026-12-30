@@ -174,14 +174,14 @@ test "cached positions read current operands and never publish a preview or a pa
     let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"a\":{\"value\":2},\"b\":{\"value\":3},\"out\":{\"rule\":\"a * b\"}},\"options\":{\"retainHistory\":false}}}")?
     let bytes = Vec.filled<u8>(256, 0)
     let pending = ""
-    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 4.0 }, 0, mut bytes)? > 8
+    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 4.0 }, 0, false, mut bytes)? > 8
     assert live.engine.scalar_slots.contains("a")
     let _ = execute_command(mut live, "{\"batch\":[{\"path\":\"b\",\"value\":5}]}")?
     let revision = live.revision
-    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 7.0 }, 1, mut bytes)? > 8
+    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 7.0 }, 1, false, mut bytes)? > 8
     assert as_number(live.engine.read("out")?)? == 20.0
     assert live.revision == revision
-    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 7.0 }, 0, mut bytes[0..18])? < -3
+    assert submit_scalar(mut live, mut pending, "a", Value.Number { value: 7.0 }, 0, false, mut bytes[0..18])? < -3
     assert pending.contains("\"out\":35")
     assert as_number(live.engine.read("out")?)? == 35.0
     assert live.revision == revision + 1
