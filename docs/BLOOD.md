@@ -79,11 +79,12 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 ## Performance
 
-The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians for 26 of 61 Core measurements. A 10,000-row decimal edit took 0.573 ms with Blood and 3.170 ms with TypeScript. The TypeScript package started faster and handled 1,000 independent commands in a batch in 1.634 ms, compared with 5.514 ms for Blood.
+The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians for 50 of 61 Core measurements and nine of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.576 ms with Blood and 3.252 ms with TypeScript. TypeScript started faster and led on smaller callback batches, recording history and staged subtotal reads.
 
 - A direct `SUM` over a numeric wildcard column can read and add values in one pass. It still scans the column. The general evaluator handles mixed decimal scales, large coefficients and exceptional terms.
 - For independent outputs or a linear chain, Blood can reuse the order in which it discovered affected fields. Other graphs use the general dependency planner.
-- A value commit without session history can render changed fields directly from the live cells. The rollback journal stays in place until the reply passes its size check. JavaScript history reuses changed values and decimal tags from that reply.
+- The JavaScript engine can send captured edits through [compact session operations](BLOOD-ABI.md#optional-compact-edits). The existing JSON interface remains available on both targets.
+- With session history disabled, Blood can prepare independent numeric results before publication. Otherwise it keeps a rollback journal until the reply fits. JavaScript history reuses changed values and decimal tags from the reply.
 - For large schemas the packaged JavaScript engine can reserve linear memory before compilation. The [memory measurements](BLOOD-BENCHMARKS.md#startup-and-memory) explain the 160 MiB reservation target and how to account for reuse.
 
 ## Build and verify the SDK

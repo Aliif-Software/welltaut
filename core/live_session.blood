@@ -195,18 +195,24 @@ priv fn commit_current(mut live: LiveSession, staged: bool) -> str fails { Sessi
     let paths = Vec.new<str>()
     let delta = collect_delta(mut live.engine, false, mut paths)?
     if staged {
-        let names = Set.new<str>()
-        for path in paths { let _ = names.insert(path.clone()) }
-        paths = declaration_order(live.engine.layout, names)
+        paths = ordered_paths(live.engine.layout, paths)
     }
-    let publish = !paths.is_empty() || !delta.visibility_after.is_empty()
+    let reply = current_reply(live, paths, delta, false)?
+    finish_current(mut live, paths, delta, false)?
+    reply
+}
+
+priv fn current_reply(live: LiveSession, paths: [str], delta: Delta, preview: bool) -> str fails { SessionIssue } {
+    let publish = !preview && (!paths.is_empty() || !delta.visibility_after.is_empty())
     let status = if publish { committed_status(live) } else { live_status(live) }
     let changes = StructuralChanges { presence: delta.added_containers.clone() }
     visibility_changes(live.engine, delta.visibility_before, delta.visibility_after, mut changes)
-    let reply = render_updates(live.engine, live.engine.cells, paths, changes, move status)?
-    if publish {
+    render_updates(live.engine, live.engine.cells, paths, changes, move status)?
+}
+
+priv fn finish_current(mut live: LiveSession, paths: [str], delta: Delta, preview: bool) fails { SessionIssue } {
+    if !preview && (!paths.is_empty() || !delta.visibility_after.is_empty()) {
         finish_paths(mut live.engine, delta, paths)
         live.revision += 1
     } else { live.engine.rollback()? }
-    reply
 }

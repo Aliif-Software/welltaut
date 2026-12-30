@@ -48,10 +48,13 @@ priv fn local_template(layout: Layout, id: u64) -> bool {
     true
 }
 
-priv fn can_defer_binding(layout: Layout, path: str) -> bool {
+priv fn can_defer_binding(layout: Layout, path: str, mut local: Set<u64>) -> bool {
     let .Some(owner) = layout.fields.get_view(path) else { return false }
     let .Some(id) = owner.template else { return false }
-    local_template(layout, id)
+    if local.contains(id) { return true }
+    if !local_template(layout, id) { return false }
+    let _ = local.insert(id)
+    true
 }
 
 // Removing a row that a different row references directly can rebind a
@@ -120,8 +123,8 @@ priv fn can_defer_patch(layout: Layout, path: str, updates: Map<str, std.json.Va
 
 priv fn may_group_mutation(mut stage: Stage, operation: Mutation) -> bool {
     if operation is Mutation.Append { path, .. } {
-        if stage.pending_rows is .Some(draft) { return can_defer_binding(draft.layout, path) }
-        return can_defer_binding(stage.state.layout, path)
+        if stage.pending_rows is .Some(draft) { return can_defer_binding(draft.layout, path, mut stage.local_templates) }
+        return can_defer_binding(stage.state.layout, path, mut stage.local_templates)
     }
     if operation is Mutation.Patch { path, updates, unset } {
         if !unset.is_empty() { return false }
@@ -138,7 +141,12 @@ priv fn may_group_mutation(mut stage: Stage, operation: Mutation) -> bool {
 // Validate and apply edits immediately, but share a draft until the next
 // graph-dependent operation. Nested batches and staged reads are barriers.
 priv fn stage_structure(mut stage: Stage, operation: Mutation) fails { SessionIssue } {
-    if !(operation is Mutation.Append { .. }) { stage.append_only = false }
+    // Appends share an immutable template arena and cannot change a root
+    // declaration. Invalidate on any other edit or when binding the draft.
+    if !(operation is Mutation.Append { .. }) {
+        stage.append_only = false
+        stage.local_templates.clear()
+    }
     let pending = std.mem.replace(mut stage.pending_rows, .None)
     let draft = if pending is .Some(existing) { move existing } else { current_draft(stage.state) }
     if stage.state.trace.enabled { trace_removal(mut stage.state.trace, draft.layout.rows, operation) }
@@ -155,6 +163,7 @@ priv fn bind_pending_rows(mut stage: Stage) fails { SessionIssue } {
     if stage.binding_failure is .Some(error) { fail error.clone() }
     let .Some(draft) = std.mem.replace(mut stage.pending_rows, .None) else { return }
     stage.local_reads = .None
+    stage.local_templates.clear()
     stage.append_only = true
     try {
         let candidate = compile_replacement(move draft, stage.state, true)?

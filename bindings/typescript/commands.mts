@@ -25,13 +25,14 @@ export function captureAction(command: Action): Action {
   const { type, path, origin } = command;
   if (typeof path !== 'string' || !path.trim()) invalid();
   if (origin !== undefined && origin !== 'USER' && origin !== 'SYSTEM' && origin !== 'AI') invalid(path);
+  if (type === 'SET_VALUE') {
+    const input = command.payload;
+    if (!isInput(input)) invalid(path);
+    const payload = Array.isArray(input) ? cloneData(input) : input;
+    return origin === undefined ? { path, type, payload } : { path, origin, type, payload };
+  }
   const base = origin === undefined ? { path } : { path, origin };
   switch (type) {
-    case 'SET_VALUE': {
-      const { payload } = command;
-      if (!isInput(payload)) invalid(path);
-      return { ...base, type, payload: Array.isArray(payload) ? cloneData(payload) : payload };
-    }
     case 'DELETE':
       return { ...base, type };
     case 'RESET': {

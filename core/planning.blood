@@ -54,3 +54,50 @@ pub fn Graph.targeted_plan(g: Graph, target: str, dirty: Set<str>) -> Option<Vec
     if selected.len() == 1 { return .Some(selected.keys()) }
     local.plan(selected.keys_view())
 }
+
+// Compilation plans start with every declaration exactly once. Store the
+// same ordered edges as consumers(), using declaration indices throughout
+// both passes of Kahn's algorithm. No per-node sets or copied edge names.
+priv fn full_plan(g: Graph) -> Option<Vec<str>> {
+    let names = g.declarations.keys_view()
+    if g.direct.edges.is_empty() && g.expanded.edges.is_empty() { return .Some(names.to_vec()) }
+    let degree = Vec.filled<u64>(names.len(), 0)
+    let ends = Vec.with_capacity<u64>(names.len())
+    let targets = Vec.with_capacity<u64>(g.direct.edges.len() + g.expanded.edges.len())
+    for name in names {
+        let direct = g.direct.edges.get_view(name)
+        if direct is .Some(edges) {
+            for path in edges.keys_view() {
+                let .Some(id) = g.declarations.index_of_opt(path) else { return g.plan(names) }
+                degree[id] += 1
+                targets.push(id)
+            }
+        }
+        if g.expanded.edges.get_view(name) is .Some(dynamic) {
+            for path in dynamic.keys_view() {
+                if direct is .Some(edges) { if edges.contains(path) { continue } }
+                let .Some(id) = g.declarations.index_of_opt(path) else { return g.plan(names) }
+                degree[id] += 1
+                targets.push(id)
+            }
+        }
+        ends.push(targets.len())
+    }
+    let queue = Vec.with_capacity<u64>(names.len())
+    for i in 0..names.len() { if degree[i] == 0 { queue.push(i) } }
+    let head = 0u64
+    let plan = Vec.with_capacity<str>(names.len())
+    while head < queue.len() {
+        let index = queue[head]
+        plan.push(names[index].clone())
+        let start = if index == 0 { 0 } else { ends[index - 1] }
+        for j in start..ends[index] {
+            let child = targets[j]
+            degree[child] -= 1
+            if degree[child] == 0 { queue.push(child) }
+        }
+        head += 1
+    }
+    if plan.len() != names.len() { return .None }
+    .Some(move plan)
+}

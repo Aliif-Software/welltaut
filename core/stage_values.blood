@@ -20,15 +20,20 @@ priv fn materialize_stage(mut live: LiveSession, index: u64) {
 // The structural publisher enumerates changes in declaration order. Retain
 // that ordering without walking all the unmodified declarations.
 priv fn render_value_stage(s: Session, change: Delta, move status: str) -> str fails { SessionIssue } {
-    let names = Set.new<str>()
-    for path in change.after.keys_view() { let _ = names.insert(path.clone()) }
-    let paths = declaration_order(s.layout, names)
+    let paths = ordered_paths(s.layout, change.after.keys_view())
     let changes = StructuralChanges { presence: change.added_containers.clone() }
     visibility_changes(s, change.visibility_before, change.visibility_after, mut changes)
     render_updates(s, change.after, paths, changes, move status)?
 }
 
 priv fn seal_values(mut live: LiveSession, index: u64, finish: bool) -> str fails { SessionIssue } {
+    if finish {
+        if plan_numbers(live.engine, live.stages[index].writes) is .Some(plan) {
+            let reply = commit_numbers(mut live, plan)?
+            let _ = live.stages.try_pop()
+            return reply
+        }
+    }
     live.engine.begin()
     try {
         for edit in live.stages[index].writes {

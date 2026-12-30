@@ -178,7 +178,7 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
         for i in 0..symbols.templates.len() {
             compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true, mut values)?
         }
-        if s.graph.plan(s.graph.declarations.keys_view()).is_none() { fail graph_cycle(s.graph) }
+        if full_plan(s.graph).is_none() { fail graph_cycle(s.graph) }
         // The initial compile checks hypothetical rows. A live declaration
         // edit must check concrete edges as each row actually appears.
         if inputs.is_none() { check_template_cycles(s.layout, symbols, s.graph)? }
@@ -192,7 +192,7 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
     }
     let columns = collect_columns(s.layout.fields)
     bind_columns(mut s, columns)
-    let .Some(plan) = s.graph.plan(s.graph.declarations.keys_view()) else { fail graph_cycle(s.graph) }
+    let .Some(plan) = full_plan(s.graph) else { fail graph_cycle(s.graph) }
     resolve_precision(mut s, symbols, columns, values)
     if inputs is .Some(ready) {
         for path in s.layout.fields.keys_view() {

@@ -48,7 +48,33 @@ Submit returns `-1` for requests over 128 MiB. Submit and take return `-2` for i
 
 A live reply defaults to a maximum size of 4 MiB. Set `options.maxReplyBytes` on compilation for larger documents, up to 128 MiB. `options.retainHistory` defaults to true and keeps up to 50 committed changes. Set it to false if the host maintains its own history. Replacing a schema clears undo and redo only after successful compilation. Watch `revision`, `canUndo` and `canRedo` to track commits.
 
-With `retainHistory: false`, a value-only commit can write the reply directly from the current cells. The session keeps its rollback journal until the reply fits. If the command returns `WT_RESPONSE_TOO_LARGE`, the values and revision stay unchanged. A short output buffer during **take** is different. The command has already run and the reply is pending.
+With `retainHistory: false`, a value-only commit can write the reply directly from the current cells. Blood checks the reply size before committing. It can prepare independent results up front or keep the rollback journal until the reply fits. If the command returns `WT_RESPONSE_TOO_LARGE`, the values and revision stay unchanged. A short output buffer during **take** is different. The command has already run and the reply is pending.
+
+## Optional compact edits
+
+Existing hosts can continue to use submit and take for every command. The JavaScript engine can use two additional exports for actions it has already captured and validated. It keeps callbacks, public change sets, previews, and revision notifications on the same session. Direct calls to `session.execute()` with ordinary command objects use JSON.
+
+Both extensions accept ASCII paths, validate declarations in Blood and canonicalize numeric zero. Use nonoverlapping buffers. A result of `-2` means an invalid handle and `-3` means an earlier reply is pending. For a **zero** result, first rule out a native trap as described above. Otherwise the extension declined before changing state and the caller can submit the original JSON command. A lost reply or a trap must never trigger a retry.
+
+### One edit
+
+`wt_session_edit_v1(handle, input, inputLength, number, mode, output, capacity)` takes a finite double, an integer mode and 1 to 255 input bytes. It needs at least eight output bytes and a compiled session with `retainHistory: false`. The input is the path except for mode 8.
+
+| Mode    | Operation                                                                                                                                             |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0, 1, 2 | Set a number in a commit, a preview or an open stage, respectively                                                                                    |
+| 3, 4, 5 | Set a boolean in the same three contexts, using 0 for false or 1 for true                                                                             |
+| 6       | Append a row in an open stage with default values                                                                                                     |
+| 7       | Remove a row in an open stage by a nonnegative safe integer index                                                                                     |
+| 8       | Append a row in an open stage with one numeric override. Send a one-byte path length, the collection path and the override key in the remaining bytes |
+
+A positive return value is the number of bytes already written. The first eight bytes give the unsigned little-endian revision. Staged acknowledgements end here. A commit or preview has zero or more records in reply order. Each starts with a one-byte tag and a one-byte name length, then the ASCII name. A zero length reuses the input path. Tag 0 adds an eight-byte little-endian IEEE 754 double. Tags 1 and 2 represent false and true field values. Tags 3 and 4 represent hidden and visible fields. The compact reply has empty errors and decimal tags, with both history flags false. Previews and unchanged writes keep the previous revision.
+
+A return value below `-3` gives the **negative length of a pending JSON reply**. Retrieve it with `wt_session_take_v1`. This includes rejected edits, replies with diagnostics or decimal tags, and replies that did not fit the compact buffer. The compact writer uses at most 4,096 bytes and honors the configured JSON reply limit. A short compact buffer can therefore leave a successful commit awaiting take. Never submit the edit twice.
+
+### Numeric batches
+
+`wt_session_numbers_v1(handle, input, inputLength)` takes a nonempty sequence of records up to 1 MiB in total. Each contains a one-byte path length from 1 to 255, that many ASCII bytes and a finite little-endian IEEE 754 double. The engine decodes the complete sequence before running the usual atomic batch. A **positive** result is the length of a pending JSON reply. Retrieve it with take, including for rejected batches.
 
 ## WebAssembly host
 

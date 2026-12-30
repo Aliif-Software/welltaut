@@ -70,8 +70,12 @@ priv fn update_positions(mut s: Session, steps: [OrderStep]) -> PositionEffects 
 // Notifications follow declaration order, even though the rank tree visits
 // rows in their new presentation order. Sort only the affected declarations.
 priv fn declaration_order(layout: Layout, paths: Set<str>) -> Vec<str> {
+    ordered_paths(layout, paths.items_view())
+}
+
+priv fn ordered_paths(layout: Layout, paths: [str]) -> Vec<str> {
     let indices = Vec.with_capacity<u64>(paths.len())
-    for path in paths.items_view() {
+    for path in paths {
         if layout.fields.index_of_opt(path) is .Some(index) { indices.push(index) }
     }
     indices.sort()

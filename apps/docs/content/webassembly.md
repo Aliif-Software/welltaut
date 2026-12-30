@@ -38,4 +38,6 @@ A worker that forbids dynamic WebAssembly compilation needs the module at bundle
 
 ## Other hosts
 
+The Core package can use [compact edits](../../../docs/BLOOD-ABI.md#optional-compact-edits) automatically. Existing raw hosts can continue sending JSON for every operation.
+
 Use the [JSON protocol](../../../docs/BLOOD-ABI.md) for buffer ownership, command limits and reply handling. A raw native session follows the same command sequence. Submit a mutating command once and take its reply before submitting the next command.

@@ -70,14 +70,9 @@ priv fn compile_for_date(inputs: Map<str, Value>, rules: Map<str, str>, precisio
 priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>, phase: str, mut cache: PatternCache) -> Cell {
     // Scalar arithmetic needs neither a callback frame nor a pattern cache.
     // Retry through the evaluator for all diagnostics and nonnumeric operands.
-    if !decimal && expr.nodes[expr.root] is Node.Binary { op, left, right } {
-        if scalar_operand(expr.nodes[left], s.cells, omitted) is .Some(a) {
-            if scalar_operand(expr.nodes[right], s.cells, omitted) is .Some(b) {
-                let result: Option<Value> = try { .Some(apply_binary(op, a, b, Runtime { decimal: false, today: .None })?) } catch {
-                    EvalIssue { .. } => .None,
-                }
-                if result is .Some(value) { return Cell.Ready { value: move value } }
-            }
+    if !decimal {
+        if scalar_expression(expr, s.cells, omitted, "", Value.Null) is .Some(value) {
+            return Cell.Ready { value: move value }
         }
     }
     let runtime = Runtime { decimal, policy: s.layout.decimal, today: evaluation_day(s) }
@@ -166,14 +161,27 @@ test "an edit recovers a failed calculation and all downstream rules" {
     assert as_number(session.read("total")?)? == 5.0
 }
 
-priv fn scalar_operand(node: Node, cells: Map<str, Cell>, omitted: Set<str>) -> Option<Value> {
+// A prospective input lets an isolated calculation run before any writes.
+// Empty paths cannot be declared, so "" selects the committed cells.
+priv fn scalar_expression(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, input: str, proposed: Value) -> Option<Value> {
+    let Node.Binary { op, left, right } = expr.nodes[expr.root] else { return .None }
+    let .Some(a) = scalar_operand(expr.nodes[left], cells, omitted, input, proposed) else { return .None }
+    let .Some(b) = scalar_operand(expr.nodes[right], cells, omitted, input, proposed) else { return .None }
+    try { .Some(apply_binary(op, a, b, Runtime { decimal: false, today: .None })?) } catch {
+        EvalIssue { .. } => .None,
+    }
+}
+
+priv fn scalar_operand(node: Node, cells: Map<str, Cell>, omitted: Set<str>, input: str, proposed: Value) -> Option<Value> {
+    if node is Node.Boolean { value } { return .Some(Value.Boolean { value }) }
     if node is Node.Number { raw } {
         return try { .Some(parse_numeric(raw)?) } catch { EvalIssue { .. } => .None }
     }
     if node is Node.Bound { path, .. } {
         if !omitted.contains(path) && !path.contains("[*]") {
-            if cells.get_view(path) is .Some(Cell.Ready { value: Value.Number { value } }) {
-                return .Some(Value.Number { value })
+            if path == input && !input.is_empty() { return .Some(proposed.clone()) }
+            if cells.get_view(path) is .Some(Cell.Ready { value }) {
+                if value is Value.Number { .. } || value is Value.Boolean { .. } { return .Some(value.clone()) }
             }
         }
     }

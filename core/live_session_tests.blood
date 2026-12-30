@@ -106,3 +106,19 @@ test "history-free commits roll back oversized replies and preserve change order
     assert issue_code(mut s, "{\"batch\":[{\"path\":\"n\",\"origin\":\"bad\",\"type\":\"SET_VALUE\",\"payload\":3}]}") == "WT_INVALID_COMMAND"
     assert as_number(s.engine.read("y")?)? == 9.0
 }
+
+test "prepared numbers reject a shared result and a repeated input before changing any cells" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"a\":{\"value\":2},\"b\":{\"value\":3},\"c\":{\"rule\":\"a * b\"}},\"options\":{\"retainHistory\":false}}}")?
+    let a = Edit { path: "a", value: Value.Number { value: 4.0 } }
+    let b = Edit { path: "b", value: Value.Number { value: 5.0 } }
+    assert plan_numbers(s.engine, [a.clone(), move b]).is_none()
+    assert plan_numbers(s.engine, [a.clone(), a.clone()]).is_none()
+    let .Some(plan) = plan_numbers(s.engine, [move a]) else { assert false; return }
+    s.engine.layout.reply_limit = 10
+    let refused = try { let _ = commit_numbers(mut s, plan)?; false } catch {
+        SessionIssue { code } => code == "WT_RESPONSE_TOO_LARGE",
+    }
+    assert refused && s.revision == 1
+    assert as_number(s.engine.read("a")?)? == 2.0 && as_number(s.engine.read("c")?)? == 6.0
+}

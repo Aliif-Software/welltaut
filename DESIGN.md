@@ -52,9 +52,22 @@ Its implementation uses the following shortcuts.
   A failed guard retries ordinary evaluation to preserve error ordering.
 - `core/transaction.blood` reuses dirty paths only for independent sinks or a
   verified single chain without expanded edges. Other cases run the graph planner.
-- A history-free value commit retains the rollback journal until the reply fits.
-  Oversized replies leave the document and revision unchanged. Replay and
-  projections still capture the cells they need.
+- The binding can send captured numeric batches, single edits and staged row
+  operations through [optional compact exports](docs/BLOOD-ABI.md#optional-compact-edits).
+  A declined operation can use JSON. A pending reply must be taken exactly once.
+  The handle owns a boxed session so moving the handle during a call does
+  not copy the entire session.
+- Compilation indexes the full graph by declaration order and records direct
+  edges before expanded edges, counting shared edges once. Kahn’s queue
+  preserves the order of the general planner. Callback stages reuse locality
+  checks for immutable row templates until another edit or a binding step.
+- With session history disabled, an isolated edit can compute a terminal
+  expression before changing either cell. A prepared numeric batch checks
+  for repeated inputs and shared outputs before publishing in declaration
+  order. A flat numeric checkpoint can reuse pure expressions after snapshot
+  validation and comparison of all declarations. Other edits use the journal.
+  Both paths check the reply size before committing. An oversized reply
+  leaves the document and revision unchanged.
 - The JavaScript lifecycle exposes committed values and decimal tags to
   synchronous observers during notification. Nested notifications restore
   the outer context on exit. Missing values use the normal session read.

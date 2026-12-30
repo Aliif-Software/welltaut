@@ -163,13 +163,23 @@ export class EngineEvents {
       ...(result.presenceChangedPaths ? { presenceChangedPaths: result.presenceChangedPaths } : {}),
     };
 
-    return immutable(change);
+    // Only values and diagnostics can contain nested data. Freeze the
+    // fixed-shape envelope directly, retaining deep isolation for both.
+    immutable(change.changes);
+    if (result.diagnostics) immutable(change.errors);
+    else Object.freeze(change.errors);
+    Object.freeze(change.deletedPaths);
+    Object.freeze(change.visibilityChanges);
+    if (change.visibilityErrorChanges) immutable(change.visibilityErrorChanges);
+    if (change.orderChangedPaths) Object.freeze(change.orderChangedPaths);
+    if (change.presenceChangedPaths) Object.freeze(change.presenceChangedPaths);
+    return Object.freeze(change);
   }
   publish({ change, result, frame, actions, imported, schemaChanged, silent }: Publication) {
     const effective = !!changed(change);
-    const declarations = new Set<string>();
-    for (const cmd of actions) if (cmd.type === 'PATCH_METADATA') declarations.add(cmd.path);
-    for (const path of result.metadataChangedPaths ?? []) declarations.add(path);
+    const declarations: string[] = [];
+    for (const cmd of actions) if (cmd.type === 'PATCH_METADATA') declarations.push(cmd.path);
+    for (const path of result.metadataChangedPaths ?? []) declarations.push(path);
     this.emit(() => {
       this.lifecycle.prepare(
         effective && !silent ? change : undefined,
@@ -196,18 +206,22 @@ export class EngineEvents {
               );
             else this.lifecycle.notify((o) => o.onAfterSilentCommit?.(change, undefined, undefined, schemaChanged));
           }
-          if (effective || schemaChanged || imported || actions.length || result.writtenPaths?.length) {
+          if (
+            this.#updates.size &&
+            (effective || schemaChanged || imported || actions.length || result.writtenPaths?.length)
+          ) {
             const event = { fields: result, imported, schemaChanged, effective: !!effective && !silent, actions };
             const updateListeners = [...this.#updates];
             for (const listener of updateListeners) this.deliver(() => listener(event));
           }
           if (frame) for (const effect of frame.effects) this.deliver(effect.commit);
         },
-        imported ? 'all' : [...declarations],
+        imported ? 'all' : declarations,
       );
       if (this.trace && (frame || imported)) this.#emitTrace(change, result, frame ?? new Frame(change));
       if (effective && !silent) {
         this.plugins.committed(change);
+        if (!this.#observers.size) return;
         const currentObservers = [...this.#observers];
         for (const observer of currentObservers)
           if (this.#owner.isCompiled()) this.deliver(() => observer(change), 'ChangeSet listener error:');

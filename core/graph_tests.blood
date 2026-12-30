@@ -72,3 +72,19 @@ test "a deep dependency chain never needs recursive discovery" {
     assert cycles.len() == 1
     assert cycles[0].len() == 5001
 }
+
+test "compilation plan matches discovery order with overlapping static and wildcard edges" {
+    let g = Graph.new()
+    g.register("total", ["items[*].p", "items[0].p"])
+    g.register("items[0].p", [])
+    g.register("separate", [])
+    g.register("items[1].p", [])
+    g.register("tax", ["total"])
+    g.register("copy", ["items[1].p"])
+    g.replace_column("items[*].p", ["items[0].p", "items[1].p"])
+    let .Some(expected) = g.plan(g.declarations.keys_view()) else { assert false; return }
+    let .Some(actual) = full_plan(g) else { assert false; return }
+    assert actual == expected
+    g.register("items[0].p", ["tax"])
+    assert full_plan(g).is_none()
+}

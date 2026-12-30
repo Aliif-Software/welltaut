@@ -14,6 +14,7 @@ import { checkLint } from './lint.mjs';
 import { checkSessions } from './live.mjs';
 import { checkMigrations } from './migrations.mjs';
 import { WtEngine, EngineHistory } from './reference.mjs';
+import { checkEditHandles, checkScalar } from './scalar.mjs';
 import { scenarios } from './scenarios.mjs';
 import { schemas } from './schemas.mjs';
 import { checkStages } from './stages.mjs';
@@ -29,7 +30,15 @@ assert.deepEqual(
     .map(({ name }) => name)
     .filter((name) => name.startsWith('wt_'))
     .sort(),
-  ['wt_calculate_v1', 'wt_session_create_v1', 'wt_session_dispose_v1', 'wt_session_submit_v1', 'wt_session_take_v1'],
+  [
+    'wt_calculate_v1',
+    'wt_session_create_v1',
+    'wt_session_dispose_v1',
+    'wt_session_edit_v1',
+    'wt_session_numbers_v1',
+    'wt_session_submit_v1',
+    'wt_session_take_v1',
+  ],
 );
 const runtime = createRuntime(module);
 const { calculate } = runtime;
@@ -158,6 +167,8 @@ try {
   await checkDocuments({ runtime, nativeFile, example, directory });
   checkFunctions({ runtime, example, nativeFile });
   checkHandles(module);
+  checkScalar(runtime);
+  checkEditHandles(module);
   await checkLimits(runtime, example, nativeFile, directory);
   for (let i = 0; i < 200; i++) assert.deepEqual(calculate(invoice), results[0]);
   assert.throws(() => calculate({ rules: {}, inputs: { x: Infinity } }), TypeError);

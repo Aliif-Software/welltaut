@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Uses optional compact session calls for eligible edits, numeric batches and staged row changes. The existing JSON protocol remains supported.
+- Reuses compiled expressions when restoring eligible numeric history checkpoints and prepares independent numeric batch results before commit.
+
 - Sums eligible numeric columns directly and reuses the evaluation order of linear dependency chains.
 - Avoids extra session reads when recording changed values in `EngineHistory`. Decimal tags survive undo and redo.
 - Reserves WebAssembly memory for large schemas to reduce repeated growth during compilation. The instance can reuse these pages for later documents.

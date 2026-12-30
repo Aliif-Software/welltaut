@@ -110,5 +110,5 @@ priv fn check_template_cycles(layout: Layout, symbols: Symbols, graph: Graph) fa
     }
     let columns = collect_columns(fields)
     for i in 0..columns.len() { analysis.replace_column(columns.keys_view()[i], columns.values_view()[i]) }
-    if analysis.plan(analysis.declarations.keys_view()).is_none() { fail graph_cycle(analysis) }
+    if full_plan(analysis).is_none() { fail graph_cycle(analysis) }
 }

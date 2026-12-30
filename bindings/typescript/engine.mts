@@ -442,9 +442,11 @@ export class Engine {
       result.removedFields?.length ||
       result.membershipChangedPaths?.length
     );
-    const edits =
-      frame?.schemaEdits ??
-      actions.filter((cmd) => ['APPEND_ITEM', 'REMOVE_ITEM', 'PATCH_METADATA'].includes(cmd.type)).length;
+    let edits = frame?.schemaEdits ?? 0;
+    if (!frame) {
+      for (const cmd of actions)
+        if (cmd.type === 'APPEND_ITEM' || cmd.type === 'REMOVE_ITEM' || cmd.type === 'PATCH_METADATA') edits++;
+    }
     this.#schemaRevision += edits || (schemaChanged ? 1 : 0);
     // A checked document creates only rows from existing item templates.
     // Keep the descriptor-copy shape across those writes.

@@ -1,5 +1,6 @@
 import { encodeJson, decodeJson } from './array-transport.mts';
 import type { Calculation, Command, FunctionCommand, Result, Runtime, Session, SessionResult } from './protocol.mjs';
+import { scalarTransport } from './scalar.mts';
 
 export type * from './protocol.mjs';
 
@@ -77,25 +78,31 @@ export function createRuntime(
         })
       : undefined;
 
+  const scalar = scalarTransport(wasm);
   function createSession(): Session {
     const handle = wasm.wt_session_create_v1();
     if (!handle) throw new Error('Cannot allocate session');
-    const session: Session = createTransportSession(
+    function take(n: number) {
+      if (n <= 0 || n > maxSessionBytes) throw new RangeError('Invalid session response size');
+      return scratch(n, (ptr) => {
+        if (wasm.wt_session_take_v1(handle, ptr, n) !== n) throw new Error('Cannot retrieve session result');
+        return decoder.decode(bytes(ptr, n));
+      });
+    }
+    const decodePending = (n: number) => decodeJson(take(n)) as SessionResult;
+    const session: Session = transportSession(
       (input) => {
         const n = scratch(input.length, (ptr) => {
           bytes(ptr, input.length).set(input);
           return wasm.wt_session_submit_v1(handle, ptr, input.length);
         });
-        if (n <= 0 || n > maxSessionBytes) throw new RangeError('Invalid session response size');
-        return scratch(n, (ptr) => {
-          if (wasm.wt_session_take_v1(handle, ptr, n) !== n) throw new Error('Cannot retrieve session result');
-          return decoder.decode(bytes(ptr, n));
-        });
+        return take(n);
       },
       () => {
         cleanup?.unregister(session);
         if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
       },
+      scalar && ((command) => scalar(handle, command, decodePending)),
     );
     cleanup?.register(session, handle, session);
     return session;
@@ -126,10 +133,19 @@ export function createCalculator(module: WebAssembly.Module): Runtime['calculate
 
 /** Adapt a synchronous UTF-8 command transport. An exchange owns its response until it returns. */
 export function createTransportSession(exchange: (input: Uint8Array) => string, release: () => void): Session {
+  return transportSession(exchange, release);
+}
+
+function transportSession(
+  exchange: (input: Uint8Array) => string,
+  release: () => void,
+  direct?: (command: Command | FunctionCommand) => SessionResult | undefined,
+): Session {
   let disposed = false;
   let revision = 0;
   const observers = new Set<(revision: number | null) => void>();
   function notify(next: number | null) {
+    if (!observers.size) return;
     const currentObservers = [...observers];
     for (const observer of currentObservers) {
       try {
@@ -156,9 +172,16 @@ export function createTransportSession(exchange: (input: Uint8Array) => string, 
     },
     execute<C extends Command | FunctionCommand>(command: C): SessionResult<C> {
       if (disposed) throw new Error('Session is disposed');
-      const input = encode(command, maxSessionBytes);
+      let response: SessionResult<C> | undefined;
       try {
-        const response = decodeJson(exchange(input)) as SessionResult<C>;
+        response = direct?.(command) as SessionResult<C> | undefined;
+      } catch (error) {
+        dispose();
+        throw error;
+      }
+      const input = response ? undefined : encode(command, maxSessionBytes);
+      try {
+        response ??= decodeJson(exchange(input!)) as SessionResult<C>;
         if (response.ok && response.revision !== revision) {
           revision = response.revision;
           notify(revision);

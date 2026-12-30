@@ -130,6 +130,15 @@ priv fn decode_import(current: Layout, request: std.json.Value, checkpoint: bool
 
 priv fn import_state(mut live: LiveSession, request: std.json.Value, checkpoint: bool) -> str fails { SessionIssue } {
     let draft = prepare_import(live.engine.layout, request, checkpoint)?
+    if checkpoint {
+        if checkpoint_numbers(live.engine, draft) is .Some(plan) {
+            let reply = commit_numbers(mut live, plan)?
+            live.engine.layout = move draft.layout
+            live.engine.patterns = PatternCache {}
+            clear_evidence(mut live.engine)
+            return reply
+        }
+    }
     let candidate = compile_draft(move draft, live.engine)?
     let reply = publish_candidate(mut live, move candidate, false)?
     // Import starts a new validation generation even for a value-identical snapshot.

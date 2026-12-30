@@ -70,11 +70,13 @@ pub fn Session.stage(mut s: Session, path: str, move value: Value) fails { Sessi
 
 priv fn prepare_write(s: Session, path: str, move value: Value) -> Value fails { SessionIssue } {
     if !s.graph.has_path(path) { fail SessionIssue { code: "WT_INVALID_COMMAND", path: path.clone() } }
+    let decimal = false
     if s.layout.fields.get_view(path) is .Some(field) {
         if field.group || field.template.is_some() { fail bad_request(path) }
+        decimal = decimal_input(s.layout, field)
     }
     if s.rules.contains(path) { fail SessionIssue { code: "WT_READONLY_COMPUTED_FIELD", path: path.clone() } }
-    normalize_input(path, move value, decimal_input_path(s.layout, path), s.layout.decimal, "WT_INVALID_COMMAND")?
+    normalize_input(path, move value, decimal, s.layout.decimal, "WT_INVALID_COMMAND")?
 }
 
 priv fn stage_input(mut s: Session, path: str, move normalized: Value) {

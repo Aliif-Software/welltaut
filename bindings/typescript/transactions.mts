@@ -9,6 +9,7 @@ import type { PreviewView } from './plugins.mjs';
 import type { Session, Snapshot, StructuredImport, Updates } from './protocol.mjs';
 import { request } from './request.mts';
 import { RowIndex, type RowListings } from './rows.mts';
+import { writeRequest } from './scalar.mts';
 import { usesCalendar } from './schema-input.mts';
 import { snapshotData } from './snapshot.mts';
 import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
@@ -169,7 +170,7 @@ export class Transactions {
       if (from !== undefined && from !== toPosition)
         frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
     }
-    if (!alreadyApplied) request(this.#owner.session, { stage: { apply: encodeAction(isolated) } });
+    if (!alreadyApplied) request(this.#owner.session, writeRequest({ stage: { apply: encodeAction(isolated) } }));
     frame.rows.stage(isolated);
     if (['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type)) {
       frame.rowIndex?.clear();
@@ -284,7 +285,7 @@ export class Transactions {
         history.moveDelta = { moves: [{ collectionPath: path, rowKey, from, to }], before: new Map() };
       }
     }
-    return this.#publish(identity, request(this.#owner.session, { batch }), { frame: history, actions });
+    return this.#publish(identity, request(this.#owner.session, writeRequest({ batch })), { frame: history, actions });
   }
 
   preview(commands: readonly Action[]): ChangeSet {
@@ -293,7 +294,7 @@ export class Transactions {
     if (this.#events.plugins.derives) return this.withPreview(commands, (_, change) => change);
     return this.#events.change(
       this.#events.start(true),
-      request(this.#owner.session, { preview: commands.map(captureAction).map(encodeAction) }),
+      request(this.#owner.session, writeRequest({ preview: commands.map(captureAction).map(encodeAction) })),
     );
   }
   #assertCanPreview() {

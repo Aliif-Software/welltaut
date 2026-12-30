@@ -128,7 +128,7 @@ When changing both price and quantity, put both commands in one batch. A subscri
 
 If the second command tries to overwrite a computed field, the engine rejects the batch and discards the first change. A field error during evaluation can remain on a committed document. Inspect the change set and the [validation status](./validation.md) before saving.
 
-For TypeScript, use `execute(commands)` when you already have the complete list. Use `batch()` when later commands depend on staged reads. The JavaScript binding sends each callback write to Blood for immediate validation. The [command measurements](../../../docs/BLOOD-BENCHMARKS.md#commands) time the callback form.
+For TypeScript, use `execute(commands)` when you already have the complete list. Use `batch()` when later commands depend on staged reads. The JavaScript binding sends each callback write to Blood for immediate validation. Blood can prepare independent numeric changes together. Repeated writes and shared formulas use the transaction journal so formulas see the combined values. The [command measurements](../../../docs/BLOOD-BENCHMARKS.md#commands) time the callback form.
 
 ## Observe the result
 

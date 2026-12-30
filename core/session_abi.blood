@@ -6,13 +6,16 @@ priv const MAX_SESSION_BYTES: u64 = 134217728
 // The reply belongs to the handle until a successful take. A short buffer
 // never repeats an operation or advances the revision.
 priv struct Mailbox {
-    live: LiveSession
+    // A scoped handle lease moves its contents out and back. Keep the
+    // multi-kilobyte session in place, even for tiny reads and takes.
+    live: std.Box<LiveSession>
     pending: str
+    scratch: Vec<u8> = []
 }
 
 @export("wt_session_create_v1")
 pub fn session_create_v1() -> u64 {
-    let box = Mailbox { live: new_live_session(), pending: "" }
+    let box = Mailbox { live: std.Box.new(new_live_session()), pending: "" }
     match std.hot.try_box_new_shared(move box) {
         .Ok(handle) => handle,
         .Err(_) => 0,
@@ -24,7 +27,8 @@ pub fn session_submit_v1(handle: u64, input: [u8]) -> i32 {
     if input.len() > MAX_SESSION_BYTES { return -1 }
     let result = std.hot.try_with_box_mut<Mailbox, i32>(handle) { mut box =>
         if !box.pending.is_empty() { return -3 }
-        box.pending = try { execute_command(mut box.live, input)? } catch {
+        let live = box.live.view_of_mut()
+        box.pending = try { execute_command(mut live[0], input)? } catch {
             error => render_failure(error),
         }
         box.pending.len().to_i32()

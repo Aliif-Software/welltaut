@@ -209,8 +209,9 @@ engine.exportState().values.total; // '0.3'
   state imports at 4,000 and 16,000 rows.
 - See the [TypeScript benchmark history](./docs/BENCHMARKS.md) and the
   [Blood and TypeScript comparison](./docs/BLOOD-BENCHMARKS.md). In five runs
-  on an Apple M3 Pro, Blood had lower medians for all nine standard collection
-  cases. TypeScript had lower medians for command dispatch, history and visibility.
+  on an Apple M3 Pro, Blood had lower medians for 50 of 61 Core measurements,
+  including all nine standard collection cases. TypeScript started faster and
+  led on smaller callback batches, history recording and staged subtotal reads.
 
 ## Edge, Server, and UI Reference Apps
 

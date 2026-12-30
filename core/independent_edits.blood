@@ -1,0 +1,112 @@
+namespace welltaut
+
+// Only use precomputed edits when publishing cells has no other effects.
+// Retained history, validation cancellation, visibility and dynamic edges
+// all need the normal journal.
+priv fn independent_edits(s: Session) -> bool {
+    !s.layout.retain_history && s.visibility.rules.is_empty() && s.validation.checks.is_empty() &&
+    s.validation.candidates.is_empty() && s.graph.expanded.edges.is_empty() && s.dirty.is_empty() &&
+    s.conditional.is_empty() && s.frames.is_empty() && !s.trace.enabled && s.host.definitions.is_empty()
+}
+
+priv fn terminal_value(s: Session, path: str, input: Value, name: str) -> Option<Value> {
+    if s.graph.direct.edges.contains(name) || s.exact.contains(name) { return .None }
+    let .Some(expr) = s.rules.get_view(name) else { return .None }
+    scalar_expression(expr, s.cells, s.visibility.omitted, path, input)
+}
+
+@derive(Copy)
+priv struct NumberEdit {
+    index: u64
+    value: f64
+}
+
+// A buffered batch has already checked each write. Compute all prospective
+// numbers and sort by declaration index, as for other staged replies.
+// Repeated inputs and shared consumers need the final combined values,
+// so reject overlaps before changing any cell.
+priv fn plan_numbers(s: Session, edits: [Edit]) -> Option<Vec<NumberEdit>> {
+    if edits.is_empty() || !independent_edits(s) { return .None }
+    let plan = Vec.with_capacity<NumberEdit>(edits.len() * 2)
+    for edit in edits {
+        let Value.Number { value } = edit.value else { return .None }
+        let .Some(index) = s.layout.fields.index_of_opt(edit.path) else { return .None }
+        let .Some(Cell.Ready { value: old }) = s.cells.get_view(edit.path) else { return .None }
+        if same_value(old, edit.value) { return .None }
+        plan.push(NumberEdit { index, value })
+        if s.graph.direct.edges.get_view(edit.path) is .Some(edges) {
+            for name in edges.keys_view() {
+                let .Some(result) = terminal_value(s, edit.path, edit.value, name) else { return .None }
+                let Value.Number { value: next } = result else { return .None }
+                let .Some(previous) = s.cells.get_view(name) else { return .None }
+                if same_cell(previous, Cell.Ready { value: result.clone() }) { return .None }
+                let .Some(target) = s.layout.fields.index_of_opt(name) else { return .None }
+                plan.push(NumberEdit { index: target, value: next })
+            }
+        }
+    }
+    for i in 1..plan.len() {
+        if plan[i - 1].index > plan[i].index {
+            plan.sort_by { a, b => a.index.cmp(b.index) }
+            break
+        }
+    }
+    for i in 1..plan.len() {
+        if plan[i - 1].index == plan[i].index { return .None }
+    }
+    .Some(move plan)
+}
+
+priv fn commit_numbers(mut live: LiveSession, plan: [NumberEdit]) -> str fails { SessionIssue } {
+    let values = std.json.object()
+    for entry in plan {
+        let path = live.engine.layout.fields.keys_view()[entry.index]
+        values.push(path, std.json.Value.from_f64(entry.value))
+    }
+    let data = values.finish().encode()
+    let reply = check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"values\":$data,\"errors\":{},\"decimals\":[]${committed_status(live)}}")?
+    for entry in plan {
+        let path = live.engine.layout.fields.keys_view()[entry.index]
+        live.engine.cells.insert(path.clone(), Cell.Ready { value: Value.Number { value: entry.value } })
+    }
+    reserve_pattern_slot(mut live.engine.patterns)
+    live.revision += 1
+    reply
+}
+
+// After normal snapshot and schema validation, a flat numeric checkpoint
+// with exactly the same declarations can reuse its compiled expressions.
+// Check every formula, even an unaffected one, to exclude volatile calls.
+priv fn checkpoint_numbers(s: Session, draft: Draft) -> Option<Vec<NumberEdit>> {
+    if !independent_edits(s) || !s.exact.is_empty() || s.layout.positions || s.layout.unresolved ||
+        !s.layout.rows.roots.is_empty() || !draft.layout.rows.roots.is_empty() ||
+        s.layout.rows.sequence != draft.layout.rows.sequence || !s.layout.present.is_empty() ||
+        !draft.layout.present.is_empty() || draft.layout.fields.len() != s.layout.fields.len() { return .None }
+    let edits = Vec.new<Edit>()
+    for i in 0..s.layout.fields.len() {
+        let path = s.layout.fields.keys_view()[i]
+        if draft.layout.fields.keys_view()[i] != path || path.contains(".") || path.contains("[") { return .None }
+        let previous = s.layout.fields.values_view()[i]
+        let field = draft.layout.fields.values_view()[i]
+        if previous.group || field.group || previous.template.is_some() || field.template.is_some() ||
+            previous.numeric != field.numeric || previous.has_checks || field.has_checks ||
+            previous.visibility.is_some() || field.visibility.is_some() || previous.rule != field.rule ||
+            !(previous.precision is NumericMode.Infer) || !(field.precision is NumericMode.Infer) { return .None }
+        if field.initial is .Some(initial) {
+            let .Some(old) = previous.initial else { return .None }
+            if !(initial is Value.Number { .. }) || !same_value(old, initial) { return .None }
+        } else if previous.initial.is_some() { return .None }
+        if field.rule.is_some() {
+            let .Some(expr) = s.rules.get_view(path) else { return .None }
+            for node in expr.nodes {
+                if !(node is Node.Number { .. }) && !(node is Node.Bound { .. }) && !(node is Node.Binary { .. }) { return .None }
+            }
+        } else {
+            let .Some(value) = draft.inputs.get_view(path) else { return .None }
+            let .Some(Cell.Ready { value: old }) = s.cells.get_view(path) else { return .None }
+            if !(value is Value.Number { .. }) || !(old is Value.Number { .. }) { return .None }
+            if !same_value(old, value) { edits.push(Edit { path: path.clone(), value: value.to_owned() }) }
+        }
+    }
+    plan_numbers(s, edits)
+}

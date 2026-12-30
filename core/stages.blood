@@ -29,6 +29,7 @@ priv struct Stage {
     append_only: bool = true
     binding_failure: Option<SessionIssue> = .None
     local_reads: Option<bool> = .None
+    local_templates: Set<u64> = Set.new()
     plan: Option<RecordPlan> = .None
     cursor: u64 = 0
     derived: Derivations = Derivations {}
@@ -187,30 +188,34 @@ priv fn exchange_stage(mut live: LiveSession, index: u64) {
     std.mem.swap(mut live.engine.host, mut live.stages[index].state.host)
 }
 
+priv fn apply_stage_operation(mut live: LiveSession, index: u64, operation: Mutation) fails { SessionIssue } {
+    for stage in live.stages {
+        if stage.plan is .Some(plan) { check_derived_edit(plan, operation)? }
+    }
+    if live.stages[index].buffering && operation is Mutation.Write { edit } {
+        let value = prepare_write(live.engine, edit.path, edit.value.clone())?
+        live.stages[index].writes.push(Edit { path: edit.path.clone(), value: move value })
+        return
+    }
+    materialize_stage(mut live, index)
+    // Host function definitions live only for the duration of this
+    // command. Bind such rows before that registration scope expires.
+    if live.engine.host.definitions.is_empty() && may_group_mutation(mut live.stages[index], operation) {
+        stage_structure(mut live.stages[index], operation)?
+        return
+    }
+    bind_pending_rows(mut live.stages[index])?
+    exchange_stage(mut live, index)
+    defer exchange_stage(mut live, index)
+    stage_mutation(mut live.engine, operation)?
+}
+
 priv fn read_or_write_stage(mut live: LiveSession, index: u64, kind: str, query: std.json.Value) -> str fails { SessionIssue } {
     if live.stages[index].binding_failure is .Some(error) { fail error.clone() }
     if live.stages[index].sealed && kind != "read" { fail bad_request(kind) }
     if kind == "apply" {
         let operation = decode_mutation(query)?
-        for stage in live.stages {
-            if stage.plan is .Some(plan) { check_derived_edit(plan, operation)? }
-        }
-        if live.stages[index].buffering && operation is Mutation.Write { edit } {
-            let value = prepare_write(live.engine, edit.path, edit.value.clone())?
-            live.stages[index].writes.push(Edit { path: edit.path.clone(), value: move value })
-            return staged_ok(live)
-        }
-        materialize_stage(mut live, index)
-        // Host function definitions live only for the duration of this
-        // command. Bind such rows before that registration scope expires.
-        if live.engine.host.definitions.is_empty() && may_group_mutation(mut live.stages[index], operation) {
-            stage_structure(mut live.stages[index], operation)?
-            return staged_ok(live)
-        }
-        bind_pending_rows(mut live.stages[index])?
-        exchange_stage(mut live, index)
-        defer exchange_stage(mut live, index)
-        stage_mutation(mut live.engine, operation)?
+        apply_stage_operation(mut live, index, operation)?
         return staged_ok(live)
     }
     if live.stages[index].prepared.is_some() {
