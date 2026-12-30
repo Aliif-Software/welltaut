@@ -143,7 +143,7 @@ priv fn compile_host_request(request: std.json.Value, host: HostFunctions) -> Se
             let layout = empty_layout()
             let declared = decode_fields(schema, "", mut layout, 0)?
             layout.fields = move declared
-            return compile_sections(request, move layout, .None, host)?
+            return compile_sections(request, move layout, .None, host, false)?
         }
     }
     compile_with_inputs(request, fields, host)?
@@ -192,7 +192,7 @@ priv fn compile_with_inputs(request: std.json.Value, fields: Set<str>, host: Hos
         if !fields.contains("rules") { fail bad_request("rules") }
         layout = scalar_layout(inputs, rules, precision)?
     }
-    let s = compile_sections(request, move layout, move today, host)?
+    let s = compile_sections(request, move layout, move today, host, !fields.contains("schema"))?
     if host.inspecting {
         if !edits.is_empty() { fail bad_request("edits") }
         return s
@@ -201,9 +201,17 @@ priv fn compile_with_inputs(request: std.json.Value, fields: Set<str>, host: Hos
     s
 }
 
-priv fn compile_sections(request: std.json.Value, move layout: Layout, move today: Option<str>, host: HostFunctions) -> Session fails { SessionIssue } {
+priv fn needs_rows(layout: Layout) -> bool {
+    for i in 0..layout.fields.len() {
+        let path = layout.fields.keys_view()[i]
+        if path.contains("[") || path.contains(".") || layout.fields.values_view()[i].template.is_some() { return true }
+    }
+    false
+}
+
+priv fn compile_sections(request: std.json.Value, move layout: Layout, move today: Option<str>, host: HostFunctions, check_names: bool) -> Session fails { SessionIssue } {
     if request.get_view("options") is .Some(options) { decode_options(mut layout, options)? }
-    initialize_rows(mut layout)?
+    if check_names || needs_rows(layout) { initialize_rows(mut layout)? }
     compile_candidate(move layout, move today, .None, host, host.inspecting)?
 }
 

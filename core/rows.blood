@@ -160,7 +160,7 @@ priv fn wildcard_keys(rows: Rows, pattern: str) -> Value {
         for root in rows.roots.keys_view() {
             if matches_wildcard(pattern, root) { roots.push(root.clone()) }
         }
-        roots.sort_by { a, b => compare_rows(a, b) }
+        sort_by_row(mut roots)
     } else { roots.push(pattern.clone()) }
     let items = Vec.new<Value>()
     for root in roots {

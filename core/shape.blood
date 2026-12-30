@@ -3,8 +3,28 @@ namespace welltaut
 // Full paths allow direct lookup for a scoped read. Children are sorted
 // independently of declaration order. The row registry owns row ordering.
 priv struct Shape {
+    flat: bool = false
     children: Map<str, Vec<str>> = Map.new()
     unregistered_rows: Map<str, Vec<str>> = Map.new()
+}
+
+priv fn sort_by_name(mut paths: Vec<str>) {
+    paths.sort_by { a, b => compare_names(a, b) }
+}
+
+priv fn shape_children(s: Session, path: str) -> Vec<str> {
+    if s.shape.flat {
+        if !path.is_empty() { return [] }
+        let names = s.layout.fields.keys()
+        for i in 1..names.len() {
+            if compare_names(names[i - 1], names[i]) is std.Ordering.Greater {
+                sort_by_name(mut names)
+                break
+            }
+        }
+        return names
+    }
+    s.shape.children.lookup(path) ?? []
 }
 
 // Compare common ASCII prefixes directly. Across a surrogate boundary the
@@ -40,7 +60,7 @@ priv fn index_fields(fields: Map<str, Declaration>, rows: Rows) -> Shape {
             let paths = fields.keys()
             for i in 1..paths.len() {
                 if compare_names(paths[i - 1], paths[i]) is std.Ordering.Greater {
-                    paths.sort_by { a, b => compare_names(a, b) }
+                    sort_by_name(mut paths)
                     break
                 }
             }
@@ -75,7 +95,7 @@ priv fn index_nested_fields(fields: Map<str, Declaration>, rows: Rows) -> Shape 
         }
     }
     for i in 0..shape.children.len() {
-        shape.children.with_value_mut(i) { mut paths => paths.sort_by { a, b => compare_names(a, b) } }
+        shape.children.with_value_mut(i) { mut paths => sort_by_name(mut paths) }
     }
     shape
 }
@@ -86,6 +106,13 @@ priv fn push_reversed(mut stack: Vec<str>, children: [str]) {
 }
 
 priv fn push_children(s: Session, path: str, mut stack: Vec<str>) {
+    if s.shape.flat {
+        if path.is_empty() {
+            let names = shape_children(s, path)
+            push_reversed(mut stack, names[..])
+        }
+        return
+    }
     if s.shape.unregistered_rows.get_view(path) is .Some(rows) {
         push_reversed(mut stack, rows[..])
     }

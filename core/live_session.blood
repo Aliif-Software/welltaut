@@ -44,7 +44,9 @@ priv fn replace_session(mut live: LiveSession, request: std.json.Value) -> str f
     // The first successful compile owns its entries. Later candidates drop
     // their speculative programs along with the old schema.
     if live.revision > 0 { std.mem.swap(mut candidate.patterns, mut live.engine.patterns) }
-    transfer_validation(live.engine, mut candidate, true)
+    if live.revision > 0 || live.engine.validation.next > 0 || !live.engine.validation.registered.is_empty() {
+        transfer_validation(live.engine, mut candidate, true)
+    }
     live.engine = move candidate
     live.revision += 1
     live.past.clear()

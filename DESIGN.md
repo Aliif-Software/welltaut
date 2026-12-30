@@ -102,12 +102,28 @@ Its implementation uses the following shortcuts.
   declares a calculation, visibility rule or validation. If none do,
   declaration and default checks suffice. An invalid rule still counts
   so the linter can report independent cycles in the same schema.
-- When compiling a schema without rows or visibility rules, Blood can
-  index up to 1,024 inputs with a single terminal formula. It checks that
-  the input accepts numeric writes and that the reply fits the configured
-  limit. Each entry stores the positions of the input, target and
+- On a schema without rows or visibility rules, Blood caches up to 1,024
+  inputs with a single terminal formula lazily on the first eligible
+  numeric edit. Each entry stores the positions of the input, target and
   expression. Every edit reads the current operands. Recompilation creates
   a fresh session. In-place row edits are confined to collection schemas.
+- Flat schemas without templates, dots or brackets mark `Shape.flat` true
+  and skip building `Shape.children` at compile time. Callers that need
+  ordered children compute them on demand.
+- Optional compact exports `wt_session_compile_v1`, `wt_session_export_v1`,
+  and `wt_session_numbers_v2` handle flat ASCII schemas, flat primitive
+  exports and numeric or boolean batch replies without JSON encoding.
+  Any unsupported input, error, non-ASCII string, precision override,
+  diagnostic or oversized reply returns zero or falls back to the pending
+  JSON mailbox before mutating state.
+- Schemas without templates reuse `layout.fields` for symbol lookups
+  instead of copying all field names into a separate `Set`. Fresh compile
+  registrations skip `Graph.unregister` for unseen nodes.
+- The JavaScript binding defers builtin `FunctionRegistry` wrapper
+  creation until `getFunctionRegistry()` reads a builtin, fuses schema
+  depth, default, normalization and calendar checks into one pass, reuses
+  a single stateless lint session per runtime, and assigns monotonic
+  `transactionId` suffixes per engine.
 - A positive compact edit reply contains only primitive values and
   visibility flags. The JavaScript binding checks the reply identity
   before skipping structural work. A JSON reply, including one returned

@@ -68,7 +68,7 @@ priv fn lint_expression(mut report: LintReport, layout: Layout, symbols: Symbols
         }
     }
     let deps = try {
-        check_patterns(expr, path, report.definitions)?
+        if has_call(expr) { check_patterns(expr, path, report.definitions)? }
         bind_expression(path, mut expr, symbols.names, layout, site.validation)?
     } catch {
         SessionIssue { code, path: dep, message, reason, .. } => {
@@ -147,7 +147,7 @@ priv fn lint_declarations(mut report: LintReport, request: std.json.Value) fails
     } else { let _ = report.impure.insert("TODAY") }
     let fields = decode_fields(raw, "", mut layout, 0)?
     layout.fields = move fields
-    initialize_rows(mut layout)?
+    if needs_rows(layout) { initialize_rows(mut layout)? }
     // decode_fields enforces the field limit and initialize_rows checks
     // indexed paths. With no templates, only rules and decimal defaults
     // can require further analysis. Avoid indexing every plain input.

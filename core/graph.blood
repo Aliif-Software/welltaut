@@ -61,6 +61,10 @@ pub fn Graph.has_path(g: Graph, target: str) -> bool {
 
 pub fn Graph.register(mut g: Graph, target: str, deps: [str]) {
     g.unregister(target)
+    g.register_fresh(target, deps)
+}
+
+pub fn Graph.register_fresh(mut g: Graph, target: str, deps: [str]) {
     let seen = Set.new<str>()
     let ordered = Vec.new<str>()
     for dep in deps {

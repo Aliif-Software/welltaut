@@ -143,6 +143,32 @@ priv fn bind_rule(owner: str, mut rule: Expression, fields: Set<str>, layout: La
     bind_expression(owner, mut rule, fields, layout, false)?
 }
 
+priv fn bind_rule_declared(owner: str, mut rule: Expression, declared: Map<str, Declaration>, layout: Layout) -> Vec<str> fails { SessionIssue } {
+    if !layout.positions && !owner.contains("[") {
+        if bind_simple_root(mut rule, Set.new(), declared, false) is .Some(deps) { return deps }
+    }
+    let names = Set.new<str>()
+    for name in declared.keys_view() { let _ = names.insert(name.clone()) }
+    bind_references(owner, mut rule, names, layout, false)?
+}
+
+priv fn bind_simple_root(mut rule: Expression, fields: Set<str>, declared: Map<str, Declaration>, has_names: bool) -> Option<Vec<str>> {
+    for node in rule.nodes {
+        if node is Node.Identifier { name } {
+            let found = if has_names { fields.contains(name) } else { declared.contains(name) }
+            if name.starts_with("$$") || !found { return .None }
+        } else if node is Node.Member || node is Node.Index || node is Node.Wildcard { return .None }
+    }
+    let deps = Vec.new<str>()
+    for i in 0..rule.nodes.len() {
+        if rule.nodes[i] is Node.Identifier { name } {
+            deps.push(name.clone())
+            rule.nodes[i] = Node.Bound { name: name.clone(), path: name.clone() }
+        }
+    }
+    .Some(move deps)
+}
+
 priv fn binds_value(owner: str, scope: RowScope, fields: Set<str>) -> bool {
     if !scope.ends.is_empty() {
         let sibling = "${owner[..scope.ends[scope.ends.len() - 1]]}.value"
@@ -155,21 +181,7 @@ priv fn bind_expression(owner: str, mut rule: Expression, fields: Set<str>, layo
     // A root formula containing only plain field references needs no
     // access tree or row scope. Preserve the node order and repeated reads.
     if !validation && !layout.positions && !owner.contains("[") {
-        let simple = for node in rule.nodes {
-            if node is Node.Identifier { name } {
-                if name.starts_with("$$") || !fields.contains(name) { break false }
-            } else if node is Node.Member || node is Node.Index || node is Node.Wildcard { break false }
-        } else { true }
-        if simple {
-            let deps = Vec.new<str>()
-            for i in 0..rule.nodes.len() {
-                if rule.nodes[i] is Node.Identifier { name } {
-                    deps.push(name.clone())
-                    rule.nodes[i] = Node.Bound { name: name.clone(), path: name.clone() }
-                }
-            }
-            return deps
-        }
+        if bind_simple_root(mut rule, fields, Map.new(), true) is .Some(deps) { return deps }
     }
     bind_references(owner, mut rule, fields, layout, validation)?
 }

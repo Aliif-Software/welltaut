@@ -37,7 +37,7 @@ priv fn read_column(cells: Map<str, Cell>, omitted: Set<str>, pattern: str, runt
     for path in cells.keys_view() {
         if matches_wildcard(pattern, path) { paths.push(path.clone()) }
     }
-    paths.sort_by { a, b => compare_rows(a, b) }
+    sort_by_row(mut paths)
     column_values(cells, omitted, paths, runtime)?
 }
 

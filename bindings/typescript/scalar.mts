@@ -37,7 +37,9 @@ export function executeWrite<C extends CapturedWrite>(
 }
 
 const capacity = 65536;
+const batchCapacity = 131072;
 const prefix = 256;
+const emptyRecord: Readonly<Record<string, never>> = Object.freeze({});
 export function scalarTransport(wasm: EngineExports) {
   const submit = wasm.wt_session_edit_v1;
   if (typeof submit !== 'function') return;
@@ -63,9 +65,12 @@ export function scalarTransport(wasm: EngineExports) {
     captured = undefined;
     if ('preview' in command && command.preview.length !== 1) return;
     if ('batch' in command && command.batch.length > 1) {
-      const n = submitNumbers(wasm, handle, command.batch);
-      if (n < 0) throw new Error('Invalid numeric batch response');
-      return n ? take(n) : undefined;
+      const reply = submitNumbers(wasm, handle, command.batch, ensureScratch, readBatch, take);
+      if (publication && reply && reply.compact) {
+        publication.scalar = reply.result;
+        publication.effective = reply.effective;
+      }
+      return reply?.result;
     }
     if ('stage' in command && ('begin' in command.stage || 'finish' in command.stage)) {
       if (typeof wasm.wt_session_stage_v1 !== 'function') return;
@@ -134,6 +139,46 @@ export function scalarTransport(wasm: EngineExports) {
     return reply;
   };
 
+  function ensureScratch(size: number): number | undefined {
+    if (size > prefix + capacity) return undefined;
+    if (!pointer || !bytes.byteLength) refresh();
+    return pointer;
+  }
+
+  function readBatch(length: number, outPtr: number, outCap: number, take: (size: number) => SessionResult) {
+    if (length === 0) return undefined;
+    if (length < -3) return { result: take(-length), compact: false, effective: false };
+    if (length < 8 || length > outCap) throw new Error('Invalid scalar batch response');
+    const outBytes = new Uint8Array(wasm.memory.buffer, outPtr, length);
+    const outView = new DataView(outBytes.buffer, outPtr, length);
+    const revision = outView.getUint32(0, true) + outView.getUint32(4, true) * 4294967296;
+    const values: Updates['values'] = {};
+    for (let i = 8; i < length;) {
+      const tag = outView.getUint8(i++);
+      const size = outView.getUint8(i++);
+      let name = '';
+      for (let j = 0; j < size; j++) name += String.fromCharCode(outBytes[i++]!);
+      if (tag === 0) {
+        values[name] = outView.getFloat64(i, true);
+        i += 8;
+      } else if (tag <= 2) values[name] = tag === 2;
+      else throw new Error('Invalid scalar batch tag');
+    }
+    return {
+      result: {
+        ok: true as const,
+        values,
+        errors: emptyRecord,
+        decimals: [],
+        revision,
+        canUndo: false,
+        canRedo: false,
+      } satisfies Updates & { revision: number; canUndo: boolean; canRedo: boolean },
+      compact: true,
+      effective: length > 8,
+    };
+  }
+
   function readReply(
     length: number,
     op: 'edit' | 'apply' | 'begin' | 'finish',
@@ -154,7 +199,7 @@ export function scalarTransport(wasm: EngineExports) {
     const result: Updates & { revision: number; canUndo: boolean; canRedo: boolean } = {
       ok: true,
       values,
-      errors: {},
+      errors: emptyRecord,
       decimals: [],
       revision,
       canUndo: false,
@@ -177,8 +222,22 @@ export function scalarTransport(wasm: EngineExports) {
 
 // The public dispatcher has already captured and validated every edit.
 // A bounded packed request also fits the JSON limit in the worst case.
-function submitNumbers(wasm: EngineExports, handle: bigint, edits: readonly Mutation[]) {
-  if (typeof wasm.wt_session_numbers_v1 !== 'function') return 0;
+function submitNumbers(
+  wasm: EngineExports,
+  handle: bigint,
+  edits: readonly Mutation[],
+  ensureScratch: (size: number) => number | undefined,
+  readBatch: (
+    length: number,
+    outPtr: number,
+    outCap: number,
+    take: (size: number) => SessionResult,
+  ) => { result: SessionResult; compact: boolean; effective: boolean } | undefined,
+  take: (size: number) => SessionResult,
+) {
+  const v2 = wasm.wt_session_numbers_v2;
+  const v1 = wasm.wt_session_numbers_v1;
+  if (typeof v2 !== 'function' && typeof v1 !== 'function') return undefined;
   let size = 0;
   for (const edit of edits) {
     if (
@@ -188,12 +247,15 @@ function submitNumbers(wasm: EngineExports, handle: bigint, edits: readonly Muta
       typeof edit.payload !== 'number' ||
       edit.path.length >= 256
     )
-      return 0;
+      return undefined;
     size += edit.path.length + 9;
-    if (size > 1_048_576) return 0;
+    if (size > 1_048_576) return undefined;
   }
-  const ptr = wasm.blood_alloc(size, 16) >>> 0;
-  if (!ptr) return 0;
+  const reusable = ensureScratch(size);
+  const ptr = reusable ?? wasm.blood_alloc(size, 16) >>> 0;
+  if (!ptr) return undefined;
+  let outPtr = 0;
+  let outCap = 0;
   try {
     const data = new DataView(wasm.memory.buffer, ptr, size);
     let at = 0;
@@ -201,14 +263,31 @@ function submitNumbers(wasm: EngineExports, handle: bigint, edits: readonly Muta
       data.setUint8(at++, edit.path.length);
       for (let i = 0; i < edit.path.length; i++) {
         const byte = edit.path.charCodeAt(i);
-        if (byte >= 128) return 0;
+        if (byte >= 128) return undefined;
         data.setUint8(at++, byte);
       }
       data.setFloat64(at, edit.payload as number, true);
       at += 8;
     }
-    return wasm.wt_session_numbers_v1(handle, ptr, size);
+    if (typeof v2 === 'function') {
+      const wantOut = Math.min(batchCapacity, Math.max(256, edits.length * 24 + 16));
+      if (reusable !== undefined && size + wantOut <= prefix + capacity) {
+        const n = v2(handle, ptr, size, reusable + size, wantOut);
+        return readBatch(n, reusable + size, wantOut, take);
+      }
+      outCap = wantOut;
+      outPtr = wasm.blood_alloc(outCap, 16) >>> 0;
+      if (outPtr) {
+        const n = v2(handle, ptr, size, outPtr, outCap);
+        return readBatch(n, outPtr, outCap, take);
+      }
+    }
+    if (typeof v1 !== 'function') return undefined;
+    const n = v1(handle, ptr, size);
+    if (n < 0) throw new Error('Invalid numeric batch response');
+    return n ? { result: take(n), compact: false, effective: false } : undefined;
   } finally {
-    wasm.blood_free(ptr, size);
+    if (outPtr) wasm.blood_free(outPtr, outCap);
+    if (reusable === undefined) wasm.blood_free(ptr, size);
   }
 }

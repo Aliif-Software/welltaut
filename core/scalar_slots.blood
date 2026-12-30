@@ -2,33 +2,12 @@ namespace welltaut
 
 // Keep only indices, never computed values. Replacing a schema builds a
 // fresh Session. The in-place table editor only runs on collection schemas.
+// Slots are populated lazily on the first eligible numeric edit.
 @derive(Copy)
 priv struct ScalarSlots {
     index: u64
     target: u64
     rule: u64
-}
-
-// Plan independent terminals while the compiled graph is hot. The graph
-// can also contain unresolved names, computed inputs and decimal editors.
-// Require the same write checks as a first numeric edit, without writing.
-priv fn index_scalar_slots(mut s: Session) {
-    if !independent_edits(s) || !s.layout.rows.roots.is_empty() { return }
-    let edges = s.graph.direct.edges
-    // Bound both the scan and retained indices on large schemas.
-    for i in 0..edges.len() {
-        if i >= 1024 { break }
-        let targets = edges.values_view()[i]
-        if targets.len() != 1 { continue }
-        let path = edges.keys_view()[i]
-        let name = targets.keys_view()[0]
-        let .Some(index) = s.cells.index_of_opt(path) else { continue }
-        let .Some(slots) = terminal_slots(s, path, index, name) else { continue }
-        try { let _ = prepare_write(s, path, Value.Number { value: 0.0 })? } catch {
-            SessionIssue { .. } => continue,
-        }
-        s.scalar_slots.insert(path.clone(), slots)
-    }
 }
 
 priv fn terminal_slots(s: Session, path: str, index: u64, name: str) -> Option<ScalarSlots> {

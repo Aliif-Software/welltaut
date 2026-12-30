@@ -1,4 +1,5 @@
 import { maxSessionBytes } from './calculate.mts';
+import { getCompact, type CompactOps } from './compact.mts';
 import { EngineEvents } from './engine-events.mts';
 import { createInternalHost, type InternalHost } from './engine-host.mts';
 import {
@@ -36,7 +37,7 @@ import type {
 } from './protocol.mjs';
 import { request, structuredContext, importDocument } from './request.mts';
 import { RowIndex, RowListings } from './rows.mts';
-import { normalizeSchema, usesCalendar } from './schema-input.mts';
+import { prepareSchema } from './schema-input.mts';
 import { snapshotData } from './snapshot.mts';
 import { emptyChange, type SyncResult } from './stage.mts';
 import { Transactions, type CommitOptions } from './transactions.mts';
@@ -74,6 +75,7 @@ export class Engine {
   readonly #runtime: Pick<Runtime, 'createSession'> & { reserveSchema?(fields: number, rules: number): void };
   readonly #events: EngineEvents;
   readonly [internalHost]: InternalHost;
+  #compact?: CompactOps;
   #functions: FunctionHost;
   #compiled = false;
   get session(): Session {
@@ -133,8 +135,10 @@ export class Engine {
     );
   }
   #open() {
+    const base = this.#runtime.createSession();
+    this.#compact = getCompact(base);
     return new FunctionHost(
-      this.#runtime.createSession(),
+      base,
       (error) => this.logError('Validation function failed', error),
       this.#registry,
       (evaluate, args) =>
@@ -143,7 +147,7 @@ export class Engine {
           formatDate: this.#formatDate,
           timeZone: this.#timeZone,
         }),
-      this.#registry ? undefined : builtinRegistry(this.#runtime),
+      this.#registry ? undefined : () => builtinRegistry(this.#runtime),
     );
   }
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback, options?: { pure?: boolean }) {
@@ -194,8 +198,40 @@ export class Engine {
       this.#transactions.reopen();
       this.#disposed = false;
     }
-    const normalized = normalizeSchema(schema, this.#runtime.reserveSchema);
-    const calendar = usesCalendar(normalized);
+    if (
+      this.#compact &&
+      !this.#sink &&
+      !this.#decimal &&
+      !this.#defaultPrecision &&
+      !this.#registry &&
+      !this.#functions.hasExtensions &&
+      !functions.length &&
+      !plugins.length
+    ) {
+      const compactOptions = {
+        maxReplyBytes: maxSessionBytes,
+        ...options,
+        ...this.getCollectionLimits(),
+        maxHiddenResetPasses: this.#limits.maxHiddenResetPasses,
+      };
+      if (this.#compact.compile(schema, compactOptions, this.#runtime.reserveSchema)) {
+        this.#functions.freeze();
+        this.#rows.clear();
+        this.#rowIndex.clear();
+        this.#compiled = true;
+        this.#revision++;
+        this.#schemaRevision++;
+        this.#recordRevision++;
+        this.#functions.dateForEvaluation = undefined;
+        this.#version = options.schemaVersion;
+        this.#transactions.positionBindings = false;
+        this.#precision = options.defaultPrecision;
+        install?.();
+        this.#events.compiled(schema);
+        return;
+      }
+    }
+    const { schema: normalized, calendar } = prepareSchema(schema, this.#runtime.reserveSchema);
     const compile = {
       schema: normalized,
       options: {
@@ -352,6 +388,10 @@ export class Engine {
 
   exportState(): OrderedSnapshot {
     this.assertCompiled();
+    if (this.#compact && !this.#functions.hasExtensions && !this.#functions.dateForEvaluation) {
+      const fast = this.#compact.exportState();
+      if (fast) return fast;
+    }
     return request(this.session, { export: null }).state;
   }
   importState(state: Snapshot, options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean }): ChangeSet {

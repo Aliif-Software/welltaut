@@ -167,13 +167,15 @@ export class FunctionHost implements Session {
   #calling = false;
 
   readonly #registry?: Registry;
-  readonly #defaults?: RegistryView;
+  readonly #defaults?: RegistryView | (() => RegistryView);
 
   readonly view = Object.freeze({
     get: (name: string) =>
       this.#registry
         ? this.#registry.get(name)
-        : (this.#extensions.get(name) ?? this.#defaults?.get(name) ?? builtins.get(name)),
+        : (this.#extensions.get(name) ??
+          (typeof this.#defaults === 'function' ? this.#defaults().get(name) : this.#defaults?.get(name)) ??
+          builtins.get(name)),
     isFrozen: () => this.#frozen || !!this.#registry?.isFrozen(),
   });
 
@@ -185,7 +187,7 @@ export class FunctionHost implements Session {
     onError: (error: unknown) => void,
     registry?: Registry,
     lazy?: LazyHandler,
-    defaults?: RegistryView,
+    defaults?: RegistryView | (() => RegistryView),
   ) {
     this.#lazy = lazy;
     this.#defaults = defaults;
@@ -238,6 +240,10 @@ export class FunctionHost implements Session {
       name,
       Object.freeze({ name, arity: Object.freeze({ ...arity }), mode: 'eager', evaluate, ...options }),
     );
+  }
+
+  get hasExtensions() {
+    return this.#extensions.size > 0;
   }
 
   onRevision(listener: (revision: number | null) => void) {

@@ -13,6 +13,8 @@ export type LintOptions = Calculation['options'] & { registry?: RegistryView };
 // The registry is a lookup-only view. Ask Blood which names actually occur
 // (including in dormant templates), then send only the relevant metadata.
 export function createLinter(runtime: Pick<Runtime, 'createSession'>) {
+  let shared: ReturnType<Runtime['createSession']> | undefined;
+  let inUse = false;
   return function lintSchema(schema: Schema, { registry, ...options }: LintOptions = {}): SchemaLintResult {
     try {
       checkSchemaDepth(schema);
@@ -30,8 +32,11 @@ export function createLinter(runtime: Pick<Runtime, 'createSession'>) {
         ],
       };
     }
-    const session = runtime.createSession();
+    const pooled = !inUse;
+    if (pooled) inUse = true;
+    let session;
     try {
+      session = pooled ? (shared ??= runtime.createSession()) : runtime.createSession();
       const result = request(session, { lint: { schema, options } });
       if (!registry || !result.functionNames.length) return result.lint;
       const custom: string[] = [];
@@ -45,8 +50,15 @@ export function createLinter(runtime: Pick<Runtime, 'createSession'>) {
         if (builtin === 'MATCH' && definition?.mode !== 'lazy') matchers.push(name);
       }
       return request(session, { lint: { schema, options, custom, matchers, impure } }).lint;
+    } catch (error) {
+      if (pooled && session === shared) {
+        shared = undefined;
+        session?.dispose();
+      }
+      throw error;
     } finally {
-      session.dispose();
+      if (pooled) inUse = false;
+      else session?.dispose();
     }
   };
 }

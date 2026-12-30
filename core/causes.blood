@@ -58,6 +58,6 @@ priv fn cause_paths(mut visited: Set<str>, s: Session, problem: EvalIssue) -> Ve
         let _ = visited.insert(path.clone())
         result.push(path.clone())
     }
-    result.sort_by { a, b => compare_names(a, b) }
+    sort_by_name(mut result)
     result
 }

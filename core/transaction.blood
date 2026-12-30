@@ -87,7 +87,7 @@ priv fn stage_input(mut s: Session, path: str, move normalized: Value) {
             return
         }
     }
-    journal_visibility(mut s, path)
+    if !s.visibility.current.is_empty() { journal_visibility(mut s, path) }
     write_cell(mut s, path, move next)
     dirty_dependents(mut s, path)
 }

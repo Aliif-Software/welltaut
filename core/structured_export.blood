@@ -16,7 +16,8 @@ priv fn projection_failure(s: Session, at: Location, issue: EvalIssue, phase: st
 
 priv fn project_record(s: Session, at: Location, options: Projection, mut budget: JsonBudget) -> std.json.Value fails { SessionIssue } {
     let object = std.json.object()
-    let .Some(children) = s.shape.children.get_view(at.path) else { return object.finish() }
+    let children = shape_children(s, at.path)
+    if children.is_empty() { return object.finish() }
     let offset = if at.path.is_empty() { 0 } else { at.path.len() + 1 }
     for path in children {
         let name = path[offset..].clone()

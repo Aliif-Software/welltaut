@@ -49,10 +49,14 @@ priv fn calls_decimal(rule: Expression) -> bool {
 
 // Appends usually supply a column in numeric slot order. Imported rows and
 // explicit declarations can arrive in any order, including after a gap.
+priv fn sort_by_row(mut column: Vec<str>) {
+    column.sort_by { a, b => compare_rows(a, b) }
+}
+
 priv fn sort_column(mut column: Vec<str>) {
     for i in 1..column.len() {
         if compare_rows(column[i - 1], column[i]) is std.Ordering.Greater {
-            column.sort_by { a, b => compare_rows(a, b) }
+            sort_by_row(mut column)
             return
         }
     }
@@ -109,7 +113,7 @@ priv fn bind_columns(mut s: Session, columns: Map<str, Vec<str>>) {
     }
 }
 
-priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool, mut values: Map<str, Vec<str>>) fails { SessionIssue } {
+priv fn compile_field_with(mut s: Session, path: str, field: Declaration, names: Set<str>, declared: Map<str, Declaration>, has_names: bool, symbolic: bool, mut values: Map<str, Vec<str>>) fails { SessionIssue } {
     let strictness = s.layout.unresolved
     s.layout.unresolved = strictness || field.runtime
     let dependencies = Vec.new<str>()
@@ -119,7 +123,11 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
         let expr = declared_rule(path, source)?
         inspect_calls(mut s.host, expr, path)?
         if field.precision is NumericMode.Infer && calls_decimal(expr) { decimal = true }
-        dependencies = bind_rule(path, mut expr, names, s.layout)?
+        dependencies = if has_names {
+            bind_rule(path, mut expr, names, s.layout)?
+        } else {
+            bind_rule_declared(path, mut expr, declared, s.layout)?
+        }
         if infer && field.visibility.is_some() { values.insert(path.clone(), dependencies.clone()) }
         if !symbolic { s.rules.insert(path.clone(), move expr) }
     }
@@ -127,7 +135,11 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
         // The graph also orders visibility. Precision follows only value edges.
         let expr = declared_rule(path, visibility.source)?
         inspect_calls(mut s.host, expr, path)?
-        let inputs = bind_rule(path, mut expr, names, s.layout)?
+        let inputs = if has_names {
+            bind_rule(path, mut expr, names, s.layout)?
+        } else {
+            bind_rule_declared(path, mut expr, declared, s.layout)?
+        }
         for name in inputs { dependencies.push(name.clone()) }
         if !symbolic {
             let explicit_decimal = field.precision is NumericMode.Infer && calls_decimal(expr)
@@ -137,7 +149,14 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
             if visibility.on_hide == "reset" { let _ = s.visibility.reset_on_hide.insert(path.clone()) }
         }
     }
-    if !field.checks.is_empty() { compile_checks(mut s, path, field, names, symbolic)? }
+    if !field.checks.is_empty() {
+        let check_names = if has_names { names.clone() } else {
+            let copy = Set.new<str>()
+            for key in declared.keys_view() { let _ = copy.insert(key.clone()) }
+            copy
+        }
+        compile_checks(mut s, path, field, check_names, symbolic)?
+    }
     if decimal { let _ = s.exact.insert(path.clone()) }
     if field.initial is .Some(initial) {
         let value = normalize_input(path, initial.clone(), decimal_input(s.layout, field), s.layout.decimal, "COMPILE_INVALID_METADATA")?
@@ -145,11 +164,21 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
     } else if !symbolic {
         s.cells.insert(path.clone(), Cell.Missing)
     }
-    s.graph.register(path, dependencies)
+    if !symbolic && dependencies.is_empty() {
+        s.graph.declarations.insert(path.clone(), [])
+    } else if !symbolic {
+        s.graph.register_fresh(path, dependencies)
+    } else {
+        s.graph.register(path, dependencies)
+    }
     // Templates leave the live graph before precision inference. Keep their
     // inputs here. Ordinary formulas can reuse the graph's own edges.
     if infer && symbolic && field.visibility.is_none() { values.insert(path.clone(), move dependencies) }
     s.layout.unresolved = strictness
+}
+
+priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool, mut values: Map<str, Vec<str>>) fails { SessionIssue } {
+    compile_field_with(mut s, path, field, names, Map.new(), true, symbolic, mut values)?
 }
 
 priv fn cycle_issue() -> SessionIssue {
@@ -174,18 +203,25 @@ priv fn index_position_fields(mut layout: Layout) {
 }
 
 priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inputs: Option<Map<str, Value>>, host: HostFunctions, staged: bool) -> Session fails { SessionIssue } {
-    let symbols = collect_symbols(layout)?
+    if layout.fields.len() > 100000 { fail invalid_field("") }
+    let has_templates = !layout.templates.is_empty()
+    let has_nested = if !has_templates {
+        for path in layout.fields.keys_view() {
+            if path.contains(".") || path.contains("[") { break true }
+        } else { false }
+    } else { false }
+    let symbols = if has_templates { collect_symbols(layout)? } else { Symbols { names: Set.new(), templates: Map.new() } }
     index_position_fields(mut layout)
     let s = empty_session(Set.new(), move today)
     s.host = host.clone()
-    s.shape = index_shape(layout)
+    s.shape = if !has_templates && !has_nested { Shape { flat: true } } else { index_shape(layout) }
     s.layout = move layout
     // Take the declaration table out while compiling it. Bindings consult the
     // complete symbol index and the row registry, independent of source order.
     let values = Map.new<str, Vec<str>>()
     let fields = std.mem.replace(mut s.layout.fields, Map.new())
     for i in 0..fields.len() {
-        compile_field(mut s, fields.keys_view()[i], fields.values_view()[i], symbols.names, false, mut values)?
+        compile_field_with(mut s, fields.keys_view()[i], fields.values_view()[i], symbols.names, fields, has_templates, false, mut values)?
     }
     s.layout.fields = move fields
     if s.layout.positions { index_positions(mut s) }
@@ -205,8 +241,24 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
             s.graph.unregister(symbols.templates.keys_view()[remaining])
         }
     }
-    let columns = collect_columns(s.layout.fields)
-    bind_columns(mut s, columns)
+    let has_rows = for i in 0..s.layout.fields.len() {
+        if s.layout.fields.keys_view()[i].contains("[") { break true }
+    } else { false }
+    let has_wildcard = false
+    if !has_rows && s.graph.partial.edges.is_empty() && symbols.templates.is_empty() {
+        for dependencies in s.graph.declarations.values_view() {
+            for key in dependencies {
+                if key.contains("[*]") { has_wildcard = true; break }
+            }
+            if has_wildcard { break }
+        }
+    }
+    let columns = if has_rows || !s.graph.partial.edges.is_empty() || !symbols.templates.is_empty() {
+        collect_columns(s.layout.fields)
+    } else { Map.new<str, Vec<str>>() }
+    if !columns.is_empty() || has_wildcard || !symbols.templates.is_empty() || !s.validation.checks.is_empty() {
+        bind_columns(mut s, columns)
+    }
     let .Some(plan) = full_plan(s.graph) else { fail graph_cycle(s.graph) }
     if !s.exact.is_empty() { resolve_precision(mut s, symbols, columns, move values) }
     if inputs is .Some(ready) {
@@ -225,8 +277,7 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
         return s
     }
     recompute(mut s, plan, false)?
-    reset_hidden(mut s)?
+    if !s.visibility.reset_on_hide.is_empty() { reset_hidden(mut s)? }
     reserve_pattern_slot(mut s.patterns)
-    if inputs.is_none() { index_scalar_slots(mut s) }
     s
 }

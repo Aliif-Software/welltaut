@@ -170,14 +170,14 @@ priv fn plan_object(s: Session, mut planner: RecordPlanner, at: Location, scope:
         else { at.path[scope.base + 1..].clone() }
     let .Some(templates) = s.record_shapes else { fail bad_request("shape") }
     if scope.template.is_some() || planner.plan.replace {
-        let shape = if scope.template is .Some(id) { templates[id] } else { s.shape }
-        if shape.children.get_view(parent) is .Some(children) {
+        let children = if scope.template is .Some(id) { templates[id].children.lookup(parent) ?? [] } else { shape_children(s, parent) }
+        if !children.is_empty() {
             let start = if parent.is_empty() { 0 } else { parent.len() + 1 }
             for child in children { let _ = names.insert(child[start..].clone()) }
         }
     }
     let ordered = names.items_view().to_vec()
-    ordered.sort_by { a, b => compare_names(a, b) }
+    sort_by_name(mut ordered)
     for name in ordered {
         let next = property_at(at, name)
         let supplied = data.get_view(name).is_some()

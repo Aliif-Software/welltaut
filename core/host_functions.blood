@@ -12,8 +12,15 @@ priv struct HostFunctions {
     functions: Set<str> = Set.new()
 }
 
+priv fn has_call(expr: Expression) -> bool {
+    for node in expr.nodes {
+        if node is Node.Call { .. } { return true }
+    }
+    false
+}
+
 priv fn inspect_calls(mut host: HostFunctions, expr: Expression, owner: str) fails { SessionIssue } {
-    if !host.discover { check_patterns(expr, owner, host.definitions)? }
+    if !host.discover && has_call(expr) { check_patterns(expr, owner, host.definitions)? }
     if !host.inspecting { return }
     for name in expr.called_functions() { let _ = host.functions.insert(name.clone()) }
 }

@@ -1,4 +1,5 @@
 import { encodeJson, decodeJson } from './array-transport.mts';
+import { createCompactTransport, registerCompact } from './compact.mts';
 import type { Calculation, Command, FunctionCommand, Result, Runtime, Session, SessionResult } from './protocol.mjs';
 import { scalarTransport } from './scalar.mts';
 
@@ -79,6 +80,7 @@ export function createRuntime(
       : undefined;
 
   const scalar = scalarTransport(wasm);
+  const compact = createCompactTransport(wasm);
   function createSession(): Session {
     const handle = wasm.wt_session_create_v1();
     if (!handle) throw new Error('Cannot allocate session');
@@ -90,6 +92,7 @@ export function createRuntime(
       });
     }
     const decodePending = (n: number) => decodeJson(take(n)) as SessionResult;
+    let setRevision: ((next: number) => void) | undefined;
     const session: Session = transportSession(
       (input) => {
         const n = scratch(input.length, (ptr) => {
@@ -103,7 +106,15 @@ export function createRuntime(
         if (wasm.wt_session_dispose_v1(handle) !== 1) throw new Error('Invalid session handle');
       },
       scalar && ((command) => scalar(handle, command, decodePending)),
+      (update) => {
+        setRevision = update;
+      },
     );
+    if (compact)
+      registerCompact(
+        session,
+        compact(handle, (next) => setRevision?.(next)),
+      );
     cleanup?.register(session, handle, session);
     return session;
   }
@@ -140,6 +151,7 @@ function transportSession(
   exchange: (input: Uint8Array) => string,
   release: () => void,
   direct?: (command: Command | FunctionCommand) => SessionResult | undefined,
+  attachRevision?: (update: (next: number) => void) => void,
 ): Session {
   let disposed = false;
   let revision = 0;
@@ -155,6 +167,12 @@ function transportSession(
       }
     }
   }
+  attachRevision?.((next) => {
+    if (next !== revision) {
+      revision = next;
+      notify(revision);
+    }
+  });
   function dispose() {
     if (disposed) return;
     disposed = true;

@@ -45,11 +45,14 @@ priv fn number_plan(s: Session, edits: [Edit], prepared: bool) -> Option<Vec<Num
         let .Some(index) = s.layout.fields.index_of_opt(edit.path) else { return .None }
         if !prepared {
             if !plan.is_empty() && index <= plan[plan.len() - 1].index { return .None }
-            try { let _ = prepare_write(s, edit.path, edit.value.clone())? } catch { SessionIssue { .. } => return .None }
+            let field = s.layout.fields.values_view()[index]
+            if field.group || field.template.is_some() || field.rule.is_some() || decimal_input(s.layout, field) || !value.is_finite() {
+                return .None
+            }
         }
         let .Some(Cell.Ready { value: old }) = s.cells.get_view(edit.path) else { return .None }
         if same_value(old, edit.value) { return .None }
-        plan.push(NumberEdit { index, value })
+        plan.push(NumberEdit { index, value: if value == 0.0 { 0.0 } else { value } })
         if s.graph.direct.edges.get_view(edit.path) is .Some(edges) {
             for name in edges.keys_view() {
                 let .Some(result) = terminal_value(s, edit.path, edit.value, name) else { return .None }
@@ -87,9 +90,14 @@ priv fn commit_numbers(mut live: LiveSession, plan: [NumberEdit]) -> str fails {
 }
 
 priv fn publish_numbers(mut live: LiveSession, plan: [NumberEdit]) {
+    let aligned = live.engine.cells.len() == live.engine.layout.fields.len()
     for entry in plan {
         let path = live.engine.layout.fields.keys_view()[entry.index]
-        live.engine.cells.insert(path.clone(), Cell.Ready { value: Value.Number { value: entry.value } })
+        if aligned && live.engine.cells.keys_view()[entry.index] == path {
+            live.engine.cells.with_value_mut(entry.index) { mut cell => cell = Cell.Ready { value: Value.Number { value: entry.value } } }
+        } else {
+            live.engine.cells.insert(path.clone(), Cell.Ready { value: Value.Number { value: entry.value } })
+        }
     }
     reserve_pattern_slot(mut live.engine.patterns)
     live.revision += 1

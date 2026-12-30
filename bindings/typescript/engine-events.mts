@@ -22,6 +22,7 @@ export interface Publication {
 // visibility map. Each commit still owns its values and diagnostics.
 const emptyPaths = immutable<string[]>([]);
 const noVisibility = immutable<Record<string, boolean>>({});
+const emptyErrors = immutable<Record<string, Diagnostic>>({});
 
 function changed(cs: ChangeSet) {
   return (
@@ -44,6 +45,7 @@ export class EngineEvents {
   clock: () => number;
   logger: EngineOptions['logger'];
   #id?: () => string;
+  #seq = 0;
   trace?: EngineOptions['onTrace'];
   #onQueuedError?: EngineOptions['onQueuedDispatchError'];
   #duringCommit = false;
@@ -151,10 +153,9 @@ export class EngineEvents {
   // These callbacks belong to the start of the outer transaction. Either
   // can throw, so run them before the session accepts a write.
   start(preview = false): TransactionIdentity {
-    const transactionId = preview
-      ? 'preview'
-      : (this.#id?.() ?? `txn-${this.clock()}-${Math.random().toString(36).slice(2, 9)}`);
-    return { transactionId, timestamp: this.clock() };
+    const now = this.clock();
+    const transactionId = preview ? 'preview' : (this.#id?.() ?? `txn-${now}-${++this.#seq}`);
+    return { transactionId, timestamp: now };
   }
   // Compact records contain only primitives and optional visibility flags.
   // The decoder has already established whether the reply has any records.
@@ -163,7 +164,7 @@ export class EngineEvents {
       transactionId: identity.transactionId,
       timestamp: identity.timestamp,
       changes: Object.freeze(result.values),
-      errors: Object.freeze({}),
+      errors: emptyErrors,
       deletedPaths: emptyPaths,
       visibilityChanges: result.visibilityChanges ? Object.freeze(result.visibilityChanges) : noVisibility,
     });
