@@ -1,6 +1,8 @@
 # Blood and TypeScript benchmarks
 
-In Node, importing Blood and finishing the first invoice took **10.630 ms** against **11.153 ms** for TypeScript. Blood imported faster but spent more time on the first calculation, which includes WebAssembly compilation. Blood used more resident memory for small documents. With 10,000 and 50,000 fields open, the median increase after garbage collection was 21% and 12% lower respectively.
+In Node, importing Blood and finishing the first invoice took **6.368 ms** against **10.996 ms** for TypeScript. The median resident memory increase was **5.781 MiB** for Blood and **5.984 MiB** for TypeScript. This invoice uses the scalar WebAssembly module. Workloads that need the full module have a different memory profile.
+
+The [SDK language comparison](#sdk-language-comparison) covers Node, Python, C and C# with [`wt_session_edit_v2`](BLOOD-ABI.md). The startup and live memory tests use the same build. The workload tables from Flat graph through JSON Schema record the earlier five-run comparison at `34a6c34`.
 
 Blood had the lower median in **61 of 61 Core cases** and **11 of 12 JSON Schema cases**. The median of the 61 TypeScript-to-Blood time ratios was 1.61. Blood led in all five pairs on 59 Core workloads. On 18, its median time was at most half the TypeScript median. Editing a 10,000-row decimal invoice took 0.170 ms with Blood and 3.264 ms with TypeScript. With automatic checkpoints enabled, the edit took 0.180 ms and 3.300 ms respectively.
 
@@ -8,39 +10,39 @@ Blood led on eight of nine JSON Schema compilation medians. At 64 nested collect
 
 ## How to read the results
 
-We measured the 0.0.1 SDK preview on December 30, 2026, with Node 24.22.1 on an Apple M3 Pro running macOS arm64. The TypeScript reference is the 0.3.1 workspace build. Blood timings include JavaScript binding work, command transport and WebAssembly execution. Native hosts and browser runtimes need their own measurements.
+We measured the 0.0.1 SDK preview on December 30, 2026, with Node 24.22.1 on an Apple M3 Pro running macOS arm64. The TypeScript reference is the 0.3.1 workspace build. Blood timings include JavaScript binding work, command transport and WebAssembly execution. The SDK comparison measures native hosts separately. Browser timings are outside this report.
 
-- Times are in milliseconds. In the workload tables from Flat graph through JSON Schema, each engine column gives the median and the lowest and highest results across five processes. The ranges show variation between runs. Each run contributes its p50 for sampled operations, median for bulk work or single compile time.
+- Times are in milliseconds unless a column specifies microseconds. In the workload tables from Flat graph through JSON Schema, each engine column gives the median and the lowest and highest results across five processes. The ranges show variation between runs. Each run contributes its p50 for sampled operations, median for bulk work or single compile time.
 - We alternated which engine ran first in each pair. All five runs per engine are included. A Blood / TS ratio below 1 means Blood took less time. Counts use the reported times before rounding the ratio. Small differences can reflect measurement noise.
-- Earlier Blood gives the five-run median from commit `db81b4e` on this machine. These historical numbers come from a different run. Comparing absolute times from different runs can confound engine changes with machine load. The separate [startup comparison](#changes-since-the-previous-build) measures the two Blood builds under the same conditions.
+- Earlier Blood gives the five-run median from commit `db81b4e` on this machine. These historical numbers come from a different run. Comparing absolute times from different runs can confound engine changes with machine load. The [startup comparison](#changes-since-the-previous-build) isolates the effect of escaping Unicode literals in the Node entry.
 
 ## Startup and memory
 
-The first invoice creates an engine, compiles three fields, checks the exported total and destroys the engine. Node imports a single JavaScript entry. On first use it reads and compiles the adjacent WebAssembly file. Subsequent engines reuse that module. Browser bundles still embed the bytes.
+The first invoice creates an engine, compiles three fields, checks the exported total and destroys the engine. The Node entry loads the 31,145-byte scalar module for this workload. It loads the 1,078,308-byte full module on demand, for example when a document uses collections. Browser bundles embed the full module.
 
 | Engine     | Import (ms) | First invoice (ms) | Combined (ms) | Repeat (ms) | RSS change (MiB) |
 | ---------- | ----------: | -----------------: | ------------: | ----------: | ---------------: |
-| TypeScript |       7.783 |              3.427 |        11.153 |       0.079 |            5.984 |
-| Blood      |       3.720 |              6.832 |        10.630 |       0.069 |            9.188 |
+| TypeScript |       7.629 |              3.261 |        10.996 |       0.078 |            5.984 |
+| Blood      |       4.010 |              2.283 |         6.368 |       0.026 |            5.781 |
 
-Each column is a separate median across nine fresh processes per engine with the Node compile cache disabled. Import excludes process startup. Combined measures import through the first invoice. Repeat averages the next 100 invoices in each process. Resident set size (RSS) includes code pages and temporary allocations. The module was 1,058,200 bytes, or 381,806 bytes with gzip level 9. Shipping separate Node and browser entries increased the Core npm archive from 1,697,444 bytes at `db81b4e` to 1,818,215 bytes in this build.
+Each column is a separate median across nine fresh processes per engine with the Node compile cache disabled. Import excludes process startup. Combined measures import through the first invoice. Repeat averages the next 100 invoices per process. Resident set size (RSS) includes code pages and temporary allocations. An earlier 31-round check before the addition of `wt_session_edit_v2` alternated which engine ran first. Blood had the lower RSS increase and combined time in all 31 pairs. The respective median RSS increases were 5.750 MiB and 5.969 MiB. This small difference can vary with the runtime and installation path.
 
 ## Memory with live documents
 
-The [memory benchmark](../conformance/memory.mjs) creates equal numbers of input fields and calculated outputs, then runs garbage collection before measuring the baseline. It records another sample immediately after package import, compiles the document and checks the result of each of 100 edits. Both the input schema and the engine stay live across the final forced collection. Each cell is the median RSS increase in MiB across five fresh processes per engine and size, alternating which engine runs first.
+The [memory benchmark](../conformance/memory.mjs) creates equal numbers of input fields and calculated outputs. It runs garbage collection before the baseline, imports the package, compiles the document and checks each of 100 edits. The input schema and engine stay live across the final forced collection. Each cell shows the median RSS increase in MiB across five fresh processes per engine and size. These samples do not measure peak memory.
 
 | Fields | Engine     | After import | After compile | After 100 edits | After GC |
 | -----: | ---------- | -----------: | ------------: | --------------: | -------: |
-|    100 | TypeScript |        3.594 |         5.938 |           7.156 |    7.250 |
-|    100 | Blood      |        4.063 |         9.141 |           9.688 |   10.141 |
-|  1,000 | TypeScript |        3.547 |        14.906 |          16.125 |   16.266 |
-|  1,000 | Blood      |        4.109 |        14.797 |          15.328 |   15.547 |
-| 10,000 | TypeScript |        3.234 |        58.594 |          59.063 |   57.031 |
-| 10,000 | Blood      |        3.906 |        45.750 |          45.125 |   44.922 |
-| 50,000 | TypeScript |        1.859 |       176.188 |         176.703 |  166.531 |
-| 50,000 | Blood      |        2.547 |       157.141 |         157.266 |  146.219 |
+|    100 | TypeScript |        3.656 |         5.953 |           7.141 |    7.234 |
+|    100 | Blood      |        2.797 |         4.438 |           4.828 |    5.156 |
+|  1,000 | TypeScript |        3.563 |        14.016 |          15.281 |   15.344 |
+|  1,000 | Blood      |        2.703 |         5.531 |           6.000 |    6.250 |
+| 10,000 | TypeScript |        3.234 |        58.906 |          59.359 |   57.234 |
+| 10,000 | Blood      |        2.500 |        16.234 |          16.469 |   16.609 |
+| 50,000 | TypeScript |        1.844 |       175.266 |         175.719 |  165.219 |
+| 50,000 | Blood      |        1.578 |        27.828 |          28.328 |   27.234 |
 
-RSS includes allocator and runtime overhead. These samples measure memory at four points, so they cannot establish peak usage or an exact break-even size. At 100 fields TypeScript used 2.89 MiB less after collection. The difference at 1,000 fields was just 0.72 MiB in Blood’s favor. Blood used 12.11 MiB less at 10,000 fields and 20.31 MiB less at 50,000.
+All four sizes used the scalar module. In a five-run probe on the earlier build, calling `engine.getFunctionRegistry()` after the edits loaded the full module. After another garbage collection, Blood used 7.719 MiB against 7.609 MiB for TypeScript at 100 fields and 107.797 MiB against 170.094 MiB at 50,000 fields.
 
 The JavaScript binding reuses a 64 KiB reply buffer per WebAssembly instance for compact operations. A session that finishes eligible numeric batches can retain up to 64 KiB of additional scratch space until disposal.
 
@@ -48,15 +50,95 @@ For large schemas, the packaged JavaScript engine estimates space from top-level
 
 ## Changes since the previous build
 
-A separate run compared the TypeScript reference, Blood at `db81b4e` and this build. Each of 31 rounds ran all three in shuffled order in fresh Node processes with the compile cache disabled. The invoice and measurements match the [startup benchmark](../conformance/startup.mjs). The table shows independent medians.
+The Node ESM and CommonJS builds now escape non-ASCII literals. This lets V8 keep the source in a one-byte string while preserving the Unicode values at runtime. In a comparison before the addition of `wt_session_edit_v2`, both builds used identical scalar and full WebAssembly binaries. In that test, the median RSS increase through the first invoice fell from 6.438 MiB to 5.766 MiB in two consecutive nine-process runs. The TypeScript medians were 6.000 MiB and 5.953 MiB. The [distribution tests](../conformance/distribution.mjs) check both the source encoding and the behavior of Unicode case folding and migration labels.
 
-| Engine             | Import (ms) | First invoice (ms) | Combined (ms) | Repeat (ms) | RSS change (MiB) |
-| ------------------ | ----------: | -----------------: | ------------: | ----------: | ---------------: |
-| TypeScript         |       8.029 |              3.393 |        11.460 |       0.081 |            6.297 |
-| Blood at `db81b4e` |      10.168 |              7.747 |        18.152 |       0.070 |           15.641 |
-| Blood              |       3.882 |              7.085 |        10.915 |       0.071 |            8.297 |
+## SDK language comparison
 
-Compared with the previous Blood build, time through the first invoice fell 40% and the RSS increase fell 47%. Blood completed the invoice including import faster than TypeScript in 22 of 31 rounds. Its median advantage was 0.545 ms. TypeScript had the lower RSS increase in all 31 rounds.
+C had lower medians than TypeScript for every metric in all six workloads. Blood on Node had the fastest numeric invoice edits at 2.671 µs against 6.602 µs for TypeScript. For exact decimal edits, TypeScript led Blood on Node in all nine rounds, with medians of 7.802 µs and 8.706 µs respectively.
+
+The graph results depend on how long the document stays open. At all four sizes, both .NET versions took longer than TypeScript for the first 100 edits and less time per edit for the next 1,000. Python showed the opposite pattern. At 50,000 fields, Python stayed near 14 µs per edit while TypeScript fell from 32.392 µs to 9.824 µs. Blood on Node and C beat TypeScript in both intervals at every size.
+
+The [cross-language benchmark](../conformance/languages/run.py) runs the public SDK bindings on macOS arm64 with an Apple M3 Pro. Each cell is the median of nine fresh processes. These results include the work done by each binding, including conversion of input and output values. The runner rotates host order and reverses workload order between rounds. It checks every invoice total and edited output. All 324 runs are included.
+
+The TypeScript row uses the original 0.3.1 workspace engine. Both JavaScript implementations run on Node 24.22.1 with the compile cache disabled. Blood on Node reads the 0.0.1 npm package. Python 3.15.2 uses the wheel and Wasmtime 51.0.0. C uses Apple Clang 21 with `-O3` and json-c 0.19. The C# clients use Release builds and the local NuGet package on .NET 9.0.22 and 11.0.0. C and C# use the native library. Python uses the full WebAssembly module. Node can use the scalar module for ordinary numbers and loads the full module for exact decimals.
+
+Each host uses its public defaults. C, Python and C# retain undo history in Blood. The [Node adapter](../bindings/typescript/client.ts) delegates checkpoints to JavaScript and disables history in Blood. The compact `wt_session_edit_v2` reply can carry exact decimals and undo and redo flags. This lets hosts keep those features on eligible edits without decoding a full JSON reply.
+
+**RSS is total process memory** in this section. The parent reads the child's resident set with `ps` while the child waits. It includes the language runtime and any memory awaiting collection. The earlier Node-only test measures the increase from a baseline inside an already running process. Neither measure gives peak memory.
+
+For each invoice, launch time starts before spawning the process and ends when the parent receives the success signal after the first engine closes. This includes runtime startup, loading the binding, compiling the three fields, exporting state and checking the total. RSS is sampled at that point. Repeat time is the mean cost per invoice for 100 new engines sharing a loaded runtime. Edit time is the mean of 1,000 verified writes to one open engine after 100 warm-up writes. Quantity alternates between two and three. The numeric unit price is 12 and the decimal unit price is the exact string `12.49`.
+
+### Numeric invoice
+
+| Host              | Launch to invoice (ms) | RSS (MiB) | Repeat (µs) | Edit (µs) |
+| ----------------- | ---------------------: | --------: | ----------: | --------: |
+| TypeScript        |                 36.480 |    51.844 |      73.585 |     6.602 |
+| Blood / Node      |                 33.102 |    51.094 |      30.279 |     2.671 |
+| Python / Wasmtime |                133.214 |    87.719 |     270.551 |    12.763 |
+| C / json-c        |                  3.624 |     3.234 |      11.480 |     4.132 |
+| C# / .NET 9       |                 43.914 |    46.797 |      15.003 |     6.496 |
+| C# / .NET 11      |                 37.910 |    49.281 |      13.499 |     6.484 |
+
+### Exact decimal invoice
+
+| Host              | Launch to invoice (ms) | RSS (MiB) | Repeat (µs) | Edit (µs) |
+| ----------------- | ---------------------: | --------: | ----------: | --------: |
+| TypeScript        |                 37.483 |    52.391 |      91.350 |     7.802 |
+| Blood / Node      |                 39.257 |    54.812 |      80.343 |     8.706 |
+| Python / Wasmtime |                127.823 |    88.391 |     274.453 |    15.250 |
+| C / json-c        |                  3.678 |     3.328 |      12.480 |     4.655 |
+| C# / .NET 9       |                 40.344 |    46.812 |      15.273 |     7.425 |
+| C# / .NET 11      |                 36.177 |    49.328 |      15.527 |     7.322 |
+
+### Live documents
+
+Each pair of fields contains one input and one rule, `out_i = in_i * 2 + 1`. Compile time covers the public compile call after parsing the schema and constructing the engine. Each edit writes the next input in order, wrapping at the end of the document, and checks its calculated output.
+
+The first 100 edits include any first-use costs such as just-in-time compilation. The parent then samples RSS with the original schema and engine live, without forcing garbage collection. The same process resumes for 1,000 more edits on the same document. Each edit column reports the median of the per-process mean times per write. Both intervals exclude the pause for RSS sampling.
+
+#### 100 fields
+
+| Host              | Compile (ms) | RSS (MiB) | First 100 (µs/edit) | Next 1,000 (µs/edit) |
+| ----------------- | -----------: | --------: | ------------------: | -------------------: |
+| TypeScript        |        4.275 |    55.000 |              32.383 |                7.566 |
+| Blood / Node      |        1.237 |    52.625 |              13.200 |                3.304 |
+| Python / Wasmtime |        0.644 |    89.422 |              12.821 |               12.691 |
+| C / json-c        |        0.208 |     4.672 |               3.250 |                4.053 |
+| C# / .NET 9       |        3.227 |    50.484 |              74.397 |                6.487 |
+| C# / .NET 11      |        2.920 |    53.469 |              56.604 |                6.430 |
+
+#### 1,000 fields
+
+| Host              | Compile (ms) | RSS (MiB) | First 100 (µs/edit) | Next 1,000 (µs/edit) |
+| ----------------- | -----------: | --------: | ------------------: | -------------------: |
+| TypeScript        |       11.952 |    64.422 |              30.896 |                7.999 |
+| Blood / Node      |        2.646 |    54.844 |              14.230 |                3.729 |
+| Python / Wasmtime |        2.203 |    90.531 |              12.191 |               12.858 |
+| C / json-c        |        0.979 |     7.922 |               3.430 |                4.235 |
+| C# / .NET 9       |        4.154 |    52.766 |              75.461 |                6.661 |
+| C# / .NET 11      |        3.841 |    55.719 |              56.104 |                6.547 |
+
+#### 10,000 fields
+
+| Host              | Compile (ms) | RSS (MiB) | First 100 (µs/edit) | Next 1,000 (µs/edit) |
+| ----------------- | -----------: | --------: | ------------------: | -------------------: |
+| TypeScript        |       58.460 |   108.547 |              38.451 |                8.294 |
+| Blood / Node      |        8.917 |    69.109 |              12.197 |                4.848 |
+| Python / Wasmtime |       19.161 |   112.422 |              12.959 |               13.437 |
+| C / json-c        |        9.477 |    37.562 |               3.730 |                4.411 |
+| C# / .NET 9       |       13.463 |    74.828 |              74.827 |                7.200 |
+| C# / .NET 11      |       13.133 |    77.234 |              55.675 |                7.022 |
+
+#### 50,000 fields
+
+| Host              | Compile (ms) | RSS (MiB) | First 100 (µs/edit) | Next 1,000 (µs/edit) |
+| ----------------- | -----------: | --------: | ------------------: | -------------------: |
+| TypeScript        |      252.468 |   258.188 |              32.392 |                9.824 |
+| Blood / Node      |       29.330 |    95.953 |              12.284 |                4.525 |
+| Python / Wasmtime |      101.558 |   212.172 |              13.949 |               13.736 |
+| C / json-c        |       54.019 |   171.094 |               4.570 |                4.790 |
+| C# / .NET 9       |       58.995 |   172.031 |              78.006 |                7.529 |
+| C# / .NET 11      |       57.445 |   174.188 |              57.372 |                7.470 |
 
 ## Flat graph
 
@@ -220,5 +302,14 @@ pnpm run benchmark:blood:report
 pnpm run benchmark:blood:startup
 pnpm run benchmark:blood:memory
 ```
+
+To include the language bindings, use the [SDK prerequisites](BLOOD.md#other-checks) and a Python environment with the pinned Wasmtime dependency. The runner needs macOS or Linux with `ps` and tests each supported .NET SDK installed locally. It uses the same C toolchain and json-c installation as the SDK checks. It uses a temporary directory with isolated packages and a local NuGet feed.
+
+```sh
+export WT_WASMTIME_PYTHON="$PWD/build/wasmtime/bin/python"
+pnpm run benchmark:blood:languages
+```
+
+After building the SDK and the TypeScript reference, run `python3 conformance/languages/run.py --json samples.json` to save every observation. Use `--only invoices` or `--only graphs` to select a workload group and `--samples 1` for a quick check.
 
 The [Blood loader](../conformance/benchmark-report.mjs) redirects the engine imports in the [Core](../packages/core/benchmarks/run-benchmarks.mjs) and [JSON Schema](../packages/json-schema/benchmarks/report.mjs) drivers. Both use the same workloads and correctness checks. Run `pnpm run benchmark:blood` for the separate work and scaling checks, and `pnpm run test:blood` for native and WebAssembly conformance.

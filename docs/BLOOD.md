@@ -62,7 +62,7 @@ try {
 }
 ```
 
-The Node ESM and CommonJS entries read the adjacent `welltaut.wasm` file synchronously on the first engine or expression session. Browser bundles embed the module and decode it on first use. The `browser`, `module` and fallback conditions select the embedded build. When bundling server code, keep the package external or select the embedded build. Each loaded entry reuses its module across engines. Create a separate engine per form or request. Keep the standalone `@welltaut/core/welltaut.wasm` asset for hosts that supply their own loader. The module has no host imports and needs SIMD, bulk memory and 64-bit integer support. The [Worker example](../conformance/worker.capnp) uses the same bytes.
+Node loads `welltaut-scalar.wasm` for simple formulas and loads `welltaut.wasm` on demand for features such as collections and decimal arithmetic. Keep both files beside the Node entry if copying it manually. Browser bundles embed the full module. The `browser`, `module` and fallback conditions select the embedded build. When bundling server code, keep the package external or select the embedded build. Each loaded entry reuses compiled modules across engines. Create a separate engine per form or request. Keep the standalone `@welltaut/core/welltaut.wasm` asset for hosts that supply their own loader. The module has no host imports and needs SIMD, bulk memory and 64-bit integer support. The [Worker example](../conformance/worker.capnp) uses the same bytes.
 
 ### Exchange state
 
@@ -79,11 +79,13 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 ## Performance
 
-The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians in 61 of 61 Core measurements and 11 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.170 ms with Blood and 3.264 ms with TypeScript. Appending 16,000 rows with a shared sum took 90.293 ms and 109.127 ms respectively.
+The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. In the five-run comparison at `34a6c34`, Blood had lower medians in 61 of 61 Core measurements and 11 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.170 ms with Blood and 3.264 ms with TypeScript. Appending 16,000 rows with a shared sum took 90.293 ms and 109.127 ms respectively.
 
 Blood led on eight of nine JSON Schema compilation cases. TypeScript led by 0.01 ms on 64 nested collections. The three uniqueness checks use the same JavaScript code.
 
-A fresh Node process imported the package and completed its first invoice in 10.630 ms with Blood and 11.153 ms with TypeScript. The median RSS increase through that invoice was 9.188 MiB with Blood and 5.984 MiB with TypeScript. With 10,000 fields open after 100 edits and garbage collection, the increases were 44.922 MiB and 57.031 MiB respectively.
+The current Node build escapes Unicode literals so V8 can store the JavaScript source in one byte per character. Across nine fresh processes per engine, import through the first invoice took 6.368 ms with Blood and 10.996 ms with TypeScript. Median resident memory grew by 5.781 MiB and 5.984 MiB respectively. The invoice uses the scalar module. Loading the full module adds memory.
+
+The [SDK comparison](BLOOD-BENCHMARKS.md#sdk-language-comparison) measures the first 100 edits and the next 1,000 separately. At 50,000 fields, the second interval averaged 4.525 µs per edit on Blood in Node, 4.790 µs in C, 7.470 µs on .NET 11, 7.529 µs on .NET 9 and 13.736 µs in Python. The TypeScript reference took 9.824 µs.
 
 - A single edit can update a terminal visibility predicate before publication. The transaction planner handles resets, diagnostics and dependent fields. Short arithmetic expressions can run directly, with the evaluator handling short-circuit logic and failures.
 - `lintSchema` still checks declarations, template limits and decimal defaults on schemas without rules. It skips precision propagation and cycle detection only when there are no rules anywhere in the schema, including nested templates.
@@ -147,15 +149,16 @@ dotnet publish conformance/NativeConsumer.csproj -c Release -r osx-arm64 \
 
 ### Other checks
 
-| Additional check                                            | Command                            |
-| ----------------------------------------------------------- | ---------------------------------- |
-| Production Angular and React demos in Cypress               | `pnpm run test:blood:browser`      |
-| Static Worker with `workerd` on PATH                        | `pnpm run test:blood:worker`       |
-| Operation counts and scaling                                | `pnpm run benchmark:blood`         |
-| Fresh process import, first invoice, repeat cost and memory | `pnpm run benchmark:blood:startup` |
-| Resident memory with live documents                         | `pnpm run benchmark:blood:memory`  |
-| Core and JSON Schema timings                                | `pnpm run benchmark:blood:report`  |
-| TypeScript reference timings                                | `pnpm run benchmark:report`        |
+| Additional check                                                      | Command                              |
+| --------------------------------------------------------------------- | ------------------------------------ |
+| Production Angular and React demos in Cypress                         | `pnpm run test:blood:browser`        |
+| Static Worker with `workerd` on PATH                                  | `pnpm run test:blood:worker`         |
+| Operation counts and scaling                                          | `pnpm run benchmark:blood`           |
+| Fresh process import, first invoice, repeat cost and memory           | `pnpm run benchmark:blood:startup`   |
+| Resident memory with live documents                                   | `pnpm run benchmark:blood:memory`    |
+| [Node, Python, C and C#](BLOOD-BENCHMARKS.md#sdk-language-comparison) | `pnpm run benchmark:blood:languages` |
+| Core and JSON Schema timings                                          | `pnpm run benchmark:blood:report`    |
+| TypeScript reference timings                                          | `pnpm run benchmark:report`          |
 
 Set `WT_C_SANITIZERS=1` when running `pnpm run sdk:blood` or `pnpm run check:blood` to compile and run the extracted C extension consumers with AddressSanitizer and UndefinedBehaviorSanitizer. This requires the sanitizer runtimes for the chosen C compiler.
 
