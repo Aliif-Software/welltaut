@@ -48,7 +48,7 @@ priv fn decode_field(v: std.json.Value, path: str, mut layout: Layout, depth: u6
     let seen = Set.new<str>()
     for i in 0..keys.len() {
         let key = keys.get(i).clone()
-        if !seen.insert(key.clone()) { fail invalid_field(path) }
+        if keys.len() > 1 && !seen.insert(key.clone()) { fail invalid_field(path) }
         match key {
             "value" => {
                 let initial = try { decode_input(values.get(i), path)? } catch {
@@ -106,6 +106,9 @@ priv fn decode_fields(v: std.json.Value, prefix: str, mut layout: Layout, depth:
 }
 
 priv fn valid_declaration(path: str, nested: bool) -> bool {
+    if !path.contains(".") && !path.contains("[") && !path.contains("]") {
+        return path != "__proto__" && !trim_space(path).is_empty()
+    }
     if nested && path.contains("[") { return false }
     parse_path(path, false).is_some() && !forbidden_segment(path)
 }

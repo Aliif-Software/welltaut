@@ -36,6 +36,11 @@ priv fn seal_values(mut live: LiveSession, index: u64, finish: bool) -> str fail
         }
         flush_dirty(mut live.engine)?
         reset_visibility(mut live.engine, true)?
+        if finish && !live.engine.layout.retain_history {
+            let reply = commit_current(mut live, true)?
+            let _ = live.stages.try_pop()
+            return reply
+        }
         let change = delta(mut live.engine)?
         let publish = finish && changed_values(change)
         let status = if publish { committed_status(live) } else { live_status(live) }

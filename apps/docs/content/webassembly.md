@@ -26,6 +26,12 @@ console.log(reply.values.total);
 
 This prints `24.98`. A stateless request can also carry a `schema` of declarations. For incremental edits, use `runtime.createSession()`, send commands in order and release the session with `dispose()`.
 
+## Plan for large schemas
+
+The packaged JavaScript engine estimates how much linear memory it needs from the number of top-level fields and rules. For large schemas it can grow the shared instance to a target of up to 160 MiB before compilation. The allocator can still grow beyond that target. Closing a document frees its storage for reuse within the instance.
+
+Measure process memory alongside JavaScript heap use. The heap figures exclude WebAssembly linear memory. The [startup and memory measurements](../../../docs/BLOOD-BENCHMARKS.md#startup-and-memory) separate the first invoice from later ones.
+
 ## Static worker imports
 
 A worker that forbids dynamic WebAssembly compilation needs the module at bundle time. Resolve the `workerd` condition of `@welltaut/core` and configure the bundler to supply the `.wasm` import as a compiled module. The [worker test](../../../conformance/worker.capnp) exercises the static entry.

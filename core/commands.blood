@@ -52,6 +52,23 @@ priv fn read_key(row: Map<str, std.json.Value>) -> str fails { SessionIssue } {
 }
 
 priv fn decode_mutation(v: std.json.Value) -> Mutation fails { SessionIssue } {
+    // Read the common write envelope by reference. Exact key positions
+    // exclude duplicate/extra entries. Other layouts use the general decoder.
+    if v is std.json.Value.Object { keys, values } {
+        let n = keys.len()
+        if (n == 3 || n == 4) && keys.get(0) == "path" && keys.get(n - 2) == "type" && keys.get(n - 1) == "payload" {
+            if (n == 3 || keys.get(1) == "origin") && values.get(n - 2).as_str() == .Some("SET_VALUE") {
+                let .Some(path) = values.get(0).as_str() else { fail bad_request("path") }
+                if !valid_declaration(path, false) { fail bad_request(path) }
+                if n == 4 {
+                    let .Some(source) = values.get(1).as_str() else { fail bad_request(path) }
+                    if source != "USER" && source != "SYSTEM" && source != "AI" { fail bad_request(path) }
+                }
+                let value = decode_input(values.get(n - 1), path)?
+                return Mutation.Write { edit: Edit { path: move path, value: move value } }
+            }
+        }
+    }
     let row = object_fields(v)?
     let path = command_path(row)?
     if row.get_view("origin") is .Some(origin) {

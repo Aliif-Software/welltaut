@@ -7,6 +7,7 @@ Use the SDK preview for cross-language projects. For the earlier TypeScript pack
 - [TypeScript API reference](https://github.com/aliif-software/welltaut/blob/v0.3.1/API.md) covers the public API shared with 0.3.1.
 - [Native and WebAssembly ABI](../../../docs/BLOOD-ABI.md) describes commands, byte limits, buffers and callback exchanges.
 - [Known limitations](../../../docs/LIMITATIONS.md) covers collection, precision and adapter behavior.
+- [Blood and TypeScript benchmarks](../../../docs/BLOOD-BENCHMARKS.md) compare startup, memory, edits and bulk operations.
 - [Build instructions](../../../docs/BLOOD.md) describe the toolchain, packaging and conformance suite.
 
 ## Project

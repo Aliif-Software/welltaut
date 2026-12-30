@@ -213,7 +213,10 @@ engine.exportState().values.total; // '0.3'
 - Run `pnpm run benchmark:report` to measure edits on graphs up to 50,000 fields,
   compare 4,000 price updates with and without a sum, and measure appends and
   state imports at 4,000 and 16,000 rows.
-- See [Benchmarks](./docs/BENCHMARKS.md) for measured results.
+- See the [TypeScript benchmark history](./docs/BENCHMARKS.md) and the
+  [Blood and TypeScript comparison](./docs/BLOOD-BENCHMARKS.md). In five runs
+  on an Apple M3 Pro, Blood had lower medians for all nine standard collection
+  cases. TypeScript had lower medians for command dispatch, history and visibility.
 
 ## Edge, Server, and UI Reference Apps
 
@@ -325,7 +328,10 @@ pnpm run demo:react        # Start React invoice demo on :4201
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
 pnpm run test              # Run unit and integration tests across packages, edge API, and React invoice demo
 pnpm run benchmark         # Enforce Core, React and JSON Schema benchmark budgets
-pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
+pnpm run benchmark:report  # Measure the TypeScript reference
+pnpm run benchmark:blood          # Check Blood operation counts and scaling
+pnpm run benchmark:blood:report   # Measure the packaged WebAssembly engine
+pnpm run benchmark:blood:startup  # Compare first use, repeated invoices and memory
 pnpm run build             # Build all packages and apps
 pnpm run build:blood       # Build the Blood WebAssembly and native artifacts
 pnpm run check:blood       # Run Blood lint, conformance tests, and SDK verification
@@ -358,6 +364,7 @@ packages/react                     React hooks, form context, and headless primi
 - [API Reference](./API.md)
 - [SDK Guide](./bindings/SDK.md)
 - [Blood SDK Guide](./docs/BLOOD.md)
+- [Blood and TypeScript Benchmarks](./docs/BLOOD-BENCHMARKS.md)
 - [Blood ABI Reference](./docs/BLOOD-ABI.md)
 - [NuGet Release Guide](./docs/BLOOD-NUGET.md)
 - [SDK Release Guide](./docs/BLOOD-RELEASE.md)
@@ -439,6 +446,12 @@ console.log(engine.explain('total').value); // '24.98'
 The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. ESM and CommonJS load synchronously. The first engine compiles the embedded module. In a browser, allow WebAssembly compilation in the page's content security policy.
 
 The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
+
+## Plan for large documents
+
+Reuse the loaded entry and open an engine per document. For large schemas, the binding can reserve WebAssembly pages before compilation. The target includes existing pages and tops out at 160 MiB. Later allocations can grow the instance further. Track process memory as well as the JavaScript heap.
+
+Use `execute(commands)` for a list of known edits. Use `batch()` when you need to read intermediate results. Each evaluation of `SUM(items[*].line)` scans the column, so read the total after commit when possible.
 
 ## Store a document
 
@@ -991,6 +1004,8 @@ A calculation answers “What is the total?” A validator answers “May this o
 
 Undo and redo operate on the current session. In TypeScript, attach an `EngineHistory` after compiling. The other high-level hosts expose undo and redo directly. A preview leaves history untouched.
 
+The TypeScript SDK keeps checkpoints in the host. During notification, history can read changed values and their decimal tags directly from the commit reply. A raw [JSON session](../../../docs/BLOOD-ABI.md) keeps its own undo stack by default.
+
 ## Migrations
 
 Save the schema version used to write a snapshot. Apply explicit rename and default steps when the schema changes. [Restore the result](./state.md#change-the-schema) against the destination declarations.
@@ -1085,6 +1100,12 @@ Mark the input with `"precision": "DECIMAL"`. Arithmetic that depends on this pr
 The engine returns canonical decimal strings. A result of `"12.5"` can be displayed as `12.50`. Preserve the original value for the next calculation. Put thousands separators, currency symbols and locale-specific decimal separators in the display layer.
 
 For numeric comparisons in TypeScript, use `compareDecimal`. Comparing strings lexicographically puts `"10"` before `"2"`.
+
+## Sum a decimal column
+
+Blood can add exact coefficients directly when nonzero terms have the same normalized scale and the running total fits its bounds. For example, `"1.25"` and `"2.35"` share a scale, while `"1.20"` normalizes to `"1.2"`. Mixed scales use the general decimal evaluator. Both paths preserve exact values and the configured limits.
+
+The [decimal benchmark](../../../docs/BLOOD-BENCHMARKS.md#decimal-collections) uses whole-number prices supplied as strings. Measure with your own prices if their scales vary.
 
 ## Handle precision limits
 
@@ -1221,6 +1242,8 @@ The projection must finish synchronously. Return the value you need. Keeping a r
 When changing both price and quantity, put both commands in one batch. A subscriber sees the final result. Sending two independent edits also exposes the intermediate total and can create two history entries.
 
 If the second command tries to overwrite a computed field, the engine rejects the batch and discards the first change. A field error during evaluation can remain on a committed document. Inspect the change set and the [validation status](./validation.md) before saving.
+
+For TypeScript, use `execute(commands)` when you already have the complete list. Use `batch()` when later commands depend on staged reads. The JavaScript binding sends each callback write to Blood for immediate validation. The [command measurements](../../../docs/BLOOD-BENCHMARKS.md#commands) time the callback form.
 
 ## Observe the result
 
@@ -1530,6 +1553,12 @@ After the move, the second line is at the top. Its numeric index is still `1`.
 | Delete a row after a delayed confirmation | Row key                        | A removed slot may have been reused. |
 
 Retain a business identifier such as `lineId` in the row when synchronizing with another system. A structured JSON export omits engine row keys.
+
+## Update a shared total
+
+Editing one quantity recalculates that line and the invoice total. `SUM(items[*].line)` still visits the column in numeric index order. Blood can add numeric values as it reads them, saving a temporary array.
+
+For a bulk price change, send the edits together and read the total after commit. Reading the subtotal after every write can trigger a scan each time. See the [collection measurements](../../../docs/BLOOD-BENCHMARKS.md#standard-collections) for edits, appends and removals.
 
 ## Calculate by position
 
@@ -2078,6 +2107,12 @@ console.log(reply.values.total);
 
 This prints `24.98`. A stateless request can also carry a `schema` of declarations. For incremental edits, use `runtime.createSession()`, send commands in order and release the session with `dispose()`.
 
+## Plan for large schemas
+
+The packaged JavaScript engine estimates how much linear memory it needs from the number of top-level fields and rules. For large schemas it can grow the shared instance to a target of up to 160 MiB before compilation. The allocator can still grow beyond that target. Closing a document frees its storage for reuse within the instance.
+
+Measure process memory alongside JavaScript heap use. The heap figures exclude WebAssembly linear memory. The [startup and memory measurements](../../../docs/BLOOD-BENCHMARKS.md#startup-and-memory) separate the first invoice from later ones.
+
 ## Static worker imports
 
 A worker that forbids dynamic WebAssembly compilation needs the module at bundle time. Resolve the `workerd` condition of `@welltaut/core` and configure the bundler to supply the `.wasm` import as a compiled module. The [worker test](../../../conformance/worker.capnp) exercises the static entry.
@@ -2570,11 +2605,13 @@ Submit returns `-1` for requests over 128 MiB. Submit and take return `-2` for i
 
 A live reply defaults to a maximum size of 4 MiB. Set `options.maxReplyBytes` on compilation for larger documents, up to 128 MiB. `options.retainHistory` defaults to true and keeps up to 50 committed changes. Set it to false if the host maintains its own history. Replacing a schema clears undo and redo only after successful compilation. Watch `revision`, `canUndo` and `canRedo` to track commits.
 
+With `retainHistory: false`, a value-only commit can write the reply directly from the current cells. The session keeps its rollback journal until the reply fits. If the command returns `WT_RESPONSE_TOO_LARGE`, the values and revision stay unchanged. A short output buffer during **take** is different. The command has already run and the reply is pending.
+
 ## WebAssembly host
 
 Instantiate `welltaut.wasm` without imports. The module uses SIMD, bulk memory and 64-bit integers. Call `__wasm_call_ctors` once per instance when exported. Allocate scratch space with `blood_alloc(length, 16)` and return it with `blood_free(pointer, length)`. Recreate memory views after allocations and calls that can grow linear memory. Preserve 64-bit tokens exactly, using `bigint` in JavaScript. A session belongs to its creating module instance.
 
-The SDK includes a transport that implements these rules.
+The SDK includes a transport that implements these rules. The packaged JavaScript engine can grow the instance before compiling large schemas. Its 160 MiB reservation target applies to that optimization only. Raw ABI hosts choose their own growth policy, and the command and reply limits still apply independently.
 
 ```js
 import { readFile } from 'node:fs/promises';
@@ -2857,6 +2894,16 @@ or HTTP request budget is implied.
 - Explicit rounding should follow the calculation policy. Decimal errors appear in validation
   readiness and can be read from the affected field slice.
 
+## Blood SDK performance
+
+- The JavaScript package loads WebAssembly on first use. Large schemas can
+  prompt an advance reservation of up to 160 MiB of total linear memory.
+  The instance can grow further and keeps pages for reuse. Include process
+  memory when comparing it with the TypeScript engine.
+- A direct numeric column sum can skip a temporary array. It still scans
+  the column. Mixed decimal scales and large coefficients can require the
+  general evaluator. See the [measured workloads](BLOOD-BENCHMARKS.md).
+
 ## Transactions
 
 - Incremental edits evaluate only affected rules. A single field can feed many
@@ -2957,6 +3004,198 @@ or HTTP request budget is implied.
 
 Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https://github.com/aliif-software/welltaut/issues).
 
+## Source: docs/BLOOD-BENCHMARKS.md
+
+# Blood and TypeScript benchmarks
+
+A 10,000-row decimal invoice took 0.573 ms per edit with Blood and 3.170 ms with TypeScript. For a batch of 1,000 independent commands, TypeScript took 1.634 ms and Blood took 5.514 ms. The choice depends on how much work each command triggers.
+
+Across 61 Core measurements, Blood had the lower median in 26 and TypeScript in 35. Blood led all nine standard collection cases and both decimal cases. TypeScript led every command, history and visibility case. Of the 12 JSON Schema measurements, six favored Blood, five favored TypeScript and one tied at the reported precision.
+
+## How to read the results
+
+We measured the 0.0.1 SDK preview on December 30, 2026, with Node 24.22.1 on an Apple M3 Pro running macOS arm64. The TypeScript reference is the 0.3.1 workspace build. The Blood timings include the JavaScript binding, JSON transport and WebAssembly execution. Native hosts and browser runtimes need their own measurements.
+
+- All workload times are milliseconds. Each cell gives the median and the lowest and highest results across five processes per engine. The ranges show variation between runs. Each run contributes its p50 for sampled operations, median for bulk work or single compile time.
+- The first three Blood runs were repeated after the history optimization. We then ran two more comparisons, reversing engine order between them. All five final measurements per engine are included.
+- A Blood / TS ratio below 1 means Blood took less time. Counts use the reported times before rounding the ratio. Small differences can reflect measurement noise. For the 5,000-level cascade, Blood had a lower median and a slower worst run.
+- The earlier Blood column records one run of the staged build before these changes. Of the 61 Core results, 58 final medians were lower than that single run. Use the two five-run columns to compare engines.
+
+## Startup and memory
+
+The first invoice creates an engine, compiles three fields, checks the exported total and destroys the engine. The standard Blood entry compiles its embedded module on first use. Each loaded entry reuses the module for subsequent engines.
+
+| Engine     | Import (ms) | First invoice (ms) | Combined (ms) | Repeat (ms) | RSS increase (MiB) |
+| ---------- | ----------: | -----------------: | ------------: | ----------: | -----------------: |
+| TypeScript |       8.491 |              3.556 |        12.295 |       0.084 |              6.000 |
+| Blood      |      10.133 |             13.062 |        22.977 |       0.078 |             18.984 |
+
+Each column is a separate median across nine fresh processes per engine with the Node compile cache disabled. Import excludes process startup. Combined measures import through the first invoice. Repeat averages the next 100 invoices in each process. RSS includes code pages and temporary allocations. The measured module was 1,018,932 bytes, or 391,326 bytes with gzip level 9.
+
+For large schemas, the packaged JavaScript engine estimates space from top-level field and rule counts. It can grow linear memory in advance to a target of up to 160 MiB. Existing pages count toward that target. Normal allocation can grow beyond it. The instance retains pages for reuse after a document closes. V8 heap deltas omit this memory.
+
+## Flat graph
+
+Each input drives one calculated field. An edit evaluates one rule even at 50,000 fields.
+
+| Operation             |                   TypeScript |                        Blood | Blood / TS | Earlier Blood |
+| --------------------- | ---------------------------: | ---------------------------: | ---------: | ------------: |
+| Compile 1,000 fields  |    12.702 (12.198 to 13.815) |    17.245 (14.863 to 38.509) |      1.358 |        16.089 |
+| Edit 1,000 fields     |       0.011 (0.011 to 0.012) |        0.02 (0.018 to 0.054) |      1.818 |         0.022 |
+| Compile 10,000 fields |     67.66 (66.587 to 74.598) |    63.289 (51.965 to 97.305) |      0.935 |        55.929 |
+| Edit 10,000 fields    |       0.012 (0.011 to 0.013) |       0.018 (0.015 to 0.021) |      1.500 |         0.018 |
+| Compile 50,000 fields | 282.551 (269.834 to 335.137) | 228.572 (227.593 to 369.426) |      0.809 |       745.171 |
+| Edit 50,000 fields    |       0.011 (0.011 to 0.012) |       0.016 (0.016 to 0.018) |      1.455 |         0.018 |
+
+## Deep chain
+
+Changing the first input recalculates every rule in the chain.
+
+| Operation            |              TypeScript |                     Blood | Blood / TS | Earlier Blood |
+| -------------------- | ----------------------: | ------------------------: | ---------: | ------------: |
+| Compile 100 levels   |   1.489 (1.46 to 1.644) |    0.776 (0.762 to 0.778) |      0.521 |         0.913 |
+| Cascade 100 levels   |  0.131 (0.128 to 0.139) |    0.085 (0.083 to 0.093) |      0.649 |         0.143 |
+| Compile 1,000 levels |   8.35 (7.722 to 8.817) |     5.84 (5.614 to 6.632) |      0.699 |         6.015 |
+| Cascade 1,000 levels |  0.837 (0.831 to 0.898) |    0.823 (0.793 to 0.888) |      0.983 |         1.362 |
+| Compile 5,000 levels | 40.17 (39.74 to 61.678) | 23.749 (22.181 to 30.016) |      0.591 |        24.682 |
+| Cascade 5,000 levels |   5.147 (5.05 to 5.357) |    4.936 (4.247 to 7.925) |      0.959 |         7.434 |
+
+## Standard collections
+
+The total is `SUM(items[*].lineTotal)`. A row edit evaluates the line and the total. Removal evaluates the total. The scan still grows with the number of rows.
+
+| Operation                      |             TypeScript |                  Blood | Blood / TS | Earlier Blood |
+| ------------------------------ | ---------------------: | ---------------------: | ---------: | ------------: |
+| Single row edit, 100 rows      | 0.032 (0.028 to 0.033) |  0.02 (0.019 to 0.022) |      0.625 |         0.031 |
+| `appendItem`, 100 rows         | 0.078 (0.069 to 0.083) | 0.051 (0.048 to 0.055) |      0.654 |         0.058 |
+| `removeItemByKey`, 100 rows    | 0.062 (0.055 to 0.063) | 0.034 (0.032 to 0.035) |      0.548 |          0.04 |
+| Single row edit, 1,000 rows    | 0.143 (0.136 to 0.159) |  0.062 (0.06 to 0.084) |      0.434 |         0.138 |
+| `appendItem`, 1,000 rows       | 0.198 (0.188 to 0.221) | 0.092 (0.087 to 0.114) |      0.465 |         0.165 |
+| `removeItemByKey`, 1,000 rows  | 0.166 (0.157 to 0.172) | 0.075 (0.071 to 0.096) |      0.452 |         0.148 |
+| Single row edit, 10,000 rows   | 1.301 (1.286 to 1.333) | 0.532 (0.526 to 0.583) |      0.409 |         1.321 |
+| `appendItem`, 10,000 rows      | 1.627 (1.577 to 1.647) |  0.627 (0.58 to 0.772) |      0.385 |         1.458 |
+| `removeItemByKey`, 10,000 rows |  1.359 (1.333 to 1.39) | 0.817 (0.572 to 1.399) |      0.601 |          1.57 |
+
+## Nested collections
+
+The invoice has 20 groups of 50 items. Changing a parent rate updates all 50 child lines and the shared total.
+
+| Operation                                    |             TypeScript |                  Blood | Blood / TS | Earlier Blood |
+| -------------------------------------------- | ---------------------: | ---------------------: | ---------: | ------------: |
+| Leaf row edit                                | 0.157 (0.151 to 0.159) | 0.163 (0.161 to 0.165) |      1.038 |         0.169 |
+| Parent rate edit (50 child rows + aggregate) | 0.267 (0.263 to 0.275) |    0.292 (0.29 to 0.3) |      1.094 |         0.311 |
+
+## Commands
+
+Each input drives its own formula. The individual case dispatches once per input. The batch case sends the same commands through one synchronous `batch()` callback.
+
+| Operation                  |             TypeScript |                  Blood | Blood / TS | Earlier Blood |
+| -------------------------- | ---------------------: | ---------------------: | ---------: | ------------: |
+| Individual, 10 commands    | 0.044 (0.037 to 0.046) |   0.105 (0.1 to 0.113) |      2.386 |         0.129 |
+| Batch, 10 commands         | 0.026 (0.025 to 0.027) | 0.078 (0.075 to 0.083) |      3.000 |         0.097 |
+| Individual, 100 commands   | 0.285 (0.272 to 0.289) |  0.94 (0.931 to 0.955) |      3.298 |         1.194 |
+| Batch, 100 commands        |  0.16 (0.157 to 0.167) | 0.575 (0.567 to 0.587) |      3.594 |         0.756 |
+| Individual, 1,000 commands | 2.533 (2.477 to 2.606) | 8.478 (8.379 to 8.985) |      3.347 |        11.156 |
+| Batch, 1,000 commands      | 1.634 (1.615 to 1.735) |  5.514 (5.38 to 5.898) |      3.375 |         7.433 |
+
+## History
+
+A 100-field engine records automatic `EngineHistory` checkpoints. Record measures a dispatch including the checkpoint. Undo measures one reversal.
+
+| Operation                 |                   TypeScript |                  Blood | Blood / TS | Earlier Blood |
+| ------------------------- | ---------------------------: | ---------------------: | ---------: | ------------: |
+| Record, 100 checkpoints   | 0.00458 (0.00433 to 0.00483) | 0.012 (0.012 to 0.013) |      2.620 |         0.027 |
+| Undo, 100 checkpoints     |       0.143 (0.142 to 0.149) | 0.338 (0.328 to 0.343) |      2.364 |         0.381 |
+| Record, 1,000 checkpoints | 0.00325 (0.00313 to 0.00333) |   0.01 (0.01 to 0.011) |      3.077 |         0.023 |
+| Undo, 1,000 checkpoints   |       0.229 (0.224 to 0.231) | 0.428 (0.421 to 0.445) |      1.869 |         0.479 |
+
+## Decimal collections
+
+A quantity edit changes one line and the shared sum across 10,000 rows. Prices are decimal strings with whole-number values. The engine can sum these exact coefficients directly. Different scales or larger coefficients may require the general decimal evaluator.
+
+| Operation             |             TypeScript |                  Blood | Blood / TS | Earlier Blood |
+| --------------------- | ---------------------: | ---------------------: | ---------: | ------------: |
+| No history            |  3.17 (3.074 to 3.213) |   0.573 (0.56 to 0.63) |      0.181 |         9.911 |
+| Automatic checkpoints | 3.211 (3.125 to 3.565) | 0.586 (0.567 to 0.649) |      0.182 |         10.18 |
+
+## Visibility
+
+Each edit flips one visibility rule. Preview calculates the proposed change and rolls it back.
+
+| Operation                              |                   TypeScript |                  Blood | Blood / TS | Earlier Blood |
+| -------------------------------------- | ---------------------------: | ---------------------: | ---------: | ------------: |
+| Single toggle `dispatch`, 1,000 rules  | 0.00758 (0.00754 to 0.00787) | 0.013 (0.013 to 0.013) |      1.715 |         0.015 |
+| Single toggle `preview`, 1,000 rules   |  0.00808 (0.00796 to 0.0095) | 0.012 (0.012 to 0.013) |      1.485 |         0.014 |
+| Single toggle `dispatch`, 10,000 rules | 0.00817 (0.00804 to 0.00817) | 0.013 (0.012 to 0.013) |      1.591 |         0.015 |
+| Single toggle `preview`, 10,000 rules  | 0.00925 (0.00908 to 0.00963) | 0.013 (0.012 to 0.013) |      1.405 |         0.014 |
+
+## Bulk operations
+
+Each sample starts with a fresh engine. `execute()` changes all prices from 1 to 2. Batch append and `importState()` populate an empty collection with prices of 2. Timings exclude compilation and snapshot creation.
+
+| Operation                                 |                   TypeScript |                        Blood | Blood / TS | Earlier Blood |
+| ----------------------------------------- | ---------------------------: | ---------------------------: | ---------: | ------------: |
+| execute, 4,000 rows without SUM           |        4.87 (4.405 to 5.217) |       6.515 (6.494 to 7.303) |      1.338 |         10.47 |
+| execute, 4,000 rows with SUM              |        5.952 (5.78 to 6.178) |       7.524 (7.431 to 8.227) |      1.264 |        11.627 |
+| AppendItem in batch, 4,000 rows with SUM  |    27.745 (26.258 to 29.532) |    47.646 (47.374 to 52.405) |      1.717 |        50.496 |
+| AppendItem in batch, 16,000 rows with SUM | 108.882 (105.198 to 113.026) |  196.46 (193.543 to 208.887) |      1.804 |       212.676 |
+| importState, 4,000 rows with SUM          |    38.555 (38.326 to 39.622) |    31.099 (30.744 to 32.404) |      0.807 |        33.147 |
+| importState, 16,000 rows with SUM         |  151.138 (149.054 to 155.09) | 131.319 (130.249 to 134.519) |      0.869 |       148.261 |
+
+## Formulas, removals and imports
+
+Rows compute `line = p * 2` for a shared sum. Replacement removes the highest slot and appends a row once per original row. Nested cases have one child per parent. The staged subtotal case reads each new parent’s decimal subtotal inside the batch and has no shared sum.
+
+| Operation                       |                   TypeScript |                        Blood | Blood / TS | Earlier Blood |
+| ------------------------------- | ---------------------------: | ---------------------------: | ---------: | ------------: |
+| Standard append, 1,024 rows     |     16.672 (16.215 to 17.54) |    16.638 (16.399 to 17.993) |      0.998 |        18.332 |
+| Standard append, 4,096 rows     |    63.623 (62.042 to 64.478) |    70.806 (67.215 to 76.891) |      1.113 |        77.323 |
+| Decimal append, 1,024 rows      |     18.793 (18.24 to 19.354) |    19.988 (19.509 to 20.342) |      1.064 |        23.256 |
+| Decimal append, 4,096 rows      |     71.963 (68.087 to 74.64) |     83.763 (80.9 to 167.948) |      1.164 |        96.553 |
+| One override append, 1,024 rows |    14.727 (13.917 to 22.721) |    18.195 (17.736 to 42.427) |      1.235 |        23.325 |
+| One override append, 4,096 rows |    59.428 (55.399 to 61.511) |   73.687 (72.578 to 123.115) |      1.240 |        82.695 |
+| Reverse remove, 1,024 rows      |      10.094 (9.667 to 11.21) |    11.232 (11.106 to 15.864) |      1.113 |        12.878 |
+| Reverse remove, 4,096 rows      |    39.536 (38.797 to 40.644) |    45.288 (44.757 to 70.352) |      1.145 |        52.912 |
+| Replace highest, 1,024 rows     |      24.6 (23.653 to 24.688) |    28.159 (27.754 to 32.712) |      1.145 |        39.974 |
+| Replace highest, 4,096 rows     |     94.036 (89.233 to 96.51) |  113.16 (112.297 to 144.299) |      1.203 |       147.324 |
+| Nested import, 1,024 rows       |    50.609 (49.476 to 52.419) |    23.045 (22.723 to 38.205) |      0.455 |        26.465 |
+| Nested import, 4,096 rows       | 195.379 (194.226 to 212.049) |  104.289 (98.557 to 126.548) |      0.534 |        160.61 |
+| Nested remove, 1,024 rows       |    21.314 (20.965 to 21.484) |     18.115 (17.545 to 21.33) |      0.850 |        23.805 |
+| Nested remove, 4,096 rows       |    83.754 (80.924 to 86.096) |   78.122 (76.629 to 102.562) |      0.933 |       110.175 |
+| Staged subtotal, 1,024 rows     |     51.293 (49.414 to 54.33) |    76.228 (73.11 to 101.243) |      1.486 |        94.809 |
+| Staged subtotal, 4,096 rows     | 187.609 (185.054 to 200.626) | 303.173 (288.851 to 489.178) |      1.616 |       407.298 |
+
+## JSON Schema
+
+The same JavaScript compiler calls each Core build for analysis. The unique string check reuses a compiled plan. Sizes count source nodes, collections, expanded nodes or strings as indicated. Each run takes the median of seven samples after warmup.
+
+| Operation                        |             TypeScript |                  Blood | Blood / TS |
+| -------------------------------- | ---------------------: | ---------------------: | ---------: |
+| Compile source nodes, 256        |    1.45 (1.36 to 1.57) |     1.65 (1.6 to 2.06) |      1.138 |
+| Compile source nodes, 1024       |    5.59 (5.44 to 5.68) |    5.66 (5.46 to 8.78) |      1.013 |
+| Compile source nodes, 4096       | 21.98 (21.46 to 22.91) | 20.72 (20.08 to 32.66) |      0.943 |
+| Compile nested collections, 64   |     1.78 (1.73 to 1.8) |     1.75 (1.68 to 2.9) |      0.983 |
+| Compile nested collections, 256  |    6.01 (5.87 to 6.28) |    5.75 (5.37 to 9.35) |      0.957 |
+| Compile nested collections, 1024 | 21.45 (20.88 to 23.13) | 21.76 (20.72 to 31.04) |      1.014 |
+| Compile expanded nodes, 1025     |     3.08 (2.97 to 3.2) |        3 (2.86 to 4.1) |      0.974 |
+| Compile expanded nodes, 4097     |   9.97 (9.59 to 11.12) |   9.98 (9.63 to 15.36) |      1.001 |
+| Compile expanded nodes, 16257    |  35.07 (32.71 to 42.4) |    36 (33.79 to 60.76) |      1.027 |
+| Check unique strings, 256        |    0.48 (0.47 to 0.53) |    0.48 (0.45 to 0.64) |      1.000 |
+| Check unique strings, 1024       |    1.79 (1.73 to 1.81) |      1.78 (1.7 to 3.7) |      0.994 |
+| Check unique strings, 4096       |     6.89 (6.6 to 7.23) |    6.76 (6.67 to 9.17) |      0.981 |
+
+## Reproduce the comparison
+
+Use the [SDK toolchain](BLOOD.md#run-an-invoice) from the repository root. Run the two timing reports in separate processes. Alternate their order across five runs and keep each report. The startup command runs its own nine-process sample for each engine.
+
+```sh
+pnpm run benchmark:report
+pnpm run benchmark:blood:report
+pnpm run benchmark:blood:startup
+```
+
+The [Blood loader](../conformance/benchmark-report.mjs) redirects the engine imports in the [Core](../packages/core/benchmarks/run-benchmarks.mjs) and [JSON Schema](../packages/json-schema/benchmarks/report.mjs) drivers. Both use the same workloads and correctness checks. Run `pnpm run benchmark:blood` for the separate work and scaling checks, and `pnpm run test:blood` for native and WebAssembly conformance.
+
 ## Source: docs/BLOOD.md
 
 # WellTaut SDK 0.0.1
@@ -3037,6 +3276,15 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 - [JavaScript bindings](../bindings/typescript) translate public operations into session commands. JavaScript still owns callbacks, the authoring transform, subscriptions, asynchronous scheduling and the public history object. Session clients can instead use the built-in undo and redo commands.
 - The JSON Schema compiler, UI components and framework integration remain host libraries. They call the same public Core API. The package build rejects the reference engine, evaluator, parser and graph in generated chunks.
 - Direct hosts serialize commands per session. Take each reply before submitting another command, release handles when done and keep decimal values as strings. The [ABI guide](BLOOD-ABI.md) covers byte limits, callback rounds, errors and buffer ownership.
+
+## Performance
+
+The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians for 26 of 61 Core measurements. A 10,000-row decimal edit took 0.573 ms with Blood and 3.170 ms with TypeScript. The TypeScript package started faster and handled 1,000 independent commands in a batch in 1.634 ms, compared with 5.514 ms for Blood.
+
+- A direct `SUM` over a numeric wildcard column can read and add values in one pass. It still scans the column. The general evaluator handles mixed decimal scales, large coefficients and exceptional terms.
+- For independent outputs or a linear chain, Blood can reuse the order in which it discovered affected fields. Other graphs use the general dependency planner.
+- A value commit without session history can render changed fields directly from the live cells. The rollback journal stays in place until the reply passes its size check. JavaScript history reuses changed values and decimal tags from that reply.
+- For large schemas the packaged JavaScript engine can reserve linear memory before compilation. The [memory measurements](BLOOD-BENCHMARKS.md#startup-and-memory) explain the 160 MiB reservation target and how to account for reuse.
 
 ## Build and verify the SDK
 
@@ -3123,6 +3371,7 @@ Use the SDK preview for cross-language projects. For the earlier TypeScript pack
 - [TypeScript API reference](https://github.com/aliif-software/welltaut/blob/v0.3.1/API.md) covers the public API shared with 0.3.1.
 - [Native and WebAssembly ABI](../../../docs/BLOOD-ABI.md) describes commands, byte limits, buffers and callback exchanges.
 - [Known limitations](../../../docs/LIMITATIONS.md) covers collection, precision and adapter behavior.
+- [Blood and TypeScript benchmarks](../../../docs/BLOOD-BENCHMARKS.md) compare startup, memory, edits and bulk operations.
 - [Build instructions](../../../docs/BLOOD.md) describe the toolchain, packaging and conformance suite.
 
 ## Project
@@ -3181,6 +3430,28 @@ why.
    to keep old APIs working. Update all call sites in the same change.
 5. Core owns the rules. Adapters read Core state. Do not reimplement visibility, validation, or
    coercion in adapter code.
+
+### Blood execution and publication
+
+The SDK shares the public value and error contracts with the TypeScript engine.
+Its implementation uses the following shortcuts.
+
+- `core/wildcard_values.blood` sums a bound numeric column in numeric row order
+  without materializing an array. The exact path requires at least 18 intermediate
+  digits. Nonzero coefficients must share a nonnegative scale within the policy.
+  Each coefficient and running sum must have magnitude below `10^18`.
+  A failed guard retries ordinary evaluation to preserve error ordering.
+- `core/transaction.blood` reuses dirty paths only for independent sinks or a
+  verified single chain without expanded edges. Other cases run the graph planner.
+- A history-free value commit retains the rollback journal until the reply fits.
+  Oversized replies leave the document and revision unchanged. Replay and
+  projections still capture the cells they need.
+- The JavaScript lifecycle exposes committed values and decimal tags to
+  synchronous observers during notification. Nested notifications restore
+  the outer context on exit. Missing values use the normal session read.
+- Large schema compilation can reserve WebAssembly pages once, accounting
+  for existing pages. The maximum advance target is 160 MiB. The allocator
+  may grow further. See the [benchmark report](docs/BLOOD-BENCHMARKS.md).
 
 ## 3. Verified invariants
 
@@ -5901,6 +6172,10 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - Standard aggregates inspect one array level. `COUNT` counts each non-null
   entry, including a nested array as one entry. Standard `SUM`, `AVG`, `MIN`
   and `MAX` reject a nested array as a nonnumeric operand.
+- A wildcard `SUM(items[*].lineTotal)` scans the contributing rows in numeric
+  index order. Group writes and read the total after commit to share a scan.
+  Blood can sum a numeric column directly. The result and error rules above
+  also apply when the general evaluator handles mixed decimal scales.
 - Standard numbers use positive zero in defaults, writes, imports and calculations, including
   nested array elements. JSON round trips preserve that sign.
 - Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`.
@@ -6594,6 +6869,10 @@ expressions as application logic and review them before use.
 ## Source: docs/BENCHMARKS.md
 
 # WellTaut Benchmarks
+
+This page records TypeScript measurements. See [Blood and TypeScript benchmarks](BLOOD-BENCHMARKS.md)
+for the December 30 comparison of the SDK preview and the 0.3.1 reference,
+including startup, memory and all 73 Core and JSON Schema timing results.
 
 In the December 23 pre-release build, a batch of 4,000 price edits with a
 shared sum took 5.451 ms at the median. The engine can evaluate the sum
@@ -7302,6 +7581,9 @@ WellTaut evaluates rules for named fields and collections. A schema can define c
 collection totals, visibility and validation. When a field changes, the engine re-evaluates
 affected rules. Core runs in browsers, Node.js and edge workers without runtime dependencies.
 
+For the two WellTaut implementations, see the [Blood and TypeScript benchmarks](BLOOD-BENCHMARKS.md).
+They use the same workloads and include the cost of calling WebAssembly from JavaScript.
+
 ## Calculation and decision engines
 
 | Tool | Model | When it fits |
@@ -7988,6 +8270,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Performance
+
+- The Blood SDK preview sums eligible numeric and exact decimal columns directly
+  and reuses dependency order for independent outputs and linear chains.
+- Value-only commits with session history disabled avoid copying cells for
+  replay. JavaScript history reads changed values from the commit reply.
+- Large JavaScript schemas can grow WebAssembly memory before compilation.
+  The [benchmark report](docs/BLOOD-BENCHMARKS.md) compares startup, memory,
+  Core and JSON Schema with the TypeScript reference.
 
 ### Fixed
 

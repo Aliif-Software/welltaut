@@ -14,6 +14,9 @@ import { loadModule } from './wasm';
 // graph clones belong to their owning sessions, including during SSR.
 let application: ReturnType<typeof createRuntime> | undefined;
 const runtime = {
+  reserveSchema(fields: number, rules: number) {
+    application?.reserveSchema(fields, rules);
+  },
   createSession() {
     application ??= createRuntime(loadModule());
     return application.createSession();

@@ -40,6 +40,28 @@ why.
 5. Core owns the rules. Adapters read Core state. Do not reimplement visibility, validation, or
    coercion in adapter code.
 
+### Blood execution and publication
+
+The SDK shares the public value and error contracts with the TypeScript engine.
+Its implementation uses the following shortcuts.
+
+- `core/wildcard_values.blood` sums a bound numeric column in numeric row order
+  without materializing an array. The exact path requires at least 18 intermediate
+  digits. Nonzero coefficients must share a nonnegative scale within the policy.
+  Each coefficient and running sum must have magnitude below `10^18`.
+  A failed guard retries ordinary evaluation to preserve error ordering.
+- `core/transaction.blood` reuses dirty paths only for independent sinks or a
+  verified single chain without expanded edges. Other cases run the graph planner.
+- A history-free value commit retains the rollback journal until the reply fits.
+  Oversized replies leave the document and revision unchanged. Replay and
+  projections still capture the cells they need.
+- The JavaScript lifecycle exposes committed values and decimal tags to
+  synchronous observers during notification. Nested notifications restore
+  the outer context on exit. Missing values use the normal session read.
+- Large schema compilation can reserve WebAssembly pages once, accounting
+  for existing pages. The maximum advance target is 160 MiB. The allocator
+  may grow further. See the [benchmark report](docs/BLOOD-BENCHMARKS.md).
+
 ## 3. Verified invariants
 
 These behaviors are verified in the source. Do not rewrite or break them. If evidence contradicts

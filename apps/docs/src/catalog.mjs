@@ -96,6 +96,7 @@ export function pages(edition) {
     ...apiPages(),
     page('Reference', 'abi', 'JSON protocol', 'docs/BLOOD-ABI.md'),
     page('Reference', 'limits', 'Known limitations', 'docs/LIMITATIONS.md'),
+    page('Reference', 'benchmarks', 'Benchmarks', 'docs/BLOOD-BENCHMARKS.md'),
     page('Reference', 'build', 'Build the SDK', 'docs/BLOOD.md'),
     page('Reference', 'resources', 'Resources'),
   ];

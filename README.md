@@ -207,7 +207,10 @@ engine.exportState().values.total; // '0.3'
 - Run `pnpm run benchmark:report` to measure edits on graphs up to 50,000 fields,
   compare 4,000 price updates with and without a sum, and measure appends and
   state imports at 4,000 and 16,000 rows.
-- See [Benchmarks](./docs/BENCHMARKS.md) for measured results.
+- See the [TypeScript benchmark history](./docs/BENCHMARKS.md) and the
+  [Blood and TypeScript comparison](./docs/BLOOD-BENCHMARKS.md). In five runs
+  on an Apple M3 Pro, Blood had lower medians for all nine standard collection
+  cases. TypeScript had lower medians for command dispatch, history and visibility.
 
 ## Edge, Server, and UI Reference Apps
 
@@ -319,7 +322,10 @@ pnpm run demo:react        # Start React invoice demo on :4201
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
 pnpm run test              # Run unit and integration tests across packages, edge API, and React invoice demo
 pnpm run benchmark         # Enforce Core, React and JSON Schema benchmark budgets
-pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
+pnpm run benchmark:report  # Measure the TypeScript reference
+pnpm run benchmark:blood          # Check Blood operation counts and scaling
+pnpm run benchmark:blood:report   # Measure the packaged WebAssembly engine
+pnpm run benchmark:blood:startup  # Compare first use, repeated invoices and memory
 pnpm run build             # Build all packages and apps
 pnpm run build:blood       # Build the Blood WebAssembly and native artifacts
 pnpm run check:blood       # Run Blood lint, conformance tests, and SDK verification
@@ -352,6 +358,7 @@ packages/react                     React hooks, form context, and headless primi
 - [API Reference](./API.md)
 - [SDK Guide](./bindings/SDK.md)
 - [Blood SDK Guide](./docs/BLOOD.md)
+- [Blood and TypeScript Benchmarks](./docs/BLOOD-BENCHMARKS.md)
 - [Blood ABI Reference](./docs/BLOOD-ABI.md)
 - [NuGet Release Guide](./docs/BLOOD-NUGET.md)
 - [SDK Release Guide](./docs/BLOOD-RELEASE.md)

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+
+- The Blood SDK preview sums eligible numeric and exact decimal columns directly
+  and reuses dependency order for independent outputs and linear chains.
+- Value-only commits with session history disabled avoid copying cells for
+  replay. JavaScript history reads changed values from the commit reply.
+- Large JavaScript schemas can grow WebAssembly memory before compilation.
+  The [benchmark report](docs/BLOOD-BENCHMARKS.md) compares startup, memory,
+  Core and JSON Schema with the TypeScript reference.
+
 ### Fixed
 
 - `apps/edge/rules-api` `resolveAuthoringField()` traverses nested object group

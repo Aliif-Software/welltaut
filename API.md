@@ -1681,6 +1681,10 @@ type WtPluginInput = WtPlugin | WtPluginFactory;
 - Standard aggregates inspect one array level. `COUNT` counts each non-null
   entry, including a nested array as one entry. Standard `SUM`, `AVG`, `MIN`
   and `MAX` reject a nested array as a nonnumeric operand.
+- A wildcard `SUM(items[*].lineTotal)` scans the contributing rows in numeric
+  index order. Group writes and read the total after commit to share a scan.
+  Blood can sum a numeric column directly. The result and error rules above
+  also apply when the general evaluator handles mixed decimal scales.
 - Standard numbers use positive zero in defaults, writes, imports and calculations, including
   nested array elements. JSON round trips preserve that sign.
 - Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`.

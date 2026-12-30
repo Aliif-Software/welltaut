@@ -43,7 +43,10 @@ export function createInternalHost(
       }
       return immutable(field);
     },
-    getRawBlackboardNode: (path) => engine.getBlackboard().get(path),
+    getRawBlackboardNode: (path) => {
+      const node = lifecycle.committedValue(path);
+      return node ? immutable(node) : engine.getBlackboard().get(path);
+    },
     isInPreview: () => engine.inPreview(),
     getReadonlySchema: () => (engine.isInTransaction() ? schema() : engine.getSchema()),
     captureRuntimeSchema: schema,

@@ -167,6 +167,15 @@ priv fn evaluate_call(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>
         return host_call(mut frame, name, arguments)?
     }
     check_arity(name, args.len())?
+    if name == "SUM" && args.len() == 1 && !runtime.conflicts.contains(args[0]) {
+        if expr.nodes[args[0]] is Node.Bound { path, .. } {
+            if path.contains("[*]") && runtime.candidate_path.is_empty() {
+                if cells.get_view(path) is .Some(Cell.Column { paths }) {
+                    if sum_column(cells, omitted, paths, runtime) is .Some(total) { return total }
+                }
+            }
+        }
+    }
     if name == "TODAY" {
         if !args.is_empty() { fail EvalIssue { code: "EVAL_INVALID_ARGUMENTS" } }
         let .Some(date) = runtime.today else { fail invalid_argument() }

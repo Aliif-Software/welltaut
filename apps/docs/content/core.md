@@ -52,6 +52,8 @@ A calculation answers “What is the total?” A validator answers “May this o
 
 Undo and redo operate on the current session. In TypeScript, attach an `EngineHistory` after compiling. The other high-level hosts expose undo and redo directly. A preview leaves history untouched.
 
+The TypeScript SDK keeps checkpoints in the host. During notification, history can read changed values and their decimal tags directly from the commit reply. A raw [JSON session](../../../docs/BLOOD-ABI.md) keeps its own undo stack by default.
+
 ## Migrations
 
 Save the schema version used to write a snapshot. Apply explicit rename and default steps when the schema changes. [Restore the result](./state.md#change-the-schema) against the destination declarations.

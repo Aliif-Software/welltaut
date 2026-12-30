@@ -71,7 +71,7 @@ function builtinRegistry(runtime: Pick<Runtime, 'createSession'>) {
 
 /** One application session. Host state holds listeners and pending callback commands only. */
 export class Engine {
-  readonly #runtime: Pick<Runtime, 'createSession'>;
+  readonly #runtime: Pick<Runtime, 'createSession'> & { reserveSchema?(fields: number, rules: number): void };
   readonly #events: EngineEvents;
   readonly [internalHost]: InternalHost;
   #functions: FunctionHost;
@@ -194,7 +194,7 @@ export class Engine {
       this.#transactions.reopen();
       this.#disposed = false;
     }
-    const normalized = normalizeSchema(schema);
+    const normalized = normalizeSchema(schema, this.#runtime.reserveSchema);
     const calendar = usesCalendar(normalized);
     const compile = {
       schema: normalized,

@@ -166,6 +166,12 @@ After the move, the second line is at the top. Its numeric index is still `1`.
 
 Retain a business identifier such as `lineId` in the row when synchronizing with another system. A structured JSON export omits engine row keys.
 
+## Update a shared total
+
+Editing one quantity recalculates that line and the invoice total. `SUM(items[*].line)` still visits the column in numeric index order. Blood can add numeric values as it reads them, saving a temporary array.
+
+For a bulk price change, send the edits together and read the total after commit. Reading the subtotal after every write can trigger a scan each time. See the [collection measurements](../../../docs/BLOOD-BENCHMARKS.md#standard-collections) for edits, appends and removals.
+
 ## Calculate by position
 
 A move leaves `$index` and wildcard iteration in numeric order. For a discount that applies to the first displayed line, enable `positionBindings` at compilation and reference `$position`. Positions start at zero.

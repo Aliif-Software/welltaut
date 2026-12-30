@@ -33,6 +33,12 @@ The engine returns canonical decimal strings. A result of `"12.5"` can be displa
 
 For numeric comparisons in TypeScript, use `compareDecimal`. Comparing strings lexicographically puts `"10"` before `"2"`.
 
+## Sum a decimal column
+
+Blood can add exact coefficients directly when nonzero terms have the same normalized scale and the running total fits its bounds. For example, `"1.25"` and `"2.35"` share a scale, while `"1.20"` normalizes to `"1.2"`. Mixed scales use the general decimal evaluator. Both paths preserve exact values and the configured limits.
+
+The [decimal benchmark](../../../docs/BLOOD-BENCHMARKS.md#decimal-collections) uses whole-number prices supplied as strings. Measure with your own prices if their scales vary.
+
 ## Handle precision limits
 
 Large exponents, long intermediate fractions and non-terminating divisions have limits. If a calculation fails, inspect the field error. Review the [decimal arithmetic contract](../../../API.md#built-in-functions) before changing how you round.

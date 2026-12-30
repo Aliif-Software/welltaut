@@ -48,11 +48,13 @@ Submit returns `-1` for requests over 128 MiB. Submit and take return `-2` for i
 
 A live reply defaults to a maximum size of 4 MiB. Set `options.maxReplyBytes` on compilation for larger documents, up to 128 MiB. `options.retainHistory` defaults to true and keeps up to 50 committed changes. Set it to false if the host maintains its own history. Replacing a schema clears undo and redo only after successful compilation. Watch `revision`, `canUndo` and `canRedo` to track commits.
 
+With `retainHistory: false`, a value-only commit can write the reply directly from the current cells. The session keeps its rollback journal until the reply fits. If the command returns `WT_RESPONSE_TOO_LARGE`, the values and revision stay unchanged. A short output buffer during **take** is different. The command has already run and the reply is pending.
+
 ## WebAssembly host
 
 Instantiate `welltaut.wasm` without imports. The module uses SIMD, bulk memory and 64-bit integers. Call `__wasm_call_ctors` once per instance when exported. Allocate scratch space with `blood_alloc(length, 16)` and return it with `blood_free(pointer, length)`. Recreate memory views after allocations and calls that can grow linear memory. Preserve 64-bit tokens exactly, using `bigint` in JavaScript. A session belongs to its creating module instance.
 
-The SDK includes a transport that implements these rules.
+The SDK includes a transport that implements these rules. The packaged JavaScript engine can grow the instance before compiling large schemas. Its 160 MiB reservation target applies to that optimization only. Raw ABI hosts choose their own growth policy, and the command and reply limits still apply independently.
 
 ```js
 import { readFile } from 'node:fs/promises';

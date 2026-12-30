@@ -195,6 +195,16 @@ or HTTP request budget is implied.
 - Explicit rounding should follow the calculation policy. Decimal errors appear in validation
   readiness and can be read from the affected field slice.
 
+## Blood SDK performance
+
+- The JavaScript package loads WebAssembly on first use. Large schemas can
+  prompt an advance reservation of up to 160 MiB of total linear memory.
+  The instance can grow further and keeps pages for reuse. Include process
+  memory when comparing it with the TypeScript engine.
+- A direct numeric column sum can skip a temporary array. It still scans
+  the column. Mixed decimal scales and large coefficients can require the
+  general evaluator. See the [measured workloads](BLOOD-BENCHMARKS.md).
+
 ## Transactions
 
 - Incremental edits evaluate only affected rules. A single field can feed many

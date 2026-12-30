@@ -12,6 +12,7 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 The `blood` branch builds SDK 0.0.1 as local packages. Its behavior includes the 0.3.1 fixes. The SDK, ABI v1 and V2 snapshot format have independent version numbers.
 
+- [Blood and TypeScript benchmarks](docs/BLOOD-BENCHMARKS.md) compare five runs per engine and measure startup separately.
 - [Build the SDK](docs/BLOOD.md) or start with an extracted archive.
 - Start with an invoice in [TypeScript](bindings/typescript/README.md), [Python](bindings/python/README.md), [.NET](bindings/dotnet/README.md) or [C](bindings/c/README.md).
 - [API by task](apps/docs/content/api.md) maps host-specific method names.
@@ -59,4 +60,7 @@ The `blood` branch builds SDK 0.0.1 as local packages. Its behavior includes the
 ## Verification
 
 - `pnpm run check`: runs `typecheck`, `lint`, `format:check`, `test`, `benchmark`, `build`, `verify:pack`, `docs:check`, and `verify:release`.
-- `pnpm run benchmark:report`: reproduces the scale benchmark report.
+- `pnpm run benchmark:report` measures the TypeScript reference.
+- `pnpm run benchmark:blood:report` runs the same drivers against the packaged WebAssembly engine.
+- `pnpm run benchmark:blood:startup` compares first use, repeat cost and memory.
+- `pnpm run benchmark:blood` checks operation counts and scaling.

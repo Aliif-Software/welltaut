@@ -54,6 +54,12 @@ The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAs
 
 The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
 
+## Plan for large documents
+
+Reuse the loaded entry and open an engine per document. For large schemas, the binding can reserve WebAssembly pages before compilation. The target includes existing pages and tops out at 160 MiB. Later allocations can grow the instance further. Track process memory as well as the JavaScript heap.
+
+Use `execute(commands)` for a list of known edits. Use `batch()` when you need to read intermediate results. Each evaluation of `SUM(items[*].line)` scans the column, so read the total after commit when possible.
+
 ## Store a document
 
 `engine.exportState()` captures the current values, row identities and document metadata. Compile matching declarations on a new engine before calling `importState(snapshot)`. Register functions and plugins again in the host. Always release the engine with `destroy()`.

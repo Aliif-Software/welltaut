@@ -24,6 +24,7 @@ For a static build run `pnpm run docs:build`. The result is `apps/docs/dist/docs
 | Python, .NET or C API                                | [Python API](content/python-api.md), [.NET API](content/dotnet-api.md), [C API](content/c-api.md)                                                                        |
 | TypeScript declarations, built-ins or errors         | [API.md](../../API.md)                                                                                                                                                   |
 | SDK build, ABI or limits                             | [Build guide](../../docs/BLOOD.md), [ABI](../../docs/BLOOD-ABI.md), [limits](../../docs/LIMITATIONS.md)                                                                  |
+| Blood and TypeScript timing comparison               | [Benchmarks](../../docs/BLOOD-BENCHMARKS.md)                                                                                                                             |
 | Navigation order, editions or API chapter boundaries | [Page catalog](src/catalog.mjs)                                                                                                                                          |
 | Site layout, search and interaction                  | [HTML renderer](src/layout.mjs), [client](client), [styles](styles)                                                                                                      |
 

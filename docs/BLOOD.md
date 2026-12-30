@@ -77,6 +77,15 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 - The JSON Schema compiler, UI components and framework integration remain host libraries. They call the same public Core API. The package build rejects the reference engine, evaluator, parser and graph in generated chunks.
 - Direct hosts serialize commands per session. Take each reply before submitting another command, release handles when done and keep decimal values as strings. The [ABI guide](BLOOD-ABI.md) covers byte limits, callback rounds, errors and buffer ownership.
 
+## Performance
+
+The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians for 26 of 61 Core measurements. A 10,000-row decimal edit took 0.573 ms with Blood and 3.170 ms with TypeScript. The TypeScript package started faster and handled 1,000 independent commands in a batch in 1.634 ms, compared with 5.514 ms for Blood.
+
+- A direct `SUM` over a numeric wildcard column can read and add values in one pass. It still scans the column. The general evaluator handles mixed decimal scales, large coefficients and exceptional terms.
+- For independent outputs or a linear chain, Blood can reuse the order in which it discovered affected fields. Other graphs use the general dependency planner.
+- A value commit without session history can render changed fields directly from the live cells. The rollback journal stays in place until the reply passes its size check. JavaScript history reuses changed values and decimal tags from that reply.
+- For large schemas the packaged JavaScript engine can reserve linear memory before compilation. The [memory measurements](BLOOD-BENCHMARKS.md#startup-and-memory) explain the 160 MiB reservation target and how to account for reuse.
+
 ## Build and verify the SDK
 
 The full repository check also requires uv 0.13.6 with its built-in wheel backend, json-c development files, Node C headers and a .NET 9 SDK and runtime with the .NET 8 targeting pack. The first restore may also need the .NET trimming analyzers. Set `JSON_C_PREFIX` to the directory containing `include` and `lib` if json-c is outside the compiler search paths or standard Homebrew locations. Set `NODE_INCLUDE_DIR` if the Node headers live outside the installation prefix. The native test adapter supports macOS and Linux. The SDK includes the host native library by default. See below to include more platforms.

@@ -88,3 +88,21 @@ test "subtree resets respect segment boundaries and skip calculated fields" {
     assert as_number(s.engine.read("a.y")?)? == 2.0
     assert as_number(s.engine.read("aa.x")?)? == 9.0
 }
+
+test "history-free commits roll back oversized replies and preserve change order" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"n\":{\"value\":1},\"x\":{\"rule\":\"2*n\"},\"y\":{\"rule\":\"x+1\"}},\"options\":{\"retainHistory\":false}}}")?
+    let write = "{\"batch\":[{\"path\":\"n\",\"origin\":\"USER\",\"type\":\"SET_VALUE\",\"payload\":4}]}"
+    s.engine.layout.reply_limit = 10
+    assert issue_code(mut s, write) == "WT_RESPONSE_TOO_LARGE"
+    assert s.revision == 1 && as_number(s.engine.read("y")?)? == 3.0
+    s.engine.layout.reply_limit = 4096
+    let reply = execute_command(mut s, write)?
+    let .Some(std.json.Value.Object { keys, .. }) = parse_json_request(reply)?.get_view("values") else { assert false; return }
+    assert keys.len() == 3 && keys.get(0) == "n" && keys.get(1) == "x" && keys.get(2) == "y"
+    assert s.revision == 2 && s.past.is_empty()
+    let _ = execute_command(mut s, write)?
+    assert s.revision == 2
+    assert issue_code(mut s, "{\"batch\":[{\"path\":\"n\",\"origin\":\"bad\",\"type\":\"SET_VALUE\",\"payload\":3}]}") == "WT_INVALID_COMMAND"
+    assert as_number(s.engine.read("y")?)? == 9.0
+}

@@ -18,7 +18,9 @@ function encode(request: Calculation | Command | FunctionCommand, limit = maxReq
   return input;
 }
 
-export function createRuntime(module: WebAssembly.Module): Runtime {
+export function createRuntime(
+  module: WebAssembly.Module,
+): Runtime & { reserveSchema(fields: number, rules: number): void } {
   const wasm = new WebAssembly.Instance(module).exports as EngineExports;
   for (const name of [
     'blood_alloc',
@@ -99,7 +101,23 @@ export function createRuntime(module: WebAssembly.Module): Runtime {
     return session;
   }
 
-  return { calculate, createSession };
+  // Incremental page growth during large compiles can repeatedly trigger
+  // V8 major GC. Estimate the declaration and expression storage once,
+  // reusing existing pages and bounding speculative growth to 160 MiB.
+  function reserveSchema(fields: number, rules: number) {
+    const target = Math.min(2560, Math.ceil((fields + 4 * rules) / 64));
+    if (target < 512) return;
+    const extra = target - wasm.memory.buffer.byteLength / 65536;
+    if (extra <= 0) return;
+    try {
+      wasm.memory.grow(extra);
+    } catch (error) {
+      // A constrained host can still satisfy the actual allocation.
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+
+  return { calculate, createSession, reserveSchema };
 }
 
 export function createCalculator(module: WebAssembly.Module): Runtime['calculate'] {

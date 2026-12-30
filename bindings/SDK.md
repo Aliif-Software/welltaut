@@ -15,6 +15,12 @@ Choose a language. Each guide starts with a complete program. At a unit price of
 
 Check `runtimes` in `manifest.json` for your process architecture. The root `welltaut.native` matches `rid`. Other native libraries, when included, live in `native/<rid>/welltaut.native`. The archive name identifies the packaging host. The standalone `welltaut.wasm` works across platforms. See the [ABI guide](../docs/BLOOD-ABI.md) for direct JSON calls.
 
+## Work with large documents
+
+Compile once per document and send related edits together. A wildcard sum scans the rows when it runs. Reading the total after the last write lets the edits share that scan.
+
+When measuring the npm package, separate the first invoice from subsequent edits. The entry shares a WebAssembly instance across engines. For large schemas it can reserve linear memory in advance, up to a target of 160 MiB. Normal allocations can grow beyond that target. Other hosts manage their own instances or native libraries.
+
 ## Try an extension
 
 The Python, .NET and C examples use the same [pricing schema](../examples/blood/extensions.json). Each installs `TWICE` and a validator named `underLimit`. A plugin calculates the fee from the staged line total and adds a discount and tax. A subscriber sees one committed total of 19. The preview returns 23 without updating the document. A later rejected edit leaves the total at 19.

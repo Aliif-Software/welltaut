@@ -4,6 +4,7 @@ import type {
   EvaluationResult,
   Diagnostic,
   Input,
+  Fields,
   FieldLookup,
   Row,
   Schema,
@@ -126,9 +127,30 @@ export class Lifecycle {
     return false;
   }
 
-  notify(run: (observer: LifecycleObserver) => void) {
-    const currentObservers = [...this.#observers];
-    for (const observer of currentObservers) this.#deliver(() => run(observer));
+  // History reads committed nodes synchronously during publication. Reuse
+  // the reply for this notification only, including nested notifications.
+  #committed?: Fields;
+  #decimalPaths?: Set<string>;
+  committedValue(path: string): ValueNode | undefined {
+    const fields = this.#committed;
+    if (!fields || !Object.hasOwn(fields.values, path)) return undefined;
+    const decimal = fields.decimals.length && (this.#decimalPaths ??= new Set(fields.decimals)).has(path);
+    return { kind: 'value', value: fields.values[path]!, ...(decimal ? { decimal: true } : {}) };
+  }
+
+  notify(run: (observer: LifecycleObserver) => void, fields?: Fields) {
+    if (!this.#observers.size) return;
+    const previous = this.#committed;
+    const decimals = this.#decimalPaths;
+    this.#committed = fields;
+    this.#decimalPaths = undefined;
+    try {
+      const currentObservers = [...this.#observers];
+      for (const observer of currentObservers) this.#deliver(() => run(observer));
+    } finally {
+      this.#committed = previous;
+      this.#decimalPaths = decimals;
+    }
   }
 
   prepare(change: ChangeSet | undefined, schema: boolean, compiled: boolean, fn: () => void, paths?: string[] | 'all') {

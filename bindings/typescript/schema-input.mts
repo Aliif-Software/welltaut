@@ -37,13 +37,14 @@ export function usesCalendar(schema: Schema): boolean {
   return false;
 }
 
-export function normalizeSchema(schema: Schema): Schema {
+export function normalizeSchema(schema: Schema, reserve?: (fields: number, rules: number) => void): Schema {
   if (!plainRecord(schema)) throw new WtProtocolError('COMPILE_INVALID_METADATA');
   checkSchemaDepth(schema);
-  return normalizeFields(schema);
+  return normalizeFields(schema, reserve);
 }
 
-function normalizeFields(schema: Schema): Schema {
+function normalizeFields(schema: Schema, reserve?: (fields: number, rules: number) => void): Schema {
+  let rules = 0;
   const fields = Object.entries(schema).map(([path, field]) => {
     if (!plainRecord(field)) throw new WtProtocolError('COMPILE_INVALID_METADATA', path);
     const normalized = Object.fromEntries(Object.entries(field).filter(([, value]) => value !== undefined));
@@ -51,7 +52,9 @@ function normalizeFields(schema: Schema): Schema {
     const collection = schema[path]!.collection;
     if (collection?.itemSchema)
       normalized.collection = { ...collection, itemSchema: normalizeFields(collection.itemSchema) };
+    if (normalized.rule) rules++;
     return [path, normalized];
   });
+  reserve?.(fields.length, rules);
   return Object.fromEntries(fields);
 }

@@ -1,5 +1,11 @@
 # WellTaut release notes
 
+## Unreleased
+
+- Sums eligible numeric columns directly and reuses the evaluation order of linear dependency chains.
+- Avoids extra session reads when recording changed values in `EngineHistory`. Decimal tags survive undo and redo.
+- Reserves WebAssembly memory for large schemas to reduce repeated growth during compilation. The instance can reuse these pages for later documents.
+
 ## 0.0.1
 
 - Introduces the Blood calculation engine with a versioned native and WebAssembly session ABI.

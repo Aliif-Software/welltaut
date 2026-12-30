@@ -180,17 +180,19 @@ export class EngineEvents {
             for (const path of result.removedFields ?? []) this.lifecycle.notify((o) => o.onFieldRemoved?.(path));
             if (imported) this.lifecycle.notify((o) => o.onAfterImportCommit?.());
             if (effective && !silent)
-              this.lifecycle.notify((o) =>
-                o.onBeforeEmit?.(
-                  change,
-                  undefined,
-                  undefined,
-                  !schemaChanged &&
-                    !result.presenceChangedPaths?.length &&
-                    !imported &&
-                    (!result.orderChangedPaths?.length || !!frame?.moveDelta),
-                  { moveDelta: frame?.moveDelta },
-                ),
+              this.lifecycle.notify(
+                (o) =>
+                  o.onBeforeEmit?.(
+                    change,
+                    undefined,
+                    undefined,
+                    !schemaChanged &&
+                      !result.presenceChangedPaths?.length &&
+                      !imported &&
+                      (!result.orderChangedPaths?.length || !!frame?.moveDelta),
+                    { moveDelta: frame?.moveDelta },
+                  ),
+                result,
               );
             else this.lifecycle.notify((o) => o.onAfterSilentCommit?.(change, undefined, undefined, schemaChanged));
           }
