@@ -79,11 +79,12 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 ## Performance
 
-The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians for 50 of 61 Core measurements and nine of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.576 ms with Blood and 3.252 ms with TypeScript. TypeScript started faster and led on smaller callback batches, recording history and staged subtotal reads.
+The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians in 56 of 61 Core measurements and 9 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.173 ms with Blood and 2.94 ms with TypeScript. Appending 16,000 rows with a shared sum took 88.928 ms and 102.893 ms respectively. TypeScript started faster and led on the 1,000-field compile, checkpoint recording, undo at 1,000 checkpoints and dispatch with 1,000 visibility rules.
 
-- A direct `SUM` over a numeric wildcard column can read and add values in one pass. It still scans the column. The general evaluator handles mixed decimal scales, large coefficients and exceptional terms.
+- A direct `SUM` over a numeric wildcard column can read and add values in one pass. It still scans the column. When successive rows have a regular layout, Blood checks the expected cell by name and can skip a map lookup. The general evaluator handles mixed decimal scales, large coefficients and exceptional terms.
 - For independent outputs or a linear chain, Blood can reuse the order in which it discovered affected fields. Other graphs use the general dependency planner.
-- The JavaScript engine can send captured edits through [compact session operations](BLOOD-ABI.md#optional-compact-edits). The existing JSON interface remains available on both targets.
+- Blood reuses validated paths when appending rows. It can evaluate a staged subtotal from a single parent’s inputs, including the latest child. The general compiler handles missing inputs, chained formulas and visibility.
+- The JavaScript engine can send captured edits and callback batch boundaries through [compact session operations](BLOOD-ABI.md#optional-compact-edits). The existing JSON interface remains available on both targets.
 - With session history disabled, Blood can prepare independent numeric results before publication. Otherwise it keeps a rollback journal until the reply fits. JavaScript history reuses changed values and decimal tags from the reply.
 - For large schemas the packaged JavaScript engine can reserve linear memory before compilation. The [memory measurements](BLOOD-BENCHMARKS.md#startup-and-memory) explain the 160 MiB reservation target and how to account for reuse.
 

@@ -192,3 +192,21 @@ test "noncontiguous draft removals preserve field and root order across slot reu
     assert std.text.join(draft.layout.rows.roots.keys(), ",") == "orders,extra,orders[2].items,orders[3].items,orders[4].items"
     assert draft.layout.rows.count == 5
 }
+
+test "tail insertion preserves sparse ranks, subtree maxima and existing rank subscriptions" {
+    let order = RowOrder {}
+    for i in 0..2000 {
+        let slot = (i * 673) % 2003
+        append_slot(mut order, slot)
+        if i % 17 == 0 { mark_rank(mut order, slot) }
+        if i % 73 == 0 { let _ = check_order(order, order.root, 0) }
+    }
+    let _ = check_order(order, order.root, 0)
+    for i in 0..2000 {
+        let slot = (i * 673) % 2003
+        assert order_rank(order, slot) == .Some(i)
+        let node = branch(order, slot + 1)
+        assert node.tracked == (i % 17 == 0)
+        assert node.has_tracked == (node.tracked || branch(order, node.left).has_tracked || branch(order, node.right).has_tracked)
+    }
+}

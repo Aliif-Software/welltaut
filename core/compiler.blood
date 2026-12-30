@@ -47,6 +47,17 @@ priv fn calls_decimal(rule: Expression) -> bool {
     false
 }
 
+// Appends usually supply a column in numeric slot order. Imported rows and
+// explicit declarations can arrive in any order, including after a gap.
+priv fn sort_column(mut column: Vec<str>) {
+    for i in 1..column.len() {
+        if compare_rows(column[i - 1], column[i]) is std.Ordering.Greater {
+            column.sort_by { a, b => compare_rows(a, b) }
+            return
+        }
+    }
+}
+
 priv fn collect_columns(fields: Map<str, Declaration>) -> Map<str, Vec<str>> {
     let columns = Map.new<str, Vec<str>>()
     for path in fields.keys_view() {
@@ -57,7 +68,7 @@ priv fn collect_columns(fields: Map<str, Declaration>) -> Map<str, Vec<str>> {
     }
     for i in 0..columns.len() {
         columns.with_value_mut(i) { mut column =>
-            column.sort_by { a, b => compare_rows(a, b) }
+            sort_column(mut column)
         }
     }
     columns

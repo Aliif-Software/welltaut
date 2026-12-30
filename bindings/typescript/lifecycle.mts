@@ -135,7 +135,8 @@ export class Lifecycle {
     const fields = this.#committed;
     if (!fields || !Object.hasOwn(fields.values, path)) return undefined;
     const decimal = fields.decimals.length && (this.#decimalPaths ??= new Set(fields.decimals)).has(path);
-    return { kind: 'value', value: fields.values[path]!, ...(decimal ? { decimal: true } : {}) };
+    const value = fields.values[path]!;
+    return decimal ? { kind: 'value', value, decimal: true } : { kind: 'value', value };
   }
 
   notify(run: (observer: LifecycleObserver) => void, fields?: Fields) {

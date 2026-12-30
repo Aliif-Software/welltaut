@@ -1,0 +1,66 @@
+namespace welltaut
+
+// Only the untraced outer stage can buffer edits. The compact reply uses
+// the same plan as seal_values and must fit before anything is published.
+@export("wt_session_stage_v1")
+pub fn session_stage_v1(handle: u64, mode: i32, mut output: [u8]) -> i32 {
+    if output.len() < 16 || (mode != 0 && mode != 1) { return 0 }
+    let result = std.hot.try_with_box_mut<Mailbox, i32>(handle) { mut box =>
+        if !box.pending.is_empty() { return -3 }
+        let live = box.live.view_of_mut()
+        if live[0].revision == 0 || live[0].projection.is_some() || live[0].engine.layout.retain_history { return 0 }
+        if mode == 0 {
+            if !live[0].stages.is_empty() { return 0 }
+            begin_buffering(mut live[0])
+            for i in 0..8 {
+                output[i] = ((live[0].revision >> (8 * i)) & 255).to_u8()
+                output[8 + i] = ((MAX_DERIVED_COMMANDS >> (8 * i)) & 255).to_u8()
+            }
+            return 16
+        }
+        let .Some(plan) = buffered_plan(live[0]) else { return 0 }
+        let capacity = if output.len() > 65536 { 65536 } else { output.len() }
+        if box.scratch.len() < capacity { box.scratch = Vec.filled<u8>(capacity, 0) }
+        let buffer = std.mem.replace(mut box.scratch, [])
+        defer std.mem.swap(mut box.scratch, mut buffer)
+        let at = stage_numbers(live[0].engine, plan, mut buffer[0..capacity])
+        if at == 0 {
+            // Preserve exact JSON byte limits and avoid replanning a large
+            // batch. A rejected finish keeps the stage available to discard.
+            box.pending = try { commit_numbers(mut live[0], plan)? } catch {
+                error => {
+                    box.pending = render_failure(error)
+                    return -box.pending.len().to_i32()
+                },
+            }
+        } else {
+            publish_numbers(mut live[0], plan)
+            put_word(mut buffer, 0, live[0].revision)
+            for i in 0..at { output[i] = buffer[i] }
+        }
+        let _ = live[0].stages.try_pop()
+        if at == 0 { return -box.pending.len().to_i32() }
+        at.to_i32()
+    }
+    result ?? -2
+}
+
+priv fn stage_numbers(s: Session, plan: [NumberEdit], mut output: [u8]) -> u64 {
+    let bound = 256u64
+    let at = 8u64
+    for entry in plan {
+        let path = s.layout.fields.keys_view()[entry.index]
+        bound += 48 + 6 * path.len()
+        if bound > s.layout.reply_limit { return 0 }
+        at = put_value(mut output, at, path, "", Value.Number { value: entry.value })
+        if at == 0 { return 0 }
+    }
+    at
+}
+
+priv fn buffered_plan(live: LiveSession) -> Option<Vec<NumberEdit>> {
+    if live.stages.len() != 1 { return .None }
+    let stage = live.stages[0]
+    if !stage.buffering || stage.sealed || stage.binding_failure.is_some() || stage.plan.is_some() || stage.derived.depth > 0 { return .None }
+    plan_numbers(live.engine, stage.writes)
+}

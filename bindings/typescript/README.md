@@ -60,7 +60,7 @@ Reuse the loaded entry and open an engine per document. For large schemas, the b
 
 Use `execute(commands)` for a list of known edits. Use `batch()` when you need to read intermediate results. Each evaluation of `SUM(items[*].line)` scans the column, so read the total after commit when possible.
 
-The binding automatically packs eligible numbers, booleans and staged row edits. You can mix them with ordinary commands. Decimal inputs still take strings or null. Previews, errors and history use the same public API.
+The binding automatically packs eligible numbers, booleans and staged row edits. It also checks for the [optional callback batch export](../../docs/BLOOD-ABI.md#callback-batches) when opening a batch and publishing independent numeric changes. You can mix them with ordinary commands. Decimal inputs still take strings or null. Previews, errors and history use the same public API.
 
 ## Store a document
 

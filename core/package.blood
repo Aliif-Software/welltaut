@@ -1,6 +1,6 @@
 Package {
     name: "welltaut"
     version: "0.0.1"
-    ffi: Ffi { symbols: ["wt_calculate_v1", "wt_session_create_v1", "wt_session_edit_v1", "wt_session_numbers_v1", "wt_session_submit_v1", "wt_session_take_v1", "wt_session_dispose_v1"] }
+    ffi: Ffi { symbols: ["wt_calculate_v1", "wt_session_create_v1", "wt_session_edit_v1", "wt_session_numbers_v1", "wt_session_stage_v1", "wt_session_submit_v1", "wt_session_take_v1", "wt_session_dispose_v1"] }
     toolchain: "0.0.25"
 }

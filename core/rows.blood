@@ -56,7 +56,7 @@ priv fn register_row(mut rows: Rows, path: str, index: u64, key: str) fails { Se
     rows.roots.with_value_mut(i) { mut group =>
         group.keys.insert(index, key.clone())
         group.slots.insert(key.clone(), index)
-        insert_slot(mut group.order, index, group.keys.len() - 1)
+        append_slot(mut group.order, index)
         if index >= group.next { group.next = index + 1 }
     }
     rows.count += 1

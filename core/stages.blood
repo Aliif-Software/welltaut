@@ -45,12 +45,16 @@ priv fn stage_started(live: LiveSession) -> str {
     "{\"ok\":true,\"maxDerivedCommands\":${MAX_DERIVED_COMMANDS}${live_status(live)}}"
 }
 
+priv fn begin_buffering(mut live: LiveSession) {
+    let state = empty_session(Set.new(), .None)
+    live.stages.push(Stage { state: move state, buffering: true })
+}
+
 priv fn open_stage(mut live: LiveSession, trace: bool) -> str fails { SessionIssue } {
     let size = live.stages.len()
     if size > 0 && live.stages[size - 1].sealed { fail bad_request("stage") }
     if size == 0 && !trace {
-        let state = empty_session(Set.new(), .None)
-        live.stages.push(Stage { state: move state, buffering: true })
+        begin_buffering(mut live)
         return stage_started(live)
     }
     if size > 0 {

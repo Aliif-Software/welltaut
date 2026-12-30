@@ -84,6 +84,9 @@ priv fn publish_values(mut live: LiveSession, move changes: Delta) {
 }
 
 priv fn edit_session(mut live: LiveSession, edits: [Edit], mode: EditMode) -> str fails { SessionIssue } {
+    if edits.len() > 1 && mode is EditMode.Commit {
+        if number_plan(live.engine, edits, false) is .Some(plan) { return commit_numbers(mut live, plan)? }
+    }
     live.engine.begin()
     try {
         for edit in edits { live.engine.stage(edit.path, edit.value.clone())? }

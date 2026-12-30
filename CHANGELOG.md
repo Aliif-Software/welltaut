@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- Blood checks the expected cell in regular wildcard columns to avoid
+  repeated path lookups during `SUM`. Sparse and reordered columns keep
+  their numeric evaluation order.
+- Blood reuses validated row paths when appending items and evaluates eligible
+  staged subtotals directly from the row inputs. Callback batches can open
+  and finish through an optional compact session call.
 - The Blood preview sends eligible edits and numeric batches through optional
   compact session calls. Existing JSON clients remain compatible.
 - Compilation indexes dependencies by declaration order. Callback batches

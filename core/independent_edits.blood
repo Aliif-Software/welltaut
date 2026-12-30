@@ -26,11 +26,23 @@ priv struct NumberEdit {
 // Repeated inputs and shared consumers need the final combined values,
 // so reject overlaps before changing any cell.
 priv fn plan_numbers(s: Session, edits: [Edit]) -> Option<Vec<NumberEdit>> {
+    number_plan(s, edits, true)
+}
+
+// Immediate commands publish in write order. Keep them on the journal if
+// there are dependent edits or the indices aren't already strictly ordered.
+// Only a buffered stage or a decoded checkpoint has prevalidated its inputs.
+priv fn number_plan(s: Session, edits: [Edit], prepared: bool) -> Option<Vec<NumberEdit>> {
+    if !prepared && !s.graph.direct.edges.is_empty() { return .None }
     if edits.is_empty() || !independent_edits(s) { return .None }
-    let plan = Vec.with_capacity<NumberEdit>(edits.len() * 2)
+    let plan = Vec.with_capacity<NumberEdit>(if s.graph.direct.edges.is_empty() { edits.len() } else { edits.len() * 2 })
     for edit in edits {
         let Value.Number { value } = edit.value else { return .None }
         let .Some(index) = s.layout.fields.index_of_opt(edit.path) else { return .None }
+        if !prepared {
+            if !plan.is_empty() && index <= plan[plan.len() - 1].index { return .None }
+            try { let _ = prepare_write(s, edit.path, edit.value.clone())? } catch { SessionIssue { .. } => return .None }
+        }
         let .Some(Cell.Ready { value: old }) = s.cells.get_view(edit.path) else { return .None }
         if same_value(old, edit.value) { return .None }
         plan.push(NumberEdit { index, value })
@@ -45,6 +57,7 @@ priv fn plan_numbers(s: Session, edits: [Edit]) -> Option<Vec<NumberEdit>> {
             }
         }
     }
+    if !prepared { return .Some(move plan) }
     for i in 1..plan.len() {
         if plan[i - 1].index > plan[i].index {
             plan.sort_by { a, b => a.index.cmp(b.index) }
@@ -65,13 +78,17 @@ priv fn commit_numbers(mut live: LiveSession, plan: [NumberEdit]) -> str fails {
     }
     let data = values.finish().encode()
     let reply = check_reply(live.engine.layout.reply_limit, "{\"ok\":true,\"values\":$data,\"errors\":{},\"decimals\":[]${committed_status(live)}}")?
+    publish_numbers(mut live, plan)
+    reply
+}
+
+priv fn publish_numbers(mut live: LiveSession, plan: [NumberEdit]) {
     for entry in plan {
         let path = live.engine.layout.fields.keys_view()[entry.index]
         live.engine.cells.insert(path.clone(), Cell.Ready { value: Value.Number { value: entry.value } })
     }
     reserve_pattern_slot(mut live.engine.patterns)
     live.revision += 1
-    reply
 }
 
 // After normal snapshot and schema validation, a flat numeric checkpoint

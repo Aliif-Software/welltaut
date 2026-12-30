@@ -52,9 +52,9 @@ With `retainHistory: false`, a value-only commit can write the reply directly fr
 
 ## Optional compact edits
 
-Existing hosts can continue to use submit and take for every command. The JavaScript engine can use two additional exports for actions it has already captured and validated. It keeps callbacks, public change sets, previews, and revision notifications on the same session. Direct calls to `session.execute()` with ordinary command objects use JSON.
+Existing hosts can continue to use submit and take for every command. The JavaScript engine can use three additional exports for actions it has already captured and validated. It keeps callbacks, public change sets, previews, and revision notifications on the same session. Direct calls to `session.execute()` with ordinary command objects use JSON.
 
-Both extensions accept ASCII paths, validate declarations in Blood and canonicalize numeric zero. Use nonoverlapping buffers. A result of `-2` means an invalid handle and `-3` means an earlier reply is pending. For a **zero** result, first rule out a native trap as described above. Otherwise the extension declined before changing state and the caller can submit the original JSON command. A lost reply or a trap must never trigger a retry.
+The two input formats accept ASCII paths, validate declarations in Blood and canonicalize numeric zero. Use nonoverlapping buffers. A result of `-2` means an invalid handle and `-3` means an earlier reply is pending. For a **zero** result, first rule out a native trap as described above. Otherwise the extension declined before changing state and the caller can submit the original JSON command. A lost reply or a trap must never trigger a retry.
 
 ### One edit
 
@@ -75,6 +75,15 @@ A return value below `-3` gives the **negative length of a pending JSON reply**.
 ### Numeric batches
 
 `wt_session_numbers_v1(handle, input, inputLength)` takes a nonempty sequence of records up to 1 MiB in total. Each contains a one-byte path length from 1 to 255, that many ASCII bytes and a finite little-endian IEEE 754 double. The engine decodes the complete sequence before running the usual atomic batch. A **positive** result is the length of a pending JSON reply. Retrieve it with take, including for rejected batches.
+
+### Callback batches
+
+`wt_session_stage_v1(handle, mode, output, capacity)` requires a compiled session with `retainHistory: false` and at least 16 writable bytes. The JavaScript binding checks for this export and can use JSON with earlier modules.
+
+- Mode 0 opens an outer stage with tracing disabled. A successful call writes two unsigned little-endian 64-bit integers, the current revision and `maxDerivedCommands`, and returns 16. Send each edit using the ordinary stage commands or the compact edit modes above.
+- Mode 1 finishes an eligible batch of independent numeric edits. A positive result gives the number of bytes written. The first eight bytes hold the new revision, followed by tag 0 records in declaration order with explicit ASCII names. The compact writer uses at most 65,536 bytes. As with a single edit, a result below `-3` means the JSON reply is pending. Take it once, even when the output buffer was too short. If the configured JSON limit rejects the finish, the revision stays unchanged and the stage remains open for discard.
+
+A zero result without a trap allows the equivalent JSON operation, such as `{"stage":{"finish":null}}` for a batch with shared formulas. The earlier edits are still staged. Send only the declined operation.
 
 ## WebAssembly host
 

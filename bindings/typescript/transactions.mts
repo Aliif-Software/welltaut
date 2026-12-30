@@ -378,7 +378,7 @@ export class Transactions {
 
   #finish(frame: Frame): Updates {
     const session = this.#owner.session;
-    if (!frame.moves.length) return request(session, { stage: { finish: null } });
+    if (!frame.moves.length) return request(session, writeRequest({ stage: { finish: null } }));
     // Move history needs the old revision while the candidate is available.
     const prepared = request(session, { stage: { seal: null } });
     this.#recordMoves(frame, prepared);
@@ -397,7 +397,7 @@ export class Transactions {
   #begin(frame = this.#createFrame()) {
     frame.derived = this.#frame?.derived ?? 0;
     frame.schemaEdits = this.#frame?.schemaEdits ?? 0;
-    request(this.#owner.session, { stage: { begin: !!this.#events.trace } });
+    request(this.#owner.session, writeRequest({ stage: { begin: !!this.#events.trace } }));
     this.#frame = frame;
     return frame;
   }

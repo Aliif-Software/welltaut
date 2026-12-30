@@ -56,6 +56,9 @@ priv fn compile_replacement(move draft: Draft, source: Session, staged: bool) ->
     s.patterns = source.patterns.clone()
     s.deletions = move draft.deletions
     s.retired_fields = move draft.retired_fields
+    // The staged compiler already scheduled every calculation and predicate.
+    // With no prior computed state, there is nothing to recover or compare.
+    if staged && source.rules.is_empty() && source.visibility.rules.is_empty() && !source.trace.enabled { return s }
     s.dirty.clear()
     let changed = Vec.new<str>()
     let shifted = Vec.new<str>()

@@ -1,10 +1,10 @@
 # Blood and TypeScript benchmarks
 
-For 1,000 individual commands, Blood took 2.228 ms and TypeScript took 2.655 ms. A callback batch with the same commands took 1.732 ms and 1.771 ms respectively. Editing a 10,000-row decimal invoice took 0.576 ms with Blood and 3.252 ms with TypeScript.
+Blood had the lower median in **56 of 61 Core cases** and **9 of 12 JSON Schema cases**. A 10,000-row decimal invoice edit took 0.173 ms with Blood and 2.94 ms with TypeScript. With automatic checkpoints enabled, the same edit took 0.178 ms and 3.029 ms respectively.
 
-Across 61 Core measurements, Blood had the lower median in 50 and TypeScript in 11. Blood led nine of the 12 JSON Schema measurements. The unique string checks use shared JavaScript code, so small differences there say little about engine speed.
+Blood led at all measured callback batch sizes. For 1,000 commands the batch took 1.339 ms with Blood and 1.577 ms with TypeScript. Appending 4,096 parents and their children while reading each new subtotal took 165.32 ms with Blood, down from 251.014 ms in the previous build. TypeScript took 184.912 ms.
 
-Blood led all nine standard collection cases and both decimal cases. TypeScript started faster and led on compiling 1,000 flat fields, smaller callback batches, recording history, undo at 1,000 checkpoints, bulk writes without a sum, batch appends with a sum and staged subtotal reads. The 1,000-command batch and the larger undo test had overlapping ranges.
+TypeScript started faster. Its five Core leads were the 1,000-field compile, both checkpoint recording cases, undo at 1,000 checkpoints and dispatch with 1,000 visibility rules. The visibility medians differed by 0.12 microseconds and their ranges overlapped. For JSON Schema, TypeScript led on 1,024 source nodes, 16,257 expanded nodes and the 256-string uniqueness check.
 
 ## How to read the results
 
@@ -12,7 +12,8 @@ We measured the 0.0.1 SDK preview on December 30, 2026, with Node 24.22.1 on an 
 
 - All workload times are milliseconds. Each cell gives the median and the lowest and highest results across five processes per engine. The ranges show variation between runs. Each run contributes its p50 for sampled operations, median for bulk work or single compile time.
 - We alternated which engine ran first in each pair. All five runs per engine are included. A Blood / TS ratio below 1 means Blood took less time. Counts use the reported times before rounding the ratio. Small differences can reflect measurement noise.
-- Earlier Blood gives the five-run median from commit `4993dc9` on this machine. The new median was lower in 59 of 61 Core cases. The two exceptions were the 10,000-row standard edit and the decimal edit without history. Both changed by less than 1%. The binding now packs eligible numeric, boolean and staged collection edits. The engine reuses checked template information and can prepare independent numeric results before it publishes a change.
+- Earlier Blood gives the five-run median from commit `283ecfc` on this machine. The new median was lower in 56 Core cases and unchanged in one. The two smallest flat graph edits and both 1,000-rule visibility operations took up to 0.54 microseconds longer.
+- When scanning a regular column, Blood now checks the next expected field by name before doing a map lookup. It also reuses validated paths for appends and can evaluate a staged subtotal from one row’s inputs. The binding also uses compact replies for eligible numeric callback batches.
 
 ## Startup and memory
 
@@ -20,10 +21,12 @@ The first invoice creates an engine, compiles three fields, checks the exported 
 
 | Engine     | Import (ms) | First invoice (ms) | Combined (ms) | Repeat (ms) | RSS increase (MiB) |
 | ---------- | ----------: | -----------------: | ------------: | ----------: | -----------------: |
-| TypeScript |       7.936 |              3.311 |        11.164 |       0.079 |              6.000 |
-| Blood      |       9.974 |             12.894 |        22.707 |       0.074 |             19.063 |
+| TypeScript |       7.320 |              3.048 |        10.398 |       0.076 |              5.969 |
+| Blood      |       9.185 |             12.493 |        21.968 |       0.070 |             19.125 |
 
-Each column is a separate median across nine fresh processes per engine with the Node compile cache disabled. Import excludes process startup. Combined measures import through the first invoice. Repeat averages the next 100 invoices in each process. RSS includes code pages and temporary allocations. The measured module was 1,039,401 bytes, or 372,978 bytes with gzip level 9. The build groups similar functions together so more repeated instructions fit within the compression window.
+Each column is a separate median across nine fresh processes per engine with the Node compile cache disabled. Import excludes process startup. Combined measures import through the first invoice. Repeat averages the next 100 invoices in each process. RSS includes code pages and temporary allocations. The measured module was 1,048,000 bytes, or 377,522 bytes with gzip level 9. The build groups similar functions together so more repeated instructions fit within the compression window.
+
+The JavaScript binding reuses a 64 KiB reply buffer per WebAssembly instance for compact operations. A session that finishes eligible numeric batches can retain up to 64 KiB of additional scratch space until disposal.
 
 For large schemas, the packaged JavaScript engine estimates space from top-level field and rule counts. It can grow linear memory in advance to a target of up to 160 MiB. Existing pages count toward that target. Normal allocation can grow beyond it. The instance retains pages for reuse after a document closes. V8 heap deltas omit this memory.
 
@@ -33,50 +36,50 @@ Each input drives one calculated field. An edit evaluates one rule even at 50,00
 
 | Operation             |                   TypeScript |                        Blood | Blood / TS | Earlier Blood |
 | --------------------- | ---------------------------: | ---------------------------: | ---------: | ------------: |
-| Compile 1,000 fields  |    12.251 (12.052 to 12.653) |    14.026 (13.826 to 14.354) |      1.145 |        17.245 |
-| Edit 1,000 fields     |       0.011 (0.011 to 0.012) |   0.00996 (0.00983 to 0.011) |      0.905 |          0.02 |
-| Compile 10,000 fields |      69.37 (66.554 to 71.95) |    50.687 (49.346 to 75.332) |      0.731 |        63.289 |
-| Edit 10,000 fields    |       0.012 (0.011 to 0.012) |   0.00883 (0.00858 to 0.009) |      0.736 |         0.018 |
-| Compile 50,000 fields | 273.738 (271.134 to 275.493) | 206.413 (203.585 to 213.084) |      0.754 |       228.572 |
-| Edit 50,000 fields    |        0.011 (0.01 to 0.011) | 0.00842 (0.00829 to 0.00867) |      0.765 |         0.016 |
+| Compile 1,000 fields  |    12.169 (12.064 to 12.836) |     13.73 (13.722 to 14.201) |      1.128 |        14.026 |
+| Edit 1,000 fields     |       0.011 (0.011 to 0.011) |      0.01 (0.00992 to 0.011) |      0.909 |       0.00996 |
+| Compile 10,000 fields |     65.619 (65.35 to 67.741) |    47.706 (47.301 to 50.816) |      0.727 |        50.687 |
+| Edit 10,000 fields    |       0.011 (0.011 to 0.013) | 0.00921 (0.00883 to 0.00933) |      0.837 |       0.00883 |
+| Compile 50,000 fields | 267.768 (254.727 to 270.487) |  198.758 (196.21 to 209.837) |      0.742 |       206.413 |
+| Edit 50,000 fields    |        0.011 (0.01 to 0.011) | 0.00829 (0.00813 to 0.00833) |      0.754 |       0.00842 |
 
 ## Deep chain
 
 Changing the first input recalculates every rule in the chain.
 
-| Operation            |                TypeScript |                   Blood | Blood / TS | Earlier Blood |
-| -------------------- | ------------------------: | ----------------------: | ---------: | ------------: |
-| Compile 100 levels   |     1.51 (1.469 to 1.638) |     0.659 (0.6 to 0.69) |      0.436 |         0.776 |
-| Cascade 100 levels   |    0.129 (0.126 to 0.136) |  0.073 (0.072 to 0.076) |      0.566 |         0.085 |
-| Compile 1,000 levels |     7.934 (7.87 to 8.091) |  5.238 (5.145 to 5.426) |      0.660 |          5.84 |
-| Cascade 1,000 levels |    0.863 (0.831 to 1.062) |     0.807 (0.8 to 0.83) |      0.935 |         0.823 |
-| Compile 5,000 levels | 39.224 (38.353 to 43.172) | 20.711 (20.1 to 21.214) |      0.528 |        23.749 |
-| Cascade 5,000 levels |    4.994 (4.974 to 5.663) |  4.306 (4.214 to 4.535) |      0.862 |         4.936 |
+| Operation            |                TypeScript |                     Blood | Blood / TS | Earlier Blood |
+| -------------------- | ------------------------: | ------------------------: | ---------: | ------------: |
+| Compile 100 levels   |     1.49 (1.439 to 1.526) |    0.587 (0.577 to 0.659) |      0.394 |         0.659 |
+| Cascade 100 levels   |     0.131 (0.13 to 0.133) |    0.073 (0.073 to 0.075) |      0.557 |         0.073 |
+| Compile 1,000 levels |    8.211 (7.597 to 8.642) |     4.892 (4.671 to 5.26) |      0.596 |         5.238 |
+| Cascade 1,000 levels |    0.825 (0.803 to 0.829) |    0.747 (0.734 to 0.757) |      0.905 |         0.807 |
+| Compile 5,000 levels | 37.421 (36.596 to 38.956) | 18.744 (18.337 to 35.107) |      0.501 |        20.711 |
+| Cascade 5,000 levels |     4.956 (4.68 to 5.265) |    3.838 (3.828 to 4.071) |      0.774 |         4.306 |
 
 ## Standard collections
 
-The total is `SUM(items[*].lineTotal)`. A row edit evaluates the line and the total. Removal evaluates the total. The scan still grows with the number of rows.
+The total is `SUM(items[*].lineTotal)`. A row edit evaluates the line and the total. Removal evaluates the total. The scan still grows with the number of rows. A regular layout lets Blood check the expected path directly. Irregular rows use the map when that check fails.
 
 | Operation                      |             TypeScript |                  Blood | Blood / TS | Earlier Blood |
 | ------------------------------ | ---------------------: | ---------------------: | ---------: | ------------: |
-| Single row edit, 100 rows      | 0.032 (0.027 to 0.033) | 0.015 (0.014 to 0.015) |      0.469 |          0.02 |
-| `appendItem`, 100 rows         | 0.079 (0.069 to 0.079) |  0.048 (0.046 to 0.05) |      0.608 |         0.051 |
-| `removeItemByKey`, 100 rows    | 0.062 (0.056 to 0.063) | 0.032 (0.031 to 0.033) |      0.516 |         0.034 |
-| Single row edit, 1,000 rows    | 0.137 (0.132 to 0.158) | 0.055 (0.055 to 0.058) |      0.401 |         0.062 |
-| `appendItem`, 1,000 rows       | 0.211 (0.205 to 0.249) | 0.086 (0.086 to 0.093) |      0.408 |         0.092 |
-| `removeItemByKey`, 1,000 rows  | 0.162 (0.157 to 0.189) |  0.071 (0.07 to 0.076) |      0.438 |         0.075 |
-| Single row edit, 10,000 rows   |  1.353 (1.29 to 1.453) | 0.537 (0.529 to 0.619) |      0.397 |         0.532 |
-| `appendItem`, 10,000 rows      | 1.902 (1.728 to 2.032) |  0.601 (0.59 to 0.631) |      0.316 |         0.627 |
-| `removeItemByKey`, 10,000 rows | 1.464 (1.342 to 1.697) |  0.623 (0.595 to 0.68) |      0.426 |         0.817 |
+| Single row edit, 100 rows      | 0.031 (0.028 to 0.033) | 0.012 (0.012 to 0.012) |      0.387 |         0.015 |
+| `appendItem`, 100 rows         |  0.074 (0.068 to 0.08) | 0.042 (0.041 to 0.043) |      0.568 |         0.048 |
+| `removeItemByKey`, 100 rows    | 0.059 (0.054 to 0.064) | 0.028 (0.028 to 0.029) |      0.475 |         0.032 |
+| Single row edit, 1,000 rows    | 0.135 (0.126 to 0.138) | 0.022 (0.021 to 0.023) |      0.163 |         0.055 |
+| `appendItem`, 1,000 rows       | 0.211 (0.199 to 0.241) |   0.05 (0.05 to 0.054) |      0.237 |         0.086 |
+| `removeItemByKey`, 1,000 rows  | 0.158 (0.155 to 0.183) | 0.037 (0.037 to 0.041) |      0.234 |         0.071 |
+| Single row edit, 10,000 rows   | 1.288 (1.253 to 1.319) |  0.126 (0.126 to 0.13) |      0.098 |         0.537 |
+| `appendItem`, 10,000 rows      | 1.776 (1.697 to 1.812) | 0.176 (0.174 to 0.184) |      0.099 |         0.601 |
+| `removeItemByKey`, 10,000 rows | 1.333 (1.304 to 1.363) |  0.176 (0.17 to 0.207) |      0.132 |         0.623 |
 
 ## Nested collections
 
 The invoice has 20 groups of 50 items. Changing a parent rate updates all 50 child lines and the shared total.
 
-| Operation                                    |            TypeScript |                  Blood | Blood / TS | Earlier Blood |
-| -------------------------------------------- | --------------------: | ---------------------: | ---------: | ------------: |
-| Leaf row edit                                | 0.16 (0.151 to 0.171) | 0.113 (0.112 to 0.116) |      0.706 |         0.163 |
-| Parent rate edit (50 child rows + aggregate) | 0.272 (0.26 to 0.283) | 0.239 (0.238 to 0.243) |      0.879 |         0.292 |
+| Operation                                    |             TypeScript |                  Blood | Blood / TS | Earlier Blood |
+| -------------------------------------------- | ---------------------: | ---------------------: | ---------: | ------------: |
+| Leaf row edit                                |  0.152 (0.15 to 0.157) |   0.096 (0.095 to 0.1) |      0.632 |         0.113 |
+| Parent rate edit (50 child rows + aggregate) | 0.263 (0.258 to 0.267) | 0.229 (0.225 to 0.239) |      0.871 |         0.239 |
 
 ## Commands
 
@@ -84,12 +87,12 @@ Each input drives its own formula. The individual case dispatches once per input
 
 | Operation                  |             TypeScript |                  Blood | Blood / TS | Earlier Blood |
 | -------------------------- | ---------------------: | ---------------------: | ---------: | ------------: |
-| Individual, 10 commands    |  0.042 (0.04 to 0.046) |  0.031 (0.03 to 0.033) |      0.738 |         0.105 |
-| Batch, 10 commands         | 0.027 (0.026 to 0.027) | 0.031 (0.031 to 0.033) |      1.148 |         0.078 |
-| Individual, 100 commands   |  0.291 (0.282 to 0.31) | 0.256 (0.248 to 0.269) |      0.880 |          0.94 |
-| Batch, 100 commands        | 0.161 (0.158 to 0.163) | 0.197 (0.194 to 0.199) |      1.224 |         0.575 |
-| Individual, 1,000 commands | 2.655 (2.491 to 2.992) | 2.228 (2.145 to 2.436) |      0.839 |         8.478 |
-| Batch, 1,000 commands      | 1.771 (1.626 to 2.062) | 1.732 (1.671 to 1.903) |      0.978 |         5.514 |
+| Individual, 10 commands    | 0.041 (0.038 to 0.044) |  0.03 (0.027 to 0.036) |      0.732 |         0.031 |
+| Batch, 10 commands         | 0.026 (0.025 to 0.027) | 0.023 (0.023 to 0.025) |      0.885 |         0.031 |
+| Individual, 100 commands   |  0.284 (0.261 to 0.29) | 0.241 (0.235 to 0.252) |      0.849 |         0.256 |
+| Batch, 100 commands        | 0.158 (0.154 to 0.161) | 0.145 (0.142 to 0.158) |      0.918 |         0.197 |
+| Individual, 1,000 commands | 2.455 (2.408 to 2.465) | 2.123 (2.105 to 2.438) |      0.865 |         2.228 |
+| Batch, 1,000 commands      |  1.577 (1.56 to 1.637) |  1.339 (1.33 to 1.594) |      0.849 |         1.732 |
 
 ## History
 
@@ -97,10 +100,10 @@ A 100-field engine records automatic `EngineHistory` checkpoints. Record measure
 
 | Operation                 |                   TypeScript |                        Blood | Blood / TS | Earlier Blood |
 | ------------------------- | ---------------------------: | ---------------------------: | ---------: | ------------: |
-| Record, 100 checkpoints   | 0.00446 (0.00425 to 0.00471) | 0.00629 (0.00588 to 0.00688) |      1.410 |         0.012 |
-| Undo, 100 checkpoints     |       0.143 (0.141 to 0.155) |       0.136 (0.135 to 0.147) |      0.951 |         0.338 |
-| Record, 1,000 checkpoints | 0.00317 (0.00308 to 0.00329) | 0.00471 (0.00458 to 0.00504) |      1.486 |          0.01 |
-| Undo, 1,000 checkpoints   |       0.231 (0.226 to 0.238) |        0.232 (0.23 to 0.252) |      1.004 |         0.428 |
+| Record, 100 checkpoints   | 0.00446 (0.00429 to 0.00454) | 0.00587 (0.00575 to 0.00633) |      1.316 |       0.00629 |
+| Undo, 100 checkpoints     |       0.141 (0.141 to 0.147) |       0.135 (0.134 to 0.143) |      0.957 |         0.136 |
+| Record, 1,000 checkpoints | 0.00313 (0.00292 to 0.00321) | 0.00417 (0.00408 to 0.00442) |      1.332 |       0.00471 |
+| Undo, 1,000 checkpoints   |       0.225 (0.222 to 0.227) |       0.231 (0.229 to 0.234) |      1.027 |         0.232 |
 
 ## Decimal collections
 
@@ -108,8 +111,8 @@ A quantity edit changes one line and the shared sum across 10,000 rows. Prices a
 
 | Operation             |             TypeScript |                  Blood | Blood / TS | Earlier Blood |
 | --------------------- | ---------------------: | ---------------------: | ---------: | ------------: |
-| No history            | 3.252 (3.082 to 3.389) | 0.576 (0.567 to 0.616) |      0.177 |         0.573 |
-| Automatic checkpoints |  3.151 (3.117 to 3.46) | 0.579 (0.559 to 0.653) |      0.184 |         0.586 |
+| No history            |  2.94 (2.925 to 3.028) | 0.173 (0.171 to 0.178) |      0.059 |         0.576 |
+| Automatic checkpoints | 3.029 (2.951 to 3.119) |  0.178 (0.175 to 0.18) |      0.059 |         0.579 |
 
 ## Visibility
 
@@ -117,46 +120,46 @@ Each edit flips one visibility rule. Preview calculates the proposed change and 
 
 | Operation                              |                   TypeScript |                        Blood | Blood / TS | Earlier Blood |
 | -------------------------------------- | ---------------------------: | ---------------------------: | ---------: | ------------: |
-| Single toggle `dispatch`, 1,000 rules  | 0.00754 (0.00746 to 0.00763) | 0.00742 (0.00733 to 0.00796) |      0.984 |         0.013 |
-| Single toggle `preview`, 1,000 rules   | 0.00854 (0.00808 to 0.00892) | 0.00721 (0.00696 to 0.00808) |      0.844 |         0.012 |
-| Single toggle `dispatch`, 10,000 rules |   0.008 (0.00788 to 0.00808) | 0.00738 (0.00717 to 0.00763) |      0.922 |         0.013 |
-| Single toggle `preview`, 10,000 rules  | 0.00871 (0.00854 to 0.00883) | 0.00792 (0.00763 to 0.00833) |      0.909 |         0.013 |
+| Single toggle `dispatch`, 1,000 rules  | 0.00742 (0.00742 to 0.00771) | 0.00754 (0.00742 to 0.00779) |      1.016 |       0.00742 |
+| Single toggle `preview`, 1,000 rules   | 0.00804 (0.00788 to 0.00846) | 0.00775 (0.00729 to 0.00783) |      0.964 |       0.00721 |
+| Single toggle `dispatch`, 10,000 rules |   0.00787 (0.00779 to 0.008) | 0.00725 (0.00717 to 0.00742) |      0.921 |       0.00738 |
+| Single toggle `preview`, 10,000 rules  | 0.00858 (0.00854 to 0.00925) | 0.00783 (0.00758 to 0.00812) |      0.913 |       0.00792 |
 
 ## Bulk operations
 
 Each sample starts with a fresh engine. `execute()` changes all prices from 1 to 2. Batch append and `importState()` populate an empty collection with prices of 2. Timings exclude compilation and snapshot creation.
 
-| Operation                                 |                   TypeScript |                        Blood | Blood / TS | Earlier Blood |
-| ----------------------------------------- | ---------------------------: | ---------------------------: | ---------: | ------------: |
-| execute, 4,000 rows without SUM           |       4.423 (4.223 to 5.012) |        4.859 (4.76 to 5.163) |      1.099 |         6.515 |
-| execute, 4,000 rows with SUM              |       5.804 (5.318 to 6.212) |       5.231 (5.127 to 5.418) |      0.901 |         7.524 |
-| AppendItem in batch, 4,000 rows with SUM  |    26.426 (26.056 to 30.529) |    28.912 (28.373 to 29.782) |      1.094 |        47.646 |
-| AppendItem in batch, 16,000 rows with SUM | 105.152 (104.381 to 117.626) | 120.108 (119.069 to 130.795) |      1.142 |        196.46 |
-| importState, 4,000 rows with SUM          |    40.929 (38.195 to 42.516) |    29.789 (29.227 to 30.567) |      0.728 |        31.099 |
-| importState, 16,000 rows with SUM         |   155.541 (149.6 to 159.191) | 124.958 (124.289 to 127.284) |      0.803 |       131.319 |
+| Operation                                 |                   TypeScript |                       Blood | Blood / TS | Earlier Blood |
+| ----------------------------------------- | ---------------------------: | --------------------------: | ---------: | ------------: |
+| execute, 4,000 rows without SUM           |        4.486 (4.18 to 4.902) |      3.828 (3.718 to 3.915) |      0.853 |         4.859 |
+| execute, 4,000 rows with SUM              |       5.163 (5.135 to 6.207) |      5.121 (4.841 to 5.139) |      0.992 |         5.231 |
+| AppendItem in batch, 4,000 rows with SUM  |    25.745 (25.247 to 26.128) |    23.008 (22.301 to 24.92) |      0.894 |        28.912 |
+| AppendItem in batch, 16,000 rows with SUM | 102.893 (101.713 to 107.501) |   88.928 (87.426 to 92.152) |      0.864 |       120.108 |
+| importState, 4,000 rows with SUM          |     37.323 (36.902 to 38.41) |   24.619 (24.318 to 25.678) |      0.660 |        29.789 |
+| importState, 16,000 rows with SUM         | 146.017 (144.058 to 151.361) | 100.307 (99.744 to 102.925) |      0.687 |       124.958 |
 
 ## Formulas, removals and imports
 
 Rows compute `line = p * 2` for a shared sum. Replacement removes the highest slot and appends a row once per original row. Nested cases have one child per parent. The staged subtotal case reads each new parent’s decimal subtotal inside the batch and has no shared sum.
 
-| Operation                       |                   TypeScript |                        Blood | Blood / TS | Earlier Blood |
-| ------------------------------- | ---------------------------: | ---------------------------: | ---------: | ------------: |
-| Standard append, 1,024 rows     |     17.068 (16.66 to 19.811) |     11.56 (11.247 to 13.122) |      0.677 |        16.638 |
-| Standard append, 4,096 rows     |    66.422 (63.093 to 69.613) |        46.852 (46.287 to 50) |      0.705 |        70.806 |
-| Decimal append, 1,024 rows      |     19.471 (18.53 to 21.576) |    14.567 (14.505 to 16.705) |      0.748 |        19.988 |
-| Decimal append, 4,096 rows      |    75.344 (73.024 to 79.166) |    60.533 (59.379 to 61.472) |      0.803 |        83.763 |
-| One override append, 1,024 rows |     14.999 (14.12 to 16.059) |     13.02 (12.857 to 13.722) |      0.868 |        18.195 |
-| One override append, 4,096 rows |     60.397 (56.165 to 63.26) |    54.162 (52.392 to 59.924) |      0.897 |        73.687 |
-| Reverse remove, 1,024 rows      |      10.152 (9.677 to 11.35) |        6.96 (6.711 to 8.746) |      0.686 |        11.232 |
-| Reverse remove, 4,096 rows      |    39.895 (39.636 to 41.591) |    31.465 (30.315 to 33.335) |      0.789 |        45.288 |
-| Replace highest, 1,024 rows     |    24.552 (23.989 to 25.853) |    19.357 (19.163 to 21.125) |      0.788 |        28.159 |
-| Replace highest, 4,096 rows     |      94.711 (91.1 to 95.814) |    78.948 (78.033 to 81.831) |      0.834 |        113.16 |
-| Nested import, 1,024 rows       |    49.584 (48.996 to 51.621) |     20.693 (20.368 to 22.07) |      0.417 |        23.045 |
-| Nested import, 4,096 rows       | 195.628 (193.495 to 203.263) |    91.345 (89.691 to 92.618) |      0.467 |       104.289 |
-| Nested remove, 1,024 rows       |    21.228 (20.502 to 22.417) |    14.145 (13.144 to 14.551) |      0.666 |        18.115 |
-| Nested remove, 4,096 rows       |    83.235 (81.591 to 86.274) |    61.177 (59.588 to 61.274) |      0.735 |        78.122 |
-| Staged subtotal, 1,024 rows     |    52.057 (49.749 to 53.557) |    62.575 (61.798 to 63.987) |      1.202 |        76.228 |
-| Staged subtotal, 4,096 rows     | 190.524 (182.005 to 195.367) | 251.014 (242.727 to 252.962) |      1.317 |       303.173 |
+| Operation                       |                   TypeScript |                       Blood | Blood / TS | Earlier Blood |
+| ------------------------------- | ---------------------------: | --------------------------: | ---------: | ------------: |
+| Standard append, 1,024 rows     |    15.645 (15.416 to 17.994) |      9.512 (9.355 to 9.629) |      0.608 |         11.56 |
+| Standard append, 4,096 rows     |    61.041 (60.655 to 66.729) |   38.022 (37.729 to 39.225) |      0.623 |        46.852 |
+| Decimal append, 1,024 rows      |     18.197 (17.897 to 18.46) |    12.392 (12.11 to 12.523) |      0.681 |        14.567 |
+| Decimal append, 4,096 rows      |    69.813 (68.991 to 71.983) |   49.969 (49.826 to 51.225) |      0.716 |        60.533 |
+| One override append, 1,024 rows |    14.071 (13.806 to 14.486) |   10.672 (10.621 to 10.818) |      0.758 |         13.02 |
+| One override append, 4,096 rows |    55.382 (54.728 to 56.033) |   43.487 (43.084 to 43.822) |      0.785 |        54.162 |
+| Reverse remove, 1,024 rows      |       9.568 (9.398 to 9.823) |      6.667 (6.493 to 6.912) |      0.697 |          6.96 |
+| Reverse remove, 4,096 rows      |    38.598 (38.057 to 41.201) |   29.998 (28.181 to 30.136) |      0.777 |        31.465 |
+| Replace highest, 1,024 rows     |    24.723 (23.974 to 25.716) |   17.693 (17.552 to 17.996) |      0.716 |        19.357 |
+| Replace highest, 4,096 rows     |    95.174 (90.408 to 96.361) |   74.047 (73.645 to 74.483) |      0.778 |        78.948 |
+| Nested import, 1,024 rows       |    49.382 (48.007 to 53.198) |   18.569 (18.429 to 18.823) |      0.376 |        20.693 |
+| Nested import, 4,096 rows       | 191.191 (188.854 to 208.196) |   79.522 (78.622 to 82.452) |      0.416 |        91.345 |
+| Nested remove, 1,024 rows       |     20.463 (20.146 to 21.24) |    13.207 (12.556 to 20.78) |      0.645 |        14.145 |
+| Nested remove, 4,096 rows       |    82.846 (77.942 to 87.776) |   57.394 (56.525 to 59.171) |      0.693 |        61.177 |
+| Staged subtotal, 1,024 rows     |    49.223 (48.496 to 50.196) |   41.277 (41.061 to 43.843) |      0.839 |        62.575 |
+| Staged subtotal, 4,096 rows     | 184.912 (176.156 to 187.659) | 165.32 (162.012 to 168.947) |      0.894 |       251.014 |
 
 ## JSON Schema
 
@@ -164,18 +167,18 @@ The same JavaScript compiler calls each Core build for analysis. The unique stri
 
 | Operation                        |             TypeScript |                  Blood | Blood / TS |
 | -------------------------------- | ---------------------: | ---------------------: | ---------: |
-| Compile source nodes, 256        |    1.58 (1.58 to 1.64) |     1.67 (1.53 to 2.1) |      1.057 |
-| Compile source nodes, 1024       |    5.76 (5.64 to 5.91) |    6.01 (5.52 to 6.51) |      1.043 |
-| Compile source nodes, 4096       |  21.98 (21.7 to 24.29) | 20.51 (20.03 to 22.27) |      0.933 |
-| Compile nested collections, 64   |    1.76 (1.73 to 1.85) |    1.74 (1.65 to 1.79) |      0.989 |
-| Compile nested collections, 256  |    5.99 (5.92 to 6.26) |     5.4 (5.32 to 5.68) |      0.902 |
-| Compile nested collections, 1024 | 21.24 (20.77 to 22.26) |  20.18 (19.6 to 20.95) |      0.950 |
-| Compile expanded nodes, 1025     |    3.04 (2.77 to 3.11) |    2.85 (2.78 to 2.97) |      0.938 |
-| Compile expanded nodes, 4097     |  10.25 (8.87 to 10.48) |    9.53 (9.37 to 9.98) |      0.930 |
-| Compile expanded nodes, 16257    | 32.99 (32.87 to 36.85) | 33.77 (33.68 to 36.13) |      1.024 |
-| Check unique strings, 256        |    0.47 (0.45 to 0.47) |    0.46 (0.45 to 0.47) |      0.979 |
-| Check unique strings, 1024       |    1.75 (1.74 to 3.24) |     1.72 (1.7 to 1.79) |      0.983 |
-| Check unique strings, 4096       |    6.75 (6.67 to 6.82) |    6.63 (6.59 to 6.89) |      0.982 |
+| Compile source nodes, 256        |     1.56 (1.48 to 1.6) |    1.53 (1.49 to 1.63) |      0.981 |
+| Compile source nodes, 1024       |    5.45 (5.31 to 5.77) |     5.5 (5.46 to 5.55) |      1.009 |
+| Compile source nodes, 4096       | 21.49 (20.72 to 22.86) | 19.58 (19.27 to 20.92) |      0.911 |
+| Compile nested collections, 64   |     1.73 (1.7 to 1.76) |    1.63 (1.59 to 1.66) |      0.942 |
+| Compile nested collections, 256  |    5.78 (5.69 to 6.08) |    5.38 (5.14 to 5.41) |      0.931 |
+| Compile nested collections, 1024 | 21.17 (20.51 to 22.36) |    19.28 (18.66 to 21) |      0.911 |
+| Compile expanded nodes, 1025     |    2.97 (2.88 to 3.12) |    2.79 (2.74 to 2.95) |      0.939 |
+| Compile expanded nodes, 4097     |   9.67 (9.61 to 10.36) |     9.54 (9.26 to 9.9) |      0.987 |
+| Compile expanded nodes, 16257    |  31.68 (30.9 to 32.51) | 33.79 (32.78 to 35.69) |      1.067 |
+| Check unique strings, 256        |    0.46 (0.45 to 0.47) |    0.47 (0.45 to 0.48) |      1.022 |
+| Check unique strings, 1024       |    1.72 (1.69 to 1.76) |     1.7 (1.65 to 1.75) |      0.988 |
+| Check unique strings, 4096       |    6.55 (6.48 to 6.61) |     6.5 (6.43 to 6.78) |      0.992 |
 
 ## Reproduce the comparison
 

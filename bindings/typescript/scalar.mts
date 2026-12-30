@@ -6,14 +6,17 @@ type EngineExports = typeof import('./wasm-exports.mjs') & WebAssembly.Exports;
 // session commands (including getters and serialization hooks) stay on JSON.
 const captured = new WeakSet<Command>();
 export function writeRequest<
-  C extends { batch: Mutation[] } | { preview: Mutation[] } | { stage: { apply: Mutation } },
+  C extends
+    | { batch: Mutation[] }
+    | { preview: Mutation[] }
+    | { stage: { apply: Mutation } | { begin: boolean } | { finish: null } },
 >(command: C): C {
   const edits = 'batch' in command ? command.batch : 'preview' in command ? command.preview : undefined;
   if (!edits || edits.length === 1 || ('batch' in command && edits.length > 1)) captured.add(command);
   return command;
 }
 
-const capacity = 4096;
+const capacity = 65536;
 const prefix = 256;
 export function scalarTransport(wasm: EngineExports) {
   const submit = wasm.wt_session_edit_v1;
@@ -41,6 +44,14 @@ export function scalarTransport(wasm: EngineExports) {
       const n = submitNumbers(wasm, handle, command.batch);
       if (n < 0) throw new Error('Invalid numeric batch response');
       return n ? take(n) : undefined;
+    }
+    if ('stage' in command && ('begin' in command.stage || 'finish' in command.stage)) {
+      if (typeof wasm.wt_session_stage_v1 !== 'function') return;
+      const begin = 'begin' in command.stage;
+      if ('begin' in command.stage && command.stage.begin !== false) return;
+      if (!pointer || !bytes.byteLength) refresh();
+      const n = wasm.wt_session_stage_v1(handle, begin ? 0 : 1, pointer + prefix, capacity);
+      return readReply(n, begin ? 'begin' : 'finish', '', take);
     }
     const edit =
       'batch' in command
@@ -91,12 +102,25 @@ export function scalarTransport(wasm: EngineExports) {
       bytes[position++] = byte;
     }
     const length = submit(handle, pointer, position, value, mode, pointer + prefix, capacity);
+    return readReply(length, op === 2 ? 'apply' : 'edit', path, take);
+  };
+
+  function readReply(
+    length: number,
+    op: 'edit' | 'apply' | 'begin' | 'finish',
+    path: string,
+    take: (size: number) => SessionResult,
+  ): SessionResult | undefined {
     if (length === 0) return;
     if (length < -3) return take(-length);
     if (length < 8 || length > capacity) throw new Error('Invalid scalar response');
     if (!bytes.byteLength) refresh();
     const revision = view.getUint32(0, true) + view.getUint32(4, true) * 4294967296;
-    if (op === 2) return { ok: true, revision, canUndo: false, canRedo: false };
+    if (op === 'apply') return { ok: true, revision, canUndo: false, canRedo: false };
+    if (op === 'begin') {
+      if (length !== 16) throw new Error('Invalid stage response');
+      return { ok: true, maxDerivedCommands: view.getUint32(8, true), revision, canUndo: false, canRedo: false };
+    }
     const values: Updates['values'] = {};
     const result: Updates & { revision: number; canUndo: boolean; canRedo: boolean } = {
       ok: true,
@@ -119,7 +143,7 @@ export function scalarTransport(wasm: EngineExports) {
       else (result.visibilityChanges ??= {})[name] = tag === 4;
     }
     return result;
-  };
+  }
 }
 
 // The public dispatcher has already captured and validated every edit.

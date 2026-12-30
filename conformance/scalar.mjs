@@ -61,9 +61,9 @@ export function checkScalar(runtime) {
       ],
       [['c', 10]],
     ]) {
-      compare({ stage: { begin: false } });
+      compare({ stage: { begin: false } }, true);
       for (const [path, value] of edits) compare({ stage: { apply: set(path, value) } }, true);
-      const result = compare({ stage: { finish: null } });
+      const result = compare({ stage: { finish: null } }, true);
       assert.equal(result.ok, true);
       compare({ read: null });
     }
@@ -72,14 +72,14 @@ export function checkScalar(runtime) {
     const failed = compare({ batch: [set('a', 7), set('d', 1)] }, true);
     assert.equal(failed.code, 'WT_READONLY_COMPUTED_FIELD');
     assert.equal(compare({ read: null }).values.a, 0);
-    compare({ stage: { begin: false } });
+    compare({ stage: { begin: false } }, true);
     for (const action of [set('c', 9), set('a', 3)]) compare({ stage: { apply: action } }, true);
-    assert.deepEqual(Object.keys(compare({ stage: { finish: null } }).values), ['a', 'b', 'c', 'd']);
+    assert.deepEqual(Object.keys(compare({ stage: { finish: null } }, true).values), ['a', 'b', 'c', 'd']);
     compile({
       items: { collection: { itemSchema: { price: { value: 2 }, total: { rule: 'price * 2' } } } },
       sum: { rule: 'SUM(items[*].total)' },
     });
-    compare({ stage: { begin: false } });
+    compare({ stage: { begin: false } }, true);
     const append = { type: 'APPEND_ITEM', path: 'items' };
     for (const action of [
       append,
@@ -88,8 +88,8 @@ export function checkScalar(runtime) {
     ]) {
       assert.equal(compare({ stage: { apply: action } }, true).ok, true);
     }
-    assert.equal(compare({ stage: { finish: null } }).values.sum, 6);
-    compare({ stage: { begin: false } });
+    assert.equal(compare({ stage: { finish: null } }, true).values.sum, 6);
+    compare({ stage: { begin: false } }, true);
     compare({ stage: { apply: append } }, true);
     compare({ stage: { discard: null } });
     assert.equal(compare({ read: null }).values.sum, 6);
@@ -99,8 +99,16 @@ export function checkScalar(runtime) {
     compare({ redo: null });
     compile({ x: { value: 1 } }, { maxReplyBytes: 105 });
     assert.equal(edit('x', Number.MAX_VALUE).code, 'WT_RESPONSE_TOO_LARGE');
+    compare({ stage: { begin: false } }, true);
+    compare({ stage: { apply: set('x', Number.MAX_VALUE) } }, true);
+    assert.equal(compare({ stage: { finish: null } }, true).code, 'WT_RESPONSE_TOO_LARGE');
+    compare({ stage: { discard: null } });
+    assert.equal(compare({ read: ['x'] }).values.x, 1);
     compile({ x: { value: 1 }, ['v'.repeat(260)]: { rule: 'x + 1' } });
     edit('x', 2);
+    compare({ stage: { begin: false } }, true);
+    compare({ stage: { apply: set('x', 16) } }, true);
+    compare({ stage: { finish: null } }, true);
   } finally {
     direct.dispose();
     json.dispose();
@@ -164,6 +172,24 @@ export function checkEditHandles(module) {
     const next = take(wasm.wt_session_numbers_v1(handle, ptr, 20));
     assert.equal(next.revision, 3);
     assert.deepEqual(next.values, { x: 11, y: 22 });
+    const stage = (mode, size = 512) => wasm.wt_session_stage_v1(handle, mode, output, size);
+    assert.equal(stage(1), 0);
+    assert.equal(stage(0, 8), 0);
+    assert.equal(stage(0), 16);
+    assert.equal(stage(0), 0);
+    write(Buffer.from('x'));
+    assert.equal(edit(19, 2), 8);
+    assert.equal(stage(1), 30);
+    const committed = new DataView(wasm.memory.buffer, output, 30);
+    assert.equal(committed.getBigUint64(0, true), 4n);
+    assert.equal(committed.getFloat64(11, true), 19);
+    assert.equal(committed.getFloat64(22, true), 38);
+    assert.equal(stage(0), 16);
+    assert.equal(edit(23, 2), 8);
+    const pending = -stage(1, 16);
+    assert.ok(pending > 3);
+    assert.equal(stage(0), -3);
+    assert.deepEqual(take(pending).values, { x: 23, y: 46 });
   } finally {
     assert.equal(wasm.wt_session_dispose_v1(handle), 1);
     write(Buffer.from('x'));

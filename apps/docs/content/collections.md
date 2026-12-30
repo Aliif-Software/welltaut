@@ -168,9 +168,11 @@ Retain a business identifier such as `lineId` in the row when synchronizing with
 
 ## Update a shared total
 
-Editing one quantity recalculates that line and the invoice total. `SUM(items[*].line)` still visits the column in numeric index order. Blood can add numeric values as it reads them, saving a temporary array.
+Editing one quantity recalculates that line and the invoice total. `SUM(items[*].line)` still visits the column in numeric index order. Blood can add numeric values as it reads them, saving a temporary array. When rows have the same fields in the same order, it checks the expected cell first. A missing or extra field triggers a regular lookup.
 
 For a bulk price change, send the edits together and read the total after commit. Reading the subtotal after every write can trigger a scan each time. See the [collection measurements](../../../docs/BLOOD-BENCHMARKS.md#standard-collections) for edits, appends and removals.
+
+When a batch appends a parent and its children, you can call `explain()` on the new subtotal before appending the next parent. Blood can evaluate a single local formula such as `SUM(lines[*].price)` from that parent’s staged inputs. The read includes the latest child and leaves the batch open. See the [nested collection measurements](../../../docs/BLOOD-BENCHMARKS.md#formulas-removals-and-imports).
 
 ## Calculate by position
 

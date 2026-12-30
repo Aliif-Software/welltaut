@@ -37,7 +37,7 @@ priv fn scoped_candidate(draft: Draft, source: Session, root: str, slot: u64, pr
     }
 }
 
-priv fn pending_row(mut stage: Stage, path: str) -> Option<Session> {
+priv fn pending_row(mut stage: Stage, path: str, lookup: bool) -> Option<Session> {
     if !stage.append_only || stage.pending_rows.is_none() || stage.state.trace.enabled { return .None }
     let scope = row_scope(path)
     if scope.ends.is_empty() || path.contains("[*]") { return .None }
@@ -47,7 +47,8 @@ priv fn pending_row(mut stage: Stage, path: str) -> Option<Session> {
     let prefix = path[..scope.ends[0]].clone()
     let .Some(draft) = std.mem.replace(mut stage.pending_rows, .None) else { return .None }
     index_contents(mut draft)
-    let row = scoped_candidate(draft, stage.state, root, scope.indices[0], prefix)
+    let row: Option<Session> = if lookup { .None } else { row_formula(draft, stage.state, path, prefix) }
+    if row.is_none() { row = scoped_candidate(draft, stage.state, root, scope.indices[0], prefix) }
     stage.pending_rows = .Some(move draft)
     let .Some(candidate) = row else { return .None }
     if !candidate.layout.fields.contains(path) { return .None }
@@ -64,7 +65,7 @@ priv fn read_pending_row(mut live: LiveSession, index: u64, request: std.json.Va
     let kind = keys.get(0)
     if kind != "cell" && kind != "explain" && kind != "lookup" { return .None }
     let .Some(path) = values.get(0).as_str() else { return .None }
-    let .Some(row) = pending_row(mut live.stages[index], path) else { return .None }
+    let .Some(row) = pending_row(mut live.stages[index], path, kind == "lookup") else { return .None }
     flush_path(mut row, path)?
     // Pattern cache activity belongs to the surrounding savepoint.
     if row.patterns.stats.misses > 0 { return .None }

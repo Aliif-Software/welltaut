@@ -21,6 +21,7 @@ priv struct RowOrder {
 }
 
 priv fn branch(order: RowOrder, id: u64) -> OrderNode {
+    if id == 0 { return OrderNode {} }
     order.nodes.lookup(id) ?? OrderNode {}
 }
 
@@ -185,4 +186,36 @@ priv fn new_order(slots: [u64]) -> RowOrder {
     let order = RowOrder {}
     order.root = build_order(mut order, slots)
     order
+}
+
+// New rows enter at the end, so only the right spine grows. Once a
+// subtree keeps its height, ancestors need just their size and maximum
+// updated. The new leaf has no position subscriptions. A move, including
+// a move to the end, still reinserts its existing node via insert_rank.
+priv fn append_rank(mut order: RowOrder, root: u64, id: u64) -> (u64, bool) {
+    if root == 0 {
+        order.nodes.insert(id, OrderNode { height: 1, size: 1, maximum: id })
+        return (id, true)
+    }
+    let node = branch(order, root)
+    let (right, grew) = append_rank(mut order, node.right, id)
+    if grew {
+        let next = balance_order(mut order, root, node.left, right)
+        return (next, branch(order, next).height > node.height)
+    }
+    if right != node.right {
+        node.right = right
+        link_parent(mut order, right, root)
+    }
+    node.size += 1
+    if id > node.maximum { node.maximum = id }
+    order.nodes.insert(root, node)
+    (root, false)
+}
+
+priv fn append_slot(mut order: RowOrder, slot: u64) {
+    let root = order.root
+    let (next, _) = append_rank(mut order, root, slot + 1)
+    order.root = next
+    if next != root { link_parent(mut order, next, 0) }
 }

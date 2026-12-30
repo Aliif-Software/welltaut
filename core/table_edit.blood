@@ -50,8 +50,8 @@ priv fn compile_table_row(s: Session, path: str, slot: u64, key: str, template: 
     draft.layout.templates.push(fields.clone())
     register_row(mut draft.layout.rows, path, slot, key)?
     let prefix = "${path}[${slot}]."
-    let values = prepare_row(draft, prefix, 0, overrides)?
-    install_row(mut draft, prefix, 0, true, values)
+    let values = prepare_row(draft, prefix, 0, true, overrides)?
+    install_row(mut draft, 0, true, move values)
     compile_candidate(move draft.layout, s.today.clone(), .Some(move draft.inputs), s.host, true)?
 }
 

@@ -165,7 +165,13 @@ export class EngineEvents {
 
     // Only values and diagnostics can contain nested data. Freeze the
     // fixed-shape envelope directly, retaining deep isolation for both.
-    immutable(change.changes);
+    // Enumerate before freezing. A different set of paths on every edit
+    // makes copying all values from the frozen object especially costly.
+    for (const path of Object.keys(change.changes)) {
+      const value = change.changes[path];
+      if (Array.isArray(value)) immutable(value);
+    }
+    Object.freeze(change.changes);
     if (result.diagnostics) immutable(change.errors);
     else Object.freeze(change.errors);
     Object.freeze(change.deletedPaths);

@@ -64,7 +64,7 @@ pub fn Graph.register(mut g: Graph, target: str, deps: [str]) {
     let seen = Set.new<str>()
     let ordered = Vec.new<str>()
     for dep in deps {
-        if seen.insert(dep.clone()) {
+        if deps.len() == 1 || seen.insert(dep.clone()) {
             ordered.push(dep.clone())
             g.direct.add(dep, target)
             if dep.contains("[*]") {

@@ -76,6 +76,44 @@ function apply(engine, kind, commands) {
   }
 }
 
+function stagedSubtotals(Engine, mode) {
+  const engine = new Engine();
+  const price = mode === 'standard' ? { value: 1 } : { value: '0.1', precision: 'DECIMAL' };
+  const parent = {
+    lines: { collection: { itemSchema: { price } } },
+    fee: { value: 2 },
+    subtotal: { rule: 'fee + SUM(lines[*].price)' },
+  };
+  if (mode === 'chain') parent.twice = { rule: 'subtotal * 2' };
+  const reads = [];
+  try {
+    engine.compile({
+      orders: { collection: { itemSchema: parent } },
+      overall: { rule: 'SUM(orders[*].subtotal)' },
+    });
+    const { changes, errors } = engine.batch((send) => {
+      for (let i = 0; i < 3; i++) {
+        send({ type: 'APPEND_ITEM', path: 'orders', payload: { fee: i + 1 } });
+        const path = 'orders[' + i + ']';
+        const read = () => reads.push(engine.explain(path + '.subtotal'));
+        read();
+        for (let j = 0; j <= 11; j++) {
+          const value = mode === 'standard' ? j + 1 : j + '.1';
+          send({ type: 'APPEND_ITEM', path: path + '.lines', payload: { price: value } });
+          read();
+        }
+      }
+    });
+    return { reads, changes, errors, state: engine.exportState(), total: engine.explain('overall') };
+  } finally {
+    engine.destroy();
+  }
+}
+
+for (const mode of ['decimal', 'standard', 'chain']) {
+  assert.deepEqual(stagedSubtotals(Blood, mode), stagedSubtotals(Reference, mode), mode);
+}
+
 const seed = 123761;
 let comparisons = 0;
 for (const positions of [false, true]) {

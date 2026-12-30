@@ -122,3 +122,25 @@ test "prepared numbers reject a shared result and a repeated input before changi
     assert refused && s.revision == 1
     assert as_number(s.engine.read("a")?)? == 2.0 && as_number(s.engine.read("c")?)? == 6.0
 }
+
+test "immediate numeric plans preserve write order, validation and atomic rejection" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"a\":{\"value\":1},\"b\":{\"value\":2},\"c\":{\"value\":\"3.0\",\"precision\":\"DECIMAL\"}},\"options\":{\"retainHistory\":false}}}")?
+    let a = Edit { path: "a", value: Value.Number { value: 4.0 } }
+    let b = Edit { path: "b", value: Value.Number { value: 5.0 } }
+    let c = Edit { path: "c", value: Value.Number { value: 6.0 } }
+    assert number_plan(live.engine, [a.clone(), b.clone()], false).is_some()
+    assert number_plan(live.engine, [a.clone(), a.clone()], false).is_none()
+    assert number_plan(live.engine, [b.clone(), a.clone()], false).is_none()
+    assert number_plan(live.engine, [a.clone(), move c], false).is_none()
+    live.engine.layout.reply_limit = 12
+    let rejected = try { let _ = edit_session(mut live, [a.clone(), b.clone()], EditMode.Commit)?; false } catch {
+        SessionIssue { code } => code == "WT_RESPONSE_TOO_LARGE",
+    }
+    assert rejected && live.revision == 1 && as_number(live.engine.read("a")?)? == 1.0
+    live.engine.layout.reply_limit = 4096
+    let reply = edit_session(mut live, [move b, move a], EditMode.Commit)?
+    let .Some(std.json.Value.Object { keys, .. }) = parse_json_request(reply)?.get_view("values") else { assert false; return }
+    assert keys.len() == 2 && keys.get(0) == "b" && keys.get(1) == "a" && live.revision == 2
+    assert as_number(live.engine.read("b")?)? == 5.0 && as_number(live.engine.read("a")?)? == 4.0
+}

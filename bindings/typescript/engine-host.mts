@@ -45,7 +45,8 @@ export function createInternalHost(
     },
     getRawBlackboardNode: (path) => {
       const node = lifecycle.committedValue(path);
-      return node ? immutable(node) : engine.getBlackboard().get(path);
+      // The published change already owns and deeply freezes this value.
+      return node ? Object.freeze(node) : engine.getBlackboard().get(path);
     },
     isInPreview: () => engine.inPreview(),
     getReadonlySchema: () => (engine.isInTransaction() ? schema() : engine.getSchema()),

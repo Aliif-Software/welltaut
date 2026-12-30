@@ -13,6 +13,7 @@ export function wt_session_edit_v1(
   capacity: number,
 ): number;
 export function wt_session_numbers_v1(handle: bigint, input: number, length: number): number;
+export function wt_session_stage_v1(handle: bigint, mode: number, output: number, capacity: number): number;
 export function wt_session_submit_v1(handle: bigint, input: number, length: number): number;
 export function wt_session_take_v1(handle: bigint, output: number, capacity: number): number;
 export function wt_session_dispose_v1(handle: bigint): number;

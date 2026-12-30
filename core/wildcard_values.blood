@@ -57,8 +57,20 @@ priv fn sum_column(cells: Map<str, Cell>, omitted: Set<str>, paths: [str], runti
     let coefficient: i64 = 0
     let scale: i64 = -1
     let masked = !omitted.is_empty()
+    // Template rows often place consecutive column members a fixed number
+    // of declarations apart. Check the key at the predicted slot before
+    // using it. Irregular rows, holes and swapped entries use the map.
+    let previous = 0u64
+    let predicted = 0u64
     for path in paths {
-        let .Some(cell) = cells.get_view(path) else { continue }
+        let index = predicted
+        if index >= cells.len() || cells.keys_view()[index] != path {
+            let .Some(found) = cells.index_of_opt(path) else { continue }
+            index = found
+        }
+        predicted = if index > previous { index + (index - previous) } else { index + 1 }
+        previous = index
+        let cell = cells.values_view()[index]
         if cell is Cell.Missing || (masked && omitted.contains(path)) { continue }
         let Cell.Ready { value } = cell else { return .None }
         if value is Value.Null { continue }
@@ -110,4 +122,21 @@ test "column sums preserve order, masking and decimal limits" {
     assert sum_column(cells, omitted, paths, runtime).is_none()
     cells.insert("b", Cell.Ready { value: Value.Exact { value: parse_decimal("99999999999999999999.99")? } })
     assert sum_column(cells, omitted, paths, runtime).is_none()
+}
+
+test "sums verify the column stride across swapped slots, omissions and holes" {
+    let cells = Map.new<str, Cell>()
+    let runtime = Runtime { decimal: false, today: .None }
+    let names: Vec<str> = ["a", "x", "b", "y", "c", "z", "d", "e"]
+    for i in 0..names.len() {
+        cells.insert(names[i].clone(), Cell.Ready { value: Value.Number { value: (i + 1).to_f64() } })
+    }
+    let paths: Vec<str> = ["a", "b", "c", "unknown", "e", "d"]
+    let omitted = Set.new<str>()
+    let _ = omitted.insert("d")
+    let .Some(total) = sum_column(cells, omitted, paths, runtime) else { assert false; return }
+    assert as_number(total)? == 17.0
+    let _ = cells.remove("x")
+    let .Some(next) = sum_column(cells, omitted, paths, runtime) else { assert false; return }
+    assert as_number(next)? == 17.0
 }

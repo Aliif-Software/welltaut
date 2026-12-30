@@ -36,6 +36,7 @@ assert.deepEqual(
     'wt_session_dispose_v1',
     'wt_session_edit_v1',
     'wt_session_numbers_v1',
+    'wt_session_stage_v1',
     'wt_session_submit_v1',
     'wt_session_take_v1',
   ],

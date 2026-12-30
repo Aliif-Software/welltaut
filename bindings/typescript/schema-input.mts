@@ -28,10 +28,15 @@ export function checkSchemaDepth(schema: Schema) {
   visit(schema, '');
 }
 
+function readsToday(rule: unknown) {
+  return typeof rule === 'string' && /\bTODAY\b/i.test(rule);
+}
+
 export function usesCalendar(schema: Schema): boolean {
   for (const field of Object.values(schema)) {
-    if ([field?.rule, field?.visibility?.rule].some((rule) => typeof rule === 'string' && /\bTODAY\b/i.test(rule)))
-      return true;
+    const rule = field?.rule;
+    const visibility = field?.visibility?.rule;
+    if (readsToday(rule) || readsToday(visibility)) return true;
     if (field?.collection?.itemSchema && usesCalendar(field.collection.itemSchema)) return true;
   }
   return false;

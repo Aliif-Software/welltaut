@@ -46,14 +46,20 @@ The SDK shares the public value and error contracts with the TypeScript engine.
 Its implementation uses the following shortcuts.
 
 - `core/wildcard_values.blood` sums a bound numeric column in numeric row order
-  without materializing an array. The exact path requires at least 18 intermediate
-  digits. Nonzero coefficients must share a nonnegative scale within the policy.
+  without materializing an array. The distance between the last two cell
+  offsets predicts the next one. Each prediction requires an in-bounds
+  offset and an exact path match. On a miss the engine looks up the path
+  in the map and continues in the same column order. The scan allocates
+  no additional index and retains no offsets across edits.
+  The exact path requires at least 18 intermediate digits. Nonzero
+  coefficients must share a nonnegative scale within the policy.
   Each coefficient and running sum must have magnitude below `10^18`.
   A failed guard retries ordinary evaluation to preserve error ordering.
 - `core/transaction.blood` reuses dirty paths only for independent sinks or a
   verified single chain without expanded edges. Other cases run the graph planner.
-- The binding can send captured numeric batches, single edits and staged row
-  operations through [optional compact exports](docs/BLOOD-ABI.md#optional-compact-edits).
+- The binding can send captured numeric batches, single edits, staged row
+  operations and callback batch boundaries through
+  [optional compact exports](docs/BLOOD-ABI.md#optional-compact-edits).
   A declined operation can use JSON. A pending reply must be taken exactly once.
   The handle owns a boxed session so moving the handle during a call does
   not copy the entire session.
@@ -61,11 +67,24 @@ Its implementation uses the following shortcuts.
   edges before expanded edges, counting shared edges once. Kahn’s queue
   preserves the order of the general planner. Callback stages reuse locality
   checks for immutable row templates until another edit or a binding step.
+- Appends validate template members before reserving a key. Installation
+  consumes the prepared paths and inputs in declaration order. The AVL tree
+  updates sizes and maximum slots along the right branch, stopping height
+  calculations once the subtree height stabilizes. Moving an existing row
+  preserves its position subscriptions through the general insertion path.
+- During an append-only stage, a point read of the row’s only formula can
+  bind the expression against its local inputs. The evaluator uses concrete
+  members in numeric slot order and infers precision from those inputs.
+  Missing members, empty columns, chained rules, validation and visibility
+  use the scoped or full compiler. A read never publishes the draft.
 - With session history disabled, an isolated edit can compute a terminal
   expression before changing either cell. A prepared numeric batch checks
   for repeated inputs and shared outputs before publishing in declaration
-  order. A flat numeric checkpoint can reuse pure expressions after snapshot
-  validation and comparison of all declarations. Other edits use the journal.
+  order. Immediate numeric batches can reuse the plan when inputs have
+  no dependents and write order already matches declaration order. Each
+  immediate write still passes the usual validation. A flat numeric checkpoint
+  can reuse pure expressions after snapshot validation and comparison of all
+  declarations. Other edits use the journal.
   Both paths check the reply size before committing. An oversized reply
   leaves the document and revision unchanged.
 - The JavaScript lifecycle exposes committed values and decimal tags to

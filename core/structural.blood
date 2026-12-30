@@ -50,11 +50,18 @@ priv fn set_draft_input(mut draft: Draft, path: str, input: Value) fails { Sessi
     include_parents(mut draft.layout.present, path)
 }
 
-// Validate a row before reserving its slot. A rejected append leaves
-// both previously accepted rows and the next identity untouched.
-priv fn prepare_row(draft: Draft, prefix: str, template: u64, overrides: Map<str, Value>) -> Map<str, Value> fails { SessionIssue } {
-    let values = Map.new<str, Value>()
+// Keep the validated paths in template order. Installation consumes them
+// after the row identity is reserved, without rebuilding a map of inputs.
+priv struct PreparedMember {
+    path: str
+    existing: bool
+    input: Option<Value> = .None
+}
+
+// A rejected append leaves both prior rows and the next identity untouched.
+priv fn prepare_row(draft: Draft, prefix: str, template: u64, defaults: bool, overrides: Map<str, Value>) -> Vec<PreparedMember> fails { SessionIssue } {
     let fields = draft.layout.templates[template]
+    let members = Vec.with_capacity<PreparedMember>(fields.len())
     let count = draft.layout.fields.len()
     for i in 0..fields.len() {
         let name = fields.keys_view()[i]
@@ -62,32 +69,33 @@ priv fn prepare_row(draft: Draft, prefix: str, template: u64, overrides: Map<str
         let field = fields.values_view()[i]
         let existing = draft.layout.fields.get_view(key)
         if existing.is_none() { count += 1 }
-        if field.template.is_some() { continue }
-        if overrides.get_view(name) is .Some(value) {
-            let target = if existing is .Some(prior) { prior.to_owned() } else { field.clone() }
-            ensure_writable(target, key)?
-            let input = normalize_input(key, value.to_owned(), decimal_input(draft.layout, target), draft.layout.decimal, "WT_INVALID_COMMAND")?
-            values.insert(move key, move input)
-        } else if existing.is_none() && field.rule.is_none() {
-            if field.initial is .Some(initial) {
-                let input = normalize_input(key, initial.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "COMPILE_INVALID_METADATA")?
-                values.insert(move key, move input)
+        let input: Option<Value> = .None
+        if defaults && field.template.is_none() {
+            if overrides.get_view(name) is .Some(value) {
+                let target = if existing is .Some(prior) { prior.to_owned() } else { field.clone() }
+                ensure_writable(target, key)?
+                input = .Some(normalize_input(key, value.to_owned(), decimal_input(draft.layout, target), draft.layout.decimal, "WT_INVALID_COMMAND")?)
+            } else if existing.is_none() && field.rule.is_none() {
+                if field.initial is .Some(initial) {
+                    input = .Some(normalize_input(key, initial.clone(), decimal_input(draft.layout, field), draft.layout.decimal, "COMPILE_INVALID_METADATA")?)
+                }
             }
         }
+        members.push(PreparedMember { path: move key, existing: existing.is_some(), input: move input })
     }
-    if count > 100000 { fail invalid_field("") }
-    values
+    if defaults && count > 100000 { fail invalid_field("") }
+    members
 }
 
-priv fn install_row(mut draft: Draft, prefix: str, template: u64, defaults: bool, inputs: Map<str, Value>) {
+priv fn install_row(mut draft: Draft, template: u64, defaults: bool, move members: Vec<PreparedMember>) {
     let fields = draft.layout.templates[template]
-    for i in 0..fields.len() {
-        let key = "${prefix}${fields.keys_view()[i]}"
-        if inputs.get_view(key) is .Some(value) {
-            draft.inputs.insert(key.clone(), value.to_owned())
+    for i in 0..members.len() {
+        let key = std.mem.replace(mut members[i].path, "")
+        if std.mem.replace(mut members[i].input, .None) is .Some(value) {
+            draft.inputs.insert(key.clone(), move value)
             include_parents(mut draft.layout.present, key)
         }
-        if draft.layout.fields.contains(key) { continue }
+        if members[i].existing { continue }
         let field = fields.values_view()[i]
         if field.template.is_some() {
             let _ = ensure_collection(mut draft.layout.rows, key)
@@ -104,8 +112,8 @@ priv fn install_row(mut draft: Draft, prefix: str, template: u64, defaults: bool
 
 priv fn materialize_fields(mut draft: Draft, path: str, slot: u64, template: u64, defaults: bool) fails { SessionIssue } {
     let prefix = "${path}[${slot}]."
-    let values = if defaults { prepare_row(draft, prefix, template, Map.new())? } else { Map.new<str, Value>() }
-    install_row(mut draft, prefix, template, defaults, values)
+    let values = prepare_row(draft, prefix, template, defaults, Map.new())?
+    install_row(mut draft, template, defaults, move values)
 }
 
 priv fn append_row(mut draft: Draft, path: str, defaults: bool, overrides: Map<str, Value>) -> u64 fails { SessionIssue } {
@@ -114,11 +122,11 @@ priv fn append_row(mut draft: Draft, path: str, defaults: bool, overrides: Map<s
     let i = ensure_collection(mut draft.layout.rows, path)
     let slot = draft.layout.rows.roots.values_view()[i].next
     let prefix = "${path}[${slot}]."
-    let values = if defaults { prepare_row(draft, prefix, template, overrides)? } else { Map.new<str, Value>() }
+    let values = prepare_row(draft, prefix, template, defaults, overrides)?
     allocate_row(mut draft.layout.rows, path, slot)?
     let _ = draft.layout.present.insert(path.clone())
     include_parents(mut draft.layout.present, path)
-    install_row(mut draft, prefix, template, defaults, values)
+    install_row(mut draft, template, defaults, move values)
     slot
 }
 
