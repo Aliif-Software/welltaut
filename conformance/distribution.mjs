@@ -28,20 +28,20 @@ async function baseline(entry) {
 
 const binary = await readFile(target('welltaut.wasm'));
 
-async function checkEntry(entry) {
+async function checkEntry(entry, file = entry) {
   const reference = await baseline(entry);
   const Module = WebAssembly.Module;
   let compilations = 0;
   WebAssembly.Module = new Proxy(Module, {
     construct(target, args) {
       compilations++;
-      assert.ok(binary.equals(args[0]), 'Embedded bytes differ from the standalone module');
+      assert.ok(binary.equals(args[0]), 'Engine bytes differ from the standalone module');
       return Reflect.construct(target, args);
     },
   });
   try {
-    const esm = await import(target(entry + '.mjs'));
-    const cjs = require(fileURLToPath(target(entry + '.js')));
+    const esm = await import(target(file + '.mjs'));
+    const cjs = require(fileURLToPath(target(file + '.js')));
     assert.equal(compilations, 0, 'Imports must leave the engine unloaded');
     if (entry === 'index') {
       const types = [reference.WtProtocolError, esm.WtProtocolError, cjs.WtProtocolError];
@@ -76,7 +76,7 @@ async function checkEntry(entry) {
   } finally {
     WebAssembly.Module = Module;
   }
-  console.log(entry, Object.keys(reference).length, 'ESM and CommonJS exports match the reference.');
+  console.log(file, Object.keys(reference).length, 'ESM and CommonJS exports match the reference.');
 }
 
 // Exercise hosts both with and without a native decoder, independent of
@@ -109,7 +109,24 @@ for (const globals of [{ Buffer }, { atob }, { fromBase64: (text) => Buffer.from
   );
 }
 
+// Direct Node loaders reuse the packaged asset. Hosts that move a bundled
+// entry away from the package must get the self-contained browser build.
+const manifest = require(fileURLToPath(new URL('package.json', packageUrl)));
+for (const [mode, ext] of [
+  ['import', 'mjs'],
+  ['require', 'js'],
+]) {
+  const conditions = manifest.exports['.'][mode];
+  assert.equal(conditions.node, './dist/index.' + ext);
+  assert.equal(conditions.default, './dist/browser.' + ext);
+  assert.equal(conditions.browser, conditions.default);
+  assert.equal(conditions.module, './dist/browser.mjs');
+  const nodeSource = await readFile(target('index.' + ext), 'utf8');
+  assert.doesNotMatch(nodeSource, /AGFzbQEAAAA/);
+  assert.match(nodeSource, /welltaut\.wasm/);
+}
 await checkEntry('index');
+await checkEntry('index', 'browser');
 await checkEntry('adapter');
 
 const wasm = await WebAssembly.compile(binary);
@@ -121,7 +138,6 @@ assert.doesNotMatch(source, /["']node:|\b(?:window|document|localStorage|process
 // Bundle the actual Hono app against the static export. Its source tests
 // also bundle the reference core directly, independently of Vitest aliases.
 const appUrl = new URL('../build/blood/edge.mjs', import.meta.url);
-const manifest = require(fileURLToPath(new URL('package.json', packageUrl)));
 const staticEntry = new URL(manifest.exports['.'].workerd.default, packageUrl);
 const { metafile } = await build({
   absWorkingDir: root,

@@ -53,11 +53,17 @@ async function react() {
     cwd,
   );
   const out = join(destination, 'react');
+  // The explicit alias bypasses Vite's browser condition.
+  const core = join(root, 'build/blood/core');
+  const manifest = JSON.parse(await readFile(join(core, 'package.json'), 'utf8'));
+  const browserAliases = alias.map((entry) =>
+    entry.find.test?.('@welltaut/core') ? { ...entry, replacement: join(core, manifest.module) } : entry,
+  );
   await build({
     ...config,
     configFile: false,
     root: cwd,
-    resolve: { ...config.resolve, alias },
+    resolve: { ...config.resolve, alias: browserAliases },
     build: { ...config.build, outDir: out, emptyOutDir: true },
   });
   return out;

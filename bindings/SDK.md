@@ -8,7 +8,7 @@ Choose a language. Each guide starts with a complete program. At a unit price of
 
 | Guide                                                         | Package in this SDK                      | Runtime                    |
 | ------------------------------------------------------------- | ---------------------------------------- | -------------------------- |
-| [TypeScript and JavaScript](../bindings/typescript/README.md) | `npm/welltaut-core-0.0.1.tgz`            | Embedded WebAssembly       |
+| [TypeScript and JavaScript](../bindings/typescript/README.md) | `npm/welltaut-core-0.0.1.tgz`            | WebAssembly                |
 | [Python](../bindings/python/README.md)                        | `python/welltaut-0.0.1-py3-none-any.whl` | Python 3.11+ with Wasmtime |
 | [.NET](../bindings/dotnet/README.md)                          | `nuget/WellTaut.0.0.1.nupkg`             | Packaged native library    |
 | [C](../bindings/c/README.md)                                  | `bindings/c` and `welltaut.native`       | C11 with json-c            |
@@ -89,4 +89,4 @@ The `npm` directory contains the five versioned archives. Install the core archi
 npm install /path/to/sdk/npm/welltaut-core-0.0.1.tgz
 ```
 
-The public `@welltaut/core` API embeds the module and supports ESM and CommonJS. The `workerd` export uses a static WASM import. The snapshot format is V2. The v1 suffix on the native entry points identifies the ABI.
+The Node ESM and CommonJS entries read the adjacent `welltaut.wasm` file synchronously on the first engine or expression session. Browser bundles embed the module and decode it on first use. The `workerd` export uses a static WASM import. The snapshot format is V2. The v1 suffix on the native entry points identifies the ABI.

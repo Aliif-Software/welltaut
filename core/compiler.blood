@@ -146,9 +146,9 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
         s.cells.insert(path.clone(), Cell.Missing)
     }
     s.graph.register(path, dependencies)
-    // With no predicate the entire dependency list belongs to the value
-    // rule. Transfer it after graph registration instead of copying it.
-    if infer && field.visibility.is_none() { values.insert(path.clone(), move dependencies) }
+    // Templates leave the live graph before precision inference. Keep their
+    // inputs here. Ordinary formulas can reuse the graph's own edges.
+    if infer && symbolic && field.visibility.is_none() { values.insert(path.clone(), move dependencies) }
     s.layout.unresolved = strictness
 }
 
@@ -208,7 +208,7 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
     let columns = collect_columns(s.layout.fields)
     bind_columns(mut s, columns)
     let .Some(plan) = full_plan(s.graph) else { fail graph_cycle(s.graph) }
-    resolve_precision(mut s, symbols, columns, values)
+    if !s.exact.is_empty() { resolve_precision(mut s, symbols, columns, move values) }
     if inputs is .Some(ready) {
         for path in s.layout.fields.keys_view() {
             if s.rules.contains(path) { continue }

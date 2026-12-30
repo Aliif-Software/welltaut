@@ -126,8 +126,10 @@ priv fn standard_binary(op: str, left: Value, right: Value) -> Value fails { Eva
             code: "EVAL_TYPE_MISMATCH", message: "Operator $op requires numbers, got ${value_type(left)} and ${value_type(right)}"
         }
     }
-    let a = as_number(left)?
-    let b = as_number(right)?
+    numeric_binary(op, as_number(left)?, as_number(right)?)?
+}
+
+priv fn numeric_binary(op: str, a: f64, b: f64) -> Value fails { EvalIssue } {
     match op {
         "+" => numeric(a + b)?,
         "-" => numeric(a - b)?,

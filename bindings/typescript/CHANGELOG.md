@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Reduces the cost of the first engine by moving the embedded WebAssembly string out of the loader function. The loader still decodes and compiles it on demand.
+- Loads the packaged WebAssembly file on demand in Node. Keep `welltaut.wasm` next to the Node entry if copying files manually. Browser bundles still embed it.
 - Speeds up `lintSchema` for schemas without rules by skipping dependency analysis after declaration checks.
 - Builds large schema dictionaries directly and avoids inspecting commands for host calls when there are no extensions or calendar dependencies.
 - Reduces the work of publishing scalar changes. History, adapter updates and queued dispatches retain their delivery order.

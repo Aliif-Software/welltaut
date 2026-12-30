@@ -38,11 +38,21 @@ priv fn index_fields(fields: Map<str, Declaration>, rows: Rows) -> Shape {
     if flat {
         if !fields.is_empty() {
             let paths = fields.keys()
-            paths.sort_by { a, b => compare_names(a, b) }
+            for i in 1..paths.len() {
+                if compare_names(paths[i - 1], paths[i]) is std.Ordering.Greater {
+                    paths.sort_by { a, b => compare_names(a, b) }
+                    break
+                }
+            }
             shape.children.insert("", move paths)
         }
         return shape
     }
+    index_nested_fields(fields, rows)
+}
+
+priv fn index_nested_fields(fields: Map<str, Declaration>, rows: Rows) -> Shape {
+    let shape = Shape {}
     let seen = Set.new<str>()
     for path in fields.keys_view() {
         let start: u64 = 0

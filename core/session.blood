@@ -76,6 +76,10 @@ priv fn calculate(path: str, expr: Expression, s: Session, decimal: bool, omitte
             return Cell.Ready { value: move value }
         }
     }
+    evaluate_cell(path, expr, s, decimal, omitted, phase, mut cache)
+}
+
+priv fn evaluate_cell(path: str, expr: Expression, s: Session, decimal: bool, omitted: Set<str>, phase: str, mut cache: PatternCache) -> Cell {
     let runtime = Runtime { decimal, policy: s.layout.decimal, today: evaluation_day(s) }
     let frame = function_frame(s.host, path, phase)
     std.mem.swap(mut frame.patterns, mut cache)
@@ -178,6 +182,11 @@ priv fn scalar_node(expr: Expression, id: u64, cells: Map<str, Cell>, omitted: S
     if depth >= 4 || op == "&&" || op == "||" { return .None }
     let .Some(a) = scalar_node(expr, left, cells, omitted, input, proposed, depth + 1) else { return .None }
     let .Some(b) = scalar_node(expr, right, cells, omitted, input, proposed, depth + 1) else { return .None }
+    if op != "==" && op != "!=" {
+        let Value.Number { value: x } = a else { return .None }
+        let Value.Number { value: y } = b else { return .None }
+        return try { .Some(numeric_binary(op, x, y)?) } catch { EvalIssue { .. } => .None }
+    }
     try { .Some(standard_binary(op, a, b)?) } catch {
         EvalIssue { .. } => .None,
     }

@@ -87,6 +87,13 @@ Its implementation uses the following shortcuts.
   declarations. Other edits use the journal.
   Both paths check the reply size before committing. An oversized reply
   leaves the document and revision unchanged.
+- Root formulas that use only declared, plain field references can bind
+  directly in expression order. Row scopes, positional references and
+  validation use the general binder. Precision inference can read ordinary
+  value dependencies from the graph. Templates retain their own inputs,
+  and visibility dependencies stay separate from value dependencies.
+- Compile and export have separate session handlers so a WebAssembly runtime
+  with lazy compilation can defer other commands until they are used.
 - Short binary expressions evaluate left to right with a limit of four
   operator levels. Logical operators, errors and unsupported operands go
   through the evaluator. An isolated visibility predicate reads stored values.

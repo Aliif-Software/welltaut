@@ -50,7 +50,7 @@ console.log(engine.explain('total').value); // '24.98'
 
 ## Choose a runtime
 
-The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. ESM and CommonJS load synchronously. Importing the package loads the embedded string. The first engine or expression session decodes and compiles the module. Later engines from that entry reuse it. The loader uses `Uint8Array.fromBase64` when available, then Node’s `Buffer.from` or the browser’s `atob`. In a browser, allow WebAssembly compilation in the page's content security policy.
+The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. The Node ESM and CommonJS entries read the adjacent `welltaut.wasm` file synchronously on the first engine or expression session. Browser bundles embed the module and decode it on first use. Each loaded entry compiles it once and reuses it. If you bundle server code, leave `@welltaut/core` external or select the `module` condition for the embedded build. In a browser, allow WebAssembly compilation in the page's content security policy.
 
 The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
 

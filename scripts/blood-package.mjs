@@ -21,6 +21,24 @@ delete pkg.scripts;
 delete pkg.devDependencies;
 pkg.publishConfig = { ...pkg.publishConfig, tag: 'blood' };
 pkg.version = version;
+// Direct Node consumers read the adjacent asset on first use. Bundlers
+// that request the module or browser condition get the portable build,
+// including SSR bundlers that would otherwise move the JS without its WASM.
+pkg.module = 'dist/browser.mjs';
+for (const [mode, ext] of [
+  ['import', 'mjs'],
+  ['require', 'js'],
+]) {
+  const entry = pkg.exports['.'][mode];
+  const portable = './dist/browser.' + ext;
+  pkg.exports['.'][mode] = {
+    types: entry.types,
+    browser: portable,
+    module: './' + pkg.module,
+    node: entry.default,
+    default: portable,
+  };
+}
 pkg.exports['.'] = { workerd: { types: './dist/index.d.mts', default: './dist/worker.mjs' }, ...pkg.exports['.'] };
 pkg.exports['./welltaut.wasm'] = { types: './dist/wasm-exports.d.ts', default: './dist/welltaut.wasm' };
 pkg.typesVersions['*']['welltaut.wasm'] = ['dist/wasm-exports.d.ts'];
@@ -53,6 +71,22 @@ const groups = [
   ['wasm', /[/\\]bindings[/\\]typescript[/\\]runtime\.ts$/],
 ];
 
+function nodeModule(format) {
+  // Avoid asset URL rewriting in Vite's simulated browser environment.
+  const directory = format === 'esm' ? 'import.meta.dirname' : '__dirname';
+  return {
+    name: 'node-wasm',
+    resolveId(id) {
+      if (id === './wasm') return '\0node-wasm';
+    },
+    load(id) {
+      if (id === '\0node-wasm')
+        return `import {readFileSync} from 'node:fs';
+          export function loadModule() { return new WebAssembly.Module(readFileSync(${directory} + '/welltaut.wasm')); }`;
+    },
+  };
+}
+
 const workerModule = {
   name: 'static-wasm',
   resolveId(id) {
@@ -67,6 +101,7 @@ const forbidden =
   /^packages\/core\/src\/(?:graph\/|parser\/|evaluator\/|core\/(?:engine|builtins|compiler|pattern-engine)\.ts)/;
 async function emit(name, format) {
   const worker = name === 'worker';
+  const node = name === 'index';
   const entry = name === 'adapter' ? 'packages/core/src/adapter.ts' : 'bindings/typescript/public.ts';
   const bundle = await rolldown({
     cwd: root,
@@ -74,18 +109,21 @@ async function emit(name, format) {
     // Match the published sideEffects flag. Otherwise a re-export in the
     // client barrel produces a spurious bare import of the validation chunk.
     treeshake: { moduleSideEffects: false },
-    platform: 'neutral',
-    plugins: worker ? [workerModule] : [],
+    platform: node ? 'node' : 'neutral',
+    plugins: node ? [nodeModule(format)] : worker ? [workerModule] : [],
     transform: {
       target: 'es2022',
-      define: worker ? {} : { WELLTAUT_WASM_BASE64: JSON.stringify(bytes.toString('base64')) },
+      define: name !== 'browser' ? {} : { WELLTAUT_WASM_BASE64: JSON.stringify(bytes.toString('base64')) },
     },
   });
   try {
     const ext = format === 'esm' ? '.mjs' : '.js';
-    const split = name === 'index' && format === 'esm';
+    const split = name === 'browser' && format === 'esm';
     const { output } = await bundle.write({
       dir: dist,
+      // Node reads the entire public entry, including helpers. Preserve
+      // function and class names while reducing parser work and file reads.
+      minify: node ? { compress: { keepNames: { function: true, class: true } }, mangle: { keepNames: true } } : false,
       format,
       entryFileNames: '[name]' + ext,
       chunkFileNames: '[name]' + ext,
@@ -112,6 +150,8 @@ async function emit(name, format) {
 await Promise.all([
   emit('index', 'esm'),
   emit('index', 'cjs'),
+  emit('browser', 'esm'),
+  emit('browser', 'cjs'),
   emit('adapter', 'esm'),
   emit('adapter', 'cjs'),
   emit('worker', 'esm'),

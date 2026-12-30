@@ -210,11 +210,12 @@ engine.exportState().values.total; // '0.3'
 - See the [TypeScript benchmark history](./docs/BENCHMARKS.md) and the
   [Blood and TypeScript comparison](./docs/BLOOD-BENCHMARKS.md). In five runs
   on an Apple M3 Pro, Blood had lower medians in 61 of 61 Core cases and
-  10 of 12 JSON Schema cases. Editing a 10,000-row decimal invoice took
-  0.175 ms with Blood and 3.437 ms with TypeScript. TypeScript started faster.
-  Blood recorded and undid checkpoints faster at both measured depths.
-  It led on all nine JSON Schema compilation cases. The three string
-  uniqueness cases run the same JavaScript checker in both packages.
+  11 of 12 JSON Schema cases. Editing a 10,000-row decimal invoice took
+  0.170 ms with Blood and 3.264 ms with TypeScript. Blood led on eight of
+  nine JSON Schema compilation cases. Both use the same string checker.
+  In fresh Node processes, import through the first invoice took 10.630 ms
+  with Blood and 11.153 ms with TypeScript. Blood used more resident memory
+  for that invoice and less with 10,000 or 50,000 fields open.
 
 ## Edge, Server, and UI Reference Apps
 

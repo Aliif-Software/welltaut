@@ -15,6 +15,7 @@
     "build": "pnpm -r run build",
     "benchmark:blood": "pnpm run build:blood && sh conformance/benchmarks.sh",
     "benchmark:blood:startup": "pnpm run build:blood && pnpm --filter @welltaut/core run build && node conformance/startup.mjs",
+    "benchmark:blood:memory": "pnpm run build:blood && pnpm --filter @welltaut/core run build && node conformance/memory.mjs",
     "benchmark:blood:report": "pnpm run build:blood && pnpm --filter @welltaut/core run build:types && pnpm --filter @welltaut/json-schema run build && node --expose-gc --import ./conformance/benchmark-report.mjs packages/core/benchmarks/run-benchmarks.mjs && node --expose-gc --import ./conformance/benchmark-report.mjs packages/json-schema/benchmarks/report.mjs",
     "build:blood": "sh scripts/build-blood.sh",
     "check:blood": "pnpm run lint:blood && pnpm run test:blood && pnpm run verify:blood",

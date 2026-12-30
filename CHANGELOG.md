@@ -9,9 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
-- Blood keeps the embedded module string outside the loader function so
-  Node can avoid parsing it a second time. Decoding and compilation still
-  wait until first use.
+- Blood loads the adjacent WebAssembly file on demand in Node. The
+  browser entry still embeds the module. Keep the package external when
+  bundling server code or select the embedded build with `module`.
+- Blood binds plain field names directly in eligible formulas and reuses
+  graph dependencies for decimal inference. The first invoice can skip
+  unrelated session handlers.
 - Blood skips dependency graph construction when linting a schema with no
   rules. It still checks declarations, template limits and decimal defaults.
 - Blood builds field dictionaries directly and scans expression operators
@@ -22,8 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changes without allocating a full evaluator frame. Single dispatches
   reuse captured actions. Undo and redo avoid copying the schema twice
   when the checkpoint has no rows.
-- The JavaScript package uses Node’s native base64 decoder when the
-  standard typed array decoder is unavailable.
 - Blood checks the expected cell in regular wildcard columns to avoid
   repeated path lookups during `SUM`. Sparse and reordered columns keep
   their numeric evaluation order.

@@ -67,8 +67,15 @@ priv fn PrecisionIndex.column(mut index: PrecisionIndex, path: str, columns: Map
     found
 }
 
-priv fn resolve_precision(mut s: Session, symbols: Symbols, columns: Map<str, Vec<str>>, values: Map<str, Vec<str>>) {
-    if s.exact.is_empty() { return }
+priv fn resolve_precision(mut s: Session, symbols: Symbols, columns: Map<str, Vec<str>>, move values: Map<str, Vec<str>>) {
+    // Only build a precision dependency table when there is a decimal
+    // source. Visibility dependencies must never promote the field value.
+    for name in s.rules.keys_view() {
+        let .Some(field) = s.layout.fields.get_view(name) else { continue }
+        if field.precision is NumericMode.Infer && field.visibility.is_none() {
+            values.insert(name.clone(), s.graph.declarations.lookup(name) ?? [])
+        }
+    }
     let index = PrecisionIndex {}
     for name in symbols.templates.keys_view() {
         s.template_inputs.insert(name.clone(), values.lookup(name) ?? [])

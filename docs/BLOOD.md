@@ -62,7 +62,7 @@ try {
 }
 ```
 
-The standard entry keeps the base64 string at module scope. It decodes and compiles the bytes synchronously on first use. Each loaded entry reuses its module across engines. Create a separate engine per form or request. Keep the standalone `@welltaut/core/welltaut.wasm` asset for hosts that supply their own loader. The module has no host imports and needs SIMD, bulk memory and 64-bit integer support. The [Worker example](../conformance/worker.capnp) uses the same bytes.
+The Node ESM and CommonJS entries read the adjacent `welltaut.wasm` file synchronously on the first engine or expression session. Browser bundles embed the module and decode it on first use. The `browser`, `module` and fallback conditions select the embedded build. When bundling server code, keep the package external or select the embedded build. Each loaded entry reuses its module across engines. Create a separate engine per form or request. Keep the standalone `@welltaut/core/welltaut.wasm` asset for hosts that supply their own loader. The module has no host imports and needs SIMD, bulk memory and 64-bit integer support. The [Worker example](../conformance/worker.capnp) uses the same bytes.
 
 ### Exchange state
 
@@ -79,11 +79,11 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 ## Performance
 
-The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians in 61 of 61 Core measurements and 10 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.175 ms with Blood and 3.437 ms with TypeScript. Appending 16,000 rows with a shared sum took 92.092 ms and 116.067 ms respectively.
+The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians in 61 of 61 Core measurements and 11 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.170 ms with Blood and 3.264 ms with TypeScript. Appending 16,000 rows with a shared sum took 90.293 ms and 109.127 ms respectively.
 
-Blood led at both checkpoint depths for recording and undo, and on all nine JSON Schema compilation workloads. The three uniqueness checks use the same JavaScript code. At the reported precision Blood led on one, TypeScript led on one and the third tied.
+Blood led on eight of nine JSON Schema compilation cases. TypeScript led by 0.01 ms on 64 nested collections. The three uniqueness checks use the same JavaScript code.
 
-A fresh process imported the package and completed its first invoice in 17.794 ms with Blood and 11.350 ms with TypeScript. Reusing the loaded entry brought the average time per subsequent invoice to 0.070 ms with Blood and 0.080 ms with TypeScript. The median increase in resident memory through the first invoice was 15.453 MiB with Blood and 5.969 MiB with TypeScript.
+A fresh Node process imported the package and completed its first invoice in 10.630 ms with Blood and 11.153 ms with TypeScript. The median RSS increase through that invoice was 9.188 MiB with Blood and 5.984 MiB with TypeScript. With 10,000 fields open after 100 edits and garbage collection, the increases were 44.922 MiB and 57.031 MiB respectively.
 
 - A single edit can update a terminal visibility predicate before publication. The transaction planner handles resets, diagnostics and dependent fields. Short arithmetic expressions can run directly, with the evaluator handling short-circuit logic and failures.
 - `lintSchema` still checks declarations, template limits and decimal defaults on schemas without rules. It skips precision propagation and cycle detection only when there are no rules anywhere in the schema, including nested templates.
@@ -153,6 +153,7 @@ dotnet publish conformance/NativeConsumer.csproj -c Release -r osx-arm64 \
 | Static Worker with `workerd` on PATH                        | `pnpm run test:blood:worker`       |
 | Operation counts and scaling                                | `pnpm run benchmark:blood`         |
 | Fresh process import, first invoice, repeat cost and memory | `pnpm run benchmark:blood:startup` |
+| Resident memory with live documents                         | `pnpm run benchmark:blood:memory`  |
 | Core and JSON Schema timings                                | `pnpm run benchmark:blood:report`  |
 | TypeScript reference timings                                | `pnpm run benchmark:report`        |
 
@@ -168,4 +169,4 @@ WT_WASMTIME_PYTHON="$PWD/build/wasmtime/bin/python" pnpm run sdk:blood
 
 After building the SDK, run `python3 conformance/verify-wheel.py --test-wasmtime` from the checkout. It reads the supported range from the packaged project, installs the wheel with each supported Wasmtime major in a fresh uv environment and runs the host tests and extension example. Once version 52 is available, run `python3 conformance/verify-wheel.py --candidate 52` before raising the upper bound. Only that probe bypasses the wheel's declared range. After updating `bindings/python/pyproject.toml`, rebuild the SDK and rerun the supported matrix.
 
-The synchronous entry adds a substantial download and first-use cost. The build checks a separate 384 KiB gzip limit for the standalone module. The engine-loading bundle budgets include an additional 544 KiB for the embedded module. Helper-only bundles retain their existing limits. Compare representative workloads on the deployment hardware. V8 heap measurements alone exclude WASM linear memory.
+The embedded browser entry adds download and first-use costs. The build checks a separate 384 KiB gzip limit for the standalone module. The engine-loading bundle budgets include an additional 544 KiB for the embedded module. Helper-only bundles retain their existing limits. Compare representative workloads on the deployment hardware. V8 heap measurements alone exclude WASM linear memory.
