@@ -94,7 +94,7 @@ priv fn decode_fields(v: std.json.Value, prefix: str, mut layout: Layout, depth:
     let fields = Map.new<str, Declaration>()
     for i in 0..keys.len() {
         let key = keys.get(i).clone()
-        let path = "${prefix}${key}"
+        let path = if prefix.is_empty() { key.clone() } else { "${prefix}${key}" }
         if fields.contains(key) || !valid_declaration(key, depth != 0) {
             let reason = if forbidden_segment(key) { "FORBIDDEN_PROTO_SEGMENT" } else { "INVALID_PATH" }
             fail invalid_metadata(path, reason)

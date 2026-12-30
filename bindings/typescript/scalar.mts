@@ -1,19 +1,24 @@
-import type { Command, FunctionCommand, Mutation, SessionResult, Updates } from './protocol.mjs';
+import type { Command, FunctionCommand, Mutation, Session, SessionResult, Updates } from './protocol.mjs';
 
 type EngineExports = typeof import('./wasm-exports.mjs') & WebAssembly.Exports;
 
-// Only opt in for envelopes the engine built from captured actions. Arbitrary
-// session commands (including getters and serialization hooks) stay on JSON.
-const captured = new WeakSet<Command>();
-export function writeRequest<
-  C extends
-    | { batch: Mutation[] }
-    | { preview: Mutation[] }
-    | { stage: { apply: Mutation } | { begin: boolean } | { finish: null } },
->(command: C): C {
-  const edits = 'batch' in command ? command.batch : 'preview' in command ? command.preview : undefined;
-  if (!edits || edits.length === 1 || ('batch' in command && edits.length > 1)) captured.add(command);
-  return command;
+// The engine submits captured commands synchronously. Only that exact
+// envelope is eligible. Nested callbacks restore the enclosing scope and
+// a retained command goes through JSON if resubmitted by the caller.
+let captured: Command | undefined;
+export type CapturedWrite =
+  | { batch: Mutation[] }
+  | { preview: Mutation[] }
+  | { stage: { apply: Mutation } | { begin: boolean } | { finish: null } };
+
+export function executeWrite<C extends CapturedWrite>(session: Session, command: C): SessionResult<C> {
+  const previous = captured;
+  captured = command;
+  try {
+    return session.execute(command);
+  } finally {
+    captured = previous;
+  }
 }
 
 const capacity = 65536;
@@ -39,7 +44,9 @@ export function scalarTransport(wasm: EngineExports) {
     command: Command | FunctionCommand,
     take: (size: number) => SessionResult,
   ): SessionResult | undefined => {
-    if (!captured.has(command as Command)) return;
+    if (command !== captured || !captured) return;
+    captured = undefined;
+    if ('preview' in command && command.preview.length !== 1) return;
     if ('batch' in command && command.batch.length > 1) {
       const n = submitNumbers(wasm, handle, command.batch);
       if (n < 0) throw new Error('Invalid numeric batch response');

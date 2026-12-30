@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire, registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 import { build } from 'esbuild';
 
@@ -42,6 +43,20 @@ async function checkEntry(entry) {
     const esm = await import(target(entry + '.mjs'));
     const cjs = require(fileURLToPath(target(entry + '.js')));
     assert.equal(compilations, 0, 'Imports must leave the engine unloaded');
+    if (entry === 'index') {
+      const types = [reference.WtProtocolError, esm.WtProtocolError, cjs.WtProtocolError];
+      for (const Type of types) {
+        const issue = new Type('WT_INVALID_COMMAND');
+        for (const Other of types) {
+          assert.ok(issue instanceof Other);
+          assert.ok(!({ name: 'WtProtocolError', code: issue.code } instanceof Other));
+          assert.ok(!(null instanceof Other));
+        }
+        class Subclass extends Type {}
+        assert.ok(!(issue instanceof Subclass));
+        assert.ok(new Subclass('WT_INVALID_COMMAND') instanceof Subclass);
+      }
+    }
     for (const api of [esm, cjs]) {
       assert.deepEqual(Object.keys(api).sort(), Object.keys(reference).sort(), entry + ' runtime exports');
       for (const name of Object.keys(reference)) assert.equal(typeof api[name], typeof reference[name], name);
@@ -62,6 +77,36 @@ async function checkEntry(entry) {
     WebAssembly.Module = Module;
   }
   console.log(entry, Object.keys(reference).length, 'ESM and CommonJS exports match the reference.');
+}
+
+// Exercise hosts both with and without a native decoder, independent of
+// the Node version running this test. No process globals need to change.
+const decoder = await build({
+  absWorkingDir: root,
+  entryPoints: ['bindings/typescript/wasm.ts'],
+  bundle: true,
+  format: 'iife',
+  globalName: 'embedded',
+  define: { WELLTAUT_WASM_BASE64: JSON.stringify(binary.toString('base64')) },
+  write: false,
+});
+for (const globals of [{ Buffer }, { atob }, { fromBase64: (text) => Buffer.from(text, 'base64') }]) {
+  const context = {
+    ...globals,
+    WebAssembly: {
+      Module: class {
+        constructor(bytes) {
+          assert.ok(binary.equals(bytes), 'Decoder must preserve every module byte');
+        }
+      },
+    },
+  };
+  runInNewContext(
+    'Object.defineProperty(Uint8Array, "fromBase64", { value: globalThis.fromBase64 });\n' +
+      decoder.outputFiles[0].text +
+      '\nembedded.loadModule();',
+    context,
+  );
 }
 
 await checkEntry('index');

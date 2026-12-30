@@ -121,26 +121,40 @@ priv fn compile_request(request: std.json.Value) -> Session fails { SessionIssue
     compile_host_request(request, HostFunctions {})?
 }
 
+// Compile and restore envelopes can contain an entire document. Validate
+// all property names before decoding any values, preserving error order,
+// but borrow the sections directly from the JSON tree.
+priv fn section_names(obj: std.json.Value) -> Set<str> fails { SessionIssue } {
+    let .Object { keys, .. } = obj else { fail bad_request("") }
+    let names = Set.new<str>()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if !valid_declaration(key, false) || !names.insert(key.clone()) { fail bad_request(key) }
+    }
+    names
+}
+
 priv fn compile_host_request(request: std.json.Value, host: HostFunctions) -> Session fails { SessionIssue } {
-    let fields = object_fields(request)?
+    let fields = section_names(request)?
+    let .Object { keys, values } = request else { fail bad_request("") }
     let today: Option<str> = .None
     let inputs = Map.new<str, Value>()
     let rules = Map.new<str, str>()
     let precision = Precision.new()
     let edits = Vec.new<Edit>()
     for i in 0..fields.len() {
-        let section = fields.keys_view()[i].clone()
+        let section = keys.get(i).clone()
         if section == "schema" || section == "options" { continue }
         if section == "today" {
-            today = .Some(calendar_day(fields.values_view()[i])?)
+            today = .Some(calendar_day(values.get(i))?)
             continue
         }
         if section == "edits" {
-            edits = decode_edits(fields.values_view()[i])?
+            edits = decode_edits(values.get(i))?
             continue
         }
         if section != "inputs" && section != "rules" && section != "precision" { fail bad_request(section) }
-        let entries = object_fields(fields.values_view()[i])?
+        let entries = object_fields(values.get(i))?
         for j in 0..entries.len() {
             let path = entries.keys_view()[j].clone()
             if section == "inputs" {
@@ -156,7 +170,7 @@ priv fn compile_host_request(request: std.json.Value, host: HostFunctions) -> Se
         }
     }
     let layout = empty_layout()
-    if fields.get_view("schema") is .Some(schema) {
+    if request.get_view("schema") is .Some(schema) {
         if fields.contains("rules") || fields.contains("inputs") || fields.contains("precision") { fail bad_request("schema") }
         let declared = decode_fields(schema, "", mut layout, 0)?
         layout.fields = move declared
@@ -164,14 +178,14 @@ priv fn compile_host_request(request: std.json.Value, host: HostFunctions) -> Se
         if !fields.contains("rules") { fail bad_request("rules") }
         layout = scalar_layout(inputs, rules, precision)?
     }
-    if fields.get_view("options") is .Some(options) { decode_options(mut layout, options)? }
+    if request.get_view("options") is .Some(options) { decode_options(mut layout, options)? }
     initialize_rows(mut layout)?
     let s = compile_candidate(move layout, move today, .None, host, host.inspecting)?
     if host.inspecting {
         if !edits.is_empty() { fail bad_request("edits") }
         return s
     }
-    let _ = s.batch(edits, false)?
+    if !edits.is_empty() { let _ = s.batch(edits, false)? }
     s
 }
 

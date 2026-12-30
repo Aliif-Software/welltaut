@@ -144,3 +144,27 @@ test "immediate numeric plans preserve write order, validation and atomic reject
     assert keys.len() == 2 && keys.get(0) == "b" && keys.get(1) == "a" && live.revision == 2
     assert as_number(live.engine.read("b")?)? == 5.0 && as_number(live.engine.read("a")?)? == 4.0
 }
+
+test "rowless checkpoint restores inputs and recomputes rules before publication" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"schema\":{\"x\":{\"value\":1},\"y\":{\"rule\":\"x * 2 + 1\"}},\"options\":{\"retainHistory\":false}}}")?
+    let _ = execute_command(mut s, "{\"restore\":{\"schema\":{\"x\":{\"value\":1},\"y\":{\"rule\":\"x * 2 + 1\"}},\"state\":{\"version\":2,\"values\":{\"x\":3,\"y\":999},\"rowKeys\":{},\"errors\":{},\"order\":{},\"presentContainers\":[]}}}")?
+    assert as_number(s.engine.read("y")?)? == 7.0
+    let revision = s.revision
+    assert issue_code(mut s, "{\"restore\":{\"schema\":{\"g.x\":{}},\"state\":{\"version\":2,\"values\":{\"g.x\":3},\"rowKeys\":{},\"errors\":{},\"order\":{},\"presentContainers\":[]}}}") == "WT_INVALID_COMMAND"
+    assert issue_code(mut s, "{\"restore\":{\"schema\":{\"x\":{}},\"state\":{\"version\":2,\"values\":{},\"values\":{},\"rowKeys\":{},\"errors\":{},\"order\":{},\"presentContainers\":[]}}}") == "WT_INVALID_COMMAND"
+    assert issue_code(mut s, "{\"compile\":{\"inputs\":{},\"inputs\":{}}}") == "WT_INVALID_COMMAND"
+    assert s.revision == revision
+    assert as_number(s.engine.read("y")?)? == 7.0
+}
+
+test "small arithmetic trees retain numeric bounds and lazy branches" {
+    let s = new_live_session()
+    let _ = execute_command(mut s, "{\"compile\":{\"inputs\":{\"x\":0},\"rules\":{\"a\":\"x * 2 + 999999999999999\",\"b\":\"x + 1000000000000000\",\"c\":\"x != 0 && 1 / x > 0\"}}}")?
+    assert as_number(s.engine.read("a")?)? == 999999999999999.0
+    assert as_number(s.engine.read("b")?)? == 1000000000000000.0
+    assert s.engine.read("c")? is Value.Boolean { value: false }
+    let _ = execute_command(mut s, "{\"batch\":[{\"path\":\"x\",\"value\":2}]}")?
+    assert as_number(s.engine.read("a")?)? == 1000000000000003.0
+    assert s.engine.read("c")? is Value.Boolean { value: true }
+}

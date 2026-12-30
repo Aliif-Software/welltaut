@@ -48,11 +48,22 @@ export function normalizeSchema(schema: Schema, reserve?: (fields: number, rules
   return normalizeFields(schema, reserve);
 }
 
+// Read each enumerable property once, including accessors. A single
+// supplied property needs no filtering or second pass over the entries.
+function definedProperties(field: object): Record<string, unknown> {
+  const entries = Object.entries(field);
+  if (entries.length === 1) {
+    const [key, value] = entries[0]!;
+    return value === undefined ? {} : { [key]: value };
+  }
+  return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+}
+
 function normalizeFields(schema: Schema, reserve?: (fields: number, rules: number) => void): Schema {
   let rules = 0;
   const fields = Object.entries(schema).map(([path, field]) => {
     if (!plainRecord(field)) throw new WtProtocolError('COMPILE_INVALID_METADATA', path);
-    const normalized = Object.fromEntries(Object.entries(field).filter(([, value]) => value !== undefined));
+    const normalized = definedProperties(field);
     if (Array.isArray(field.value)) normalized.value = cloneData(field.value);
     const collection = schema[path]!.collection;
     if (collection?.itemSchema)

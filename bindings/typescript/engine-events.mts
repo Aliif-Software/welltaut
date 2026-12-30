@@ -153,15 +153,16 @@ export class EngineEvents {
   }
   change(identity: TransactionIdentity, result: Updates): ChangeSet {
     const change: ChangeSet = {
-      ...identity,
+      transactionId: identity.transactionId,
+      timestamp: identity.timestamp,
       changes: result.values,
       errors: result.diagnostics ?? {},
       deletedPaths: result.deletedPaths ?? [],
       visibilityChanges: result.visibilityChanges ?? {},
-      ...(result.visibilityErrorChanges ? { visibilityErrorChanges: result.visibilityErrorChanges } : {}),
-      ...(result.orderChangedPaths ? { orderChangedPaths: result.orderChangedPaths } : {}),
-      ...(result.presenceChangedPaths ? { presenceChangedPaths: result.presenceChangedPaths } : {}),
     };
+    if (result.visibilityErrorChanges) change.visibilityErrorChanges = result.visibilityErrorChanges;
+    if (result.orderChangedPaths) change.orderChangedPaths = result.orderChangedPaths;
+    if (result.presenceChangedPaths) change.presenceChangedPaths = result.presenceChangedPaths;
 
     // Only values and diagnostics can contain nested data. Freeze the
     // fixed-shape envelope directly, retaining deep isolation for both.

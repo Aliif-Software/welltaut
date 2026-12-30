@@ -41,6 +41,15 @@ priv fn absent(cells: Map<str, Cell>, path: str) -> bool {
 }
 
 priv fn parse_numeric(raw: str) -> Value fails { EvalIssue } {
+    // Up to fifteen decimal digits fit exactly in the binary64 mantissa.
+    if !raw.is_empty() && raw.len() <= 15 {
+        let n = 0u64
+        for i in 0..raw.len() {
+            let byte = raw.byte(i)
+            if !digit(byte) { break }
+            n = 10 * n + (byte - '0').to_u64()
+        } else { return Value.Number { value: n.to_f64() } }
+    }
     let x = try { std.num.parse_f64(raw)? } catch {
         std.Malformed { .. } => fail EvalIssue { code: "EVAL_NUMERIC_OVERFLOW" },
     }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { writeRequest } from '../bindings/typescript/scalar.mts';
+import { executeWrite } from '../bindings/typescript/scalar.mts';
 
 const set = (path, payload) => ({ path, origin: 'USER', type: 'SET_VALUE', payload });
 
@@ -14,7 +14,7 @@ export function checkScalar(runtime) {
   json.onRevision((n) => revisions[1].push(n));
   function compare(command, captured = false) {
     const expected = json.execute(command);
-    const actual = direct.execute(captured ? writeRequest(command) : command);
+    const actual = captured ? executeWrite(direct, command) : direct.execute(command);
     assert.deepEqual(actual, expected);
     if (actual.values) assert.deepEqual(Object.keys(actual.values), Object.keys(expected.values));
     assert.deepEqual(revisions[0], revisions[1]);
@@ -35,6 +35,10 @@ export function checkScalar(runtime) {
   try {
     compile({ a: { value: 1 }, b: { rule: '10 / a' }, z: {}, 名: { value: false } });
     for (const value of [-0, 0, 0.1, Number.MIN_VALUE, Number.MAX_VALUE, 3, 3, true, 1]) edit('a', value);
+    const retained = { batch: [set('a', 7)] };
+    compare(retained, true);
+    retained.toJSON = () => ({ read: null });
+    assert.equal(compare(retained).values.a, 7);
     edit('z', true);
     edit('名', true);
     assert.equal(edit('b', 2).code, 'WT_READONLY_COMPUTED_FIELD');
@@ -49,6 +53,25 @@ export function checkScalar(runtime) {
     edit('flag', false);
     edit('flag', true);
     edit('a', 3);
+    for (const onHide of ['preserve', 'omit', 'reset']) {
+      compile({
+        n: { value: 1 },
+        note: { value: 'visible', visibility: { rule: '(n * 2 + 3) > 4', onHide } },
+      });
+      for (const value of [0, -3, 9, 9, false, 5]) {
+        edit('n', value);
+        compare({ visibility: null });
+        compare({ explain: 'note' });
+        compare({ export: null });
+      }
+    }
+    compile({ n: { value: 0 }, flag: { value: true, visibility: { rule: '1 / n > 0', onHide: 'preserve' } } });
+    for (const value of [1, -1, 0]) {
+      edit('n', value);
+      compare({ visibility: null });
+    }
+    compile({ n: { value: 1 }, x: { rule: 'n * 2 + 1' }, y: { rule: 'n > 0 && 10 / n > 1' } });
+    for (const value of [3, 0, 1e308, 1e-300, -0, -1]) edit('n', value);
     compile({ a: { value: 1 }, b: { rule: 'a / 2' }, c: { value: 2 }, d: { rule: 'a + c' } });
     for (const edits of [
       [

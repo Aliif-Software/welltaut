@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- Blood evaluates short arithmetic expressions and eligible visibility
+  changes without allocating a full evaluator frame. Single dispatches
+  reuse captured actions. Undo and redo avoid copying the schema twice
+  when the checkpoint has no rows.
+- The JavaScript package uses Node’s native base64 decoder when the
+  standard typed array decoder is unavailable.
 - Blood checks the expected cell in regular wildcard columns to avoid
   repeated path lookups during `SUM`. Sparse and reordered columns keep
   their numeric evaluation order.

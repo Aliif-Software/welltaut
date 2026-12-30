@@ -4,7 +4,11 @@ namespace welltaut
 // Retained history, validation cancellation, visibility and dynamic edges
 // all need the normal journal.
 priv fn independent_edits(s: Session) -> bool {
-    !s.layout.retain_history && s.visibility.rules.is_empty() && s.validation.checks.is_empty() &&
+    s.visibility.rules.is_empty() && independent_cells(s)
+}
+
+priv fn independent_cells(s: Session) -> bool {
+    !s.layout.retain_history && s.validation.checks.is_empty() &&
     s.validation.candidates.is_empty() && s.graph.expanded.edges.is_empty() && s.dirty.is_empty() &&
     s.conditional.is_empty() && s.frames.is_empty() && !s.trace.enabled && s.host.definitions.is_empty()
 }

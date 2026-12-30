@@ -155,7 +155,7 @@ priv fn put_value(mut output: [u8], at: u64, path: str, input: str, value: Value
 // size the whole reply before publishing either cell. No provisional state
 // means no rollback journal. All other graphs use the transaction planner.
 priv fn isolated_scalar(mut s: Session, path: str, input: Value, preview: bool, mut output: [u8]) -> u64 {
-    if !independent_edits(s) { return 0 }
+    if !independent_cells(s) || s.visibility.rules.contains(path) { return 0 }
     let .Some(Cell.Ready { value: old }) = s.cells.get_view(path) else { return 0 }
     if s.layout.reply_limit < 304 + 6 * path.len() { return 0 }
     if same_value(old, input) { return 8 }
@@ -165,13 +165,29 @@ priv fn isolated_scalar(mut s: Session, path: str, input: Value, preview: bool, 
         if edges.len() != 1 { return 0 }
         let name = edges.keys_view()[0]
         if s.layout.reply_limit < 352 + 6 * (path.len() + name.len()) { return 0 }
-        let .Some(result) = terminal_value(s, path, input, name) else { return 0 }
-        let .Some(previous) = s.cells.get_view(name) else { return 0 }
-        let next = Cell.Ready { value: result.clone() }
-        if !same_cell(previous, next) {
-            at = put_value(mut output, at, name, path, result)
-            if at == 0 { return 0 }
-            if !preview { s.cells.insert(name.clone(), move next) }
+        if s.visibility.rules.get_view(name) is .Some(rule) {
+            // Predicates read stored values. A single terminal predicate
+            // can change visibility without invalidating another field.
+            // Resets, computed targets and diagnostic changes need a journal.
+            if s.rules.contains(name) || s.graph.direct.edges.contains(name) ||
+                s.visibility.reset_on_hide.contains(name) || predicate_decimal(s, name, rule) { return 0 }
+            let .Some(prior) = s.visibility.current.get_view(name) else { return 0 }
+            if prior.issue.is_some() { return 0 }
+            let .Some(Value.Boolean { value: visible }) = scalar_expression(rule.expr, s.cells, Set.new(), path, input) else { return 0 }
+            if visible != prior.visible {
+                at = put_name(mut output, at, name, path, if visible { 4 } else { 3 })
+                if at == 0 { return 0 }
+                if !preview { install_visibility(mut s.visibility, name.clone(), Visibility { visible }) }
+            }
+        } else {
+            let .Some(result) = terminal_value(s, path, input, name) else { return 0 }
+            let .Some(previous) = s.cells.get_view(name) else { return 0 }
+            let next = Cell.Ready { value: result.clone() }
+            if !same_cell(previous, next) {
+                at = put_value(mut output, at, name, path, result)
+                if at == 0 { return 0 }
+                if !preview { s.cells.insert(name.clone(), move next) }
+            }
         }
     }
     if !preview {

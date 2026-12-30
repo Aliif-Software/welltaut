@@ -6,13 +6,17 @@ import { fieldNode, previewView } from './engine-view.mts';
 import type { Engine } from './engine.mjs';
 import { WtProtocolError } from './errors.mts';
 import type { PreviewView } from './plugins.mjs';
-import type { Session, Snapshot, StructuredImport, Updates } from './protocol.mjs';
-import { request } from './request.mts';
+import type { Mutation, Session, Snapshot, StructuredImport, Updates } from './protocol.mjs';
+import { accepted, request } from './request.mts';
 import { RowIndex, type RowListings } from './rows.mts';
-import { writeRequest } from './scalar.mts';
+import { executeWrite, type CapturedWrite } from './scalar.mts';
 import { usesCalendar } from './schema-input.mts';
 import { snapshotData } from './snapshot.mts';
 import { Frame, assertSynchronous, emptyChange, stageReader, type SyncResult } from './stage.mts';
+
+function writeRequest<C extends CapturedWrite>(session: Session, command: C) {
+  return accepted(command, executeWrite(session, command));
+}
 
 export interface CommitOptions {
   silent?: boolean;
@@ -170,7 +174,7 @@ export class Transactions {
       if (from !== undefined && from !== toPosition)
         frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
     }
-    if (!alreadyApplied) request(this.#owner.session, writeRequest({ stage: { apply: encodeAction(isolated) } }));
+    if (!alreadyApplied) writeRequest(this.#owner.session, { stage: { apply: encodeAction(isolated) } });
     frame.rows.stage(isolated);
     if (['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type)) {
       frame.rowIndex?.clear();
@@ -256,8 +260,20 @@ export class Transactions {
     }
     // Other imperative dispatches have their own savepoint so a caught
     // rejection does not poison the outer callback's dispatcher.
-    if (frame && !this.#deriving) return this.batch((send) => send(command));
-    return this.execute([command]);
+    if (this.#deriving) throw new WtProtocolError('REENTRANT_TRANSACTION');
+    if (frame) return this.batch((send) => send(command));
+    const moving = this.#events.lifecycle.recordMoves && plainRecord(command) && command.type === 'MOVE_ITEM';
+    if (this.#events.plugins.derives || this.#events.trace || (moving && this.positionBindings))
+      return this.batch((send) => send(command));
+
+    // A single captured action is also its wire command unless a metadata
+    // patch removes properties. Keep the original for update listeners.
+    const identity = this.#events.start();
+    const action = captureAction(command);
+    const actions = [action];
+    const mutation = encodeAction(action);
+    this.#trackDate(action);
+    return this.#commit(identity, actions, mutation === action ? actions : [mutation], moving);
   }
   execute(commands: readonly Action[]): ChangeSet {
     this.assertWritable();
@@ -275,6 +291,10 @@ export class Transactions {
     const actions = commands.map(captureAction);
     const batch = actions.map(encodeAction);
     for (const command of actions) this.#trackDate(command);
+    return this.#commit(identity, actions, batch, singleMove);
+  }
+
+  #commit(identity: TransactionIdentity, actions: Action[], batch: Mutation[], singleMove: boolean) {
     const move = batch[0];
     let history: Frame | undefined;
     if (singleMove && 'type' in move && move.type === 'MOVE_ITEM') {
@@ -285,7 +305,7 @@ export class Transactions {
         history.moveDelta = { moves: [{ collectionPath: path, rowKey, from, to }], before: new Map() };
       }
     }
-    return this.#publish(identity, request(this.#owner.session, writeRequest({ batch })), { frame: history, actions });
+    return this.#publish(identity, writeRequest(this.#owner.session, { batch }), { frame: history, actions });
   }
 
   preview(commands: readonly Action[]): ChangeSet {
@@ -294,7 +314,7 @@ export class Transactions {
     if (this.#events.plugins.derives) return this.withPreview(commands, (_, change) => change);
     return this.#events.change(
       this.#events.start(true),
-      request(this.#owner.session, writeRequest({ preview: commands.map(captureAction).map(encodeAction) })),
+      writeRequest(this.#owner.session, { preview: commands.map(captureAction).map(encodeAction) }),
     );
   }
   #assertCanPreview() {
@@ -378,7 +398,7 @@ export class Transactions {
 
   #finish(frame: Frame): Updates {
     const session = this.#owner.session;
-    if (!frame.moves.length) return request(session, writeRequest({ stage: { finish: null } }));
+    if (!frame.moves.length) return writeRequest(session, { stage: { finish: null } });
     // Move history needs the old revision while the candidate is available.
     const prepared = request(session, { stage: { seal: null } });
     this.#recordMoves(frame, prepared);
@@ -397,7 +417,7 @@ export class Transactions {
   #begin(frame = this.#createFrame()) {
     frame.derived = this.#frame?.derived ?? 0;
     frame.schemaEdits = this.#frame?.schemaEdits ?? 0;
-    request(this.#owner.session, writeRequest({ stage: { begin: !!this.#events.trace } }));
+    writeRequest(this.#owner.session, { stage: { begin: !!this.#events.trace } });
     this.#frame = frame;
     return frame;
   }

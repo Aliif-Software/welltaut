@@ -52,7 +52,7 @@ With `retainHistory: false`, a value-only commit can write the reply directly fr
 
 ## Optional compact edits
 
-Existing hosts can continue to use submit and take for every command. The JavaScript engine can use three additional exports for actions it has already captured and validated. It keeps callbacks, public change sets, previews, and revision notifications on the same session. Direct calls to `session.execute()` with ordinary command objects use JSON.
+Existing hosts can continue to use submit and take for every command. The JavaScript engine can use three additional exports for actions it has already captured and validated. It keeps callbacks, public change sets, previews, and revision notifications on the same session. Direct calls to `session.execute()` with ordinary command objects use JSON. The binding limits compact transport to the current synchronous submission. Retaining and resubmitting the command object gives it no special status.
 
 The two input formats accept ASCII paths, validate declarations in Blood and canonicalize numeric zero. Use nonoverlapping buffers. A result of `-2` means an invalid handle and `-3` means an earlier reply is pending. For a **zero** result, first rule out a native trap as described above. Otherwise the extension declined before changing state and the caller can submit the original JSON command. A lost reply or a trap must never trigger a retry.
 

@@ -4,7 +4,7 @@ For an application that uses the public TypeScript API, install Core. Choose the
 
 ## Browser and Node
 
-The default package compiles its embedded module on first use. Reuse the loaded entry and open a separate engine per document. Call `destroy()` when the document closes. Check the page's content security policy if WebAssembly compilation is blocked.
+The default package compiles its embedded module on first use. The loader uses `Uint8Array.fromBase64` where available. It falls back to `Buffer.from` in Node and `atob` in browsers. Reuse the loaded entry and open a separate engine per document. Call `destroy()` when the document closes. Check the page's content security policy if WebAssembly compilation is blocked.
 
 The SDK also includes a standalone module with no host imports. It requires SIMD, bulk memory and support for 64-bit integers. In the extracted SDK, save this example as `quote.mjs` and run `node quote.mjs`.
 

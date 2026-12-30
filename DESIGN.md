@@ -87,6 +87,16 @@ Its implementation uses the following shortcuts.
   declarations. Other edits use the journal.
   Both paths check the reply size before committing. An oversized reply
   leaves the document and revision unchanged.
+- Short binary expressions evaluate left to right with a limit of four
+  operator levels. Logical operators, errors and unsupported operands go
+  through the evaluator. An isolated visibility predicate reads stored values.
+  Resets, diagnostics and downstream consumers require the transaction planner.
+- A restored checkpoint without rows can transfer its decoded declarations
+  into the new layout. Container presence comes from the snapshot. Inputs
+  still pass validation, and computed fields are recalculated.
+- Compact transport applies only to the exact command the JavaScript binding
+  submits synchronously. The binding consumes eligibility once and restores
+  the enclosing scope when a nested write returns or throws.
 - The JavaScript lifecycle exposes committed values and decimal tags to
   synchronous observers during notification. Nested notifications restore
   the outer context on exit. Missing values use the normal session read.

@@ -209,10 +209,11 @@ engine.exportState().values.total; // '0.3'
   state imports at 4,000 and 16,000 rows.
 - See the [TypeScript benchmark history](./docs/BENCHMARKS.md) and the
   [Blood and TypeScript comparison](./docs/BLOOD-BENCHMARKS.md). In five runs
-  on an Apple M3 Pro, Blood had lower medians in 56 of 61 Core cases and
-  9 of 12 JSON Schema cases. Editing a 10,000-row decimal invoice took
-  0.173 ms with Blood and 2.94 ms with TypeScript. TypeScript started
-  faster and recorded history checkpoints faster.
+  on an Apple M3 Pro, Blood had lower medians in 58 of 61 Core cases and
+  10 of 12 JSON Schema cases, with one JSON Schema tie. Editing a 10,000-row
+  decimal invoice took 0.232 ms with Blood and 4.309 ms with TypeScript.
+  TypeScript started faster and recorded history checkpoints faster.
+  Blood was faster at both measured undo depths.
 
 ## Edge, Server, and UI Reference Apps
 

@@ -164,9 +164,19 @@ test "an edit recovers a failed calculation and all downstream rules" {
 // A prospective input lets an isolated calculation run before any writes.
 // Empty paths cannot be declared, so "" selects the committed cells.
 priv fn scalar_expression(expr: Expression, cells: Map<str, Cell>, omitted: Set<str>, input: str, proposed: Value) -> Option<Value> {
-    let Node.Binary { op, left, right } = expr.nodes[expr.root] else { return .None }
-    let .Some(a) = scalar_operand(expr.nodes[left], cells, omitted, input, proposed) else { return .None }
-    let .Some(b) = scalar_operand(expr.nodes[right], cells, omitted, input, proposed) else { return .None }
+    if !(expr.nodes[expr.root] is Node.Binary) { return .None }
+    scalar_node(expr, expr.root, cells, omitted, input, proposed, 0)
+}
+
+// Small arithmetic trees can evaluate directly in operand order. Bound
+// recursion and return to the evaluator for other nodes or any diagnostic.
+priv fn scalar_node(expr: Expression, id: u64, cells: Map<str, Cell>, omitted: Set<str>, input: str, proposed: Value, depth: u64) -> Option<Value> {
+    let Node.Binary { op, left, right } = expr.nodes[id] else {
+        return scalar_operand(expr.nodes[id], cells, omitted, input, proposed)
+    }
+    if depth >= 4 || op == "&&" || op == "||" { return .None }
+    let .Some(a) = scalar_node(expr, left, cells, omitted, input, proposed, depth + 1) else { return .None }
+    let .Some(b) = scalar_node(expr, right, cells, omitted, input, proposed, depth + 1) else { return .None }
     try { .Some(apply_binary(op, a, b, Runtime { decimal: false, today: .None })?) } catch {
         EvalIssue { .. } => .None,
     }

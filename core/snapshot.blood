@@ -59,21 +59,21 @@ priv fn snapshot_entries(v: std.json.Value, version: u64) -> Map<str, std.json.V
 }
 
 priv fn decode_snapshot(v: std.json.Value) -> Snapshot fails { SessionIssue } {
-    let fields = object_fields(v)?
+    let _ = section_names(v)?
     let unsupported = SessionIssue { code: "WT_UNSUPPORTED_STATE_VERSION", path: "version", message: "Unsupported state version" }
-    let .Some(number) = fields.get_view("version") else { fail unsupported }
+    let .Some(number) = v.get_view("version") else { fail unsupported }
     let .Some(version) = number.as_u64() else { fail unsupported }
     if version != 1 && version != 2 { fail unsupported }
     let state = new_snapshot(version)
-    if fields.get_view("schemaVersion") is .Some(value) {
+    if v.get_view("schemaVersion") is .Some(value) {
         let .Some(name) = value.as_str() else { fail bad_request("schemaVersion") }
         state.schema_version = .Some(move name)
     }
-    let .Some(values) = fields.get_view("values") else { fail bad_request("values") }
-    let .Some(errors) = fields.get_view("errors") else { fail bad_request("errors") }
+    let .Some(values) = v.get_view("values") else { fail bad_request("values") }
+    let .Some(errors) = v.get_view("errors") else { fail bad_request("errors") }
     state.values = snapshot_entries(values, version)?
     state.errors = snapshot_entries(errors, version)?
-    if fields.get_view("rowKeys") is .Some(raw) {
+    if v.get_view("rowKeys") is .Some(raw) {
         let row_keys = snapshot_entries(raw, version)?
         state.has_keys = true
         for i in 0..row_keys.len() {
@@ -84,14 +84,14 @@ priv fn decode_snapshot(v: std.json.Value) -> Snapshot fails { SessionIssue } {
     }
     if version == 2 {
         if !state.has_keys { fail bad_request("rowKeys") }
-        let .Some(raw) = fields.get_view("order") else { fail bad_request("order") }
+        let .Some(raw) = v.get_view("order") else { fail bad_request("order") }
         let order = object_fields(raw)?
         for i in 0..order.len() {
             let path = order.keys_view()[i].clone()
             let keys = json_strings(order.values_view()[i], path)?
             state.order.insert(move path, move keys)
         }
-        let .Some(present) = fields.get_view("presentContainers") else { fail invalid_presence("presentContainers") }
+        let .Some(present) = v.get_view("presentContainers") else { fail invalid_presence("presentContainers") }
         state.containers = try { json_strings(present, "presentContainers")? } catch {
             SessionIssue { .. } => fail invalid_presence("presentContainers"),
         }

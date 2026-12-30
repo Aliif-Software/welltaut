@@ -54,14 +54,21 @@ priv fn checkpoint_layout(current: Layout, request: std.json.Value, state: Snaps
             checkpoint_rows(mut target, state.row_keys.keys_view()[i], state.row_keys.values_view()[i])?
         }
     }
-    for i in 0..fields.len() {
-        let name = fields.keys_view()[i]
-        let path: Option<str> = if source.roots.is_empty() { .Some(name.clone()) } else { checkpoint_path(name, source, target) }
-        let .Some(bound) = path else { continue }
-        if layout.fields.contains(bound) { fail bad_request(bound) }
-        let field = fields.values_view()[i].clone()
-        field.runtime = true
-        layout.fields.insert(move bound, move field)
+    if source.roots.is_empty() {
+        // Untransformed history already has the final paths.
+        for i in 0..fields.len() {
+            fields.with_value_mut(i) { mut field => field.runtime = true }
+        }
+        layout.fields = move fields
+    } else {
+        for i in 0..fields.len() {
+            let name = fields.keys_view()[i]
+            let .Some(bound) = checkpoint_path(name, source, target) else { continue }
+            if layout.fields.contains(bound) { fail bad_request(bound) }
+            let field = fields.values_view()[i].clone()
+            field.runtime = true
+            layout.fields.insert(move bound, move field)
+        }
     }
     initialize_rows(mut layout)?
     layout.rows.sequence = current.rows.sequence

@@ -50,7 +50,7 @@ console.log(engine.explain('total').value); // '24.98'
 
 ## Choose a runtime
 
-The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. ESM and CommonJS load synchronously. The first engine compiles the embedded module. In a browser, allow WebAssembly compilation in the page's content security policy.
+The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. ESM and CommonJS load synchronously. The first engine compiles the embedded module. Later engines from that entry reuse it. The loader uses `Uint8Array.fromBase64` when available, then Node’s `Buffer.from` or the browser’s `atob`. In a browser, allow WebAssembly compilation in the page's content security policy.
 
 The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
 
@@ -61,6 +61,8 @@ Reuse the loaded entry and open an engine per document. For large schemas, the b
 Use `execute(commands)` for a list of known edits. Use `batch()` when you need to read intermediate results. Each evaluation of `SUM(items[*].line)` scans the column, so read the total after commit when possible.
 
 The binding automatically packs eligible numbers, booleans and staged row edits. It also checks for the [optional callback batch export](../../docs/BLOOD-ABI.md#callback-batches) when opening a batch and publishing independent numeric changes. You can mix them with ordinary commands. Decimal inputs still take strings or null. Previews, errors and history use the same public API.
+
+For a single edit, `dispatch()` captures the command once. If the edit only controls the visibility of one field, Blood can check the predicate and the reply size before committing. Rules that reset hidden values or affect other calculations use the transaction planner.
 
 ## Store a document
 

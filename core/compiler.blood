@@ -114,12 +114,13 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
     s.layout.unresolved = strictness || field.runtime
     let dependencies = Vec.new<str>()
     let decimal = field_decimal(s.layout, field)
+    let infer = field.precision is NumericMode.Infer && field.rule.is_some()
     if field.rule is .Some(source) {
         let expr = declared_rule(path, source)?
         inspect_calls(mut s.host, expr, path)?
         if field.precision is NumericMode.Infer && calls_decimal(expr) { decimal = true }
         dependencies = bind_rule(path, mut expr, names, s.layout)?
-        if field.precision is NumericMode.Infer { values.insert(path.clone(), dependencies.clone()) }
+        if infer && field.visibility.is_some() { values.insert(path.clone(), dependencies.clone()) }
         if !symbolic { s.rules.insert(path.clone(), move expr) }
     }
     if field.visibility is .Some(visibility) {
@@ -145,6 +146,9 @@ priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<
         s.cells.insert(path.clone(), Cell.Missing)
     }
     s.graph.register(path, dependencies)
+    // With no predicate the entire dependency list belongs to the value
+    // rule. Transfer it after graph registration instead of copying it.
+    if infer && field.visibility.is_none() { values.insert(path.clone(), move dependencies) }
     s.layout.unresolved = strictness
 }
 

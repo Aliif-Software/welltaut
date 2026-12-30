@@ -124,6 +124,19 @@ priv fn decode_import(current: Layout, request: std.json.Value, checkpoint: bool
     }
     if checkpoint && request.get_view("schema").is_some() {
         let layout = checkpoint_layout(current, request, state)?
+        // A rowless checkpoint owns every declaration. Reuse its decoded
+        // layout, rebuilding presence from the snapshot alone. Keep the
+        // normal value, diagnostic and container validation before commit.
+        if layout.rows.roots.is_empty() && state.row_keys.is_empty() && state.order.is_empty() {
+            let plan = imported_rows(state, layout)?
+            if plan.slots.is_empty() && plan.inferred.is_empty() {
+                layout.present.clear()
+                let draft = Draft { layout: move layout, inputs: Map.new() }
+                if state.version == 2 { validate_presence(mut draft, state, plan)? }
+                restore_inputs(mut draft, state, defaults)?
+                return draft
+            }
+        }
         restored_draft(layout, state, defaults, true)?
     } else { restored_draft(current, state, defaults, false)? }
 }

@@ -118,6 +118,7 @@ priv fn has_slot(plan: ImportedRows, path: str, index: u64) -> bool {
 // An explicit flat declaration can live below an undeclared ancestor. Once
 // a real collection is encountered, every enclosing concrete slot is required.
 priv fn owned_path(layout: Layout, plan: ImportedRows, path: str) -> bool {
+    if !path.contains("[") { return true }
     let scope = row_scope(path)
     let anchored = layout.fields.contains(path) || layout.rows.roots.contains(path)
     let i = scope.indices.len()

@@ -79,8 +79,12 @@ The behavior baseline is [v0.3.1](changelog/0.3.1.md) at `c704994`. It includes 
 
 ## Performance
 
-The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians in 56 of 61 Core measurements and 9 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.173 ms with Blood and 2.94 ms with TypeScript. Appending 16,000 rows with a shared sum took 88.928 ms and 102.893 ms respectively. TypeScript started faster and led on the 1,000-field compile, checkpoint recording, undo at 1,000 checkpoints and dispatch with 1,000 visibility rules.
+The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on the same workloads. Blood had lower medians in 58 of 61 Core measurements and 10 of 12 JSON Schema measurements. A 10,000-row decimal edit took 0.232 ms with Blood and 4.309 ms with TypeScript. Appending 16,000 rows with a shared sum took 116.858 ms and 142.559 ms respectively.
 
+TypeScript started faster and led on the 1,000-field compile, both checkpoint recording workloads and the 4,096-string uniqueness check. Blood was faster for both undo workloads and all four visibility workloads. Compiling 256 JSON Schema source nodes tied at the reported precision.
+
+- A single edit can update a terminal visibility predicate before publication. The transaction planner handles resets, diagnostics and dependent fields. Short arithmetic expressions can run directly, with the evaluator handling short-circuit logic and failures.
+- When restoring history without rows, Blood can reuse the decoded declarations. It validates the snapshot and recalculates computed fields before publishing the result.
 - A direct `SUM` over a numeric wildcard column can read and add values in one pass. It still scans the column. When successive rows have a regular layout, Blood checks the expected cell by name and can skip a map lookup. The general evaluator handles mixed decimal scales, large coefficients and exceptional terms.
 - For independent outputs or a linear chain, Blood can reuse the order in which it discovered affected fields. Other graphs use the general dependency planner.
 - Blood reuses validated paths when appending rows. It can evaluate a staged subtotal from a single parent’s inputs, including the latest child. The general compiler handles missing inputs, chained formulas and visibility.

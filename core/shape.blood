@@ -30,6 +30,19 @@ priv fn index_shape(layout: Layout) -> Shape {
 
 priv fn index_fields(fields: Map<str, Declaration>, rows: Rows) -> Shape {
     let shape = Shape {}
+    // The field table is already unique. A flat schema has only one
+    // sibling list and cannot introduce any implicit parent nodes.
+    let flat = for path in fields.keys_view() {
+        if path.contains(".") || path.contains("[") { break false }
+    } else { true }
+    if flat {
+        if !fields.is_empty() {
+            let paths = fields.keys()
+            paths.sort_by { a, b => compare_names(a, b) }
+            shape.children.insert("", move paths)
+        }
+        return shape
+    }
     let seen = Set.new<str>()
     for path in fields.keys_view() {
         let start: u64 = 0

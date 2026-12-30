@@ -114,9 +114,13 @@ priv fn include_parents(mut present: Set<str>, path: str) {
 priv fn initialize_rows(mut layout: Layout) fails { SessionIssue } {
     let slots = Map.new<str, Set<u64>>()
     for i in 0..layout.fields.len() {
-        let path = layout.fields.keys_view()[i].clone()
+        let path = layout.fields.keys_view()[i]
         let field = layout.fields.values_view()[i]
-        if parse_path(path, false).is_none() { fail invalid_field(path) }
+        // A flat name needs no segment vector. Scalar requests still
+        // validate blank names and unmatched closing brackets here.
+        if path.contains("[") || path.contains(".") {
+            if parse_path(path, false).is_none() { fail invalid_field(path) }
+        } else if path.contains("]") || trim_space(path).is_empty() { fail invalid_field(path) }
         if field.template.is_some() { let _ = ensure_collection(mut layout.rows, path) }
         if field.initial.is_some() && field.rule.is_none() { include_parents(mut layout.present, path) }
         if !path.contains("[") { continue }

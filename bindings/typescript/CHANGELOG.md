@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reduces startup work in Node, reuses captured actions for individual writes and avoids redundant schema copies when restoring history without rows.
+- Speeds up short numeric expressions and visibility toggles. Previews and writes that reset a hidden field still follow the configured visibility policy.
 - Speeds up appends and staged subtotal reads. Eligible callback batches can now use compact replies at the start and finish of a transaction. Earlier modules keep working over JSON.
 - Uses optional compact session calls for eligible edits, numeric batches and staged row changes. The existing JSON protocol remains supported.
 - Reuses compiled expressions when restoring eligible numeric history checkpoints and prepares independent numeric batch results before commit.
