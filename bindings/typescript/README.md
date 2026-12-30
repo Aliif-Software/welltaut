@@ -50,7 +50,7 @@ console.log(engine.explain('total').value); // '24.98'
 
 ## Choose a runtime
 
-The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. The Node ESM and CommonJS entries read the adjacent `welltaut.wasm` file synchronously on the first engine or expression session. Browser bundles embed the module and decode it on first use. Each loaded entry compiles it once and reuses it. If you bundle server code, leave `@welltaut/core` external or select the `module` condition for the embedded build. In a browser, allow WebAssembly compilation in the page's content security policy.
+The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. Node loads `welltaut-scalar.wasm` for simple formulas and loads `welltaut.wasm` on demand for features such as collections and decimal arithmetic. Keep both files beside the Node entry if copying it manually. Browser bundles embed the full module. Each entry compiles each module once, synchronously on first use. If you bundle server code, leave `@welltaut/core` external or select the `module` condition for the embedded build. In a browser, allow WebAssembly compilation in the page's content security policy.
 
 The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
 

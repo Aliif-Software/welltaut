@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isAscii } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { createRequire, registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -27,22 +28,26 @@ async function baseline(entry) {
 }
 
 const binary = await readFile(target('welltaut.wasm'));
+const scalarBinary = await readFile(target('welltaut-scalar.wasm'));
 
 async function checkEntry(entry, file = entry) {
   const reference = await baseline(entry);
   const Module = WebAssembly.Module;
-  let compilations = 0;
+  const allowScalar = file === 'index';
+  let fullCompilations = 0;
+  let scalarCompilations = 0;
   WebAssembly.Module = new Proxy(Module, {
     construct(target, args) {
-      compilations++;
-      assert.ok(binary.equals(args[0]), 'Engine bytes differ from the standalone module');
+      if (allowScalar && scalarBinary.equals(args[0])) scalarCompilations++;
+      else if (binary.equals(args[0])) fullCompilations++;
+      else assert.fail('Engine bytes differ from the standalone modules');
       return Reflect.construct(target, args);
     },
   });
   try {
     const esm = await import(target(file + '.mjs'));
     const cjs = require(fileURLToPath(target(file + '.js')));
-    assert.equal(compilations, 0, 'Imports must leave the engine unloaded');
+    assert.equal(fullCompilations + scalarCompilations, 0, 'Imports must leave the engine unloaded');
     if (entry === 'index') {
       const types = [reference.WtProtocolError, esm.WtProtocolError, cjs.WtProtocolError];
       for (const Type of types) {
@@ -61,17 +66,35 @@ async function checkEntry(entry, file = entry) {
       assert.deepEqual(Object.keys(api).sort(), Object.keys(reference).sort(), entry + ' runtime exports');
       for (const name of Object.keys(reference)) assert.equal(typeof api[name], typeof reference[name], name);
       if (entry !== 'index') continue;
-      const before = compilations;
+      // The Node bundle escapes these literals. Check their public behavior
+      // in both module formats and in the embedded browser build.
+      const unique = api.createUniqueValidator(new Set(['Straße', 'ος']));
+      for (const value of ['STRASSE', 'οσ']) {
+        assert.equal((await unique({ path: 'label', value })).valid, false);
+      }
+      const migrated = api.applyMigrations({ version: 1, values: {}, errors: {} }, {}, 'v1', 'v2', [
+        { from: 'v1', to: 'v2', migrate: (state) => state },
+      ]);
+      assert.deepEqual(migrated.steps, ['v1→v2']);
+      const beforeFull = fullCompilations;
+      const beforeScalar = scalarCompilations;
       for (const x of [2, 5]) {
         const engine = new api.WtEngine();
         try {
           engine.compile({ x: { value: x }, square: { rule: 'x * x' } });
           assert.equal(engine.exportState().values.square, x * x);
+          if (allowScalar && x === 5) assert.equal(engine.getSchema().x.value, 5);
         } finally {
           engine.destroy();
         }
       }
-      assert.equal(compilations, before + 1, 'Each entry must compile exactly once across sessions');
+      if (allowScalar) {
+        assert.equal(scalarCompilations, beforeScalar + 1, 'Node must compile the scalar module once');
+        assert.equal(fullCompilations, beforeFull + 1, 'Node must compile the full module once on promotion');
+      } else {
+        assert.equal(scalarCompilations, beforeScalar, 'Portable entries must not load the scalar module');
+        assert.equal(fullCompilations, beforeFull + 1, 'Each entry must compile exactly once across sessions');
+      }
     }
   } finally {
     WebAssembly.Module = Module;
@@ -121,10 +144,16 @@ for (const [mode, ext] of [
   assert.equal(conditions.default, './dist/browser.' + ext);
   assert.equal(conditions.browser, conditions.default);
   assert.equal(conditions.module, './dist/browser.mjs');
-  const nodeSource = await readFile(target('index.' + ext), 'utf8');
+  const nodeBytes = await readFile(target('index.' + ext));
+  assert.ok(isAscii(nodeBytes), 'Escape Unicode literals in the Node entry to keep source strings compact');
+  const nodeSource = nodeBytes.toString('utf8');
   assert.doesNotMatch(nodeSource, /AGFzbQEAAAA/);
+  assert.match(nodeSource, /welltaut-scalar\.wasm/);
   assert.match(nodeSource, /welltaut\.wasm/);
 }
+assert.equal(manifest.exports['./welltaut-scalar.wasm'], './dist/welltaut-scalar.wasm');
+const scalarWasm = await WebAssembly.compile(scalarBinary);
+assert.deepEqual(WebAssembly.Module.imports(scalarWasm), []);
 await checkEntry('index');
 await checkEntry('index', 'browser');
 await checkEntry('adapter');

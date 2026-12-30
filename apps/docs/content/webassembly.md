@@ -4,7 +4,7 @@ For an application that uses the public TypeScript API, install Core. Choose the
 
 ## Browser and Node
 
-The Node ESM and CommonJS entries read the adjacent `welltaut.wasm` file synchronously on the first engine or expression session. Browser bundles embed the module and decode it on first use. If you copy the Node entry manually, keep the file beside it. For server bundles, leave the package external or select the `module` condition for the embedded build.
+Node loads `welltaut-scalar.wasm` for simple formulas and loads `welltaut.wasm` on demand for features such as collections and decimal arithmetic. Keep both files beside the Node entry if copying it manually. Browser bundles embed the full module. For server bundles, leave the package external or select the `module` condition for the embedded build.
 
 Reuse the loaded entry and open a separate engine per document. Call `destroy()` when the document closes. Check the page's content security policy if WebAssembly compilation is blocked.
 

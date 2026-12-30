@@ -11,8 +11,12 @@ const dist = join(destination, 'dist');
 const core = join(root, 'packages/core');
 const modulePath = join(out, 'welltaut.wasm');
 const bytes = await readFile(modulePath);
+const scalarPath = join(out, 'welltaut-scalar.wasm');
+const scalarBytes = await readFile(scalarPath);
 const wasm = await WebAssembly.compile(bytes);
+const scalarWasm = await WebAssembly.compile(scalarBytes);
 if (WebAssembly.Module.imports(wasm).length) throw new Error('The core must load without host imports');
+if (WebAssembly.Module.imports(scalarWasm).length) throw new Error('The scalar core must load without host imports');
 const source = await readFile(join(root, 'core/package.blood'), 'utf8');
 const version = source.match(/^\s*version: "([^"]+)"/m)?.[1];
 if (!version) throw new Error('Missing version in core/package.blood');
@@ -41,11 +45,13 @@ for (const [mode, ext] of [
 }
 pkg.exports['.'] = { workerd: { types: './dist/index.d.mts', default: './dist/worker.mjs' }, ...pkg.exports['.'] };
 pkg.exports['./welltaut.wasm'] = { types: './dist/wasm-exports.d.ts', default: './dist/welltaut.wasm' };
+pkg.exports['./welltaut-scalar.wasm'] = './dist/welltaut-scalar.wasm';
 pkg.typesVersions['*']['welltaut.wasm'] = ['dist/wasm-exports.d.ts'];
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 await Promise.all([
   copyFile(modulePath, join(dist, 'welltaut.wasm')),
+  copyFile(join(out, 'welltaut-scalar.wasm'), join(dist, 'welltaut-scalar.wasm')),
   copyFile(join(root, 'bindings/typescript/wasm-exports.d.mts'), join(dist, 'wasm-exports.d.ts')),
   copyFile(join(root, 'LICENSE'), join(destination, 'LICENSE')),
   copyFile(join(root, 'bindings/typescript/README.md'), join(destination, 'README.md')),
@@ -78,11 +84,13 @@ function nodeModule(format) {
     name: 'node-wasm',
     resolveId(id) {
       if (id === './wasm') return '\0node-wasm';
+      if (id === './wasm-scalar') return '\0node-scalar-wasm';
     },
     load(id) {
       if (id === '\0node-wasm')
-        return `import {readFileSync} from 'node:fs';
-          export function loadModule() { return new WebAssembly.Module(readFileSync(${directory} + '/welltaut.wasm')); }`;
+        return `export function loadModule() { return new WebAssembly.Module(process.getBuiltinModule('node:fs').readFileSync(${directory} + '/welltaut.wasm')); }`;
+      if (id === '\0node-scalar-wasm')
+        return `export function loadScalarModule() { return new WebAssembly.Module(process.getBuiltinModule('node:fs').readFileSync(${directory} + '/welltaut-scalar.wasm')); }`;
     },
   };
 }
@@ -118,18 +126,20 @@ async function emit(name, format) {
   });
   try {
     const ext = format === 'esm' ? '.mjs' : '.js';
-    const split = name === 'browser' && format === 'esm';
+    const split = (name === 'browser' || name === 'index') && format === 'esm';
     const { output } = await bundle.write({
       dir: dist,
-      // Node reads the entire public entry, including helpers. Preserve
-      // function and class names while reducing parser work and file reads.
-      minify: node ? { compress: { keepNames: { function: true, class: true } }, mangle: { keepNames: true } } : false,
+      // Escape non-ASCII literals so V8 can keep the Node entry in a
+      // one-byte string, including when a helper uses Unicode symbols.
+      charset: node ? 'ascii' : 'utf8',
+      minify: node,
       format,
       entryFileNames: '[name]' + ext,
-      chunkFileNames: '[name]' + ext,
-      codeSplitting: split
-        ? { groups: groups.map(([name, test], i) => ({ name, test, priority: groups.length - i })) }
-        : false,
+      chunkFileNames: (node ? 'node-' : '') + '[name]' + ext,
+      codeSplitting:
+        name === 'browser' && split
+          ? { groups: groups.map(([name, test], i) => ({ name, test, priority: groups.length - i })) }
+          : split,
     });
     let engine = false;
     for (const item of output) {

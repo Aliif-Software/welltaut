@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Loads the packaged WebAssembly file on demand in Node. Keep `welltaut.wasm` next to the Node entry if copying files manually. Browser bundles still embed it.
+- Reduces Node startup memory by escaping Unicode literals in the JavaScript bundle. Keep both `welltaut-scalar.wasm` and `welltaut.wasm` beside the entry if copying files manually. Browser bundles embed the full engine.
 - Speeds up `lintSchema` for schemas without rules by skipping dependency analysis after declaration checks.
 - Builds large schema dictionaries directly and avoids inspecting commands for host calls when there are no extensions or calendar dependencies.
 - Reduces the work of publishing scalar changes. History, adapter updates and queued dispatches retain their delivery order.

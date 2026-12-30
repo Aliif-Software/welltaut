@@ -17,6 +17,8 @@ function readOnly(): never {
   throw new WtProtocolError('WT_READONLY_BLACKBOARD', '', 'Blackboard is read-only');
 }
 
+export const readScalarBoard = Symbol.for('welltaut.blood.readScalar.v1');
+
 export class Board {
   readonly #engine: Engine;
   constructor(engine: Engine) {
@@ -24,6 +26,8 @@ export class Board {
   }
   get(path: string): ValueNode | undefined {
     if (!this.#engine.isCompiled()) return undefined;
+    const scalar = this.#engine[readScalarBoard](path);
+    if (scalar !== undefined) return scalar === null ? undefined : immutable(scalar);
     const response = this.#engine.session.execute({ read: [path] });
     if (!response.ok) return undefined;
     return immutable(fieldNode(response, path));

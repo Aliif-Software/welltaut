@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
-- Blood loads the adjacent WebAssembly file on demand in Node. The
-  browser entry still embeds the module. Keep the package external when
-  bundling server code or select the embedded build with `module`.
+- Blood reduces Node startup memory by escaping Unicode literals in
+  the JavaScript bundle. Simple formulas can use `welltaut-scalar.wasm`
+  before the engine needs `welltaut.wasm`. Keep both files beside the
+  Node entry. Browser bundles embed the full module.
 - Blood binds plain field names directly in eligible formulas and reuses
   graph dependencies for decimal inference. The first invoice can skip
   unrelated session handlers.

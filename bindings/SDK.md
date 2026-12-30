@@ -89,4 +89,4 @@ The `npm` directory contains the five versioned archives. Install the core archi
 npm install /path/to/sdk/npm/welltaut-core-0.0.1.tgz
 ```
 
-The Node ESM and CommonJS entries read the adjacent `welltaut.wasm` file synchronously on the first engine or expression session. Browser bundles embed the module and decode it on first use. The `workerd` export uses a static WASM import. The snapshot format is V2. The v1 suffix on the native entry points identifies the ABI.
+Node loads `welltaut-scalar.wasm` for simple formulas and loads `welltaut.wasm` on demand for features such as collections and decimal arithmetic. Keep both files beside the Node entry if copying it manually. Browser bundles embed the full module. The `workerd` export uses a static WASM import. The snapshot format is V2. The v1 suffix on the native entry points identifies the ABI.

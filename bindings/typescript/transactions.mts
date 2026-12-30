@@ -230,7 +230,7 @@ export class Transactions {
     if (command.type === 'PATCH_METADATA' && usesCalendar({ [command.path]: command.payload })) this.#watchCalendar();
   }
 
-  dispatch(command: Action): ChangeSet {
+  dispatch(command: Action, prestarted?: TransactionIdentity): ChangeSet {
     this.assertWritable();
     this.#owner.assertCompiled();
     if (this.#events.emitting) {
@@ -268,7 +268,7 @@ export class Transactions {
 
     // A single captured action is also its wire command unless a metadata
     // patch removes properties. Keep the original for update listeners.
-    const identity = this.#events.start();
+    const identity = prestarted ?? this.#events.start();
     const action = captureAction(command);
     const actions = [action];
     const mutation = encodeAction(action);

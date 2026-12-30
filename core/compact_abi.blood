@@ -146,7 +146,8 @@ pub fn session_compile_v1(handle: u64, input: [u8], mut output: [u8]) -> i32 {
                 size += 6 * value.len()
             } else if !(cell is Cell.Ready { value: Value.Number { .. } }) &&
                 !(cell is Cell.Ready { value: Value.Boolean { .. } }) &&
-                !(cell is Cell.Ready { value: Value.Null }) {
+                !(cell is Cell.Ready { value: Value.Null }) &&
+                !(cell is Cell.Missing) {
                 return 0
             }
         }

@@ -1,4 +1,5 @@
 import { maxSessionBytes } from './calculate.mts';
+import { captureAction } from './commands.mts';
 import { getCompact, type CompactOps } from './compact.mts';
 import { EngineEvents } from './engine-events.mts';
 import { createInternalHost, type InternalHost } from './engine-host.mts';
@@ -15,7 +16,7 @@ import {
   type Observer,
   type TransactionIdentity,
 } from './engine-options.mts';
-import { Board, syncBlackboard } from './engine-view.mts';
+import { Board, readScalarBoard, syncBlackboard } from './engine-view.mts';
 import { WtProtocolError } from './errors.mts';
 import { createExpressionTools, invokeLazy, utcDay } from './expressions.mts';
 import { FunctionHost, type FunctionCallback, type FunctionArity, type Registry } from './functions.mts';
@@ -37,6 +38,8 @@ import type {
 } from './protocol.mjs';
 import { request, structuredContext, importDocument } from './request.mts';
 import { RowIndex, RowListings } from './rows.mts';
+import type { ScalarSession } from './scalar-tier.mts';
+import { executeWrite } from './scalar.mts';
 import { prepareSchema } from './schema-input.mts';
 import { snapshotData } from './snapshot.mts';
 import { emptyChange, type SyncResult } from './stage.mts';
@@ -72,14 +75,18 @@ function builtinRegistry(runtime: Pick<Runtime, 'createSession'>) {
 
 /** One application session. Host state holds listeners and pending callback commands only. */
 export class Engine {
-  readonly #runtime: Pick<Runtime, 'createSession'> & { reserveSchema?(fields: number, rules: number): void };
+  readonly #runtime: Pick<Runtime, 'createSession'> & {
+    reserveSchema?(fields: number, rules: number): void;
+    createScalarSession?(): ScalarSession | undefined;
+  };
   readonly #events: EngineEvents;
   readonly [internalHost]: InternalHost;
+  #scalar?: ScalarSession;
   #compact?: CompactOps;
-  #functions: FunctionHost;
+  #functions?: FunctionHost;
   #compiled = false;
   get session(): Session {
-    return this.#functions;
+    return this.#ensureFull();
   }
   readonly #limits: Limits;
   readonly #registry?: Registry;
@@ -95,12 +102,15 @@ export class Engine {
   #schemaRevision = 0;
   #recordRevision = 0;
   #version?: string;
-  readonly #transactions: Transactions;
+  #transactions?: Transactions;
   #disposed = false;
   #precision?: EngineOptions['defaultPrecision'];
 
   constructor(
-    runtime: Pick<Runtime, 'createSession'>,
+    runtime: Pick<Runtime, 'createSession'> & {
+      reserveSchema?(fields: number, rules: number): void;
+      createScalarSession?(): ScalarSession | undefined;
+    },
     options: EngineOptions = {},
     makePublisher?: PublisherFactory,
     formatDate: (epoch: number) => string = utcDay,
@@ -114,17 +124,9 @@ export class Engine {
     this.#sink = options.blackboard;
     this.#decimal = options.decimal && { ...options.decimal };
     this.#defaultPrecision = options.defaultPrecision;
-    this.#functions = this.#open();
     this.#events = new EngineEvents(this, options, this.#limits.maxReentrantQueueDepth, makePublisher);
-    this.#transactions = new Transactions(this, {
-      events: this.#events,
-      limits: this.#limits,
-      rows: this.#rows,
-      watchCalendar: () => {
-        this.#functions.dateForEvaluation = () => this.today();
-      },
-      publish: (identity, result, options) => this.#publish(identity, result, options),
-    });
+    if (this.#canStartScalar()) this.#scalar = this.#runtime.createScalarSession?.();
+    if (!this.#scalar) this.#ensureFull();
     this[internalHost] = createInternalHost(
       this,
       runtime,
@@ -134,10 +136,22 @@ export class Engine {
       (commit, imported) => this.#publish(this.#events.start(), commit(), { imported }),
     );
   }
-  #open() {
+  #canStartScalar(): boolean {
+    return (
+      typeof this.#runtime.createScalarSession === 'function' &&
+      !this.#registry &&
+      !this.#sink &&
+      !this.#decimal &&
+      !this.#defaultPrecision &&
+      !this.#events.trace
+    );
+  }
+  #ensureFull(): FunctionHost {
+    if (this.#functions) return this.#functions;
+    const scalar = this.#scalar;
     const base = this.#runtime.createSession();
-    this.#compact = getCompact(base);
-    return new FunctionHost(
+    const compact = getCompact(base);
+    const functions = new FunctionHost(
       base,
       (error) => this.logError('Validation function failed', error),
       this.#registry,
@@ -149,27 +163,70 @@ export class Engine {
         }),
       this.#registry ? undefined : () => builtinRegistry(this.#runtime),
     );
+    if (scalar && this.#compiled) {
+      try {
+        const promo = scalar.buildPromotion();
+        if (!promo) throw new Error('Failed to build scalar promotion');
+        this.#runtime.reserveSchema?.(promo.fieldCount, promo.ruleCount);
+        if (!compact?.compileBytes(promo.compileBytes)) throw new Error('Failed to promote scalar session');
+        if (promo.edits) {
+          // Replay only edited inputs so original schema defaults stay intact
+          // without exporting or importing the entire document.
+          const reply = executeWrite(functions, { batch: promo.edits });
+          if (!reply.ok) throw new Error('Failed to replay scalar edits');
+        }
+        functions.freeze();
+      } catch (error) {
+        functions.dispose();
+        throw error;
+      }
+    }
+    this.#scalar = undefined;
+    this.#compact = compact;
+    this.#functions = functions;
+    this.#transactions = new Transactions(this, {
+      events: this.#events,
+      limits: this.#limits,
+      rows: this.#rows,
+      watchCalendar: () => {
+        functions.dateForEvaluation = () => this.today();
+      },
+      publish: (identity, result, options) => this.#publish(identity, result, options),
+    });
+    scalar?.dispose();
+    return functions;
+  }
+  #ensureTransactions(): Transactions {
+    this.#ensureFull();
+    const tx = this.#transactions;
+    if (!tx) throw new WtProtocolError('WT_INVALID_COMMAND');
+    return tx;
+  }
+  [readScalarBoard](path: string) {
+    return this.#scalar?.readValue(path);
   }
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback, options?: { pure?: boolean }) {
     this.assertWritable();
-    this.#functions.register(name, arity, evaluate, options);
+    this.#ensureFull().register(name, arity, evaluate, options);
   }
   updateRuntimeCallbacks(
     options: Pick<EngineOptions, 'clock' | 'idGenerator' | 'logger' | 'onTrace' | 'onQueuedDispatchError'> = {},
   ) {
     this.assertWritable();
+    if (options.onTrace) this.#ensureFull();
     this.#events.updateRuntimeCallbacks(options);
   }
   getFunctionRegistry() {
-    return this.#functions.view;
+    return this.#ensureFull().view;
   }
   [registryRollback]() {
     this.assertWritable();
     if (this.#registry && !this.#registry.captureRegistrationRollback) return undefined;
-    return this.#functions.checkpoint();
+    return this.#ensureFull().checkpoint();
   }
   [attachPlugins](plugins: readonly PluginInput[]) {
     this.assertWritable();
+    this.#ensureFull();
     this.#events.plugins.install(plugins, (added) => {
       if (this.#compiled) this.#events.plugins.compiled(this.getSchema(), added);
     });
@@ -177,7 +234,7 @@ export class Engine {
   [restoreOwned](state: Snapshot) {
     this.assertWritable();
     const identity = this.#events.start();
-    const result = request(this.session, {
+    const result = request(this.#ensureFull(), {
       restore: { state: snapshotData(state), options: { applyDefaults: false }, schema: this.getSchema() },
     });
     this.#publish(identity, result, { silent: true, imported: true });
@@ -194,17 +251,48 @@ export class Engine {
     if (this.#events.emitting) throw new WtProtocolError('REENTRANT_TRANSACTION');
     if (this.isInTransaction()) throw new WtProtocolError('WT_RECOMPILE_INSIDE_BATCH');
     if (this.#disposed) {
-      this.#functions = this.#open();
-      this.#transactions.reopen();
+      if (this.#canStartScalar()) this.#scalar = this.#runtime.createScalarSession?.();
+      if (!this.#scalar) this.#ensureFull();
       this.#disposed = false;
     }
+    if (
+      this.#scalar &&
+      !this.#sink &&
+      !this.#decimal &&
+      !this.#defaultPrecision &&
+      !this.#registry &&
+      !functions.length &&
+      !plugins.length
+    ) {
+      const compactOptions = {
+        maxReplyBytes: maxSessionBytes,
+        ...options,
+        ...this.getCollectionLimits(),
+        maxHiddenResetPasses: this.#limits.maxHiddenResetPasses,
+      };
+      if (this.#scalar.compile(schema, compactOptions)) {
+        this.#rows.clear();
+        this.#rowIndex.clear();
+        this.#compiled = true;
+        this.#revision++;
+        this.#schemaRevision++;
+        this.#recordRevision++;
+        this.#version = options.schemaVersion;
+        this.#precision = options.defaultPrecision;
+        install?.();
+        this.#events.compiled(schema);
+        return;
+      }
+    }
+    const fnHost = this.#ensureFull();
+    const tx = this.#ensureTransactions();
     if (
       this.#compact &&
       !this.#sink &&
       !this.#decimal &&
       !this.#defaultPrecision &&
       !this.#registry &&
-      !this.#functions.hasExtensions &&
+      !fnHost.hasExtensions &&
       !functions.length &&
       !plugins.length
     ) {
@@ -215,16 +303,16 @@ export class Engine {
         maxHiddenResetPasses: this.#limits.maxHiddenResetPasses,
       };
       if (this.#compact.compile(schema, compactOptions, this.#runtime.reserveSchema)) {
-        this.#functions.freeze();
+        fnHost.freeze();
         this.#rows.clear();
         this.#rowIndex.clear();
         this.#compiled = true;
         this.#revision++;
         this.#schemaRevision++;
         this.#recordRevision++;
-        this.#functions.dateForEvaluation = undefined;
+        fnHost.dateForEvaluation = undefined;
         this.#version = options.schemaVersion;
-        this.#transactions.positionBindings = false;
+        tx.positionBindings = false;
         this.#precision = options.defaultPrecision;
         install?.();
         this.#events.compiled(schema);
@@ -245,19 +333,19 @@ export class Engine {
       ...(calendar && { today: this.today() }),
     };
     const publish = () => {
-      const result = request(this.session, { compile });
-      this.#functions.freeze();
+      const result = request(fnHost, { compile });
+      fnHost.freeze();
       this.#syncBlackboard(result, true);
     };
     if (functions.length || plugins.length || this.#registry) {
       // Discovery must not assign builtin semantics before the registry resolves aliases.
-      const { functionNames } = request(this.session, { discover: compile });
-      const rollback = this.#functions.checkpoint();
+      const { functionNames } = request(fnHost, { discover: compile });
+      const rollback = fnHost.checkpoint();
       try {
         for (const fn of functions)
           this.registerFunction(fn.name, fn.arity, fn.evaluate, fn.pure === undefined ? undefined : { pure: fn.pure });
-        this.#functions.resolve(functionNames);
-        request(this.session, { preflight: compile });
+        fnHost.resolve(functionNames);
+        request(fnHost, { preflight: compile });
         this.#events.plugins.install(plugins, publish);
       } catch (error) {
         rollback();
@@ -270,9 +358,9 @@ export class Engine {
     this.#revision++;
     this.#schemaRevision++;
     this.#recordRevision++;
-    this.#functions.dateForEvaluation = calendar ? () => this.today() : undefined;
+    fnHost.dateForEvaluation = calendar ? () => this.today() : undefined;
     this.#version = options.schemaVersion;
-    this.#transactions.positionBindings = options.positionBindings === true;
+    tx.positionBindings = options.positionBindings === true;
     this.#precision = compile.options.defaultPrecision;
     install?.();
     this.#events.compiled(schema);
@@ -291,31 +379,33 @@ export class Engine {
     return this.#events.emitting;
   }
   isInTransaction() {
-    return this.#transactions.frame !== undefined;
+    return this.#transactions?.frame !== undefined;
   }
   get readSession(): Session {
-    return this.#transactions.readSession;
+    return this.#ensureTransactions().readSession;
   }
   inPreview() {
-    return this.#transactions.inPreview();
+    return this.#transactions?.inPreview() ?? false;
   }
   isProjectingValidation() {
-    return this.#transactions.isProjectingValidation();
+    return this.#transactions?.isProjectingValidation() ?? false;
   }
   beginValidationProjection(): Set<string> {
-    return this.#transactions.beginValidationProjection();
+    return this.#ensureTransactions().beginValidationProjection();
   }
   assertWritable() {
-    this.#transactions.assertWritable();
+    this.#transactions?.assertWritable();
   }
   stageEffect(commit: () => void, discard?: () => void) {
-    this.#transactions.stageEffect(commit, discard);
+    this.assertWritable();
+    if (this.#transactions) this.#transactions.stageEffect(commit, discard);
+    else commit();
   }
   getCompileRevision() {
     return this.#revision;
   }
   getSchemaRevision() {
-    return this.#schemaRevision + (this.#transactions.frame?.schemaEdits ?? 0);
+    return this.#schemaRevision + (this.#transactions?.frame?.schemaEdits ?? 0);
   }
   getSchemaVersion() {
     return this.#version;
@@ -335,7 +425,10 @@ export class Engine {
     return request(this.readSession, { explain: path }).explanation;
   }
   isComputedField(path: string) {
-    return this.isCompiled() && !!request(this.readSession, { lookup: path }).field?.isComputed;
+    if (!this.isCompiled()) return false;
+    const scalar = this.#scalar?.isRule(path);
+    if (scalar !== undefined) return scalar;
+    return !!request(this.readSession, { lookup: path }).field?.isComputed;
   }
   isDecimalInput(path: string) {
     if (!this.isCompiled()) return false;
@@ -383,27 +476,32 @@ export class Engine {
     };
   }
   [importDocument](input: StructuredImport, writtenPaths: string[]): ChangeSet {
-    return this.#transactions.importDocument(input, writtenPaths);
+    return this.#ensureTransactions().importDocument(input, writtenPaths);
   }
 
   exportState(): OrderedSnapshot {
     this.assertCompiled();
-    if (this.#compact && !this.#functions.hasExtensions && !this.#functions.dateForEvaluation) {
+    if (this.#scalar) {
+      const fast = this.#scalar.exportState();
+      if (fast) return fast;
+    }
+    const fnHost = this.#ensureFull();
+    if (this.#compact && !fnHost.hasExtensions && !fnHost.dateForEvaluation) {
       const fast = this.#compact.exportState();
       if (fast) return fast;
     }
-    return request(this.session, { export: null }).state;
+    return request(fnHost, { export: null }).state;
   }
   importState(state: Snapshot, options?: { applyDefaults?: boolean; allowSchemaVersionMismatch?: boolean }): ChangeSet {
-    return this.#transactions.importState(state, options);
+    return this.#ensureTransactions().importState(state, options);
   }
   getCollectionRows(path: string): Row[] {
     if (!this.#compiled) return [];
-    return (this.#transactions.frame?.rows ?? this.#rows).read(this.readSession, path, 'numeric');
+    return (this.#transactions?.frame?.rows ?? this.#rows).read(this.readSession, path, 'numeric');
   }
   getPresentationRows(path: string): Row[] {
     this.assertCompiled();
-    return (this.#transactions.frame?.rows ?? this.#rows).read(this.readSession, path, 'presentation');
+    return (this.#transactions?.frame?.rows ?? this.#rows).read(this.readSession, path, 'presentation');
   }
   exportCollectionRows() {
     if (!this.#compiled) return {};
@@ -412,14 +510,14 @@ export class Engine {
   }
   getCollectionRowKey(path: string, index: number) {
     if (!this.isCompiled()) return undefined;
-    return (this.#transactions.frame?.rowIndex ?? this.#rowIndex).getRowKey(path, index);
+    return (this.#transactions?.frame?.rowIndex ?? this.#rowIndex).getRowKey(path, index);
   }
   readonly dependencyGraph = Object.freeze({
     getDependencies: (path: string) => request(this.readSession, { dependencies: path }).dependencies,
   });
   resolveCollectionPath(path: string, key: string, field: string) {
     if (!this.isCompiled()) return '';
-    const index = (this.#transactions.frame?.rowIndex ?? this.#rowIndex).getIndex(path, key);
+    const index = (this.#transactions?.frame?.rowIndex ?? this.#rowIndex).getIndex(path, key);
     return index === undefined ? '' : path + '[' + index + '].' + field;
   }
   appendItem(path: string, payload: Record<string, Input> = {}) {
@@ -435,7 +533,8 @@ export class Engine {
     this.assertCompiled();
     if (typeof path !== 'string' || typeof rowKey !== 'string' || !rowKey) return emptyChange(this.#events.start());
     // Staged operations, plugins and tracing need the public, indexed command.
-    const frame = this.#transactions.frame;
+    const tx = this.#ensureTransactions();
+    const frame = tx.frame;
     if (frame || this.#events.plugins.derives || this.#events.trace) {
       const index = (frame?.rowIndex ?? this.#rowIndex).getIndex(path, rowKey);
       return index === undefined ? emptyChange(this.#events.start()) : this.removeItem(path, index);
@@ -503,6 +602,7 @@ export class Engine {
 
   registerPlugin(plugin: Plugin) {
     this.assertWritable();
+    this.#ensureFull();
     if (this.#compiled) {
       try {
         this.#events.logger?.warn?.('Registering plugin after compile() may miss initial state');
@@ -514,19 +614,72 @@ export class Engine {
   }
 
   dispatch(command: Action): ChangeSet {
-    return this.#transactions.dispatch(command);
+    if (this.#scalar) {
+      this.assertWritable();
+      this.assertCompiled();
+      if (this.#events.emitting) {
+        this.#events.enqueue(command);
+        return emptyChange(this.#events.start());
+      }
+      if (!this.#events.plugins.derives && !this.#events.trace) {
+        // Run clock and idGenerator before scalar mutation so a throw preserves state.
+        // Callbacks may inspect the engine (e.g. getSchema()) and promote it, so
+        // re-check this.#scalar after start().
+        const identity = this.#events.start();
+        const action = captureAction(command);
+        if (
+          this.#scalar &&
+          action.type === 'SET_VALUE' &&
+          (typeof action.payload === 'number' || typeof action.payload === 'boolean')
+        ) {
+          const fast = this.#scalar.edit(action.path, action.payload, false);
+          if (fast)
+            return this.#publish(identity, fast.result, {
+              scalar: fast.result,
+              effective: fast.effective,
+              actions: [action],
+            });
+        }
+        return this.#ensureTransactions().dispatch(action, identity);
+      }
+    }
+    return this.#ensureTransactions().dispatch(command);
   }
   execute(commands: readonly Action[]): ChangeSet {
-    return this.#transactions.execute(commands);
+    if (
+      this.#scalar &&
+      Array.isArray(commands) &&
+      commands.length === 1 &&
+      !this.#events.emitting &&
+      !this.#events.plugins.derives &&
+      !this.#events.trace
+    ) {
+      return this.dispatch(commands[0]!);
+    }
+    return this.#ensureTransactions().execute(commands);
   }
   preview(commands: readonly Action[]): ChangeSet {
-    return this.#transactions.preview(commands);
+    if (
+      this.#scalar &&
+      Array.isArray(commands) &&
+      commands.length === 1 &&
+      !this.#events.emitting &&
+      !this.#events.plugins.derives
+    ) {
+      this.assertCompiled();
+      const action = captureAction(commands[0]!);
+      if (action.type === 'SET_VALUE' && (typeof action.payload === 'number' || typeof action.payload === 'boolean')) {
+        const fast = this.#scalar.edit(action.path, action.payload, true);
+        if (fast) return this.#events.scalarChange(this.#events.start(true), fast.result);
+      }
+    }
+    return this.#ensureTransactions().preview(commands);
   }
   withPreview<T>(commands: readonly Action[], project: (view: PreviewView, change: ChangeSet) => SyncResult<T>): T {
-    return this.#transactions.withPreview(commands, project);
+    return this.#ensureTransactions().withPreview(commands, project);
   }
   batch<T>(callback: (send: (action: Action) => void) => SyncResult<T>): ChangeSet {
-    return this.#transactions.batch(callback);
+    return this.#ensureTransactions().batch(callback);
   }
 
   destroy() {
@@ -537,9 +690,15 @@ export class Engine {
     this.#rows.clear();
     this.#rowIndex.clear();
     this.#compiled = false;
-    this.#transactions.close();
+    this.#transactions?.close();
     this.#syncBlackboard({ ok: true, values: {}, errors: {}, decimals: [] }, true);
     this.#events.clear();
-    this.session.dispose();
+    if (this.#scalar) {
+      this.#scalar.dispose();
+      this.#scalar = undefined;
+    }
+    this.#functions?.dispose();
+    this.#functions = undefined;
+    this.#transactions = undefined;
   }
 }
