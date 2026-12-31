@@ -1,6 +1,8 @@
 # @welltaut/core
 
-Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
+WellTaut is a deterministic calculation and rules engine for forms, quotes, pricing tools, and APIs. Define formulas, validation, and visibility once, and the engine tracks dependencies, recalculates only affected fields, preserves exact decimal arithmetic, and supports previews, undo/redo, and atomic rollback without `eval`.
+
+`@welltaut/core` is the zero-dependency runtime used by the React, Angular, and JSON Schema packages. It runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
 
 [API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/docs/LIMITATIONS.md)
 

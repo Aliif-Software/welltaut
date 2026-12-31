@@ -1,6 +1,8 @@
 # @welltaut/react
 
-React hooks, form context, pluggable field renderer registry, and headless collection primitives for `@welltaut/core`.
+WellTaut is a deterministic calculation and rules engine for forms, quotes, pricing tools, and APIs. Define formulas, validation, and visibility once, and the engine tracks dependencies, recalculates only affected fields, preserves exact decimal arithmetic, and supports previews, undo/redo, and atomic rollback without `eval`.
+
+`@welltaut/react` connects `@welltaut/core` to React 18 and 19 with hooks, form context, a pluggable field renderer registry, and headless collection primitives. Core owns all calculations, visibility, and validation rules; components render Core state directly.
 
 [API Reference](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/v0.3.1/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/v0.3.1/apps/react/invoice-demo)
 
