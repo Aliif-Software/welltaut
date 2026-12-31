@@ -3645,8 +3645,10 @@ Public core throws use `WtProtocolError` carrying a canonical `ErrorCode` from `
 
 # @welltaut/json-schema
 
-Compile a closed record schema into WellTaut declarations and a separate
-instance checker. This package implements a restricted profile of
+WellTaut is a deterministic calculation and rules engine for forms, quotes, and APIs. Define rules, validation, and visibility once to evaluate edits incrementally, preserve exact decimal strings, and verify identical outcomes across client and server without `eval`.
+
+This package compiles a closed record schema into WellTaut declarations and a separate
+instance checker. It implements a restricted profile of
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
 Use it when a form and a service share the same input contract. Its only
 runtime dependency is `@welltaut/core`. This release uses `^0.3.1`,
