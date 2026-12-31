@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  ARD_MANIFEST,
   buildStructuredData,
   renderDocsRouteHtml,
   renderFallbackShell,
@@ -142,4 +143,10 @@ test('renderSitemapXml and renderRobotsTxt emit welltaut.aliif.dev URLs', () => 
     renderRobotsTxt('https://welltaut.aliif.dev'),
     'User-agent: *\nAllow: /\n\nSitemap: https://welltaut.aliif.dev/sitemap.xml\n',
   );
+});
+
+test('ARD_MANIFEST has required top-level fields and empty entries array', () => {
+  assert.equal(ARD_MANIFEST.specVersion, '0.9');
+  assert.equal(ARD_MANIFEST.host.displayName, 'WellTaut');
+  assert.deepEqual(ARD_MANIFEST.entries, []);
 });

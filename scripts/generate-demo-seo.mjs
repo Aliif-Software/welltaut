@@ -14,6 +14,17 @@ const REPO_URL = 'https://github.com/Aliif-Software/welltaut';
 const OG_IMAGE = `${SITE_ORIGIN}/og-image.png`;
 const LOGO_URL = `${SITE_ORIGIN}/apple-touch-icon.png`;
 
+export const ARD_MANIFEST = {
+  specVersion: '0.9',
+  host: {
+    displayName: 'WellTaut',
+    identifier: `${SITE_ORIGIN}/`,
+    documentationUrl: `${SITE_ORIGIN}/docs`,
+    logoUrl: LOGO_URL,
+  },
+  entries: [],
+};
+
 const SITE_META = {
   title: 'WellTaut: Exact Rules for Complex Forms and Pricing',
   description:
@@ -498,6 +509,12 @@ async function main() {
     'utf8',
   );
   fs.writeFileSync(path.join(resolvedOut, 'robots.txt'), renderRobotsTxt(SITE_URL), 'utf8');
+
+  const wellKnownDir = path.join(resolvedOut, '.well-known');
+  fs.mkdirSync(wellKnownDir, { recursive: true });
+  const ardJson = `${JSON.stringify(ARD_MANIFEST, null, 2)}\n`;
+  fs.writeFileSync(path.join(wellKnownDir, 'ard.json'), ardJson, 'utf8');
+  fs.writeFileSync(path.join(wellKnownDir, 'ai-catalog.json'), ardJson, 'utf8');
 
   for (const fileName of ['llms.txt', 'llms-full.txt']) {
     const src = path.join(root, fileName);
