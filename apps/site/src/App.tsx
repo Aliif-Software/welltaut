@@ -1,28 +1,27 @@
 import { version as coreVersion } from '@welltaut/core/package.json';
-import { lazy, Suspense, useCallback, useState } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 
 import {
   FOOTER_SECTIONS,
   GITHUB_URL,
   TAUTQUOTE_URL,
+  applyDocumentMeta,
   resolveRouteMeta,
   syncThemeColorMeta,
 } from '../../shared/site-meta';
 import { DocsSearchDialog, getSearchShortcutLabel } from './docs/DocsSearchDialog';
+import { LandingPage } from './landing/LandingPage';
 
 const HOME_TITLE = 'WellTaut: Exact Rules for Complex Forms and Pricing';
 const HOME_DESCRIPTION =
   'Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and WebAssembly with interactive quote graph, invoice demo, playground, and docs.';
 const DEMO_META = {
-  title: 'WellTaut Invoice Demo',
+  title: 'WellTaut Invoice Demo: Exact-Decimal Form Engine',
   description:
     'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
 };
 
-const LandingPage = lazy(async () => ({
-  default: (await import('./landing/LandingPage')).LandingPage,
-}));
 const InvoiceWorkspace = lazy(async () => ({
   default: (await import('../../react/invoice-demo/src/InvoiceWorkspace')).InvoiceWorkspace,
 }));
@@ -59,7 +58,10 @@ function scrollToTop() {
 export function App() {
   const location = useLocation();
   const isDocsRoute = location.pathname === '/docs' || location.pathname.startsWith('/docs/');
-  const routeMeta = resolveRouteMeta(location.pathname, HOME_TITLE, HOME_DESCRIPTION, DEMO_META);
+  const routeMeta = useMemo(
+    () => resolveRouteMeta(location.pathname, HOME_TITLE, HOME_DESCRIPTION, DEMO_META),
+    [location.pathname],
+  );
   const [searchOpenSignal, setSearchOpenSignal] = useState(0);
   const [docsDrawerOpen, setDocsDrawerOpen] = useState(false);
   const [isDark, setIsDark] = useState(() =>
@@ -78,6 +80,9 @@ export function App() {
   const shortcutRef = useCallback(
     (root: HTMLDivElement | null) => {
       if (!root) return;
+      if (!isDocsRoute) {
+        applyDocumentMeta(routeMeta);
+      }
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.isComposing || docsDrawerOpen) return;
         const shortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
@@ -92,7 +97,7 @@ export function App() {
       document.addEventListener('keydown', onKeyDown);
       return () => document.removeEventListener('keydown', onKeyDown);
     },
-    [docsDrawerOpen, openSearch],
+    [docsDrawerOpen, isDocsRoute, openSearch, routeMeta],
   );
 
   const toggleDark = () => {
@@ -111,8 +116,6 @@ export function App() {
 
   return (
     <div ref={shortcutRef} className="min-h-screen flex flex-col bg-page">
-      {isDocsRoute ? null : <title>{routeMeta.title}</title>}
-
       <header className="masthead sticky top-0 z-50 bg-surface/95 backdrop-blur border-b border-line print:hidden">
         <div className="mx-auto px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 min-h-14 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
@@ -289,7 +292,7 @@ export function App() {
       </header>
 
       <main
-        className={`flex-1 mx-auto w-full px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 ${isDocsRoute ? 'py-0' : 'py-8'}`}
+        className={`flex-1 min-h-[100dvh] mx-auto w-full px-4 sm:px-6 lg:px-10 xl:px-16 2xl:px-24 ${isDocsRoute ? 'py-0' : 'py-8'}`}
       >
         <Suspense fallback={<p role="status">Loading page</p>}>
           <Routes>

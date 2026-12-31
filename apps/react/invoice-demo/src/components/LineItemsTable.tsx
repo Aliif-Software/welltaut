@@ -52,7 +52,9 @@ export function LineItemsTable({ engine, onClearAll }: { engine: WtEngine; onCle
                 <th className="px-3 py-2 text-left text-xs font-semibold text-muted">Quantity</th>
                 <th className="px-3 py-2 text-left text-xs font-semibold text-muted">Unit Price</th>
                 <th className="px-3 py-2 text-left text-xs font-semibold text-muted">Line Total</th>
-                <th className="w-10 px-3 py-2" />
+                <th className="w-10 px-3 py-2">
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -62,13 +64,19 @@ export function LineItemsTable({ engine, onClearAll }: { engine: WtEngine; onCle
                     <span className="flex h-9 items-center">{rowNum + 1}</span>
                   </td>
                   <td className="px-3 py-2 align-top">
-                    <WtField path={resolveFieldPath(row.key, 'description')} label="" showErrorsOnTouchOnly />
+                    <WtField
+                      path={resolveFieldPath(row.key, 'description')}
+                      label=""
+                      aria-label={`Item ${rowNum + 1} description`}
+                      showErrorsOnTouchOnly
+                    />
                   </td>
                   <td className="px-3 py-2 align-top">
                     <WtField
                       path={resolveFieldPath(row.key, 'quantity')}
                       type="number"
                       label=""
+                      aria-label={`Item ${rowNum + 1} quantity`}
                       showErrorsOnTouchOnly
                     />
                   </td>
@@ -77,6 +85,7 @@ export function LineItemsTable({ engine, onClearAll }: { engine: WtEngine; onCle
                       path={resolveFieldPath(row.key, 'unitPrice')}
                       type="number"
                       label=""
+                      aria-label={`Item ${rowNum + 1} unit price`}
                       showErrorsOnTouchOnly
                     />
                   </td>

@@ -202,7 +202,7 @@ export function QuoteGraph() {
         >
           <div className="flex items-center justify-between gap-2">
             <span className="truncate font-mono text-[12px] font-medium text-code-key">{spec.label}</span>
-            {spec.precision === PrecisionMode.Decimal ? <span className="text-[10px] text-muted">dec</span> : null}
+            {spec.precision === PrecisionMode.Decimal ? <span className="text-[12px] text-muted">dec</span> : null}
           </div>
           {renderInputControl(spec)}
         </div>
@@ -223,9 +223,9 @@ export function QuoteGraph() {
         <div className="flex w-full items-center justify-between gap-2">
           <span className="truncate font-mono text-[12px] font-medium text-foreground">{spec.label}</span>
           {isChanged ? (
-            <span className="text-[10px] font-medium text-ok">updated</span>
+            <span className="text-[12px] font-medium text-ok">updated</span>
           ) : spec.role === 'visibility' ? (
-            <span className="text-[10px] text-muted">{cell.visible ? 'shown' : 'hidden'}</span>
+            <span className="text-[12px] text-muted">{cell.visible ? 'shown' : 'hidden'}</span>
           ) : null}
         </div>
         <span

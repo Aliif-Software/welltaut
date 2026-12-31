@@ -1,6 +1,9 @@
 import { Suspense, use, useCallback, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
+import { applyDocumentMeta } from '../../../shared/site-meta';
+
+import '../../../docs/styles/docs-embed.css';
 import { getDocsPagePromise, rememberDocsSearchSource } from './docs-store';
 import { attachOutlineSpy, enhanceDocsArticle } from './enhance-article';
 import type { DocsPageData } from './types';
@@ -93,9 +96,23 @@ function DocsContent({
     [location.hash, payload.slug],
   );
 
+  const routeMeta = payload.canonical;
+  const pageTitle = payload.pageTitle;
+  const pageDescription = payload.description;
+  const pagePermalink = payload.permalink;
+  const pagePriority = payload.slug === 'overview' && !payload.archive ? '0.9' : '0.7';
   const rootHandlersRef = useCallback(
     (root: HTMLDivElement | null) => {
       if (!root) return;
+      applyDocumentMeta({
+        path: pagePermalink,
+        title: pageTitle,
+        description: pageDescription,
+        canonicalUrl: routeMeta,
+        ogType: 'article',
+        priority: pagePriority,
+        changefreq: 'monthly',
+      });
       const onClick = (event: MouseEvent) => {
         if (versionsRef.current && event.target instanceof Node && !versionsRef.current.contains(event.target)) {
           versionsRef.current.open = false;
@@ -118,7 +135,7 @@ function DocsContent({
         document.removeEventListener('keydown', onKeyDown);
       };
     },
-    [drawerOpen, setOpen],
+    [drawerOpen, pageDescription, pagePermalink, pagePriority, pageTitle, routeMeta, setOpen],
   );
 
   const copyPermalink = async (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -138,7 +155,6 @@ function DocsContent({
 
   return (
     <div ref={rootHandlersRef} className="wt-docs">
-      <title>{payload.pageTitle}</title>
       <div className="layout">
         <div className="scrim" hidden={!drawerOpen} onClick={() => setOpen(false)} />
         <nav id="chapters" className={drawerOpen ? 'open' : undefined} aria-label="Documentation" tabIndex={-1}>

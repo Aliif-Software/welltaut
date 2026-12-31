@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { QuoteGraph } from './QuoteGraph';
+const QuoteGraph = lazy(async () => ({
+  default: (await import('./QuoteGraph')).QuoteGraph,
+}));
 
 type RuntimeId = 'ts' | 'python' | 'dotnet' | 'c';
 
@@ -90,7 +92,24 @@ export function LandingPage() {
         </div>
       </section>
 
-      <QuoteGraph />
+      <Suspense
+        fallback={
+          <section
+            aria-label="Interactive quote calculation graph"
+            className="rounded-lg border border-line bg-surface"
+          >
+            <div className="border-b border-line px-4 py-3 sm:px-5">
+              <h2 className="text-sm font-semibold text-foreground">Live quote graph</h2>
+              <p className="text-xs text-muted">Loading interactive calculation engine...</p>
+            </div>
+            <div className="px-3 py-4">
+              <div className="mx-auto w-full max-w-[1116px] min-h-[482px] lg:aspect-[1116/482]" />
+            </div>
+          </section>
+        }
+      >
+        <QuoteGraph />
+      </Suspense>
 
       <section aria-label="Install SDK preview" className="border-t border-line pt-8">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">

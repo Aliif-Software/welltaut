@@ -1,9 +1,45 @@
 @import 'tailwindcss';
 @import '../../shared/theme.css';
-@import '../../docs/styles/docs-embed.css';
+@import '../../docs/styles/search.css';
 
 @source "../../../packages/react/src/**/*.tsx";
 @source "../../react/invoice-demo/src/**/*.tsx";
+
+@font-face {
+  font-family: 'Source Sans 3';
+  src: url('/docs/assets/sans.woff2') format('woff2');
+  font-weight: 200 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Source Code Pro';
+  src: url('/docs/assets/mono.woff2') format('woff2');
+  font-weight: 200 900;
+  font-display: swap;
+}
+
+#search-dialog {
+  --bg: var(--color-page);
+  --surface: var(--color-surface);
+  --ink: var(--color-foreground);
+  --body: var(--color-dim);
+  --dim: var(--color-muted);
+  --brand: var(--color-brand-text);
+  --brand-solid: var(--color-brand);
+  --brand-hover: var(--color-brand-hover);
+  --active: var(--color-brand-text-hover);
+  --mint: var(--color-brand-soft);
+  --line: var(--color-line);
+  --soft: var(--docs-soft);
+  --well: var(--color-inset);
+  --paper: var(--docs-paper);
+  --dot: var(--docs-dot);
+  --wire: var(--docs-wire);
+  --focus: var(--docs-focus);
+  --warn: var(--color-danger);
+  --mono: var(--font-mono);
+}
 
 .wt-edge-idle {
   stroke: var(--color-line-hover);

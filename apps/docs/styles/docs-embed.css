@@ -1,23 +1,8 @@
 @import './article.css';
 @import './example.css';
-@import './search.css';
 @import './print.css';
 
-@font-face {
-  font-family: 'Source Sans 3';
-  src: url('/docs/assets/sans.woff2') format('woff2');
-  font-weight: 200 900;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Source Code Pro';
-  src: url('/docs/assets/mono.woff2') format('woff2');
-  font-weight: 200 900;
-  font-display: swap;
-}
-
-.wt-docs,
-#search-dialog {
+.wt-docs {
   --bg: var(--color-page);
   --surface: var(--color-surface);
   --ink: var(--color-foreground);

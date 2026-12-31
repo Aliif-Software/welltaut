@@ -1,4 +1,4 @@
-import { useState, type FocusEvent, type KeyboardEvent } from 'react';
+import { useId, useState, type FocusEvent, type KeyboardEvent } from 'react';
 
 export interface SelectMenuOption {
   readonly value: string;
@@ -26,6 +26,8 @@ export function SelectMenu({
   mono = false,
 }: SelectMenuProps) {
   const [open, setOpen] = useState(false);
+  const labelId = useId();
+  const valueId = useId();
   const selected = options.find((opt) => opt.value === value) ?? options[0];
   const fontClass = mono ? 'font-mono' : '';
 
@@ -56,16 +58,21 @@ export function SelectMenu({
 
   return (
     <div className={`relative inline-block ${className}`} onKeyDown={handleKeyDown} onBlur={handleBlur}>
+      <span id={labelId} className="sr-only">
+        {ariaLabel}
+      </span>
       <button
         type="button"
         data-testid={testId}
-        aria-label={ariaLabel}
+        aria-labelledby={`${labelId} ${valueId}`}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
         className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded border border-line bg-surface px-2.5 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:border-line-hover hover:bg-surface-hover focus:border-brand ${fontClass}`}
       >
-        <span className="truncate">{selected?.label ?? value}</span>
+        <span id={valueId} className="truncate">
+          {selected?.label ?? value}
+        </span>
         <span aria-hidden="true" className="text-xs text-muted">
           {open ? '▲' : '▼'}
         </span>

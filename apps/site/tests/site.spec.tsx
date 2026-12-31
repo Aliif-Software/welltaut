@@ -87,6 +87,12 @@ describe('Site shell', () => {
       expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toBeTruthy();
       expect(screen.getByRole('navigation', { name: 'Documentation' })).toBeTruthy();
       expect(screen.getByText('Hello docs.')).toBeTruthy();
+      expect(document.title).toBe('First calculation | WellTaut 0.0.1');
+      expect(document.head.querySelectorAll('link[rel="canonical"]').length).toBe(1);
+      expect(document.head.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe(
+        'https://welltaut.aliif.dev/docs',
+      );
+      expect(document.head.querySelector('meta[property="og:type"]')?.getAttribute('content')).toBe('article');
     } finally {
       script.remove();
     }

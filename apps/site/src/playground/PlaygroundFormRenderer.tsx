@@ -134,7 +134,7 @@ function CollectionNode({ name, path, node, onInspectPath, onFormEdit }: Collect
           <div className="space-y-2 rounded border border-line bg-inset p-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-xs font-semibold text-foreground">{label}</h3>
+                <h2 className="text-xs font-semibold text-foreground">{label}</h2>
                 <p className="text-xs font-mono text-muted">
                   {path} · {rows.length} {rows.length === 1 ? 'row' : 'rows'}
                 </p>

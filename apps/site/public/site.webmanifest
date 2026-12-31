@@ -1,0 +1,21 @@
+{
+  "name": "WellTaut",
+  "short_name": "WellTaut",
+  "description": "Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and WebAssembly.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7faf9",
+  "theme_color": "#106045",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

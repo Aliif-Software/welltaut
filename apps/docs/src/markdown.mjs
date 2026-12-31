@@ -16,10 +16,36 @@ const slugify = (text) =>
     .replace(/^-|-$/g, '');
 const label = (token) =>
   token.children
-    .map((child) => child.content)
+    .map((child) => (child.type === 'softbreak' || child.type === 'hardbreak' ? ' ' : child.content))
     .join('')
     .replace(/\s+/g, ' ')
     .trim();
+
+const REFERENCE_DESCRIPTIONS = {
+  engine:
+    'WtEngine API reference for schema compilation, dependency tracking, transactions, batch edits, explain(), snapshots, and history.',
+  functions:
+    'Reference for WellTaut built-in functions including math, exact decimals, text, dates, arrays, wildcards, and pattern matching.',
+  'react-api':
+    'React adapter API reference for WtForm, WtField, WtCollection, useWtEngine, useWtField, useWtHistory, and validation hooks.',
+  types:
+    'TypeScript type reference for WtField, WtSchema, ActionCommand, ChangeSet, EvaluationError, PrecisionMode, and engine options.',
+  'json-schema':
+    'Compile JSON Schema Draft 2020-12 documents into WellTaut rules, validation checks, and standalone instance checkers.',
+  typescript:
+    'Run the WellTaut rule engine in Node.js, browsers, and edge workers via WebAssembly using the @welltaut/core TypeScript API.',
+  python:
+    'Run the WellTaut WebAssembly engine in Python 3.11+ via Wasmtime with exact decimals, validation, visibility, and rollback.',
+  dotnet:
+    'Embed the native WellTaut library in .NET apps with trimming and NativeAOT support via the WellTaut NuGet package.',
+  c: 'Embed the native WellTaut library in C11 and FFI hosts with welltaut.h and welltaut_extensions.h for rules and plugins.',
+  'angular-api':
+    'Angular 22 Signal Forms adapter API reference for provideWtForm, WtEngineService, WtFormService, WtHistoryService, and components.',
+  compiler:
+    'Reference for @welltaut/json-schema compiler exports, JsonSchemaCode, JsonSchemaIssue, CompiledJsonSchema, and annotations.',
+  adapter:
+    'Entry point reference for @welltaut/core/adapter helpers connecting framework adapters to WtValidation and EngineHistory.',
+};
 
 // Old links from the invoice demos used the section names of the npm guide.
 const aliases = {
@@ -145,8 +171,9 @@ export function parsePage(page) {
   }
   if (!title) throw new Error('Expected an H1 in ' + page.path);
   for (const entry of records) entry.text = entry.text.trim();
+  if (REFERENCE_DESCRIPTIONS[page.slug]) description = REFERENCE_DESCRIPTIONS[page.slug];
   if (!description) description = records.find((entry) => entry.text)?.text ?? title;
-  if (description.length > 190) description = description.slice(0, 186).replace(/\s+\S*$/, '') + '…';
+  if (description.length > 160) description = description.slice(0, 156).replace(/\s+\S*$/, '') + '…';
   if (programs.length && programs.length !== languages.length)
     throw new Error('Incomplete language set for ' + page.slug);
   return { ...page, title, description, headings, ids, records, tokens, programs };
