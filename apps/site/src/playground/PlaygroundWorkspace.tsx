@@ -5,6 +5,7 @@ import {
   InputTab,
   OutputTab,
   PLAYGROUND_VERSION_LABEL,
+  PLAYGROUND_VERSION_NOTE,
   SchemaFormat,
   ShareMode,
 } from '../../../shared/playground/constants';
@@ -65,7 +66,10 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-base font-semibold text-foreground">WellTaut Playground</h1>
-            <span className="rounded border border-brand bg-brand-soft px-2 py-0.5 font-mono text-xs font-medium text-foreground">
+            <span
+              title={PLAYGROUND_VERSION_NOTE}
+              className="rounded border border-line bg-inset px-2 py-0.5 font-mono text-xs text-muted"
+            >
               {PLAYGROUND_VERSION_LABEL}
             </span>
           </div>
@@ -145,7 +149,7 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
               type="button"
               data-testid="share-link-btn"
               onClick={() => void handleShareLink()}
-              className="cursor-pointer rounded bg-brand px-3 py-1.5 text-xs font-semibold text-on-brand hover:bg-brand-hover transition-colors"
+              className="cursor-pointer rounded border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground hover:border-brand hover:bg-brand-soft transition-colors"
             >
               Share Link
             </button>
@@ -184,7 +188,10 @@ export function PlaygroundWorkspace(props: PlaygroundWorkspaceProps) {
           </div>
         </div>
 
-        <p className="text-xs text-muted">{activePreset.description}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+          <p>{activePreset.description}</p>
+          <p data-testid="playground-version-note">{PLAYGROUND_VERSION_NOTE}</p>
+        </div>
 
         {shareStatus ? (
           <div

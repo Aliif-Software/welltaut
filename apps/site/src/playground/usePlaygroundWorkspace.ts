@@ -318,12 +318,14 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
       });
       return;
     }
+    let copied = false;
     if (typeof window !== 'undefined') {
       const nextUrl = `${window.location.pathname}${window.location.search}${encoded.hash}`;
       window.history.replaceState(null, '', nextUrl);
       if (navigator.clipboard?.writeText) {
         try {
           await navigator.clipboard.writeText(window.location.href);
+          copied = true;
         } catch {
           /* clipboard may be blocked in headless or HTTP contexts */
         }
@@ -331,7 +333,7 @@ export function usePlaygroundWorkspace({ initialPresetId, initialHash }: Playgro
     }
     setShareStatus({
       kind: 'ok',
-      message: `Share link updated (${encoded.compressedBytes} bytes, ${encoded.compressed ? 'deflate-raw' : 'raw'}).`,
+      message: copied ? 'Share link copied.' : 'Share link updated in the address bar.',
     });
   };
 

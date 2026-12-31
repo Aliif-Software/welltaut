@@ -11,13 +11,14 @@ import {
 } from '@welltaut/core';
 import { compileJsonSchema } from '@welltaut/json-schema';
 import { WtFocusController } from '@welltaut/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createInvoiceSchema } from '../../shared/invoice-schema';
 import { focusIssueTarget } from '../../shared/issue-focus';
 import { compileAnySchema } from '../../shared/playground/compile';
 import {
   PLAYGROUND_VERSION_LABEL,
+  PLAYGROUND_VERSION_NOTE,
   PresetId,
   SHARE_MAX_COMPRESSED_BYTES,
   SHARE_MAX_DECOMPRESSED_BYTES,
@@ -563,6 +564,38 @@ describe('PlaygroundWorkspace integration', () => {
     freshEl.remove();
     controller.dispose();
     engine.destroy();
+  });
+
+  it('shows clean Share Link styling, plain copy status, and version parity note', async () => {
+    expect(PLAYGROUND_VERSION_LABEL).toContain('0.3.1');
+    expect(PLAYGROUND_VERSION_LABEL).toContain('0.0.1');
+    expect(PLAYGROUND_VERSION_NOTE).toContain('Same rules and results');
+
+    const originalClipboard = navigator.clipboard;
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      render(<PlaygroundWorkspace />);
+      const shareBtn = screen.getByTestId('share-link-btn');
+      expect(shareBtn.getAttribute('aria-pressed')).toBeNull();
+      expect(shareBtn.className).not.toContain('bg-brand ');
+      expect(shareBtn.className).toContain('bg-surface');
+      expect(screen.getByTestId('playground-version-note').textContent).toBe(PLAYGROUND_VERSION_NOTE);
+
+      fireEvent.click(shareBtn);
+      await waitFor(() => {
+        expect(screen.getByTestId('share-status-banner').textContent).toBe('Share link copied.');
+      });
+      expect(writeText).toHaveBeenCalledTimes(1);
+
+      writeText.mockRejectedValueOnce(new Error('denied'));
+      fireEvent.click(shareBtn);
+      await waitFor(() => {
+        expect(screen.getByTestId('share-status-banner').textContent).toBe('Share link updated in the address bar.');
+      });
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', { value: originalClipboard, configurable: true });
+    }
   });
 
   it('hardens share encoding/decoding against __proto__, deep nesting, literal $t arrays, cyclic data, and byte limits', async () => {
