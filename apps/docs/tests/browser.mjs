@@ -12,10 +12,10 @@ import { current, pagePath, pages, previous, root } from '../src/catalog.mjs';
 
 const require = createRequire(import.meta.url);
 const output = join(root, 'apps/docs/dist');
-const demo = process.argv[2] ? resolve(process.argv[2]) : join(root, 'apps/react/invoice-demo/dist');
+const demo = process.argv[2] ? resolve(process.argv[2]) : join(root, 'apps/site/dist');
 assert.ok(
   existsSync(join(demo, 'index.html')),
-  'Build the React demo first (pnpm --filter @welltaut/react-invoice-demo run build)',
+  'Build the WellTaut site first (pnpm --filter @welltaut/site run build)',
 );
 await buildDocs(output);
 
@@ -161,7 +161,7 @@ async function interactive(page) {
   await page.getByRole('link', { name: 'Docs', exact: true }).first().click();
   await page.waitForURL('**/docs');
   await page.locator('[data-cy=view-demo]').click();
-  await page.waitForURL('**/');
+  await page.waitForURL('**/demo');
   await page.getByRole('heading', { name: 'Invoice', exact: true }).first().waitFor();
 }
 

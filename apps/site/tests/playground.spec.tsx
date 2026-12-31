@@ -13,9 +13,9 @@ import { compileJsonSchema } from '@welltaut/json-schema';
 import { WtFocusController } from '@welltaut/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createInvoiceSchema } from '../../../shared/invoice-schema';
-import { focusIssueTarget } from '../../../shared/issue-focus';
-import { compileAnySchema } from '../../../shared/playground/compile';
+import { createInvoiceSchema } from '../../shared/invoice-schema';
+import { focusIssueTarget } from '../../shared/issue-focus';
+import { compileAnySchema } from '../../shared/playground/compile';
 import {
   PLAYGROUND_VERSION_LABEL,
   PresetId,
@@ -24,15 +24,15 @@ import {
   SHARE_PAYLOAD_VERSION,
   SchemaFormat,
   ShareMode,
-} from '../../../shared/playground/constants';
-import { createDeterministicEngineConfig } from '../../../shared/playground/determinism';
-import { getPresetById, getPresetsByFormat, PLAYGROUND_PRESETS } from '../../../shared/playground/presets';
+} from '../../shared/playground/constants';
+import { createDeterministicEngineConfig } from '../../shared/playground/determinism';
+import { getPresetById, getPresetsByFormat, PLAYGROUND_PRESETS } from '../../shared/playground/presets';
 import {
   collectObjectScopes,
   collectSchemaFieldPaths,
   nativeSchemaToViewModel,
-} from '../../../shared/playground/schema-utils';
-import { decodeShareHash, encodeSharePayload, parseUploadedPayload } from '../../../shared/playground/share';
+} from '../../shared/playground/schema-utils';
+import { decodeShareHash, encodeSharePayload, parseUploadedPayload } from '../../shared/playground/share';
 import { CodeEditor } from '../src/playground/CodeEditor';
 import { PlaygroundWorkspace } from '../src/playground/PlaygroundWorkspace';
 

@@ -35,9 +35,11 @@ import { EngineStatePanel } from './components/EngineStatePanel';
 import { InvoiceHistoryTable } from './components/InvoiceHistoryTable';
 import { InvoiceSummaryPanel } from './components/InvoiceSummaryPanel';
 import { LineItemsTable } from './components/LineItemsTable';
+import { SelectMenu } from './components/SelectMenu';
 import { type FinalizedInvoice, sampleItems, type InvoiceSummary } from './invoice.models';
 import { invoiceSchema } from './invoice.schema';
-import { SelectMenu } from './playground/SelectMenu';
+
+const DEFAULT_PLAYGROUND_URL = 'https://welltaut.aliif.dev/playground';
 
 const INVOICE_FORM_OPTIONS: UseWtEngineOptions = {
   engineOptions: { defaultPrecision: PrecisionMode.Decimal },
@@ -159,6 +161,7 @@ function InvoiceWorkspaceBody({
   finalizedInvoices,
   snapshot,
   scenarioId,
+  playgroundUrl,
   onSelectScenario,
   onDuplicateInvoice,
   onResetInvoice,
@@ -169,6 +172,7 @@ function InvoiceWorkspaceBody({
   finalizedInvoices: FinalizedInvoice[];
   snapshot: FinalizedInvoice | null;
   scenarioId: string;
+  playgroundUrl: string;
   onSelectScenario: (id: string, clear: () => void, wt: UseWtEngineResult) => void;
   onDuplicateInvoice: (invoice: FinalizedInvoice, wt: UseWtEngineResult, clearHistory: () => void) => void;
   onResetInvoice: (wt: UseWtEngineResult, clearHistory: () => void) => void;
@@ -275,9 +279,9 @@ function InvoiceWorkspaceBody({
                       schema: invoiceSchema,
                       data: data as Record<string, unknown>,
                     });
-                    window.location.assign(encoded.ok ? `/playground${encoded.hash}` : '/playground');
+                    window.location.assign(encoded.ok ? `${playgroundUrl}${encoded.hash}` : playgroundUrl);
                   } catch {
-                    window.location.assign('/playground');
+                    window.location.assign(playgroundUrl);
                   }
                 })();
               }}
@@ -385,7 +389,11 @@ function InvoiceWorkspaceBody({
   );
 }
 
-export function InvoiceWorkspace() {
+export interface InvoiceWorkspaceProps {
+  readonly playgroundUrl?: string;
+}
+
+export function InvoiceWorkspace({ playgroundUrl = DEFAULT_PLAYGROUND_URL }: InvoiceWorkspaceProps = {}) {
   const nextIdRef = useRef(1);
   const [isFinalized, setIsFinalized] = useState(false);
   const [showValidationBanner, setShowValidationBanner] = useState(false);
@@ -472,6 +480,7 @@ export function InvoiceWorkspace() {
           finalizedInvoices={finalizedInvoices}
           snapshot={snapshot}
           scenarioId={scenarioId}
+          playgroundUrl={playgroundUrl}
           onSelectScenario={handleSelectScenario}
           onDuplicateInvoice={handleDuplicateInvoice}
           onResetInvoice={resetInvoice}

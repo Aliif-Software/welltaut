@@ -36,46 +36,6 @@ describe('Invoice Demo: Visual', () => {
         .and('match', /^Switch to (dark|light) mode$/);
     });
 
-    it('navigates docs pages and keeps contents on the same route', () => {
-      cy.viewport(1440, 900);
-      cy.get('[data-cy="view-docs"]').click();
-      cy.location('pathname').should('eq', '/docs');
-      cy.contains('h1', 'Your first calculation').should('be.visible');
-      cy.contains('aside', 'On this page').should('be.visible');
-      cy.get('button[aria-label="Increase quantity"]').click();
-      cy.get('.invoice output').should('have.text', '37.47');
-      cy.contains('[role="tab"]', 'Python').click();
-      cy.get('[role="tabpanel"]').filter(':visible').should('contain', 'engine.set_value');
-
-      cy.get('[data-cy="docs-nav-core"]').click();
-      cy.location('pathname').should('eq', '/docs/core');
-      cy.contains('h1', 'Core engine').should('be.visible');
-
-      cy.get('aside a[href="#validation"]').click();
-      cy.location('pathname').should('eq', '/docs/core');
-      cy.location('hash').should('eq', '#validation');
-
-      cy.get('[data-cy="docs-nav-angular"]').click();
-      cy.location('pathname').should('eq', '/docs/angular');
-      cy.contains('provideWtForm').should('be.visible');
-      cy.contains('showErrorsOnTouchOnly').should('not.exist');
-
-      cy.get('[data-cy="docs-nav-react"]').click();
-      cy.location('pathname').should('eq', '/docs/react');
-      cy.contains('showErrorsOnTouchOnly').should('be.visible');
-      cy.contains('provideWtForm').should('not.exist');
-
-      cy.get('[data-cy="docs-nav-resources"]').click();
-      cy.get('a[href*="API.md"]')
-        .should('have.attr', 'target', '_blank')
-        .and('have.attr', 'href')
-        .and('include', 'github.com');
-
-      cy.get('[data-cy="view-demo"]').click();
-      cy.location('pathname').should('eq', '/');
-      cy.contains('h1', 'Invoice').should('be.visible');
-    });
-
     it('shows footer with year, license and version', () => {
       cy.get('footer').within(() => {
         cy.contains('Built with WellTaut Angular').should('be.visible');

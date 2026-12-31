@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, afterNextRender, computed, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
 import {
   WtEngineService,
   WtFormComponent,
@@ -27,13 +26,15 @@ import { deriveValidationBannerError, invoiceCalculationPaths } from '../../../.
 import { focusIssueTarget } from '../../../../../shared/issue-focus';
 import { PresetId, SHARE_PAYLOAD_VERSION, SchemaFormat, ShareMode } from '../../../../../shared/playground/constants';
 import { encodeSharePayload } from '../../../../../shared/playground/share';
-import { SelectMenuComponent } from '../playground/select-menu.component';
 import { EngineStatePanelComponent } from './engine-state-panel.component';
 import { InvoiceHistoryTableComponent } from './invoice-history-table.component';
 import { InvoiceLineItemsTableComponent } from './invoice-line-items-table.component';
 import { InvoiceSummaryPanelComponent } from './invoice-summary-panel.component';
 import type { FinalizedInvoice, InvoiceSummary } from './invoice.models';
 import { invoiceSchema } from './invoice.schema';
+import { SelectMenuComponent } from './select-menu.component';
+
+const PLAYGROUND_URL = 'https://welltaut.aliif.dev/playground';
 
 @Component({
   selector: 'wt-invoice-demo',
@@ -219,7 +220,6 @@ export class InvoiceDemoComponent {
   protected readonly engineService = inject(WtEngineService);
   protected readonly history = inject(WtHistoryService);
   private readonly formService = inject(WtFormService);
-  private readonly router = inject(Router);
   readonly engineState = this.engineService.state;
 
   private readonly sampleItems = [
@@ -498,7 +498,7 @@ export class InvoiceDemoComponent {
   async openInPlayground(): Promise<void> {
     const engine = this.engineService.getEngine();
     if (!engine) {
-      void this.router.navigate(['/playground']);
+      window.location.assign(PLAYGROUND_URL);
       return;
     }
     try {
@@ -511,13 +511,9 @@ export class InvoiceDemoComponent {
         schema: this.schema,
         data: data as Record<string, unknown>,
       });
-      if (encoded.ok) {
-        window.location.assign(`/playground${encoded.hash}`);
-      } else {
-        void this.router.navigate(['/playground']);
-      }
+      window.location.assign(encoded.ok ? `${PLAYGROUND_URL}${encoded.hash}` : PLAYGROUND_URL);
     } catch {
-      void this.router.navigate(['/playground']);
+      window.location.assign(PLAYGROUND_URL);
     }
   }
 

@@ -9,7 +9,7 @@ import {
 } from '@welltaut/core';
 import { useState } from 'react';
 
-import { SelectMenu } from './SelectMenu';
+import { SelectMenu } from '../../../react/invoice-demo/src/components/SelectMenu';
 
 export interface PreviewPanelProps {
   readonly engine: WtEngine;

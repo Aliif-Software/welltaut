@@ -24,14 +24,14 @@ import {
   type ChangeEvent,
 } from 'react';
 
-import { focusIssueTarget } from '../../../../shared/issue-focus';
+import { focusIssueTarget } from '../../../shared/issue-focus';
 import {
   compileAnySchema,
   compileInitialPreset,
   type CompiledState,
   formatJson,
   triggerJsonDownload,
-} from '../../../../shared/playground/compile';
+} from '../../../shared/playground/compile';
 import {
   InputTab,
   OutputTab,
@@ -39,17 +39,17 @@ import {
   SchemaFormat,
   ShareMode,
   type PresetId,
-} from '../../../../shared/playground/constants';
-import { createDeterministicEngineConfig } from '../../../../shared/playground/determinism';
-import { createLoadGuard, loadSharedPayload } from '../../../../shared/playground/load-payload';
-import { DEFAULT_PRESET, getPresetById, getPresetsByFormat } from '../../../../shared/playground/presets';
-import { collectObjectScopes, collectSchemaFieldPaths, isRecord } from '../../../../shared/playground/schema-utils';
+} from '../../../shared/playground/constants';
+import { createDeterministicEngineConfig } from '../../../shared/playground/determinism';
+import { createLoadGuard, loadSharedPayload } from '../../../shared/playground/load-payload';
+import { DEFAULT_PRESET, getPresetById, getPresetsByFormat } from '../../../shared/playground/presets';
+import { collectObjectScopes, collectSchemaFieldPaths, isRecord } from '../../../shared/playground/schema-utils';
 import {
   decodeShareHash,
   encodeSharePayload,
   readUploadedPayload,
   type SharePayload,
-} from '../../../../shared/playground/share';
+} from '../../../shared/playground/share';
 export interface PlaygroundWorkspaceProps {
   readonly initialPresetId?: PresetId;
   readonly initialHash?: string;

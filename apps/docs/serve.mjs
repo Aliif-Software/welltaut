@@ -33,7 +33,7 @@ function staticFiles(directory, demo) {
     const file =
       docs && !/\/(assets|source|examples|markdown)\//.test(path)
         ? path + '/index.html'
-        : !path || path === '/playground'
+        : !path || path === '/demo' || path === '/playground'
           ? '/index.html'
           : path;
     try {
@@ -93,7 +93,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   await buildDocs(out);
   watchGuides(out);
   const port = Number(process.env.PORT || 4300);
-  preview(out, join(root, 'apps/react/invoice-demo/dist')).listen(port, '127.0.0.1', () => {
+  preview(out, join(root, 'apps/site/dist')).listen(port, '127.0.0.1', () => {
     console.log(`Reading guide at http://127.0.0.1:${port}/docs`);
   });
 }

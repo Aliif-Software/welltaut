@@ -68,7 +68,7 @@ test('every edition is readable without scripts, has working links and declares 
   }
   assert.equal(routes.length, pages().length + pages(previous).length);
   for (const [from, to, hash] of links) {
-    if (['/', '/playground', '/llms.txt', '/llms-full.txt'].includes(to)) continue;
+    if (['/', '/demo', '/playground', '/llms.txt', '/llms-full.txt'].includes(to)) continue;
     if (anchors.has(to)) {
       if (hash) assert.ok(anchors.get(to).has(hash), `${from} links to unknown ${to}#${hash}`);
     } else assert.ok(existsSync(join(out, to)), `${from} links to missing ${to}`);

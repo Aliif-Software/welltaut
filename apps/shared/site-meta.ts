@@ -33,7 +33,8 @@ export const FOOTER_SECTIONS: readonly FooterSection[] = [
   {
     heading: 'Explore',
     links: [
-      { label: 'Invoice Demo', href: '/' },
+      { label: 'Home', href: '/' },
+      { label: 'Invoice Demo', href: '/demo' },
       { label: 'Playground', href: '/playground' },
       { label: 'Docs', href: '/docs', external: true },
       { label: 'TautQuote CPQ', href: TAUTQUOTE_URL, external: true },
@@ -66,11 +67,7 @@ export interface RouteInput {
   readonly description: string;
 }
 
-export function buildAllRouteMeta(
-  homeTitle: string,
-  homeDescription: string,
-  demo?: RouteInput,
-): readonly RouteMeta[] {
+export function buildAllRouteMeta(homeTitle: string, homeDescription: string, demo?: RouteInput): readonly RouteMeta[] {
   const routes: RouteMeta[] = [
     {
       path: '/',

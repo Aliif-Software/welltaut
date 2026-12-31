@@ -55,7 +55,7 @@ async function assets(out) {
   return { js: names['main.js'], theme: names['theme.js'], css: names['docs.css'] };
 }
 
-export async function buildDocs(out = join(directory, 'dist'), flat = false) {
+export async function buildDocs(out = join(directory, 'dist')) {
   const destination = join(out, 'docs');
   // Only the documentation subtree belongs to this builder, even on a demo build.
   rmSync(destination, { recursive: true, force: true });
@@ -86,7 +86,7 @@ export async function buildDocs(out = join(directory, 'dist'), flat = false) {
       for (const { file, program } of page.programs) write(join(out, base, 'examples', page.slug, file), program);
       const path = pagePath(base, page.slug);
       const html = renderPage(ctx);
-      const save = (route) => write(flat ? join(out, route + '.html') : join(out, route, 'index.html'), html);
+      const save = (route) => write(join(out, route, 'index.html'), html);
       save(path);
       write(join(out, base, 'markdown', page.slug + '.md'), renderDownload(ctx).trimEnd() + '\n');
       if (page.slug === 'overview') save(base + '/overview');
@@ -98,8 +98,5 @@ export async function buildDocs(out = join(directory, 'dist'), flat = false) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  // Angular's asset middleware resolves extensionless routes to sibling .html files.
-  if (process.argv.includes('--angular'))
-    await buildDocs(join(root, 'apps/angular/invoice-demo/.angular/guides'), true);
-  else await buildDocs();
+  await buildDocs();
 }

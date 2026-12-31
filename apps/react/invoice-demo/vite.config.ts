@@ -28,32 +28,7 @@ export default defineConfig({
       },
     ],
   },
-  build: {
-    rollupOptions: {
-      onwarn(warning, warn) {
-        // Silence only known React Router "use client" directive notices.
-        if (
-          warning.code === 'MODULE_LEVEL_DIRECTIVE' &&
-          warning.message.includes('"use client"') &&
-          warning.id?.includes('react-router')
-        ) {
-          return;
-        }
-        warn(warning);
-      },
-    },
-  },
-  plugins: [
-    {
-      name: 'welltaut-docs',
-      apply: 'serve',
-      async configureServer(server) {
-        const { docsMiddleware } = await import('../../docs/serve.mjs');
-        server.middlewares.use(await docsMiddleware());
-      },
-    },
-  ],
   server: {
-    port: 4201,
+    port: 4202,
   },
 });

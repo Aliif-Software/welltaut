@@ -4,7 +4,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { useCallback, useRef } from 'react';
 
-import { playgroundCodeTheme } from '../../../../shared/playground/code-editor-theme';
+import { playgroundCodeTheme } from '../../../shared/playground/code-editor-theme';
 
 export interface CodeEditorProps {
   readonly value: string;

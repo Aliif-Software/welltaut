@@ -8,21 +8,14 @@ import { buildDocs } from '../apps/docs/build.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const HOME_META = {
-  angular: {
-    title: 'WellTaut: Deterministic Rule Engine and Angular Demo',
+const SITE_META = {
+  title: 'WellTaut: Exact Rules for Complex Forms and Pricing',
+  description:
+    'Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and WebAssembly with interactive quote graph, invoice demo, playground, and docs.',
+  demo: {
+    title: 'WellTaut Invoice Demo',
     description:
-      'Interactive Angular Signal Forms demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
-  },
-  react: {
-    title: 'WellTaut: Exact Rules for Complex Forms and Pricing',
-    description:
-      'Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and WebAssembly with interactive quote graph, invoice demo, playground, and docs.',
-    demo: {
-      title: 'WellTaut Invoice Demo',
-      description:
-        'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
-    },
+      'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
   },
 };
 
@@ -125,24 +118,19 @@ async function loadSiteMeta() {
 
 function parseArgs(argv) {
   let outDir = '';
-  let app = '';
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--out' && argv[i + 1]) {
       outDir = argv[i + 1];
       i += 1;
-    } else if (argv[i] === '--app' && argv[i + 1]) {
-      app = argv[i + 1];
-      i += 1;
     }
   }
-  return { outDir, app };
+  return { outDir };
 }
 
 async function main() {
-  const { outDir, app } = parseArgs(process.argv.slice(2));
-  const home = HOME_META[app];
-  if (!outDir || !home) {
-    throw new Error('Usage: node scripts/generate-demo-seo.mjs --out <distDir> --app <angular|react>');
+  const { outDir } = parseArgs(process.argv.slice(2));
+  if (!outDir) {
+    throw new Error('Usage: node scripts/generate-demo-seo.mjs --out <distDir>');
   }
 
   const resolvedOut = path.resolve(process.cwd(), outDir);
@@ -152,7 +140,7 @@ async function main() {
   }
 
   const { SITE_URL, buildAllRouteMeta } = await loadSiteMeta();
-  const routes = buildAllRouteMeta(home.title, home.description, home.demo);
+  const routes = buildAllRouteMeta(SITE_META.title, SITE_META.description, SITE_META.demo);
   const templateHtml = fs.readFileSync(indexPath, 'utf8');
   const lastmod = new Date().toISOString().slice(0, 10);
 

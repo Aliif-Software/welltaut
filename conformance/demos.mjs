@@ -43,8 +43,8 @@ async function angular() {
   console.log(stdout, stderr);
   return join(out, 'browser');
 }
-async function react() {
-  const cwd = join(root, 'apps/react/invoice-demo');
+async function viteApp(appDir, outName) {
+  const cwd = join(root, appDir);
   const require = createRequire(join(cwd, 'package.json'));
   const { build, loadConfigFromFile } = await import(pathToFileURL(require.resolve('vite')));
   const { config } = await loadConfigFromFile(
@@ -52,7 +52,7 @@ async function react() {
     join(cwd, 'vite.config.ts'),
     cwd,
   );
-  const out = join(destination, 'react');
+  const out = join(destination, outName);
   // The explicit alias bypasses Vite's browser condition.
   const core = join(root, 'build/blood/core');
   const manifest = JSON.parse(await readFile(join(core, 'package.json'), 'utf8'));
@@ -68,7 +68,7 @@ async function react() {
   });
   return out;
 }
-async function verify(name, directory) {
+async function verify(name, directory, withSeo = false) {
   const files = await readdir(directory, { recursive: true });
   let modules = 0;
   for (const file of files) {
@@ -79,19 +79,18 @@ async function verify(name, directory) {
     modules += text.match(/KLUv\/[A-Za-z0-9+/]{32}/g)?.length ?? 0;
   }
   assert.equal(modules, 1, name + ' must ship exactly one embedded WebAssembly module');
-  await run(process.execPath, [
-    join(root, 'scripts/generate-demo-seo.mjs'),
-    '--out',
-    directory,
-    '--app',
-    name.toLowerCase(),
-  ]);
-  console.log(name, 'app uses the built Blood runtime and static guides.');
+  if (withSeo) {
+    await run(process.execPath, [join(root, 'scripts/generate-demo-seo.mjs'), '--out', directory]);
+    console.log(name, 'app uses the built Blood runtime and static guides.');
+  } else {
+    console.log(name, 'app uses the built Blood runtime.');
+  }
 }
 
 const results = await Promise.allSettled([
   angular().then((out) => verify('Angular', out)),
-  react().then((out) => verify('React', out)),
+  viteApp('apps/react/invoice-demo', 'react').then((out) => verify('React', out)),
+  viteApp('apps/site', 'site').then((out) => verify('Site', out, true)),
 ]);
 for (const result of results)
   if (result.status === 'rejected') {

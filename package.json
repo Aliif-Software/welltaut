@@ -6,6 +6,7 @@
     "node": "^24.15.0 || ^26.0.0"
   },
   "scripts": {
+    "site": "pnpm --filter @welltaut/site run start",
     "demo:angular": "pnpm --filter @welltaut/angular-invoice-demo run start",
     "demo:react": "pnpm --filter @welltaut/react-invoice-demo run start",
     "typecheck": "pnpm --filter @welltaut/core run build:types && pnpm -r run typecheck",

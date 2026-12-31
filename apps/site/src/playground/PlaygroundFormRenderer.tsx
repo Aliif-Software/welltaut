@@ -9,7 +9,7 @@ import {
   isComputedNode,
   isDecimalNode,
   type JsonObjectSchema,
-} from '../../../../shared/playground/schema-utils';
+} from '../../../shared/playground/schema-utils';
 
 export interface PlaygroundFormRendererProps {
   readonly schema: JsonObjectSchema;

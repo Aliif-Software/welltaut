@@ -37,7 +37,7 @@ To bind the invoice to form controls, install [Angular](./angular.md#install) or
 
 ## Run the demos
 
-Open the [invoice demo](/) to edit several lines or [the playground](/playground) to try your own rules. The [first calculation](./overview.md) can send a complete invoice line to the playground.
+Open the [invoice demo](/demo) to edit several lines or [the playground](/playground) to try your own rules. The [first calculation](./overview.md) can send a complete invoice line to the playground.
 
 ## Use the standalone module
 

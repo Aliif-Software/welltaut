@@ -52,4 +52,5 @@ async function run(app, folder, project) {
 }
 const selected = process.argv.slice(2);
 if (!selected.length || selected.includes('angular')) await run('Angular', 'angular/browser', angular);
-if (!selected.length || selected.includes('react')) await run('React', 'react', join(root, 'conformance/browser'));
+if (!selected.length || selected.includes('site') || selected.includes('react'))
+  await run('Site', 'site', join(root, 'conformance/browser'));

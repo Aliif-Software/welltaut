@@ -13,7 +13,7 @@ node --expose-gc conformance/lifecycle.mjs
         tests/exact-decimal.spec.ts tests/exact-decimal-arithmetic.spec.ts
 )
 node conformance/collection-transactions.mjs
-for package in packages/json-schema packages/react packages/angular apps/react/invoice-demo apps/edge/rules-api; do
+for package in packages/json-schema packages/react packages/angular apps/site apps/react/invoice-demo apps/edge/rules-api; do
     (
         cd "$package"
         node_modules/.bin/vitest run --configLoader native --config "$config" --maxWorkers=4

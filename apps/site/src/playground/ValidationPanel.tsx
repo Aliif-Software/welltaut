@@ -8,11 +8,11 @@ import {
 import type { CompiledJsonSchema, JsonSchemaIssue } from '@welltaut/json-schema';
 import { useState } from 'react';
 
-import { formatValidationIssueMessage } from '../../../../shared/issue-focus';
-import { SchemaFormat } from '../../../../shared/playground/constants';
-import type { PlaygroundScope } from '../../../../shared/playground/schema-utils';
+import { SelectMenu } from '../../../react/invoice-demo/src/components/SelectMenu';
+import { formatValidationIssueMessage } from '../../../shared/issue-focus';
+import { SchemaFormat } from '../../../shared/playground/constants';
+import type { PlaygroundScope } from '../../../shared/playground/schema-utils';
 import { PreviewPanel } from './PreviewPanel';
-import { SelectMenu } from './SelectMenu';
 
 export interface ValidationPanelProps {
   readonly engine: WtEngine;

@@ -33,7 +33,7 @@ function header(ctx) {
     </button>
     <nav class="utilities" aria-label="WellTaut">
       <a href="/playground">Playground</a>
-      <a href="/" data-cy="view-demo">Invoice demo</a>
+      <a href="/demo" data-cy="view-demo">Invoice demo</a>
       <a href="${repository}">GitHub ${icon('open', 14)}</a>
       <button type="button" class="tool theme" aria-label="Switch theme" hidden>${icon('dark', 19)}${icon('light', 19)}</button>
     </nav>
@@ -60,7 +60,7 @@ function chapters({ pages, base, page }) {
       <div class="mobile-bar"><strong>Documentation</strong><button class="tool close-menu" hidden aria-label="Close navigation">${icon('close')}</button></div>
       ${menus}
       <div class="group more"><strong>More</strong>
-        <a href="/playground">Playground</a><a href="/">Invoice demo</a><a href="${repository}">GitHub</a>
+        <a href="/playground">Playground</a><a href="/demo">Invoice demo</a><a href="${repository}">GitHub</a>
       </div>
     </nav>`;
 }

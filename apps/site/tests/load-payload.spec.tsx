@@ -7,8 +7,8 @@ import {
   SHARE_PAYLOAD_VERSION,
   SchemaFormat,
   ShareMode,
-} from '../../../shared/playground/constants';
-import { encodeSharePayload, type InputsSharePayload } from '../../../shared/playground/share';
+} from '../../shared/playground/constants';
+import { encodeSharePayload, type InputsSharePayload } from '../../shared/playground/share';
 import { usePlaygroundWorkspace } from '../src/playground/usePlaygroundWorkspace';
 
 afterEach(() => {

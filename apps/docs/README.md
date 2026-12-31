@@ -1,6 +1,6 @@
 # WellTaut documentation
 
-The [first calculation](content/overview.md) starts with one invoice line. The site reads the language examples from the package guides and builds standalone HTML. Both invoice demos serve that output at `/docs`.
+The [first calculation](content/overview.md) starts with one invoice line. The site reads the language examples from the package guides and builds standalone HTML. The WellTaut website (`apps/site`) serves that output at `/docs`.
 
 ## Preview locally
 
@@ -11,9 +11,9 @@ pnpm install --frozen-lockfile
 pnpm run docs:dev
 ```
 
-Open [the preview](http://127.0.0.1:4300/docs). Set `PORT` to change the port. The preview includes the React invoice demo at `/` and the playground at `/playground`. It works without a native build. Save a change to a guide, stylesheet or browser script, then refresh after the build message. Restart the server when changing the renderer or adding pages to the catalog. To use the Angular demo instead, run `pnpm run demo:angular` and open [its documentation](http://localhost:4200/docs).
+Open [the preview](http://127.0.0.1:4300/docs). Set `PORT` to change the port. The preview includes the landing page at `/`, the React invoice demo at `/demo`, and the playground at `/playground`. It works without a native build. Save a change to a guide, stylesheet or browser script, then refresh after the build message. Restart the server when changing the renderer or adding pages to the catalog.
 
-For a static build run `pnpm run docs:build`. The result is `apps/docs/dist/docs/`. To serve the complete site, build either demo with its package's `build` script. The final step adds the guides, sitemap, language model files and playground page. Use a static host that serves `index.html` in each directory. Keep `/docs/` out of any catch-all application rewrite.
+For a static build run `pnpm run docs:build`. The result is `apps/docs/dist/docs/`. To serve the complete site, build `apps/site` with its `build` script. The final step adds the guides, sitemap, language model files, demo page, and playground page. Use a static host that serves `index.html` in each directory. Keep `/docs/` out of any catch-all application rewrite.
 
 ## Choose the source
 
@@ -55,7 +55,7 @@ The static checks cover rendered links, old bookmarks, raw Markdown, downloaded 
 
 ```sh
 pnpm --filter @welltaut/docs exec playwright install --only-shell chromium
-pnpm --filter @welltaut/react-invoice-demo run build
+pnpm --filter @welltaut/site run build
 pnpm run docs:test:browser
 ```
 

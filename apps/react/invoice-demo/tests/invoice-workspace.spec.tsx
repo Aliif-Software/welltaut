@@ -1,6 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WtValidation } from '@welltaut/core';
-import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GITHUB_URL } from '../../../shared/site-meta';
@@ -10,22 +9,16 @@ import { InvoiceWorkspace } from '../src/InvoiceWorkspace';
 afterEach(cleanup);
 
 describe('InvoiceWorkspace integration', () => {
-  it('links to the static guides, demo, playground, and source repository', async () => {
-    render(
-      <MemoryRouter initialEntries={['/demo']}>
-        <App />
-      </MemoryRouter>,
-    );
+  it('renders the standalone invoice demo and links to the source repository', async () => {
+    render(<App />);
     expect(await screen.findByText('Line Items (10)')).toBeTruthy();
+    expect(screen.getByText('WellTaut React Invoice Demo')).toBeTruthy();
     const githubLink = screen.getByRole('link', { name: 'View WellTaut on GitHub' });
     expect(githubLink.getAttribute('href')).toBe(GITHUB_URL);
     expect(githubLink.getAttribute('target')).toBe('_blank');
     expect(githubLink.getAttribute('rel')).toBe('noopener noreferrer');
     expect(githubLink.querySelector('svg')).toBeTruthy();
-    const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
-    expect(within(nav).getByRole('link', { name: 'Home' }).getAttribute('href')).toBe('/');
-    expect(within(nav).getByRole('link', { name: 'Demo' }).getAttribute('href')).toBe('/demo');
-    expect(within(nav).getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe('/docs');
+    expect(screen.queryByRole('link', { name: 'Docs' })).toBeNull();
   });
 
   it('seeds sample line items, adds and clears items, and updates decimal totals', () => {
@@ -225,15 +218,5 @@ describe('InvoiceWorkspace integration', () => {
     expect(screen.queryByText('Invoice finalized.')).toBeNull();
     expect((screen.getByLabelText(/Customer Name/i) as HTMLInputElement).value).toBe('Grace Hopper Labs');
     expect(screen.getByText('Line Items (10)')).toBeTruthy();
-  });
-
-  it('redirects unknown routes back to the landing page', async () => {
-    render(
-      <MemoryRouter initialEntries={['/nonexistent-page']}>
-        <App />
-      </MemoryRouter>,
-    );
-
-    expect(await screen.findByRole('heading', { name: 'Exact rules for complex forms and pricing.' })).toBeTruthy();
   });
 });

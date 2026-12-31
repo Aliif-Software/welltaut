@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "vite --port 4201",
-    "dev": "vite --port 4201",
-    "build": "vite build && node ../../../scripts/generate-demo-seo.mjs --out dist --app react",
-    "preview": "vite preview --port 4201",
+    "start": "vite --port 4202",
+    "dev": "vite --port 4202",
+    "build": "vite build",
+    "preview": "vite preview --port 4202",
     "test": "vitest run --config vitest.config.mts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint src tests --import-plugin --node-plugin",
@@ -16,15 +16,11 @@
     "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build"
   },
   "dependencies": {
-    "@codemirror/commands": "^6.11.2",
-    "@codemirror/lang-json": "^6.0.2",
-    "@codemirror/state": "^6.7.6",
     "@welltaut/core": "workspace:*",
     "@welltaut/json-schema": "workspace:*",
     "@welltaut/react": "workspace:*",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7"
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

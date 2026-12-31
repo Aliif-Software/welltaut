@@ -1,17 +1,17 @@
 import { WtEngineContext, WtFormContext } from '@welltaut/react';
 
+import { SelectMenu } from '../../../react/invoice-demo/src/components/SelectMenu';
 import {
   InputTab,
   OutputTab,
   PLAYGROUND_VERSION_LABEL,
   SchemaFormat,
   ShareMode,
-} from '../../../../shared/playground/constants';
-import { getPresetsByFormat } from '../../../../shared/playground/presets';
+} from '../../../shared/playground/constants';
+import { getPresetsByFormat } from '../../../shared/playground/presets';
 import { CodeEditor } from './CodeEditor';
 import { InspectorPanel } from './InspectorPanel';
 import { PlaygroundFormRenderer } from './PlaygroundFormRenderer';
-import { SelectMenu } from './SelectMenu';
 import { usePlaygroundWorkspace, type PlaygroundWorkspaceProps } from './usePlaygroundWorkspace';
 import { ValidationPanel } from './ValidationPanel';
 export type { PlaygroundWorkspaceProps } from './usePlaygroundWorkspace';

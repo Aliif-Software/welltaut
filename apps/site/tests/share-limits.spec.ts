@@ -1,21 +1,21 @@
 import type { EngineValue } from '@welltaut/core';
 import { expect, it } from 'vitest';
 
-import { serializeDownload } from '../../../shared/playground/compile';
-import { JSON_FILE_MAX_BYTES, PresetId, SHARE_PAYLOAD_VERSION, ShareMode } from '../../../shared/playground/constants';
+import { serializeDownload } from '../../shared/playground/compile';
+import { JSON_FILE_MAX_BYTES, PresetId, SHARE_PAYLOAD_VERSION, ShareMode } from '../../shared/playground/constants';
 import {
   collectSchemaFieldPaths,
   MAX_VIEW_MODEL_NODES,
   type JsonObjectSchema,
-} from '../../../shared/playground/schema-utils';
+} from '../../shared/playground/schema-utils';
 import {
   decodeShareHash,
   encodeSharePayload,
   parseUploadedPayload,
   readUploadedPayload,
   type StateSharePayload,
-} from '../../../shared/playground/share';
-import { assertBoundedTree, compactTables, expandTables } from '../../../shared/playground/share-tables';
+} from '../../shared/playground/share';
+import { assertBoundedTree, compactTables, expandTables } from '../../shared/playground/share-tables';
 
 it('preserves JSON omission of undefined cells in otherwise uniform records', () => {
   const missing = { name: 'one', value: undefined };

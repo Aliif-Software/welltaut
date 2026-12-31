@@ -1,8 +1,8 @@
 import { type FieldExplanation, toStructuredData, type WtEngine } from '@welltaut/core';
 import { useState } from 'react';
 
+import { SelectMenu } from '../../../react/invoice-demo/src/components/SelectMenu';
 import { CodeEditor } from './CodeEditor';
-import { SelectMenu } from './SelectMenu';
 
 export interface InspectorPanelProps {
   readonly engine: WtEngine;

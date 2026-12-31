@@ -1,7 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 
-import { PlaygroundFocusTargetDirective } from './playground-focus-target.directive';
-
 export interface SelectMenuOption {
   readonly value: string;
   readonly label: string;
@@ -10,15 +8,12 @@ export interface SelectMenuOption {
 @Component({
   selector: 'app-select-menu',
   standalone: true,
-  imports: [PlaygroundFocusTargetDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div [class]="'relative inline-block ' + hostClass()" (keydown)="onKeyDown($event)" (focusout)="onFocusOut($event)">
       <button
         type="button"
         [attr.data-testid]="testId() ?? null"
-        [attr.data-wt-path]="focusPath() ?? null"
-        [appPlaygroundFocusTarget]="focusPath() ?? null"
         [attr.aria-label]="ariaLabel()"
         aria-haspopup="listbox"
         [attr.aria-expanded]="open()"
@@ -66,7 +61,6 @@ export class SelectMenuComponent {
   readonly options = input.required<readonly SelectMenuOption[]>();
   readonly ariaLabel = input.required<string>();
   readonly testId = input<string | undefined>(undefined);
-  readonly focusPath = input<string | undefined>(undefined);
   readonly hostClass = input('');
   readonly mono = input(false);
 

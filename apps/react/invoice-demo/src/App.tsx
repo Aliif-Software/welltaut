@@ -1,74 +1,10 @@
 import { version as coreVersion } from '@welltaut/core/package.json';
-import { lazy, Suspense, useState } from 'react';
-import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { useState } from 'react';
 
-import {
-  FOOTER_SECTIONS,
-  type FooterSection,
-  GITHUB_URL,
-  TAUTQUOTE_URL,
-  resolveRouteMeta,
-  syncThemeColorMeta,
-} from '../../../shared/site-meta';
-import { LandingPage } from './landing/LandingPage';
-
-const HOME_TITLE = 'WellTaut: Exact Rules for Complex Forms and Pricing';
-const HOME_DESCRIPTION =
-  'Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and WebAssembly with interactive quote graph, invoice demo, playground, and docs.';
-const DEMO_META = {
-  title: 'WellTaut Invoice Demo',
-  description:
-    'Interactive React demo of the WellTaut rule engine with nested collections, exact-decimal computed fields, validation, and undo and redo.',
-};
-
-const SITE_FOOTER_SECTIONS: readonly FooterSection[] = FOOTER_SECTIONS.map((section) =>
-  section.heading === 'Explore'
-    ? {
-        heading: section.heading,
-        links: [
-          { label: 'Home', href: '/' },
-          { label: 'Invoice Demo', href: '/demo' },
-          { label: 'Playground', href: '/playground' },
-          { label: 'Docs', href: '/docs', external: true },
-          { label: 'TautQuote CPQ', href: TAUTQUOTE_URL, external: true },
-        ],
-      }
-    : section,
-);
-
-const InvoiceWorkspace = lazy(async () => ({
-  default: (await import('./InvoiceWorkspace')).InvoiceWorkspace,
-}));
-const PlaygroundWorkspace = lazy(async () => ({
-  default: (await import('./playground/PlaygroundWorkspace')).PlaygroundWorkspace,
-}));
-
-function ExternalArrowIcon({ size = 11, className }: { size?: number; className?: string }) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width={size}
-      height={size}
-      fill="none"
-      viewBox="0 0 24 24"
-      stroke="currentColor"
-      strokeWidth="2"
-      className={className}
-      aria-hidden="true"
-    >
-      <path strokeLinecap="round" strokeLinejoin="round" d="M14 5h5v5M19 5l-9 9" />
-      <path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a1 1 0 00-1 1v11a1 1 0 001 1h11a1 1 0 001-1v-4" />
-    </svg>
-  );
-}
-
-function scrollToTop() {
-  window.scrollTo({ top: 0 });
-}
+import { GITHUB_URL, syncThemeColorMeta } from '../../../shared/site-meta';
+import { InvoiceWorkspace } from './InvoiceWorkspace';
 
 export function App() {
-  const location = useLocation();
-  const routeMeta = resolveRouteMeta(location.pathname, HOME_TITLE, HOME_DESCRIPTION, DEMO_META);
   const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
   );
@@ -88,83 +24,28 @@ export function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-page">
-      <title>{routeMeta.title}</title>
-
-      {/* Header */}
       <header className="sticky top-0 z-50 bg-surface/90 backdrop-blur border-b border-line">
         <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 min-h-14 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
-            <Link
-              to="/"
-              onClick={scrollToTop}
-              className="inline-flex items-center gap-2.5 min-w-0 text-foreground hover:opacity-90"
-            >
-              <div className="w-8 h-8 shrink-0 rounded-lg bg-logo text-on-brand flex items-center justify-center">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="16"
-                  height="16"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  aria-hidden="true"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"
-                  />
-                </svg>
-              </div>
-              <span className="text-sm font-semibold text-foreground whitespace-nowrap">WellTaut</span>
-            </Link>
-            <nav aria-label="Primary navigation" className="flex items-center gap-1 sm:ml-2">
-              <NavLink
-                to="/"
-                end
-                onClick={scrollToTop}
-                data-cy="view-home"
-                className={({ isActive }) =>
-                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
-                  }`
-                }
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 shrink-0 rounded-lg bg-logo text-on-brand flex items-center justify-center">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
               >
-                Home
-              </NavLink>
-              <NavLink
-                to="/demo"
-                onClick={scrollToTop}
-                data-cy="view-demo"
-                className={({ isActive }) =>
-                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
-                  }`
-                }
-              >
-                Demo
-              </NavLink>
-              <NavLink
-                to="/playground"
-                onClick={scrollToTop}
-                data-cy="view-playground"
-                className={({ isActive }) =>
-                  `inline-flex h-7 items-center border-b-2 px-2 text-xs font-medium transition-colors ${
-                    isActive ? 'border-brand text-foreground' : 'border-transparent text-muted hover:text-foreground'
-                  }`
-                }
-              >
-                Playground
-              </NavLink>
-              <a
-                href="/docs"
-                data-cy="view-docs"
-                className="inline-flex h-7 items-center border-b-2 border-transparent px-2 text-xs font-medium text-muted transition-colors hover:text-foreground"
-              >
-                Docs
-              </a>
-            </nav>
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"
+                />
+              </svg>
+            </div>
+            <span className="text-sm font-semibold text-foreground whitespace-nowrap">WellTaut React Invoice Demo</span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <a
@@ -236,98 +117,14 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Content */}
       <main className="flex-1 mx-auto w-full px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-8">
-        <Suspense fallback={<p role="status">Loading page</p>}>
-          <Routes>
-            <Route path="/" element={<LandingPage />} />
-            <Route path="/demo" element={<InvoiceWorkspace />} />
-            <Route path="/playground" element={<PlaygroundWorkspace />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Suspense>
+        <InvoiceWorkspace />
       </main>
 
-      {/* Footer */}
       <footer className="border-t border-line bg-surface">
-        <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-10">
-          <div className="grid grid-cols-1 gap-8 md:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]">
-            <div className="space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 shrink-0 rounded-md bg-logo text-on-brand flex items-center justify-center">
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="14"
-                    height="14"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    aria-hidden="true"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"
-                    />
-                  </svg>
-                </div>
-                <span className="text-sm font-semibold text-foreground">WellTaut</span>
-              </div>
-              <p className="max-w-xs text-xs leading-relaxed text-muted">
-                Deterministic rule and exact-decimal computation engine across TypeScript, Python, .NET, C, and
-                WebAssembly.
-              </p>
-              <a
-                href={TAUTQUOTE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-md border border-line bg-inset px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-line-hover hover:bg-surface-hover"
-              >
-                Try TautQuote CPQ demo
-                <ExternalArrowIcon size={12} />
-              </a>
-            </div>
-
-            {SITE_FOOTER_SECTIONS.map((section) => (
-              <div key={section.heading}>
-                <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">{section.heading}</h2>
-                <ul className="mt-3 space-y-2">
-                  {section.links.map((link) => {
-                    const isHttp = link.href.startsWith('http');
-                    return (
-                      <li key={link.href}>
-                        {link.external ? (
-                          <a
-                            href={link.href}
-                            target={isHttp ? '_blank' : undefined}
-                            rel={isHttp ? 'noopener noreferrer' : undefined}
-                            className="inline-flex items-center gap-1 text-xs text-dim transition-colors hover:text-foreground"
-                          >
-                            {link.label}
-                            {isHttp ? <ExternalArrowIcon className="text-muted" /> : null}
-                          </a>
-                        ) : (
-                          <Link
-                            to={link.href}
-                            onClick={scrollToTop}
-                            className="text-xs text-dim transition-colors hover:text-foreground"
-                          >
-                            {link.label}
-                          </Link>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-5 text-xs text-muted">
-            <span>WellTaut {new Date().getFullYear()}, MIT License</span>
-            <span className="font-mono">v{coreVersion}</span>
-          </div>
+        <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+          <span>Built with WellTaut React, {new Date().getFullYear()}, MIT License</span>
+          <span className="font-mono">v{coreVersion}</span>
         </div>
       </footer>
     </div>
