@@ -52,7 +52,12 @@ priv fn scoped_precision_input(key: str, path: str, move dependency: str) -> str
     dependency
 }
 
-priv fn PrecisionIndex.column(mut index: PrecisionIndex, path: str, columns: Map<str, Vec<str>>) -> bool {
+priv fn PrecisionIndex.column(mut index: PrecisionIndex, cells: Map<str, Cell>, path: str, columns: Map<str, Vec<str>>) -> bool {
+    if cells.get_view(path) is .Some(Cell.Column { paths: members }) {
+        if members.is_empty() { return false }
+        for member in members { index.link(member.clone(), path) }
+        return true
+    }
     let key = wildcard_column(path)
     let .Some(members) = columns.get_view(key) else { return false }
     let found = false
@@ -94,7 +99,7 @@ priv fn resolve_precision(mut s: Session, symbols: Symbols, columns: Map<str, Ve
 
 priv fn propagate_precision(s: Session, move index: PrecisionIndex, columns: Map<str, Vec<str>>, values: Map<str, Vec<str>>) -> Set<str> {
     while index.pending.try_pop() is .Some(path) {
-        if path.contains("[*]") && index.column(path, columns) { continue }
+        if path.contains("[*]") && index.column(s.cells, path, columns) { continue }
         let key = path.clone()
         if !s.layout.fields.contains(path) && !s.template_inputs.contains(path) {
             if !path.contains("[") { continue }

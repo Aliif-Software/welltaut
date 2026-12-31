@@ -220,7 +220,8 @@ test "projected row reads match sealed cells across empty columns, numeric slots
     let details = execute_command(mut live, explain)?
     assert before.contains("\"value\":\"68.2\"")
     let .Some(draft) = live.stages[0].pending_rows else { assert false; return }
-    let .Some(row) = row_formula(draft, live.stages[0].state, "orders[0].sum", "orders[0]") else { assert false; return }
+    let parsed = Map.new<str, Expression>()
+    let .Some(row) = row_formula(draft, live.stages[0].state, "orders[0].sum", "orders[0]", mut parsed) else { assert false; return }
     let .Some(Cell.Column { paths }) = row.cells.get_view("orders[0].items[*].p") else { assert false; return }
     assert paths[2] == "orders[0].items[2].p" && paths[10] == "orders[0].items[10].p"
     let _ = execute_command(mut live, "{\"stage\":{\"seal\":null}}")?

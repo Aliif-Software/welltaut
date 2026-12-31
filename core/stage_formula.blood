@@ -4,7 +4,7 @@ namespace welltaut
 // only its immediate inputs. The draft already holds normalized values.
 // Keep lookup, visibility, chained calculations and missing/empty columns
 // on the scoped compiler, which also resolves template precision.
-priv fn row_formula(draft: Draft, source: Session, path: str, prefix: str) -> Option<Session> {
+priv fn row_formula(draft: Draft, source: Session, path: str, prefix: str, mut parsed: Map<str, Expression>) -> Option<Session> {
     let .Some(field) = draft.layout.fields.get_view(path) else { return .None }
     if field.rule.is_none() || field.runtime || source.layout.positions || !source.host.definitions.is_empty() { return .None }
     let .Some(members) = draft.contents.members.get_view(prefix) else { return .None }
@@ -12,18 +12,18 @@ priv fn row_formula(draft: Draft, source: Session, path: str, prefix: str) -> Op
     row.layout.decimal = draft.layout.decimal
     row.layout.default_decimal = draft.layout.default_decimal
     row.layout.reply_limit = draft.layout.reply_limit
-    let symbols = Symbols { names: Set.new(), templates: Map.new() }
+    let names = Set.new<str>()
     for name in members.items_view() {
         let .Some(member) = draft.layout.fields.get_view(name) else { continue }
         if member.visibility.is_some() || member.has_checks || member.runtime { return .None }
         if name != path && member.rule.is_some() { return .None }
-        let _ = symbols.names.insert(name.clone())
+        let _ = names.insert(name.clone())
         if member.template is .Some(id) {
-            try { index_template(draft.layout, name, id, mut symbols)? } catch { SessionIssue { .. } => return .None }
+            index_template_names(draft.layout, name, id, mut names)
         }
     }
     let inferred = Map.new<str, Vec<str>>()
-    try { compile_field(mut row, path, field, symbols.names, false, mut inferred)? } catch { SessionIssue { .. } => return .None }
+    try { compile_field(mut row, path, field, names, false, mut inferred, mut parsed)? } catch { SessionIssue { .. } => return .None }
     let .Some(deps) = row.graph.declarations.get_view(path) else { return .None }
     let decimal = false
     for dep in deps {

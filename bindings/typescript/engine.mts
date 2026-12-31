@@ -1,3 +1,4 @@
+import { withTrustedJson } from './array-transport.mts';
 import { maxSessionBytes } from './calculate.mts';
 import { captureAction } from './commands.mts';
 import { getCompact, type CompactOps } from './compact.mts';
@@ -420,7 +421,12 @@ export class Engine {
   }
   explain(path: string) {
     this.assertCompiled();
-    return request(this.readSession, { explain: path }).explanation;
+    const command = { explain: path };
+    return (
+      typeof path === 'string'
+        ? withTrustedJson(command, () => request(this.readSession, command))
+        : request(this.readSession, command)
+    ).explanation;
   }
   isComputedField(path: string) {
     if (!this.isCompiled()) return false;

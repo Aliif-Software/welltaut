@@ -1,3 +1,4 @@
+import { isTrustedJson, withTrustedJson } from './array-transport.mts';
 import type { Command, FunctionCommand, ReadCommand, Session, SessionResult } from './calculate.mjs';
 import type { Action, ChangeSet, TransactionIdentity } from './engine-options.mjs';
 import { WtProtocolError } from './errors.mts';
@@ -11,7 +12,10 @@ export type SyncResult<T> = T & (Extract<T, PromiseLike<unknown>> extends never 
 export function stageReader(owner: Session): Session {
   return {
     execute<C extends Command | FunctionCommand>(command: C): SessionResult<C> {
-      return owner.execute({ stage: { read: command as ReadCommand } }) as SessionResult<C>;
+      const envelope = { stage: { read: command as ReadCommand } };
+      return (
+        isTrustedJson(command) ? withTrustedJson(envelope, () => owner.execute(envelope)) : owner.execute(envelope)
+      ) as SessionResult<C>;
     },
     onRevision: (fn) => owner.onRevision(fn),
     dispose() {

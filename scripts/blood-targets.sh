@@ -29,8 +29,11 @@ python3 scripts/blood-native.py "$out"
 )
 # Fold duplicate branches first. Removing unused function arguments then
 # exposes equivalent functions for the last merge. All consumers use this file.
+node scripts/blood-growth.mjs "$out/welltaut.raw.wasm" "$out/welltaut.grown.wasm"
 PATH="$PWD/node_modules/.bin:$PATH"
 for name in welltaut welltaut-scalar welltaut-pattern; do
+    input="$out/$name.raw.wasm"
+    if [ "$name" = welltaut ]; then input="$out/welltaut.grown.wasm"; fi
     wasm-opt --enable-simd --enable-bulk-memory \
         --enable-sign-ext --enable-mutable-globals --enable-nontrapping-float-to-int \
         --enable-multivalue --duplicate-function-elimination --merge-similar-functions \
@@ -40,7 +43,7 @@ for name in welltaut welltaut-scalar welltaut-pattern; do
         --merge-blocks --remove-unused-brs --optimize-instructions --vacuum \
         --dae-optimizing --vacuum --dce --duplicate-function-elimination \
         --merge-similar-functions --remove-unused-module-elements --vacuum \
-        "$out/$name.raw.wasm" -o "$out/$name.optimized.wasm"
+        "$input" -o "$out/$name.optimized.wasm"
     node scripts/blood-layout.mjs "$out/$name.optimized.wasm" "$out/$name.named.wasm"
     wasm-opt --enable-simd --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
         --enable-nontrapping-float-to-int --enable-multivalue --reorder-functions-by-name --strip-debug \

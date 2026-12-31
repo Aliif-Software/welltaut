@@ -88,3 +88,10 @@ test "compilation plan matches discovery order with overlapping static and wildc
     g.register("items[0].p", ["tax"])
     assert full_plan(g).is_none()
 }
+
+test "compiled wildcard dependency order follows column declaration order" {
+    let live = new_live_session()
+    let _ = execute_command(mut live, "{\"compile\":{\"schema\":{\"items\":{\"collection\":{\"itemSchema\":{\"a\":{\"value\":1},\"b\":{\"value\":2}}}},\"items[0].a\":{\"value\":1},\"items[0].b\":{\"value\":2},\"items[1].a\":{\"value\":3},\"items[1].b\":{\"value\":4},\"total\":{\"rule\":\"SUM(items[*].b) + SUM(items[*].a)\"}}}}")?
+    let deps = live.engine.graph.dependencies("total")
+    assert std.text.join(deps, ",") == "items[*].b,items[*].a,items[0].a,items[1].a,items[0].b,items[1].b"
+}

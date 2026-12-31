@@ -1,3 +1,4 @@
+import { withTrustedJson } from './array-transport.mts';
 import { captureAction, encodeAction, isWrite } from './commands.mts';
 import { plainRecord } from './delivery.mts';
 import type { EngineEvents } from './engine-events.mjs';
@@ -174,7 +175,18 @@ export class Transactions {
       if (from !== undefined && from !== toPosition)
         frame.moves.push({ collectionPath: path, rowKey, from, to: toPosition });
     }
-    if (!alreadyApplied) writeRequest(this.#owner.session, { stage: { apply: encodeAction(isolated) } });
+    if (!alreadyApplied) {
+      const mutation = encodeAction(isolated);
+      const envelope = { stage: { apply: mutation } };
+      if (
+        'type' in mutation &&
+        (mutation.type === 'REMOVE_ITEM' || (mutation.type === 'APPEND_ITEM' && !('payload' in mutation)))
+      ) {
+        withTrustedJson(envelope, () => writeRequest(this.#owner.session, envelope));
+      } else {
+        writeRequest(this.#owner.session, envelope);
+      }
+    }
     frame.rows.stage(isolated);
     if (['REMOVE_ITEM', 'APPEND_ITEM', 'PATCH_METADATA'].includes(isolated.type)) {
       frame.rowIndex?.clear();

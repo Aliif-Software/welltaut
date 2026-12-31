@@ -32,10 +32,31 @@ priv fn collect_symbols(layout: Layout) -> Symbols fails { SessionIssue } {
     symbols
 }
 
+priv fn index_template_names(layout: Layout, owner: str, id: u64, mut names: Set<str>) {
+    let rows = "${owner}[*]"
+    let _ = names.insert(rows.clone())
+    let fields = layout.templates[id]
+    for i in 0..fields.len() {
+        let path = "${rows}.${fields.keys_view()[i]}"
+        let field = fields.values_view()[i]
+        let _ = names.insert(path.clone())
+        if field.template is .Some(child) { index_template_names(layout, path, child, mut names) }
+    }
+}
+
 priv fn declared_rule(path: str, source: str) -> Expression fails { SessionIssue } {
     try { parse_expression(source)? } catch {
         ParseIssue { .. } => fail SessionIssue { code: "COMPILE_INVALID_SYNTAX", path: path.clone() },
     }
+}
+
+// Reusing parsed ASTs avoids re-lexing identical template rules across rows.
+// Only valid expressions enter the cache so syntax errors report the failing path.
+priv fn cached_rule(path: str, source: str, mut parsed: Map<str, Expression>) -> Expression fails { SessionIssue } {
+    if parsed.get_view(source) is .Some(existing) { return existing.to_owned() }
+    let expr = declared_rule(path, source)?
+    parsed.insert(source.clone(), expr.clone())
+    move expr
 }
 
 priv fn calls_decimal(rule: Expression) -> bool {
@@ -92,6 +113,7 @@ priv fn bind_columns(mut s: Session, columns: Map<str, Vec<str>>) {
             if key.contains("[*]") { let _ = patterns.insert(key.clone()) }
         }
     }
+    let has_checks = !s.validation.checks.is_empty()
     for key in patterns.items_view() {
         if key.ends_with("[*]") {
             let keys = wildcard_keys(s.layout.rows, key[..key.len() - 3])
@@ -106,21 +128,21 @@ priv fn bind_columns(mut s: Session, columns: Map<str, Vec<str>>) {
         s.cells.insert(key.clone(), Cell.Column { paths: move selected })
     }
     for i in 0..columns.len() {
-        bind_sorted_column(mut s.graph, columns.keys_view()[i], columns.values_view()[i])
-        if !s.validation.checks.is_empty() {
-            bind_sorted_column(mut s.validation.watchers, columns.keys_view()[i], columns.values_view()[i])
+        bind_sorted_column_cached(mut s.graph, columns.keys_view()[i], columns.values_view()[i], s.cells)
+        if has_checks {
+            bind_sorted_column_cached(mut s.validation.watchers, columns.keys_view()[i], columns.values_view()[i], s.cells)
         }
     }
 }
 
-priv fn compile_field_with(mut s: Session, path: str, field: Declaration, names: Set<str>, declared: Map<str, Declaration>, has_names: bool, symbolic: bool, mut values: Map<str, Vec<str>>) fails { SessionIssue } {
+priv fn compile_field_with(mut s: Session, path: str, field: Declaration, names: Set<str>, declared: Map<str, Declaration>, has_names: bool, symbolic: bool, mut values: Map<str, Vec<str>>, mut parsed: Map<str, Expression>) fails { SessionIssue } {
     let strictness = s.layout.unresolved
     s.layout.unresolved = strictness || field.runtime
     let dependencies = Vec.new<str>()
     let decimal = field_decimal(s.layout, field)
     let infer = field.precision is NumericMode.Infer && field.rule.is_some()
     if field.rule is .Some(source) {
-        let expr = declared_rule(path, source)?
+        let expr = cached_rule(path, source, mut parsed)?
         inspect_calls(mut s.host, expr, path)?
         if field.precision is NumericMode.Infer && calls_decimal(expr) { decimal = true }
         dependencies = if has_names {
@@ -133,7 +155,7 @@ priv fn compile_field_with(mut s: Session, path: str, field: Declaration, names:
     }
     if field.visibility is .Some(visibility) {
         // The graph also orders visibility. Precision follows only value edges.
-        let expr = declared_rule(path, visibility.source)?
+        let expr = cached_rule(path, visibility.source, mut parsed)?
         inspect_calls(mut s.host, expr, path)?
         let inputs = if has_names {
             bind_rule(path, mut expr, names, s.layout)?
@@ -177,8 +199,8 @@ priv fn compile_field_with(mut s: Session, path: str, field: Declaration, names:
     s.layout.unresolved = strictness
 }
 
-priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool, mut values: Map<str, Vec<str>>) fails { SessionIssue } {
-    compile_field_with(mut s, path, field, names, Map.new(), true, symbolic, mut values)?
+priv fn compile_field(mut s: Session, path: str, field: Declaration, names: Set<str>, symbolic: bool, mut values: Map<str, Vec<str>>, mut parsed: Map<str, Expression>) fails { SessionIssue } {
+    compile_field_with(mut s, path, field, names, Map.new(), true, symbolic, mut values, mut parsed)?
 }
 
 priv fn cycle_issue() -> SessionIssue {
@@ -219,15 +241,16 @@ priv fn compile_candidate(move layout: Layout, move today: Option<str>, move inp
     // Take the declaration table out while compiling it. Bindings consult the
     // complete symbol index and the row registry, independent of source order.
     let values = Map.new<str, Vec<str>>()
+    let parsed = Map.new<str, Expression>()
     let fields = std.mem.replace(mut s.layout.fields, Map.new())
     for i in 0..fields.len() {
-        compile_field_with(mut s, fields.keys_view()[i], fields.values_view()[i], symbols.names, fields, has_templates, false, mut values)?
+        compile_field_with(mut s, fields.keys_view()[i], fields.values_view()[i], symbols.names, fields, has_templates, false, mut values, mut parsed)?
     }
     s.layout.fields = move fields
     if s.layout.positions { index_positions(mut s) }
     if !symbols.templates.is_empty() {
         for i in 0..symbols.templates.len() {
-            compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true, mut values)?
+            compile_field(mut s, symbols.templates.keys_view()[i], symbols.templates.values_view()[i], symbols.names, true, mut values, mut parsed)?
         }
         if full_plan(s.graph).is_none() { fail graph_cycle(s.graph) }
         // The initial compile checks hypothetical rows. A live declaration

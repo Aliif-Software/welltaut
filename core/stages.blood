@@ -30,6 +30,7 @@ priv struct Stage {
     binding_failure: Option<SessionIssue> = .None
     local_reads: Option<bool> = .None
     local_templates: Set<u64> = Set.new()
+    formula_cache: Map<str, Expression> = Map.new()
     plan: Option<RecordPlan> = .None
     cursor: u64 = 0
     derived: Derivations = Derivations {}

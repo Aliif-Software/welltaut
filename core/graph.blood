@@ -178,9 +178,15 @@ priv fn Graph.replace_bucket(mut g: Graph, key: str, paths: [str]) {
 
 // Only the compiler supplies sorted columns. A public graph may receive
 // arbitrary path order, which it preserves for dependency enumeration.
-priv fn bind_sorted_column(mut g: Graph, column: str, paths: [str]) {
+priv fn bind_sorted_column_cached(mut g: Graph, column: str, paths: [str], cells: Map<str, Cell>) {
     g.replace_bucket(column, paths)
-    for key in g.partial.targets(column) { g.replace_bucket(key, selected_members(key, paths)) }
+    for key in g.partial.targets(column) {
+        if cells.get_view(key) is .Some(Cell.Column { paths: selected }) {
+            g.replace_bucket(key, selected[..])
+        } else {
+            g.replace_bucket(key, selected_members(key, paths))
+        }
+    }
 }
 
 pub fn Graph.replace_column(mut g: Graph, column: str, paths: [str]) {

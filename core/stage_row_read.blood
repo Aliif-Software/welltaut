@@ -47,7 +47,7 @@ priv fn pending_row(mut stage: Stage, path: str, lookup: bool) -> Option<Session
     let prefix = path[..scope.ends[0]].clone()
     let .Some(draft) = std.mem.replace(mut stage.pending_rows, .None) else { return .None }
     index_contents(mut draft)
-    let row: Option<Session> = if lookup { .None } else { row_formula(draft, stage.state, path, prefix) }
+    let row: Option<Session> = if lookup { .None } else { row_formula(draft, stage.state, path, prefix, mut stage.formula_cache) }
     if row.is_none() { row = scoped_candidate(draft, stage.state, root, scope.indices[0], prefix) }
     stage.pending_rows = .Some(move draft)
     let .Some(candidate) = row else { return .None }

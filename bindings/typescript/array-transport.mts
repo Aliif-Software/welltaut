@@ -4,6 +4,25 @@ type Atom = Exclude<Input, readonly unknown[]> | { $ref: number };
 type Row = Atom[];
 type PackedArray = { $wtArray: Row[] };
 
+// Only internally built, getter-free, array-free command envelopes may bypass
+// the single-read replacer below. Caller-supplied values always go through
+// encodeJson's single-read validation and array packing path.
+let trustedCommand: unknown;
+
+export function isTrustedJson(value: unknown): boolean {
+  return value !== undefined && value === trustedCommand;
+}
+
+export function withTrustedJson<T>(command: unknown, run: () => T): T {
+  const previous = trustedCommand;
+  trustedCommand = command;
+  try {
+    return run();
+  } finally {
+    trustedCommand = previous;
+  }
+}
+
 // Ordinary JSON has no way to express shared children. Put each distinct
 // array in a postorder table once, with indices pointing only backwards.
 // This keeps the wire size proportional to the graph and bounds JSON depth.
@@ -51,6 +70,10 @@ function pack(value: unknown[], checked: WeakSet<object>): PackedArray | undefin
 }
 
 export function encodeJson(request: unknown): string {
+  if (request !== undefined && request === trustedCommand) {
+    trustedCommand = undefined;
+    return JSON.stringify(request);
+  }
   const checked = new WeakSet<object>();
   return JSON.stringify(request, (_key, v) => {
     if (typeof v === 'number' && !Number.isFinite(v)) throw new TypeError('Expected a finite input');

@@ -164,6 +164,7 @@ priv fn bind_pending_rows(mut stage: Stage) fails { SessionIssue } {
     let .Some(draft) = std.mem.replace(mut stage.pending_rows, .None) else { return }
     stage.local_reads = .None
     stage.local_templates.clear()
+    stage.formula_cache.clear()
     stage.append_only = true
     try {
         let candidate = compile_replacement(move draft, stage.state, true)?
