@@ -9,10 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- Node and browser builds can calculate exact decimal invoices and edit
+  integer quantities without loading the full engine. The full engine
+  handles wider values, repeating quotients and custom decimal policies.
 - Blood reduces Node startup memory by escaping Unicode literals in
   the JavaScript bundle. Simple formulas can use `welltaut-scalar.wasm`
   before the engine needs `welltaut.wasm`. Keep both files beside the
-  Node entry. Browser bundles embed the full module.
+  Node entry. The browser entry compresses the full engine and starts
+  simple documents on the scalar module. Use `@welltaut/core/external`
+  to serve the full module separately. Standalone pattern checks now
+  use a small build of the same Blood matcher.
 - Blood binds plain field names directly in eligible formulas and reuses
   graph dependencies for decimal inference. The first invoice can skip
   unrelated session handlers.

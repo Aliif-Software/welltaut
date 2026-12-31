@@ -14,12 +14,23 @@ python3 scripts/blood-native.py "$out"
 (
     cd scalar_core
     if [ -n "${WASM_CC:-}" ]; then export BLOOD_CC="$WASM_CC"; fi
-    blood build welltaut_scalar --release --opt z --target wasm32-unknown --emit cdylib -o "$out/welltaut-scalar.raw.wasm"
+    blood build welltaut_scalar --release --opt z --lto full --target wasm32-unknown --emit cdylib -o "$out/welltaut-scalar.raw.wasm"
+)
+# The browser's standalone pattern helpers use exactly the parser and
+# bounded search from Core, with a UTF-16 interface and no session machinery.
+(
+    src=$(mktemp -d)
+    trap 'rm -rf -- "$src"' EXIT
+    cp pattern_core/*.blood core/text_units.blood core/pattern_machine.blood \
+        core/pattern_parser.blood core/pattern_units.blood "$src/"
+    cd "$src"
+    if [ -n "${WASM_CC:-}" ]; then export BLOOD_CC="$WASM_CC"; fi
+    blood build welltaut --release --opt z --lto full --target wasm32-unknown --emit cdylib -o "$out/welltaut-pattern.raw.wasm"
 )
 # Fold duplicate branches first. Removing unused function arguments then
 # exposes equivalent functions for the last merge. All consumers use this file.
 PATH="$PWD/node_modules/.bin:$PATH"
-for name in welltaut welltaut-scalar; do
+for name in welltaut welltaut-scalar welltaut-pattern; do
     wasm-opt --enable-simd --enable-bulk-memory \
         --enable-sign-ext --enable-mutable-globals --enable-nontrapping-float-to-int \
         --enable-multivalue --duplicate-function-elimination --merge-similar-functions \
@@ -34,7 +45,7 @@ for name in welltaut welltaut-scalar; do
     wasm-opt --enable-simd --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
         --enable-nontrapping-float-to-int --enable-multivalue --reorder-functions-by-name --strip-debug \
         "$out/$name.named.wasm" -o "$out/$name.wasm"
-    if [ "$name" = welltaut-scalar ]; then
+    if [ "$name" != welltaut ]; then
         wasm-opt --enable-simd --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
             --enable-nontrapping-float-to-int --enable-multivalue -Oz --converge --strip-debug \
             "$out/$name.wasm" -o "$out/$name.oz.wasm"

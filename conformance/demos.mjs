@@ -74,7 +74,9 @@ async function verify(name, directory) {
   for (const file of files) {
     if (!file.endsWith('.js')) continue;
     const text = await readFile(join(directory, file), 'utf8');
-    modules += text.split('AGFzbQEAAAA').length - 1;
+    // Only count the compressed full module. Scalar and pattern modules
+    // have separate payloads and can be tree-shaken independently.
+    modules += text.match(/KLUv\/[A-Za-z0-9+/]{32}/g)?.length ?? 0;
   }
   assert.equal(modules, 1, name + ' must ship exactly one embedded WebAssembly module');
   await run(process.execPath, [

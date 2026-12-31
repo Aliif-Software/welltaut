@@ -1,7 +1,7 @@
 namespace welltaut
 
 // Binary fast path for flat schemas without collections, visibility,
-// validations, precision overrides, host extensions or calendar calls.
+// validations, custom decimal policies, host extensions or calendar calls.
 // Returns 0 before mutating session state so callers can fall back to JSON
 // for unsupported envelopes, errors or exact response diagnostics.
 priv const COMPACT_VERSION: u8 = 1
@@ -99,14 +99,17 @@ priv fn decode_compact_layout(input: [u8]) -> Option<(Layout, u64)> {
             field.initial = .Some(Value.Number { value: if n == 0.0 { 0.0 } else { n } })
             bound += 64
             at += 8
-        } else if tag == 5 || tag == 6 {
+        } else if tag == 5 || tag == 6 || tag == 7 {
             if at + 4 > input.len() { return .None }
             let len = read_u32(input, at)
             at += 4
             if at + len > input.len() { return .None }
             let .Some(text) = ascii_text(input, at, at + len) else { return .None }
             at += len
-            if tag == 5 {
+            if tag == 5 || tag == 7 {
+                // Keep the declared spelling for getSchema and reset when a
+                // scalar session promotes after editing a different input.
+                if tag == 7 { field.precision = .Decimal }
                 field.initial = .Some(Value.Text { value: move text })
                 bound += 6 * len
             } else {
@@ -144,6 +147,9 @@ pub fn session_compile_v1(handle: u64, input: [u8], mut output: [u8]) -> i32 {
             if cell is Cell.Failed { .. } { return 0 }
             if cell is Cell.Ready { value: Value.Text { value } } {
                 size += 6 * value.len()
+            } else if cell is Cell.Ready { value: Value.Exact { value } } {
+                let text = try { value.canonical()? } catch { EvalIssue { .. } => return 0 }
+                size += 6 * text.len()
             } else if !(cell is Cell.Ready { value: Value.Number { .. } }) &&
                 !(cell is Cell.Ready { value: Value.Boolean { .. } }) &&
                 !(cell is Cell.Ready { value: Value.Null }) &&

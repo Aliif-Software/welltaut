@@ -4,6 +4,8 @@ import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { browserPayload } from './blood-browser.mjs';
+
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = resolve(root, 'build/blood');
 const destination = join(out, 'core');
@@ -13,6 +15,10 @@ const modulePath = join(out, 'welltaut.wasm');
 const bytes = await readFile(modulePath);
 const scalarPath = join(out, 'welltaut-scalar.wasm');
 const scalarBytes = await readFile(scalarPath);
+const patternBytes = await readFile(join(out, 'welltaut-pattern.wasm'));
+if (WebAssembly.Module.imports(await WebAssembly.compile(patternBytes)).length)
+  throw new Error('The pattern module must load without host imports');
+const payload = await browserPayload(bytes);
 const wasm = await WebAssembly.compile(bytes);
 const scalarWasm = await WebAssembly.compile(scalarBytes);
 if (WebAssembly.Module.imports(wasm).length) throw new Error('The core must load without host imports');
@@ -29,14 +35,21 @@ pkg.version = version;
 // that request the module or browser condition get the portable build,
 // including SSR bundlers that would otherwise move the JS without its WASM.
 pkg.module = 'dist/browser.mjs';
+pkg.exports['./external'] = {};
 for (const [mode, ext] of [
   ['import', 'mjs'],
   ['require', 'js'],
 ]) {
   const entry = pkg.exports['.'][mode];
+  const external = './dist/external.' + ext;
+  pkg.exports['./external'][mode] = {
+    types: './dist/external.d.' + (mode === 'import' ? 'mts' : 'ts'),
+    default: external,
+  };
   const portable = './dist/browser.' + ext;
   pkg.exports['.'][mode] = {
     types: entry.types,
+    'welltaut-external': external,
     browser: portable,
     module: './' + pkg.module,
     node: entry.default,
@@ -45,15 +58,30 @@ for (const [mode, ext] of [
 }
 pkg.exports['.'] = { workerd: { types: './dist/index.d.mts', default: './dist/worker.mjs' }, ...pkg.exports['.'] };
 pkg.exports['./welltaut.wasm'] = { types: './dist/wasm-exports.d.ts', default: './dist/welltaut.wasm' };
-pkg.exports['./welltaut-scalar.wasm'] = './dist/welltaut-scalar.wasm';
+pkg.exports['./welltaut-scalar.wasm'] = {
+  types: './dist/wasm-scalar-exports.d.ts',
+  default: './dist/welltaut-scalar.wasm',
+};
+pkg.typesVersions['*']['welltaut-scalar.wasm'] = ['dist/wasm-scalar-exports.d.ts'];
+pkg.typesVersions['*'].external = ['dist/external.d.ts'];
 pkg.typesVersions['*']['welltaut.wasm'] = ['dist/wasm-exports.d.ts'];
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 await Promise.all([
   copyFile(modulePath, join(dist, 'welltaut.wasm')),
   copyFile(join(out, 'welltaut-scalar.wasm'), join(dist, 'welltaut-scalar.wasm')),
+  copyFile(join(root, 'bindings/typescript/wasm-scalar-exports.d.mts'), join(dist, 'wasm-scalar-exports.d.ts')),
   copyFile(join(root, 'bindings/typescript/wasm-exports.d.mts'), join(dist, 'wasm-exports.d.ts')),
-  copyFile(join(root, 'LICENSE'), join(destination, 'LICENSE')),
+  writeFile(
+    join(destination, 'LICENSE'),
+    (await readFile(join(root, 'LICENSE'), 'utf8')) +
+      '\nBundled browser decoder (zstddec)\n\n' +
+      (await readFile(join(root, 'node_modules/zstddec/LICENSE'), 'utf8')),
+  ),
+  writeFile(
+    join(dist, 'external.d.ts'),
+    "export * from './index.js';\nexport declare function installWasm(module: WebAssembly.Module): void;\n",
+  ),
   copyFile(join(root, 'bindings/typescript/README.md'), join(destination, 'README.md')),
   copyFile(join(root, 'bindings/typescript/CHANGELOG.md'), join(destination, 'CHANGELOG.md')),
   writeFile(join(destination, 'package.json'), JSON.stringify(pkg, null, 2) + '\n'),
@@ -74,6 +102,9 @@ const groups = [
   ['engine', /[/\\]bindings[/\\]typescript[/\\]engine\.mts$/],
   ['validation', /[/\\]bindings[/\\]typescript[/\\](validation-client\.ts|validation\.mts)$/],
   ['async-validation', /[/\\]async-validation\.mts$/],
+  ['standalone', /[/\\]bindings[/\\]typescript[/\\](standalone\.mts|wasm-decode\.ts)$/],
+  ['matcher', /[/\\]bindings[/\\]typescript[/\\]browser-pattern\.ts$/],
+  ['external-runtime', /[/\\]bindings[/\\]typescript[/\\]runtime-external\.ts$/],
   ['wasm', /[/\\]bindings[/\\]typescript[/\\]runtime\.ts$/],
 ];
 
@@ -95,13 +126,29 @@ function nodeModule(format) {
   };
 }
 
+// Both ESM entries share the same client chunks. Give the external entry
+// its own runtime closure so installing a module never affects other imports.
+const externalEntry = join(root, 'bindings/typescript/external.ts');
+const externalRuntime = join(root, 'bindings/typescript/runtime-external.ts');
+const externalModule = {
+  name: 'external-wasm',
+  resolveId(id, importer) {
+    if (importer === externalEntry && id === './runtime') return externalRuntime;
+    if (importer === externalRuntime && id === './wasm') return join(root, 'bindings/typescript/wasm-external.ts');
+  },
+  load(id) {
+    if (id === externalRuntime) return readFile(join(root, 'bindings/typescript/runtime.ts'), 'utf8');
+  },
+};
 const workerModule = {
   name: 'static-wasm',
   resolveId(id) {
     if (id === './wasm') return '\0worker-wasm';
+    if (id === './wasm-scalar') return '\0no-scalar';
     if (id === './welltaut.wasm') return { id, external: true };
   },
   load(id) {
+    if (id === '\0no-scalar') return 'export function loadScalarModule() {}';
     if (id === '\0worker-wasm') return "import wasm from './welltaut.wasm'; export function loadModule(){return wasm}";
   },
 };
@@ -110,18 +157,33 @@ const forbidden =
 async function emit(name, format) {
   const worker = name === 'worker';
   const node = name === 'index';
-  const entry = name === 'adapter' ? 'packages/core/src/adapter.ts' : 'bindings/typescript/public.ts';
+  const external = name === 'external';
+  const browserEsm = name === 'browser' && format === 'esm';
+  const entry =
+    name === 'adapter'
+      ? 'packages/core/src/adapter.ts'
+      : external
+        ? externalEntry
+        : name === 'browser'
+          ? 'bindings/typescript/browser.ts'
+          : 'bindings/typescript/public.ts';
   const bundle = await rolldown({
     cwd: root,
-    input: { [name]: entry },
+    input: browserEsm ? { browser: entry, external: externalEntry } : { [name]: entry },
     // Match the published sideEffects flag. Otherwise a re-export in the
     // client barrel produces a spurious bare import of the validation chunk.
     treeshake: { moduleSideEffects: false },
     platform: node ? 'node' : 'neutral',
-    plugins: node ? [nodeModule(format)] : worker ? [workerModule] : [],
+    plugins: node ? [nodeModule(format)] : worker ? [workerModule] : external || browserEsm ? [externalModule] : [],
     transform: {
       target: 'es2022',
-      define: name !== 'browser' ? {} : { WELLTAUT_WASM_BASE64: JSON.stringify(bytes.toString('base64')) },
+      define: {
+        ...(name === 'browser' && payload.define),
+        ...((name === 'browser' || external) && {
+          WELLTAUT_SCALAR_BASE64: JSON.stringify(scalarBytes.toString('base64')),
+          WELLTAUT_PATTERN_BASE64: JSON.stringify(patternBytes.toString('base64')),
+        }),
+      },
     },
   });
   try {
@@ -132,7 +194,7 @@ async function emit(name, format) {
       // Escape non-ASCII literals so V8 can keep the Node entry in a
       // one-byte string, including when a helper uses Unicode symbols.
       charset: node ? 'ascii' : 'utf8',
-      minify: node,
+      minify: node || (external && format === 'cjs'),
       format,
       entryFileNames: '[name]' + ext,
       chunkFileNames: (node ? 'node-' : '') + '[name]' + ext,
@@ -162,6 +224,7 @@ await Promise.all([
   emit('index', 'cjs'),
   emit('browser', 'esm'),
   emit('browser', 'cjs'),
+  emit('external', 'cjs'),
   emit('adapter', 'esm'),
   emit('adapter', 'cjs'),
   emit('worker', 'esm'),
@@ -180,7 +243,7 @@ execFileSync(
   ],
   { cwd: core, stdio: 'inherit' },
 );
-execFileSync(process.execPath, [join(root, 'scripts/emit-esm-types.mjs'), 'index', 'adapter'], {
+execFileSync(process.execPath, [join(root, 'scripts/emit-esm-types.mjs'), 'index', 'adapter', 'external'], {
   cwd: destination,
   stdio: 'inherit',
 });

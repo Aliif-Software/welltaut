@@ -89,4 +89,4 @@ The `npm` directory contains the five versioned archives. Install the core archi
 npm install /path/to/sdk/npm/welltaut-core-0.0.1.tgz
 ```
 
-Node loads `welltaut-scalar.wasm` for simple formulas and loads `welltaut.wasm` on demand for features such as collections and decimal arithmetic. Keep both files beside the Node entry if copying it manually. Browser bundles embed the full module. The `workerd` export uses a static WASM import. The snapshot format is V2. The v1 suffix on the native entry points identifies the ABI.
+Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. The `workerd` export uses a static WASM import. The snapshot format is V2. The v1 suffix on the native entry points identifies the ABI.

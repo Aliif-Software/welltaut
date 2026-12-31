@@ -1,0 +1,129 @@
+namespace welltaut_scalar
+
+// A bounded subset of Core's default decimal policy. Store the signed integer
+// coefficient in the existing number slot (all 15-digit integers are exactly
+// representable). Never convert a fractional double into an exact operand.
+priv const FIXED_MAX: i64 = 999999999999999
+
+priv fn fixed_integer(n: f64) -> bool {
+    n >= -FIXED_MAX.to_f64() && n <= FIXED_MAX.to_f64() && n.to_i64().to_f64() == n
+}
+
+priv fn fixed_value(coefficient: i64, places: u8) -> Option<Val> {
+    if coefficient < -FIXED_MAX || coefficient > FIXED_MAX { return .None }
+    let n = coefficient
+    let scale = places
+    while scale > 0 && n % 10 == 0 {
+        n /= 10
+        scale -= 1
+    }
+    if scale > 15 { return .None }
+    .Some(Val { kind: KIND_DECIMAL, b: false, n: n.to_f64(), scale, data_off: 0, data_len: 0 })
+}
+
+priv fn fixed_input(raw: [u8]) -> Option<Val> {
+    if raw.is_empty() || raw.len() > 18 { return .None }
+    let negative = raw[0] == '-'
+    let start: u64 = if negative { 1 } else { 0 }
+    if start == raw.len() || !is_digit(raw[start]) { return .None }
+    if raw[start] == '0' && start + 1 < raw.len() && raw[start + 1] != '.' { return .None }
+    let n: i64 = 0
+    let dot = false
+    let scale: u8 = 0
+    for i in start..raw.len() {
+        let c = raw[i]
+        if c == '.' && !dot {
+            dot = true
+        } else {
+            if !is_digit(c) { return .None }
+            n = n * 10 + (c - '0').to_i64()
+            if n > FIXED_MAX { return .None }
+            if dot { scale += 1 }
+        }
+    }
+    if dot && scale == 0 { return .None }
+    fixed_value(if negative { -n } else { n }, scale)
+}
+
+priv fn fixed_op(op: u8, left: Val, right: Val) -> Option<Val> {
+    let a = left.n.to_i64()
+    let b = right.n.to_i64()
+    if op == OP_DIV {
+        if b == 0 { return .None }
+        // Long division retains every digit. A remaining fraction at the
+        // scale or coefficient limit needs Core's rational representation.
+        let q = a / b
+        let remainder = a % b
+        let places = left.scale
+        while remainder != 0 || places < right.scale {
+            if places >= right.scale + 15 { return .None }
+            remainder *= 10
+            q = q * 10 + remainder / b
+            if q < -FIXED_MAX || q > FIXED_MAX { return .None }
+            remainder %= b
+            places += 1
+        }
+        return fixed_value(q, places - right.scale)
+    }
+    if op == OP_MUL {
+        let magnitude = if b < 0 { -b } else { b }
+        if magnitude != 0 && (if a < 0 { -a } else { a }) > FIXED_MAX / magnitude { return .None }
+        return fixed_value(a * b, left.scale + right.scale)
+    }
+    if op != OP_ADD && op != OP_SUB { return .None }
+    let scale = if left.scale > right.scale { left.scale } else { right.scale }
+    for _ in left.scale..scale {
+        if a < -FIXED_MAX / 10 || a > FIXED_MAX / 10 { return .None }
+        a *= 10
+    }
+    for _ in right.scale..scale {
+        if b < -FIXED_MAX / 10 || b > FIXED_MAX / 10 { return .None }
+        b *= 10
+    }
+    fixed_value(if op == OP_ADD { a + b } else { a - b }, scale)
+}
+
+// The full engine exposes canonical decimal strings. Write the same length-
+// prefixed ASCII for exports, board reads and edit replies, without allocation.
+priv fn write_fixed(mut output: [u8], at: u64, coefficient: f64, scale: u8, short: bool) -> u64 {
+    let negative = coefficient < 0.0
+    let n = (if negative { -coefficient } else { coefficient }).to_u64()
+    let places = scale.to_u64()
+    let digits: u64 = 1
+    let tmp = n
+    while tmp >= 10 { digits += 1; tmp /= 10 }
+    if digits <= places { digits = places + 1 }
+    let len = digits
+    if negative { len += 1 }
+    if places > 0 { len += 1 }
+    let prefix: u64 = if short { 2 } else { 4 }
+    let end = at + prefix + len
+    if end > output.len() { return 0 }
+    if short { put_u16(mut output, at, len) } else { put_u32(mut output, at, len) }
+    if negative { output[at + prefix] = '-' }
+    let pos = end
+    for i in 0..digits {
+        if i == places && places > 0 { pos -= 1; output[pos] = '.' }
+        pos -= 1
+        output[pos] = '0' + (n % 10).to_u8()
+        n /= 10
+    }
+    end
+}
+
+test "fixed arithmetic declines excess precision before rounding" {
+    let .Some(x) = fixed_value(125, 2) else { assert false; return }
+    let .Some(y) = fixed_value(-5, 1) else { assert false; return }
+    let .Some(sum) = fixed_op(OP_ADD, x, y) else { assert false; return }
+    assert sum.n == 75.0 && sum.scale == 2
+    let .Some(product) = fixed_op(OP_MUL, x, y) else { assert false; return }
+    assert product.n == -625.0 && product.scale == 3
+    let .Some(quotient) = fixed_op(OP_DIV, x, y) else { assert false; return }
+    assert quotient.n == -25.0 && quotient.scale == 1
+    let .Some(inverse) = fixed_op(OP_DIV, y, x) else { assert false; return }
+    assert inverse.n == -4.0 && inverse.scale == 1
+    let .Some(limit) = fixed_value(FIXED_MAX, 0) else { assert false; return }
+    assert fixed_op(OP_MUL, limit, x).is_none()
+    assert fixed_op(OP_SUB, limit, y).is_none()
+    assert fixed_value(1, 16).is_none()
+}

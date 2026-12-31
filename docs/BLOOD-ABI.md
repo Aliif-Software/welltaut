@@ -50,6 +50,10 @@ A live reply defaults to a maximum size of 4 MiB. Set `options.maxReplyBytes` on
 
 With `retainHistory: false`, a value-only commit can write the reply directly from the current cells. Blood checks the reply size before committing. It can prepare independent results up front or keep the rollback journal until the reply fits. If the command returns `WT_RESPONSE_TOO_LARGE`, the values and revision stay unchanged. A short output buffer during **take** is different. The command has already run and the reply is pending.
 
+## Compact schema promotion
+
+The JavaScript binding retains the bytes accepted by `wt_scalar_compile_v1` for promotion through `wt_session_compile_v1`. Field tag 7 carries a string default with explicit `DECIMAL` precision, using the same little-endian four-byte length and ASCII payload as text tag 5. The bytes preserve the original declaration, including trailing zeros. The scalar module exports canonical strings. For individual reads, tag 5 identifies text or an explicit decimal input and tag 6 identifies a calculated decimal. Both carry a four-byte length. Scalar edits use the same tag 5 and two-byte length as `wt_session_edit_v2`. Tags are local to each operation.
+
 ## Optional compact edits
 
 Existing hosts can continue to use submit and take for every command. The JavaScript engine can use three additional exports for actions it has already captured and validated. It keeps callbacks, public change sets, previews, and revision notifications on the same session. Direct calls to `session.execute()` with ordinary command objects use JSON. The binding limits compact transport to the current synchronous submission. Retaining and resubmitting the command object gives it no special status. For a successful compact commit, the JavaScript binding uses the record count to distinguish an effective edit from a no-op. A pending JSON reply still gets full processing, including diagnostics and decimal tags.

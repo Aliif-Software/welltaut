@@ -96,6 +96,7 @@ export function encodeCompactSchema(
   schema: Schema,
   options: NonNullable<Calculation['options']>,
   allowHistory = true,
+  allowDecimal = false,
 ): EncodedCompact | undefined {
   if (!plainRecord(schema) || !isPlainFlatOptions(options, allowHistory)) return undefined;
   const keys = Object.keys(schema);
@@ -111,11 +112,16 @@ export function encodeCompactSchema(
     let tag = 0;
     let num: number | undefined;
     let text: string | undefined;
+    let decimal = false;
     let propCount = 0;
     const props = Object.entries(field);
     for (let p = 0; p < props.length; p++) {
       const [prop, v] = props[p]!;
       if (v === undefined) continue;
+      if (allowDecimal && prop === 'precision' && v === 'DECIMAL') {
+        decimal = true;
+        continue;
+      }
       propCount++;
       if (propCount > 1) return undefined;
       if (prop === 'value') {
@@ -137,6 +143,10 @@ export function encodeCompactSchema(
         text = v;
         rules++;
       } else return undefined;
+    }
+    if (decimal) {
+      if (tag !== 5) return undefined;
+      tag = 7;
     }
     entries.push({ name, tag, num, text });
     total += 3 + name.length + (tag === 4 ? 8 : tag >= 5 ? 4 + text!.length : 0);

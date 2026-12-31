@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm';
 
 import { build } from 'esbuild';
 
+import { browserPayload } from '../scripts/blood-browser.mjs';
 import { checkEdge } from './worker-fixture.mjs';
 
 const require = createRequire(import.meta.url);
@@ -30,15 +31,24 @@ async function baseline(entry) {
 const binary = await readFile(target('welltaut.wasm'));
 const scalarBinary = await readFile(target('welltaut-scalar.wasm'));
 
+const patternBinary = await readFile(new URL('../build/blood/welltaut-pattern.wasm', import.meta.url));
+const payload = await browserPayload(binary);
+const full = await WebAssembly.compile(binary);
+const scalar = await WebAssembly.compile(scalarBinary);
+
 async function checkEntry(entry, file = entry) {
   const reference = await baseline(entry);
   const Module = WebAssembly.Module;
-  const allowScalar = file === 'index';
+  const external = file === 'external';
+  let patterns = 0;
+  let decoders = 0;
   let fullCompilations = 0;
   let scalarCompilations = 0;
   WebAssembly.Module = new Proxy(Module, {
     construct(target, args) {
-      if (allowScalar && scalarBinary.equals(args[0])) scalarCompilations++;
+      if (scalarBinary.equals(args[0])) scalarCompilations++;
+      else if (payload.decoder.equals(args[0])) decoders++;
+      else if (patternBinary.equals(args[0])) patterns++;
       else if (binary.equals(args[0])) fullCompilations++;
       else assert.fail('Engine bytes differ from the standalone modules');
       return Reflect.construct(target, args);
@@ -47,7 +57,11 @@ async function checkEntry(entry, file = entry) {
   try {
     const esm = await import(target(file + '.mjs'));
     const cjs = require(fileURLToPath(target(file + '.js')));
-    assert.equal(fullCompilations + scalarCompilations, 0, 'Imports must leave the engine unloaded');
+    assert.equal(
+      fullCompilations + scalarCompilations + patterns + decoders,
+      0,
+      'Imports must leave the engine unloaded',
+    );
     if (entry === 'index') {
       const types = [reference.WtProtocolError, esm.WtProtocolError, cjs.WtProtocolError];
       for (const Type of types) {
@@ -63,7 +77,9 @@ async function checkEntry(entry, file = entry) {
       }
     }
     for (const api of [esm, cjs]) {
-      assert.deepEqual(Object.keys(api).sort(), Object.keys(reference).sort(), entry + ' runtime exports');
+      const keys = Object.keys(reference);
+      if (external) keys.push('installWasm');
+      assert.deepEqual(Object.keys(api).sort(), keys.sort(), file + ' runtime exports');
       for (const name of Object.keys(reference)) assert.equal(typeof api[name], typeof reference[name], name);
       if (entry !== 'index') continue;
       // The Node bundle escapes these literals. Check their public behavior
@@ -77,24 +93,66 @@ async function checkEntry(entry, file = entry) {
       ]);
       assert.deepEqual(migrated.steps, ['v1→v2']);
       const beforeFull = fullCompilations;
+      const beforeDecoders = decoders;
       const beforeScalar = scalarCompilations;
+      if (file === 'browser' || external) {
+        const before = patterns;
+        for (const pattern of ['', 'a+b', '^(a|b)*$', '[z-a]', '(', '😀', '\ud800', '\\1', 'a'.repeat(201)]) {
+          assert.deepEqual(api.checkPattern(pattern), reference.checkPattern(pattern));
+          for (const text of ['', 'aab', '😀', '\ud800', 'x'.repeat(16385)])
+            assert.deepEqual(api.testPattern(text, pattern), reference.testPattern(text, pattern));
+        }
+        // The two ESM entry points share a matcher chunk. CJS builds are standalone.
+        assert.equal(patterns, before + (external && api === esm ? 0 : 1), 'Compile each matcher once');
+        assert.equal(scalarCompilations + fullCompilations, beforeScalar + beforeFull);
+      }
+      // Run before any promotion or installWasm call. Loading the full
+      // module here regresses both default and external first-invoice cost.
+      const decimal = new api.WtEngine();
+      try {
+        decimal.compile({
+          price: { precision: 'DECIMAL', value: '12.49' },
+          qty: { value: 3 },
+          total: { rule: 'price * qty' },
+        });
+        assert.equal(decimal.exportState().values.total, '37.47');
+        const edit = { type: 'SET_VALUE', origin: 'USER', path: 'qty', payload: 2 };
+        assert.equal(decimal.preview([edit]).changes.total, '24.98');
+        assert.equal(decimal.getBlackboard().get('total').value, '37.47');
+        assert.equal(decimal.dispatch(edit).changes.total, '24.98');
+        assert.ok(decimal.isDecimalResult('total'));
+        assert.equal(decoders, beforeDecoders);
+        assert.equal(fullCompilations, beforeFull, 'Exact invoices must stay on the scalar module');
+      } finally {
+        decimal.destroy();
+      }
       for (const x of [2, 5]) {
         const engine = new api.WtEngine();
         try {
           engine.compile({ x: { value: x }, square: { rule: 'x * x' } });
           assert.equal(engine.exportState().values.square, x * x);
-          if (allowScalar && x === 5) assert.equal(engine.getSchema().x.value, 5);
+          assert.equal(decoders, beforeDecoders, 'Scalar invoices must not decompress the full engine');
+          assert.equal(fullCompilations, beforeFull, 'Numeric invoices must stay on the scalar module');
+          if (x === 5) {
+            engine.dispatch({ type: 'SET_VALUE', path: 'x', origin: 'USER', payload: 6 });
+            if (external) {
+              assert.throws(() => api.installWasm(scalar), /full welltaut.wasm/);
+              assert.throws(() => engine.getSchema(), /installWasm/);
+              assert.equal(engine.exportState().values.square, 36);
+              api.installWasm(full);
+              api.installWasm(full);
+              assert.throws(() => api.installWasm(scalar), /already installed/);
+            }
+            assert.equal(engine.getSchema().x.value, 5);
+            assert.equal(engine.exportState().values.square, 36);
+          }
         } finally {
           engine.destroy();
         }
       }
-      if (allowScalar) {
-        assert.equal(scalarCompilations, beforeScalar + 1, 'Node must compile the scalar module once');
-        assert.equal(fullCompilations, beforeFull + 1, 'Node must compile the full module once on promotion');
-      } else {
-        assert.equal(scalarCompilations, beforeScalar, 'Portable entries must not load the scalar module');
-        assert.equal(fullCompilations, beforeFull + 1, 'Each entry must compile exactly once across sessions');
-      }
+      assert.equal(decoders, beforeDecoders + (file === 'browser' ? 1 : 0), 'Decode at most once per entry');
+      assert.equal(scalarCompilations, beforeScalar + 1, 'Each entry compiles the scalar module once');
+      assert.equal(fullCompilations, beforeFull + (external ? 0 : 1), 'Reuse the full module after promotion');
     }
   } finally {
     WebAssembly.Module = Module;
@@ -110,15 +168,17 @@ const decoder = await build({
   bundle: true,
   format: 'iife',
   globalName: 'embedded',
-  define: { WELLTAUT_WASM_BASE64: JSON.stringify(binary.toString('base64')) },
+  define: payload.define,
   write: false,
 });
 for (const globals of [{ Buffer }, { atob }, { fromBase64: (text) => Buffer.from(text, 'base64') }]) {
   const context = {
     ...globals,
     WebAssembly: {
+      Instance: WebAssembly.Instance,
       Module: class {
         constructor(bytes) {
+          if (payload.decoder.equals(bytes)) return new WebAssembly.Module(bytes);
           assert.ok(binary.equals(bytes), 'Decoder must preserve every module byte');
         }
       },
@@ -140,6 +200,7 @@ for (const [mode, ext] of [
   ['require', 'js'],
 ]) {
   const conditions = manifest.exports['.'][mode];
+  assert.equal(conditions['welltaut-external'], manifest.exports['./external'][mode].default);
   assert.equal(conditions.node, './dist/index.' + ext);
   assert.equal(conditions.default, './dist/browser.' + ext);
   assert.equal(conditions.browser, conditions.default);
@@ -151,14 +212,15 @@ for (const [mode, ext] of [
   assert.match(nodeSource, /welltaut-scalar\.wasm/);
   assert.match(nodeSource, /welltaut\.wasm/);
 }
-assert.equal(manifest.exports['./welltaut-scalar.wasm'], './dist/welltaut-scalar.wasm');
+assert.equal(manifest.exports['./welltaut-scalar.wasm'].default, './dist/welltaut-scalar.wasm');
 const scalarWasm = await WebAssembly.compile(scalarBinary);
 assert.deepEqual(WebAssembly.Module.imports(scalarWasm), []);
 await checkEntry('index');
 await checkEntry('index', 'browser');
+await checkEntry('index', 'external');
 await checkEntry('adapter');
 
-const wasm = await WebAssembly.compile(binary);
+const wasm = full;
 assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 const source = await readFile(target('worker.mjs'), 'utf8');
 assert.match(source, /from ["']\.\/welltaut\.wasm["']/);

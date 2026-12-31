@@ -1,5 +1,21 @@
 namespace welltaut
 
+// JSON permits escaped UTF-16 units that are not Unicode scalars. Blood str
+// always holds UTF-8. Encode each isolated unit in U+F0000..U+F07FF internally.
+// A real scalar in that private range is represented by its TWO units, so
+// user text cannot collide with a single escaped unit. Ordinary text stays
+// byte-for-byte unchanged, including well-formed supplementary characters.
+priv const UNIT_BASE: u32 = 983040
+priv const HIGH_BASE: u32 = 55296
+priv const LOW_BASE: u32 = 56320
+
+priv fn encoded_unit(cp: u32) -> bool {
+    cp >= UNIT_BASE && cp < UNIT_BASE + 2048
+}
+
+priv fn high_unit(cp: u32) -> u32 { HIGH_BASE + (cp - 65536) / 1024 }
+priv fn low_unit(cp: u32) -> u32 { LOW_BASE + (cp - 65536) % 1024 }
+
 // The sentinel is one greater than any UTF-16 unit.
 priv const UNIT_END: u32 = 65536
 

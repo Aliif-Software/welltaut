@@ -1,7 +1,7 @@
 namespace welltaut_scalar
 
 // Minimal, import-free scalar engine for flat ASCII schemas without
-// collections, visibility, validation, precision overrides, host extensions,
+// collections, visibility, validation, custom decimal policies, host extensions,
 // retained history or JSON transport. All names, text values and rule sources
 // live in one flat byte buffer with u32 offsets so compiles avoid per-field
 // string allocations, std.text, std.bytes, std.num, Map and nested Vec types.
@@ -21,6 +21,7 @@ priv const KIND_NULL: u8 = 1
 priv const KIND_BOOL: u8 = 2
 priv const KIND_NUM: u8 = 3
 priv const KIND_TEXT: u8 = 4
+priv const KIND_DECIMAL: u8 = 5
 
 priv const OP_NULL: u8 = 0
 priv const OP_BOOL: u8 = 1
@@ -58,6 +59,7 @@ priv struct Expr {
 priv struct Val {
     kind: u8
     b: bool
+    scale: u8 = 0
     n: f64
     data_off: u32
     data_len: u32
@@ -68,6 +70,7 @@ priv struct FieldSlot {
     kind: u8
     is_rule: bool
     b: bool
+    scale: u8 = 0
     name_off: u32
     name_len: u16
     data_off: u32
@@ -79,6 +82,7 @@ priv struct FieldSlot {
 
 priv struct Engine {
     compiled: bool = false
+    has_decimal: bool = false
     revision: u64 = 0
     reply_limit: u64 = 134217728
     data: Vec<u8> = []
@@ -404,6 +408,13 @@ priv fn parse_expr(src: [u8], buckets: [u32], slots: [FieldSlot], data: [u8]) ->
 priv fn eval_val(e: Engine, expr: Expr, id: u32, prop_slot: u32, prop_val: Val) -> Option<Val> {
     let node = expr.nodes[id.to_u64()]
     let op = node.op
+    // Precision propagates through a whole expression in Core, including
+    // subexpressions without a decimal reference. Require exact integers in
+    // those branches and decline operations needing the full decimal policy.
+    if e.has_decimal {
+        if op == OP_NUM && !fixed_integer(node.num) { return .None }
+        if op != OP_NUM && op != OP_FIELD && op != OP_NEG && op != OP_ADD && op != OP_SUB && op != OP_MUL && op != OP_DIV { return .None }
+    }
     if op == OP_NULL { return .Some(Val { kind: KIND_NULL, b: false, n: 0.0, data_off: 0, data_len: 0 }) }
     if op == OP_BOOL { return .Some(Val { kind: KIND_BOOL, b: node.a == 1, n: 0.0, data_off: 0, data_len: 0 }) }
     if op == OP_NUM { return .Some(Val { kind: KIND_NUM, b: false, n: node.num, data_off: 0, data_len: 0 }) }
@@ -412,10 +423,11 @@ priv fn eval_val(e: Engine, expr: Expr, id: u32, prop_slot: u32, prop_val: Val) 
         if slot == prop_slot { return .Some(prop_val) }
         let s = e.slots[slot.to_u64()]
         if s.kind == KIND_MISSING { return .None }
-        return .Some(Val { kind: s.kind, b: s.b, n: s.num, data_off: s.data_off, data_len: s.data_len })
+        return .Some(Val { kind: s.kind, b: s.b, n: s.num, scale: s.scale, data_off: s.data_off, data_len: s.data_len })
     }
     if op == OP_NEG {
         let .Some(v) = eval_val(e, expr, node.a, prop_slot, prop_val) else { return .None }
+        if v.kind == KIND_DECIMAL { return fixed_value(-v.n.to_i64(), v.scale) }
         if v.kind != KIND_NUM { return .None }
         let out = -v.n
         return .Some(Val { kind: KIND_NUM, b: false, n: if out == 0.0 { 0.0 } else { out }, data_off: 0, data_len: 0 })
@@ -441,6 +453,7 @@ priv fn eval_val(e: Engine, expr: Expr, id: u32, prop_slot: u32, prop_val: Val) 
         return .Some(r)
     }
     let .Some(r) = eval_val(e, expr, node.b, prop_slot, prop_val) else { return .None }
+    if l.kind == KIND_DECIMAL || r.kind == KIND_DECIMAL { return fixed_op(op, l, r) }
     if op == OP_EQ || op == OP_NE {
         let eq = if l.kind == KIND_NULL || r.kind == KIND_NULL {
             l.kind == r.kind
@@ -463,18 +476,19 @@ priv fn eval_val(e: Engine, expr: Expr, id: u32, prop_slot: u32, prop_val: Val) 
             else { l.n >= r.n }
         return .Some(Val { kind: KIND_BOOL, b: flag, n: 0.0, data_off: 0, data_len: 0 })
     }
-    if op == OP_DIV && r.n == 0.0 { return .None }
+    if op == OP_DIV && (e.has_decimal || r.n == 0.0) { return .None }
     let res = if op == OP_ADD { l.n + r.n }
         else if op == OP_SUB { l.n - r.n }
         else if op == OP_MUL { l.n * r.n }
         else { l.n / r.n }
-    if !res.is_finite() { return .None }
+    if !res.is_finite() || (e.has_decimal && !fixed_integer(res)) { return .None }
     .Some(Val { kind: KIND_NUM, b: false, n: if res == 0.0 { 0.0 } else { res }, data_off: 0, data_len: 0 })
 }
 
 priv fn same_val(e: Engine, slot: u32, v: Val) -> bool {
     let s = e.slots[slot.to_u64()]
     if s.kind != v.kind { return false }
+    if v.kind == KIND_DECIMAL { return s.num == v.n && s.scale == v.scale }
     if v.kind == KIND_NUM { return s.num == v.n }
     if v.kind == KIND_BOOL { return s.b == v.b }
     v.kind == KIND_NULL
@@ -487,6 +501,7 @@ priv fn store_val(mut e: Engine, slot: u32, v: Val) {
         kind: v.kind,
         is_rule: prev.is_rule,
         b: v.b,
+        scale: v.scale,
         name_off: prev.name_off,
         name_len: prev.name_len,
         data_off: prev.data_off,
@@ -512,6 +527,11 @@ priv fn write_reply_val(mut output: [u8], at: u64, data: [u8], name_off: u64, na
         if start == 0 || start + 8 > output.len() { return 0 }
         put_u64(mut output, start, v.n.to_bits())
         return start + 8
+    }
+    if v.kind == KIND_DECIMAL {
+        let start = write_name(mut output, at, data, name_off, name_len, input, 5)
+        if start == 0 { return 0 }
+        return write_fixed(mut output, start, v.n, v.scale, true)
     }
     if v.kind == KIND_BOOL {
         return write_name(mut output, at, data, name_off, name_len, input, if v.b { 2 } else { 1 })
@@ -564,6 +584,7 @@ priv fn compile_buffer(input: [u8]) -> Option<Engine> {
         let kind = KIND_MISSING
         let is_rule = false
         let b = false
+        let scale: u8 = 0
         let num: f64 = 0.0
         let rule_id: u32 = 0
         let data_off: u32 = 0
@@ -583,7 +604,7 @@ priv fn compile_buffer(input: [u8]) -> Option<Engine> {
             num = if n == 0.0 { 0.0 } else { n }
             bound += 64
             at += 8
-        } else if tag == 5 || tag == 6 {
+        } else if tag == 5 || tag == 6 || tag == 7 {
             if at + 4 > data_view.len() { return .None }
             let len = read_u32(data_view, at)
             at += 4
@@ -592,7 +613,14 @@ priv fn compile_buffer(input: [u8]) -> Option<Engine> {
             data_off = at.to_u32()
             data_len = len.to_u32()
             at += len
-            if tag == 5 {
+            if tag == 7 {
+                let .Some(value) = fixed_input(data_view[at - len..at]) else { return .None }
+                kind = KIND_DECIMAL
+                e.has_decimal = true
+                scale = value.scale
+                num = value.n
+                bound += 128
+            } else if tag == 5 {
                 kind = KIND_TEXT
                 bound += 6 * len
             } else {
@@ -606,6 +634,7 @@ priv fn compile_buffer(input: [u8]) -> Option<Engine> {
         }
         e.slots.push(FieldSlot {
             kind,
+            scale,
             is_rule,
             b,
             name_off: name_off.to_u32(),
@@ -619,6 +648,11 @@ priv fn compile_buffer(input: [u8]) -> Option<Engine> {
     }
     if at != data_view.len() || bound > reply_limit { return .None }
 
+    if e.has_decimal {
+        for s in e.slots {
+            if !s.is_rule && s.kind != KIND_DECIMAL && (s.kind != KIND_NUM || !fixed_integer(s.num)) { return .None }
+        }
+    }
     if !rule_slots.is_empty() {
         let indeg = Vec.filled<u32>(count, 0)
         for r in 0..rule_slots.len() {
@@ -639,6 +673,7 @@ priv fn compile_buffer(input: [u8]) -> Option<Engine> {
                     kind: prev.kind,
                     is_rule: prev.is_rule,
                     b: prev.b,
+                    scale: prev.scale,
                     name_off: prev.name_off,
                     name_len: prev.name_len,
                     data_off: prev.data_off,
@@ -687,7 +722,8 @@ priv fn edit_single(mut e: Engine, path: [u8], v: Val, preview: bool, mut output
     let data = e.data.view_of()
     let .Some(slot) = lookup_name(e.index_buckets.view_of(), e.slots.view_of(), data, path) else { return 0 }
     let s = e.slots[slot.to_u64()]
-    if s.is_rule { return 0 }
+    if s.is_rule || s.kind == KIND_DECIMAL { return 0 }
+    if e.has_decimal && (v.kind != KIND_NUM || !fixed_integer(v.n)) { return 0 }
     if e.reply_limit < 304 + 6 * path.len() { return 0 }
     if same_val(e, slot, v) { return 8 }
     let at = write_reply_val(mut output, 8, data, s.name_off.to_u64(), s.name_len.to_u64(), path, v)
@@ -764,7 +800,7 @@ priv fn edit_single(mut e: Engine, path: [u8], v: Val, preview: bool, mut output
     }
     let backup_slots = Vec.new<u32>()
     let backup_vals = Vec.new<Val>()
-    let old_in = Val { kind: s.kind, b: s.b, n: s.num, data_off: s.data_off, data_len: s.data_len }
+    let old_in = Val { kind: s.kind, b: s.b, n: s.num, scale: s.scale, data_off: s.data_off, data_len: s.data_len }
     store_val(mut e, slot, v)
     let bound: u64 = 256 + 48 + 6 * path.len()
     let head: u64 = 0
@@ -786,7 +822,7 @@ priv fn edit_single(mut e: Engine, path: [u8], v: Val, preview: bool, mut output
             at = write_reply_val(mut output, at, data, ns.name_off.to_u64(), ns.name_len.to_u64(), path, res)
             if at == 0 { failed = true; break }
             backup_slots.push(node)
-            backup_vals.push(Val { kind: ns.kind, b: ns.b, n: ns.num, data_off: ns.data_off, data_len: ns.data_len })
+            backup_vals.push(Val { kind: ns.kind, b: ns.b, n: ns.num, scale: ns.scale, data_off: ns.data_off, data_len: ns.data_len })
             store_val(mut e, node, res)
         }
         let ce = e.slots[node.to_u64()].dep_head
@@ -844,6 +880,11 @@ priv fn export_buffer(e: Engine, mut output: [u8]) -> u64 {
             put_u64(mut output, at + 1, s.num.to_bits())
             at += 9
             bound += 64
+        } else if k == KIND_DECIMAL {
+            output[at] = 4
+            at = write_fixed(mut output, at + 1, s.num, s.scale, false)
+            if at == 0 { return 0 }
+            bound += 128
         } else if k == KIND_TEXT {
             let tlen = s.data_len.to_u64()
             let toff = s.data_off.to_u64()
@@ -882,6 +923,12 @@ priv fn read_single(e: Engine, path: [u8], mut output: [u8]) -> u64 {
         output[0] = 4
         put_u64(mut output, 1, s.num.to_bits())
         return 9
+    }
+    if k == KIND_DECIMAL {
+        // Explicit decimal inputs carry precision in their schema. Inferred
+        // decimal rules also carry the decimal flag on the public board.
+        output[0] = if s.is_rule { 6 } else { 5 }
+        return write_fixed(mut output, 1, s.num, s.scale, false)
     }
     if k == KIND_TEXT {
         let tlen = s.data_len.to_u64()

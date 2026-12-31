@@ -2,27 +2,7 @@ import { encodeCompactSchema, decodeExportBuffer, EXPORT_HEADER, type EncodedCom
 import type { ValueNode } from './engine-options.mjs';
 import type { Calculation, Mutation, OrderedSnapshot, Schema, Updates } from './protocol.mjs';
 
-type ScalarExports = {
-  memory: WebAssembly.Memory;
-  blood_alloc(size: number, alignment: number): number;
-  blood_free(ptr: number, size: number): void;
-  wt_scalar_create_v1(): bigint;
-  wt_scalar_compile_v1(handle: bigint, input: number, length: number, output: number, capacity: number): number;
-  wt_scalar_edit_v1(
-    handle: bigint,
-    path: number,
-    length: number,
-    value: number,
-    mode: number,
-    output: number,
-    capacity: number,
-  ): number;
-  wt_scalar_export_v1(handle: bigint, output: number, capacity: number): number;
-  wt_scalar_read_v1(handle: bigint, path: number, length: number, output: number, capacity: number): number;
-  wt_scalar_is_rule_v1(handle: bigint, path: number, length: number): number;
-  wt_scalar_dispose_v1(handle: bigint): number;
-  __wasm_call_ctors?(): void;
-} & WebAssembly.Exports;
+type ScalarExports = typeof import('./wasm-scalar-exports.mjs') & WebAssembly.Exports;
 
 const SCRATCH_INITIAL = 4096;
 const SCRATCH_MAX = 65536;
@@ -118,8 +98,9 @@ export function createScalarRuntime(module: WebAssembly.Module): { createSession
 
     function readExport(): OrderedSnapshot | undefined {
       if (disposed || !savedCompile) return undefined;
-      // Each non-string field grows by at most 8 bytes (1-byte tag to 9-byte f64).
-      const cap = Math.max(SCRATCH_INITIAL, savedCompile.length + EXPORT_HEADER + 8 * fieldCount);
+      // Numeric values need up to 8 extra bytes. A short rule can expand to
+      // a signed decimal with up to 15 fractional digits (18 ASCII bytes).
+      const cap = Math.max(SCRATCH_INITIAL, savedCompile.length + EXPORT_HEADER + 8 * fieldCount + 10 * ruleCount);
       const buf = ensure(cap);
       if (!buf) return undefined;
       try {
@@ -135,7 +116,7 @@ export function createScalarRuntime(module: WebAssembly.Module): { createSession
     const session: ScalarSession = {
       compile(schema, options) {
         if (disposed || options.retainHistory) return false;
-        const encoded: EncodedCompact | undefined = encodeCompactSchema(schema, options, false);
+        const encoded: EncodedCompact | undefined = encodeCompactSchema(schema, options, false, true);
         if (!encoded) return false;
         const { total, entries, rules } = encoded;
         const inBuf = ensure(total);
@@ -196,6 +177,7 @@ export function createScalarRuntime(module: WebAssembly.Module): { createSession
           const rView = new DataView(rBytes.buffer, rBytes.byteOffset, length);
           const nextRev = rView.getUint32(0, true) + rView.getUint32(4, true) * 4294967296;
           const values: Updates['values'] = {};
+          const decimals: string[] = [];
           for (let i = 8; i < length;) {
             const tag = rView.getUint8(i++);
             const size = rView.getUint8(i++);
@@ -205,7 +187,14 @@ export function createScalarRuntime(module: WebAssembly.Module): { createSession
               values[name] = rView.getFloat64(i, true);
               i += 8;
             } else if (tag <= 2) values[name] = tag === 2;
-            else return undefined;
+            else if (tag === 5) {
+              const len = rView.getUint16(i, true);
+              i += 2;
+              let text = '';
+              for (let j = 0; j < len; j++) text += String.fromCharCode(rBytes[i++]!);
+              values[name] = text;
+              decimals.push(name);
+            } else return undefined;
           }
           if (!preview && length > 8) dirtyValues.set(path, isBool ? value : num);
           return {
@@ -213,7 +202,7 @@ export function createScalarRuntime(module: WebAssembly.Module): { createSession
               ok: true as const,
               values,
               errors: emptyRecord,
-              decimals: [],
+              decimals,
               revision: nextRev,
               canUndo: false,
               canRedo: false,
@@ -257,13 +246,13 @@ export function createScalarRuntime(module: WebAssembly.Module): { createSession
             const dv = new DataView(rBytes.buffer, rBytes.byteOffset, 9);
             return { kind: 'value', value: dv.getFloat64(1, true) };
           }
-          if (tag === 5 && n >= 5) {
+          if ((tag === 5 || tag === 6) && n >= 5) {
             const dv = new DataView(rBytes.buffer, rBytes.byteOffset, n);
             const len = dv.getUint32(1, true);
             if (5 + len !== n) return undefined;
             let text = '';
             for (let j = 0; j < len; j++) text += String.fromCharCode(rBytes[5 + j]!);
-            return { kind: 'value', value: text };
+            return tag === 6 ? { kind: 'value', value: text, decimal: true } : { kind: 'value', value: text };
           }
           return undefined;
         } finally {

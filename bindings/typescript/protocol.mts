@@ -335,7 +335,7 @@ export type GraphCommand =
   | { op: 'add' | 'remove'; id: number; path: string; member: string }
   | { op: 'wire'; id: number; path: string; columns: Record<string, readonly string[]> };
 
-type PatternResult = { ok: true; value?: boolean } | { ok: false; reason: string; offset: number };
+export type PatternResult = { ok: true; value?: boolean } | { ok: false; reason: string; offset: number };
 
 type Operations = Queries & {
   pattern: Method<{ source: number[]; subject?: number[] }, { ok: true; result: PatternResult }>;

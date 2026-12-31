@@ -50,9 +50,30 @@ console.log(engine.explain('total').value); // '24.98'
 
 ## Choose a runtime
 
-The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. Node loads `welltaut-scalar.wasm` for simple formulas and loads `welltaut.wasm` on demand for features such as collections and decimal arithmetic. Keep both files beside the Node entry if copying it manually. Browser bundles embed the full module. Each entry compiles each module once, synchronously on first use. If you bundle server code, leave `@welltaut/core` external or select the `module` condition for the embedded build. In a browser, allow WebAssembly compilation in the page's content security policy.
+The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. Engine calls stay synchronous. If you bundle server code, leave `@welltaut/core` external or select the `module` condition for the embedded build. In a browser, allow WebAssembly compilation in the page's content security policy.
 
 The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
+
+## Serve the full browser engine separately
+
+Use the default entry for automatic support of all operations. For a smaller initial download, import `WtEngine` from `@welltaut/core/external`. Simple numeric formulas and edits can run immediately. Flat documents with decimal strings and integer quantities can also use the small module for addition, subtraction, multiplication and terminating division. It checks for an exact result at every step, with up to 15 coefficient digits and 15 fractional places. Install the full module before editing a decimal input, exceeding those bounds, using custom precision, or requesting collections, validation, schema inspection or transactions. A missing module causes a synchronous error. The SDK never fetches it automatically.
+
+Serve `dist/welltaut.wasm` from the same Core package with the `application/wasm` media type. Use a versioned URL so the JavaScript and WebAssembly stay in sync.
+
+```js
+import { installWasm, WtEngine } from '@welltaut/core/external';
+
+installWasm(await WebAssembly.compileStreaming(fetch('/assets/welltaut.wasm')));
+const engine = new WtEngine();
+try {
+  engine.compile({ price: { value: '12.49', precision: 'DECIMAL' }, total: { rule: 'price * 3' } });
+  console.log(engine.exportState().values.total); // '37.47'
+} finally {
+  engine.destroy();
+}
+```
+
+Install once per entry. An existing scalar document keeps its edits when it switches to the full engine. For React, Angular or JSON Schema, add `welltaut-external` to the bundler's resolution conditions so their Core imports use the same entry. Use the same module format throughout the application.
 
 ## Plan for large documents
 

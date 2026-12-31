@@ -126,12 +126,18 @@ Its implementation uses the following shortcuts.
   JSON mailbox before mutating state.
 - The Node package also ships a slim import-free `welltaut-scalar.wasm`
   module built from `scalar_core/`. It omits collections, visibility,
-  validation, decimals, host extensions, retained history, `std.json`,
+  validation, custom precision policies, host extensions, retained history, `std.json`,
   `std.num.parse_f64`, `std.text`, `std.bytes`, `Map`, and nested `Vec`
   types. Names, string values, and rule sources live in one flat byte
   buffer indexed by `u32` offsets and an FNV-1a table with a 64-probe
   limit. Numeric literals use exact up-to-15-digit decimal parsing.
-  Plain `WtEngine` instances in Node start on `welltaut-scalar.wasm`,
+  Under the default policy, a flat document with decimal string inputs
+  and integer operands can use checked fixed-point arithmetic. Slots
+  store an integer coefficient of at most 15 digits and a scale of at
+  most 15. Division must terminate within those bounds. Numeric branches
+  of a decimal expression must also stay exact. A failed check rolls
+  back tentative writes before the full engine evaluates the action.
+  Plain `WtEngine` instances in Node and browsers start on `welltaut-scalar.wasm`,
   answer `isComputedField()` via `wt_scalar_is_rule_v1` without
   promoting, and promote lazily to `welltaut.wasm` on any unsupported
   schema feature, edit, error, inspection, or transaction API.
@@ -141,8 +147,12 @@ Its implementation uses the following shortcuts.
   `welltaut.wasm`, reserves WebAssembly memory for large schemas, and
   replays only edited scalar inputs so schema defaults remain intact
   without exporting or importing the full document. If promotion fails,
-  the scalar session stays active. Browser, worker, C, Python, and .NET
-  hosts continue to load the single import-free `welltaut.wasm` module.
+  the scalar session stays active.
+- The default browser entry embeds the full engine compressed with Zstandard.
+  It expands the bytes synchronously once, on first full use. The external
+  entry accepts a precompiled module through `installWasm`. Browser pattern
+  helpers use a separate build of Core's bounded matcher. Worker and Python
+  consumers use the full module. C and .NET use the native library.
 - Schemas without templates reuse `layout.fields` for symbol lookups
   instead of copying all field names into a separate `Set`. Fresh compile
   registrations skip `Graph.unregister` for unseen nodes.

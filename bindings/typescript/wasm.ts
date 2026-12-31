@@ -1,26 +1,30 @@
-// Injected by the package builder. Importing constants or types must not
-// instantiate a WebAssembly module. Workerd loads a static module instead.
-declare const WELLTAUT_WASM_BASE64: string;
+import { decode } from './wasm-decode';
 
-// A large literal inside a lazily parsed function can be scanned again
-// on the first call. Keep only the string at module scope. Decoding and
-// compilation still wait for the first engine or expression session.
-const encodedModule = WELLTAUT_WASM_BASE64;
+// Only the self-contained browser build embeds these assets. Even a scalar
+// edit can require a synchronous promotion to the full engine.
+declare const WELLTAUT_WASM_ZSTD: string;
+declare const WELLTAUT_WASM_SIZE: number;
+declare const WELLTAUT_ZSTD_DECODER: string;
 
-function decode(source: string): Uint8Array<ArrayBuffer> {
-  if ('fromBase64' in Uint8Array && typeof Uint8Array.fromBase64 === 'function') {
-    return Uint8Array.fromBase64(source);
-  }
-  // Node versions without fromBase64 can decode directly into a byte
-  // buffer. Keep this module free of Node imports for browser bundlers.
-  const { Buffer } = globalThis as { Buffer?: { from(text: string, encoding: 'base64'): Uint8Array<ArrayBuffer> } };
-  if (typeof Buffer?.from === 'function') return Buffer.from(source, 'base64');
-  const binary = atob(source);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
+type Decoder = WebAssembly.Exports & {
+  memory: WebAssembly.Memory;
+  malloc(size: number): number;
+  ZSTD_decompress(out: number, capacity: number, input: number, length: number): number;
+};
 
 export function loadModule() {
-  return new WebAssembly.Module(decode(encodedModule));
+  const data = decode(WELLTAUT_WASM_ZSTD);
+  const decoder = new WebAssembly.Module(decode(WELLTAUT_ZSTD_DECODER));
+  // This one-shot instance owns both buffers. Take fresh views after any
+  // possible memory growth and let the instance go after compilation.
+  const wasm = new WebAssembly.Instance(decoder, {
+    env: { emscripten_notify_memory_growth() {} },
+  }).exports as Decoder;
+  const src = wasm.malloc(data.length);
+  const dst = wasm.malloc(WELLTAUT_WASM_SIZE);
+  if (!src || !dst) throw new RangeError('Could not allocate WebAssembly decoding buffers');
+  new Uint8Array(wasm.memory.buffer, src, data.length).set(data);
+  const size = wasm.ZSTD_decompress(dst, WELLTAUT_WASM_SIZE, src, data.length);
+  if (size !== WELLTAUT_WASM_SIZE) throw new Error('Invalid embedded WellTaut module');
+  return new WebAssembly.Module(new Uint8Array(wasm.memory.buffer, dst, size));
 }

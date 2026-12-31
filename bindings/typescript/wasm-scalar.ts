@@ -1,6 +1,8 @@
-// Browser and worker bundles keep the single full module by default.
-// Node entries replace this loader during packaging to read the slim
-// import-free scalar module first and load welltaut.wasm on demand.
-export function loadScalarModule(): WebAssembly.Module | undefined {
-  return undefined;
+import { decode } from './wasm-decode';
+
+// Only browser entries embed this module. Workerd uses a precompiled full
+// module and Node substitutes a file loader at build time.
+declare const WELLTAUT_SCALAR_BASE64: string;
+export function loadScalarModule(): WebAssembly.Module {
+  return new WebAssembly.Module(decode(WELLTAUT_SCALAR_BASE64));
 }

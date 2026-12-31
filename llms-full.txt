@@ -219,9 +219,9 @@ engine.exportState().values.total; // '0.3'
   11 of 12 JSON Schema cases. Editing a 10,000-row decimal invoice took
   0.170 ms with Blood and 3.264 ms with TypeScript. Blood led on eight of
   nine JSON Schema compilation cases. Both use the same string checker.
-  In Node, import through the first invoice took 6.368 ms
-  with Blood and 10.996 ms with TypeScript. Median resident memory grew by
-  5.781 MiB and 5.984 MiB respectively in nine fresh processes per engine.
+  In Node, import through the first invoice took 6.316 ms
+  with Blood and 11.129 ms with TypeScript. Median resident memory grew by
+  5.797 MiB and 5.984 MiB respectively in nine fresh processes per engine.
 - Compare [Node, Python, C and C#](./docs/BLOOD-BENCHMARKS.md#sdk-language-comparison)
   on numeric and decimal invoices and documents up to 50,000 fields. The
   report separates the first 100 edits from the next 1,000 on each document.
@@ -451,9 +451,30 @@ console.log(engine.explain('total').value); // '24.98'
 
 ## Choose a runtime
 
-The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. Node loads `welltaut-scalar.wasm` for simple formulas and loads `welltaut.wasm` on demand for features such as collections and decimal arithmetic. Keep both files beside the Node entry if copying it manually. Browser bundles embed the full module. Each entry compiles each module once, synchronously on first use. If you bundle server code, leave `@welltaut/core` external or select the `module` condition for the embedded build. In a browser, allow WebAssembly compilation in the page's content security policy.
+The 0.0.1 preview implements the 0.3.1 API with a Blood engine compiled to WebAssembly. Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. Engine calls stay synchronous. If you bundle server code, leave `@welltaut/core` external or select the `module` condition for the embedded build. In a browser, allow WebAssembly compilation in the page's content security policy.
 
 The `workerd` export imports the precompiled module directly. Use `@welltaut/core/welltaut.wasm` for direct WebAssembly access. The JSON command ABI and V2 document snapshots have independent versions.
+
+## Serve the full browser engine separately
+
+Use the default entry for automatic support of all operations. For a smaller initial download, import `WtEngine` from `@welltaut/core/external`. Simple numeric formulas and edits can run immediately. Flat documents with decimal strings and integer quantities can also use the small module for addition, subtraction, multiplication and terminating division. It checks for an exact result at every step, with up to 15 coefficient digits and 15 fractional places. Install the full module before editing a decimal input, exceeding those bounds, using custom precision, or requesting collections, validation, schema inspection or transactions. A missing module causes a synchronous error. The SDK never fetches it automatically.
+
+Serve `dist/welltaut.wasm` from the same Core package with the `application/wasm` media type. Use a versioned URL so the JavaScript and WebAssembly stay in sync.
+
+```js
+import { installWasm, WtEngine } from '@welltaut/core/external';
+
+installWasm(await WebAssembly.compileStreaming(fetch('/assets/welltaut.wasm')));
+const engine = new WtEngine();
+try {
+  engine.compile({ price: { value: '12.49', precision: 'DECIMAL' }, total: { rule: 'price * 3' } });
+  console.log(engine.exportState().values.total); // '37.47'
+} finally {
+  engine.destroy();
+}
+```
+
+Install once per entry. An existing scalar document keeps its edits when it switches to the full engine. For React, Angular or JSON Schema, add `welltaut-external` to the bundler's resolution conditions so their Core imports use the same entry. Use the same module format throughout the application.
 
 ## Plan for large documents
 
@@ -2099,7 +2120,7 @@ For an application that uses the public TypeScript API, install Core. Choose the
 
 ## Browser and Node
 
-Node loads `welltaut-scalar.wasm` for simple formulas and loads `welltaut.wasm` on demand for features such as collections and decimal arithmetic. Keep both files beside the Node entry if copying it manually. Browser bundles embed the full module. For server bundles, leave the package external or select the `module` condition for the embedded build.
+Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. For server bundles, leave the package external or select the `module` condition for the embedded build.
 
 Reuse the loaded entry and open a separate engine per document. Call `destroy()` when the document closes. Check the page's content security policy if WebAssembly compilation is blocked.
 
@@ -2122,6 +2143,27 @@ console.log(reply.values.total);
 ```
 
 This prints `24.98`. A stateless request can also carry a `schema` of declarations. For incremental edits, use `runtime.createSession()`, send commands in order and release the session with `dispose()`.
+
+## Serve the full browser engine separately
+
+Use the default entry for automatic support of all operations. For a smaller initial download, import `WtEngine` from `@welltaut/core/external`. Simple numeric formulas and edits can run immediately. Flat documents with decimal strings and integer quantities can also use the small module for addition, subtraction, multiplication and terminating division. It checks for an exact result at every step, with up to 15 coefficient digits and 15 fractional places. Install the full module before editing a decimal input, exceeding those bounds, using custom precision, or requesting collections, validation, schema inspection or transactions. A missing module causes a synchronous error. The SDK never fetches it automatically.
+
+Serve `dist/welltaut.wasm` from the same Core package with the `application/wasm` media type. Use a versioned URL so the JavaScript and WebAssembly stay in sync.
+
+```js
+import { installWasm, WtEngine } from '@welltaut/core/external';
+
+installWasm(await WebAssembly.compileStreaming(fetch('/assets/welltaut.wasm')));
+const engine = new WtEngine();
+try {
+  engine.compile({ price: { value: '12.49', precision: 'DECIMAL' }, total: { rule: 'price * 3' } });
+  console.log(engine.exportState().values.total); // '37.47'
+} finally {
+  engine.destroy();
+}
+```
+
+Install once per entry. An existing scalar document keeps its edits when it switches to the full engine. For React, Angular or JSON Schema, add `welltaut-external` to the bundler's resolution conditions so their Core imports use the same entry. Use the same module format throughout the application.
 
 ## Plan for large schemas
 
@@ -2625,6 +2667,10 @@ A live reply defaults to a maximum size of 4 MiB. Set `options.maxReplyBytes` on
 
 With `retainHistory: false`, a value-only commit can write the reply directly from the current cells. Blood checks the reply size before committing. It can prepare independent results up front or keep the rollback journal until the reply fits. If the command returns `WT_RESPONSE_TOO_LARGE`, the values and revision stay unchanged. A short output buffer during **take** is different. The command has already run and the reply is pending.
 
+## Compact schema promotion
+
+The JavaScript binding retains the bytes accepted by `wt_scalar_compile_v1` for promotion through `wt_session_compile_v1`. Field tag 7 carries a string default with explicit `DECIMAL` precision, using the same little-endian four-byte length and ASCII payload as text tag 5. The bytes preserve the original declaration, including trailing zeros. The scalar module exports canonical strings. For individual reads, tag 5 identifies text or an explicit decimal input and tag 6 identifies a calculated decimal. Both carry a four-byte length. Scalar edits use the same tag 5 and two-byte length as `wt_session_edit_v2`. Tags are local to each operation.
+
 ## Optional compact edits
 
 Existing hosts can continue to use submit and take for every command. The JavaScript engine can use three additional exports for actions it has already captured and validated. It keeps callbacks, public change sets, previews, and revision notifications on the same session. Direct calls to `session.execute()` with ordinary command objects use JSON. The binding limits compact transport to the current synchronous submission. Retaining and resubmitting the command object gives it no special status. For a successful compact commit, the JavaScript binding uses the record count to distinguish an effective edit from a no-op. A pending JSON reply still gets full processing, including diagnostics and decimal tags.
@@ -3069,9 +3115,9 @@ Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https:/
 
 # Blood and TypeScript benchmarks
 
-In Node, importing Blood and finishing the first invoice took **6.368 ms** against **10.996 ms** for TypeScript. The median resident memory increase was **5.781 MiB** for Blood and **5.984 MiB** for TypeScript. This invoice uses the scalar WebAssembly module. Workloads that need the full module have a different memory profile.
+In Node, importing Blood and finishing the first invoice took **6.316 ms** against **11.129 ms** for TypeScript. The median resident memory increase was **5.797 MiB** for Blood and **5.984 MiB** for TypeScript. This invoice uses the scalar WebAssembly module. Workloads that need the full module have a different memory profile.
 
-The [SDK language comparison](#sdk-language-comparison) covers Node, Python, C and C# with [`wt_session_edit_v2`](BLOOD-ABI.md). The startup and live memory tests use the same build. The workload tables from Flat graph through JSON Schema record the earlier five-run comparison at `34a6c34`.
+The [SDK language comparison](#sdk-language-comparison) covers Node, Python, C and C# with [`wt_session_edit_v2`](BLOOD-ABI.md). The startup, browser, SDK and live memory tests use the December 31 build. The workload tables from Flat graph through JSON Schema record the earlier five-run comparison at `34a6c34`.
 
 Blood had the lower median in **61 of 61 Core cases** and **11 of 12 JSON Schema cases**. The median of the 61 TypeScript-to-Blood time ratios was 1.61. Blood led in all five pairs on 59 Core workloads. On 18, its median time was at most half the TypeScript median. Editing a 10,000-row decimal invoice took 0.170 ms with Blood and 3.264 ms with TypeScript. With automatic checkpoints enabled, the edit took 0.180 ms and 3.300 ms respectively.
 
@@ -3079,20 +3125,48 @@ Blood led on eight of nine JSON Schema compilation medians. At 64 nested collect
 
 ## How to read the results
 
-We measured the 0.0.1 SDK preview on December 30, 2026, with Node 24.22.1 on an Apple M3 Pro running macOS arm64. The TypeScript reference is the 0.3.1 workspace build. Blood timings include JavaScript binding work, command transport and WebAssembly execution. The SDK comparison measures native hosts separately. Browser timings are outside this report.
+We measured the 0.0.1 SDK preview on December 30 and 31, 2026, with Node 24.22.1 on an Apple M3 Pro running macOS arm64. The TypeScript reference is the 0.3.1 workspace build. Blood timings include JavaScript binding work, command transport and WebAssembly execution. The SDK comparison measures native hosts separately. The browser measurements use Chrome 159.
 
 - Times are in milliseconds unless a column specifies microseconds. In the workload tables from Flat graph through JSON Schema, each engine column gives the median and the lowest and highest results across five processes. The ranges show variation between runs. Each run contributes its p50 for sampled operations, median for bulk work or single compile time.
 - We alternated which engine ran first in each pair. All five runs per engine are included. A Blood / TS ratio below 1 means Blood took less time. Counts use the reported times before rounding the ratio. Small differences can reflect measurement noise.
 - Earlier Blood gives the five-run median from commit `db81b4e` on this machine. These historical numbers come from a different run. Comparing absolute times from different runs can confound engine changes with machine load. The [startup comparison](#changes-since-the-previous-build) isolates the effect of escaping Unicode literals in the Node entry.
 
+## Browser bundles
+
+On December 31, 2026, we compared the packaged TypeScript 0.3.1 and Blood 0.0.1 entries using the [consumer bundle checks](../scripts/consumer-bundles.mjs). Each row is a separate minified, tree-shaken ES2022 browser ESM bundle from esbuild 0.28.2. Values are KiB with gzip level 9. Framework peers are external. The previous Blood build is `c2f06f7`.
+
+| Import              | TypeScript | Previous Blood | Default Blood | External JS and embedded modules |
+| ------------------- | ---------: | -------------: | ------------: | -------------------------------: |
+| `compareDecimal`    |       4.38 |           4.39 |          4.39 |                             4.39 |
+| `checkPattern`      |       2.54 |         528.12 |         15.40 |                            15.40 |
+| `lintSchema`        |      21.99 |         529.18 |        371.25 |                            21.81 |
+| `WtEngine`          |      71.84 |         534.10 |        398.58 |                            49.12 |
+| `compileJsonSchema` |      32.11 |         542.85 |        400.10 |                            50.09 |
+| `useWtEngine`       |      88.97 |         547.09 |        410.53 |                            61.89 |
+| `WtEngineService`   |      88.62 |         546.59 |        410.11 |                            61.41 |
+
+The default entry needs no asset setup. Its `WtEngine` bundle is 385.93 KiB with Brotli quality 11. Checked decimal arithmetic adds 1.78 KiB gzipped to the 396.80 KiB compressed build. The [external entry](../bindings/typescript/README.md#serve-the-full-browser-engine-separately) includes the scalar module and excludes the separate full module. With `WtEngine` and `installWasm`, the JavaScript bundle costs 49.41 KiB gzipped. Adding the 376.62 KiB full module brings a cold download to 426.03 KiB gzipped or 343.67 KiB with Brotli. Separate delivery can reuse a cached or precompiled module.
+
+### Chrome first invoice
+
+Each cell gives the median time in milliseconds from dynamic import through engine creation, compilation, verifying the exported total and destruction. The test rotated the five builds over nine fresh contexts per case in Chrome 159 on macOS arm64. It used uncompressed bundles over loopback with HTTP caching disabled. Production transfer times depend on deployment.
+
+| Workload                           | TypeScript | Blood `c2f06f7` | Compressed before decimal support in the scalar module | Default Blood | External Blood |
+| ---------------------------------- | ---------: | --------------: | -----------------------------------------------------: | ------------: | -------------: |
+| Numeric price                      |      9.870 |          12.485 |                                                  8.050 |         8.145 |          7.275 |
+| Exact decimal price                |     10.270 |          14.875 |                                                 18.975 |         8.170 |          7.470 |
+| Exact decimal total divided by two |     10.675 |          15.330 |                                                 18.960 |         8.260 |          7.670 |
+
+All three invoices use quantity 3. The numeric price is 12 and the decimal price is the string `12.49`. The division case checks the exact result `18.735`. The compressed build before this change expanded the full engine for both decimal cases. The current default and external builds finish all three on the scalar module. The [distribution tests](../conformance/distribution.mjs) guard against decompressing or compiling the full engine for the decimal invoice. Wider arithmetic, repeating quotients, schema inspection and other full-engine operations still pay the cost of synchronous decompression on first use with the default entry.
+
 ## Startup and memory
 
-The first invoice creates an engine, compiles three fields, checks the exported total and destroys the engine. The Node entry loads the 31,145-byte scalar module for this workload. It loads the 1,078,308-byte full module on demand, for example when a document uses collections. Browser bundles embed the full module.
+The first invoice creates an engine, compiles three fields, checks the exported total and destroys the engine. Node loads the 32,267-byte scalar module for this workload. It loads the 1,078,455-byte full module on demand, for example when a document uses collections. The default browser build embeds both modules.
 
 | Engine     | Import (ms) | First invoice (ms) | Combined (ms) | Repeat (ms) | RSS change (MiB) |
 | ---------- | ----------: | -----------------: | ------------: | ----------: | ---------------: |
-| TypeScript |       7.629 |              3.261 |        10.996 |       0.078 |            5.984 |
-| Blood      |       4.010 |              2.283 |         6.368 |       0.026 |            5.781 |
+| TypeScript |       7.816 |              3.314 |        11.129 |       0.080 |            5.984 |
+| Blood      |       3.710 |              2.315 |         6.316 |       0.025 |            5.797 |
 
 Each column is a separate median across nine fresh processes per engine with the Node compile cache disabled. Import excludes process startup. Combined measures import through the first invoice. Repeat averages the next 100 invoices per process. Resident set size (RSS) includes code pages and temporary allocations. An earlier 31-round check before the addition of `wt_session_edit_v2` alternated which engine ran first. Blood had the lower RSS increase and combined time in all 31 pairs. The respective median RSS increases were 5.750 MiB and 5.969 MiB. This small difference can vary with the runtime and installation path.
 
@@ -3102,14 +3176,14 @@ The [memory benchmark](../conformance/memory.mjs) creates equal numbers of input
 
 | Fields | Engine     | After import | After compile | After 100 edits | After GC |
 | -----: | ---------- | -----------: | ------------: | --------------: | -------: |
-|    100 | TypeScript |        3.656 |         5.953 |           7.141 |    7.234 |
-|    100 | Blood      |        2.797 |         4.438 |           4.828 |    5.156 |
-|  1,000 | TypeScript |        3.563 |        14.016 |          15.281 |   15.344 |
-|  1,000 | Blood      |        2.703 |         5.531 |           6.000 |    6.250 |
-| 10,000 | TypeScript |        3.234 |        58.906 |          59.359 |   57.234 |
-| 10,000 | Blood      |        2.500 |        16.234 |          16.469 |   16.609 |
-| 50,000 | TypeScript |        1.844 |       175.266 |         175.719 |  165.219 |
-| 50,000 | Blood      |        1.578 |        27.828 |          28.328 |   27.234 |
+|    100 | TypeScript |        3.641 |         6.016 |           7.203 |    7.281 |
+|    100 | Blood      |        2.734 |         4.469 |           4.938 |    5.234 |
+|  1,000 | TypeScript |        3.516 |        14.719 |          15.859 |   16.047 |
+|  1,000 | Blood      |        2.688 |         6.469 |           8.078 |    8.500 |
+| 10,000 | TypeScript |        3.219 |        58.703 |          59.172 |   57.109 |
+| 10,000 | Blood      |        2.438 |        17.016 |          17.234 |   17.469 |
+| 50,000 | TypeScript |        1.797 |       175.500 |         175.922 |  165.750 |
+| 50,000 | Blood      |        1.609 |        28.438 |          28.906 |   27.859 |
 
 All four sizes used the scalar module. In a five-run probe on the earlier build, calling `engine.getFunctionRegistry()` after the edits loaded the full module. After another garbage collection, Blood used 7.719 MiB against 7.609 MiB for TypeScript at 100 fields and 107.797 MiB against 170.094 MiB at 50,000 fields.
 
@@ -3123,13 +3197,13 @@ The Node ESM and CommonJS builds now escape non-ASCII literals. This lets V8 kee
 
 ## SDK language comparison
 
-C had lower medians than TypeScript for every metric in all six workloads. Blood on Node had the fastest numeric invoice edits at 2.671 µs against 6.602 µs for TypeScript. For exact decimal edits, TypeScript led Blood on Node in all nine rounds, with medians of 7.802 µs and 8.706 µs respectively.
+Blood on Node edited the exact decimal invoice in 2.826 µs against 7.803 µs for TypeScript. Numeric invoice edits took 2.540 µs and 6.516 µs respectively. Both invoices use the scalar module for integer quantity edits. The original price string and precision survive promotion to the full module.
 
-The graph results depend on how long the document stays open. At all four sizes, both .NET versions took longer than TypeScript for the first 100 edits and less time per edit for the next 1,000. Python showed the opposite pattern. At 50,000 fields, Python stayed near 14 µs per edit while TypeScript fell from 32.392 µs to 9.824 µs. Blood on Node and C beat TypeScript in both intervals at every size.
+At all four graph sizes, both .NET versions took longer than TypeScript for the first 100 edits and less time per edit for the next 1,000. Python showed the opposite pattern. At 50,000 fields, Python took 13.500 µs per edit in the second interval against 9.846 µs for TypeScript. Blood on Node and C beat TypeScript in both intervals at every size.
 
 The [cross-language benchmark](../conformance/languages/run.py) runs the public SDK bindings on macOS arm64 with an Apple M3 Pro. Each cell is the median of nine fresh processes. These results include the work done by each binding, including conversion of input and output values. The runner rotates host order and reverses workload order between rounds. It checks every invoice total and edited output. All 324 runs are included.
 
-The TypeScript row uses the original 0.3.1 workspace engine. Both JavaScript implementations run on Node 24.22.1 with the compile cache disabled. Blood on Node reads the 0.0.1 npm package. Python 3.15.2 uses the wheel and Wasmtime 51.0.0. C uses Apple Clang 21 with `-O3` and json-c 0.19. The C# clients use Release builds and the local NuGet package on .NET 9.0.22 and 11.0.0. C and C# use the native library. Python uses the full WebAssembly module. Node can use the scalar module for ordinary numbers and loads the full module for exact decimals.
+The TypeScript row uses the original 0.3.1 workspace engine. Both JavaScript implementations run on Node 24.22.1 with the compile cache disabled. Blood on Node reads the 0.0.1 npm package. Python 3.15.2 uses the wheel and Wasmtime 51.0.0. C uses Apple Clang 21 with `-O3` and json-c 0.19. The C# clients use Release builds and the local NuGet package on .NET 9.0.22 and 11.0.0. C and C# use the native library. Python uses the full WebAssembly module. Node uses the scalar module for both invoices and all four flat graphs.
 
 Each host uses its public defaults. C, Python and C# retain undo history in Blood. The [Node adapter](../bindings/typescript/client.ts) delegates checkpoints to JavaScript and disables history in Blood. The compact `wt_session_edit_v2` reply can carry exact decimals and undo and redo flags. This lets hosts keep those features on eligible edits without decoding a full JSON reply.
 
@@ -3141,23 +3215,23 @@ For each invoice, launch time starts before spawning the process and ends when t
 
 | Host              | Launch to invoice (ms) | RSS (MiB) | Repeat (µs) | Edit (µs) |
 | ----------------- | ---------------------: | --------: | ----------: | --------: |
-| TypeScript        |                 36.480 |    51.844 |      73.585 |     6.602 |
-| Blood / Node      |                 33.102 |    51.094 |      30.279 |     2.671 |
-| Python / Wasmtime |                133.214 |    87.719 |     270.551 |    12.763 |
-| C / json-c        |                  3.624 |     3.234 |      11.480 |     4.132 |
-| C# / .NET 9       |                 43.914 |    46.797 |      15.003 |     6.496 |
-| C# / .NET 11      |                 37.910 |    49.281 |      13.499 |     6.484 |
+| TypeScript        |                 37.297 |    51.891 |      76.175 |     6.516 |
+| Blood / Node      |                 31.862 |    51.125 |      27.695 |     2.540 |
+| Python / Wasmtime |                129.666 |    88.125 |     269.266 |    12.706 |
+| C / json-c        |                  3.673 |     3.281 |      11.050 |     3.849 |
+| C# / .NET 9       |                 41.472 |    46.797 |      13.222 |     6.402 |
+| C# / .NET 11      |                 36.807 |    49.359 |      13.289 |     6.429 |
 
 ### Exact decimal invoice
 
 | Host              | Launch to invoice (ms) | RSS (MiB) | Repeat (µs) | Edit (µs) |
 | ----------------- | ---------------------: | --------: | ----------: | --------: |
-| TypeScript        |                 37.483 |    52.391 |      91.350 |     7.802 |
-| Blood / Node      |                 39.257 |    54.812 |      80.343 |     8.706 |
-| Python / Wasmtime |                127.823 |    88.391 |     274.453 |    15.250 |
-| C / json-c        |                  3.678 |     3.328 |      12.480 |     4.655 |
-| C# / .NET 9       |                 40.344 |    46.812 |      15.273 |     7.425 |
-| C# / .NET 11      |                 36.177 |    49.328 |      15.527 |     7.322 |
+| TypeScript        |                 37.353 |    52.406 |      88.054 |     7.803 |
+| Blood / Node      |                 32.219 |    51.062 |      28.733 |     2.826 |
+| Python / Wasmtime |                129.258 |    88.578 |     275.236 |    15.070 |
+| C / json-c        |                  3.705 |     3.391 |      12.470 |     4.559 |
+| C# / .NET 9       |                 38.802 |    46.891 |      14.988 |     7.403 |
+| C# / .NET 11      |                 35.715 |    49.375 |      15.682 |     7.283 |
 
 ### Live documents
 
@@ -3169,45 +3243,45 @@ The first 100 edits include any first-use costs such as just-in-time compilation
 
 | Host              | Compile (ms) | RSS (MiB) | First 100 (µs/edit) | Next 1,000 (µs/edit) |
 | ----------------- | -----------: | --------: | ------------------: | -------------------: |
-| TypeScript        |        4.275 |    55.000 |              32.383 |                7.566 |
-| Blood / Node      |        1.237 |    52.625 |              13.200 |                3.304 |
-| Python / Wasmtime |        0.644 |    89.422 |              12.821 |               12.691 |
-| C / json-c        |        0.208 |     4.672 |               3.250 |                4.053 |
-| C# / .NET 9       |        3.227 |    50.484 |              74.397 |                6.487 |
-| C# / .NET 11      |        2.920 |    53.469 |              56.604 |                6.430 |
+| TypeScript        |        4.249 |    55.016 |              32.743 |                7.702 |
+| Blood / Node      |        1.255 |    52.703 |              13.175 |                3.196 |
+| Python / Wasmtime |        0.614 |    88.938 |              12.503 |               12.692 |
+| C / json-c        |        0.212 |     4.688 |               3.250 |                4.076 |
+| C# / .NET 9       |        3.203 |    50.500 |              73.976 |                6.359 |
+| C# / .NET 11      |        2.910 |    53.500 |              54.807 |                6.321 |
 
 #### 1,000 fields
 
 | Host              | Compile (ms) | RSS (MiB) | First 100 (µs/edit) | Next 1,000 (µs/edit) |
 | ----------------- | -----------: | --------: | ------------------: | -------------------: |
-| TypeScript        |       11.952 |    64.422 |              30.896 |                7.999 |
-| Blood / Node      |        2.646 |    54.844 |              14.230 |                3.729 |
-| Python / Wasmtime |        2.203 |    90.531 |              12.191 |               12.858 |
-| C / json-c        |        0.979 |     7.922 |               3.430 |                4.235 |
-| C# / .NET 9       |        4.154 |    52.766 |              75.461 |                6.661 |
-| C# / .NET 11      |        3.841 |    55.719 |              56.104 |                6.547 |
+| TypeScript        |       12.017 |    64.375 |              30.094 |                7.924 |
+| Blood / Node      |        2.795 |    56.922 |              15.650 |                3.617 |
+| Python / Wasmtime |        2.164 |    91.562 |              12.042 |               12.866 |
+| C / json-c        |        1.008 |     8.016 |               3.290 |                4.266 |
+| C# / .NET 9       |        4.093 |    52.828 |              75.178 |                6.729 |
+| C# / .NET 11      |        3.893 |    55.781 |              57.804 |                6.907 |
 
 #### 10,000 fields
 
 | Host              | Compile (ms) | RSS (MiB) | First 100 (µs/edit) | Next 1,000 (µs/edit) |
 | ----------------- | -----------: | --------: | ------------------: | -------------------: |
-| TypeScript        |       58.460 |   108.547 |              38.451 |                8.294 |
-| Blood / Node      |        8.917 |    69.109 |              12.197 |                4.848 |
-| Python / Wasmtime |       19.161 |   112.422 |              12.959 |               13.437 |
-| C / json-c        |        9.477 |    37.562 |               3.730 |                4.411 |
-| C# / .NET 9       |       13.463 |    74.828 |              74.827 |                7.200 |
-| C# / .NET 11      |       13.133 |    77.234 |              55.675 |                7.022 |
+| TypeScript        |       58.799 |   108.688 |              38.653 |                8.427 |
+| Blood / Node      |        8.946 |    69.078 |              11.912 |                4.776 |
+| Python / Wasmtime |       18.866 |   112.406 |              12.679 |               13.337 |
+| C / json-c        |        9.545 |    37.578 |               3.700 |                4.453 |
+| C# / .NET 9       |       13.664 |    74.953 |              76.053 |                7.212 |
+| C# / .NET 11      |       12.863 |    77.203 |              55.153 |                7.168 |
 
 #### 50,000 fields
 
 | Host              | Compile (ms) | RSS (MiB) | First 100 (µs/edit) | Next 1,000 (µs/edit) |
 | ----------------- | -----------: | --------: | ------------------: | -------------------: |
-| TypeScript        |      252.468 |   258.188 |              32.392 |                9.824 |
-| Blood / Node      |       29.330 |    95.953 |              12.284 |                4.525 |
-| Python / Wasmtime |      101.558 |   212.172 |              13.949 |               13.736 |
-| C / json-c        |       54.019 |   171.094 |               4.570 |                4.790 |
-| C# / .NET 9       |       58.995 |   172.031 |              78.006 |                7.529 |
-| C# / .NET 11      |       57.445 |   174.188 |              57.372 |                7.470 |
+| TypeScript        |      251.371 |   258.125 |              31.960 |                9.846 |
+| Blood / Node      |       29.559 |    96.750 |              12.214 |                4.499 |
+| Python / Wasmtime |      100.646 |   210.734 |              13.868 |               13.500 |
+| C / json-c        |       54.589 |   171.109 |               4.670 |                4.717 |
+| C# / .NET 9       |       58.989 |   172.156 |              76.388 |                7.482 |
+| C# / .NET 11      |       57.577 |   174.203 |              58.577 |                7.610 |
 
 ## Flat graph
 
@@ -3449,7 +3523,7 @@ try {
 }
 ```
 
-Node loads `welltaut-scalar.wasm` for simple formulas and loads `welltaut.wasm` on demand for features such as collections and decimal arithmetic. Keep both files beside the Node entry if copying it manually. Browser bundles embed the full module. The `browser`, `module` and fallback conditions select the embedded build. When bundling server code, keep the package external or select the embedded build. Each loaded entry reuses compiled modules across engines. Create a separate engine per form or request. Keep the standalone `@welltaut/core/welltaut.wasm` asset for hosts that supply their own loader. The module has no host imports and needs SIMD, bulk memory and 64-bit integer support. The [Worker example](../conformance/worker.capnp) uses the same bytes.
+Node loads `welltaut-scalar.wasm` for simple formulas, including exact decimal prices multiplied by integer quantities. Collections, repeating decimal quotients and custom precision policies load `welltaut.wasm` on demand. Keep both files beside the Node entry if copying it manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately. The `browser`, `module` and fallback conditions select the embedded build. When bundling server code, keep the package external or select the embedded build. Each loaded entry reuses compiled modules across engines. Create a separate engine per form or request. Keep the standalone `@welltaut/core/welltaut.wasm` asset for hosts that supply their own loader. The module has no host imports and needs SIMD, bulk memory and 64-bit integer support. The [Worker example](../conformance/worker.capnp) uses the same bytes.
 
 ### Exchange state
 
@@ -3470,9 +3544,9 @@ The [benchmark report](BLOOD-BENCHMARKS.md) compares both JavaScript packages on
 
 Blood led on eight of nine JSON Schema compilation cases. TypeScript led by 0.01 ms on 64 nested collections. The three uniqueness checks use the same JavaScript code.
 
-The current Node build escapes Unicode literals so V8 can store the JavaScript source in one byte per character. Across nine fresh processes per engine, import through the first invoice took 6.368 ms with Blood and 10.996 ms with TypeScript. Median resident memory grew by 5.781 MiB and 5.984 MiB respectively. The invoice uses the scalar module. Loading the full module adds memory.
+The current Node build escapes Unicode literals so V8 can store the JavaScript source in one byte per character. Across nine fresh processes per engine, import through the first invoice took 6.316 ms with Blood and 11.129 ms with TypeScript. Median resident memory grew by 5.797 MiB and 5.984 MiB respectively. The invoice uses the scalar module. Loading the full module adds memory.
 
-The [SDK comparison](BLOOD-BENCHMARKS.md#sdk-language-comparison) measures the first 100 edits and the next 1,000 separately. At 50,000 fields, the second interval averaged 4.525 µs per edit on Blood in Node, 4.790 µs in C, 7.470 µs on .NET 11, 7.529 µs on .NET 9 and 13.736 µs in Python. The TypeScript reference took 9.824 µs.
+The [SDK comparison](BLOOD-BENCHMARKS.md#sdk-language-comparison) measures the first 100 edits and the next 1,000 separately. At 50,000 fields, the second interval averaged 4.499 µs per edit on Blood in Node, 4.717 µs in C, 7.610 µs on .NET 11, 7.482 µs on .NET 9 and 13.500 µs in Python. The TypeScript reference took 9.846 µs.
 
 - A single edit can update a terminal visibility predicate before publication. The transaction planner handles resets, diagnostics and dependent fields. Short arithmetic expressions can run directly, with the evaluator handling short-circuit logic and failures.
 - `lintSchema` still checks declarations, template limits and decimal defaults on schemas without rules. It skips precision propagation and cycle detection only when there are no rules anywhere in the schema, including nested templates.
@@ -3559,7 +3633,7 @@ WT_WASMTIME_PYTHON="$PWD/build/wasmtime/bin/python" pnpm run sdk:blood
 
 After building the SDK, run `python3 conformance/verify-wheel.py --test-wasmtime` from the checkout. It reads the supported range from the packaged project, installs the wheel with each supported Wasmtime major in a fresh uv environment and runs the host tests and extension example. Once version 52 is available, run `python3 conformance/verify-wheel.py --candidate 52` before raising the upper bound. Only that probe bypasses the wheel's declared range. After updating `bindings/python/pyproject.toml`, rebuild the SDK and rerun the supported matrix.
 
-The embedded browser entry adds download and first-use costs. The build checks a separate 384 KiB gzip limit for the standalone module. The engine-loading bundle budgets include an additional 544 KiB for the embedded module. Helper-only bundles retain their existing limits. Compare representative workloads on the deployment hardware. V8 heap measurements alone exclude WASM linear memory.
+The embedded browser entry adds download and first-use costs. The build checks a separate 384 KiB gzip limit for the standalone module. The [browser bundle comparison](BLOOD-BENCHMARKS.md#browser-bundles) shows transfer sizes for the default and external entries. The package checks cover 24 imports in each mode. Helper-only bundles retain their existing limits. Compare representative workloads on the deployment hardware. V8 heap measurements alone exclude WASM linear memory.
 
 ## Source: apps/docs/content/resources.md
 
@@ -3718,12 +3792,18 @@ Its implementation uses the following shortcuts.
   JSON mailbox before mutating state.
 - The Node package also ships a slim import-free `welltaut-scalar.wasm`
   module built from `scalar_core/`. It omits collections, visibility,
-  validation, decimals, host extensions, retained history, `std.json`,
+  validation, custom precision policies, host extensions, retained history, `std.json`,
   `std.num.parse_f64`, `std.text`, `std.bytes`, `Map`, and nested `Vec`
   types. Names, string values, and rule sources live in one flat byte
   buffer indexed by `u32` offsets and an FNV-1a table with a 64-probe
   limit. Numeric literals use exact up-to-15-digit decimal parsing.
-  Plain `WtEngine` instances in Node start on `welltaut-scalar.wasm`,
+  Under the default policy, a flat document with decimal string inputs
+  and integer operands can use checked fixed-point arithmetic. Slots
+  store an integer coefficient of at most 15 digits and a scale of at
+  most 15. Division must terminate within those bounds. Numeric branches
+  of a decimal expression must also stay exact. A failed check rolls
+  back tentative writes before the full engine evaluates the action.
+  Plain `WtEngine` instances in Node and browsers start on `welltaut-scalar.wasm`,
   answer `isComputedField()` via `wt_scalar_is_rule_v1` without
   promoting, and promote lazily to `welltaut.wasm` on any unsupported
   schema feature, edit, error, inspection, or transaction API.
@@ -3733,8 +3813,12 @@ Its implementation uses the following shortcuts.
   `welltaut.wasm`, reserves WebAssembly memory for large schemas, and
   replays only edited scalar inputs so schema defaults remain intact
   without exporting or importing the full document. If promotion fails,
-  the scalar session stays active. Browser, worker, C, Python, and .NET
-  hosts continue to load the single import-free `welltaut.wasm` module.
+  the scalar session stays active.
+- The default browser entry embeds the full engine compressed with Zstandard.
+  It expands the bytes synchronously once, on first full use. The external
+  entry accepts a precompiled module through `installWasm`. Browser pattern
+  helpers use a separate build of Core's bounded matcher. Worker and Python
+  consumers use the full module. C and .NET use the native library.
 - Schemas without templates reuse `layout.fields` for symbol lookups
   instead of copying all field names into a separate `Set`. Fresh compile
   registrations skip `Graph.unregister` for unseen nodes.
@@ -8581,10 +8665,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- Node and browser builds can calculate exact decimal invoices and edit
+  integer quantities without loading the full engine. The full engine
+  handles wider values, repeating quotients and custom decimal policies.
 - Blood reduces Node startup memory by escaping Unicode literals in
   the JavaScript bundle. Simple formulas can use `welltaut-scalar.wasm`
   before the engine needs `welltaut.wasm`. Keep both files beside the
-  Node entry. Browser bundles embed the full module.
+  Node entry. The browser entry compresses the full engine and starts
+  simple documents on the scalar module. Use `@welltaut/core/external`
+  to serve the full module separately. Standalone pattern checks now
+  use a small build of the same Blood matcher.
 - Blood binds plain field names directly in eligible formulas and reuses
   graph dependencies for decimal inference. The first invoice can skip
   unrelated session handlers.

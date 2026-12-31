@@ -17,7 +17,7 @@ function encodeCompile(entries, options = defaultOptions) {
   for (const entry of entries) {
     total += 3 + entry.name.length;
     if (entry.tag === 4) total += 8;
-    else if (entry.tag === 5 || entry.tag === 6) total += 4 + entry.text.length;
+    else if (entry.tag === 5 || entry.tag === 6 || entry.tag === 7) total += 4 + entry.text.length;
   }
   const bytes = new Uint8Array(total);
   const view = new DataView(bytes.buffer);
@@ -37,7 +37,7 @@ function encodeCompile(entries, options = defaultOptions) {
     if (entry.tag === 4) {
       view.setFloat64(at, entry.num, true);
       at += 8;
-    } else if (entry.tag === 5 || entry.tag === 6) {
+    } else if (entry.tag === 5 || entry.tag === 6 || entry.tag === 7) {
       view.setUint32(at, entry.text.length, true);
       at += 4;
       for (let i = 0; i < entry.text.length; i++) bytes[at++] = entry.text.charCodeAt(i);
@@ -129,6 +129,54 @@ function checkScalarAbi() {
     assert.equal(isRule('input'), 0);
     assert.equal(isRule('calc'), 1);
     assert.equal(isRule('missing'), 0);
+    const invoice = [
+      { name: 'unit', tag: 7, text: '12.4900' },
+      { name: 'qty', tag: 4, num: 3 },
+      { name: 'total', tag: 6, text: 'unit * qty' },
+      { name: 'net', tag: 6, text: 'total - unit' },
+    ];
+    assert.equal(compile(invoice), 8);
+    const readText = (name) => {
+      const raw = read(name);
+      assert.equal(raw[0], name === 'unit' ? 5 : 6);
+      assert.equal(new DataView(raw.buffer).getUint32(1, true), raw.length - 5);
+      return String.fromCharCode(...raw.slice(5));
+    };
+    for (const text of ['', '-', '.1', '01', '1.', '1.2.3', '1e4', '9007199254740993', '0.0000000000000001']) {
+      assert.equal(compile([{ name: 'unit', tag: 7, text }]), 0);
+    }
+    for (const text of [
+      'unit / 3',
+      'unit / 0',
+      'unit + 0.1',
+      'unit * (1 / 2)',
+      'unit == 1',
+      'unit * 999999999999999',
+    ]) {
+      assert.equal(compile([...invoice, { name: 'other', tag: 6, text }]), 0);
+    }
+    assert.equal(edit('unit', 2, 0), 0);
+    assert.equal(edit('qty', 1.5, 0), 0);
+    assert.equal(edit('qty', 999999999999999, 0), 0);
+    assert.equal(edit('qty', 2, 0, 35), 0); // total fits, net does not
+    assert.ok(edit('qty', -2, 1) > 8);
+    assert.equal(readText('unit'), '12.49');
+    assert.equal(readText('total'), '37.47');
+    assert.equal(readText('net'), '24.98');
+    assert.ok(edit('qty', -2, 0) > 8);
+    assert.equal(readText('net'), '-37.47');
+    assert.equal(compile([...invoice, { name: 'share', tag: 6, text: 'total / -2' }]), 8);
+    assert.equal(readText('share'), '-18.735');
+    assert.ok(edit('qty', -2, 0) > 8);
+    assert.equal(readText('share'), '12.49');
+    assert.equal(compile([...invoice, { name: 'portion', tag: 6, text: 'unit / qty' }]), 0);
+    assert.equal(
+      compile([invoice[0], { name: 'qty', tag: 4, num: 2 }, { name: 'portion', tag: 6, text: 'unit / qty' }]),
+      8,
+    );
+    assert.equal(edit('qty', 3, 0), 0);
+    assert.equal(edit('qty', 0, 0), 0);
+    assert.equal(readText('portion'), '6.245');
     assert.equal(wasm.wt_scalar_dispose_v1(handle), 1);
     assert.equal(edit('a', 1, 0), -2);
   } finally {
@@ -378,6 +426,54 @@ function checkEnginePromotion() {
   }
 }
 
+function checkDecimalPromotion() {
+  const schema = {
+    qty: { value: 3 },
+    price: { value: '12.4900', precision: 'DECIMAL' },
+    discount: { precision: 'DECIMAL', value: '-0.05' },
+    total: { rule: 'qty * price' },
+    net: { rule: 'total + discount * (qty - 1)' },
+    refund: { rule: '-net' },
+    half: { rule: 'net / -2' },
+    count: { rule: 'total / price' },
+    copy: { rule: 'price' },
+  };
+  const set = (path, payload) => ({ type: 'SET_VALUE', origin: 'USER', path, payload });
+  for (const trigger of [set('qty', 0.5), set('qty', 999999999999999), set('price', '2.995'), set('price', 4)]) {
+    const scalar = new WtEngine();
+    const full = new WtEngine();
+    try {
+      full.getFunctionRegistry(); // Force full evaluation from the start.
+      const original = structuredClone(schema);
+      scalar.compile(original);
+      full.compile(schema);
+      original.price.value = '99';
+      for (const qty of [0, -2, 11, 11, 2]) {
+        const action = set('qty', qty);
+        assert.deepEqual(scalar.preview([action]).changes, full.preview([action]).changes);
+        assert.deepEqual(scalar.exportState(), full.exportState());
+        assert.deepEqual(scalar.dispatch(action).changes, full.dispatch(action).changes);
+        for (const key of Object.keys(schema)) {
+          assert.deepEqual(scalar.getBlackboard().get(key), full.getBlackboard().get(key));
+        }
+      }
+      if (trigger.path === 'price' && typeof trigger.payload === 'number') {
+        for (const engine of [scalar, full]) {
+          assert.throws(() => engine.dispatch(trigger), { code: 'WT_INVALID_COMMAND' });
+        }
+      } else {
+        assert.deepEqual(scalar.dispatch(trigger).changes, full.dispatch(trigger).changes);
+      }
+      assert.deepEqual(scalar.getSchema(), full.getSchema());
+      assert.deepEqual(scalar.exportState(), full.exportState());
+    } finally {
+      scalar.destroy();
+      full.destroy();
+    }
+  }
+}
+
+checkDecimalPromotion();
 checkScalarAbi();
 checkEnginePromotion();
 console.log('scalar-tier conformance ok');

@@ -1,4 +1,4 @@
-import type { GraphCommand, Runtime, Session } from './protocol.mjs';
+import type { GraphCommand, PatternResult, Runtime, Session } from './protocol.mjs';
 import { request } from './request.mts';
 
 type Host = Pick<Runtime, 'createSession'>;
@@ -115,6 +115,10 @@ export function createPatternTools(runtime: Host) {
     }
   }
 
+  return bindPatternTools(run);
+}
+
+export function bindPatternTools(run: (pattern: string, input?: string) => PatternResult) {
   function checkPattern(pattern: string) {
     if (typeof pattern !== 'string') return { ok: false, reason: 'syntax', offset: 0 } as const;
     return run(pattern);

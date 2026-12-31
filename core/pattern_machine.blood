@@ -154,6 +154,16 @@ priv fn search_budget(pattern: Pattern, units: [u32], mut steps: u64) -> bool fa
     false
 }
 
+priv fn check_or_search(move source: Vec<u32>, input: Option<Vec<u32>>) -> Option<bool> fails { PatternIssue } {
+    if source.len() > 200 { fail pattern_error("length", 200) }
+    if input is .Some(text) {
+        if text.len() > 16384 { fail pattern_error("input", 0) }
+        return .Some(compile_units(move source)?.search_units(text)?)
+    }
+    let _ = compile_units(move source)?
+    .None
+}
+
 test "bounded search handles nullable repeats, anchors, alternatives and UTF-16 units" {
     assert compile_pattern("^(ab|c)b$$")?.search("cb")?
     assert compile_pattern("^(a?)*b$$")?.search("aaaaab")?

@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Reduces Node startup memory by escaping Unicode literals in the JavaScript bundle. Keep both `welltaut-scalar.wasm` and `welltaut.wasm` beside the entry if copying files manually. Browser bundles embed the full engine.
+- Keeps eligible decimal invoices and integer quantity edits on the small module in Node and browsers. Wider values, repeating quotients and custom decimal policies use the full engine.
+- Reduces Node startup memory by escaping Unicode literals in the JavaScript bundle. Keep both `welltaut-scalar.wasm` and `welltaut.wasm` beside the entry if copying files manually. The default browser entry embeds the compressed full engine and starts simple documents on a smaller scalar module. The optional `@welltaut/core/external` entry lets the application supply the full engine separately.
 - Speeds up `lintSchema` for schemas without rules by skipping dependency analysis after declaration checks.
 - Builds large schema dictionaries directly and avoids inspecting commands for host calls when there are no extensions or calendar dependencies.
 - Reduces the work of publishing scalar changes. History, adapter updates and queued dispatches retain their delivery order.
