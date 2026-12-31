@@ -13,7 +13,8 @@ export const alias = [
   { find: /^@welltaut\/react$/, replacement: source('react') },
 ];
 
+const workspace = basename(process.cwd());
 export default {
-  test: { dir: 'tests', environment: basename(process.cwd()) === 'invoice-demo' ? 'jsdom' : 'node' },
+  test: { dir: 'tests', environment: workspace === 'invoice-demo' || workspace === 'site' ? 'jsdom' : 'node' },
   resolve: { alias },
 };
